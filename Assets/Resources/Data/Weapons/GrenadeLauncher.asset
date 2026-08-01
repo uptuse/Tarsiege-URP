@@ -1,0 +1,44 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4abde950bdfe24d9db7c001140fee642, type: 3}
+  m_Name: GrenadeLauncher
+  m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.ProjectileWeaponDef
+  displayName: Grenade Launcher
+  weaponId: GrenadeLauncher
+  reticleId: default
+  fireInterval: 0.7
+  energyCostPerShot: 0
+  ammoType: grenade
+  maxAmmo: 15
+  ammoPerShot: 1
+  viewmodelId: weapon_spinfusor
+  inheritFactor: 0.75
+  muzzleFlashPrefab: {fileID: 2641233577360727392, guid: 97b2e3ea4b7004294a61d4aa0fa5e27c, type: 3}
+  fireSound: {fileID: 8300000, guid: 9259a4c769bbe4261abcb4a63ce65bc3, type: 3}
+  damage: 80
+  splashRadius: 7
+  impulseNs: 1400
+  muzzleSpeed: 40
+  projectileGravity: 20
+  lifetime: 8
+  bounces: 10
+  bounciness: 0.45
+  fuseSeconds: 2
+  projectileRadius: 0.12
+  sticky: 0
+  damageType: 1
+  projectilePrefabName: Proj_Grenade
+  automatic: 0
+  homing: 0
+  homingTurnRate: 90
+  homingAccel: 40
+  maxSpeed: 110

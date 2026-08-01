@@ -1,0 +1,380 @@
+using System;
+using Unity.Cinemachine;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.Rendering;
+
+namespace Tarsiege
+{
+    /// <summary>
+    /// V toggles first-person / third-person chase camera, and owns the camera zoom.
+    ///  - 1P: FirstPersonRig visible, 3P body renders ShadowsOnly (free grounded
+    ///    contact shadow, no clipping), PlayerChaseCam priority 0.
+    ///  - 3P: PlayerChaseCam priority 25 (beats FPS cam 20, loses to vehicle cam 30 so
+    ///    the seat handoff still wins), body fully rendered, FP rig hidden.
+    ///
+    /// Blend: the scene brain keeps its 2 s DefaultBlend (vehicle handoffs read as a
+    /// deliberate cinematic move), but this component installs a Cinemachine custom
+    /// blend for the two player cameras only — FpsCamera &lt;-&gt; PlayerChaseCam at
+    /// <see cref="toggleBlendSeconds"/> with an EaseInOut curve. Name-matched custom
+    /// blends are why the player chase cam is called "PlayerChaseCam" and not
+    /// "ChaseCam" like the vehicle ones: a "ChaseCam" rule would also have caught the
+    /// vehicle enter/exit blends.
+    ///
+    /// Visibility is gated on the blend, not just the mode: nothing of the avatar
+    /// renders to the player's own view while the toggle blend is in flight (the body
+    /// is hidden the instant a toggle starts and only comes back once the camera has
+    /// arrived behind you; the viewmodel arms likewise only appear once the camera is
+    /// back at the eye). Without that gate the body pops to solid on frame 0 of the
+    /// 1P->3P blend while the camera is still inside the head.
+    ///
+    /// Zoom (Left Alt or Left Ctrl + scroll — plain scroll stays weapon cycling):
+    ///  - 3P: chase distance between <see cref="chaseDistanceMin"/> and
+    ///    <see cref="chaseDistanceMax"/>.
+    ///  - 1P: FOV pulled in by up to <see cref="firstPersonZoomMax"/> degrees via
+    ///    CameraDirector.zoomFovOffset (so the speed-FOV kick and the Settings screen
+    ///    FOV slider keep working).
+    ///
+    /// Owns its own <Keyboard>/v action (PlayerInputRelay untouched). Default mode is
+    /// the public field below; a settings system can set it later via SetMode.
+    /// Degrades gracefully: with no character/chase-cam present it simply no-ops.
+    /// </summary>
+    public class CameraModeController : MonoBehaviour
+    {
+        [Tooltip("Start in third person. Settings system may override via SetMode.")]
+        public bool thirdPersonDefault;
+        public int chasePriority = 25;
+
+        [Header("Blend")]
+        [Tooltip("1P<->3P blend seconds (EaseInOut). Installed as a Cinemachine custom " +
+                 "blend for FpsCamera<->PlayerChaseCam only; the brain default (used by " +
+                 "the vehicle cameras) is left alone.")]
+        public float toggleBlendSeconds = 0.2f;
+
+        [Header("3P chase")]
+        [Tooltip("Chase-cam height above the player pivot (local +Y).")]
+        public float chaseHeight = 1.85f;
+        [Tooltip("Resting chase distance behind the player.")]
+        public float chaseDistance = 4.8f;
+        public float chaseDistanceMin = 2.5f;
+        public float chaseDistanceMax = 9f;
+        [Tooltip("Metres of chase distance per scroll notch.")]
+        public float chaseZoomStep = 0.6f;
+
+        [Header("1P zoom")]
+        [Tooltip("Maximum FOV pulled in at full 1P zoom (a light aim zoom).")]
+        public float firstPersonZoomMax = 25f;
+        [Tooltip("Degrees of FOV per scroll notch.")]
+        public float firstPersonZoomStep = 5f;
+
+        [Tooltip("Exponential damping toward the zoom target (higher = snappier).")]
+        public float zoomDamping = 10f;
+
+        [Tooltip("3P body root. Auto-resolved by name when left empty.")]
+        public Transform thirdPersonBody;
+        [Tooltip("1P arms rig root (under CameraRig). Auto-resolved when left empty.")]
+        public Transform firstPersonRig;
+        [Tooltip("Chase CinemachineCamera. Auto-resolved from a 'PlayerChaseCam' child.")]
+        public CinemachineCamera chaseCam;
+
+        public bool IsThirdPerson { get; private set; }
+
+        /// <summary>Current smoothed chase distance (3P) — HUD/tools may read it.</summary>
+        public float CurrentChaseDistance => _chaseDistance;
+
+        PlayerAvatar _avatar;
+        CameraDirector _director;
+        CinemachineFollow _chaseFollow;
+        InputAction _toggle;
+        bool _wasInVehicle;
+        bool _zoomSubscribed;
+
+        Renderer[] _bodyRenderers = Array.Empty<Renderer>();
+        Renderer[] _armRenderers = Array.Empty<Renderer>();
+        bool _bodyShown;
+        bool _armsShown;
+        bool _visibilityDirty = true;
+
+        // Time.time at which the current toggle blend is considered finished.
+        float _blendDoneTime;
+
+        float _chaseDistance;
+        float _chaseDistanceTarget;
+        float _fpZoom;
+        float _fpZoomTarget;
+
+        void Awake()
+        {
+            _avatar = GetComponent<PlayerAvatar>();
+            _director = GetComponentInChildren<CameraDirector>(true);
+            _toggle = new InputAction("CameraToggle", InputActionType.Button, "<Keyboard>/v");
+            _toggle.performed += _ => OnToggle();
+        }
+
+        void OnEnable()
+        {
+            _toggle.Enable();
+            SubscribeZoom(); // PlayerAvatar.relay may not exist yet — retried in Start
+        }
+
+        void OnDisable()
+        {
+            _toggle.Disable();
+            if (_zoomSubscribed && _avatar != null && _avatar.relay != null)
+                _avatar.relay.CameraZoomed -= OnZoom;
+            _zoomSubscribed = false;
+        }
+
+        void OnDestroy() => _toggle.Dispose();
+
+        void SubscribeZoom()
+        {
+            if (_zoomSubscribed || _avatar == null || _avatar.relay == null) return;
+            _avatar.relay.CameraZoomed += OnZoom;
+            _zoomSubscribed = true;
+        }
+
+        void Start()
+        {
+            SubscribeZoom();
+            Resolve();
+            RefreshRenderers();
+            InstallToggleBlend();
+
+            _chaseDistance = _chaseDistanceTarget =
+                Mathf.Clamp(chaseDistance, chaseDistanceMin, chaseDistanceMax);
+            _fpZoom = _fpZoomTarget = 0f;
+
+            _blendDoneTime = 0f; // spawn is a cut, not a toggle: show immediately
+            SetMode(thirdPersonDefault);
+            ApplyZoom();
+        }
+
+        /// <summary>
+        /// LateUpdate so the vehicle-exit re-apply lands in the same frame as
+        /// PlayerAvatar.EnableAfterSeat (which blanket-enables every child renderer
+        /// from Update) instead of leaving one frame of solid body in 1P.
+        /// </summary>
+        void LateUpdate()
+        {
+            bool inVehicle = _avatar != null && _avatar.InVehicle;
+            if (_wasInVehicle && !inVehicle)
+            {
+                _blendDoneTime = 0f;      // vehicle exit is not a toggle blend
+                _visibilityDirty = true;  // EnableAfterSeat clobbered our renderer state
+            }
+            _wasInVehicle = inVehicle;
+            if (inVehicle) return;
+
+            ApplyZoom();
+            ApplyVisibility();
+        }
+
+        /// <summary>Find visual roots by the names CharacterForge/PrefabForge use.</summary>
+        public void Resolve()
+        {
+            if (thirdPersonBody == null)
+                thirdPersonBody = FindDeep(transform, "ThirdPersonBody") ??
+                                  FindDeep(transform, "TerraformerBody_3P");
+            if (firstPersonRig == null)
+                firstPersonRig = FindDeep(transform, "FirstPersonRig") ??
+                                 FindDeep(transform, "TerraformerArms_1P");
+            if (chaseCam == null)
+            {
+                Transform t = FindDeep(transform, "PlayerChaseCam") ??
+                              FindDeep(transform, "ChaseCam");
+                if (t != null) chaseCam = t.GetComponent<CinemachineCamera>();
+            }
+            if (_director == null) _director = GetComponentInChildren<CameraDirector>(true);
+            if (chaseCam != null) _chaseFollow = chaseCam.GetComponent<CinemachineFollow>();
+
+            // The chase offset is meaningful in the PLAYER'S yawed frame, never world
+            // space (WorldSpace parks the camera at world -Z regardless of facing).
+            // Enforced here as well as in PrefabForge so a stale forged prefab still
+            // trails correctly.
+            if (_chaseFollow != null &&
+                _chaseFollow.TrackerSettings.BindingMode !=
+                    Unity.Cinemachine.TargetTracking.BindingMode.LockToTargetWithWorldUp)
+                _chaseFollow.TrackerSettings.BindingMode =
+                    Unity.Cinemachine.TargetTracking.BindingMode.LockToTargetWithWorldUp;
+        }
+
+        /// <summary>
+        /// Cache the renderer sweeps (inactive included — every weapon viewmodel is
+        /// pre-instantiated and toggled by SetActive, so they must be captured once and
+        /// stay captured). Call again if visuals are ever re-parented at runtime.
+        /// </summary>
+        public void RefreshRenderers()
+        {
+            _bodyRenderers = thirdPersonBody != null
+                ? thirdPersonBody.GetComponentsInChildren<Renderer>(true)
+                : Array.Empty<Renderer>();
+            _armRenderers = firstPersonRig != null
+                ? firstPersonRig.GetComponentsInChildren<Renderer>(true)
+                : Array.Empty<Renderer>();
+            _visibilityDirty = true;
+        }
+
+        public void SetMode(bool thirdPerson)
+        {
+            IsThirdPerson = thirdPerson;
+            ApplyCameras();
+            ApplyVisibility();
+        }
+
+        void OnToggle() => Toggle();
+
+        /// <summary>Public 1P/3P toggle — same path as the V key (used by tests/tools).</summary>
+        public void Toggle()
+        {
+            if (_avatar != null && _avatar.InVehicle) return; // vehicle cam owns the view
+            // Blend is in flight from here: hide the avatar for its duration.
+            _blendDoneTime = Time.time + Mathf.Max(0f, toggleBlendSeconds);
+            SetMode(!IsThirdPerson);
+        }
+
+        /// <summary>Scroll notch while the zoom modifier is held. +1 = in, -1 = out.</summary>
+        void OnZoom(int direction)
+        {
+            if (_avatar != null && _avatar.InVehicle) return;
+            if (IsThirdPerson)
+                _chaseDistanceTarget = Mathf.Clamp(
+                    _chaseDistanceTarget - direction * chaseZoomStep,
+                    chaseDistanceMin, chaseDistanceMax);
+            else
+                _fpZoomTarget = Mathf.Clamp(
+                    _fpZoomTarget + direction * firstPersonZoomStep,
+                    0f, firstPersonZoomMax);
+        }
+
+        void ApplyCameras()
+        {
+            if (_avatar != null && _avatar.InVehicle) return;
+            if (chaseCam == null) return;
+            chaseCam.gameObject.SetActive(IsThirdPerson);
+            chaseCam.Priority = IsThirdPerson ? chasePriority : 0;
+        }
+
+        void ApplyZoom()
+        {
+            float k = MathsUtil.ExpDamp(zoomDamping, Time.deltaTime);
+            _chaseDistance = Mathf.Lerp(_chaseDistance, _chaseDistanceTarget, k);
+            // 1P zoom releases while in 3P so a mode swap never lands zoomed.
+            _fpZoom = Mathf.Lerp(_fpZoom, IsThirdPerson ? 0f : _fpZoomTarget, k);
+
+            if (_chaseFollow != null)
+                _chaseFollow.FollowOffset = new Vector3(0f, chaseHeight, -_chaseDistance);
+            if (_director != null)
+                _director.zoomFovOffset = _fpZoom;
+        }
+
+        /// <summary>
+        /// The avatar is only ever shown to its own camera once the toggle blend has
+        /// landed: in 1P the body is shadows-only, in 3P the viewmodel arms are off,
+        /// and mid-blend both are off (which is what stops you flying through your own
+        /// head on the way out to third person).
+        /// </summary>
+        void ApplyVisibility()
+        {
+            if (_avatar != null && _avatar.InVehicle) return;
+
+            bool settled = Time.time >= _blendDoneTime;
+            bool showBody = IsThirdPerson && settled;
+            bool showArms = !IsThirdPerson && settled;
+
+            if (!_visibilityDirty && showBody == _bodyShown && showArms == _armsShown) return;
+            _visibilityDirty = false;
+            _bodyShown = showBody;
+            _armsShown = showArms;
+
+            // Body always stays renderer-enabled so it keeps casting its contact
+            // shadow; only the camera-visible pass is switched off.
+            var mode = showBody ? ShadowCastingMode.On : ShadowCastingMode.ShadowsOnly;
+            for (int i = 0; i < _bodyRenderers.Length; i++)
+            {
+                Renderer r = _bodyRenderers[i];
+                if (r == null) continue;
+                r.enabled = true;
+                r.shadowCastingMode = mode;
+            }
+
+            for (int i = 0; i < _armRenderers.Length; i++)
+            {
+                Renderer r = _armRenderers[i];
+                if (r == null) continue;
+                r.enabled = showArms;
+            }
+        }
+
+        const string RuntimeBlendsName = "PlayerToggleBlends (runtime)";
+
+        /// <summary>
+        /// Register the fast FpsCamera &lt;-&gt; PlayerChaseCam blend on the scene brain
+        /// without touching CinemachineBrain.DefaultBlend (2 s EaseInOut), which the
+        /// vehicle cameras rely on. Any brain-authored blender asset is cloned first so
+        /// Play mode never dirties a project asset.
+        /// </summary>
+        void InstallToggleBlend()
+        {
+            if (chaseCam == null || _director == null || _director.fpsCamera == null) return;
+
+            var cam = Camera.main;
+            var brain = cam != null ? cam.GetComponent<CinemachineBrain>() : null;
+            if (brain == null) brain = FindFirstObjectByType<CinemachineBrain>();
+            if (brain == null) return;
+
+            var settings = brain.CustomBlends;
+            if (settings == null || settings.name != RuntimeBlendsName)
+            {
+                // Respawns re-run this: reuse our own runtime asset instead of cloning
+                // a fresh one every life.
+                settings = settings != null
+                    ? Instantiate(settings)
+                    : ScriptableObject.CreateInstance<CinemachineBlenderSettings>();
+                settings.name = RuntimeBlendsName;
+                settings.CustomBlends ??= Array.Empty<CinemachineBlenderSettings.CustomBlend>();
+                settings.hideFlags = HideFlags.HideAndDontSave;
+            }
+
+            var blend = new CinemachineBlendDefinition(
+                CinemachineBlendDefinition.Styles.EaseInOut, Mathf.Max(0f, toggleBlendSeconds));
+            string fps = _director.fpsCamera.name;
+            string chase = chaseCam.name;
+            Upsert(ref settings.CustomBlends, fps, chase, blend);
+            Upsert(ref settings.CustomBlends, chase, fps, blend);
+
+            brain.CustomBlends = settings;
+        }
+
+        static void Upsert(ref CinemachineBlenderSettings.CustomBlend[] blends,
+                           string from, string to, CinemachineBlendDefinition blend)
+        {
+            blends ??= Array.Empty<CinemachineBlenderSettings.CustomBlend>();
+            for (int i = 0; i < blends.Length; i++)
+            {
+                if (blends[i].From != from || blends[i].To != to) continue;
+                blends[i].Blend = blend;
+                return;
+            }
+            Array.Resize(ref blends, blends.Length + 1);
+            blends[blends.Length - 1] = new CinemachineBlenderSettings.CustomBlend
+            {
+                From = from,
+                To = to,
+                Blend = blend
+            };
+        }
+
+        static Transform FindDeep(Transform t, string childName)
+        {
+            for (int i = 0; i < t.childCount; i++)
+            {
+                Transform c = t.GetChild(i);
+                if (c.name == childName || c.name == childName + "(Clone)") return c;
+                Transform found = FindDeep(c, childName);
+                if (found != null) return found;
+            }
+            return null;
+        }
+    }
+}

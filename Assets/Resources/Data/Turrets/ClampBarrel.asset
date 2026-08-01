@@ -1,0 +1,29 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3cf08a948fd9244f385a629671441ed0, type: 3}
+  m_Name: ClampBarrel
+  m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.TurretBarrelDef
+  displayName: Clamp Turret
+  barrelId: ClampBarrel
+  projectile: {fileID: 11400000, guid: c5749fe5a8c1b44d1b7f530946669ba8, type: 2}
+  range: 75
+  fireInterval: 0.25
+  energyPerShot: 1
+  traverseYawSpeed: 180
+  pitchSpeed: 120
+  minPitch: -30
+  maxPitch: 85
+  aimToleranceDegrees: 4
+  preference: 0
+  preferenceMultiplier: 1
+  useBallisticArc: 0
+  minRange: 0

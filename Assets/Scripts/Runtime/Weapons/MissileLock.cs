@@ -1,0 +1,98 @@
+using System;
+using UnityEngine;
+
+namespace Tarsiege
+{
+    /// <summary>
+    /// Missile lock-on: while seeking (WeaponController sets seeking when the current
+    /// weapon is a homing projectile), scans hostile vehicles / flyers / base structures
+    /// within range and a narrow cone, builds Progress 0→1 over lockSeconds on-target,
+    /// decays off-target. LockWarning fires every 0.5 s while a target is being locked.
+    /// </summary>
+    public class MissileLock : MonoBehaviour
+    {
+        [Tooltip("Aim frame (muzzle). Set by WeaponController.")]
+        public Transform aimTransform;
+        public Team team = Team.Alpha;
+        public bool seeking;
+
+        public float maxRange = 350f;
+        public float coneDegrees = 10f;
+        public float lockSeconds = 1.5f;
+        public float decayPerSecond = 2f;
+
+        public float Progress { get; private set; }
+        public TargetableEntity LockedTarget =>
+            Progress >= 1f && _target != null && _target.IsAlive ? _target : null;
+
+        /// <summary>Fired every 0.5 s at the entity being locked (HUD + vehicles subscribe).</summary>
+        public static event Action<TargetableEntity> LockWarning;
+
+        TargetableEntity _target;
+        float _warnAt;
+
+        void Awake()
+        {
+            var health = GetComponent<Health>();
+            if (health != null) team = health.team;
+        }
+
+        void Update()
+        {
+            float dt = Time.deltaTime;
+            Transform aim = aimTransform != null ? aimTransform : transform;
+
+            TargetableEntity best = null;
+            float bestAngle = coneDegrees;
+
+            if (seeking)
+            {
+                var items = RegistryOf<TargetableEntity>.Items;
+                for (int i = 0; i < items.Count; i++)
+                {
+                    TargetableEntity t = items[i];
+                    if (t == null || !t.IsAlive) continue;
+                    if (!TeamUtil.IsHostile(team, t.team)) continue;
+                    if (t.kind != TargetKind.GroundVehicle &&
+                        t.kind != TargetKind.Flyer &&
+                        t.kind != TargetKind.BaseStructure) continue;
+
+                    Vector3 to = t.AimPoint - aim.position;
+                    float dist = to.magnitude;
+                    if (dist > maxRange || dist < 1f) continue;
+
+                    float angle = Vector3.Angle(aim.forward, to);
+                    if (angle > bestAngle) continue;
+
+                    if (Physics.Linecast(aim.position, t.AimPoint,
+                            GameLayers.LosBlockMask, QueryTriggerInteraction.Ignore)) continue;
+
+                    best = t;
+                    bestAngle = angle;
+                }
+            }
+
+            if (best == null)
+            {
+                Progress = Mathf.Max(0f, Progress - decayPerSecond * dt);
+                if (Progress <= 0f) _target = null;
+                return;
+            }
+
+            if (best != _target)
+            {
+                _target = best;
+                Progress = 0f;
+                _warnAt = 0f;
+            }
+
+            Progress = Mathf.Min(1f, Progress + dt / Mathf.Max(0.01f, lockSeconds));
+
+            if (Time.time >= _warnAt)
+            {
+                _warnAt = Time.time + 0.5f;
+                LockWarning?.Invoke(_target);
+            }
+        }
+    }
+}

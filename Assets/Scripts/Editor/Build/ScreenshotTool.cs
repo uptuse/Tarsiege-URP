@@ -1,0 +1,817 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+
+namespace Tarsiege.EditorBuild
+{
+    /// <summary>
+    /// Deterministic benchmark screenshots (2560x1440 PNG) from the sandbox scene.
+    /// TAA / clouds / volumetrics are temporal, so each shot warms up with 48
+    /// camera.Render() calls before ReadPixels. Reads "-bookmark &lt;name&gt;" from the
+    /// command line (default: all). The scene is never saved.
+    ///
+    /// v2: every bookmark pins a FIXED exposure EV (the scene profile is switching
+    /// to Automatic 6.5-14.5, which would destabilize captures), and may drive the
+    /// SkyDirector (TimeOfDay01 / StormWeight01 + ApplyImmediate, edit-mode-safe)
+    /// for night/dusk/storm looks. Everything is captured by BookmarkState and
+    /// restored after the shot. The warmup loop is stopwatched and logged per
+    /// bookmark (ms/frame) — the grass draw-distance fallback decision reads this.
+    ///
+    /// v2 layout: framings prefer deriving from scene objects at capture time
+    /// (interior anchors via TryInteriorFraming; frameObjectName lookups for the
+    /// turret hero / door facade shots) and fall back to constants computed from
+    /// SceneForge's Alpha base frame (AlphaLocal) — never raw v1 coordinates.
+    /// </summary>
+    internal static class ScreenshotTool
+    {
+        const string ScenePath = "Assets/Scenes/TarsiegeSandbox.unity";
+        const string VolumeProfilePath = "Assets/Settings/TarsiegeVolumeProfile.asset";
+        const int Warmup = 48;
+        const int CaptureWidth = 2560;
+        const int CaptureHeight = 1440;
+
+        enum PovMode { None, FirstPerson, ThirdPerson }
+
+        class Bookmark
+        {
+            public Vector2 pos;        // world XZ
+            public Vector2 lookAt;     // world XZ
+            public float heightOffset; // above terrain
+            public float lookHeight = 10f; // look-at height above terrain
+
+            // --- v2 state ---
+            public float fixedEV = 13.0f;      // pinned Fixed exposure for this shot
+            public float timeOfDay01 = float.NaN;   // SkyDirector clock (0=midnight, 0.5=noon)
+            public float stormWeight01 = float.NaN; // SkyDirector storm blend
+            public Vector3? sunEuler;          // legacy manual sun override (dusk)
+            public float sunTempK = -1f;
+            public bool interiorAnchors;       // reframe from architecture anchors if present
+            public PovMode pov = PovMode.None; // temporary Player instance framing
+            public string scenario = "clear_day";
+            public VisualQualityTier qualityTier = VisualQualityTier.High;
+
+            // Reframe pos/lookAt from a named scene object at capture time (the
+            // authored layout is base-local, so scene objects are the truth):
+            // lookAt snaps to the object's XZ, pos to lookAt + frameCamOffset.
+            // The dictionary pos/lookAt stay as computed fallbacks.
+            public string frameObjectName;
+            public Vector2 frameCamOffset;
+        }
+
+        // ---- v2 Alpha base frame. Mirrors SceneForge.Frame(SiteA, SiteB): the
+        // whole base layout (BunkerHall 96x64, turrets at base-local (+-62,-55),
+        // vehicle pad (58,-16), wall ring r95, door facing -fwd) is authored in
+        // this frame, so bookmark fallbacks derive from it instead of raw world
+        // coordinates. yaw = atan2(d.x, d.y) ~ 47.6 deg; sun sits at azimuth 210.
+        static readonly Vector2 SiteA = new Vector2(900f, 1000f);
+        static readonly Vector2 SiteB = new Vector2(3200f, 3100f);
+        static readonly Vector2 AlphaFwd = (SiteB - SiteA).normalized;
+        static readonly Vector2 AlphaRight = new Vector2(AlphaFwd.y, -AlphaFwd.x);
+
+        /// <summary>Base-local (right, fwd) offsets to world XZ (SceneForge.BaseFrame.At).</summary>
+        static Vector2 AlphaLocal(float rightOffset, float fwdOffset)
+            => SiteA + AlphaRight * rightOffset + AlphaFwd * fwdOffset;
+
+        // Camera XZ offsets for object-derived framings.
+        // Door facade: 48 m straight out on the -fwd (door / sun) side.
+        static readonly Vector2 DoorCamOffset = AlphaFwd * -48f;
+        // Turret hero: 9 m out at world azimuth 190 — a three-quarter front angle
+        // on the turret's 227.6 facing, with the sun (az 210) 20 deg off-axis
+        // behind the camera for modeled, sun-lit hull.
+        static readonly Vector2 TurretCamOffset =
+            9f * new Vector2(Mathf.Sin(190f * Mathf.Deg2Rad), Mathf.Cos(190f * Mathf.Deg2Rad));
+
+        static readonly Dictionary<string, Bookmark> Bookmarks = new Dictionary<string, Bookmark>
+        {
+            // Alpha plateau rim looking down the valley toward Beta.
+            ["vista"] = new Bookmark { pos = new Vector2(900f, 1250f), lookAt = new Vector2(3200f, 3100f), heightOffset = 25f },
+            // BunkerHall facade + vehicle door + forcefield from 48 m out on the
+            // door side (door faces -fwd, azimuth ~228; the sun at azimuth 210 is
+            // ~18 deg behind the camera axis, so the facade is front-lit).
+            // Reframed from Anchor_DoorMain when the v2 building exists.
+            ["base_closeup"] = new Bookmark
+            {
+                pos = AlphaLocal(0f, -80f), lookAt = AlphaLocal(0f, -32f),
+                heightOffset = 5f, lookHeight = 5.5f,
+                frameObjectName = "Anchor_DoorMain", frameCamOffset = DoorCamOffset,
+            },
+            // Alpha AA turret (v2 base-local (-62,-55)): camera 9 m out at a
+            // sun-side three-quarter front angle, slightly low looking up at the
+            // head, valley rim + sky behind. Reframed from the turret instance.
+            ["turret_hero"] = new Bookmark
+            {
+                pos = AlphaLocal(-62f, -55f) + TurretCamOffset,
+                lookAt = AlphaLocal(-62f, -55f),
+                heightOffset = 1.2f, lookHeight = 2.4f,
+                frameObjectName = "Alpha AA Turret", frameCamOffset = TurretCamOffset,
+            },
+            // Alpha base from ~75 m out on the sun side, 22 m up, vista behind
+            // (high + far enough that near-wall trims/shadows stay out of frame).
+            ["base_wide"] = new Bookmark { pos = new Vector2(852f, 941f), lookAt = new Vector2(900f, 1000f), heightOffset = 22f, lookHeight = 4f },
+            // timeOfDay01 0.786 puts SkyDirector's curve at +7 deg elevation on the descending
+            // side, matching the authored sunEuler pitch; the euler then supplies the azimuth.
+            // Without the clock the sky/ambient stayed at full daylight and this bookmark
+            // rendered byte-identical to 'vista'.
+            ["dusk"] = new Bookmark { pos = new Vector2(900f, 1250f), lookAt = new Vector2(3200f, 3100f), heightOffset = 25f, timeOfDay01 = 0.786f, sunEuler = new Vector3(7f, 315f, 0f), sunTempK = 4200f, fixedEV = 11f },
+
+            // --- v2 bookmarks ---
+            // Generator hall interior: ~11.5 m behind the GenL/GenR pair (rear-wall
+            // side, building-local z ~29.5), looking across BOTH generators toward
+            // the corridor door with a slight down-angle. Reframed from the
+            // ArchitectureForge anchors when the building exists.
+            ["interior_hall"] = new Bookmark
+            {
+                pos = AlphaLocal(0f, 29.5f), lookAt = AlphaLocal(0f, 10f),
+                // URP has no HDRP-style exposure adaptation. The runtime applies a
+                // three-quarter-stop interior lift; this EV pin reproduces that same result in
+                // the edit-mode deterministic capture.
+                heightOffset = 2.1f, lookHeight = 1.3f, fixedEV = 5.5f, interiorAnchors = true,
+            },
+            // Midnight vista: moon, stars, aurora, emissive trims.
+            ["night_sky"] = new Bookmark { pos = new Vector2(900f, 1250f), lookAt = new Vector2(500f, 3500f), heightOffset = 25f, timeOfDay01 = 0f, fixedEV = 4.5f },
+            // Civil dusk down-valley: the ringed planet sits at azimuth 48, dead
+            // center of the vista framing toward Beta.
+            ["planet_vista"] = new Bookmark { pos = new Vector2(900f, 1250f), lookAt = new Vector2(3200f, 3100f), heightOffset = 25f, timeOfDay01 = 0.80f, fixedEV = 10f },
+            ["storm"] = new Bookmark { pos = new Vector2(852f, 941f), lookAt = new Vector2(900f, 1000f), heightOffset = 22f, lookHeight = 4f, stormWeight01 = 1f, fixedEV = 10.8f, scenario = "storm" },
+            ["landmark"] = new Bookmark
+            {
+                pos = AlphaLocal(-90f, 105f), lookAt = AlphaLocal(-28f, 18f),
+                heightOffset = 8f, lookHeight = 22f,
+                // KNOWN, DELIBERATELY NOT FIXED: this lookup always fails. SceneForge's Group()
+                // leaves the landmark's own transform at the world origin while its masts sit at
+                // the base, so FindNear measures 1345 m from SiteA against a 300 m limit and the
+                // capture falls back to pos/lookAt below. The same bug exists in the HDRP project,
+                // so both this shot and the HDRP_Reference plate frame the identical fallback —
+                // fixing it here alone would reframe URP and invalidate the comparison. Fix it in
+                // both projects and re-shoot the reference plate together, or not at all.
+                frameObjectName = "Alpha Communications Spire",
+                frameCamOffset = AlphaRight * -80f + AlphaFwd * 80f,
+            },
+            ["primary_route"] = new Bookmark
+            {
+                pos = AlphaLocal(0f, 150f), lookAt = AlphaLocal(0f, 520f),
+                heightOffset = 5f, lookHeight = 14f,
+            },
+            // 1P viewmodel read against a real scene: player on the Alpha gate
+            // track (base-local (12,70)) aiming down-valley toward Beta — gate
+            // barriers + wall ring in midground, valley haze + sky beyond, sun
+            // (az 210) almost directly behind the camera (look az ~48).
+            ["weapon_pov"] = new Bookmark
+            {
+                pos = AlphaLocal(12f, 70f), lookAt = new Vector2(3200f, 3100f),
+                heightOffset = 1.7f, lookHeight = 10f, pov = PovMode.FirstPerson,
+            },
+            // Chase-cam 3P body in open sunlight outside the hall's door (sun)
+            // side — base-local (20,-60), clear of the building's NE-cast shadow —
+            // with the bunker facade ~35 m ahead in midground. The chase offset
+            // keeps the body ~4.6 m from the lens, back-lit side toward camera.
+            ["thirdperson"] = new Bookmark
+            {
+                pos = AlphaLocal(20f, -60f), lookAt = AlphaLocal(0f, -32f),
+                heightOffset = 0f, lookHeight = 6f, pov = PovMode.ThirdPerson,
+            },
+        };
+
+        internal static void Run()
+        {
+            string filter = ReadArg("-bookmark");
+
+            EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+
+            // APV streams a couple of cells per rendered frame by default. A capture run
+            // renders only a handful of warmup frames per bookmark, so whether the base's
+            // probe cells are resident by a given capture is a race — measured as bimodal
+            // interior_hall results (1.13 loaded vs 0.28 not). Load everything up front.
+            UnityEngine.Rendering.ProbeReferenceVolume.instance.loadMaxCellsPerFrame = true;
+
+            Terrain terrain = Terrain.activeTerrain;
+            if (terrain == null)
+                throw new InvalidOperationException("No active Terrain in " + ScenePath);
+
+            string outDir = Path.Combine(Forge.ProjectRoot, "Screenshots");
+            Directory.CreateDirectory(outDir);
+
+            foreach (var kv in Bookmarks)
+            {
+                if (filter != null && !string.Equals(filter, kv.Key, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                Capture(kv.Key, kv.Value, terrain, outDir);
+            }
+        }
+
+        static string ReadArg(string flag)
+        {
+            string[] args = Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length - 1; i++)
+                if (string.Equals(args[i], flag, StringComparison.OrdinalIgnoreCase))
+                    return args[i + 1];
+            return null;
+        }
+
+        static Vector3 OnTerrain(Terrain t, Vector2 xz, float offset)
+        {
+            var probe = new Vector3(xz.x, 0f, xz.y);
+            float y = t.SampleHeight(probe) + t.transform.position.y + offset;
+            return new Vector3(xz.x, y, xz.y);
+        }
+
+        static void Capture(string name, Bookmark bm, Terrain terrain, string outDir)
+        {
+            var quality = Resources.Load<VisualQualityProfile>(
+                "Data/Presentation/VisualQuality_" + bm.qualityTier);
+            if (quality != null) quality.Apply();
+            BookmarkState state = BookmarkState.Apply(bm);
+            GameObject go = null;
+            GameObject povPlayer = null;
+            RenderTexture rt = null;
+            Texture2D tex = null;
+            try
+            {
+                go = new GameObject("TarsiegeScreenshotCam");
+                var cam = go.AddComponent<Camera>();
+                cam.fieldOfView = 60f;
+                cam.nearClipPlane = 0.1f;
+                cam.farClipPlane = 8000f;
+
+                var hd = go.AddComponent<UniversalAdditionalCameraData>();
+                try
+                {
+                    hd.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
+                    hd.antialiasingQuality = AntialiasingQuality.High;
+                    hd.renderPostProcessing = true;
+                }
+                catch (Exception e)
+                {
+                    Debug.LogWarning("[Forge] Could not enable AA on screenshot camera: " + e.Message);
+                }
+
+                Vector2 posXz = bm.pos, lookXz = bm.lookAt;
+                if (!string.IsNullOrEmpty(bm.frameObjectName))
+                {
+                    Transform frameTarget = FindNear(bm.frameObjectName, SiteA, 300f);
+                    if (frameTarget != null)
+                    {
+                        lookXz = new Vector2(frameTarget.position.x, frameTarget.position.z);
+                        posXz = lookXz + bm.frameCamOffset;
+                    }
+                    else
+                        Debug.LogWarning("[Forge] bookmark '" + name + "': frame object '" +
+                                         bm.frameObjectName +
+                                         "' not found; using fallback coordinates.");
+                }
+
+                Vector3 camPos = OnTerrain(terrain, posXz, bm.heightOffset);
+                Vector3 camLook = OnTerrain(terrain, lookXz, bm.lookHeight);
+
+                if (bm.interiorAnchors && TryInteriorFraming(out Vector3 aPos, out Vector3 aLook))
+                {
+                    camPos = aPos;
+                    camLook = aLook;
+                }
+
+                povPlayer = bm.pov != PovMode.None
+                    ? SpawnPovPlayer(bm, terrain, ref camPos, ref camLook)
+                    : null;
+
+                go.transform.position = camPos;
+                go.transform.LookAt(camLook);
+
+                // BookmarkState.Apply ran before this camera existed, so SkyDirector evaluated
+                // ambient from Camera.main's position. Anything position-dependent — above all the
+                // interior ambient zones — was therefore measured at the wrong place. Re-apply now
+                // that the capture camera is where it will actually shoot from.
+                state.ReapplySky();
+
+                rt = new RenderTexture(CaptureWidth, CaptureHeight, 24, RenderTextureFormat.ARGB32);
+                rt.Create();
+                cam.targetTexture = rt;
+
+                // One render before re-applying: URP instantiates renderer features lazily, on the
+                // first render through a pipeline asset. Until that happens there is no atmosphere
+                // feature for SkyDirector to drive, so the first bookmark of a run captured with
+                // every fog and contact-shadow uniform still at zero — silently unfogged, while
+                // every later bookmark was correct.
+                cam.Render();
+                state.ReapplySky();
+
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                for (int i = 0; i < Warmup; i++)
+                    cam.Render();
+                watch.Stop();
+                Debug.Log("[Forge] bookmark '" + name + "': " +
+                          (watch.Elapsed.TotalMilliseconds / Warmup).ToString("F1") +
+                          " ms/frame over " + Warmup + " warmup renders");
+
+                RenderTexture prevActive = RenderTexture.active;
+                RenderTexture.active = rt;
+                tex = new Texture2D(CaptureWidth, CaptureHeight, TextureFormat.RGBA32, false);
+                tex.ReadPixels(new Rect(0, 0, CaptureWidth, CaptureHeight), 0, 0);
+                tex.Apply();
+                RenderTexture.active = prevActive;
+
+                string outPath = Path.Combine(outDir, name + ".png");
+                File.WriteAllBytes(outPath, tex.EncodeToPNG());
+                string csvPath = Path.Combine(outDir, "visual_regression.csv");
+                if (!File.Exists(csvPath))
+                    File.WriteAllText(csvPath,
+                        "bookmark,scenario,quality,width,height,warmup_ms_per_frame,fixed_ev,storm\n");
+                File.AppendAllText(csvPath,
+                    $"{name},{bm.scenario},{bm.qualityTier},{CaptureWidth},{CaptureHeight}," +
+                    $"{watch.Elapsed.TotalMilliseconds / Warmup:0.00},{bm.fixedEV:0.0}," +
+                    $"{(float.IsNaN(bm.stormWeight01) ? 0f : bm.stormWeight01):0.00}\n");
+                Forge.Ok(outPath);
+            }
+            finally
+            {
+                if (tex != null) UnityEngine.Object.DestroyImmediate(tex);
+                if (rt != null)
+                {
+                    rt.Release();
+                    UnityEngine.Object.DestroyImmediate(rt);
+                }
+                if (go != null) UnityEngine.Object.DestroyImmediate(go);
+                if (povPlayer != null) UnityEngine.Object.DestroyImmediate(povPlayer);
+                state?.Restore();
+            }
+        }
+
+        // -------------------------------------------------------- interior framing
+
+        /// <summary>
+        /// Frame the interior shot from the ArchitectureForge anchors when the v2
+        /// building is in the scene: camera INSIDE the generator hall, ~11.5 m
+        /// behind the GenL/GenR pair on the rear-wall side (anchors sit at
+        /// building-local z 18; the hall spans z 4..31.6), eye height 1.7 above
+        /// the 0.4 floor the anchors sit on, looking across both generators
+        /// toward the corridor door with a slight down-angle. Falls back to
+        /// fixed coordinates.
+        /// </summary>
+        static bool TryInteriorFraming(out Vector3 camPos, out Vector3 camLook)
+        {
+            camPos = default;
+            camLook = default;
+            Transform door = FindNear("Anchor_DoorMain", SiteA, 300f);
+            Transform genL = FindNear("Anchor_GenL", SiteA, 300f);
+            Transform genR = FindNear("Anchor_GenR", SiteA, 300f);
+            if (door == null || genL == null || genR == null) return false;
+
+            Vector3 mid = (genL.position + genR.position) * 0.5f; // y = floor top
+            Vector3 toCorridor = door.position - mid;
+            toCorridor.y = 0f;
+            if (toCorridor.sqrMagnitude < 1f) return false;
+            toCorridor.Normalize();
+            camPos = mid - toCorridor * 11.5f + Vector3.up * 1.7f;
+            camLook = mid + toCorridor * 8f + Vector3.up * 0.9f;
+            return true;
+        }
+
+        static Transform FindNear(string objectName, Vector2 nearXz, float maxDist)
+        {
+            foreach (var t in UnityEngine.Object.FindObjectsByType<Transform>(
+                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                if (t.name != objectName) continue;
+                Vector2 xz = new Vector2(t.position.x, t.position.z);
+                if (Vector2.Distance(xz, nearXz) <= maxDist) return t;
+            }
+            return null;
+        }
+
+        // ------------------------------------------------------------- player pov
+
+        /// <summary>
+        /// Bakes a rig into its idle pose for a still. Edit mode runs no Animator, so
+        /// a freshly instantiated character stands in bind pose — arms out sideways,
+        /// and for the 1P rig that means a T-pose wrapped around the camera. Both the
+        /// FP and TP clip sets are humanoid, so the same sampling the Animation window
+        /// uses gives us the real pose here; the sampled local TRS is read back and
+        /// re-applied after leaving animation mode, because StopAnimationMode would
+        /// otherwise restore the bind pose out from under the capture.
+        ///
+        /// Clips only: the animation.rigging layer (the foregrip IK that pulls the off
+        /// hand onto the weapon) is NOT applied. RigBuilder.Evaluate re-runs the whole
+        /// graph, and with no controller playing in edit mode that resets the pose we
+        /// just sampled — so these stills show the left hand where the raw clip puts it,
+        /// which in 1P is noticeably higher and further out than it sits in play mode.
+        /// Non-fatal — a rig that will not sample simply keeps its bind pose.
+        /// </summary>
+        static bool PoseIdle(Transform rigRoot, string clipDir, string clipBaseName)
+        {
+            if (rigRoot == null) return false;
+
+            // Pick the humanoid Animator by avatar, not by hierarchy order: the weapon
+            // viewmodels parented under the sockets are model prefabs and carry their
+            // own (generic, avatar-less) Animators.
+            Animator animator = null;
+            foreach (var a in rigRoot.GetComponentsInChildren<Animator>(true))
+                if (a.avatar != null && a.avatar.isHuman) { animator = a; break; }
+            if (animator == null)
+            {
+                Debug.LogWarning("[Forge] pov bookmark: no humanoid Animator under '" +
+                                 rigRoot.name + "' — rig stays in bind pose.");
+                return false;
+            }
+
+            AnimationClip clip = null;
+            foreach (UnityEngine.Object o in
+                     AssetDatabase.LoadAllAssetsAtPath(clipDir + clipBaseName + ".anim.fbx"))
+                if (o is AnimationClip c && !c.name.StartsWith("__preview__")) { clip = c; break; }
+            if (clip == null)
+            {
+                Debug.LogWarning("[Forge] pov bookmark: idle clip '" + clipBaseName +
+                                 "' not found — rig stays in bind pose.");
+                return false;
+            }
+
+            GameObject go = animator.gameObject;
+            Transform[] bones = go.GetComponentsInChildren<Transform>(true);
+            var pos = new Vector3[bones.Length];
+            var rot = new Quaternion[bones.Length];
+            var scale = new Vector3[bones.Length];
+
+            try
+            {
+                AnimationMode.StartAnimationMode();
+                AnimationMode.BeginSampling();
+                AnimationMode.SampleAnimationClip(go, clip, 0f);
+                AnimationMode.EndSampling();
+                for (int i = 0; i < bones.Length; i++)
+                {
+                    pos[i] = bones[i].localPosition;
+                    rot[i] = bones[i].localRotation;
+                    scale[i] = bones[i].localScale;
+                }
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[Forge] pov bookmark: could not sample '" + clipBaseName +
+                                 "' (" + e.Message + ") — rig stays in bind pose.");
+                return false;
+            }
+            finally
+            {
+                if (AnimationMode.InAnimationMode()) AnimationMode.StopAnimationMode();
+            }
+
+            for (int i = 0; i < bones.Length; i++)
+            {
+                bones[i].localPosition = pos[i];
+                bones[i].localRotation = rot[i];
+                bones[i].localScale = scale[i];
+            }
+
+            // Mirror PlayerAnimationDriver.AimWeaponSocket: at runtime the 3P weapon's
+            // rotation is locked to the aim vector every LateUpdate, so a still that
+            // used the baked hand-relative rotation would show a weapon angle the game
+            // never renders. Level aim here — these bookmarks look at the horizon.
+            Transform socket = FindDeep(rigRoot, "WeaponSocket_R");
+            if (socket != null)
+            {
+                Vector3 aim = rigRoot.forward;
+                if (aim.sqrMagnitude > 1e-6f)
+                    socket.rotation = Quaternion.LookRotation(aim, Vector3.up);
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Instantiate the Player prefab (edit mode: no Awake/Update runs) for the
+        /// weapon_pov / thirdperson bookmarks and reposition the camera around it.
+        /// Trail/particle children are force-cleared so nothing can streak the
+        /// frame, and each branch bakes its rig into the matching idle pose via
+        /// PoseIdle so the shot shows what the player actually sees rather than a
+        /// bind-pose T. Returns the temporary instance (caller destroys it).
+        /// </summary>
+        static GameObject SpawnPovPlayer(Bookmark bm, Terrain terrain,
+            ref Vector3 camPos, ref Vector3 camLook)
+        {
+            var prefab = Resources.Load<GameObject>(TarsiegePaths.PlayerPrefabDir + "Player");
+            if (prefab == null)
+            {
+                Debug.LogWarning("[Forge] pov bookmark: Player prefab missing; capturing scene only.");
+                return null;
+            }
+
+            Vector3 feet = OnTerrain(terrain, bm.pos, 0f);
+            Vector3 lookTarget = OnTerrain(terrain, bm.lookAt, bm.lookHeight);
+            Vector3 fwd = lookTarget - feet;
+            fwd.y = 0f;
+            Quaternion yaw = fwd.sqrMagnitude > 0.01f
+                ? Quaternion.LookRotation(fwd.normalized)
+                : Quaternion.identity;
+
+            var player = UnityEngine.Object.Instantiate(prefab, feet, yaw);
+            player.name = "PovPlayer";
+
+            // Nothing pooled/emissive may streak a still: kill trails (SkiTrail is
+            // forged emitting=false + point-free, but stay safe against drift) and
+            // stop the jetpack particle systems.
+            foreach (var tr in player.GetComponentsInChildren<TrailRenderer>(true))
+            {
+                tr.emitting = false;
+                tr.Clear();
+            }
+            foreach (var ps in player.GetComponentsInChildren<ParticleSystem>(true))
+                ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+            Transform body = FindDeep(player.transform, "ThirdPersonBody");
+            Transform arms = FindDeep(player.transform, "FirstPersonRig");
+            Transform rig = FindDeep(player.transform, "CameraRig");
+
+            if (bm.pov == PovMode.FirstPerson)
+            {
+                // Body casts shadows only (matches CameraModeController 1P policy).
+                if (body != null)
+                    foreach (var r in body.GetComponentsInChildren<Renderer>(true))
+                        r.shadowCastingMode = ShadowCastingMode.ShadowsOnly;
+                if (arms != null)
+                {
+                    // Arms + viewmodel, posed: without PoseIdle the skinned arms sit
+                    // in bind pose wrapped around the camera and render as stray
+                    // near-plane slivers, so a failed sample hides them instead.
+                    Transform armsModel = FindDeep(arms, "Arms");
+                    bool posed = PoseIdle(arms, CharacterPaths.FpClipDir, "Firstperson--Idle");
+                    if (armsModel != null)
+                        foreach (var r in armsModel.GetComponentsInChildren<Renderer>(true))
+                            r.enabled = posed;
+                    Transform socket = FindDeep(arms, "ViewmodelSocket");
+                    if (socket != null)
+                        foreach (var r in socket.GetComponentsInChildren<Renderer>(true))
+                            r.enabled = true;
+                    ActivateFirstViewmodel(arms, "VM_");
+                }
+                Vector3 eye = rig != null ? rig.position : feet + Vector3.up * 1.7f;
+                camPos = eye;
+                camLook = eye + yaw * Vector3.forward * 30f + Vector3.up * 1.5f;
+            }
+            else // ThirdPerson
+            {
+                if (arms != null)
+                    foreach (var r in arms.GetComponentsInChildren<Renderer>(true))
+                        r.enabled = false;
+                if (body != null)
+                {
+                    foreach (var r in body.GetComponentsInChildren<Renderer>(true))
+                    {
+                        r.enabled = true;
+                        r.shadowCastingMode = ShadowCastingMode.On;
+                    }
+                    PoseIdle(body, CharacterPaths.TpClipDir, "Stand--Idle");
+                    ActivateFirstViewmodel(body, "W3P_");
+                }
+                camPos = feet + yaw * new Vector3(0.6f, 1.9f, -4.6f);
+                camLook = feet + Vector3.up * 1.5f + yaw * Vector3.forward * 4f;
+            }
+            return player;
+        }
+
+        /// <summary>
+        /// Activate a representative viewmodel child. Prefers the Spinfusor — it is
+        /// slot 1 of the default loadout and the hero model, so it is what a POV shot
+        /// should actually show; tf_weapon_a is the fallback.
+        /// </summary>
+        static void ActivateFirstViewmodel(Transform root, string prefix)
+        {
+            // Hide every variant first — the same one-of-N contract ViewmodelController
+            // enforces at runtime. Without this, whichever variant the prefab ships
+            // active (tf_weapon_a) renders on top of the one selected here, and the POV
+            // shot shows two weapons overlapping.
+            foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                if (t.name.StartsWith(prefix, StringComparison.Ordinal))
+                    t.gameObject.SetActive(false);
+
+            Transform preferred = FindDeep(root, prefix + "weapon_spinfusor") ??
+                                  FindDeep(root, prefix + "tf_weapon_a");
+            if (preferred != null)
+            {
+                preferred.gameObject.SetActive(true);
+                return;
+            }
+            foreach (var t in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (!t.name.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                t.gameObject.SetActive(true);
+                return;
+            }
+        }
+
+        static Transform FindDeep(Transform t, string childName)
+        {
+            for (int i = 0; i < t.childCount; i++)
+            {
+                Transform c = t.GetChild(i);
+                if (c.name == childName) return c;
+                Transform found = FindDeep(c, childName);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        // ---------------------------------------------------------- bookmark state
+
+        /// <summary>
+        /// Captures + restores everything a bookmark mutates: exposure mode/EV,
+        /// SkyDirector time-of-day + storm weight, or (fallback) the sun transform.
+        /// The scene itself is never saved, but restore keeps multi-bookmark runs
+        /// independent of dictionary order.
+        /// </summary>
+        class BookmarkState
+        {
+            // Exposure pin. URP has no Exposure override; UrpExposure maps the bookmark's
+            // HDRP EV onto ColorAdjustments.postExposure so shots stay deterministic.
+            ColorAdjustments _exposure;
+            bool _postOverride;
+            float _post;
+
+            // SkyDirector (Wave-2 parallel class; null-tolerant).
+            SkyDirector _sky;
+            float _skyTime;
+            float _skyStorm;
+            bool _skyTouched;
+
+            // Legacy sun override / no-director fallback.
+            Light _sun;
+            Quaternion _sunRotation;
+            float _sunTemperature;
+            bool _sunUseTemperature;
+            bool _sunTouched;
+
+            public static BookmarkState Apply(Bookmark bm)
+            {
+                var state = new BookmarkState();
+                state.PinExposure(bm.fixedEV);
+
+                // Always drive SkyDirector, even for bookmarks that name no time of day. It owns
+                // the skybox, the sun pose, ambient intensity and the interior ambient zones, so a
+                // capture that skips it inherits whatever the previously captured bookmark happened
+                // to leave behind — order-dependent, and the reason interior_hall never responded
+                // to interior lighting changes. Bookmarks without a timeOfDay01 simply keep
+                // SkyDirector's own clock, which is the scene's forged default.
+                const bool wantsSky = true;
+                if (state.TryApplySkyDirector(bm))
+                {
+                    // A sunEuler alongside a time of day is an azimuth override: SkyDirector's
+                    // yaw is a fixed function of its clock, so a bookmark that wants the sun in a
+                    // particular compass direction has to re-pose the light afterwards. Under HDRP
+                    // posing the sun was enough on its own because PhysicallyBasedSky read the
+                    // light; in URP the skybox and ambient are SkyDirector's alone, so the clock
+                    // has to be set first or the sky stays at whatever the last bookmark left.
+                    if (bm.sunEuler.HasValue) state.ApplySunFallback(bm);
+                    return state;
+                }
+
+                if (wantsSky || bm.sunEuler.HasValue)
+                    state.ApplySunFallback(bm);
+                return state;
+            }
+
+            void PinExposure(float ev)
+            {
+                var profile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(VolumeProfilePath);
+                if (profile == null)
+                {
+                    Debug.LogWarning("[Forge] bookmark: volume profile not found at " +
+                                     VolumeProfilePath);
+                    return;
+                }
+                if (!profile.TryGet(out ColorAdjustments color))
+                    color = profile.Add<ColorAdjustments>(true);
+                _exposure = color;
+                _postOverride = color.postExposure.overrideState;
+                _post = color.postExposure.value;
+
+                UrpExposure.Pin(profile, ev);
+            }
+
+            /// <summary>
+            /// Re-run SkyDirector once the capture camera is in position, so camera-dependent
+            /// state (interior ambient zones, sky anchor) is evaluated where the shot is taken.
+            /// </summary>
+            public void ReapplySky()
+            {
+                if (!_skyTouched || _sky == null) return;
+                try { _sky.ApplyImmediate(); }
+                catch (Exception e)
+                {
+                    Debug.LogWarning("[Forge] bookmark: SkyDirector re-apply failed: " + e.Message);
+                }
+            }
+
+            bool TryApplySkyDirector(Bookmark bm)
+            {
+                try
+                {
+                    SkyDirector sky = SkyDirector.Instance;
+                    if (sky == null)
+                        sky = UnityEngine.Object.FindFirstObjectByType<SkyDirector>(
+                            FindObjectsInactive.Include);
+                    if (sky == null) return false;
+
+                    _sky = sky;
+                    _skyTime = sky.TimeOfDay01;
+                    _skyStorm = sky.StormWeight01;
+                    if (!float.IsNaN(bm.timeOfDay01)) sky.TimeOfDay01 = bm.timeOfDay01;
+                    if (!float.IsNaN(bm.stormWeight01)) sky.StormWeight01 = bm.stormWeight01;
+                    sky.ApplyImmediate();
+                    _skyTouched = true;
+                    return true;
+                }
+                catch (Exception e)
+                {
+                    Debug.LogWarning("[Forge] bookmark: SkyDirector drive failed (" + e.Message +
+                                     "); falling back to sun override.");
+                    _sky = null;
+                    _skyTouched = false;
+                    return false;
+                }
+            }
+
+            /// <summary>Manual sun pose when no SkyDirector is available.</summary>
+            void ApplySunFallback(Bookmark bm)
+            {
+                // Prefer SkyDirector's own sun. "First directional light in the scene" is
+                // arbitrary order and can land on the moon or the fill light, in which case
+                // posing it changes the frame not at all.
+                SkyDirector sky = _sky ?? SkyDirector.Instance ??
+                                  UnityEngine.Object.FindFirstObjectByType<SkyDirector>(
+                                      FindObjectsInactive.Include);
+                Light sun = sky != null ? sky.sunLight : null;
+                if (sun == null)
+                {
+                    foreach (Light light in UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None))
+                    {
+                        if (light.type != LightType.Directional) continue;
+                        sun = light;
+                        break;
+                    }
+                }
+                if (sun != null)
+                {
+                    _sun = sun;
+                    _sunRotation = sun.transform.rotation;
+                    _sunTemperature = sun.colorTemperature;
+                    _sunUseTemperature = sun.useColorTemperature;
+                }
+                if (_sun == null)
+                {
+                    Debug.LogWarning("[Forge] bookmark: no directional light found in scene.");
+                    return;
+                }
+
+                Vector3 euler;
+                float tempK;
+                if (bm.sunEuler.HasValue)
+                {
+                    euler = bm.sunEuler.Value;
+                    tempK = bm.sunTempK > 0f ? bm.sunTempK : 4200f;
+                }
+                else
+                {
+                    // Crude SkyDirector-less approximation of the TOD curve
+                    // (elevation -28..62 over the half-day sine).
+                    float t = float.IsNaN(bm.timeOfDay01) ? 0.42f : bm.timeOfDay01;
+                    float elevation = -28f + 90f * Mathf.Sin(Mathf.PI * t);
+                    euler = new Vector3(elevation, 210f, 0f);
+                    tempK = elevation < 15f ? 2600f : 5500f;
+                }
+                _sun.transform.rotation = Quaternion.Euler(euler);
+                _sun.useColorTemperature = true;
+                _sun.colorTemperature = tempK;
+                _sunTouched = true;
+            }
+
+            public void Restore()
+            {
+                if (_exposure != null)
+                {
+                    _exposure.postExposure.overrideState = _postOverride;
+                    _exposure.postExposure.value = _post;
+                }
+                if (_skyTouched && _sky != null)
+                {
+                    try
+                    {
+                        _sky.TimeOfDay01 = _skyTime;
+                        _sky.StormWeight01 = _skyStorm;
+                        _sky.ApplyImmediate();
+                    }
+                    catch (Exception e)
+                    {
+                        Debug.LogWarning("[Forge] bookmark: SkyDirector restore failed: " + e.Message);
+                    }
+                }
+                if (_sunTouched && _sun != null)
+                {
+                    _sun.transform.rotation = _sunRotation;
+                    _sun.colorTemperature = _sunTemperature;
+                    _sun.useColorTemperature = _sunUseTemperature;
+                }
+            }
+        }
+    }
+}

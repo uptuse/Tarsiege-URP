@@ -1,0 +1,42 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 307f9f1f02fe9438ea37449d112d6dfe, type: 3}
+  m_Name: LaserRifle
+  m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.HitscanWeaponDef
+  displayName: Laser Rifle
+  weaponId: LaserRifle
+  reticleId: sniper
+  fireInterval: 1
+  energyCostPerShot: 0
+  ammoType: 
+  maxAmmo: 0
+  ammoPerShot: 1
+  viewmodelId: tf_sniper_a
+  inheritFactor: 0
+  muzzleFlashPrefab: {fileID: 2641233577360727392, guid: 97b2e3ea4b7004294a61d4aa0fa5e27c, type: 3}
+  fireSound: {fileID: 8300000, guid: 42eb894f08ddb4c4bb1be612e9d1efab, type: 3}
+  damage: 20
+  damageType: 2
+  impulseNs: 100
+  range: 2000
+  pelletCount: 1
+  automatic: 0
+  spinupSeconds: 0
+  spreadDegrees: 0
+  spreadBloomPerSecond: 0
+  spreadDecayPerSecond: 4
+  maxSpreadDegrees: 0
+  energyScaled: 1
+  minEnergyToFire: 15
+  backstab: 0
+  tracerFxName: FX_Tracer
+  impactFxName: FX_Impact

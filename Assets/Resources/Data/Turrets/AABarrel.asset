@@ -1,0 +1,29 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3cf08a948fd9244f385a629671441ed0, type: 3}
+  m_Name: AABarrel
+  m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.TurretBarrelDef
+  displayName: AA Sentry
+  barrelId: AABarrel
+  projectile: {fileID: 11400000, guid: 05f3a58df6d0048a48416f2ac7e6d199, type: 2}
+  range: 350
+  fireInterval: 0.67
+  energyPerShot: 2
+  traverseYawSpeed: 120
+  pitchSpeed: 90
+  minPitch: -10
+  maxPitch: 85
+  aimToleranceDegrees: 3
+  preference: 1
+  preferenceMultiplier: 3
+  useBallisticArc: 0
+  minRange: 0

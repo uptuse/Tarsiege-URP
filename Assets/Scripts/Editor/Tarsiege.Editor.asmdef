@@ -1,0 +1,28 @@
+{
+    "name": "Tarsiege.Editor",
+    "rootNamespace": "Tarsiege.EditorBuild",
+    "references": [
+        "Tarsiege.Runtime",
+        "Unity.InputSystem",
+        "Unity.Cinemachine",
+        "Unity.ProBuilder",
+        "Unity.ProBuilder.Editor",
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Unity.RenderPipelines.Universal.Editor",
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.RenderPipelines.Core.Editor",
+        "Unity.Mathematics",
+        "Unity.Animation.Rigging"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

@@ -1,0 +1,980 @@
+using System;
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Tarsiege.EditorBuild
+{
+    /// <summary>
+    /// Bakes the "epic sky" dressing: two moon textures and meshes, a star cubemap
+    /// for PhysicallyBasedSky space emission (stars appear at night physically —
+    /// no star dome mesh), aurora ribbon meshes + noise, and the HDRP/Unlit
+    /// transparent materials (fog disabled) they render with.
+    /// Everything is assembled into a camera-anchored SkyRig prefab that SceneForge
+    /// instantiates and SkyDirector (runtime) animates. Deterministic (fixed seeds),
+    /// idempotent (delete-then-create per asset).
+    /// </summary>
+    internal static class SkyForge
+    {
+        const string TexDir = "Assets/ThirdParty/Textures/Sky/";
+        const string MeshDir = "Assets/Meshes/Sky/";
+        const string MatDir = "Assets/Materials/Sky/";
+        const string RigPrefabPath = "Assets/Prefabs/Sky/SkyRig.prefab";
+        const string StarCubemapPath = TexDir + "star_space_cube.asset";
+        const string VolumeProfilePath = "Assets/Settings/TarsiegeVolumeProfile.asset";
+
+        // GameLayers.SkyObject. Kept literal so this forge has no dependency on the
+        // runtime layer table landing first; ProjectConfigurator names layer 15.
+        const int SkyObjectLayer = 15;
+
+        internal static void Run()
+        {
+            DeleteLegacyPlanetAssets();
+            BakeMoonAlbedo("moon_albedo_a", 211);
+            BakeMoonAlbedo("moon_albedo_b", 977);
+            BakeAuroraNoise();
+            BakeCloudCoverageMaps();
+            Cubemap stars = BakeStarCubemap();
+
+            BuildMeshes();
+            BuildMaterials();
+            AssignSpaceEmission(stars);
+            BuildSkyRigPrefab();
+        }
+
+        // ================================================================= textures
+
+        /// <summary>
+        /// The gas-giant planet + ring were cut after the v3 playtest (they crowded
+        /// the sky; dusk/night now leans on moons + aurora + stars). Delete their
+        /// stale bakes so a re-forge leaves no orphaned assets. Silent when gone.
+        /// </summary>
+        static void DeleteLegacyPlanetAssets()
+        {
+            string[] legacy =
+            {
+                TexDir + "planet_albedo.png",
+                TexDir + "planet_ring.png",
+                MeshDir + "planet_sphere.asset",
+                MeshDir + "ring_annulus.asset",
+                MatDir + "M_Planet.mat",
+                MatDir + "M_PlanetRing.mat",
+            };
+            foreach (string path in legacy)
+                if (AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(path) != null)
+                    AssetDatabase.DeleteAsset(path);
+        }
+
+        /// <summary>Grey cratered moon, 1024^2, terminator shading baked (unlit render).</summary>
+        static void BakeMoonAlbedo(string name, int seed)
+        {
+            const int W = 1024, H = 1024;
+            var px = new Color32[W * H];
+            var rng = new System.Random(seed);
+            const int craterCount = 70;
+            var cx = new float[craterCount];
+            var cy = new float[craterCount];
+            var cr = new float[craterCount];
+            for (int i = 0; i < craterCount; i++)
+            {
+                cx[i] = (float)rng.NextDouble();
+                cy[i] = (float)rng.NextDouble();
+                cr[i] = 0.006f + (float)rng.NextDouble() * 0.035f;
+            }
+            Vector3 light = new Vector3(-0.18f, 0.30f, 0.94f).normalized; // lon~0 lit: faces viewer after LookRotation
+
+            for (int y = 0; y < H; y++)
+            {
+                float v = y / (float)(H - 1);
+                float lat = (v - 0.5f) * Mathf.PI;
+                for (int x = 0; x < W; x++)
+                {
+                    float u = x / (float)(W - 1);
+                    float lon = u * 2f * Mathf.PI;
+                    float g = 0.52f + (TileableFbm(u, v, 8, 8, 2, seed) - 0.5f) * 0.28f;
+                    for (int i = 0; i < craterCount; i++)
+                    {
+                        float dx = Mathf.Abs(u - cx[i]);
+                        if (dx > 0.5f) dx = 1f - dx; // longitude wrap
+                        float dy = v - cy[i];
+                        float d = Mathf.Sqrt(dx * dx + dy * dy) / cr[i];
+                        if (d > 1.4f) continue;
+                        if (d < 0.8f) g *= 0.78f + 0.22f * d;                 // floor
+                        else if (d < 1.15f) g *= 1.18f;                        // rim
+                    }
+                    var n = new Vector3(Mathf.Cos(lat) * Mathf.Sin(lon), Mathf.Sin(lat),
+                                        Mathf.Cos(lat) * Mathf.Cos(lon));
+                    float ndl = Mathf.Max(0f, Vector3.Dot(n, light));
+                    g *= 0.05f + 0.95f * Mathf.Pow(ndl, 0.8f);
+                    byte b = (byte)Mathf.Clamp(Mathf.RoundToInt(g * 255f), 0, 255);
+                    px[y * W + x] = new Color32(b, b, (byte)Mathf.Min(255, b + 6), 255);
+                }
+            }
+            WriteTexture(name, W, H, px);
+        }
+
+        /// <summary>Tileable curtain noise for the scrolling aurora material, 512^2.</summary>
+        static void BakeAuroraNoise()
+        {
+            const int W = 512, H = 512;
+            var px = new Color32[W * H];
+            for (int y = 0; y < H; y++)
+            {
+                float v = y / (float)(H - 1);
+                for (int x = 0; x < W; x++)
+                {
+                    float u = x / (float)(W - 1);
+                    // Vertical striations (high x frequency) modulated by broad folds.
+                    float streaks = TileableFbm(u, v, 24, 3, 2, 311);
+                    float folds = TileableFbm(u, v, 4, 2, 2, 419);
+                    float g = Mathf.Clamp01(Mathf.Pow(streaks, 1.6f) * (0.45f + 0.9f * folds));
+                    byte b = (byte)Mathf.RoundToInt(g * 255f);
+                    px[y * W + x] = new Color32(b, b, b, 255);
+                }
+            }
+            WriteTexture("aurora_noise", W, H, px);
+        }
+
+        // ===================================================== cloud coverage maps
+
+        /// <summary>
+        /// Weather maps for HDRP VolumetricClouds in <b>Advanced</b> control mode: one
+        /// tileable greyscale coverage mask per cloud type (cumulus / altostratus /
+        /// cumulonimbus). HDRP's compute combines them into the packed cloud map that
+        /// drives where clouds exist and how tall they grow.
+        ///
+        /// These exist because Simple/preset mode has NO weather map — HDRP feeds the
+        /// raymarcher a 1x1 constant (coverage 0.9, one cloud type), so the entire sky
+        /// comes from a single 3D shape-noise octave at one scale. That is the uniform
+        /// "popcorn" ceiling: every cloud the same size, evenly spread, no clear lanes.
+        /// Real skies have coverage structure — clusters, gaps, wind-aligned streets,
+        /// and a size hierarchy — and that structure can only come from these maps.
+        ///
+        /// Sampled with a repeat sampler over the cloud domain, so every map must tile
+        /// seamlessly in both axes (TileableFbm guarantees that).
+        /// </summary>
+        static void BakeCloudCoverageMaps()
+        {
+            BakeCumulusMap();
+            BakeAltostratusMap();
+            BakeCumulonimbusMap();
+        }
+
+        /// <summary>
+        /// Fair-weather cumulus: the hero layer. Broad weather cells gate mid-scale
+        /// masses so roughly half the sky stays open blue, and the mass noise is
+        /// deliberately anisotropic (fx 9, fy 15) so clumps elongate into wind-aligned
+        /// cloud streets instead of isotropic blobs — the strongest photographic cue
+        /// that a cumulus field is real.
+        /// </summary>
+        static void BakeCumulusMap()
+        {
+            BakeCoverage("cloud_cumulus", 512, (u, v) =>
+            {
+                // Where weather is active at all: big soft cells, several km across.
+                // Gently modulates (0.55-1.35x) rather than gating — a strong gate here
+                // collapses the sky into two cloud "continents" with a dead zone between.
+                float cells = TileableFbm(u, v, 3, 2, 2, 1201);
+                // Individual cloud masses, stretched along X into wind-aligned streets.
+                // 3 octaves is what produces the size hierarchy: big masses with smaller
+                // puffs shed around them, instead of one uniform puff size everywhere.
+                float masses = TileableFbm(u, v, 9, 15, 3, 1301);
+                // Ragged mass edges so the coverage silhouette is not smooth.
+                float detail = TileableFbm(u, v, 20, 26, 2, 1409);
+
+                // Break the mass edges up before thresholding rather than after. Scaling
+                // the finished plateau would drag its edges down into the dead band
+                // described below, where they render as nothing instead of as soft edges.
+                float field = masses * (0.55f + 0.80f * cells) * (0.96f + 0.08f * detail);
+
+                // A near-BINARY plateau, and both numbers are measured, not taste.
+                // HDRP squares coverage when evaluating density, and the response to it
+                // is a cliff rather than a ramp — measured on this scene at 1500/4000:
+                //   coverage 0.60 -> 0.2% sky covered   (nothing at all)
+                //   coverage 0.70 -> 7.4%
+                //   coverage 0.80 -> 21.3%
+                //   coverage 0.85 -> 24.7%   <- peak
+                //   coverage 1.00 -> 22.3%   (saturated)
+                // So anything the map writes between ~0.05 and ~0.75 is wasted area: it
+                // is not "thin cloud", it is no cloud. The plateau therefore sits at the
+                // 0.85 peak and the shoulder is deliberately narrow to spend as little of
+                // the map as possible crossing the dead band.
+                //
+                // The map is mostly FILLED (~79% plateau, ~11% true holes) rather than
+                // half-and-half, and that was also measured rather than assumed: a 58%
+                // map rendered small, thin, scattered clouds, because chopping coverage
+                // up at this scale cuts the 3D shape noise off before it can grow a large
+                // coherent mass. Keeping the map mostly open lets the shape noise work at
+                // its own scale — big cumulus with real silhouettes — while the holes
+                // still supply large-scale weather variation that Simple mode's constant
+                // 0.9 cannot. On-screen this reads as roughly a third of the sky clouded.
+                return Mathf.Clamp01(Step01(0.32f, 0.41f, field) * 0.85f);
+            });
+        }
+
+        /// <summary>
+        /// Altostratus — used here as a TALL-CLOUD MASK, not as a visible veil.
+        ///
+        /// On its own this layer can never be seen: its values top out around 0.44, and
+        /// coverage below ~0.75 renders nothing (see the response curve on the cumulus
+        /// bake). What it actually does is flip the cloud TYPE wherever it overlaps
+        /// cumulus, and that raises HDRP's max cloud height from CUMULUS_ONLY (0.5 of the
+        /// altitude range) to the full 1.0. So this map is what decides which parts of
+        /// the sky get squat fair-weather puffs and which get clouds that tower through
+        /// the whole 4 km slab — the single strongest source of vertical variety.
+        /// ~35% footprint: a good mix of both, rather than a sky of uniform height.
+        /// </summary>
+        static void BakeAltostratusMap()
+        {
+            BakeCoverage("cloud_altostratus", 256, (u, v) =>
+            {
+                float sheet = TileableFbm(u, v, 2, 3, 3, 2207);
+                float fray = TileableFbm(u, v, 7, 11, 2, 2311);
+                float cov = Step01(0.62f, 0.88f, sheet);
+                return cov * (0.60f + 0.40f * fray) * 0.8f;
+            });
+        }
+
+        /// <summary>
+        /// Cumulonimbus towers, deliberately rare. HDRP gives cumulonimbus precedence
+        /// over every other type wherever its coverage is non-zero (and the multiplier
+        /// only gates it — it does not scale the height), so this map must be almost
+        /// entirely black or a couple of storm cells swallow the whole sky. The high
+        /// threshold leaves one or two isolated towers for vertical scale on the skyline.
+        /// </summary>
+        static void BakeCumulonimbusMap()
+        {
+            BakeCoverage("cloud_cumulonimbus", 256, (u, v) =>
+            {
+                // Thresholds sit just under this field's actual peak (~0.93) rather than
+                // at a round number: a 2x2 lattice FBM averages out and never reaches 0.8,
+                // so the obvious "> 0.8" cut silently yields a fully black map and no
+                // towers at all. This lands ~3% coverage at near-full amplitude — two
+                // isolated cells that grow to full height instead of a wide weak smear.
+                float cell = TileableFbm(u, v, 4, 3, 2, 4101);
+                return Step01(0.820f, 0.925f, cell) * 0.9f;
+            });
+        }
+
+        /// <summary>
+        /// Evaluate a coverage function over a tileable UV grid and write it as a
+        /// linear (non-sRGB), repeat-wrapped greyscale PNG. HDRP samples these as
+        /// Texture2D&lt;float&gt; — only the red channel is read.
+        /// </summary>
+        static void BakeCoverage(string name, int size, Func<float, float, float> coverage)
+        {
+            var px = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float v = y / (float)size; // no -1: the map wraps, so it must not repeat an edge row
+                for (int x = 0; x < size; x++)
+                {
+                    float u = x / (float)size;
+                    byte c = (byte)Mathf.Clamp(Mathf.RoundToInt(Mathf.Clamp01(coverage(u, v)) * 255f), 0, 255);
+                    px[y * size + x] = new Color32(c, c, c, 255);
+                }
+            }
+            WriteTexture(name, size, size, px);
+            ConfigureCoverageImport(TexDir + name + ".png");
+        }
+
+        /// <summary>
+        /// Coverage maps are data, not colour: sRGB would gamma-bend the thresholds and
+        /// Clamp wrap would seam the sky at the domain edge. Compression is off because
+        /// block artifacts in a coverage mask become visible cloud-edge stair-stepping.
+        /// </summary>
+        static void ConfigureCoverageImport(string path)
+        {
+            if (!(AssetImporter.GetAtPath(path) is TextureImporter ti))
+            {
+                Debug.LogWarning("[Forge] No TextureImporter at " + path + "; cloud map left at defaults.");
+                return;
+            }
+            ti.textureType = TextureImporterType.Default;
+            ti.sRGBTexture = false;
+            ti.wrapMode = TextureWrapMode.Repeat;
+            ti.filterMode = FilterMode.Bilinear;
+            ti.mipmapEnabled = false;
+            ti.textureCompression = TextureImporterCompression.Uncompressed;
+            ti.SaveAndReimport();
+        }
+
+        /// <summary>
+        /// ~3200 gaussian-splatted point stars in 3 brightness tiers + a faint milky
+        /// band, baked into an HDR cubemap asset assigned to
+        /// PhysicallyBasedSky.spaceEmissionTexture (here and in HdrpSetup).
+        /// </summary>
+        static Cubemap BakeStarCubemap()
+        {
+            const int N = 1024;
+            var faces = new Color[6][];
+            for (int f = 0; f < 6; f++)
+                faces[f] = new Color[N * N];
+
+            // Milky band: gaussian falloff around a tilted great circle, modulated
+            // by seam-free 3D value noise.
+            Vector3 bandNormal = new Vector3(0.35f, 0.85f, 0.4f).normalized;
+            for (int f = 0; f < 6; f++)
+            {
+                Color[] buf = faces[f];
+                for (int y = 0; y < N; y++)
+                for (int x = 0; x < N; x++)
+                {
+                    Vector3 dir = FaceDir(f, x, y, N);
+                    float d = Vector3.Dot(dir, bandNormal) / 0.16f;
+                    float band = Mathf.Exp(-d * d);
+                    if (band < 0.01f) continue;
+                    float n = ValueNoise3(dir * 9f) * 0.7f + ValueNoise3(dir * 23f) * 0.3f;
+                    float i = band * (0.015f + 0.08f * n * n);
+                    buf[y * N + x] = new Color(i * 0.75f, i * 0.82f, i, 0f);
+                }
+            }
+
+            var rng = new System.Random(4242);
+            const int starCount = 3200;
+            for (int s = 0; s < starCount; s++)
+            {
+                Vector3 dir = RandomOnSphere(rng);
+                double tier = rng.NextDouble();
+                float intensity = tier < 0.85 ? 0.4f + (float)rng.NextDouble() * 0.8f
+                    : tier < 0.98 ? 1.2f + (float)rng.NextDouble() * 1.8f
+                    : 3f + (float)rng.NextDouble() * 5f;
+                // Slight temperature variation: cool blue-white to warm.
+                float warm = (float)rng.NextDouble();
+                var c = new Color(Mathf.Lerp(0.75f, 1f, warm), Mathf.Lerp(0.85f, 0.95f, warm),
+                                  Mathf.Lerp(1f, 0.75f, warm)) * intensity;
+                DirToPixel(dir, N, out int face, out int px, out int py);
+                Splat(faces[face], N, px, py, c);
+            }
+
+            var cube = new Cubemap(N, TextureFormat.RGBAHalf, false) { name = "star_space_cube" };
+            for (int f = 0; f < 6; f++)
+                cube.SetPixels(faces[f], (CubemapFace)f);
+            cube.Apply(false, false); // stays readable so the asset serializes pixel data
+            Forge.CreateAsset(cube, StarCubemapPath);
+            return AssetDatabase.LoadAssetAtPath<Cubemap>(StarCubemapPath);
+        }
+
+        static void Splat(Color[] buf, int n, int x, int y, Color c)
+        {
+            for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                int px = x + dx, py = y + dy;
+                if (px < 0 || px >= n || py < 0 || py >= n) continue;
+                float w = (dx == 0 && dy == 0) ? 1f : (dx != 0 && dy != 0) ? 0.08f : 0.28f;
+                int i = py * n + px;
+                buf[i] += c * w;
+            }
+        }
+
+        // Standard cubemap face conventions (kept consistent with DirToPixel below;
+        // stars are isotropic so a global flip would be invisible anyway).
+        static Vector3 FaceDir(int face, int x, int y, int n)
+        {
+            float uc = 2f * (x + 0.5f) / n - 1f;
+            float vc = 2f * (y + 0.5f) / n - 1f;
+            switch (face)
+            {
+                case 0: return new Vector3(1f, -vc, -uc).normalized;   // +X
+                case 1: return new Vector3(-1f, -vc, uc).normalized;   // -X
+                case 2: return new Vector3(uc, 1f, vc).normalized;     // +Y
+                case 3: return new Vector3(uc, -1f, -vc).normalized;   // -Y
+                case 4: return new Vector3(uc, -vc, 1f).normalized;    // +Z
+                default: return new Vector3(-uc, -vc, -1f).normalized; // -Z
+            }
+        }
+
+        static void DirToPixel(Vector3 d, int n, out int face, out int x, out int y)
+        {
+            float ax = Mathf.Abs(d.x), ay = Mathf.Abs(d.y), az = Mathf.Abs(d.z);
+            float uc, vc, m;
+            if (ax >= ay && ax >= az)
+            {
+                m = ax;
+                if (d.x > 0) { face = 0; uc = -d.z / m; vc = -d.y / m; }
+                else { face = 1; uc = d.z / m; vc = -d.y / m; }
+            }
+            else if (ay >= az)
+            {
+                m = ay;
+                if (d.y > 0) { face = 2; uc = d.x / m; vc = d.z / m; }
+                else { face = 3; uc = d.x / m; vc = -d.z / m; }
+            }
+            else
+            {
+                m = az;
+                if (d.z > 0) { face = 4; uc = d.x / m; vc = -d.y / m; }
+                else { face = 5; uc = -d.x / m; vc = -d.y / m; }
+            }
+            x = Mathf.Clamp((int)((uc + 1f) * 0.5f * n), 0, n - 1);
+            y = Mathf.Clamp((int)((vc + 1f) * 0.5f * n), 0, n - 1);
+        }
+
+        static Vector3 RandomOnSphere(System.Random rng)
+        {
+            // Marsaglia gaussian triplet, normalized.
+            float G()
+            {
+                double u1 = 1.0 - rng.NextDouble(), u2 = rng.NextDouble();
+                return (float)(Math.Sqrt(-2.0 * Math.Log(u1)) * Math.Cos(2.0 * Math.PI * u2));
+            }
+            var v = new Vector3(G(), G(), G());
+            return v.sqrMagnitude < 1e-8f ? Vector3.up : v.normalized;
+        }
+
+        // ============================================================ noise helpers
+
+        /// <summary>GLSL-style smoothstep: 0 at edge0, 1 at edge1 (Mathf.SmoothStep
+        /// interpolates between its first two args instead — not what fades need).</summary>
+        static float Step01(float edge0, float edge1, float x)
+        {
+            float t = Mathf.Clamp01((x - edge0) / (edge1 - edge0));
+            return t * t * (3f - 2f * t);
+        }
+
+        static float Hash(int x, int y, int seed)
+        {
+            unchecked
+            {
+                int h = x * 374761393 + y * 668265263 + seed * 1442695041;
+                h = (h ^ (h >> 13)) * 1274126177;
+                return ((h ^ (h >> 16)) & 0x7fffffff) / (float)0x7fffffff;
+            }
+        }
+
+        /// <summary>Lattice value noise, wrapped modulo (fx, fy) — tiles in both axes.</summary>
+        static float TileableNoise(float u, float v, int fx, int fy, int seed)
+        {
+            float x = u * fx, y = v * fy;
+            int x0 = (int)Mathf.Floor(x), y0 = (int)Mathf.Floor(y);
+            float tx = Mathf.SmoothStep(0f, 1f, x - x0);
+            float ty = Mathf.SmoothStep(0f, 1f, y - y0);
+            int x1 = x0 + 1, y1 = y0 + 1;
+            float a = Hash(((x0 % fx) + fx) % fx, ((y0 % fy) + fy) % fy, seed);
+            float b = Hash(((x1 % fx) + fx) % fx, ((y0 % fy) + fy) % fy, seed);
+            float c = Hash(((x0 % fx) + fx) % fx, ((y1 % fy) + fy) % fy, seed);
+            float d = Hash(((x1 % fx) + fx) % fx, ((y1 % fy) + fy) % fy, seed);
+            return Mathf.Lerp(Mathf.Lerp(a, b, tx), Mathf.Lerp(c, d, tx), ty);
+        }
+
+        static float TileableFbm(float u, float v, int fx, int fy, int octaves, int seed)
+        {
+            float sum = 0f, amp = 0.5f, total = 0f;
+            for (int o = 0; o < octaves; o++)
+            {
+                sum += TileableNoise(u, v, fx << o, fy << o, seed + o * 101) * amp;
+                total += amp;
+                amp *= 0.5f;
+            }
+            return sum / total;
+        }
+
+        /// <summary>Trilinear 3D value noise (seam-free on the sphere; cubemap band).</summary>
+        static float ValueNoise3(Vector3 p)
+        {
+            int x0 = (int)Mathf.Floor(p.x), y0 = (int)Mathf.Floor(p.y), z0 = (int)Mathf.Floor(p.z);
+            float tx = Mathf.SmoothStep(0f, 1f, p.x - x0);
+            float ty = Mathf.SmoothStep(0f, 1f, p.y - y0);
+            float tz = Mathf.SmoothStep(0f, 1f, p.z - z0);
+            float Corner(int i, int j, int k) => Hash(x0 + i, (y0 + j) * 57, 811 + (z0 + k) * 113);
+            float c00 = Mathf.Lerp(Corner(0, 0, 0), Corner(1, 0, 0), tx);
+            float c10 = Mathf.Lerp(Corner(0, 1, 0), Corner(1, 1, 0), tx);
+            float c01 = Mathf.Lerp(Corner(0, 0, 1), Corner(1, 0, 1), tx);
+            float c11 = Mathf.Lerp(Corner(0, 1, 1), Corner(1, 1, 1), tx);
+            return Mathf.Lerp(Mathf.Lerp(c00, c10, ty), Mathf.Lerp(c01, c11, ty), tz);
+        }
+
+        static void WriteTexture(string name, int w, int h, Color32[] px)
+        {
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            tex.SetPixels32(px);
+            tex.Apply();
+            Forge.WritePngAndImport(TexDir + name + ".png", tex);
+            UnityEngine.Object.DestroyImmediate(tex);
+        }
+
+        // =================================================================== meshes
+
+        static void BuildMeshes()
+        {
+            SaveMesh("moon_sphere", UvSphere(0.5f, 24, 16));
+            SaveMesh("aurora_ribbon_a", AuroraRibbon(3, 0.20f));
+            SaveMesh("aurora_ribbon_b", AuroraRibbon(17, 0.32f));
+            SaveMesh("aurora_ribbon_c", AuroraRibbon(29, 0.14f));
+        }
+
+        static void SaveMesh(string name, Mesh mesh)
+        {
+            mesh.name = name;
+            Forge.CreateAsset(mesh, MeshDir + name + ".asset");
+        }
+
+        /// <summary>Unit-diameter UV sphere (radius passed for clarity), u = lon, v = lat.</summary>
+        static Mesh UvSphere(float radius, int lonSegs, int latSegs)
+        {
+            var v = new List<Vector3>();
+            var uv = new List<Vector2>();
+            var t = new List<int>();
+            for (int la = 0; la <= latSegs; la++)
+            {
+                float fv = la / (float)latSegs;
+                float lat = (fv - 0.5f) * Mathf.PI;
+                for (int lo = 0; lo <= lonSegs; lo++)
+                {
+                    float fu = lo / (float)lonSegs;
+                    float lon = fu * 2f * Mathf.PI;
+                    v.Add(new Vector3(Mathf.Cos(lat) * Mathf.Sin(lon), Mathf.Sin(lat),
+                                      Mathf.Cos(lat) * Mathf.Cos(lon)) * radius);
+                    uv.Add(new Vector2(fu, fv));
+                }
+            }
+            int stride = lonSegs + 1;
+            for (int la = 0; la < latSegs; la++)
+            for (int lo = 0; lo < lonSegs; lo++)
+            {
+                int a = la * stride + lo, b = a + 1, c = a + stride, d = c + 1;
+                t.Add(a); t.Add(c); t.Add(d);
+                t.Add(a); t.Add(d); t.Add(b);
+            }
+            return FinishMesh(v, uv, null, t);
+        }
+
+        /// <summary>
+        /// Unit aurora curtain: X = length [-0.5, 0.5], Y = height [0, 1], bowed in Z.
+        /// 40x8 grid; vertex alpha fades the top, bottom edge, and both ends.
+        /// </summary>
+        static Mesh AuroraRibbon(int seed, float bow)
+        {
+            const int lengthSegs = 40, heightSegs = 8;
+            var rng = new System.Random(seed);
+            float wobblePhase = (float)rng.NextDouble() * 10f;
+            var v = new List<Vector3>();
+            var uv = new List<Vector2>();
+            var col = new List<Color>();
+            var t = new List<int>();
+            for (int h = 0; h <= heightSegs; h++)
+            {
+                float fy = h / (float)heightSegs;
+                for (int l = 0; l <= lengthSegs; l++)
+                {
+                    float fx = l / (float)lengthSegs;
+                    float x = fx - 0.5f;
+                    float z = Mathf.Sin(fx * Mathf.PI) * bow
+                              + Mathf.Sin(fx * 9f + wobblePhase) * 0.03f;
+                    v.Add(new Vector3(x, fy, z));
+                    uv.Add(new Vector2(fx, fy));
+                    // Bright lower edge fading upward, soft ends.
+                    float aV = Step01(0f, 0.12f, fy) * (1f - Step01(0.25f, 1f, fy));
+                    float aH = Step01(0f, 0.12f, fx) * (1f - Step01(0.88f, 1f, fx));
+                    col.Add(new Color(1f, 1f, 1f, aV * aH));
+                }
+            }
+            int stride = lengthSegs + 1;
+            for (int h = 0; h < heightSegs; h++)
+            for (int l = 0; l < lengthSegs; l++)
+            {
+                int a = h * stride + l, b = a + 1, c = a + stride, d = c + 1;
+                t.Add(a); t.Add(c); t.Add(d);
+                t.Add(a); t.Add(d); t.Add(b);
+                t.Add(a); t.Add(d); t.Add(c); // back face
+                t.Add(a); t.Add(b); t.Add(d);
+            }
+            return FinishMesh(v, uv, col, t);
+        }
+
+        static Mesh FinishMesh(List<Vector3> v, List<Vector2> uv, List<Color> col, List<int> t)
+        {
+            var mesh = new Mesh();
+            if (v.Count > 65000)
+                mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+            mesh.SetVertices(v);
+            mesh.SetUVs(0, uv);
+            if (col != null) mesh.SetColors(col);
+            mesh.SetTriangles(t, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        // ================================================================ materials
+
+        static void BuildMaterials()
+        {
+            // HDRP/Unlit _UnlitColor is POST-exposure (display-relative): these
+            // ~0.3-1.5 values read the same at any EV — never physical nits.
+            CreateUnlit("M_Moon", TexDir + "moon_albedo_a.png",
+                Color.white * 1.1f, additive: false, sortPriority: -60);
+            CreateUnlit("M_Moon_B", TexDir + "moon_albedo_b.png",
+                Color.white * 1.0f, additive: false, sortPriority: -60);
+            // Aurora shows only at night (sun < -8°). 0.5: with the planet cut it
+            // carries the night-sky drama alongside the moons and stars.
+            CreateUnlit("M_Aurora", TexDir + "aurora_noise.png",
+                new Color(0.32f, 1f, 0.55f) * 0.5f, additive: true, sortPriority: -40,
+                doubleSided: true);
+            CreateUnlit("M_Contrail", null,
+                new Color(0.92f, 0.94f, 1f) * 1.5f, additive: false, sortPriority: -30,
+                alpha: 0.4f);
+            CreateUnlit("M_SkyStreak", null,
+                new Color(1f, 0.86f, 0.62f) * 2.5f, additive: true, sortPriority: -30);
+
+            CreateStarMaterial();
+            CreateCloudMaterial();
+        }
+
+        /// <summary>
+        /// Star dome material. The cubemap baked by <see cref="BakeStarCubemap"/> was written for
+        /// HDRP's PhysicallyBasedSky.spaceEmissionTexture and has had no consumer since the port,
+        /// so night skies were empty. Same asset, new shader.
+        /// </summary>
+        static void CreateStarMaterial()
+        {
+            Shader shader = Shader.Find("Tarsiege/SkyStars");
+            if (shader == null)
+            {
+                Debug.LogError("[SkyForge] Tarsiege/SkyStars not found — stars skipped.");
+                return;
+            }
+            var mat = new Material(shader) { name = "M_Stars" };
+            var cube = AssetDatabase.LoadAssetAtPath<Cubemap>(StarCubemapPath);
+            if (cube != null) mat.SetTexture("_StarCube", cube);
+            else Debug.LogWarning("[SkyForge] star cubemap missing at " + StarCubemapPath);
+            mat.SetFloat("_Intensity", 1f);      // SkyDirector fades this with sun elevation
+            mat.SetColor("_Tint", new Color(0.92f, 0.95f, 1f, 1f));
+            mat.SetFloat("_Twinkle", 0.25f);
+            Forge.CreateAsset(mat, MatDir + "M_Stars.mat");
+        }
+
+        /// <summary>
+        /// Cloud dome material. Raymarched slab rather than billboards, so the layer holds up
+        /// while the camera turns and climbs — Tarsiege's whole traversal is vertical.
+        /// </summary>
+        static void CreateCloudMaterial()
+        {
+            Shader shader = Shader.Find("Tarsiege/SkyClouds");
+            if (shader == null)
+            {
+                Debug.LogError("[SkyForge] Tarsiege/SkyClouds not found — clouds skipped.");
+                return;
+            }
+            var mat = new Material(shader) { name = "M_Clouds" };
+            // Match the HDRP reference's broad, opaque cumulus masses. The first
+            // URP pass used a high-frequency translucent layer that read as haze.
+            mat.SetFloat("_Coverage", 0.50f);
+            mat.SetFloat("_Density", 1.8f);
+            // The deck sits around 200-400 m, so the base is set well above traversal height.
+            mat.SetFloat("_CloudBottom", 1100f);
+            mat.SetFloat("_CloudTop", 2400f);
+            mat.SetFloat("_Scale", 0.00027f);
+            mat.SetVector("_WindScroll", new Vector4(1f, 0.35f, 0f, 0f));
+            mat.SetColor("_CloudColor", new Color(1f, 0.99f, 0.96f, 1f));
+            // Pearl-white cloud shadow rather than storm-gray: preserve volume without
+            // turning the whole daytime deck into an overcast ceiling.
+            mat.SetColor("_ShadowColor", new Color(0.72f, 0.76f, 0.82f, 1f));
+            mat.SetFloat("_Intensity", 1f);
+            mat.SetFloat("_Steps", 28f);
+            Forge.CreateAsset(mat, MatDir + "M_Clouds.mat");
+        }
+
+        /// <summary>
+        /// Inward-facing UV sphere for the star and cloud domes. Normals point inward because the
+        /// camera sits at the centre; the shaders cull front faces to match.
+        /// </summary>
+        static Mesh BuildDomeMesh(string name, int segments, int rings, bool hemisphere)
+        {
+            var verts = new List<Vector3>();
+            var tris = new List<int>();
+            float maxLat = hemisphere ? 0.5f : 1f;   // fraction of pi covered from the top
+
+            for (int y = 0; y <= rings; y++)
+            {
+                float v = (float)y / rings * maxLat;
+                float theta = v * Mathf.PI;
+                for (int x = 0; x <= segments; x++)
+                {
+                    float u = (float)x / segments;
+                    float phi = u * Mathf.PI * 2f;
+                    verts.Add(new Vector3(
+                        Mathf.Sin(theta) * Mathf.Cos(phi),
+                        Mathf.Cos(theta),
+                        Mathf.Sin(theta) * Mathf.Sin(phi)));
+                }
+            }
+            for (int y = 0; y < rings; y++)
+            {
+                for (int x = 0; x < segments; x++)
+                {
+                    int a = y * (segments + 1) + x;
+                    int b = a + segments + 1;
+                    // Reversed winding: the camera sits inside the dome, so the faces must
+                    // point inward. With outward winding every triangle is back-facing from the
+                    // centre and culling removes the entire dome silently.
+                    tris.Add(a); tris.Add(a + 1); tris.Add(b);
+                    tris.Add(a + 1); tris.Add(b + 1); tris.Add(b);
+                }
+            }
+
+            var mesh = new Mesh { name = name };
+            mesh.SetVertices(verts);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            // Real bounds. An earlier attempt forced a 20000-unit box here to "never cull", which
+            // scaled to 104 million units on the instance and made the domes vanish entirely —
+            // bounds that large defeat the culling system rather than bypassing it. The dome is
+            // centred on the camera anyway, so its true bounds always contain the view.
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        /// <summary>
+        /// HDRP/Unlit, SurfaceType Transparent, fog disabled (mandatory: the height
+        /// fog band would otherwise fully swallow anything near the horizon at
+        /// 4.5-5 km), sorted at the head of the transparent queue.
+        /// </summary>
+        /// <summary>
+        /// URP/Unlit sky element. The HDRP names this was written against (_UnlitColor,
+        /// _UnlitColorMap, _SurfaceType, _BlendMode) do not exist on URP/Unlit and fail
+        /// silently, which left every SkyRig element opaque white and blew out the night sky.
+        /// URP surface state has to be driven explicitly: _Surface, _Blend, blend factors,
+        /// ZWrite, render queue and the _ALPHAPREMULTIPLY_ON / _SURFACE_TYPE_TRANSPARENT keywords.
+        /// </summary>
+        static void CreateUnlit(string name, string texPath, Color hdrColor, bool additive,
+                                float sortPriority, bool doubleSided = false, float alpha = 1f)
+        {
+            Shader shader = UrpShaders.Find(UrpShaders.Unlit);
+            if (shader == null)
+                throw new InvalidOperationException("URP Unlit shader not found — is URP active?");
+            var mat = new Material(shader) { name = name };
+
+            mat.SetColor("_BaseColor", new Color(hdrColor.r, hdrColor.g, hdrColor.b, alpha));
+            if (texPath != null)
+            {
+                var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(texPath);
+                if (tex != null) mat.SetTexture("_BaseMap", tex);
+                else Debug.LogWarning("[Forge] " + name + ": texture missing at " + texPath);
+            }
+
+            // Transparent surface, additive or alpha.
+            SafeSetFloat(mat, "_Surface", 1f);
+            SafeSetFloat(mat, "_Blend", additive ? 2f : 0f);
+            SafeSetFloat(mat, "_ZWrite", 0f);
+            SafeSetFloat(mat, "_Cull", doubleSided ? 0f : 2f);
+            SafeSetFloat(mat, "_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            SafeSetFloat(mat, "_DstBlend", additive
+                ? (float)UnityEngine.Rendering.BlendMode.One
+                : (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            mat.SetOverrideTag("RenderType", "Transparent");
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+            // sortPriority carried over as a render-queue offset (HDRP had a dedicated field).
+            mat.renderQueue =
+                (int)UnityEngine.Rendering.RenderQueue.Transparent + Mathf.RoundToInt(sortPriority);
+
+            Forge.CreateAsset(mat, MatDir + name + ".mat");
+        }
+
+        static void SafeSetFloat(Material m, string prop, float v)
+        {
+            if (m.HasProperty(prop)) m.SetFloat(prop, v);
+            else Debug.LogWarning("[Forge] " + m.name + " lacks property " + prop);
+        }
+
+        // ===================================================== profile star wiring
+
+        /// <summary>
+        /// Wire the star cubemap into the main profile's PhysicallyBasedSky when the
+        /// profile already exists (SetupHdrp also does this on its next run, so
+        /// either ordering works). Null-guarded reflection, log-and-skip.
+        /// </summary>
+        static void AssignSpaceEmission(Cubemap stars)
+        {
+            if (stars == null) return;
+            var profile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(VolumeProfilePath);
+            if (profile == null)
+            {
+                Debug.Log("[Forge] Main volume profile not baked yet; SetupHdrp will wire stars.");
+                return;
+            }
+            VolumeComponent pbs = null;
+            foreach (var comp in profile.components)
+                if (comp != null && comp.GetType().Name == "PhysicallyBasedSky") { pbs = comp; break; }
+            if (pbs == null)
+            {
+                Debug.LogWarning("[Forge] PhysicallyBasedSky not on profile; stars skipped.");
+                return;
+            }
+            SetVolumeParam(pbs, "spaceEmissionTexture", stars);
+            SetVolumeParam(pbs, "spaceEmissionMultiplier", 40f);
+            EditorUtility.SetDirty(profile);
+            Forge.Ok(VolumeProfilePath + " (spaceEmissionTexture)");
+        }
+
+        /// <summary>Null-guarded reflection set of a VolumeParameter (HDRP drift tolerant).</summary>
+        static void SetVolumeParam(VolumeComponent comp, string fieldName, object value)
+        {
+            try
+            {
+                var f = comp.GetType().GetField(fieldName,
+                    System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+                if (f == null)
+                {
+                    Debug.LogWarning("[Forge] " + comp.GetType().Name + "." + fieldName +
+                                     " not found; skipped.");
+                    return;
+                }
+                object param = f.GetValue(comp);
+                if (param == null) return;
+                param.GetType().GetProperty("overrideState")?.SetValue(param, true);
+                var valueProp = param.GetType().GetProperty("value");
+                if (valueProp == null) return;
+                Type vt = valueProp.PropertyType;
+                object converted = vt.IsInstanceOfType(value) ? value : Convert.ChangeType(value, vt);
+                valueProp.SetValue(param, converted);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[Forge] Failed to set " + comp.GetType().Name + "." +
+                                 fieldName + ": " + e.Message);
+            }
+        }
+
+        // ================================================================== sky rig
+
+        /// <summary>
+        /// Camera-anchored celestial rig. SceneForge instantiates this prefab and
+        /// SkyDirector repositions the root to the camera every frame (objects sit
+        /// at 4.5-5 km — inside farClip 6000, no parallax). Two moons + aurora only:
+        /// the gas-giant planet + ring were cut after the v3 playtest (SceneForge's
+        /// FindRenderer wiring and SkyDirector both null-tolerate the missing
+        /// Planet/PlanetRing children).
+        /// </summary>
+        static void BuildSkyRigPrefab()
+        {
+            var root = new GameObject("SkyRig");
+            try
+            {
+                // Domes first so they sort behind the moons: stars outermost, then clouds.
+                AddDome(root, "StarDome", "sky_star_dome", "M_Stars", 5200f, sphere: true);
+                AddDome(root, "CloudDome", "sky_cloud_dome", "M_Clouds", 5000f, sphere: false);
+
+                var moonA = CelestialChild(root, "Moon_A", "moon_sphere", "M_Moon",
+                    Dir(155f, 22f) * 4500f, 240f);
+                moonA.transform.rotation =
+                    Quaternion.LookRotation(-moonA.transform.position.normalized);
+                var moonB = CelestialChild(root, "Moon_B", "moon_sphere", "M_Moon_B",
+                    Dir(300f, 9f) * 4600f, 140f);
+                moonB.transform.rotation =
+                    Quaternion.LookRotation(-moonB.transform.position.normalized);
+
+                // Aurora curtains high in the northern sky; SkyDirector toggles and
+                // scrolls them (active when sun < -8 deg).
+                var aurora = new GameObject("Aurora");
+                aurora.transform.SetParent(root.transform, false);
+                PlaceRibbon(aurora, "Ribbon_0", "aurora_ribbon_a", Dir(352f, 62f) * 4200f,
+                    new Vector3(3400f, 950f, 1200f), 352f);
+                PlaceRibbon(aurora, "Ribbon_1", "aurora_ribbon_b", Dir(8f, 70f) * 4300f,
+                    new Vector3(2800f, 1200f, 1200f), 8f);
+                PlaceRibbon(aurora, "Ribbon_2", "aurora_ribbon_c", Dir(337f, 66f) * 4100f,
+                    new Vector3(2400f, 800f, 1000f), 337f);
+
+                SetLayerRecursive(root, SkyObjectLayer);
+                Forge.EnsureFolder("Assets/Prefabs/Sky");
+                // Overwrite in place (keeps the GUID stable for scene references).
+                PrefabUtility.SaveAsPrefabAsset(root, RigPrefabPath, out bool success);
+                if (!success)
+                    throw new InvalidOperationException("[SkyForge] Failed saving " + RigPrefabPath);
+                Forge.Ok(RigPrefabPath);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// Star / cloud dome child. The mesh is generated and saved here rather than fetched,
+        /// because nothing in the mesh library is an inward-facing sphere.
+        /// </summary>
+        static void AddDome(GameObject parent, string name, string meshName, string matName,
+                            float radius, bool sphere)
+        {
+            Mesh mesh = BuildDomeMesh(meshName, 48, sphere ? 24 : 14, hemisphere: !sphere);
+            string meshPath = MeshDir + meshName + ".asset";
+            Forge.CreateAsset(mesh, meshPath);
+
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(MatDir + matName + ".mat");
+            if (mat == null)
+            {
+                Debug.LogWarning($"[SkyForge] {matName} missing; {name} skipped.");
+                return;
+            }
+
+            var go = new GameObject(name);
+            go.transform.SetParent(parent.transform, false);
+            go.transform.localScale = Vector3.one * radius;
+            go.AddComponent<MeshFilter>().sharedMesh =
+                AssetDatabase.LoadAssetAtPath<Mesh>(meshPath);
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = mat;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+            mr.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+        }
+
+        /// <summary>Compass azimuth (0 = +Z north) / elevation to a unit direction.</summary>
+        static Vector3 Dir(float azimuthDeg, float elevationDeg)
+        {
+            float az = azimuthDeg * Mathf.Deg2Rad, el = elevationDeg * Mathf.Deg2Rad;
+            return new Vector3(Mathf.Sin(az) * Mathf.Cos(el), Mathf.Sin(el),
+                               Mathf.Cos(az) * Mathf.Cos(el));
+        }
+
+        static GameObject CelestialChild(GameObject parent, string name, string meshName,
+                                         string matName, Vector3 localPos, float scale)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent.transform, false);
+            go.transform.localPosition = localPos;
+            go.transform.localScale = Vector3.one * scale;
+            AddSkyRenderer(go, meshName, matName);
+            return go;
+        }
+
+        static void PlaceRibbon(GameObject parent, string name, string meshName,
+                                Vector3 pos, Vector3 scale, float yawDeg)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent.transform, false);
+            go.transform.localPosition = pos;
+            go.transform.localScale = scale;
+            go.transform.localRotation = Quaternion.Euler(0f, yawDeg, 0f);
+            AddSkyRenderer(go, meshName, "M_Aurora");
+        }
+
+        static void AddSkyRenderer(GameObject go, string meshName, string matName)
+        {
+            var mesh = AssetDatabase.LoadAssetAtPath<Mesh>(MeshDir + meshName + ".asset");
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(MatDir + matName + ".mat");
+            if (mesh == null)
+                throw new InvalidOperationException("[SkyForge] Missing mesh " + meshName);
+            if (mat == null)
+                throw new InvalidOperationException("[SkyForge] Missing material " + matName);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = mat;
+            // Never in the sun's shadow pass, never probed: pure sky dressing.
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+            mr.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+            mr.motionVectorGenerationMode = MotionVectorGenerationMode.Camera;
+        }
+
+        static void SetLayerRecursive(GameObject go, int layer)
+        {
+            go.layer = layer;
+            foreach (Transform t in go.transform)
+                SetLayerRecursive(t.gameObject, layer);
+        }
+    }
+}

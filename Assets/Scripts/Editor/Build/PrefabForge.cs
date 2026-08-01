@@ -1,0 +1,2044 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using UnityEditor;
+using UnityEngine;
+using Unity.Cinemachine;
+
+namespace Tarsiege.EditorBuild
+{
+    /// <summary>
+    /// Builds every runtime-loaded prefab under Assets/Resources/Prefabs/ (player rig,
+    /// projectiles, FX, deployables, base objects, vehicles, sandbox props) from the
+    /// generated meshes/materials/audio, then runs a reflection-based null-wiring
+    /// validation pass + Resources-name resolution pass. Throws on hard failures.
+    /// </summary>
+    internal static class PrefabForge
+    {
+        const string Res = "Assets/Resources/";
+        const string MeshDir = "Assets/Meshes/";
+        const string MatDir = "Assets/Materials/";
+        const string AudioDir = "Assets/Audio/Generated/";
+
+        static readonly Dictionary<PrimitiveType, Mesh> PrimitiveCache =
+            new Dictionary<PrimitiveType, Mesh>();
+
+        internal static void Run()
+        {
+            PrimitiveCache.Clear();
+            ForgeParticleMaterials();
+            ForgeFx();
+            ForgeProjectiles();
+            ForgePlayer();
+            ForgeDeployables();
+            ForgeBaseObjects();
+            ForgeVehicles();
+            ForgeSandbox();
+            ForgeFeatureProps();
+            AssignMuzzleFlashes();
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+            Validate();
+        }
+
+        // ==================================================================== helpers
+
+        static Mesh LoadMesh(string meshName)
+        {
+            var m = AssetDatabase.LoadAssetAtPath<Mesh>(MeshDir + meshName + ".asset");
+            if (m == null)
+                throw new InvalidOperationException("[PrefabForge] Missing mesh " + MeshDir + meshName +
+                                                    ".asset — run ForgeMeshes first.");
+            return m;
+        }
+
+        /// <summary>Null-tolerant mesh load for meshes authored by parallel forges.</summary>
+        static Mesh TryLoadMesh(string meshName)
+        {
+            var m = AssetDatabase.LoadAssetAtPath<Mesh>(MeshDir + meshName + ".asset");
+            if (m == null)
+                Debug.LogWarning("[Forge] Optional mesh missing (fallback used): " +
+                                 MeshDir + meshName + ".asset");
+            return m;
+        }
+
+        static Transform FindDeep(Transform t, string childName)
+        {
+            for (int i = 0; i < t.childCount; i++)
+            {
+                Transform c = t.GetChild(i);
+                if (c.name == childName) return c;
+                Transform found = FindDeep(c, childName);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        static Material LoadMat(string matName)
+        {
+            var m = AssetDatabase.LoadAssetAtPath<Material>(MatDir + matName + ".mat");
+            if (m == null)
+                throw new InvalidOperationException("[PrefabForge] Missing material " + MatDir + matName +
+                                                    ".mat — run ForgeMaterials first.");
+            return m;
+        }
+
+        static AudioClip LoadClip(string clipName)
+        {
+            var c = AssetDatabase.LoadAssetAtPath<AudioClip>(AudioDir + clipName + ".wav");
+            if (c == null)
+                Debug.LogWarning("[Forge] AudioClip missing: " + AudioDir + clipName + ".wav");
+            return c;
+        }
+
+        static Mesh Primitive(PrimitiveType type)
+        {
+            if (PrimitiveCache.TryGetValue(type, out Mesh cached) && cached != null)
+                return cached;
+            GameObject temp = GameObject.CreatePrimitive(type);
+            Mesh mesh = temp.GetComponent<MeshFilter>().sharedMesh;
+            UnityEngine.Object.DestroyImmediate(temp);
+            PrimitiveCache[type] = mesh;
+            return mesh;
+        }
+
+        static GameObject Child(GameObject parent, string childName, Vector3 localPos,
+            Vector3? localEuler = null, Vector3? localScale = null)
+        {
+            var go = new GameObject(childName);
+            go.transform.SetParent(parent.transform, false);
+            go.transform.localPosition = localPos;
+            if (localEuler.HasValue) go.transform.localEulerAngles = localEuler.Value;
+            if (localScale.HasValue) go.transform.localScale = localScale.Value;
+            go.layer = parent.layer;
+            return go;
+        }
+
+        static MeshRenderer AddMesh(GameObject go, Mesh mesh, Material mat)
+        {
+            var mf = go.AddComponent<MeshFilter>();
+            mf.sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = mat;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            return mr;
+        }
+
+        static GameObject MeshChild(GameObject parent, string childName, string meshName, string matName,
+            Vector3 localPos, Vector3? localEuler = null, Vector3? localScale = null)
+        {
+            var go = Child(parent, childName, localPos, localEuler, localScale);
+            AddMesh(go, LoadMesh(meshName), LoadMat(matName));
+            return go;
+        }
+
+        static GameObject PrimChild(GameObject parent, string childName, PrimitiveType type, string matName,
+            Vector3 localPos, Vector3 localScale, Vector3? localEuler = null)
+        {
+            var go = Child(parent, childName, localPos, localEuler, localScale);
+            AddMesh(go, Primitive(type), LoadMat(matName));
+            return go;
+        }
+
+        static AudioSource Audio(GameObject go, string clipName, bool loop, bool playOnAwake,
+            float spatialBlend = 1f, float volume = 1f, float maxDistance = 250f)
+        {
+            var src = go.AddComponent<AudioSource>();
+            src.clip = LoadClip(clipName);
+            src.loop = loop;
+            src.playOnAwake = playOnAwake;
+            src.spatialBlend = spatialBlend;
+            src.volume = volume;
+            src.maxDistance = maxDistance;
+            src.rolloffMode = AudioRolloffMode.Logarithmic;
+            src.dopplerLevel = 0.3f;
+            return src;
+        }
+
+        static void SetLayerRecursive(GameObject go, int layer)
+        {
+            go.layer = layer;
+            foreach (Transform t in go.transform)
+                SetLayerRecursive(t.gameObject, layer);
+        }
+
+        static GameObject Save(GameObject go, string resourcesDir, string prefabName)
+        {
+            string path = Res + resourcesDir + prefabName + ".prefab";
+            Forge.EnsureFolder(System.IO.Path.GetDirectoryName(path)?.Replace('\\', '/'));
+            // Overwrite in place (keeps the GUID stable for scene references).
+            GameObject asset = PrefabUtility.SaveAsPrefabAsset(go, path, out bool success);
+            UnityEngine.Object.DestroyImmediate(go);
+            if (!success || asset == null)
+                throw new InvalidOperationException("[PrefabForge] Failed saving prefab " + path);
+            Forge.Ok(path);
+            return asset;
+        }
+
+        static T DataAsset<T>(string resourcesDir, string assetName) where T : UnityEngine.Object
+        {
+            var a = AssetDatabase.LoadAssetAtPath<T>(Res + resourcesDir + assetName + ".asset");
+            if (a == null)
+                throw new InvalidOperationException("[PrefabForge] Missing data asset " + Res +
+                    resourcesDir + assetName + ".asset — run ForgeGameAssets first.");
+            return a;
+        }
+
+        // ========================================================= particle materials
+
+        static Material ParticleMaterial(string matName, Color color, bool additive)
+        {
+            Shader shader = Shader.Find("Tarsiege/TeamParticle");
+            if (shader == null) shader = UrpShaders.Find(UrpShaders.Unlit);
+            if (shader == null)
+                throw new InvalidOperationException("[PrefabForge] URP Unlit shader not found.");
+            var mat = new Material(shader) { name = matName };
+            mat.SetFloat("_Surface", 1f); // transparent
+            // URP _Blend: 0 Alpha, 1 Premultiply, 2 Additive, 3 Multiply (HDRP used 1 for additive).
+            if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", additive ? 2f : 0f);
+            mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            mat.SetFloat("_DstBlend", additive
+                ? (float)UnityEngine.Rendering.BlendMode.One
+                : (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            // The dedicated particle shader multiplies this with the per-particle /
+            // per-trail vertex colour. Keep it white so runtime team tint survives.
+            mat.SetColor("_BaseColor", Color.white);
+            string textureName = additive ? "soft_circle" : "smoke_puff";
+            var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(
+                "Assets/ThirdParty/Textures/VFX/" + textureName + ".png");
+            if (tex != null && mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
+            if (tex != null && mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", tex);
+            if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0f);
+            mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            MaterialForge.Validate(mat);
+            // The generic URP validator normalizes transparent materials back to
+            // alpha blending. Restore the authored particle blend after validation.
+            mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            mat.SetFloat("_DstBlend", additive
+                ? (float)UnityEngine.Rendering.BlendMode.One
+                : (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            return Forge.CreateAsset(mat, MatDir + matName + ".mat");
+        }
+
+        static void ForgeParticleMaterials()
+        {
+            ParticleMaterial("M_Particle_Add", Color.white, additive: true);
+            ParticleMaterial("M_Particle_Smoke", Color.white, additive: false);
+            ForgeJetpackMaterials();
+        }
+
+        static void ForgeJetpackMaterials()
+        {
+            // Reuse the authored metal plate albedo, normal, ARM mask and shared
+            // micro-normal. Runtime property blocks multiply clan paint into it.
+            Material source = LoadMat("M_metal_plate");
+            var armor = new Material(source) { name = "M_JetpackArmor" };
+            // The source diffuse is intentionally dark bare steel and crushed clan
+            // paint almost to black. Painted shells use clean color while retaining
+            // the source normal, metallic/roughness/AO mask and micro-normal.
+            armor.SetTexture("_BaseMap", null);
+            armor.SetTexture("_MainTex", null);
+            armor.SetColor("_BaseColor", Color.white);
+            armor.SetFloat("_Metallic", 0.72f);
+            armor.SetFloat("_Smoothness", 0.42f);
+            armor.SetFloat("_BumpScale", 0.82f);
+            armor.SetFloat("_DetailNormalMapScale", 0.42f);
+            armor.SetTextureScale("_BaseMap", new Vector2(1.8f, 1.8f));
+            armor.SetTextureScale("_BumpMap", new Vector2(1.8f, 1.8f));
+            armor.enableInstancing = true;
+            MaterialForge.Validate(armor);
+            Forge.CreateAsset(armor, MatDir + "M_JetpackArmor.mat");
+
+            var mechanical = new Material(source) { name = "M_JetpackMechanical" };
+            mechanical.SetColor("_BaseColor", new Color(0.105f, 0.115f, 0.13f));
+            mechanical.SetFloat("_Metallic", 0.88f);
+            mechanical.SetFloat("_Smoothness", 0.34f);
+            mechanical.SetFloat("_BumpScale", 1.08f);
+            mechanical.SetFloat("_DetailNormalMapScale", 0.58f);
+            mechanical.SetTextureScale("_BaseMap", new Vector2(2.5f, 2.5f));
+            mechanical.SetTextureScale("_BumpMap", new Vector2(2.5f, 2.5f));
+            mechanical.enableInstancing = true;
+            MaterialForge.Validate(mechanical);
+            Forge.CreateAsset(mechanical, MatDir + "M_JetpackMechanical.mat");
+        }
+
+        static ParticleSystem Ps(GameObject parent, string psName, string matName,
+            Color colorA, Color colorB, int burst, float rate, float speed, float size,
+            float particleLife, float duration, bool loop, bool playOnAwake = true,
+            float coneAngle = -1f)
+        {
+            var go = Child(parent, psName, Vector3.zero);
+            var ps = go.AddComponent<ParticleSystem>();
+
+            var main = ps.main;
+            main.duration = duration;
+            main.loop = loop;
+            main.playOnAwake = playOnAwake;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(particleLife * 0.6f, particleLife);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(speed * 0.5f, speed);
+            main.startSize = new ParticleSystem.MinMaxCurve(size * 0.6f, size);
+            main.startColor = new ParticleSystem.MinMaxGradient(colorA, colorB);
+            main.gravityModifier = 0f;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.maxParticles = 256;
+
+            var emission = ps.emission;
+            emission.enabled = true;
+            emission.rateOverTime = rate;
+            if (burst > 0)
+                emission.SetBursts(new[] { new ParticleSystem.Burst(0f, (short)burst) });
+
+            var shape = ps.shape;
+            shape.enabled = true;
+            if (coneAngle >= 0f)
+            {
+                shape.shapeType = ParticleSystemShapeType.Cone;
+                shape.angle = coneAngle;
+                shape.radius = 0.08f;
+            }
+            else
+            {
+                shape.shapeType = ParticleSystemShapeType.Sphere;
+                shape.radius = 0.15f;
+            }
+
+            var renderer = go.GetComponent<ParticleSystemRenderer>();
+            renderer.sharedMaterial = LoadMat(matName);
+            renderer.renderMode = ParticleSystemRenderMode.Billboard;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            return ps;
+        }
+
+        // ========================================================================= FX
+
+        static void ForgeFx()
+        {
+            ExplosionFx("FX_Explosion_S", burst: 14, speed: 8f, size: 1.2f,
+                lightIntensity: 650f, lightRange: 7f, life: 2.8f, clip: "explosion_small");
+            ExplosionFx("FX_Explosion_M", burst: 26, speed: 15f, size: 2.2f,
+                lightIntensity: 1400f, lightRange: 12f, life: 3.2f, clip: "explosion_medium");
+            ExplosionFx("FX_Explosion_L", burst: 44, speed: 25f, size: 3.5f,
+                lightIntensity: 2500f, lightRange: 20f, life: 3.8f, clip: "explosion_large");
+
+            // Looping damage sparks — RepairableSwitch Instantiates + Destroys this
+            // directly (not pooled), so the huge FxAutoReturn lifetime never fires.
+            var sparks = new GameObject("FX_Sparks");
+            sparks.AddComponent<FxAutoReturn>().lifetime = 9999f;
+            Ps(sparks, "Sparks", "M_Particle_Add",
+                new Color(1f, 0.9f, 0.3f), new Color(1f, 0.6f, 0.1f),
+                burst: 0, rate: 40f, speed: 2.5f, size: 0.08f, particleLife: 0.5f,
+                duration: 1f, loop: true, coneAngle: 30f);
+            Save(sparks, TarsiegePaths.FxPrefabDir, "FX_Sparks");
+
+            // Tracer: 1 m emissive sliver on the ROOT — HitscanWeaponDef stretches
+            // root localScale.z to the hit distance, so base scale must be (x, y, 1).
+            var tracer = new GameObject("FX_Tracer");
+            AddMesh(tracer, Primitive(PrimitiveType.Cube), LoadMat("M_ProjDisc"));
+            tracer.GetComponent<MeshRenderer>().shadowCastingMode =
+                UnityEngine.Rendering.ShadowCastingMode.Off;
+            tracer.transform.localScale = new Vector3(0.02f, 0.02f, 1f);
+            tracer.AddComponent<FxAutoReturn>().lifetime = 0.1f;
+            Save(tracer, TarsiegePaths.FxPrefabDir, "FX_Tracer");
+
+            var impact = new GameObject("FX_Impact");
+            impact.AddComponent<FxAutoReturn>().lifetime = 1.5f;
+            Ps(impact, "Burst", "M_Particle_Add",
+                new Color(1f, 0.9f, 0.7f), new Color(0.8f, 0.8f, 0.8f),
+                burst: 10, rate: 0f, speed: 4f, size: 0.12f, particleLife: 0.5f,
+                duration: 0.6f, loop: false);
+            Ps(impact, "Dust", "M_Particle_Smoke",
+                new Color(0.5f, 0.48f, 0.45f, 0.5f), new Color(0.35f, 0.34f, 0.32f, 0.4f),
+                burst: 5, rate: 0f, speed: 1.5f, size: 0.5f, particleLife: 0.9f,
+                duration: 1f, loop: false);
+            Save(impact, TarsiegePaths.FxPrefabDir, "FX_Impact");
+            SurfaceImpactFx("FX_Impact_Soil",
+                new Color(0.48f, 0.36f, 0.22f), new Color(0.25f, 0.22f, 0.18f),
+                burst: 14, speed: 3.2f, dustSize: 0.8f);
+            SurfaceImpactFx("FX_Impact_Rock",
+                new Color(0.72f, 0.68f, 0.58f), new Color(0.34f, 0.34f, 0.32f),
+                burst: 18, speed: 6f, dustSize: 0.55f);
+            SurfaceImpactFx("FX_Impact_Armor",
+                new Color(1f, 0.76f, 0.28f), new Color(0.45f, 0.42f, 0.38f),
+                burst: 24, speed: 9f, dustSize: 0.35f);
+            SurfaceImpactFx("FX_Impact_Shield",
+                new Color(0.20f, 0.85f, 1f), new Color(0.05f, 0.35f, 0.65f),
+                burst: 20, speed: 7f, dustSize: 0.45f);
+
+            // Countermeasure flare (FlareDispenser rents this from the FX dir).
+            var flare = new GameObject("Flare");
+            AddMesh(flare, LoadMesh("flare_mesh"), LoadMat("M_Emissive_Beta"));
+            var flareComp = flare.AddComponent<Flare>();
+            flareComp.lifetime = 3f;
+            flareComp.gravityFactor = 0.3f;
+            flareComp.drag = 0.8f;
+            flare.AddComponent<FxAutoReturn>().lifetime = 3.5f;
+            var flareLight = Child(flare, "Light", Vector3.zero).AddComponent<Light>();
+            flareLight.type = LightType.Point;
+            flareLight.color = new Color(1f, 0.62f, 0.15f);
+            flareLight.intensity = 20000f;
+            flareLight.range = 20f;
+            flareLight.shadows = LightShadows.None;
+            Save(flare, TarsiegePaths.FxPrefabDir, "Flare");
+
+            var muzzle = new GameObject("FX_MuzzleFlash");
+            muzzle.AddComponent<FxAutoReturn>().lifetime = 0.15f;
+            Ps(muzzle, "Flash", "M_Particle_Add",
+                new Color(1f, 0.85f, 0.4f), new Color(1f, 0.6f, 0.2f),
+                burst: 6, rate: 0f, speed: 2f, size: 0.18f, particleLife: 0.12f,
+                duration: 0.15f, loop: false, coneAngle: 25f);
+            var mLight = Child(muzzle, "Light", Vector3.zero).AddComponent<Light>();
+            mLight.type = LightType.Point;
+            mLight.color = new Color(1f, 0.8f, 0.4f);
+            mLight.intensity = 5000f;
+            mLight.range = 4f;
+            mLight.shadows = LightShadows.None;
+            Save(muzzle, TarsiegePaths.FxPrefabDir, "FX_MuzzleFlash");
+        }
+
+        static void SurfaceImpactFx(string name, Color hot, Color smoke, int burst,
+            float speed, float dustSize)
+        {
+            var go = new GameObject(name);
+            go.AddComponent<FxAutoReturn>().lifetime = 2.2f;
+            Ps(go, "Primary", "M_Particle_Add", hot, Color.white,
+                burst: burst, rate: 0f, speed: speed, size: 0.10f,
+                particleLife: 0.45f, duration: 0.6f, loop: false,
+                coneAngle: 42f);
+            Ps(go, "Aftermath", "M_Particle_Smoke", smoke,
+                new Color(smoke.r * 0.65f, smoke.g * 0.65f, smoke.b * 0.65f, 0.1f),
+                burst: Mathf.Max(4, burst / 3), rate: 0f, speed: speed * 0.18f,
+                size: dustSize, particleLife: 1.35f, duration: 1.4f, loop: false,
+                coneAngle: 65f);
+            Save(go, TarsiegePaths.FxPrefabDir, name);
+        }
+
+        static void ExplosionFx(string fxName, int burst, float speed, float size,
+            float lightIntensity, float lightRange, float life, string clip)
+        {
+            var go = new GameObject(fxName);
+            go.AddComponent<FxAutoReturn>().lifetime = life;
+            var controller = go.AddComponent<ExplosionVfxController>();
+            controller.Configure(fxName.EndsWith("_S") ? ExplosionVfxController.Scale.Small :
+                fxName.EndsWith("_L") ? ExplosionVfxController.Scale.Large :
+                ExplosionVfxController.Scale.Medium);
+
+            Ps(go, "Flash", "M_Particle_Add",
+                new Color(1f, 0.75f, 0.3f), new Color(1f, 0.45f, 0.1f),
+                burst: burst, rate: 0f, speed: speed, size: size, particleLife: 0.45f,
+                duration: 0.6f, loop: false);
+            Ps(go, "Sparks", "M_Particle_Add",
+                new Color(1f, 0.9f, 0.5f), new Color(1f, 0.6f, 0.15f),
+                burst: burst / 2, rate: 0f, speed: speed * 1.6f, size: size * 0.15f,
+                particleLife: 0.7f, duration: 0.8f, loop: false);
+            Ps(go, "Smoke", "M_Particle_Smoke",
+                new Color(0.3f, 0.29f, 0.28f, 0.55f), new Color(0.15f, 0.15f, 0.15f, 0.45f),
+                burst: burst / 2, rate: 0f, speed: speed * 0.35f, size: size * 1.6f,
+                particleLife: 1.8f, duration: 2f, loop: false);
+
+            var light = Child(go, "Light", Vector3.up * 0.5f).AddComponent<Light>();
+            light.type = LightType.Point;
+            light.color = new Color(1f, 0.55f, 0.2f);
+            light.intensity = lightIntensity;
+            light.range = lightRange;
+            light.shadows = LightShadows.None;
+
+            Audio(go, clip, loop: false, playOnAwake: true, spatialBlend: 1f, volume: 1f,
+                maxDistance: 400f);
+            Save(go, TarsiegePaths.FxPrefabDir, fxName);
+        }
+
+        // ================================================================ projectiles
+
+        static void ForgeProjectiles()
+        {
+            // Spinfusor disc: emissive ring spinning normal to flight. Red to match
+            // the launcher that threw it.
+            var disc = NewProjectile("Proj_Disc", "FX_Explosion_M");
+            var discVis = Child(disc, "Visual", Vector3.zero, new Vector3(90f, 0f, 0f));
+            AddMesh(discVis, LoadMesh("disc_projectile"), LoadMat("M_ProjDisc_BE"));
+            AddTrail(disc, new Color(1f, 0.16f, 0.08f), 0.25f, 0.08f);
+            Save(disc, TarsiegePaths.ProjectilePrefabDir, "Proj_Disc");
+
+            var plasma = NewProjectile("Proj_Plasma", "FX_Explosion_S");
+            PrimChild(plasma, "Visual", PrimitiveType.Sphere, "M_ProjPlasma",
+                Vector3.zero, Vector3.one * 0.4f);
+            Save(plasma, TarsiegePaths.ProjectilePrefabDir, "Proj_Plasma");
+
+            var grenade = NewProjectile("Proj_Grenade", "FX_Explosion_M");
+            PrimChild(grenade, "Visual", PrimitiveType.Sphere, "M_Dark",
+                Vector3.zero, Vector3.one * 0.25f);
+            Save(grenade, TarsiegePaths.ProjectilePrefabDir, "Proj_Grenade");
+
+            var mortar = NewProjectile("Proj_Mortar", "FX_Explosion_L");
+            MeshChild(mortar, "Visual", "mortar_shell", "M_Dark", Vector3.zero);
+            Save(mortar, TarsiegePaths.ProjectilePrefabDir, "Proj_Mortar");
+
+            // Homing missile: HomingMissile instead of Projectile.
+            var missileGo = new GameObject("Proj_Missile") { layer = GameLayers.Projectile };
+            var homing = missileGo.AddComponent<HomingMissile>();
+            homing.explosionFxName = "FX_Explosion_M";
+            MeshChild(missileGo, "Visual", "missile", "M_Dark", Vector3.zero);
+            AddTrail(missileGo, new Color(0.75f, 0.73f, 0.7f, 0.7f), 1.2f, 0.16f);
+            Save(missileGo, TarsiegePaths.ProjectilePrefabDir, "Proj_Missile");
+
+            var bolt = NewProjectile("Proj_Blaster", "FX_Impact");
+            PrimChild(bolt, "Visual", PrimitiveType.Sphere, "M_ProjDisc",
+                Vector3.zero, Vector3.one * 0.15f);
+            Save(bolt, TarsiegePaths.ProjectilePrefabDir, "Proj_Blaster");
+
+            var aa = NewProjectile("Proj_TurretAA", "FX_Explosion_S");
+            PrimChild(aa, "Visual", PrimitiveType.Sphere, "M_ProjDisc",
+                Vector3.zero, Vector3.one * 0.2f);
+            AddTrail(aa, new Color(0.4f, 0.9f, 1f), 0.15f, 0.06f);
+            Save(aa, TarsiegePaths.ProjectilePrefabDir, "Proj_TurretAA");
+
+            var tp = NewProjectile("Proj_TurretPlasma", "FX_Explosion_S");
+            PrimChild(tp, "Visual", PrimitiveType.Sphere, "M_ProjPlasma",
+                Vector3.zero, Vector3.one * 0.4f);
+            Save(tp, TarsiegePaths.ProjectilePrefabDir, "Proj_TurretPlasma");
+
+            var tm = NewProjectile("Proj_TurretMortar", "FX_Explosion_L");
+            MeshChild(tm, "Visual", "mortar_shell", "M_Dark", Vector3.zero);
+            Save(tm, TarsiegePaths.ProjectilePrefabDir, "Proj_TurretMortar");
+
+            var bomb = NewProjectile("Proj_Bomb", "FX_Explosion_L");
+            MeshChild(bomb, "Visual", "mortar_shell", "M_Dark", Vector3.zero,
+                localScale: Vector3.one * 1.5f);
+            Save(bomb, TarsiegePaths.ProjectilePrefabDir, "Proj_Bomb");
+        }
+
+        static GameObject NewProjectile(string projName, string explosionFx)
+        {
+            var go = new GameObject(projName) { layer = GameLayers.Projectile };
+            go.AddComponent<Projectile>().explosionFxName = explosionFx;
+            return go;
+        }
+
+        static void AddTrail(GameObject go, Color color, float time, float width)
+        {
+            var trail = go.AddComponent<TrailRenderer>();
+            trail.time = time;
+            trail.startWidth = width;
+            trail.endWidth = 0.01f;
+            trail.startColor = color;
+            trail.endColor = new Color(color.r, color.g, color.b, 0f);
+            trail.sharedMaterial = LoadMat("M_Particle_Add");
+            trail.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            trail.minVertexDistance = 0.2f;
+        }
+
+        // ===================================================================== player
+
+        static void ForgePlayer()
+        {
+            var go = new GameObject("Player") { layer = GameLayers.Player };
+
+            var controller = go.AddComponent<CharacterController>();
+            controller.radius = 0.45f;
+            controller.height = 2f;
+            controller.center = new Vector3(0f, 1f, 0f);
+            controller.stepOffset = 0.45f;
+            controller.slopeLimit = 90f;
+            controller.skinWidth = 0.06f;
+            controller.minMoveDistance = 0f;
+
+            go.AddComponent<GroundProbe>();
+            var energy = go.AddComponent<EnergyPool>();
+            energy.capacity = 90f;
+            energy.regenPerSecond = 18f;
+
+            var health = go.AddComponent<Health>();
+            health.maxHealth = 150f;
+            health.team = Team.Alpha;
+            health.category = HealthCategory.Player;
+            health.displayName = "Player";
+            health.destroyOnDeath = false; // RespawnManager keeps the corpse then respawns
+
+            var motor = go.AddComponent<PlayerMotor>();
+            motor.armor = DataAsset<ArmorDefinition>(TarsiegePaths.ArmorDir, "Medium");
+
+            go.AddComponent<PlayerInputRelay>();
+            var avatar = go.AddComponent<PlayerAvatar>();
+            avatar.team = Team.Alpha;
+            var weapons = go.AddComponent<WeaponController>();
+            go.AddComponent<PackController>();
+            go.AddComponent<AmmoInventory>();
+            go.AddComponent<InteractionProbe>();
+
+            var targetable = go.AddComponent<TargetableEntity>();
+            targetable.team = Team.Alpha;
+            targetable.kind = TargetKind.Infantry;
+            targetable.aimOffset = new Vector3(0f, 1.2f, 0f);
+
+            // 2D source: doubles as the fire-sound channel (WeaponController.PlayOneShot).
+            Audio(go, "jet_loop", loop: true, playOnAwake: false, spatialBlend: 0f, volume: 0.7f);
+
+            var capsuleBody = PrimChild(go, "Body", PrimitiveType.Capsule, "M_HullAlpha",
+                new Vector3(0f, 1f, 0f), new Vector3(0.9f, 1f, 0.9f));
+
+            var rig = Child(go, "CameraRig", new Vector3(0f, 1.7f, 0f));
+            var director = rig.AddComponent<CameraDirector>();
+            director.motor = motor;
+
+            var camGo = Child(rig, "FpsCamera", Vector3.zero);
+            var fpsCam = camGo.AddComponent<CinemachineCamera>();
+            fpsCam.Priority = 20;
+            fpsCam.Lens.FieldOfView = 75f;
+            director.fpsCamera = fpsCam;
+
+            var muzzle = Child(rig, "Muzzle", new Vector3(0f, -0.15f, 0.3f));
+            weapons.muzzle = muzzle.transform;
+
+            avatar.cameraRig = rig.transform;
+
+            Child(go, "PackAnchor", new Vector3(0f, 1.25f, -0.3f));
+
+            BuildCharacterVisuals(go, rig, capsuleBody);
+            BuildJetpackVisuals(go);
+
+            Save(go, TarsiegePaths.PlayerPrefabDir, "Player");
+        }
+
+        /// <summary>
+        /// Four oversized, integrated vanes parked in an X across the back. The root
+        /// lives under ThirdPersonBody so first-person renderer suppression includes it,
+        /// while the runtime driver remains on Player beside the movement state it reads.
+        /// </summary>
+        static void BuildJetpackVisuals(GameObject player)
+        {
+            Transform thirdPersonBody = FindDeep(player.transform, "ThirdPersonBody");
+            GameObject parent = thirdPersonBody != null
+                ? thirdPersonBody.gameObject
+                : player;
+            // Medium's measured rest-pose fallback. At runtime the controller follows
+            // the active humanoid's upper-chest -> neck frame, so the pack remains
+            // between the shoulder blades throughout locomotion and dive animations.
+            var root = Child(parent, "Jetpack_X", new Vector3(0f, 1.442f, -0.312f));
+            root.transform.localScale = Vector3.one * 0.88f;
+
+            var pivots = new Transform[4];
+            var smoke = new ParticleSystem[4];
+            var heat = new ParticleSystem[4];
+            var ribbons = new TrailRenderer[4];
+            var cores = new TrailRenderer[4];
+            var paint = new List<Renderer>(18);
+            var accents = new List<Renderer>(12);
+
+            BuildJetpackBaseModel(root, "Light", paint);
+            BuildJetpackBaseModel(root, "Medium", paint);
+            BuildJetpackBaseModel(root, "Heavy", paint);
+
+            // UL, UR, LL, LR identities are retained for layered motion.
+            // The forged rest pose matches the folded-flat Stowed entry; all other
+            // mechanism poses come from JetpackPostures.asset.
+            float[] x = { -0.105f, 0.105f, -0.075f, 0.075f };
+            float[] y = { 0.15f, 0.15f, 0.00f, 0.00f };
+            float[] zRot = { 55f, -55f, 38f, -38f };
+            string[] names = { "UL", "UR", "LL", "LR" };
+
+            for (int i = 0; i < 4; i++)
+            {
+                var pivot = Child(root, "JetPivot_" + names[i],
+                    new Vector3(x[i], y[i], -0.045f),
+                    new Vector3(0f, 0f, zRot[i]));
+                pivots[i] = pivot.transform;
+
+                BuildJetpackPodModel(pivot, names[i], "Light", paint, accents);
+                BuildJetpackPodModel(pivot, names[i], "Medium", paint, accents);
+                BuildJetpackPodModel(pivot, names[i], "Heavy", paint, accents);
+
+                // Particle systems emit along +Z, so +90° X maps their emission axis
+                // onto each pod's local -Y exhaust direction.
+                var emitter = Child(pivot, "JetEmitter_" + names[i],
+                    new Vector3(0f, -0.60f, 0f), new Vector3(90f, 0f, 0f));
+                smoke[i] = BuildJetParticles(emitter, "SmokeWisps", true);
+                heat[i] = BuildJetParticles(emitter, "HeatCore", false);
+                ribbons[i] = BuildJetTrail(emitter, "SmokeRibbon", true);
+                cores[i] = BuildJetTrail(emitter, "HeatRibbon", false);
+            }
+
+            var motionState = player.AddComponent<JetpackMotionState>();
+            motionState.Configure(root.transform);
+
+            var postures = AssetDatabase.LoadAssetAtPath<JetpackPostureSet>(
+                "Assets/Resources/Data/Presentation/JetpackPostures.asset");
+            if (postures == null)
+                throw new InvalidOperationException(
+                    "[PrefabForge] Missing JetpackPostures.asset — run ForgeGameAssets.");
+
+            player.AddComponent<JetpackVisualController>().Configure(
+                root.transform, pivots, smoke, heat, ribbons, cores,
+                paint.ToArray(), accents.ToArray(), motionState, postures);
+        }
+
+        static void BuildJetpackBaseModel(
+            GameObject root, string tier, List<Renderer> paint)
+        {
+            var model = Child(root, "JetVisual_" + tier + "_Base", Vector3.zero);
+            model.SetActive(tier == "Medium");
+
+            // Option A: paired recessed scapular fairings. Their tapered lofts hug
+            // the upper-back planes and terminate inside the shoulder silhouette;
+            // there is deliberately no rectangular bridge visible over the shoulder.
+            float width = tier == "Light" ? 0.060f : tier == "Heavy" ? 0.083f : 0.071f;
+            float height = tier == "Light" ? 0.275f : tier == "Heavy" ? 0.345f : 0.315f;
+            float depth = tier == "Light" ? 0.023f : tier == "Heavy" ? 0.034f : 0.028f;
+            float centerX = tier == "Light" ? 0.052f : tier == "Heavy" ? 0.071f : 0.061f;
+
+            for (int side = -1; side <= 1; side += 2)
+            {
+                string suffix = side < 0 ? "L" : "R";
+                Mesh fairing = BuildScapularFairingMesh(
+                    "jetpack_" + tier.ToLowerInvariant() + "_fairing_" + suffix.ToLowerInvariant(),
+                    side, centerX, width, height, depth);
+                var shell = Child(model, tier + "ScapularFairing" + suffix, Vector3.zero);
+                paint.Add(AddMesh(shell, fairing, LoadMat("M_JetpackArmor")));
+            }
+
+            // Four shallow socket cups remain fixed to the fairings while their
+            // circular inner collars rotate. Keeping the cups almost flush is what
+            // gives the connector its recessed, integrated profile from above.
+            float cupRadius = tier == "Light" ? 0.043f : tier == "Heavy" ? 0.058f : 0.049f;
+            float cupDepth = tier == "Heavy" ? 0.008f : 0.006f;
+            float[] socketX = { -0.105f, 0.105f, -0.075f, 0.075f };
+            float[] socketY = { 0.15f, 0.15f, 0f, 0f };
+            for (int i = 0; i < 4; i++)
+                PrimChild(model, tier + "RecessCup" + i, PrimitiveType.Cylinder,
+                    "M_JetpackMechanical", new Vector3(socketX[i], socketY[i], -0.025f),
+                    new Vector3(cupRadius, cupDepth, cupRadius), new Vector3(90f, 0f, 0f));
+        }
+
+        static Mesh BuildScapularFairingMesh(
+            string assetName, int side, float centerX, float width, float height, float depth)
+        {
+            float half = height * 0.5f;
+            var spine = new[]
+            {
+                new Vector3(side * (centerX * 0.76f),  half,        0.012f),
+                new Vector3(side * (centerX * 0.92f),  half * .45f, 0.006f),
+                new Vector3(side * (centerX * 1.08f), -half * .30f, 0.003f),
+                new Vector3(side * (centerX * 0.82f), -half,        0.010f),
+            };
+            var b = new MeshBuilder();
+            b.Loft(spine, MeshBuilder.SuperEllipsePoints(12, width, depth, 3.6f),
+                new[] { .50f, 1f, .92f, .42f },
+                new[] { .72f, 1f, .92f, .66f });
+            return Forge.CreateAsset(b.Build(assetName), MeshDir + "Jetpack/" + assetName + ".asset");
+        }
+
+        static void BuildJetpackPodModel(
+            GameObject pivot, string corner, string tier,
+            List<Renderer> paint, List<Renderer> accents)
+        {
+            var model = Child(
+                pivot, "JetVisual_" + tier + "_Pod_" + corner, Vector3.zero);
+            model.SetActive(tier == "Medium");
+
+            Vector3 housingScale;
+            Vector3 housingPosition;
+            Vector3 collarScale;
+            float nozzleY;
+            float ceramicY;
+            float glowY;
+            float glowSize;
+            if (tier == "Light")
+            {
+                housingScale = new Vector3(0.084f, 0.32f, 0.070f);
+                housingPosition = new Vector3(0f, -0.16f, 0f);
+                collarScale = new Vector3(0.047f, 0.012f, 0.047f);
+                nozzleY = -0.33f;
+                ceramicY = -0.37f;
+                glowY = -0.405f;
+                glowSize = 0.045f;
+            }
+            else if (tier == "Heavy")
+            {
+                housingScale = new Vector3(0.126f, 0.40f, 0.112f);
+                housingPosition = new Vector3(0f, -0.20f, 0f);
+                collarScale = new Vector3(0.066f, 0.018f, 0.066f);
+                nozzleY = -0.41f;
+                ceramicY = -0.465f;
+                glowY = -0.505f;
+                glowSize = 0.065f;
+                paint.Add(PrimChild(model, "HeavyPodShoulder", PrimitiveType.Sphere,
+                    "M_JetpackArmor", new Vector3(0f, -0.10f, 0.005f),
+                    new Vector3(0.086f, 0.068f, 0.064f)).GetComponent<Renderer>());
+            }
+            else
+            {
+                housingScale = new Vector3(0.102f, 0.36f, 0.086f);
+                housingPosition = new Vector3(0f, -0.18f, 0f);
+                collarScale = new Vector3(0.056f, 0.014f, 0.056f);
+                nozzleY = -0.37f;
+                ceramicY = -0.415f;
+                glowY = -0.45f;
+                glowSize = 0.052f;
+            }
+
+            PrimChild(model, tier + "PivotCollar", PrimitiveType.Cylinder,
+                "M_JetpackMechanical",
+                Vector3.zero, collarScale, new Vector3(90f, 0f, 0f));
+
+            // A visible two-axis gimbal: the transverse axle and bearing caps move
+            // with the pod inside the fixed socket cup authored on the back fairing.
+            float axleRadius = collarScale.x * .25f;
+            float axleHalfSpan = collarScale.x * .92f;
+            PrimChild(model, tier + "GimbalAxle", PrimitiveType.Cylinder,
+                "M_JetpackMechanical", Vector3.zero,
+                new Vector3(axleRadius, axleHalfSpan, axleRadius),
+                new Vector3(0f, 0f, 90f));
+            PrimChild(model, tier + "GimbalBearing", PrimitiveType.Sphere,
+                "M_JetpackMechanical", new Vector3(0f, 0f, -0.004f),
+                Vector3.one * collarScale.x * .72f);
+            for (int side = -1; side <= 1; side += 2)
+                PrimChild(model, tier + (side < 0 ? "GimbalCapL" : "GimbalCapR"),
+                    PrimitiveType.Sphere, "M_ArmorPlate",
+                    new Vector3(side * axleHalfSpan, 0f, 0f),
+                    Vector3.one * axleRadius * 1.52f);
+
+            Mesh housingMesh = BuildVaneHousingMesh(
+                "jetpack_" + tier.ToLowerInvariant() + "_vane",
+                housingScale.x, housingScale.y, housingScale.z);
+            var housing = Child(model, tier + "VaneHousing", Vector3.zero);
+            paint.Add(AddMesh(housing, housingMesh, LoadMat("M_JetpackArmor")));
+
+            float accentDepth = -housingScale.z * 0.55f;
+            var accent = PrimChild(model, tier + "JetAccent", PrimitiveType.Capsule,
+                "M_Emissive_Alpha",
+                new Vector3(0f, housingPosition.y, accentDepth),
+                new Vector3(housingScale.x * 0.12f, housingScale.y * 0.16f, 0.010f));
+            accents.Add(accent.GetComponent<Renderer>());
+
+            PrimChild(model, tier + "NozzleCollar", PrimitiveType.Cylinder,
+                "M_JetpackMechanical",
+                new Vector3(0f, nozzleY, 0f),
+                new Vector3(collarScale.x * 1.22f, collarScale.y * 1.35f,
+                    collarScale.z * 1.22f));
+            PrimChild(model, tier + "NozzleCeramic", PrimitiveType.Cylinder, "M_ArmorPlate",
+                new Vector3(0f, ceramicY, 0f),
+                new Vector3(collarScale.x * 0.90f, collarScale.y * 1.20f,
+                    collarScale.z * 0.90f));
+            PrimChild(model, tier + "NozzleGlow", PrimitiveType.Sphere, "M_Emissive_Alpha",
+                new Vector3(0f, glowY, 0f), Vector3.one * glowSize);
+        }
+
+        static Mesh BuildVaneHousingMesh(string assetName, float width, float length, float depth)
+        {
+            var spine = new[]
+            {
+                new Vector3(0f, -0.025f,  0.003f),
+                new Vector3(0f, -length * .25f, 0f),
+                new Vector3(0f, -length * .72f, 0.004f),
+                new Vector3(0f, -length, 0.010f),
+            };
+            var b = new MeshBuilder();
+            b.Loft(spine, MeshBuilder.SuperEllipsePoints(16, width * .5f, depth * .5f, 3.25f),
+                new[] { .58f, 1f, .90f, .56f },
+                new[] { .72f, 1f, .92f, .60f });
+            return Forge.CreateAsset(b.Build(assetName), MeshDir + "Jetpack/" + assetName + ".asset");
+        }
+
+        static ParticleSystem BuildJetParticles(GameObject parent, string name, bool smoke)
+        {
+            var go = Child(parent, name, Vector3.zero);
+            var ps = go.AddComponent<ParticleSystem>();
+            var main = ps.main;
+            main.duration = 1f;
+            main.loop = true;
+            main.playOnAwake = false;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.maxParticles = smoke ? 480 : 160;
+            main.startLifetime = smoke
+                ? new ParticleSystem.MinMaxCurve(3.1f, 4.2f)
+                : new ParticleSystem.MinMaxCurve(0.10f, 0.20f);
+            main.startSpeed = smoke
+                ? new ParticleSystem.MinMaxCurve(0.6f, 1.45f)
+                : new ParticleSystem.MinMaxCurve(3.5f, 6.5f);
+            main.startSize = smoke
+                ? new ParticleSystem.MinMaxCurve(0.28f, 0.64f)
+                : new ParticleSystem.MinMaxCurve(0.055f, 0.095f);
+            main.startRotation = new ParticleSystem.MinMaxCurve(-Mathf.PI, Mathf.PI);
+
+            var emission = ps.emission;
+            emission.rateOverTime = smoke ? 42f : 52f;
+
+            var shape = ps.shape;
+            shape.enabled = true;
+            shape.shapeType = ParticleSystemShapeType.Cone;
+            shape.angle = smoke ? 9f : 4f;
+            shape.radius = smoke ? 0.045f : 0.025f;
+
+            var color = ps.colorOverLifetime;
+            color.enabled = true;
+
+            var size = ps.sizeOverLifetime;
+            size.enabled = true;
+            size.size = new ParticleSystem.MinMaxCurve(1f, smoke
+                ? new AnimationCurve(
+                    new Keyframe(0f, 0.45f),
+                    new Keyframe(0.22f, 0.92f),
+                    new Keyframe(0.72f, 1.55f),
+                    new Keyframe(1f, 0.25f))
+                : AnimationCurve.EaseInOut(0f, 1f, 1f, 0.25f));
+
+            if (smoke)
+            {
+                var noise = ps.noise;
+                noise.enabled = true;
+                noise.quality = ParticleSystemNoiseQuality.High;
+                noise.strength = new ParticleSystem.MinMaxCurve(0.34f, 0.92f);
+                noise.frequency = 0.38f;
+                noise.scrollSpeed = 0.18f;
+                noise.damping = true;
+
+                var velocity = ps.velocityOverLifetime;
+                velocity.enabled = true;
+                velocity.space = ParticleSystemSimulationSpace.World;
+                // All three axes must use the same MinMaxCurve mode in Unity 6.
+                velocity.x = new ParticleSystem.MinMaxCurve(0f, 0f);
+                velocity.y = new ParticleSystem.MinMaxCurve(0.08f, 0.38f);
+                velocity.z = new ParticleSystem.MinMaxCurve(0f, 0f);
+            }
+
+            var renderer = go.GetComponent<ParticleSystemRenderer>();
+            renderer.sharedMaterial = LoadMat(smoke ? "M_Particle_Smoke" : "M_Particle_Add");
+            renderer.renderMode = smoke
+                ? ParticleSystemRenderMode.Billboard
+                : ParticleSystemRenderMode.Stretch;
+            renderer.sortMode = smoke
+                ? ParticleSystemSortMode.OldestInFront
+                : ParticleSystemSortMode.YoungestInFront;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            if (!smoke)
+            {
+                renderer.lengthScale = 2.5f;
+                renderer.velocityScale = 0.18f;
+            }
+            return ps;
+        }
+
+        static TrailRenderer BuildJetTrail(GameObject parent, string name, bool smoke)
+        {
+            var go = Child(parent, name, Vector3.zero);
+            var trail = go.AddComponent<TrailRenderer>();
+            trail.emitting = false;
+            trail.time = smoke ? 4.2f : 0.48f;
+            trail.minVertexDistance = smoke ? 0.035f : 0.025f;
+            trail.widthMultiplier = smoke ? 0.42f : 0.075f;
+            trail.widthCurve = smoke
+                ? new AnimationCurve(
+                    new Keyframe(0f, 0.40f),
+                    new Keyframe(0.14f, 0.90f),
+                    new Keyframe(0.58f, 1.25f),
+                    new Keyframe(1f, 0f))
+                : AnimationCurve.EaseInOut(0f, 1f, 1f, 0f);
+            trail.numCornerVertices = smoke ? 4 : 2;
+            trail.numCapVertices = 2;
+            trail.alignment = LineAlignment.View;
+            trail.textureMode = LineTextureMode.Tile;
+            trail.generateLightingData = false;
+            trail.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            trail.sharedMaterial = LoadMat(smoke ? "M_Particle_Smoke" : "M_Particle_Add");
+            return trail;
+        }
+
+        /// <summary>
+        /// The character's own Animator, identified by its humanoid avatar rather than
+        /// by hierarchy order — the weapon viewmodels parented under the sockets are
+        /// model prefabs and bring their own generic, avatar-less Animators along.
+        /// </summary>
+        static Animator CharacterAnimator(GameObject root)
+        {
+            foreach (var a in root.GetComponentsInChildren<Animator>(true))
+                if (a.avatar != null && a.avatar.isHuman) return a;
+            Debug.LogWarning("[Forge] No humanoid Animator under '" + root.name +
+                             "' — PlayerAnimationDriver left unwired for it.");
+            return null;
+        }
+
+        /// <summary>
+        /// Character visuals (body/arms from CharacterForge) + the camera/animation/
+        /// viewmodel drivers, chase cam and ski trail. Degrades gracefully: with no
+        /// character prefabs (fetch failed) the capsule Body stays and the drivers
+        /// self-no-op (their fields stay null-allowlisted).
+        /// </summary>
+        static void BuildCharacterVisuals(GameObject player, GameObject cameraRig,
+            GameObject capsuleBody)
+        {
+            var animDriver = player.AddComponent<PlayerAnimationDriver>();
+            var camMode = player.AddComponent<CameraModeController>();
+            var viewmodel = player.AddComponent<ViewmodelController>();
+            var armorVisuals = player.AddComponent<ArmorVisualController>();
+            armorVisuals.ConfigureArmorPresentation(
+                AssetDatabase.LoadAssetAtPath<ArtDirectionProfile>(
+                    "Assets/Resources/Data/Presentation/ArtDirection.asset"),
+                AssetDatabase.LoadAssetAtPath<Texture2D>(
+                    "Assets/Textures/Character/T_Hunter_ArmorControl.png"),
+                AssetDatabase.LoadAssetAtPath<Texture2D>(
+                    "Assets/Textures/Character/T_Tactical_ArmorControl.png"),
+                AssetDatabase.LoadAssetAtPath<Texture2D>(
+                    "Assets/Textures/Character/T_Exterminator_ArmorControl.png"));
+
+            // --- 3P body (nested prefab instance so CharacterForge updates propagate).
+            var bodyPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(CharacterForge.BodyPrefabPath);
+            bool hasBody = bodyPrefab != null;
+            if (hasBody)
+            {
+                var body = (GameObject)PrefabUtility.InstantiatePrefab(bodyPrefab);
+                body.name = "ThirdPersonBody";
+                body.transform.SetParent(player.transform, false);
+                body.transform.localPosition = Vector3.zero;
+                body.transform.localRotation = Quaternion.identity;
+                body.transform.localScale = Vector3.one;
+                SetLayerRecursive(body, player.layer);
+
+                camMode.thirdPersonBody = body.transform;
+
+                // The body holds one TIER_* child per armor class with exactly one
+                // active. Both lookups below include inactive objects, so search under
+                // the ACTIVE tier or they bind whichever tier happens to sort first.
+                // ArmorVisualController re-resolves both at runtime on every swap; this
+                // just makes the serialized prefab right to begin with.
+                Transform activeTier = null;
+                foreach (Transform t in body.transform)
+                    if (t.name.StartsWith("TIER_", StringComparison.Ordinal) && t.gameObject.activeSelf)
+                    { activeTier = t; break; }
+                Transform search = activeTier != null ? activeTier : body.transform;
+
+                animDriver.thirdPersonAnimator = CharacterAnimator(search.gameObject);
+                Transform socket3P = FindDeep(search, "WeaponSocket_R");
+                if (socket3P != null) viewmodel.weaponSocket3P = socket3P;
+            }
+            else
+            {
+                Debug.LogWarning("[Forge] Character body prefab missing at " +
+                                 CharacterForge.BodyPrefabPath + " — keeping capsule body.");
+            }
+
+            // --- 1P arms under the camera rig.
+            var armsPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(CharacterForge.ArmsPrefabPath);
+            if (armsPrefab != null)
+            {
+                var arms = (GameObject)PrefabUtility.InstantiatePrefab(armsPrefab);
+                arms.name = "FirstPersonRig";
+                arms.transform.SetParent(cameraRig.transform, false);
+                // The retargeted rig is authored around its head. At unit scale its
+                // sliced shoulder and weapon bounds intersect the near plane, filling
+                // most of the view at spawn. A shared viewmodel scale and lower-right
+                // framing keeps both hands readable without camera clipping at 60–100°.
+                arms.transform.localPosition = new Vector3(0.18f, -0.38f, 0.24f);
+                arms.transform.localRotation = Quaternion.identity;
+                arms.transform.localScale = Vector3.one * 0.68f;
+                SetLayerRecursive(arms, player.layer);
+
+                camMode.firstPersonRig = arms.transform;
+                animDriver.firstPersonAnimator = CharacterAnimator(arms);
+                Transform socket1P = FindDeep(arms.transform, "ViewmodelSocket");
+                if (socket1P != null) viewmodel.viewmodelSocket = socket1P;
+            }
+            else
+            {
+                Debug.LogWarning("[Forge] Character arms prefab missing at " +
+                                 CharacterForge.ArmsPrefabPath + " — no 1P viewmodel rig.");
+            }
+
+            // Capsule stand-in only needed while the real body is absent.
+            if (hasBody && capsuleBody != null)
+                UnityEngine.Object.DestroyImmediate(capsuleBody);
+
+            // --- 3P chase camera (same pattern as the vehicle ChaseCam helper):
+            // priority 0 + inactive; CameraModeController activates and boosts to 25.
+            // Centred directly BEHIND the player (x = 0 — the old 0.6 right-shoulder
+            // offset put the body in front of the crosshair) and aimed at chest height
+            // so the reticle reads. Distance is live-driven by CameraModeController's
+            // zoom, which rewrites FollowOffset as (0, chaseHeight, -chaseDistance):
+            // the two must agree or the camera jumps on the first frame.
+            camMode.chaseHeight = 1.85f;
+            camMode.chaseDistance = 4.8f;
+            camMode.chaseCam = ChaseCam(player,
+                new Vector3(0f, camMode.chaseHeight, -camMode.chaseDistance),
+                "PlayerChaseCam", lookAtHeight: 1.5f);
+
+            // --- Ski trail (progression cosmetic; SkiTrailController finds it by name).
+            // Must be unable to render at spawn: emitting=false serializes as
+            // m_Emitting 0 and TrailRenderer positions are never serialized, so a
+            // fresh instance is point-free. Clear() is belt-and-braces against any
+            // points picked up while the authoring instance exists in this session.
+            var trailGo = Child(player, "SkiTrail", new Vector3(0f, 0.15f, -0.4f));
+            var trail = trailGo.AddComponent<TrailRenderer>();
+            trail.time = 0.7f;
+            trail.startWidth = 0.5f;
+            trail.endWidth = 0.05f;
+            trail.minVertexDistance = 0.3f;
+            trail.emitting = false; // enabled by SkiTrailController above 30 m/s
+            trail.Clear();
+            trail.sharedMaterial = LoadMat("M_Particle_Add");
+            trail.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        }
+
+        // ================================================================ deployables
+
+        static void ForgeDeployables()
+        {
+            // --- Mini inventory station.
+            var inv = new GameObject("Dep_InvStation") { layer = GameLayers.Deployable };
+            var invHealth = AddHealth(inv, 120f, HealthCategory.Deployable, Team.Alpha,
+                "Deployed Inventory Station", destroyOnDeath: true);
+            var invStation = inv.AddComponent<InventoryStation>();
+            invStation.team = Team.Alpha;
+            AddTargetable(inv, TargetKind.Deployable, Team.Alpha, Vector3.up);
+            MeshChild(inv, "Visual", "inv_station", "M_Floor", Vector3.zero,
+                localScale: Vector3.one * 0.8f);
+            var invSolid = inv.AddComponent<BoxCollider>();
+            invSolid.center = new Vector3(0f, 1.1f, 0.68f);
+            invSolid.size = new Vector3(0.6f, 2.1f, 0.4f);
+            var invPad = Child(inv, "PadTrigger", new Vector3(0f, 0.9f, 0f));
+            var invTrig = invPad.AddComponent<BoxCollider>();
+            invTrig.isTrigger = true;
+            invTrig.size = new Vector3(2f, 1.8f, 2f);
+            invStation.padTrigger = invTrig;
+            _ = invHealth;
+            Save(inv, TarsiegePaths.DeployablePrefabDir, "Dep_InvStation");
+
+            // --- Clamp turret: standalone BaseTurret+TurretBrain, no PoweredObject
+            // (BaseTurret null-guards power/switch, so it runs on its own EnergyPool).
+            var turret = new GameObject("Dep_Turret") { layer = GameLayers.Deployable };
+            AddHealth(turret, 80f, HealthCategory.Deployable, Team.Alpha, "Clamp Turret", true);
+            var tEnergy = turret.AddComponent<EnergyPool>();
+            tEnergy.capacity = 40f;
+            tEnergy.regenPerSecond = 8f;
+            var baseTurret = turret.AddComponent<BaseTurret>();
+            baseTurret.team = Team.Alpha; // deployer is always the player in this sandbox
+            baseTurret.barrel = DataAsset<TurretBarrelDef>(TarsiegePaths.TurretDir, "ClampBarrel");
+            turret.AddComponent<TurretBrain>().idleScanSpeed = 40f;
+            AddTargetable(turret, TargetKind.Deployable, Team.Alpha, Vector3.up * 0.5f);
+            MeshChild(turret, "Base", "turret_base", "M_HullAlpha", Vector3.zero,
+                localScale: Vector3.one * 0.5f);
+            var tCol = turret.AddComponent<SphereCollider>();
+            tCol.center = new Vector3(0f, 0.4f, 0f);
+            tCol.radius = 0.6f;
+            var tYaw = Child(turret, "Yaw", new Vector3(0f, 0.58f, 0f));
+            MeshChild(tYaw, "Yoke", "turret_yoke", "M_HullAlpha", Vector3.zero,
+                localScale: Vector3.one * 0.5f);
+            var tPitch = Child(tYaw, "Pitch", new Vector3(0f, 0.23f, 0f));
+            MeshChild(tPitch, "Barrel", "turret_barrel_aa", "M_HullAlpha", Vector3.zero,
+                localScale: Vector3.one * 0.5f);
+            var tMuzzle = Child(tPitch, "Muzzle", new Vector3(0f, 0f, 1.0f));
+            baseTurret.yawPivot = tYaw.transform;
+            baseTurret.pitchPivot = tPitch.transform;
+            baseTurret.muzzle = tMuzzle.transform;
+            Save(turret, TarsiegePaths.DeployablePrefabDir, "Dep_Turret");
+
+            // --- Pulse sensor.
+            var pulse = new GameObject("Dep_PulseSensor") { layer = GameLayers.Deployable };
+            AddHealth(pulse, 60f, HealthCategory.Deployable, Team.Alpha, "Deployed Pulse Sensor", true);
+            var pulseSensor = pulse.AddComponent<PulseSensor>();
+            pulseSensor.radius = 120f;
+            pulseSensor.team = Team.Alpha;
+            pulseSensor.motionOnly = false;
+            AddTargetable(pulse, TargetKind.Deployable, Team.Alpha, Vector3.up);
+            MeshChild(pulse, "Visual", "sensor_mast", "M_HullAlpha", Vector3.zero,
+                localScale: Vector3.one * 0.35f);
+            var pCol = pulse.AddComponent<BoxCollider>();
+            pCol.center = new Vector3(0f, 1.2f, 0f);
+            pCol.size = new Vector3(0.35f, 2.4f, 0.35f);
+            var pDish = PrimChild(pulse, "Dish", PrimitiveType.Cube, "M_HullAlpha",
+                new Vector3(0f, 2.4f, 0f), new Vector3(0.6f, 0.05f, 0.6f));
+            pulseSensor.dish = pDish.transform;
+            Save(pulse, TarsiegePaths.DeployablePrefabDir, "Dep_PulseSensor");
+
+            // --- Motion sensor: sees fast movers, even cloaked.
+            var motion = new GameObject("Dep_MotionSensor") { layer = GameLayers.Deployable };
+            AddHealth(motion, 60f, HealthCategory.Deployable, Team.Alpha, "Motion Sensor", true);
+            var motionSensor = motion.AddComponent<PulseSensor>();
+            motionSensor.radius = 30f;
+            motionSensor.team = Team.Alpha;
+            motionSensor.motionOnly = true;
+            motionSensor.motionThreshold = 4f;
+            AddTargetable(motion, TargetKind.Deployable, Team.Alpha, Vector3.up * 0.3f);
+            PrimChild(motion, "Body", PrimitiveType.Cube, "M_Dark",
+                new Vector3(0f, 0.25f, 0f), new Vector3(0.4f, 0.5f, 0.4f));
+            PrimChild(motion, "Eye", PrimitiveType.Sphere, "M_Emissive_Alpha",
+                new Vector3(0f, 0.55f, 0f), Vector3.one * 0.18f);
+            var mCol = motion.AddComponent<BoxCollider>();
+            mCol.center = new Vector3(0f, 0.3f, 0f);
+            mCol.size = new Vector3(0.45f, 0.65f, 0.45f);
+            Save(motion, TarsiegePaths.DeployablePrefabDir, "Dep_MotionSensor");
+
+            // --- Satchel charge: PackController tracks the instance and detonates it.
+            var satchel = new GameObject("Dep_Satchel") { layer = GameLayers.Deployable };
+            AddHealth(satchel, 40f, HealthCategory.Deployable, Team.Alpha, "Satchel Charge", true);
+            AddTargetable(satchel, TargetKind.Deployable, Team.Alpha, Vector3.up * 0.15f);
+            PrimChild(satchel, "Body", PrimitiveType.Cube, "M_Dark",
+                new Vector3(0f, 0.15f, 0f), new Vector3(0.5f, 0.3f, 0.5f));
+            PrimChild(satchel, "Lamp", PrimitiveType.Sphere, "M_Emissive_Beta",
+                new Vector3(0f, 0.33f, 0f), Vector3.one * 0.1f);
+            var sCol = satchel.AddComponent<BoxCollider>();
+            sCol.center = new Vector3(0f, 0.18f, 0f);
+            sCol.size = new Vector3(0.55f, 0.36f, 0.55f);
+            Save(satchel, TarsiegePaths.DeployablePrefabDir, "Dep_Satchel");
+
+            // --- Proximity mine.
+            var mine = new GameObject("Dep_Mine") { layer = GameLayers.Deployable };
+            AddHealth(mine, 40f, HealthCategory.Deployable, Team.Alpha, "Mine", true);
+            var mineComp = mine.AddComponent<DeployableMine>();
+            mineComp.armSeconds = 2f;
+            mineComp.triggerRadius = 2.5f;
+            mineComp.damage = 90f;
+            mineComp.splashRadius = 5f;
+            mineComp.impulseNs = 1600f;
+            mineComp.explosionFxName = "FX_Explosion_M";
+            PrimChild(mine, "Body", PrimitiveType.Cylinder, "M_Dark",
+                new Vector3(0f, 0.05f, 0f), new Vector3(0.3f, 0.05f, 0.3f));
+            var mnCol = mine.AddComponent<BoxCollider>();
+            mnCol.center = new Vector3(0f, 0.06f, 0f);
+            mnCol.size = new Vector3(0.32f, 0.12f, 0.32f);
+            Save(mine, TarsiegePaths.DeployablePrefabDir, "Dep_Mine");
+        }
+
+        static Health AddHealth(GameObject go, float hp, HealthCategory category, Team team,
+            string display, bool destroyOnDeath)
+        {
+            var h = go.AddComponent<Health>();
+            h.maxHealth = hp;
+            h.category = category;
+            h.team = team;
+            h.displayName = display;
+            h.destroyOnDeath = destroyOnDeath;
+            return h;
+        }
+
+        static TargetableEntity AddTargetable(GameObject go, TargetKind kind, Team team, Vector3 aimOffset)
+        {
+            var t = go.AddComponent<TargetableEntity>();
+            t.kind = kind;
+            t.team = team;
+            t.aimOffset = aimOffset;
+            return t;
+        }
+
+        // =============================================================== base objects
+
+        static void ForgeBaseObjects()
+        {
+            // --- Generator.
+            var gen = new GameObject("Generator") { layer = GameLayers.BaseObject };
+            AddHealth(gen, 300f, HealthCategory.BaseObject, Team.Alpha, "Generator",
+                destroyOnDeath: false);
+            gen.AddComponent<Generator>();
+            var genPowered = gen.AddComponent<PoweredObject>();
+            gen.AddComponent<RepairableSwitch>();
+            AddTargetable(gen, TargetKind.BaseStructure, Team.Alpha, Vector3.up * 1.3f);
+            var genCol = gen.AddComponent<BoxCollider>();
+            genCol.center = new Vector3(0f, 1.3f, 0f);
+            genCol.size = new Vector3(3.6f, 2.7f, 3.6f);
+            genPowered.hum = Audio(gen, "generator_hum_loop", loop: true, playOnAwake: true,
+                spatialBlend: 1f, volume: 0.8f, maxDistance: 60f);
+            // Hull plate (not floor plate): dense diamond tiling on the lathe profile
+            // read as wicker basket; blue plate + emissive ring reads as machinery.
+            MeshChild(gen, "Core", "generator_core", "M_HullAlpha", Vector3.zero);
+            PrimChild(gen, "Trim", PrimitiveType.Cylinder, "M_Emissive_Alpha",
+                new Vector3(0f, 2.05f, 0f), new Vector3(2.2f, 0.06f, 2.2f));
+            Save(gen, TarsiegePaths.BasePrefabDir, "Generator");
+
+            // --- Inventory station.
+            var inv = new GameObject("InventoryStation") { layer = GameLayers.BaseObject };
+            AddHealth(inv, 150f, HealthCategory.BaseObject, Team.Alpha, "Inventory Station", false);
+            var invStation = inv.AddComponent<InventoryStation>();
+            invStation.team = Team.Alpha;
+            inv.AddComponent<PoweredObject>();
+            inv.AddComponent<RepairableSwitch>();
+            AddTargetable(inv, TargetKind.BaseStructure, Team.Alpha, Vector3.up * 1.2f);
+            MeshChild(inv, "Visual", "inv_station", "M_Floor", Vector3.zero);
+            PrimChild(inv, "Trim", PrimitiveType.Cube, "M_Emissive_Alpha",
+                new Vector3(0f, 2.64f, 0.35f), new Vector3(2f, 0.05f, 1.2f));
+            var invPillar = inv.AddComponent<BoxCollider>();
+            invPillar.center = new Vector3(0f, 1.4f, 0.85f);
+            invPillar.size = new Vector3(0.7f, 2.5f, 0.4f);
+            var invPad = inv.AddComponent<BoxCollider>();
+            invPad.center = new Vector3(0f, 0.1f, 0f);
+            invPad.size = new Vector3(2f, 0.2f, 2f);
+            var invTrigGo = Child(inv, "PadTrigger", new Vector3(0f, 1.1f, 0f));
+            var invTrig = invTrigGo.AddComponent<BoxCollider>();
+            invTrig.isTrigger = true;
+            invTrig.size = new Vector3(2f, 1.8f, 2f);
+            invStation.padTrigger = invTrig;
+            Save(inv, TarsiegePaths.BasePrefabDir, "InventoryStation");
+
+            // --- Vehicle station.
+            var vs = new GameObject("VehicleStation") { layer = GameLayers.BaseObject };
+            AddHealth(vs, 200f, HealthCategory.BaseObject, Team.Alpha, "Vehicle Station", false);
+            var vStation = vs.AddComponent<VehicleStation>();
+            vStation.team = Team.Alpha;
+            vs.AddComponent<PoweredObject>();
+            vs.AddComponent<RepairableSwitch>();
+            AddTargetable(vs, TargetKind.BaseStructure, Team.Alpha, Vector3.up);
+            MeshChild(vs, "Pad", "vehicle_pad", "M_Floor", Vector3.zero);
+            var pillar = PrimChild(vs, "ControlPillar", PrimitiveType.Cube, "M_HullAlpha",
+                new Vector3(4.6f, 1.2f, -5.2f), new Vector3(0.7f, 2.4f, 0.7f));
+            PrimChild(pillar, "Screen", PrimitiveType.Cube, "M_Screen_Alpha",
+                new Vector3(0f, 0.35f, -0.51f), new Vector3(0.8f, 0.25f, 0.05f));
+            var padCol = vs.AddComponent<BoxCollider>();
+            padCol.center = new Vector3(0f, 0.15f, 0f);
+            padCol.size = new Vector3(8f, 0.3f, 12f);
+            var pillarCol = vs.AddComponent<BoxCollider>();
+            pillarCol.center = new Vector3(4.6f, 1.2f, -5.2f);
+            pillarCol.size = new Vector3(0.7f, 2.4f, 0.7f);
+            var anchor = Child(vs, "SpawnAnchor", new Vector3(0f, 3f, 6f));
+            vStation.spawnAnchor = anchor.transform;
+            Save(vs, TarsiegePaths.BasePrefabDir, "VehicleStation");
+
+            // --- Base turret (barrel def + visible barrel picked per-instance by SceneForge).
+            var turret = new GameObject("BaseTurret") { layer = GameLayers.BaseObject };
+            AddHealth(turret, 250f, HealthCategory.BaseObject, Team.Beta, "Base Turret", false);
+            var tEnergy = turret.AddComponent<EnergyPool>();
+            tEnergy.capacity = 40f;
+            tEnergy.regenPerSecond = 10f;
+            var bt = turret.AddComponent<BaseTurret>();
+            bt.team = Team.Beta;
+            bt.barrel = DataAsset<TurretBarrelDef>(TarsiegePaths.TurretDir, "PlasmaBarrel"); // default
+            turret.AddComponent<TurretBrain>();
+            turret.AddComponent<PoweredObject>();
+            turret.AddComponent<RepairableSwitch>();
+            AddTargetable(turret, TargetKind.BaseStructure, Team.Beta, Vector3.up * 1.2f);
+            Audio(turret, "turret_fire", loop: false, playOnAwake: false, spatialBlend: 1f,
+                volume: 0.9f, maxDistance: 300f);
+            MeshChild(turret, "Base", "turret_base", "M_Floor", Vector3.zero);
+            var baseCol = turret.AddComponent<BoxCollider>();
+            baseCol.center = new Vector3(0f, 0.6f, 0f);
+            baseCol.size = new Vector3(2.5f, 1.2f, 2.5f);
+            var yaw = Child(turret, "Yaw", new Vector3(0f, 1.12f, 0f));
+            MeshChild(yaw, "Yoke", "turret_yoke", "M_HullBeta", Vector3.zero);
+            var pitch = Child(yaw, "Pitch", new Vector3(0f, 0.45f, 0f));
+            MeshChild(pitch, "Barrel_AA", "turret_barrel_aa", "M_HullBeta", Vector3.zero)
+                .SetActive(false);
+            MeshChild(pitch, "Barrel_Plasma", "turret_barrel_plasma", "M_HullBeta", Vector3.zero)
+                .SetActive(false);
+            MeshChild(pitch, "Barrel_Mortar", "turret_barrel_mortar", "M_HullBeta", Vector3.zero)
+                .SetActive(false);
+            MeshChild(pitch, "Barrel_Missile", "turret_barrel_missile", "M_HullBeta", Vector3.zero)
+                .SetActive(false);
+            var tm = Child(pitch, "Muzzle", new Vector3(0f, 0f, 2f));
+            bt.yawPivot = yaw.transform;
+            bt.pitchPivot = pitch.transform;
+            bt.muzzle = tm.transform;
+            Save(turret, TarsiegePaths.BasePrefabDir, "BaseTurret");
+
+            // --- Pulse sensor mast (base sensor, r=300).
+            var mast = new GameObject("PulseSensorMast") { layer = GameLayers.BaseObject };
+            AddHealth(mast, 100f, HealthCategory.BaseObject, Team.Alpha, "Pulse Sensor", false);
+            var mastSensor = mast.AddComponent<PulseSensor>();
+            mastSensor.radius = 300f;
+            mastSensor.team = Team.Alpha;
+            mast.AddComponent<PoweredObject>();
+            mast.AddComponent<RepairableSwitch>();
+            AddTargetable(mast, TargetKind.BaseStructure, Team.Alpha, Vector3.up * 5f);
+            MeshChild(mast, "Mast", "sensor_mast", "M_HullAlpha", Vector3.zero);
+            var mastDish = PrimChild(mast, "Dish", PrimitiveType.Cube, "M_HullAlpha",
+                new Vector3(0f, 6.75f, 0f), new Vector3(1.1f, 0.06f, 1.1f));
+            mastSensor.dish = mastDish.transform;
+            var mastCol = mast.AddComponent<BoxCollider>();
+            mastCol.center = new Vector3(0f, 3.3f, 0f);
+            mastCol.size = new Vector3(0.5f, 6.6f, 0.5f);
+            Save(mast, TarsiegePaths.BasePrefabDir, "PulseSensorMast");
+
+            // --- Force field. Carries a Health so ForceFieldTeamProbe can read a team
+            // for friendly projectile pass-through (field itself is on the ForceField
+            // layer, outside DamageableMask, so only direct-fire chips it).
+            var ff = new GameObject("ForceField") { layer = GameLayers.ForceField };
+            AddHealth(ff, 1000f, HealthCategory.BaseObject, Team.Alpha, "Force Field", false);
+            var field = ff.AddComponent<ForceField>();
+            field.team = Team.Alpha;
+            field.pushSpeed = 8f;
+            ff.AddComponent<PoweredObject>();
+            // Field pane FIRST: ForceField toggles/pulses GetComponentInChildren<Renderer>().
+            PrimChild(ff, "FieldPane", PrimitiveType.Cube, "M_Glass",
+                new Vector3(0f, 1.85f, 0f), new Vector3(4.4f, 3.4f, 0.08f));
+            MeshChild(ff, "Frame", "forcefield_frame", "M_Floor", Vector3.zero);
+            var solid = ff.AddComponent<BoxCollider>();
+            solid.center = new Vector3(0f, 1.85f, 0f);
+            solid.size = new Vector3(4.4f, 3.4f, 0.25f);
+            var trig = ff.AddComponent<BoxCollider>();
+            trig.isTrigger = true;
+            trig.center = new Vector3(0f, 1.9f, 0f);
+            trig.size = new Vector3(4.8f, 3.9f, 1.4f);
+            field.solidCollider = solid;
+            field.triggerCollider = trig;
+            Save(ff, TarsiegePaths.BasePrefabDir, "ForceField");
+        }
+
+        // =================================================================== vehicles
+
+        static void ForgeVehicles()
+        {
+            var blasterDef = AssetDatabase.LoadAssetAtPath<WeaponDefinition>(
+                Res + TarsiegePaths.WeaponDir + "VehicleBlaster.asset");
+            var bombDef = AssetDatabase.LoadAssetAtPath<ProjectileWeaponDef>(
+                Res + TarsiegePaths.WeaponDir + "HavocBomb.asset");
+            var shrikeDef = DataAsset<VehicleDefinition>(TarsiegePaths.VehicleDir, "Shrike");
+            var havocDef = DataAsset<VehicleDefinition>(TarsiegePaths.VehicleDir, "Havoc");
+            if (blasterDef == null || bombDef == null)
+                throw new InvalidOperationException("[PrefabForge] Vehicle weapon defs missing.");
+
+            // ------------------------------------------------------------- Shrike
+            var shrike = new GameObject("Vehicle_Shrike") { layer = GameLayers.Vehicle };
+            var srb = shrike.AddComponent<Rigidbody>();
+            srb.mass = 900f;
+            srb.interpolation = RigidbodyInterpolation.Interpolate;
+            srb.angularDamping = 2f;
+            srb.linearDamping = 0f;
+            srb.useGravity = true;
+
+            Box(shrike, new Vector3(0f, -0.3f, 0f), new Vector3(2f, 1.4f, 7.4f));   // fuselage
+            Box(shrike, new Vector3(0f, 0.1f, -0.6f), new Vector3(8.2f, 0.3f, 1.9f)); // wings
+            Box(shrike, new Vector3(0f, 0.9f, -3f), new Vector3(0.25f, 1.2f, 1.3f)); // tail
+
+            AddHealth(shrike, 300f, HealthCategory.Vehicle, Team.Alpha, "Shrike",
+                destroyOnDeath: true);
+            var sEnergy = shrike.AddComponent<EnergyPool>();
+            sEnergy.capacity = 100f;
+            sEnergy.regenPerSecond = 20f;
+            var sMotor = shrike.AddComponent<FlyerMotor>();
+            sMotor.def = shrikeDef;
+            var sRoot = shrike.AddComponent<VehicleRoot>();
+            sRoot.def = shrikeDef;
+            var sFlares = shrike.AddComponent<FlareDispenser>();
+            AddTargetable(shrike, TargetKind.Flyer, Team.Alpha, Vector3.up * 0.5f);
+            Audio(shrike, "vehicle_engine_loop", loop: true, playOnAwake: true,
+                spatialBlend: 1f, volume: 0.8f, maxDistance: 300f);
+
+            MeshChild(shrike, "Hull", "shrike_hull", "M_VehicleTribalHull", Vector3.zero);
+            MeshChild(shrike, "Cockpit", "shrike_cockpit", "M_VehicleTribalInterior", Vector3.zero);
+            MeshChild(shrike, "Canopy", "shrike_canopy", "M_Glass", Vector3.zero);
+            var sSeatAnchor = Child(shrike, "SeatAnchor", new Vector3(0f, 0.5f, 0.9f));
+            var sExits = Child(shrike, "ExitPoints", Vector3.zero);
+            Transform[] shrikeExits =
+            {
+                Child(sExits, "ExitL", new Vector3(-3.6f, 0.3f, 0f)).transform,
+                Child(sExits, "ExitR", new Vector3(3.6f, 0.3f, 0f)).transform,
+                Child(sExits, "ExitRear", new Vector3(0f, 0.3f, -4.8f)).transform,
+                Child(sExits, "ExitTop", new Vector3(0f, 2.6f, 0f)).transform,
+            };
+            var muzzleL = Child(shrike, "MuzzleL", new Vector3(-1.4f, -0.15f, 2.3f));
+            var muzzleR = Child(shrike, "MuzzleR", new Vector3(1.4f, -0.15f, 2.3f));
+            var sDrop = Child(shrike, "FlareDrop", new Vector3(0f, -1f, -3f));
+            sFlares.dropPoint = sDrop.transform;
+            ThrustFx(shrike, "FX_ThrustL", new Vector3(-1.4f, -0.15f, -2.2f));
+            ThrustFx(shrike, "FX_ThrustR", new Vector3(1.4f, -0.15f, -2.2f));
+            shrike.AddComponent<Tarsiege.VehicleJetRig>();
+
+            var sCam = ChaseCam(shrike, new Vector3(0f, 3.5f, -9f));
+
+            // Pilot seat on the ROOT so InteractionProbe hits on the hull colliders
+            // resolve the seat via GetComponentInParent.
+            var sSeat = shrike.AddComponent<VehicleSeat>();
+            sSeat.role = SeatRole.Pilot;
+            sSeat.seatAnchor = sSeatAnchor.transform;
+            sSeat.exitPoints = shrikeExits;
+            sSeat.seatCamera = sCam;
+            sSeat.seatWeapons = new WeaponDefinition[] { blasterDef, blasterDef };
+            sSeat.seatMuzzles = new[] { muzzleL.transform, muzzleR.transform };
+            sSeat.fireInterval = 0.125f;
+            sSeat.bombBay = null;
+            sSeat.bombDef = null;
+            Save(shrike, TarsiegePaths.VehiclePrefabDir, "Vehicle_Shrike");
+
+            // -------------------------------------------------------------- Havoc
+            var havoc = new GameObject("Vehicle_Havoc") { layer = GameLayers.Vehicle };
+            var hrb = havoc.AddComponent<Rigidbody>();
+            hrb.mass = 3500f;
+            hrb.interpolation = RigidbodyInterpolation.Interpolate;
+            hrb.angularDamping = 2f;
+            hrb.linearDamping = 0f;
+            hrb.useGravity = true;
+
+            Box(havoc, new Vector3(0f, 1.5f, 0f), new Vector3(7.4f, 3f, 13f));       // hull
+            Box(havoc, new Vector3(0f, 3.3f, 4.4f), new Vector3(2.4f, 1f, 2f));      // cockpit
+            Box(havoc, new Vector3(0f, 3.6f, -6f), new Vector3(0.3f, 1.7f, 2f));     // tail
+            Box(havoc, new Vector3(-3.6f, 0.7f, 0f), new Vector3(1.5f, 1.5f, 11f));  // nacelles L
+            Box(havoc, new Vector3(3.6f, 0.7f, 0f), new Vector3(1.5f, 1.5f, 11f));   // nacelles R
+
+            AddHealth(havoc, 900f, HealthCategory.Vehicle, Team.Alpha, "Havoc",
+                destroyOnDeath: true);
+            var hEnergy = havoc.AddComponent<EnergyPool>();
+            hEnergy.capacity = 100f;
+            hEnergy.regenPerSecond = 20f;
+            var hMotor = havoc.AddComponent<FlyerMotor>();
+            hMotor.def = havocDef;
+            var hRoot = havoc.AddComponent<VehicleRoot>();
+            hRoot.def = havocDef;
+            var hFlares = havoc.AddComponent<FlareDispenser>();
+            AddTargetable(havoc, TargetKind.Flyer, Team.Alpha, Vector3.up * 1.5f);
+            Audio(havoc, "vehicle_engine_loop", loop: true, playOnAwake: true,
+                spatialBlend: 1f, volume: 0.9f, maxDistance: 400f);
+
+            MeshChild(havoc, "Hull", "havoc_hull", "M_VehicleTribalHull", Vector3.zero);
+            MeshChild(havoc, "Cockpit", "havoc_cockpit", "M_VehicleTribalInterior", Vector3.zero);
+            var hSeatAnchor = Child(havoc, "SeatAnchor", new Vector3(0f, 3.3f, 4.4f));
+            var hExits = Child(havoc, "ExitPoints", Vector3.zero);
+            Transform[] havocExits =
+            {
+                Child(hExits, "ExitL", new Vector3(-5.4f, 0.4f, 0f)).transform,
+                Child(hExits, "ExitR", new Vector3(5.4f, 0.4f, 0f)).transform,
+                Child(hExits, "ExitRear", new Vector3(0f, 0.4f, -8.4f)).transform,
+                Child(hExits, "ExitTop", new Vector3(0f, 4.6f, 0f)).transform,
+            };
+            var hDrop = Child(havoc, "FlareDrop", new Vector3(0f, -0.6f, -7f));
+            hFlares.dropPoint = hDrop.transform;
+            var bombBay = Child(havoc, "BombBay", new Vector3(0f, -0.7f, 0f));
+            var liftJetRotation = new Vector3(90f, 180f, 0f);
+            ThrustFx(havoc, "FX_ThrustFL", new Vector3(-3.6f, 0f, 4.8f), liftJetRotation);
+            ThrustFx(havoc, "FX_ThrustFR", new Vector3(3.6f, 0f, 4.8f), liftJetRotation);
+            ThrustFx(havoc, "FX_ThrustRL", new Vector3(-3.6f, 0f, -4.8f), liftJetRotation);
+            ThrustFx(havoc, "FX_ThrustRR", new Vector3(3.6f, 0f, -4.8f), liftJetRotation);
+            havoc.AddComponent<Tarsiege.VehicleJetRig>();
+
+            var hCam = ChaseCam(havoc, new Vector3(0f, 6f, -16f));
+
+            var hSeat = havoc.AddComponent<VehicleSeat>();
+            hSeat.role = SeatRole.Pilot;
+            hSeat.seatAnchor = hSeatAnchor.transform;
+            hSeat.exitPoints = havocExits;
+            hSeat.seatCamera = hCam;
+            hSeat.seatWeapons = new WeaponDefinition[0];
+            hSeat.seatMuzzles = new Transform[0];
+            hSeat.bombBay = bombBay.transform;
+            hSeat.bombDef = bombDef;
+            hSeat.bombInterval = 0.6f;
+
+            for (int i = 0; i < 2; i++)
+            {
+                float x = i == 0 ? -2.4f : 2.4f;
+                var seatGo = Child(havoc, "SeatPassenger" + (i + 1), new Vector3(x, 3.1f, 0f));
+                seatGo.layer = GameLayers.Interactable;
+                var trig = seatGo.AddComponent<SphereCollider>();
+                trig.isTrigger = true;
+                trig.radius = 0.7f;
+                var pax = seatGo.AddComponent<VehicleSeat>();
+                pax.role = SeatRole.Passenger;
+                pax.seatAnchor = Child(seatGo, "Anchor", Vector3.zero).transform;
+                pax.exitPoints = havocExits;
+                pax.seatCamera = hCam;
+                pax.seatWeapons = new WeaponDefinition[0];
+                pax.seatMuzzles = new Transform[0];
+                pax.bombBay = null;
+                pax.bombDef = null;
+            }
+            Save(havoc, TarsiegePaths.VehiclePrefabDir, "Vehicle_Havoc");
+        }
+
+        static void Box(GameObject go, Vector3 center, Vector3 size)
+        {
+            var c = go.AddComponent<BoxCollider>();
+            c.center = center;
+            c.size = size;
+        }
+
+        static void ThrustFx(GameObject parent, string fxName, Vector3 pos,
+            Vector3? localEuler = null)
+        {
+            // Nozzle and particle cones are authored along +Z. Shrike engines exhaust
+            // aft; Havoc's four articulated lift pods exhaust down.
+            var anchor = Child(parent, fxName, pos,
+                localEuler ?? new Vector3(0f, 180f, 0f));
+            MeshChild(anchor, "GimballedNozzle", "vehicle_jet_nozzle",
+                "M_VehicleTribalDark", Vector3.zero);
+            Ps(anchor, "FlameCore", "M_Particle_Add",
+                new Color(0.72f, 0.92f, 1f), new Color(0.15f, 0.55f, 1f),
+                burst: 0, rate: 42f, speed: 9f, size: 0.16f, particleLife: 0.22f,
+                duration: 1f, loop: true, playOnAwake: true, coneAngle: 4f);
+            Ps(anchor, "FirePlume", "M_Particle_Add",
+                new Color(1f, 0.80f, 0.24f), new Color(1f, 0.16f, 0.025f),
+                burst: 0, rate: 28f, speed: 6.5f, size: 0.34f, particleLife: 0.38f,
+                duration: 1f, loop: true, playOnAwake: true, coneAngle: 11f);
+            Ps(anchor, "HeatSmoke", "M_Particle_Smoke",
+                new Color(0.12f, 0.12f, 0.13f, 0.20f),
+                new Color(0.30f, 0.27f, 0.23f, 0.05f),
+                burst: 0, rate: 9f, speed: 3.2f, size: 0.42f, particleLife: 0.75f,
+                duration: 1f, loop: true, playOnAwake: true, coneAngle: 15f);
+        }
+
+        /// <summary>
+        /// Chase camera behind <paramref name="root"/>. <paramref name="camName"/> must
+        /// be unique per camera *role* — CinemachineBrain custom blends are matched by
+        /// GameObject name, so the player's cam is "PlayerChaseCam" while the vehicles
+        /// keep "ChaseCam" (see CameraModeController.InstallToggleBlend).
+        /// <paramref name="lookAtHeight"/> > 0 aims at a marker that high above the
+        /// pivot instead of at the pivot itself (keeps the crosshair off the feet).
+        /// </summary>
+        static CinemachineCamera ChaseCam(GameObject root, Vector3 offset,
+            string camName = "ChaseCam", float lookAtHeight = 0f)
+        {
+            var go = Child(root, camName, offset);
+            var cam = go.AddComponent<CinemachineCamera>();
+            cam.Priority = 0;
+            cam.Lens.FieldOfView = 65f;
+            cam.Follow = root.transform;
+            cam.LookAt = lookAtHeight > 0f
+                ? Child(root, camName + "_LookTarget", new Vector3(0f, lookAtHeight, 0f)).transform
+                : root.transform;
+            var follow = go.AddComponent<CinemachineFollow>();
+            follow.FollowOffset = offset;
+            // TrackerSettings.Default is BindingMode.WorldSpace: the -Z offset would sit
+            // at world -Z forever, so the camera ends up beside/in front of the player
+            // the moment they turn. LockToTargetWithWorldUp applies the offset in the
+            // target's yawed frame (tilt/roll zeroed) — a classic trailing chase cam.
+            follow.TrackerSettings.BindingMode = Unity.Cinemachine.TargetTracking.BindingMode.LockToTargetWithWorldUp;
+            // Snappy yaw-follow: default 1s-per-axis rotation damping lets the camera
+            // swing wide off-axis during turns.
+            follow.TrackerSettings.PositionDamping = new Vector3(0.3f, 0.5f, 0.3f);
+            follow.TrackerSettings.RotationDamping = new Vector3(0f, 0.25f, 0f);
+            go.AddComponent<CinemachineHardLookAt>();
+            go.SetActive(false); // CameraDirector.EnterVehicleCamera activates + boosts priority
+            return cam;
+        }
+
+        // ==================================================================== sandbox
+
+        static void ForgeSandbox()
+        {
+            // TargetDummy: Awake forces team/category/destroyOnDeath; wire them anyway.
+            var dummy = new GameObject("TargetDummy") { layer = GameLayers.Deployable };
+            AddHealth(dummy, 100f, HealthCategory.Dummy, Team.Beta, "Target Dummy", false);
+            dummy.AddComponent<TargetDummy>().patrolPoints = new Transform[0];
+            AddTargetable(dummy, TargetKind.Infantry, Team.Beta, Vector3.up * 2f);
+            bool robotDummy = RobotDummyVisual(dummy);
+            if (!robotDummy)
+                MeshChild(dummy, "Visual", "dummy_target", "M_Dummy", Vector3.zero);
+
+            // The lozenge capsule floats from y 0.6 to 3.2. A 1.82 m robot needs a
+            // humanoid one or the hitbox stops matching what you are shooting at.
+            var cap = dummy.AddComponent<CapsuleCollider>();
+            cap.center = new Vector3(0f, robotDummy ? 0.95f : 1.9f, 0f);
+            cap.radius = robotDummy ? 0.45f : 0.55f;
+            cap.height = robotDummy ? 1.9f : 2.6f;
+            Save(dummy, TarsiegePaths.SandboxPrefabDir, "TargetDummy");
+
+            // CourseGate: trigger on the ROOT — PracticeCourse.Start attaches CourseGate
+            // to the same GameObject, so OnTriggerEnter must land there.
+            var gate = new GameObject("CourseGate");
+            var gateTrig = gate.AddComponent<BoxCollider>();
+            gateTrig.isTrigger = true;
+            gateTrig.center = new Vector3(0f, 5f, 0f);
+            gateTrig.size = new Vector3(12f, 10f, 2f);
+            PrimChild(gate, "PillarL", PrimitiveType.Cube, "M_HullAlpha",
+                new Vector3(-6f, 5f, 0f), new Vector3(0.7f, 10f, 0.7f));
+            PrimChild(gate, "PillarR", PrimitiveType.Cube, "M_HullAlpha",
+                new Vector3(6f, 5f, 0f), new Vector3(0.7f, 10f, 0.7f));
+            PrimChild(gate, "TopBar", PrimitiveType.Cube, "M_Emissive_Alpha",
+                new Vector3(0f, 10.2f, 0f), new Vector3(12.7f, 0.7f, 0.7f));
+            Save(gate, TarsiegePaths.SandboxPrefabDir, "CourseGate");
+
+            var wp = new GameObject("WaypointMarker");
+            wp.AddComponent<Waypoint>().label = "Waypoint";
+            PrimChild(wp, "Pole", PrimitiveType.Cube, "M_Emissive_Alpha",
+                new Vector3(0f, 3f, 0f), new Vector3(0.25f, 6f, 0.25f));
+            Save(wp, TarsiegePaths.SandboxPrefabDir, "WaypointMarker");
+        }
+
+        /// <summary>
+        /// Dresses the target dummy as a Beta-red robot instead of an orange lozenge.
+        /// Uses UtilityBot deliberately: it is the one pack character NOT used as an
+        /// armor tier, so a dummy can never be mistaken for a player at a glance.
+        /// (This tracks the tier roster — Hunter held this job until its humanized
+        /// derivative became LIGHT, which put UtilityBot back on dummy duty.)
+        ///
+        /// This is a scene prop with no PlayerAvatar, so it takes the Beta colour as a
+        /// MATERIAL rather than the runtime paint the player bodies use — hence
+        /// TeamUtil.BodyColorName rather than BodyPaintColor.
+        ///
+        /// Returns false (and the caller keeps the old lozenge) if the pack is absent
+        /// or the rig will not map, so a project without the pack still forges.
+        /// </summary>
+        static bool RobotDummyVisual(GameObject dummy)
+        {
+            const string Character = "UtilityBot";
+
+            string fbxPath = RobotPaths.Fbx(Character);
+            var fbx = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
+            if (fbx == null) return false;
+
+            // Humanoid so the pack's own pose clips play; without it the dummy stands
+            // in bind pose with its arms out.
+            Avatar avatar = CharacterForge.EnsureRobotImport(fbxPath);
+
+            var visual = (GameObject)PrefabUtility.InstantiatePrefab(fbx);
+            visual.name = "Visual";
+            visual.transform.SetParent(dummy.transform, false);
+
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(
+                RobotPaths.Mat(Character, TeamUtil.BodyColorName(Team.Beta)));
+            if (mat != null)
+                foreach (var r in visual.GetComponentsInChildren<Renderer>(true))
+                {
+                    var mats = r.sharedMaterials;
+                    for (int i = 0; i < mats.Length; i++) mats[i] = mat;
+                    r.sharedMaterials = mats;
+                }
+
+            var animator = visual.GetComponentInChildren<Animator>();
+            if (animator == null) animator = visual.AddComponent<Animator>();
+            animator.avatar = avatar;
+            animator.applyRootMotion = false;
+            var pose = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(
+                RobotPaths.AnimDir + "AC_" + Character + "Pose_RifleHold.controller");
+            if (pose == null)
+                pose = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(
+                    RobotPaths.AnimDir + "AC_" + Character + "Pose_Idle.controller");
+            if (pose != null) animator.runtimeAnimatorController = pose;
+
+            Forge.Ok("TargetDummy visual <- " + Character + " (" +
+                     TeamUtil.BodyColorName(Team.Beta) + ")");
+            return true;
+        }
+
+        // ============================================================== feature props
+
+        /// <summary>
+        /// Wave-2 feature prefabs (Resources/Prefabs/Sandbox/): the parachuted
+        /// SupplyCrate + Havoc flyover visual (SupplyDropEvent) and the companion
+        /// Drone (CompanionDroneManager). drone_body / supply_chute meshes are
+        /// authored by the parallel mesh forge — primitives stand in when absent.
+        /// </summary>
+        static void ForgeFeatureProps()
+        {
+            // --- Supply crate: drag-heavy parachute fall, E-interact restock.
+            var crate = new GameObject("SupplyCrate") { layer = GameLayers.Interactable };
+            var crateRb = crate.AddComponent<Rigidbody>();
+            crateRb.mass = 120f;
+            crateRb.linearDamping = 2.5f; // ~8 m/s terminal fall
+            crateRb.interpolation = RigidbodyInterpolation.Interpolate;
+            MeshChild(crate, "Visual", "crate", "M_Floor", Vector3.zero,
+                localScale: Vector3.one * 1.4f);
+            PrimChild(crate, "Lamp", PrimitiveType.Sphere, "M_Emissive_Alpha",
+                new Vector3(0f, 1.35f, 0f), Vector3.one * 0.16f);
+
+            // Chute child MUST be named exactly "Chute" (SupplyCrate drops it on landing).
+            Mesh chuteMesh = TryLoadMesh("supply_chute");
+            if (chuteMesh != null)
+            {
+                var chute = Child(crate, "Chute", new Vector3(0f, 2.2f, 0f));
+                AddMesh(chute, chuteMesh, LoadMat("M_HullAlpha"));
+            }
+            else
+            {
+                PrimChild(crate, "Chute", PrimitiveType.Sphere, "M_HullAlpha",
+                    new Vector3(0f, 2.6f, 0f), new Vector3(2.6f, 1.4f, 2.6f));
+            }
+
+            var crateSolid = crate.AddComponent<BoxCollider>();
+            crateSolid.center = new Vector3(0f, 0.65f, 0f);
+            crateSolid.size = new Vector3(1.5f, 1.3f, 1.5f);
+            var crateTrig = crate.AddComponent<SphereCollider>();
+            crateTrig.isTrigger = true;
+            crateTrig.center = Vector3.up * 0.6f;
+            crateTrig.radius = 1.8f;
+            crate.AddComponent<SupplyCrate>();
+            Save(crate, TarsiegePaths.SandboxPrefabDir, "SupplyCrate");
+
+            // --- Companion drone.
+            var drone = new GameObject("Drone") { layer = GameLayers.Deployable };
+            AddHealth(drone, 60f, HealthCategory.Deployable, Team.Alpha, "Companion Drone",
+                destroyOnDeath: true);
+            AddTargetable(drone, TargetKind.Deployable, Team.Alpha, Vector3.zero);
+            Mesh droneMesh = TryLoadMesh("drone_body");
+            if (droneMesh != null)
+            {
+                var body = Child(drone, "Body", Vector3.zero);
+                AddMesh(body, droneMesh, LoadMat("M_HullAlpha"));
+            }
+            else
+            {
+                PrimChild(drone, "Body", PrimitiveType.Sphere, "M_HullAlpha",
+                    Vector3.zero, Vector3.one * 0.5f);
+            }
+            PrimChild(drone, "Eye", PrimitiveType.Sphere, "M_Emissive_Alpha",
+                new Vector3(0f, 0.02f, 0.24f), Vector3.one * 0.12f);
+            var droneCol = drone.AddComponent<SphereCollider>();
+            droneCol.radius = 0.35f;
+            Audio(drone, "drone_hum", loop: true, playOnAwake: true, spatialBlend: 1f,
+                volume: 0.5f, maxDistance: 40f);
+            drone.AddComponent<CompanionDrone>();
+            Save(drone, TarsiegePaths.SandboxPrefabDir, "Drone");
+
+            // --- Supply flyover visual: havoc hull silhouette, no physics/components
+            // (SupplyDropEvent strips whatever slips through anyway).
+            var flyover = new GameObject("SupplyFlyover");
+            MeshChild(flyover, "Hull", "havoc_hull", "M_HullAlpha", Vector3.zero);
+            ThrustFx(flyover, "FX_ThrustL", new Vector3(-3.6f, 0f, -4.8f));
+            ThrustFx(flyover, "FX_ThrustR", new Vector3(3.6f, 0f, -4.8f));
+            Save(flyover, TarsiegePaths.SandboxPrefabDir, "SupplyFlyover");
+        }
+
+        // ========================================================== muzzle flash pass
+
+        /// <summary>Runs after FX prefabs exist: assign the muzzle flash to weapon defs.</summary>
+        static void AssignMuzzleFlashes()
+        {
+            var flash = AssetDatabase.LoadAssetAtPath<GameObject>(
+                Res + TarsiegePaths.FxPrefabDir + "FX_MuzzleFlash.prefab");
+            if (flash == null)
+            {
+                Debug.LogWarning("[Forge] FX_MuzzleFlash missing; weapon muzzle flashes skipped.");
+                return;
+            }
+            string[] weaponNames =
+            {
+                "Spinfusor", "Chaingun", "Blaster", "Plasma", "GrenadeLauncher",
+                "LaserRifle", "Mortar", "MissileLauncher", "Shocklance", "VehicleBlaster"
+            };
+            foreach (string w in weaponNames)
+            {
+                var def = AssetDatabase.LoadAssetAtPath<WeaponDefinition>(
+                    Res + TarsiegePaths.WeaponDir + w + ".asset");
+                if (def == null) continue;
+                def.muzzleFlashPrefab = flash;
+                EditorUtility.SetDirty(def);
+            }
+            Forge.Ok("weapon defs (muzzleFlashPrefab)");
+        }
+
+        // ================================================================= validation
+
+        /// <summary>
+        /// Fields that legitimately stay null on the prefab (runtime-wired or optional).
+        /// Keyed "TypeName.fieldName".
+        /// </summary>
+        static readonly HashSet<string> NullAllowlist = new HashSet<string>
+        {
+            "InteractionProbe.viewOrigin",   // wired by PlayerAvatar.Awake
+            "PoweredObject.hum",             // optional hum
+            "PulseSensor.dish",              // optional rotating dish
+            "VehicleSeat.bombBay",           // pilot/passenger seats without bombs
+            "VehicleSeat.bombDef",
+            "MissileLock.aimTransform",      // runtime-wired by WeaponController
+            // Character visuals degrade to the capsule when the fetch failed; the
+            // drivers self-resolve by name and null-check every path.
+            "PlayerAnimationDriver.thirdPersonAnimator",
+            "PlayerAnimationDriver.firstPersonAnimator",
+            "CameraModeController.thirdPersonBody",
+            "CameraModeController.firstPersonRig",
+            "CameraModeController.chaseCam",
+            "ViewmodelController.viewmodelSocket",
+            "ViewmodelController.weaponSocket3P",
+        };
+
+        static void Validate()
+        {
+            var failures = new List<string>();
+
+            string[] prefabPaths =
+            {
+                Res + TarsiegePaths.PlayerPrefabDir + "Player.prefab",
+                Res + TarsiegePaths.ProjectilePrefabDir + "Proj_Disc.prefab",
+                Res + TarsiegePaths.ProjectilePrefabDir + "Proj_Plasma.prefab",
+                Res + TarsiegePaths.ProjectilePrefabDir + "Proj_Grenade.prefab",
+                Res + TarsiegePaths.ProjectilePrefabDir + "Proj_Mortar.prefab",
+                Res + TarsiegePaths.ProjectilePrefabDir + "Proj_Missile.prefab",
+                Res + TarsiegePaths.ProjectilePrefabDir + "Proj_Blaster.prefab",
+                Res + TarsiegePaths.ProjectilePrefabDir + "Proj_TurretAA.prefab",
+                Res + TarsiegePaths.ProjectilePrefabDir + "Proj_TurretPlasma.prefab",
+                Res + TarsiegePaths.ProjectilePrefabDir + "Proj_TurretMortar.prefab",
+                Res + TarsiegePaths.ProjectilePrefabDir + "Proj_Bomb.prefab",
+                Res + TarsiegePaths.FxPrefabDir + "FX_Explosion_S.prefab",
+                Res + TarsiegePaths.FxPrefabDir + "FX_Explosion_M.prefab",
+                Res + TarsiegePaths.FxPrefabDir + "FX_Explosion_L.prefab",
+                Res + TarsiegePaths.FxPrefabDir + "FX_Sparks.prefab",
+                Res + TarsiegePaths.FxPrefabDir + "FX_Tracer.prefab",
+                Res + TarsiegePaths.FxPrefabDir + "FX_Impact.prefab",
+                Res + TarsiegePaths.FxPrefabDir + "Flare.prefab",
+                Res + TarsiegePaths.FxPrefabDir + "FX_MuzzleFlash.prefab",
+                Res + TarsiegePaths.DeployablePrefabDir + "Dep_InvStation.prefab",
+                Res + TarsiegePaths.DeployablePrefabDir + "Dep_Turret.prefab",
+                Res + TarsiegePaths.DeployablePrefabDir + "Dep_PulseSensor.prefab",
+                Res + TarsiegePaths.DeployablePrefabDir + "Dep_MotionSensor.prefab",
+                Res + TarsiegePaths.DeployablePrefabDir + "Dep_Satchel.prefab",
+                Res + TarsiegePaths.DeployablePrefabDir + "Dep_Mine.prefab",
+                Res + TarsiegePaths.BasePrefabDir + "Generator.prefab",
+                Res + TarsiegePaths.BasePrefabDir + "InventoryStation.prefab",
+                Res + TarsiegePaths.BasePrefabDir + "VehicleStation.prefab",
+                Res + TarsiegePaths.BasePrefabDir + "BaseTurret.prefab",
+                Res + TarsiegePaths.BasePrefabDir + "PulseSensorMast.prefab",
+                Res + TarsiegePaths.BasePrefabDir + "ForceField.prefab",
+                Res + TarsiegePaths.VehiclePrefabDir + "Vehicle_Shrike.prefab",
+                Res + TarsiegePaths.VehiclePrefabDir + "Vehicle_Havoc.prefab",
+                Res + TarsiegePaths.SandboxPrefabDir + "TargetDummy.prefab",
+                Res + TarsiegePaths.SandboxPrefabDir + "CourseGate.prefab",
+                Res + TarsiegePaths.SandboxPrefabDir + "WaypointMarker.prefab",
+                Res + TarsiegePaths.SandboxPrefabDir + "SupplyCrate.prefab",
+                Res + TarsiegePaths.SandboxPrefabDir + "Drone.prefab",
+                Res + TarsiegePaths.SandboxPrefabDir + "SupplyFlyover.prefab",
+            };
+
+            foreach (string path in prefabPaths)
+            {
+                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                if (prefab == null)
+                {
+                    failures.Add("Missing prefab: " + path);
+                    continue;
+                }
+                ValidatePrefabWiring(prefab, path, failures);
+            }
+
+            ValidateDataReferences(failures);
+
+            if (failures.Count > 0)
+            {
+                foreach (string f in failures)
+                    Debug.LogError("[Forge] VALIDATION: " + f);
+                throw new InvalidOperationException(
+                    "[PrefabForge] Validation failed with " + failures.Count + " error(s).");
+            }
+            Forge.Ok("PrefabForge validation (" + prefabPaths.Length + " prefabs, all wiring resolved)");
+        }
+
+        static void ValidatePrefabWiring(GameObject prefab, string path, List<string> failures)
+        {
+            foreach (var mb in prefab.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (mb == null)
+                {
+                    failures.Add(path + ": missing script on a child object");
+                    continue;
+                }
+                Type type = mb.GetType();
+                foreach (FieldInfo field in type.GetFields(BindingFlags.Public | BindingFlags.Instance))
+                {
+                    if (field.IsDefined(typeof(NonSerializedAttribute), true)) continue;
+                    if (field.IsDefined(typeof(HideInInspector), true)) continue;
+                    string key = type.Name + "." + field.Name;
+                    if (NullAllowlist.Contains(key)) continue;
+
+                    if (typeof(UnityEngine.Object).IsAssignableFrom(field.FieldType))
+                    {
+                        var value = (UnityEngine.Object)field.GetValue(mb);
+                        if (value == null)
+                            failures.Add(path + ": " + key + " is null on '" + mb.gameObject.name + "'");
+                    }
+                    else if (field.FieldType.IsArray &&
+                             typeof(UnityEngine.Object).IsAssignableFrom(field.FieldType.GetElementType()))
+                    {
+                        var arr = (Array)field.GetValue(mb);
+                        if (arr == null)
+                        {
+                            failures.Add(path + ": " + key + " array is null on '" + mb.gameObject.name + "'");
+                            continue;
+                        }
+                        for (int i = 0; i < arr.Length; i++)
+                        {
+                            var el = (UnityEngine.Object)arr.GetValue(i);
+                            if (el == null)
+                                failures.Add(path + ": " + key + "[" + i + "] is null on '" +
+                                             mb.gameObject.name + "'");
+                        }
+                    }
+                }
+            }
+        }
+
+        static void ValidateDataReferences(List<string> failures)
+        {
+            // Every prefab-name string set on data assets must resolve via Resources.
+            foreach (string guid in AssetDatabase.FindAssets("t:WeaponDefinition",
+                         new[] { "Assets/Resources/Data" }))
+            {
+                string assetPath = AssetDatabase.GUIDToAssetPath(guid);
+                var def = AssetDatabase.LoadAssetAtPath<WeaponDefinition>(assetPath);
+                if (def == null) continue;
+
+                if (def is ProjectileWeaponDef proj)
+                {
+                    if (string.IsNullOrEmpty(proj.projectilePrefabName))
+                        failures.Add(assetPath + ": empty projectilePrefabName");
+                    else if (Resources.Load<GameObject>(
+                                 TarsiegePaths.ProjectilePrefabDir + proj.projectilePrefabName) == null)
+                        failures.Add(assetPath + ": projectile prefab '" + proj.projectilePrefabName +
+                                     "' not found in Resources/" + TarsiegePaths.ProjectilePrefabDir);
+                }
+                if (def is DeployableWeaponDef dep)
+                {
+                    if (string.IsNullOrEmpty(dep.deployPrefabName))
+                        failures.Add(assetPath + ": empty deployPrefabName");
+                    else if (Resources.Load<GameObject>(
+                                 TarsiegePaths.DeployablePrefabDir + dep.deployPrefabName) == null)
+                        failures.Add(assetPath + ": deploy prefab '" + dep.deployPrefabName +
+                                     "' not found");
+                }
+                if (def is HitscanWeaponDef hs)
+                {
+                    if (Resources.Load<GameObject>(TarsiegePaths.FxPrefabDir + hs.tracerFxName) == null)
+                        failures.Add(assetPath + ": tracer FX '" + hs.tracerFxName + "' not found");
+                    if (Resources.Load<GameObject>(TarsiegePaths.FxPrefabDir + hs.impactFxName) == null)
+                        failures.Add(assetPath + ": impact FX '" + hs.impactFxName + "' not found");
+                }
+            }
+
+            foreach (string guid in AssetDatabase.FindAssets("t:PackDefinition",
+                         new[] { "Assets/Resources/Data" }))
+            {
+                string assetPath = AssetDatabase.GUIDToAssetPath(guid);
+                var pack = AssetDatabase.LoadAssetAtPath<PackDefinition>(assetPath);
+                if (pack == null || pack.kind != PackKind.Deployable) continue;
+                if (string.IsNullOrEmpty(pack.deployPrefabName))
+                    failures.Add(assetPath + ": deployable pack with empty deployPrefabName");
+                else if (Resources.Load<GameObject>(
+                             TarsiegePaths.DeployablePrefabDir + pack.deployPrefabName) == null)
+                    failures.Add(assetPath + ": deploy prefab '" + pack.deployPrefabName + "' not found");
+            }
+
+            foreach (string guid in AssetDatabase.FindAssets("t:VehicleDefinition",
+                         new[] { "Assets/Resources/Data" }))
+            {
+                string assetPath = AssetDatabase.GUIDToAssetPath(guid);
+                var v = AssetDatabase.LoadAssetAtPath<VehicleDefinition>(assetPath);
+                if (v == null) continue;
+                if (Resources.Load<GameObject>(TarsiegePaths.VehiclePrefabDir + v.prefabName) == null)
+                    failures.Add(assetPath + ": vehicle prefab '" + v.prefabName + "' not found");
+            }
+
+            foreach (string guid in AssetDatabase.FindAssets("t:TurretBarrelDef",
+                         new[] { "Assets/Resources/Data" }))
+            {
+                string assetPath = AssetDatabase.GUIDToAssetPath(guid);
+                var b = AssetDatabase.LoadAssetAtPath<TurretBarrelDef>(assetPath);
+                if (b != null && b.projectile == null)
+                    failures.Add(assetPath + ": barrel def has null projectile");
+            }
+
+            // FX names referenced from runtime code + prefab components.
+            string[] requiredFx =
+            {
+                "FX_Explosion_S", "FX_Explosion_M", "FX_Explosion_L",
+                "FX_Sparks", "FX_Tracer", "FX_Impact", "Flare", "FX_MuzzleFlash"
+            };
+            foreach (string fx in requiredFx)
+                if (Resources.Load<GameObject>(TarsiegePaths.FxPrefabDir + fx) == null)
+                    failures.Add("Required FX prefab '" + fx + "' not found in Resources/" +
+                                 TarsiegePaths.FxPrefabDir);
+
+            // explosionFxName strings baked into projectile/mine prefabs.
+            foreach (string guid in AssetDatabase.FindAssets("t:Prefab",
+                         new[] { "Assets/Resources/Prefabs" }))
+            {
+                string assetPath = AssetDatabase.GUIDToAssetPath(guid);
+                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
+                if (prefab == null) continue;
+                foreach (var p in prefab.GetComponentsInChildren<Projectile>(true))
+                    CheckFxName(assetPath, p.explosionFxName, failures);
+                foreach (var m in prefab.GetComponentsInChildren<HomingMissile>(true))
+                    CheckFxName(assetPath, m.explosionFxName, failures);
+                foreach (var m in prefab.GetComponentsInChildren<DeployableMine>(true))
+                    CheckFxName(assetPath, m.explosionFxName, failures);
+            }
+        }
+
+        static void CheckFxName(string owner, string fxName, List<string> failures)
+        {
+            if (string.IsNullOrEmpty(fxName)) return;
+            if (Resources.Load<GameObject>(TarsiegePaths.FxPrefabDir + fxName) == null)
+                failures.Add(owner + ": explosionFxName '" + fxName + "' not found");
+        }
+    }
+}

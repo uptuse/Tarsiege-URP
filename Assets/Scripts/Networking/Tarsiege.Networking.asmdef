@@ -1,0 +1,18 @@
+{
+    "name": "Tarsiege.Networking",
+    "rootNamespace": "Tarsiege.Networking",
+    "references": [
+        "Tarsiege.Runtime",
+        "Unity.Netcode.Runtime",
+        "Unity.Networking.Transport"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

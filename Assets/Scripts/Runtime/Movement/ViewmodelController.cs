@@ -1,0 +1,181 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Tarsiege
+{
+    /// <summary>
+    /// Swaps the visible weapon models on weapon change. All variants are
+    /// pre-instantiated by CharacterForge (no runtime instantiation):
+    ///  - 1P: children "VM_&lt;viewmodelId&gt;" under CameraRig/FirstPersonRig/ViewmodelSocket.
+    ///  - 3P: children "W3P_&lt;viewmodelId&gt;" under the body's WeaponSocket_R.
+    /// The active viewmodel's "MuzzleVisual" child is exposed for muzzle-flash FX
+    /// placement only — the ballistic muzzle on CameraRig is untouched.
+    /// viewmodelId comes from WeaponDefinition.viewmodelId, falling back to a
+    /// built-in weaponId mapping. Missing sockets (character fetch failed) no-op.
+    /// </summary>
+    public class ViewmodelController : MonoBehaviour
+    {
+        [Tooltip("1P viewmodel socket. Auto-resolved from a 'ViewmodelSocket' child.")]
+        public Transform viewmodelSocket;
+        [Tooltip("3P weapon socket. Auto-resolved from a 'WeaponSocket_R' child.")]
+        public Transform weaponSocket3P;
+
+        /// <summary>Barrel tip of the ACTIVE 1P viewmodel — muzzle-flash FX anchor.</summary>
+        public Transform MuzzleVisual { get; private set; }
+
+        /// <summary>Active resolved viewmodel id ("" = none).</summary>
+        public string CurrentViewmodelId { get; private set; } = "";
+
+        static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+
+        // Fallback mapping used when WeaponDefinition.viewmodelId is empty.
+        static readonly Dictionary<string, string> DefaultViewmodels =
+            new Dictionary<string, string>
+            {
+                { "Chaingun", "tf_weapon_a" },
+                { "Blaster", "tf_weapon_a" },
+                { "LaserRifle", "tf_sniper_a" },
+                { "Spinfusor", "weapon_spinfusor" },
+                // The spinfusor model is now unmistakably a disc launcher (visible
+                // disc in an open cradle), so the GL no longer borrows it.
+                { "GrenadeLauncher", "weapon_generic" },
+                { "Plasma", "weapon_generic" },
+                { "Mortar", "weapon_generic" },
+                { "MissileLauncher", "weapon_generic" },
+                { "Shocklance", "weapon_generic" },
+                { "Elf", "weapon_generic" },
+                { "RepairTool", "weapon_generic" },
+                { "TargetingLaser", "weapon_generic" }
+                // HandGrenade / Mine / VehicleBlaster / HavocBomb: no viewmodel.
+            };
+
+        WeaponController _weapons;
+        bool _subscribed;
+
+        void Awake() => _weapons = GetComponent<WeaponController>();
+
+        void OnEnable() => Subscribe();
+
+        void Start()
+        {
+            Resolve();
+            Subscribe();
+            if (_weapons != null) OnWeaponChanged(_weapons.Current);
+        }
+
+        void OnDisable()
+        {
+            if (_weapons != null && _subscribed)
+            {
+                _weapons.WeaponChanged -= OnWeaponChanged;
+                _subscribed = false;
+            }
+        }
+
+        void Subscribe()
+        {
+            if (_weapons != null && !_subscribed)
+            {
+                _weapons.WeaponChanged += OnWeaponChanged;
+                _subscribed = true;
+            }
+        }
+
+        /// <summary>Find sockets by the names CharacterForge uses. Re-callable.</summary>
+        public void Resolve()
+        {
+            if (viewmodelSocket == null)
+                viewmodelSocket = FindDeep(transform, "ViewmodelSocket");
+            if (weaponSocket3P == null)
+                weaponSocket3P = FindDeep(transform, "WeaponSocket_R");
+        }
+
+        /// <summary>
+        /// Re-point the 3P socket at a newly activated armor-tier body. Each TIER_*
+        /// body carries its own WeaponSocket_R, so a name search from the player root
+        /// is ambiguous — ArmorVisualController hands us the winning root directly.
+        ///
+        /// Re-running OnWeaponChanged is not optional: CharacterForge builds every
+        /// tier with W3P_tf_weapon_a active and the rest inactive, so without it,
+        /// switching armor while carrying anything else shows the wrong 3P weapon.
+        /// </summary>
+        public void RebindThirdPerson(Transform activeBodyRoot)
+        {
+            if (activeBodyRoot == null) return;
+            weaponSocket3P = FindDeep(activeBodyRoot, "WeaponSocket_R");
+            if (_weapons != null) OnWeaponChanged(_weapons.Current);
+        }
+
+        /// <summary>Effective viewmodel id for a weapon def ("" = none).</summary>
+        public static string ResolveViewmodelId(WeaponDefinition def)
+        {
+            if (def == null) return "";
+            if (!string.IsNullOrEmpty(def.viewmodelId)) return def.viewmodelId;
+            return DefaultViewmodels.TryGetValue(def.weaponId, out string id) ? id : "";
+        }
+
+        void OnWeaponChanged(WeaponDefinition def)
+        {
+            string id = ResolveViewmodelId(def);
+            CurrentViewmodelId = id;
+
+            MuzzleVisual = null;
+            Transform active1P = ShowOnly(viewmodelSocket, "VM_", id);
+            if (active1P != null)
+                MuzzleVisual = FindDeep(active1P, "MuzzleVisual");
+            ShowOnly(weaponSocket3P, "W3P_", id);
+
+            if (id == "weapon_generic" && def != null)
+                TintGeneric(def);
+        }
+
+        /// <summary>Activate socket child named prefix+id, hide the rest.</summary>
+        static Transform ShowOnly(Transform socket, string prefix, string id)
+        {
+            if (socket == null) return null;
+            Transform active = null;
+            string wanted = prefix + id;
+            for (int i = 0; i < socket.childCount; i++)
+            {
+                Transform child = socket.GetChild(i);
+                if (!child.name.StartsWith(prefix)) continue; // Foregrip etc.
+                bool on = id.Length > 0 && child.name == wanted;
+                if (child.gameObject.activeSelf != on) child.gameObject.SetActive(on);
+                if (on) active = child;
+            }
+            return active;
+        }
+
+        /// <summary>Per-weapon deterministic tint on the shared generic viewmodel.</summary>
+        void TintGeneric(WeaponDefinition def)
+        {
+            float hue = Mathf.Abs(def.weaponId.GetHashCode() % 1000) / 1000f;
+            Color tint = Color.HSVToRGB(hue, 0.35f, 0.55f);
+            var mpb = new MaterialPropertyBlock();
+            mpb.SetColor(BaseColorId, tint);
+            ApplyTint(viewmodelSocket, "VM_weapon_generic", mpb);
+            ApplyTint(weaponSocket3P, "W3P_weapon_generic", mpb);
+        }
+
+        static void ApplyTint(Transform socket, string childName, MaterialPropertyBlock mpb)
+        {
+            if (socket == null) return;
+            Transform child = socket.Find(childName);
+            if (child == null) return;
+            foreach (var r in child.GetComponentsInChildren<Renderer>(true))
+                r.SetPropertyBlock(mpb);
+        }
+
+        static Transform FindDeep(Transform t, string childName)
+        {
+            for (int i = 0; i < t.childCount; i++)
+            {
+                Transform c = t.GetChild(i);
+                if (c.name == childName) return c;
+                Transform found = FindDeep(c, childName);
+                if (found != null) return found;
+            }
+            return null;
+        }
+    }
+}

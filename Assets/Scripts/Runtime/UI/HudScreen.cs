@@ -1,0 +1,1792 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace Tarsiege
+{
+    /// <summary>
+    /// Always-on HUD layer, v2: minimal military-sci-fi style — thin naked bars and
+    /// shadowed numerals, no boxy panels (boxes remain only on feed lines and prompts).
+    /// Plain class (not a MonoBehaviour): UIRouter constructs it with the HUD layer
+    /// element and calls Update(avatar) every frame. Call Dispose() to detach static
+    /// event subscriptions.
+    ///
+    /// Feature systems push into the HUD through the public API (SetMinimapTexture,
+    /// SetMinimapView, ShowAlert, SetDroneStatus, AddCompassPip/RemoveCompassPip,
+    /// SetTeamMarkers) — reachable via UIRouter.Instance.Hud — and via GameEvents
+    /// (DamageDealt / XpGained / LevelUp). Waypoints are pulled from RegistryOf&lt;Waypoint&gt;.
+    /// </summary>
+    public class HudScreen
+    {
+        const int FeedMax = 5;
+        const float FeedLifetime = 5f;
+        const float FeedFadeTime = 0.8f;
+        const int PipMax = 8;
+        const float PipLifetime = 0.8f;
+        const float PipRadius = 110f;
+        const float LockBannerSeconds = 1f;
+        const float MinimapSize = 176f;
+        const float MinimapDefaultOrtho = 150f;
+        const int DamageNumberMax = 12;
+        const float DamageNumberLifetime = 0.7f;
+        const float DamageNumberRisePx = 40f;
+        const float DamageAggregateWindow = 0.25f;
+        const int ToastMax = 3;
+        const float ToastLifetime = 2.6f;
+        const float ToastFadeTime = 0.6f;
+
+        readonly VisualElement _root;
+        bool _visible = true;
+
+        // Full-screen ski-flow streaks (bottom of the z-order).
+        SpeedLinesElement _speedLines;
+        bool _speedLinesEnabled = true;
+
+        // Friend/foe triangles above heads (pushed per frame by TeamMarkers).
+        /// <summary>One friend/foe marker for this frame (world-space anchor above the head).</summary>
+        public struct TeamMarkerInfo
+        {
+            public Vector3 worldPos;
+            public bool friendly; // true = player's team (green), false = hostile (red)
+            public float alpha;   // distance fade, 0..1
+        }
+        VisualElement _teamMarkerLayer;
+        readonly List<TeamMarkerElement> _teamMarkerPool = new List<TeamMarkerElement>(16);
+        List<TeamMarkerInfo> _teamMarkers; // owned by TeamMarkers; re-pushed every frame
+
+        // Top-left: minimap circle (RT pushed by the features layer) + icon overlay.
+        VisualElement _minimapRoot, _minimapImage, _minimapIconLayer;
+        readonly List<VisualElement> _mapIcons = new List<VisualElement>();
+        RenderTexture _minimapRt;
+        Vector3 _minimapCenter;
+        float _minimapYaw, _minimapOrtho = MinimapDefaultOrtho;
+        bool _minimapViewPushed;
+
+        // Top-left, below minimap: ski-course timer line.
+        Label _courseLabel;
+        bool _courseRunning;
+        float _courseStartedAt;
+        int _courseGate, _courseTotal;
+        float _courseFinishedTime = -1f, _courseFinishedAt = -999f;
+
+        // Top-center, under the alert banner: live match objective + tally/clock.
+        VisualElement _matchStrip;
+        Label _matchObjective, _matchTally;
+        // Compass pip following whichever flag currently matters. Re-issued when the
+        // target changes so a stale handle can never point at a returned flag.
+        int _flagPip = -1;
+        Transform _flagPipTarget;
+
+        // Top-center: compass strip + alert banner.
+        CompassElement _compass;
+        readonly List<CompassElement.Pip> _compassPips = new List<CompassElement.Pip>(12);
+        Label _banner;
+        string _alertMessage = "";
+        Color _alertColor = Color.white;
+        float _alertUntil = -999f;
+        float _alertShownAt = -999f;
+        float _lockWarnedAt = -999f;
+        TargetableEntity _lockWarnTarget;
+        string _lastBannerText = "";
+
+        // Ping / marker registry (compass + minimap). Features add/remove by handle.
+        class HudMarker
+        {
+            public int id;
+            public Transform follow; // optional; when set, tracks it
+            public Vector3 pos;
+            public Color color;
+        }
+        readonly List<HudMarker> _markers = new List<HudMarker>(8);
+        int _nextMarkerId = 1;
+
+        // Top-right: kill feed (boxed lines by design).
+        VisualElement _feed;
+        class FeedLine { public Label label; public float time; }
+        readonly List<FeedLine> _feedLines = new List<FeedLine>();
+
+        // Center: reticle (carries the hit-marker flash).
+        ReticleElement _reticle;
+        Label _reticleSubText;
+        bool _hitMarkersEnabled = true;
+
+        // Floating damage numbers.
+        class DamageNumber
+        {
+            public Label label;
+            public Vector3 worldPos;
+            public float amount;
+            public float time = -999f;
+            public bool lethal;
+            public bool active;
+        }
+        readonly DamageNumber[] _damageNumbers = new DamageNumber[DamageNumberMax];
+        int _damageCursor;
+        bool _damageNumbersEnabled = true;
+
+        // Center-low: interaction prompt (boxed) + drone status feed line.
+        Label _prompt;
+        Label _droneStatus;
+
+        // Damage direction pips.
+        class Pip { public VisualElement root; public float time = -999f; }
+        readonly Pip[] _pips = new Pip[PipMax];
+        int _pipCursor;
+
+        // Waypoint world labels (naked text).
+        readonly List<Label> _wpLabels = new List<Label>();
+        float _wpNextTextUpdate;
+
+        // Bottom-left: thin bars + numerals + armor tag.
+        VisualElement _barsCluster, _healthFill, _energyFill;
+        Label _healthValue, _energyValue, _armorTag;
+
+        // Bottom-center: speedometer + XP toasts above it.
+        Label _speedLabel, _moveTag;
+        VisualElement _toastColumn;
+        class Toast { public Label label; public float time; }
+        readonly List<Toast> _toasts = new List<Toast>();
+
+        // Bottom-right: infantry / vehicle clusters (naked).
+        VisualElement _infantryCluster, _vehicleCluster, _packDot;
+        Label _weaponName, _ammoLabel, _carriedLabel, _packLabel;
+        Label _vehName, _vehAltLabel, _vehFlareLabel;
+        VisualElement _vehHealthFill, _vehEnergyFill;
+
+        // Avatar bindings.
+        PlayerAvatar _avatar;
+        Health _boundHealth;
+        MissileLock _missileLock;
+
+        // Vehicle component caches (resolved generically off avatar.transform.root).
+        Transform _vehRoot;
+        Rigidbody _vehRb;
+        Health _vehHealth;
+        EnergyPool _vehEnergy;
+        FlareDispenser _vehFlares;
+        VehicleRoot _vehVr;
+
+        // Change caches to avoid per-frame string churn.
+        WeaponDefinition _lastWeapon;
+        int _lastSpeed = int.MinValue, _lastAmmo = int.MinValue, _lastCap = int.MinValue;
+        int _lastGren = -1, _lastMine = -1, _lastHp = -1, _lastEn = -1, _lastSniperPct = -1;
+        int _lastVehAlt = int.MinValue, _lastVehFlares = int.MinValue;
+        string _lastTag = "", _lastPrompt = "", _lastPack = null, _lastVehName = null;
+        string _lastArmor = null;
+
+        public HudScreen(VisualElement parent)
+        {
+            _root = Styles.FullScreen();
+            parent.Add(_root);
+
+            // z-order bottom -> top follows Add order.
+            BuildSpeedLines();
+            BuildTeamMarkerLayer();
+            BuildMinimap();
+            BuildCourseLine();
+            BuildCompass();
+            BuildBanner();
+            BuildMatchStrip();
+            BuildFeed();
+            BuildReticle();
+            BuildDamageNumbers();
+            BuildPromptAndDrone();
+            BuildBars();
+            BuildSpeedometer();
+            BuildBottomRight();
+            BuildPips();
+
+            GameEvents.ObjectDestroyed += OnObjectDestroyed;
+            GameEvents.Notification += OnNotification;
+            GameEvents.DamageDealt += OnDamageDealt;
+            GameEvents.XpGained += OnXpGained;
+            GameEvents.LevelUp += OnLevelUp;
+            MissileLock.LockWarning += OnLockWarning;
+            PracticeCourse.CourseStarted += OnCourseStarted;
+            PracticeCourse.GateReached += OnGateReached;
+            PracticeCourse.CourseFinished += OnCourseFinished;
+        }
+
+        public void Dispose()
+        {
+            GameEvents.ObjectDestroyed -= OnObjectDestroyed;
+            GameEvents.Notification -= OnNotification;
+            GameEvents.DamageDealt -= OnDamageDealt;
+            GameEvents.XpGained -= OnXpGained;
+            GameEvents.LevelUp -= OnLevelUp;
+            MissileLock.LockWarning -= OnLockWarning;
+            PracticeCourse.CourseStarted -= OnCourseStarted;
+            PracticeCourse.GateReached -= OnGateReached;
+            PracticeCourse.CourseFinished -= OnCourseFinished;
+            if (_boundHealth != null) _boundHealth.Damaged -= OnLocalDamaged;
+            _boundHealth = null;
+            _root.RemoveFromHierarchy();
+        }
+
+        // ------------------------------------------------------------------ public API
+        // (called by feature systems via UIRouter.Instance.Hud)
+
+        /// <summary>Hide/show the whole HUD (photo mode).</summary>
+        public void SetHudVisible(bool visible)
+        {
+            _visible = visible;
+            _root.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
+        }
+
+        /// <summary>
+        /// Minimap render texture from MinimapSystem. Null hides the minimap circle.
+        /// </summary>
+        public void SetMinimapTexture(RenderTexture texture)
+        {
+            _minimapRt = texture;
+            if (texture != null)
+                _minimapImage.style.backgroundImage = Background.FromRenderTexture(texture);
+            _minimapRoot.style.display = texture != null ? DisplayStyle.Flex : DisplayStyle.None;
+            PositionCourseLine();
+        }
+
+        /// <summary>
+        /// Per-frame minimap view state for icon projection (world center of the map camera,
+        /// its yaw in degrees, orthographic half-size). Optional: when never pushed, the HUD
+        /// derives center/yaw from the avatar/camera and assumes orthoSize 150.
+        /// </summary>
+        public void SetMinimapView(Vector3 worldCenter, float yawDegrees, float orthoSize)
+        {
+            _minimapCenter = worldCenter;
+            _minimapYaw = yawDegrees;
+            _minimapOrtho = Mathf.Max(1f, orthoSize);
+            _minimapViewPushed = true;
+        }
+
+        /// <summary>Top-center alert banner (BASE ALARM / EVENT / ...). Lock warnings outrank it.</summary>
+        public void ShowAlert(string message, float duration = 3f)
+        {
+            ShowAlert(message, duration, Styles.Warn);
+        }
+
+        public void ShowAlert(string message, float duration, Color color)
+        {
+            _alertMessage = message ?? "";
+            _alertColor = color;
+            _alertShownAt = Time.time;
+            _alertUntil = Time.time + Mathf.Max(0.1f, duration);
+        }
+
+        /// <summary>Persistent drone status line (e.g. "DRONE ▸ SCOUT"). Null/empty hides it.</summary>
+        public void SetDroneStatus(string status)
+        {
+            bool has = !string.IsNullOrEmpty(status);
+            _droneStatus.style.display = has ? DisplayStyle.Flex : DisplayStyle.None;
+            if (has) _droneStatus.text = status;
+        }
+
+        /// <summary>
+        /// Add a compass/minimap pip that follows a transform (enemy ping). Returns a handle
+        /// for RemoveCompassPip. The pip disappears automatically if the transform dies.
+        /// </summary>
+        public int AddCompassPip(Transform follow, Color color)
+        {
+            var m = new HudMarker { id = _nextMarkerId++, follow = follow, color = color };
+            if (follow != null) m.pos = follow.position;
+            _markers.Add(m);
+            return m.id;
+        }
+
+        /// <summary>Add a static compass/minimap pip at a world position (location ping).</summary>
+        public int AddCompassPip(Vector3 worldPos, Color color)
+        {
+            var m = new HudMarker { id = _nextMarkerId++, pos = worldPos, color = color };
+            _markers.Add(m);
+            return m.id;
+        }
+
+        public void RemoveCompassPip(int handle)
+        {
+            for (int i = _markers.Count - 1; i >= 0; i--)
+                if (_markers[i].id == handle) _markers.RemoveAt(i);
+        }
+
+        /// <summary>
+        /// Per-frame friend/foe marker set from TeamMarkers. The HUD keeps the list
+        /// reference and projects it during Update; pass null (or an empty list) to
+        /// clear. Markers off-screen or behind the camera are hidden automatically.
+        /// </summary>
+        public void SetTeamMarkers(List<TeamMarkerInfo> markers)
+        {
+            _teamMarkers = markers;
+        }
+
+        // Settings toggles (SettingsScreen wiring).
+        public void SetSpeedLinesEnabled(bool enabled) => _speedLinesEnabled = enabled;
+        public void SetHitMarkersEnabled(bool enabled) => _hitMarkersEnabled = enabled;
+        public void SetDamageNumbersEnabled(bool enabled) => _damageNumbersEnabled = enabled;
+
+        // ------------------------------------------------------------------ build
+
+        void BuildSpeedLines()
+        {
+            _speedLines = new SpeedLinesElement();
+            _root.Add(_speedLines);
+        }
+
+        void BuildTeamMarkerLayer()
+        {
+            _teamMarkerLayer = new VisualElement { pickingMode = PickingMode.Ignore };
+            Styles.AbsoluteFill(_teamMarkerLayer);
+            _root.Add(_teamMarkerLayer);
+        }
+
+        void BuildMinimap()
+        {
+            _minimapRoot = new VisualElement { pickingMode = PickingMode.Ignore };
+            Styles.Absolute(_minimapRoot, left: 24f, top: 24f);
+            _minimapRoot.style.width = MinimapSize;
+            _minimapRoot.style.height = MinimapSize;
+            Styles.Border(_minimapRoot, 1f, Styles.OutlineDim, MinimapSize * 0.5f);
+            _minimapRoot.style.backgroundColor = new Color(0f, 0f, 0f, 0.35f);
+            _minimapRoot.style.overflow = Overflow.Hidden;
+            _minimapRoot.style.display = DisplayStyle.None; // until an RT arrives
+
+            _minimapImage = new VisualElement { pickingMode = PickingMode.Ignore };
+            Styles.AbsoluteFill(_minimapImage);
+            _minimapRoot.Add(_minimapImage);
+
+            _minimapIconLayer = new VisualElement { pickingMode = PickingMode.Ignore };
+            Styles.AbsoluteFill(_minimapIconLayer);
+            _minimapRoot.Add(_minimapIconLayer);
+
+            // Player wedge: small rotated square at map center.
+            var playerDot = new VisualElement { pickingMode = PickingMode.Ignore };
+            playerDot.style.position = Position.Absolute;
+            playerDot.style.width = 8f;
+            playerDot.style.height = 8f;
+            playerDot.style.left = MinimapSize * 0.5f - 4f;
+            playerDot.style.top = MinimapSize * 0.5f - 4f;
+            playerDot.style.rotate = new Rotate(45f);
+            playerDot.style.backgroundColor = Styles.Accent;
+            _minimapIconLayer.Add(playerDot);
+
+            _root.Add(_minimapRoot);
+        }
+
+        void BuildCourseLine()
+        {
+            _courseLabel = Styles.HudText("", 14, Styles.Accent, true);
+            _courseLabel.style.letterSpacing = 1f;
+            _courseLabel.style.display = DisplayStyle.None;
+            PositionCourseLine();
+            _root.Add(_courseLabel);
+        }
+
+        void PositionCourseLine()
+        {
+            bool mapVisible = _minimapRt != null;
+            Styles.Absolute(_courseLabel, left: 24f, top: mapVisible ? 24f + MinimapSize + 10f : 24f);
+        }
+
+        void BuildCompass()
+        {
+            _compass = new CompassElement();
+            Styles.Absolute(_compass, top: 12f);
+            _compass.style.left = Length.Percent(50);
+            _compass.style.translate = new Translate(Length.Percent(-50), 0f);
+            _root.Add(_compass);
+        }
+
+        void BuildBanner()
+        {
+            _banner = Styles.HudText("", 20, Styles.Danger, true);
+            _banner.style.letterSpacing = 4f;
+            Styles.Absolute(_banner, top: 56f);
+            _banner.style.left = Length.Percent(50);
+            _banner.style.translate = new Translate(Length.Percent(-50), 0f);
+            _banner.style.unityTextAlign = TextAnchor.MiddleCenter;
+            _banner.style.display = DisplayStyle.None;
+            _root.Add(_banner);
+        }
+
+        /// <summary>
+        /// Objective + tally, centred under the alert banner. Hidden entirely when no
+        /// match is running so the sandbox HUD is unchanged.
+        /// </summary>
+        void BuildMatchStrip()
+        {
+            _matchStrip = Styles.Column();
+            _matchStrip.style.alignItems = Align.Center;
+            Styles.Absolute(_matchStrip, top: 88f);
+            _matchStrip.style.left = 0f;
+            _matchStrip.style.right = 0f;
+            _matchStrip.style.display = DisplayStyle.None;
+            _matchStrip.pickingMode = PickingMode.Ignore;
+
+            _matchObjective = Styles.HudText("", 14, Styles.Accent, true);
+            _matchObjective.style.letterSpacing = 1f;
+            _matchStrip.Add(_matchObjective);
+
+            _matchTally = Styles.HudText("", 12, Styles.TextDim);
+            _matchStrip.Add(_matchTally);
+
+            _root.Add(_matchStrip);
+        }
+
+        void BuildFeed()
+        {
+            _feed = Styles.Column();
+            Styles.Absolute(_feed, right: 24f, top: 24f);
+            _feed.pickingMode = PickingMode.Ignore;
+            _feed.style.alignItems = Align.FlexEnd;
+            _root.Add(_feed);
+        }
+
+        void BuildReticle()
+        {
+            _reticle = new ReticleElement();
+            _root.Add(_reticle);
+
+            _reticleSubText = Styles.HudText("", 12, Styles.Accent, true);
+            _reticleSubText.style.position = Position.Absolute;
+            _reticleSubText.style.left = Length.Percent(50);
+            _reticleSubText.style.top = Length.Percent(50);
+            _reticleSubText.style.translate = new Translate(Length.Percent(-50), 26f);
+            _reticleSubText.style.unityTextAlign = TextAnchor.MiddleCenter;
+            _reticleSubText.style.display = DisplayStyle.None;
+            _root.Add(_reticleSubText);
+        }
+
+        void BuildDamageNumbers()
+        {
+            for (int i = 0; i < DamageNumberMax; i++)
+            {
+                var l = Styles.HudText("", 14, Color.white, true);
+                l.style.position = Position.Absolute;
+                l.style.translate = new Translate(Length.Percent(-50), Length.Percent(-50));
+                l.style.display = DisplayStyle.None;
+                _root.Add(l);
+                _damageNumbers[i] = new DamageNumber { label = l };
+            }
+        }
+
+        void BuildPromptAndDrone()
+        {
+            _prompt = Styles.Label("", 14, Styles.Text, false);
+            _prompt.style.position = Position.Absolute;
+            _prompt.style.left = Length.Percent(50);
+            _prompt.style.top = Length.Percent(60);
+            _prompt.style.translate = new Translate(Length.Percent(-50), 0f);
+            _prompt.style.backgroundColor = Styles.Bg;
+            Styles.Border(_prompt, 1f, Styles.OutlineDim, 4f);
+            _prompt.style.paddingLeft = 10f;
+            _prompt.style.paddingRight = 10f;
+            _prompt.style.paddingTop = 4f;
+            _prompt.style.paddingBottom = 4f;
+            _prompt.style.display = DisplayStyle.None;
+            _root.Add(_prompt);
+
+            _droneStatus = Styles.HudText("", 11, Styles.Accent, true);
+            _droneStatus.style.position = Position.Absolute;
+            _droneStatus.style.left = Length.Percent(50);
+            _droneStatus.style.top = Length.Percent(65);
+            _droneStatus.style.translate = new Translate(Length.Percent(-50), 0f);
+            _droneStatus.style.letterSpacing = 2f;
+            _droneStatus.style.unityTextAlign = TextAnchor.MiddleCenter;
+            _droneStatus.style.display = DisplayStyle.None;
+            _root.Add(_droneStatus);
+        }
+
+        void BuildBars()
+        {
+            _barsCluster = Styles.Column();
+            Styles.Absolute(_barsCluster, left: 24f, bottom: 24f);
+            _barsCluster.pickingMode = PickingMode.Ignore;
+
+            _barsCluster.Add(MakeThinBarRow("HP", Styles.HealthRed, out _healthFill, out _healthValue));
+            var spacer = new VisualElement { pickingMode = PickingMode.Ignore };
+            spacer.style.height = 7f;
+            _barsCluster.Add(spacer);
+            _barsCluster.Add(MakeThinBarRow("EN", Styles.Accent, out _energyFill, out _energyValue));
+
+            _armorTag = Styles.HudText("", 10, Styles.TextDim, true);
+            _armorTag.style.letterSpacing = 3f;
+            _armorTag.style.marginTop = 5f;
+            _armorTag.style.marginLeft = 26f;
+            _barsCluster.Add(_armorTag);
+
+            _root.Add(_barsCluster);
+        }
+
+        VisualElement MakeThinBarRow(string tag, Color fillColor, out VisualElement fill, out Label value,
+            float barWidth = 240f)
+        {
+            var row = Styles.Row();
+            row.pickingMode = PickingMode.Ignore;
+            row.style.alignItems = Align.Center;
+
+            var tagLabel = Styles.HudText(tag, 10, Styles.TextDim, true);
+            tagLabel.style.width = 26f;
+            tagLabel.style.letterSpacing = 1f;
+            row.Add(tagLabel);
+
+            var bar = Styles.ThinBar(barWidth, 6f);
+            fill = Styles.BarFill(fillColor);
+            bar.Add(fill);
+            row.Add(bar);
+
+            value = Styles.HudText("0", 14, Styles.Text, true);
+            value.style.width = 40f;
+            value.style.marginLeft = 8f;
+            value.style.unityTextAlign = TextAnchor.MiddleRight;
+            row.Add(value);
+            return row;
+        }
+
+        void BuildSpeedometer()
+        {
+            var box = Styles.Column();
+            Styles.Absolute(box, bottom: 26f);
+            box.style.left = Length.Percent(50);
+            box.style.translate = new Translate(Length.Percent(-50), 0f);
+            box.pickingMode = PickingMode.Ignore;
+            box.style.alignItems = Align.Center;
+
+            var row = Styles.Row();
+            row.pickingMode = PickingMode.Ignore;
+            row.style.alignItems = Align.FlexEnd;
+            _speedLabel = Styles.HudText("0", 40, Color.white, true);
+            row.Add(_speedLabel);
+            var unit = Styles.HudText(" m/s", 14, Styles.TextDim, false);
+            unit.style.marginBottom = 7f;
+            row.Add(unit);
+            box.Add(row);
+
+            _moveTag = Styles.HudText("", 12, Styles.Accent, true);
+            _moveTag.style.letterSpacing = 3f;
+            _moveTag.style.unityTextAlign = TextAnchor.MiddleCenter;
+            box.Add(_moveTag);
+            _root.Add(box);
+
+            // XP toasts stack above the speedometer.
+            _toastColumn = Styles.Column();
+            Styles.Absolute(_toastColumn, bottom: 110f);
+            _toastColumn.style.left = Length.Percent(50);
+            _toastColumn.style.translate = new Translate(Length.Percent(-50), 0f);
+            _toastColumn.pickingMode = PickingMode.Ignore;
+            _toastColumn.style.alignItems = Align.Center;
+            _root.Add(_toastColumn);
+        }
+
+        void BuildBottomRight()
+        {
+            var holder = Styles.Column();
+            Styles.Absolute(holder, right: 24f, bottom: 24f);
+            holder.pickingMode = PickingMode.Ignore;
+            holder.style.alignItems = Align.FlexEnd;
+
+            // Infantry cluster — naked readouts, right-aligned.
+            _infantryCluster = Styles.Column();
+            _infantryCluster.pickingMode = PickingMode.Ignore;
+            _infantryCluster.style.alignItems = Align.FlexEnd;
+
+            _weaponName = Styles.HudText("—", 15, Styles.Text, true);
+            _weaponName.style.letterSpacing = 1f;
+            _infantryCluster.Add(_weaponName);
+            _ammoLabel = Styles.HudText("∞", 26, Styles.Accent, true);
+            _infantryCluster.Add(_ammoLabel);
+            _carriedLabel = Styles.HudText("GREN 0   MINE 0", 11, Styles.TextDim, false);
+            _carriedLabel.style.marginTop = 3f;
+            _infantryCluster.Add(_carriedLabel);
+
+            var packRow = Styles.Row();
+            packRow.pickingMode = PickingMode.Ignore;
+            packRow.style.alignItems = Align.Center;
+            packRow.style.marginTop = 3f;
+            _packDot = new VisualElement { pickingMode = PickingMode.Ignore };
+            _packDot.style.width = 7f;
+            _packDot.style.height = 7f;
+            _packDot.style.marginRight = 6f;
+            Styles.Border(_packDot, 0f, Color.clear, 4f);
+            _packDot.style.backgroundColor = Styles.TextDim;
+            packRow.Add(_packDot);
+            _packLabel = Styles.HudText("NO PACK", 11, Styles.TextDim, false);
+            packRow.Add(_packLabel);
+            _infantryCluster.Add(packRow);
+            holder.Add(_infantryCluster);
+
+            // Vehicle cluster (hidden until seated) — same naked language.
+            _vehicleCluster = Styles.Column();
+            _vehicleCluster.pickingMode = PickingMode.Ignore;
+            _vehicleCluster.style.alignItems = Align.FlexEnd;
+            _vehicleCluster.style.display = DisplayStyle.None;
+
+            _vehName = Styles.HudText("VEHICLE", 15, Styles.Text, true);
+            _vehName.style.letterSpacing = 1f;
+            _vehicleCluster.Add(_vehName);
+            _vehAltLabel = Styles.HudText("ALT 0 m", 12, Styles.Accent, false);
+            _vehicleCluster.Add(_vehAltLabel);
+            _vehFlareLabel = Styles.HudText("FLARES —", 12, Styles.Warn, false);
+            _vehicleCluster.Add(_vehFlareLabel);
+
+            var vhRow = MakeThinBarRow("HULL", Styles.HealthRed, out _vehHealthFill, out Label vh, 180f);
+            vhRow.style.marginTop = 6f;
+            ((Label)vhRow[0]).style.width = 42f;
+            vh.style.display = DisplayStyle.None;
+            _vehicleCluster.Add(vhRow);
+            var veRow = MakeThinBarRow("BOOST", Styles.Accent, out _vehEnergyFill, out Label ve, 180f);
+            veRow.style.marginTop = 3f;
+            ((Label)veRow[0]).style.width = 42f;
+            ve.style.display = DisplayStyle.None;
+            _vehicleCluster.Add(veRow);
+            holder.Add(_vehicleCluster);
+
+            _root.Add(holder);
+        }
+
+        void BuildPips()
+        {
+            for (int i = 0; i < PipMax; i++)
+            {
+                var container = new VisualElement { pickingMode = PickingMode.Ignore };
+                container.style.position = Position.Absolute;
+                container.style.left = Length.Percent(50);
+                container.style.top = Length.Percent(50);
+                container.style.width = 34f;
+                container.style.height = PipRadius * 2f;
+                container.style.translate = new Translate(Length.Percent(-50), Length.Percent(-50));
+                container.style.flexDirection = FlexDirection.Column;
+                container.style.alignItems = Align.Center;
+                container.style.display = DisplayStyle.None;
+
+                var bar = new VisualElement { pickingMode = PickingMode.Ignore };
+                bar.style.width = 34f;
+                bar.style.height = 7f;
+                bar.style.backgroundColor = Styles.Danger;
+                Styles.Border(bar, 0f, Color.clear, 2f);
+                container.Add(bar);
+
+                _root.Add(container);
+                _pips[i] = new Pip { root = container };
+            }
+        }
+
+        // ------------------------------------------------------------------ events
+
+        void OnObjectDestroyed(Health victim, DamageInfo info)
+        {
+            if (victim == null) return;
+            AddFeedLine(victim.displayName + " destroyed");
+        }
+
+        void OnNotification(string message) => AddFeedLine(message);
+
+        // GameEvents.DamageDealt — raised by the combat layer for local-player-dealt hits.
+        void OnDamageDealt(Vector3 worldPos, float amount, bool lethal)
+        {
+            if (_hitMarkersEnabled) _reticle.FlashHit(lethal);
+            if (!_damageNumbersEnabled) return;
+
+            float now = Time.time;
+            // Aggregate rapid hits on (approximately) the same victim.
+            for (int i = 0; i < DamageNumberMax; i++)
+            {
+                var n = _damageNumbers[i];
+                if (!n.active || now - n.time > DamageAggregateWindow) continue;
+                if ((n.worldPos - worldPos).sqrMagnitude > 4f) continue;
+                n.amount += amount;
+                n.lethal |= lethal;
+                n.worldPos = worldPos;
+                ApplyDamageNumberText(n);
+                return;
+            }
+
+            var num = _damageNumbers[_damageCursor];
+            _damageCursor = (_damageCursor + 1) % DamageNumberMax;
+            num.active = true;
+            num.time = now;
+            num.worldPos = worldPos;
+            num.amount = amount;
+            num.lethal = lethal;
+            ApplyDamageNumberText(num);
+            num.label.style.display = DisplayStyle.Flex;
+        }
+
+        static void ApplyDamageNumberText(DamageNumber n)
+        {
+            n.label.text = Mathf.Max(1, Mathf.RoundToInt(n.amount)).ToString();
+            n.label.style.color = n.lethal ? Styles.Danger : Color.white;
+            n.label.style.fontSize = n.lethal ? 17 : 14;
+        }
+
+        void OnXpGained(int amount, string reason)
+        {
+            string text = "+" + amount + " XP" + (string.IsNullOrEmpty(reason) ? "" : " — " + reason);
+            var l = Styles.HudText(text, 13, Styles.XpGold, true);
+            l.style.letterSpacing = 1f;
+            _toastColumn.Add(l);
+            _toasts.Add(new Toast { label = l, time = Time.time });
+            while (_toasts.Count > ToastMax)
+            {
+                _toasts[0].label.RemoveFromHierarchy();
+                _toasts.RemoveAt(0);
+            }
+        }
+
+        void OnLevelUp(int newLevel)
+        {
+            ShowAlert("LEVEL " + newLevel + " REACHED", 4f, Styles.XpGold);
+        }
+
+        void OnLockWarning(TargetableEntity target)
+        {
+            _lockWarnTarget = target;
+            _lockWarnedAt = Time.time;
+        }
+
+        void OnCourseStarted()
+        {
+            _courseRunning = true;
+            _courseStartedAt = Time.time;
+            _courseGate = 0;
+            _courseTotal = 0;
+            _courseFinishedTime = -1f;
+        }
+
+        void OnGateReached(int gate, int total)
+        {
+            _courseGate = gate;
+            _courseTotal = total;
+        }
+
+        void OnCourseFinished(float seconds)
+        {
+            _courseRunning = false;
+            _courseFinishedTime = seconds;
+            _courseFinishedAt = Time.time;
+        }
+
+        void OnLocalDamaged(DamageInfo info)
+        {
+            if (_avatar == null) return;
+            Vector3 origin = _avatar.transform.position + Vector3.up;
+            Vector3 dir = MathsUtil.Horizontal(info.hitPoint - origin);
+            if (dir.sqrMagnitude < 0.01f) return;
+            var cam = Camera.main;
+            Transform view = cam != null ? cam.transform : _avatar.transform;
+            Vector3 fwd = MathsUtil.Horizontal(view.forward);
+            if (fwd.sqrMagnitude < 0.001f) fwd = Vector3.forward;
+            float angle = Vector3.SignedAngle(fwd, dir, Vector3.up);
+
+            var pip = _pips[_pipCursor];
+            _pipCursor = (_pipCursor + 1) % PipMax;
+            pip.time = Time.time;
+            pip.root.style.rotate = new Rotate(angle);
+            pip.root.style.display = DisplayStyle.Flex;
+            pip.root.style.opacity = 1f;
+        }
+
+        void AddFeedLine(string message)
+        {
+            if (_feed == null || string.IsNullOrEmpty(message)) return;
+            var l = Styles.Label(message, 13, Styles.Text, false);
+            l.style.backgroundColor = Styles.Bg;
+            Styles.Border(l, 1f, Styles.OutlineDim, 3f);
+            l.style.paddingLeft = 8f;
+            l.style.paddingRight = 8f;
+            l.style.paddingTop = 3f;
+            l.style.paddingBottom = 3f;
+            l.style.marginTop = 3f;
+            _feed.Add(l);
+            _feedLines.Add(new FeedLine { label = l, time = Time.time });
+            while (_feedLines.Count > FeedMax)
+            {
+                _feedLines[0].label.RemoveFromHierarchy();
+                _feedLines.RemoveAt(0);
+            }
+        }
+
+        // ------------------------------------------------------------------ update
+
+        public void Update(PlayerAvatar avatar)
+        {
+            if (!_visible) return;
+            float now = Time.time;
+            if (avatar != _avatar) Rebind(avatar);
+
+            UpdateFeed(now);
+            UpdateCourse(now);
+            UpdateMatch();
+            UpdatePips(now);
+            UpdateTeamMarkers();
+            UpdateWaypoints(now);
+            UpdateCompass();
+            UpdateMinimap();
+            UpdateDamageNumbers(now);
+            UpdateToasts(now);
+
+            bool hasAvatar = _avatar != null;
+            bool inVehicle = hasAvatar && _avatar.InVehicle;
+            if (inVehicle) ResolveVehicle(_avatar);
+            else ClearVehicle();
+
+            UpdateBars(now, hasAvatar);
+            UpdateSpeed(hasAvatar, inVehicle, now);
+            UpdateBottomRight(hasAvatar, inVehicle, now);
+            UpdateBanner(now, inVehicle);
+            UpdateReticle(hasAvatar, inVehicle);
+            _reticle.Tick(now);
+            UpdatePrompt(hasAvatar, inVehicle);
+        }
+
+        void Rebind(PlayerAvatar avatar)
+        {
+            if (_boundHealth != null) _boundHealth.Damaged -= OnLocalDamaged;
+            _avatar = avatar;
+            _boundHealth = avatar != null ? avatar.health : null;
+            if (_boundHealth != null) _boundHealth.Damaged += OnLocalDamaged;
+            _missileLock = avatar != null ? avatar.GetComponent<MissileLock>() : null;
+            ClearVehicle();
+        }
+
+        void ResolveVehicle(PlayerAvatar avatar)
+        {
+            Transform root = avatar.transform.root;
+            if (root == _vehRoot) return;
+            _vehRoot = root;
+            _vehRb = avatar.GetComponentInParent<Rigidbody>();
+            _vehHealth = root != avatar.transform ? root.GetComponent<Health>() : null;
+            _vehEnergy = root != avatar.transform ? root.GetComponent<EnergyPool>() : null;
+            _vehFlares = root != avatar.transform ? root.GetComponentInChildren<FlareDispenser>() : null;
+            _vehVr = root.GetComponent<VehicleRoot>();
+            _lastVehName = null;
+            _lastVehAlt = int.MinValue;
+            _lastVehFlares = int.MinValue;
+        }
+
+        void ClearVehicle()
+        {
+            _vehRoot = null;
+            _vehRb = null;
+            _vehHealth = null;
+            _vehEnergy = null;
+            _vehFlares = null;
+            _vehVr = null;
+        }
+
+        void UpdateBars(float now, bool hasAvatar)
+        {
+            _barsCluster.style.display = hasAvatar ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!hasAvatar) return;
+
+            var health = _avatar.health;
+            float hpFrac = health != null ? health.Fraction : 0f;
+            _healthFill.style.width = Length.Percent(Mathf.Clamp01(hpFrac) * 100f);
+            int hp = health != null ? Mathf.CeilToInt(health.Current) : 0;
+            if (hp != _lastHp) { _lastHp = hp; _healthValue.text = hp.ToString(); }
+            _healthValue.style.color = hpFrac < 0.25f ? Styles.Danger : Styles.Text;
+
+            var energy = _avatar.energy;
+            float enFrac = energy != null ? energy.Fraction : 0f;
+            _energyFill.style.width = Length.Percent(Mathf.Clamp01(enFrac) * 100f);
+            int en = energy != null ? Mathf.CeilToInt(energy.Value) : 0;
+            if (en != _lastEn) { _lastEn = en; _energyValue.text = en.ToString(); }
+
+            var armor = _avatar.Armor;
+            string armorName = armor != null && !string.IsNullOrEmpty(armor.displayName)
+                ? armor.displayName.ToUpperInvariant() : "";
+            if (armorName != _lastArmor)
+            {
+                _lastArmor = armorName;
+                _armorTag.text = armorName;
+            }
+
+            // Flash the energy bar when trying to jet on fumes.
+            bool starving = _avatar.motor != null && _avatar.motor.Jetting && enFrac < 0.18f;
+            if (starving)
+            {
+                bool on = Mathf.FloorToInt(now * 8f) % 2 == 0;
+                _energyFill.style.backgroundColor = on ? Styles.Warn : Styles.Accent;
+            }
+            else
+            {
+                _energyFill.style.backgroundColor = Styles.Accent;
+            }
+        }
+
+        void UpdateSpeed(bool hasAvatar, bool inVehicle, float now)
+        {
+            float speed = 0f;
+            if (inVehicle && _vehRb != null) speed = _vehRb.linearVelocity.magnitude;
+            else if (hasAvatar && _avatar.motor != null) speed = _avatar.motor.Speed;
+
+            int s = Mathf.RoundToInt(speed);
+            if (s != _lastSpeed)
+            {
+                _lastSpeed = s;
+                _speedLabel.text = s.ToString();
+            }
+            _speedLabel.style.color = speed > 60f ? Styles.Warn
+                : speed >= 30f ? Styles.Accent
+                : Color.white;
+
+            string tag = "";
+            if (!inVehicle && hasAvatar && _avatar.motor != null)
+            {
+                bool ski = _avatar.motor.Skiing;
+                bool jet = _avatar.motor.Jetting;
+                tag = ski && jet ? "SKI+JET" : ski ? "SKI" : jet ? "JET" : "";
+            }
+            if (tag != _lastTag)
+            {
+                _lastTag = tag;
+                _moveTag.text = tag;
+            }
+
+            // Ski-flow speed lines: infantry speed only, ramping in above 30 m/s.
+            float intensity = 0f;
+            if (_speedLinesEnabled && hasAvatar && !inVehicle)
+                intensity = Mathf.Clamp01((speed - 30f) / 40f);
+            _speedLines.SetState(intensity, now);
+        }
+
+        void UpdateBottomRight(bool hasAvatar, bool inVehicle, float now)
+        {
+            _infantryCluster.style.display = hasAvatar && !inVehicle ? DisplayStyle.Flex : DisplayStyle.None;
+            _vehicleCluster.style.display = inVehicle ? DisplayStyle.Flex : DisplayStyle.None;
+
+            if (hasAvatar && !inVehicle)
+            {
+                var wc = _avatar.weapons;
+                var def = wc != null ? wc.Current : null;
+                if (def != _lastWeapon)
+                {
+                    _lastWeapon = def;
+                    _weaponName.text = def != null ? def.displayName : "—";
+                    _lastAmmo = int.MinValue;
+                    _lastCap = int.MinValue;
+                }
+
+                var inv = _avatar.ammo;
+                if (def != null && inv != null && !string.IsNullOrEmpty(def.ammoType))
+                {
+                    int a = inv.GetAmmo(def.ammoType);
+                    int cap = inv.GetCap(def.ammoType);
+                    if (a != _lastAmmo || cap != _lastCap)
+                    {
+                        _lastAmmo = a;
+                        _lastCap = cap;
+                        _ammoLabel.text = cap > 0 ? a + " / " + cap : a.ToString();
+                    }
+                    _ammoLabel.style.color = a <= 0 ? Styles.Danger : Styles.Accent;
+                }
+                else if (_lastAmmo != -1 || _lastCap != -1)
+                {
+                    _lastAmmo = -1;
+                    _lastCap = -1;
+                    _ammoLabel.text = "∞";
+                    _ammoLabel.style.color = Styles.Accent;
+                }
+
+                int g = inv != null ? inv.Grenades : 0;
+                int m = inv != null ? inv.Mines : 0;
+                if (g != _lastGren || m != _lastMine)
+                {
+                    _lastGren = g;
+                    _lastMine = m;
+                    _carriedLabel.text = "GREN " + g + "   MINE " + m;
+                }
+
+                var pc = _avatar.packs;
+                var pack = pc != null ? pc.Current : null;
+                string packName = pack != null ? pack.displayName : "NO PACK";
+                if (packName != _lastPack)
+                {
+                    _lastPack = packName;
+                    _packLabel.text = packName;
+                }
+                bool active = pc != null && pc.IsActive;
+                _packDot.style.backgroundColor = active ? Styles.Accent : Styles.TextDim;
+                _packLabel.style.color = active ? Styles.Accent : Styles.TextDim;
+            }
+
+            if (inVehicle)
+            {
+                string vname = _vehVr != null && _vehVr.def != null && !string.IsNullOrEmpty(_vehVr.def.displayName)
+                    ? _vehVr.def.displayName : "VEHICLE";
+                if (vname != _lastVehName)
+                {
+                    _lastVehName = vname;
+                    _vehName.text = vname;
+                }
+
+                float alt = 0f;
+                if (_vehRoot != null && Physics.Raycast(_vehRoot.position, Vector3.down,
+                        out RaycastHit hit, 4000f, GameLayers.GroundMask, QueryTriggerInteraction.Ignore))
+                    alt = hit.distance;
+                int altI = Mathf.RoundToInt(alt);
+                if (altI != _lastVehAlt)
+                {
+                    _lastVehAlt = altI;
+                    _vehAltLabel.text = "ALT " + altI + " m";
+                }
+
+                int flares = _vehFlares != null ? _vehFlares.flares : -1;
+                if (flares != _lastVehFlares)
+                {
+                    _lastVehFlares = flares;
+                    _vehFlareLabel.text = flares >= 0 ? "FLARES " + flares : "FLARES —";
+                }
+
+                _vehHealthFill.style.width =
+                    Length.Percent(Mathf.Clamp01(_vehHealth != null ? _vehHealth.Fraction : 0f) * 100f);
+                _vehEnergyFill.style.width =
+                    Length.Percent(Mathf.Clamp01(_vehEnergy != null ? _vehEnergy.Fraction : 0f) * 100f);
+            }
+        }
+
+        void UpdateFeed(float now)
+        {
+            for (int i = _feedLines.Count - 1; i >= 0; i--)
+            {
+                float age = now - _feedLines[i].time;
+                if (age > FeedLifetime + FeedFadeTime)
+                {
+                    _feedLines[i].label.RemoveFromHierarchy();
+                    _feedLines.RemoveAt(i);
+                }
+                else if (age > FeedLifetime)
+                {
+                    _feedLines[i].label.style.opacity = 1f - (age - FeedLifetime) / FeedFadeTime;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Match objective, tally and clock. Reads authoritative state off
+        /// MatchDirector rather than caching it from events, so a late-joining or
+        /// rebuilt HUD is correct on its first frame.
+        /// </summary>
+        void UpdateMatch()
+        {
+            var director = MatchDirector.Instance;
+            MatchCore core = director != null ? director.Core : null;
+            if (core == null || core.State != MatchState.Active)
+            {
+                _matchStrip.style.display = DisplayStyle.None;
+                SetFlagPip(null, Color.white);
+                return;
+            }
+
+            Team view = director.ViewTeam;
+            Team enemy = MatchCore.Opponent(view);
+            RaidStage stage = core.StageFor(view);
+            TeamStats stats = core.Stats(view);
+
+            _matchStrip.style.display = DisplayStyle.Flex;
+            _matchObjective.text = MatchCore.ObjectiveText(stage, enemy);
+            // Carrying is the moment that matters; colour it like the alert it is.
+            _matchObjective.style.color =
+                stage == RaidStage.ReturnFlag ? Styles.Warn : Styles.Accent;
+
+            string tally = "CAPTURES " + stats.captures;
+            if (core.Rules.HasCapTarget) tally += " / " + core.Rules.capTarget;
+            if (core.Rules.HasTimeLimit) tally += "   " + MatchCore.FormatTime(core.Remaining);
+            _matchTally.text = tally;
+
+            // Point the compass at whatever the objective actually is right now: the
+            // enemy flag, or home once we are carrying it.
+            if (stage == RaidStage.ReturnFlag)
+            {
+                FlagStand home = FlagStand.For(view);
+                SetFlagPip(home != null ? home.transform : null, Styles.Positive);
+            }
+            else
+            {
+                CarryableFlag flag = CarryableFlag.For(enemy);
+                SetFlagPip(flag != null ? flag.transform : null, TeamUtil.AccentColor(enemy));
+            }
+        }
+
+        void SetFlagPip(Transform target, Color color)
+        {
+            if (ReferenceEquals(target, _flagPipTarget)) return;
+            if (_flagPip >= 0)
+            {
+                RemoveCompassPip(_flagPip);
+                _flagPip = -1;
+            }
+            _flagPipTarget = target;
+            if (target != null) _flagPip = AddCompassPip(target, color);
+        }
+
+        void UpdateCourse(float now)
+        {
+            if (_courseRunning)
+            {
+                _courseLabel.style.display = DisplayStyle.Flex;
+                _courseLabel.style.color = Styles.Accent;
+                _courseLabel.text = string.Format("COURSE {0:0.0}s   GATE {1}/{2}",
+                    now - _courseStartedAt, _courseGate, _courseTotal);
+            }
+            else if (_courseFinishedTime >= 0f && now - _courseFinishedAt < 8f)
+            {
+                _courseLabel.style.display = DisplayStyle.Flex;
+                _courseLabel.style.color = Styles.Warn;
+                _courseLabel.text = string.Format("COURSE FINISHED — {0:0.00}s", _courseFinishedTime);
+            }
+            else
+            {
+                _courseLabel.style.display = DisplayStyle.None;
+            }
+        }
+
+        void UpdatePips(float now)
+        {
+            for (int i = 0; i < PipMax; i++)
+            {
+                var pip = _pips[i];
+                float age = now - pip.time;
+                if (age > PipLifetime)
+                {
+                    pip.root.style.display = DisplayStyle.None;
+                }
+                else
+                {
+                    pip.root.style.opacity = 1f - age / PipLifetime;
+                }
+            }
+        }
+
+        void UpdateWaypoints(float now)
+        {
+            var cam = Camera.main;
+            var items = RegistryOf<Waypoint>.Items;
+            int used = 0;
+            bool refreshText = now >= _wpNextTextUpdate;
+            if (refreshText) _wpNextTextUpdate = now + 0.2f;
+
+            if (cam != null)
+            {
+                Vector3 refPos = _avatar != null ? _avatar.transform.position : cam.transform.position;
+                for (int i = 0; i < items.Count; i++)
+                {
+                    var wp = items[i];
+                    if (wp == null) continue;
+                    Vector3 vp = cam.WorldToViewportPoint(wp.transform.position);
+                    if (vp.z <= 0f || vp.x < -0.05f || vp.x > 1.05f || vp.y < -0.05f || vp.y > 1.05f)
+                        continue;
+
+                    if (used >= _wpLabels.Count) _wpLabels.Add(MakeWaypointLabel());
+                    var l = _wpLabels[used++];
+                    l.style.display = DisplayStyle.Flex;
+                    l.style.left = Length.Percent(Mathf.Clamp01(vp.x) * 100f);
+                    l.style.top = Length.Percent((1f - Mathf.Clamp01(vp.y)) * 100f);
+                    if (refreshText)
+                    {
+                        float dist = Vector3.Distance(refPos, wp.transform.position);
+                        l.text = "◇ " + wp.label + " " + Mathf.RoundToInt(dist) + "m";
+                    }
+                }
+            }
+            for (int i = used; i < _wpLabels.Count; i++)
+                _wpLabels[i].style.display = DisplayStyle.None;
+        }
+
+        void UpdateTeamMarkers()
+        {
+            int used = 0;
+            var cam = Camera.main;
+            if (cam != null && _teamMarkers != null)
+            {
+                for (int i = 0; i < _teamMarkers.Count; i++)
+                {
+                    var m = _teamMarkers[i];
+                    Vector3 vp = cam.WorldToViewportPoint(m.worldPos);
+                    if (vp.z <= 0f || vp.x < 0f || vp.x > 1f || vp.y < 0f || vp.y > 1f)
+                        continue; // off-screen / behind camera
+
+                    if (used >= _teamMarkerPool.Count)
+                    {
+                        var e = new TeamMarkerElement();
+                        _teamMarkerLayer.Add(e);
+                        _teamMarkerPool.Add(e);
+                    }
+                    var tri = _teamMarkerPool[used++];
+                    tri.style.display = DisplayStyle.Flex;
+                    tri.style.left = Length.Percent(vp.x * 100f);
+                    tri.style.top = Length.Percent((1f - vp.y) * 100f);
+                    tri.style.opacity = Mathf.Clamp01(m.alpha);
+                    tri.SetFriendly(m.friendly);
+                }
+            }
+            for (int i = used; i < _teamMarkerPool.Count; i++)
+                _teamMarkerPool[i].style.display = DisplayStyle.None;
+        }
+
+        Label MakeWaypointLabel()
+        {
+            var l = Styles.HudText("", 11, Styles.Accent, false);
+            l.style.position = Position.Absolute;
+            l.style.translate = new Translate(Length.Percent(-50), Length.Percent(-50));
+            _root.Add(l);
+            return l;
+        }
+
+        void UpdateCompass()
+        {
+            var cam = Camera.main;
+            float yaw = cam != null ? cam.transform.eulerAngles.y
+                : _avatar != null ? _avatar.transform.eulerAngles.y : 0f;
+            Vector3 refPos = _avatar != null ? _avatar.transform.position
+                : cam != null ? cam.transform.position : Vector3.zero;
+
+            _compassPips.Clear();
+
+            var wps = RegistryOf<Waypoint>.Items;
+            for (int i = 0; i < wps.Count; i++)
+            {
+                if (wps[i] == null) continue;
+                _compassPips.Add(new CompassElement.Pip
+                {
+                    bearing = BearingTo(refPos, wps[i].transform.position),
+                    color = Styles.Accent,
+                });
+            }
+
+            for (int i = _markers.Count - 1; i >= 0; i--)
+            {
+                var m = _markers[i];
+                if (m.follow != null) m.pos = m.follow.position;
+                else if (!ReferenceEquals(m.follow, null))
+                {
+                    _markers.RemoveAt(i); // followed transform destroyed
+                    continue;
+                }
+                _compassPips.Add(new CompassElement.Pip
+                {
+                    bearing = BearingTo(refPos, m.pos),
+                    color = m.color,
+                });
+            }
+
+            _compass.SetState(yaw, _compassPips);
+        }
+
+        static float BearingTo(Vector3 from, Vector3 to)
+        {
+            return Mathf.Atan2(to.x - from.x, to.z - from.z) * Mathf.Rad2Deg;
+        }
+
+        void UpdateMinimap()
+        {
+            if (_minimapRt == null) return;
+
+            Vector3 center;
+            float yaw;
+            float ortho = _minimapOrtho;
+            if (_minimapViewPushed)
+            {
+                center = _minimapCenter;
+                yaw = _minimapYaw;
+            }
+            else
+            {
+                var cam = Camera.main;
+                center = _avatar != null ? _avatar.transform.position
+                    : cam != null ? cam.transform.position : Vector3.zero;
+                yaw = cam != null ? cam.transform.eulerAngles.y : 0f;
+            }
+
+            float half = MinimapSize * 0.5f;
+            float rad = yaw * Mathf.Deg2Rad;
+            float cos = Mathf.Cos(rad), sin = Mathf.Sin(rad);
+
+            int used = 0;
+            // Waypoints (accent) then ping markers (their color).
+            var wps = RegistryOf<Waypoint>.Items;
+            for (int i = 0; i < wps.Count; i++)
+            {
+                if (wps[i] == null) continue;
+                PlaceMapIcon(ref used, wps[i].transform.position, Styles.Accent, center, cos, sin, ortho, half);
+            }
+            for (int i = 0; i < _markers.Count; i++)
+            {
+                var m = _markers[i];
+                Vector3 pos = m.follow != null ? m.follow.position : m.pos;
+                PlaceMapIcon(ref used, pos, m.color, center, cos, sin, ortho, half);
+            }
+            for (int i = used; i < _mapIcons.Count; i++)
+                _mapIcons[i].style.display = DisplayStyle.None;
+        }
+
+        void PlaceMapIcon(ref int used, Vector3 worldPos, Color color,
+            Vector3 center, float cos, float sin, float ortho, float half)
+        {
+            float ox = worldPos.x - center.x;
+            float oz = worldPos.z - center.z;
+            // View-relative: x along the map camera's right, y along its forward.
+            float sx = ox * cos - oz * sin;
+            float sy = ox * sin + oz * cos;
+            float px = sx / ortho * half;
+            float py = sy / ortho * half;
+
+            // Clamp to the circle edge so off-range markers read as direction hints.
+            float r = Mathf.Sqrt(px * px + py * py);
+            float maxR = half - 8f;
+            if (r > maxR && r > 0.001f)
+            {
+                float k = maxR / r;
+                px *= k;
+                py *= k;
+            }
+
+            if (used >= _mapIcons.Count)
+            {
+                var icon = new VisualElement { pickingMode = PickingMode.Ignore };
+                icon.style.position = Position.Absolute;
+                icon.style.width = 6f;
+                icon.style.height = 6f;
+                Styles.Border(icon, 0f, Color.clear, 3f);
+                _minimapIconLayer.Add(icon);
+                _mapIcons.Add(icon);
+            }
+            var ve = _mapIcons[used++];
+            ve.style.display = DisplayStyle.Flex;
+            ve.style.left = half + px - 3f;
+            ve.style.top = half - py - 3f;
+            ve.style.backgroundColor = color;
+        }
+
+        void UpdateDamageNumbers(float now)
+        {
+            var cam = Camera.main;
+            for (int i = 0; i < DamageNumberMax; i++)
+            {
+                var n = _damageNumbers[i];
+                if (!n.active) continue;
+                float age = now - n.time;
+                if (age > DamageNumberLifetime || cam == null)
+                {
+                    n.active = false;
+                    n.label.style.display = DisplayStyle.None;
+                    continue;
+                }
+                Vector3 vp = cam.WorldToViewportPoint(n.worldPos);
+                if (vp.z <= 0f)
+                {
+                    n.label.style.display = DisplayStyle.None;
+                    continue;
+                }
+                float t = age / DamageNumberLifetime;
+                n.label.style.display = DisplayStyle.Flex;
+                n.label.style.left = Length.Percent(Mathf.Clamp01(vp.x) * 100f);
+                n.label.style.top = Length.Percent((1f - Mathf.Clamp01(vp.y)) * 100f);
+                n.label.style.marginTop = -DamageNumberRisePx * t;
+                n.label.style.opacity = 1f - t * t;
+            }
+        }
+
+        void UpdateToasts(float now)
+        {
+            for (int i = _toasts.Count - 1; i >= 0; i--)
+            {
+                float age = now - _toasts[i].time;
+                if (age > ToastLifetime)
+                {
+                    _toasts[i].label.RemoveFromHierarchy();
+                    _toasts.RemoveAt(i);
+                }
+                else
+                {
+                    float fade = age > ToastLifetime - ToastFadeTime
+                        ? 1f - (age - (ToastLifetime - ToastFadeTime)) / ToastFadeTime : 1f;
+                    _toasts[i].label.style.opacity = fade;
+                    _toasts[i].label.style.translate =
+                        new Translate(0f, -18f * (age / ToastLifetime));
+                }
+            }
+        }
+
+        void UpdateBanner(float now, bool inVehicle)
+        {
+            bool lockWarned = now - _lockWarnedAt < LockBannerSeconds && IsLocalTarget(_lockWarnTarget);
+            if (inVehicle && _vehVr != null && _vehVr.IncomingLock) lockWarned = true;
+
+            string text;
+            Color color;
+            bool flash;
+            if (lockWarned)
+            {
+                text = "INCOMING LOCK";
+                color = Styles.Danger;
+                flash = true;
+            }
+            else if (now < _alertUntil && _alertMessage.Length > 0)
+            {
+                text = _alertMessage;
+                color = _alertColor;
+                flash = now - _alertShownAt < 0.8f; // brief attention flash on arrival
+            }
+            else
+            {
+                if (_lastBannerText.Length != 0)
+                {
+                    _lastBannerText = "";
+                    _banner.style.display = DisplayStyle.None;
+                }
+                return;
+            }
+
+            _banner.style.display = DisplayStyle.Flex;
+            if (text != _lastBannerText)
+            {
+                _lastBannerText = text;
+                _banner.text = text;
+            }
+            _banner.style.color = color;
+            _banner.style.opacity = flash && Mathf.FloorToInt(now * 6f) % 2 != 0 ? 0.25f : 1f;
+        }
+
+        bool IsLocalTarget(TargetableEntity t)
+        {
+            return t != null && _avatar != null && t.transform.root == _avatar.transform.root;
+        }
+
+        void UpdateReticle(bool hasAvatar, bool inVehicle)
+        {
+            if (!hasAvatar)
+            {
+                _reticle.style.display = DisplayStyle.None;
+                _reticleSubText.style.display = DisplayStyle.None;
+                return;
+            }
+            _reticle.style.display = DisplayStyle.Flex;
+
+            string id = "default";
+            float spreadPx = 0f;
+            float lockProgress = 0f;
+            float spinup = 0f;
+
+            var wc = !inVehicle ? _avatar.weapons : null;
+            var def = wc != null ? wc.Current : null;
+            if (def != null)
+            {
+                id = string.IsNullOrEmpty(def.reticleId) ? "default" : def.reticleId;
+                spreadPx = SpreadToPixels(wc.CurrentSpreadDegrees);
+                spinup = wc.SpinupFraction;
+            }
+            if (id == "missile" && _missileLock != null)
+                lockProgress = _missileLock.Progress;
+
+            _reticle.SetState(id, spreadPx, lockProgress, spinup);
+
+            // Sniper reticle carries the energy readout (shot power scales with energy).
+            if (id == "sniper" && _avatar.energy != null)
+            {
+                _reticleSubText.style.display = DisplayStyle.Flex;
+                int pct = Mathf.RoundToInt(_avatar.energy.Fraction * 100f);
+                if (pct != _lastSniperPct)
+                {
+                    _lastSniperPct = pct;
+                    _reticleSubText.text = pct + "%";
+                }
+            }
+            else
+            {
+                _reticleSubText.style.display = DisplayStyle.None;
+            }
+        }
+
+        static float SpreadToPixels(float spreadDegrees)
+        {
+            var cam = Camera.main;
+            float fov = cam != null ? cam.fieldOfView : 75f;
+            float focal = Screen.height * 0.5f / Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad);
+            return Mathf.Clamp(Mathf.Tan(Mathf.Max(0f, spreadDegrees) * Mathf.Deg2Rad) * focal, 0f, 70f);
+        }
+
+        void UpdatePrompt(bool hasAvatar, bool inVehicle)
+        {
+            string prompt = null;
+            if (hasAvatar && !inVehicle && _avatar.interaction != null)
+                prompt = _avatar.interaction.CurrentPrompt;
+
+            if (string.IsNullOrEmpty(prompt))
+            {
+                _prompt.style.display = DisplayStyle.None;
+                _lastPrompt = "";
+            }
+            else
+            {
+                _prompt.style.display = DisplayStyle.Flex;
+                if (prompt != _lastPrompt)
+                {
+                    _lastPrompt = prompt;
+                    _prompt.text = prompt;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// A compact, notched chevron for the friend/foe layer. It uses layered vector
+    /// fills (shadow, rim, bevel, face and glint) so the indicator reads as a small
+    /// physical enamel marker instead of a flat HUD triangle.
+    /// </summary>
+    public class TeamMarkerElement : VisualElement
+    {
+        static readonly Color FriendGreen = new Color32(0x31, 0xD9, 0x68, 0xFF);
+        static readonly Color FriendDark = new Color32(0x06, 0x42, 0x25, 0xFF);
+        static readonly Color FriendShade = new Color32(0x10, 0x96, 0x48, 0xFF);
+        static readonly Color FriendHighlight = new Color32(0xA1, 0xFF, 0xB9, 0xFF);
+        static readonly Color FoeRed = new Color32(0xF3, 0x35, 0x32, 0xFF);
+        static readonly Color FoeDark = new Color32(0x57, 0x08, 0x0B, 0xFF);
+        static readonly Color FoeShade = new Color32(0xB6, 0x17, 0x1C, 0xFF);
+        static readonly Color FoeHighlight = new Color32(0xFF, 0xAD, 0x9D, 0xFF);
+
+        bool _friendly = true;
+
+        public TeamMarkerElement()
+        {
+            pickingMode = PickingMode.Ignore;
+            style.position = Position.Absolute;
+            style.width = 24f;
+            style.height = 24f;
+            // Anchor the chevron's point at the projected world point.
+            style.translate = new Translate(Length.Percent(-50), Length.Percent(-100));
+            style.display = DisplayStyle.None;
+            generateVisualContent += OnGenerateVisualContent;
+        }
+
+        public void SetFriendly(bool friendly)
+        {
+            if (_friendly == friendly) return;
+            _friendly = friendly;
+            MarkDirtyRepaint();
+        }
+
+        void OnGenerateVisualContent(MeshGenerationContext ctx)
+        {
+            var p = ctx.painter2D;
+            Rect r = contentRect;
+            Color dark = _friendly ? FriendDark : FoeDark;
+            Color shade = _friendly ? FriendShade : FoeShade;
+            Color face = _friendly ? FriendGreen : FoeRed;
+            Color highlight = _friendly ? FriendHighlight : FoeHighlight;
+
+            // Drop shadow, then a nearly-black enamel rim.
+            FillChevron(p, new Rect(r.x + 1.2f, r.y + 1.5f, r.width - 2.4f, r.height - 2.2f),
+                new Color(0f, 0f, 0f, 0.42f));
+            FillChevron(p, new Rect(r.x + 0.5f, r.y + 0.5f, r.width - 1f, r.height - 1f), dark);
+
+            // The inset face is split into lit and shaded planes. The seam follows
+            // the central notch-to-tip ridge, giving the marker a raised, faceted look.
+            Rect inset = new Rect(r.x + 2.2f, r.y + 2.1f, r.width - 4.4f, r.height - 4.2f);
+            FillChevron(p, inset, face);
+            p.fillColor = shade;
+            p.BeginPath();
+            p.MoveTo(new Vector2(inset.center.x, inset.y + inset.height * 0.23f));
+            p.LineTo(new Vector2(inset.xMax, inset.yMin));
+            p.LineTo(new Vector2(inset.center.x, inset.yMax));
+            p.ClosePath();
+            p.Fill();
+
+            // A narrow upper-left glint sells the glossy, dimensional finish without
+            // reducing red/green team recognition at gameplay distance.
+            p.fillColor = new Color(highlight.r, highlight.g, highlight.b, 0.78f);
+            p.BeginPath();
+            p.MoveTo(new Vector2(inset.xMin + 1.0f, inset.yMin + 0.7f));
+            p.LineTo(new Vector2(inset.center.x, inset.y + inset.height * 0.27f));
+            p.LineTo(new Vector2(inset.center.x - 1.4f, inset.y + inset.height * 0.34f));
+            p.ClosePath();
+            p.Fill();
+        }
+
+        static void FillChevron(Painter2D p, Rect r, Color color)
+        {
+            p.fillColor = color;
+            p.BeginPath();
+            p.MoveTo(new Vector2(r.xMin, r.yMin));
+            p.LineTo(new Vector2(r.center.x, r.y + r.height * 0.24f));
+            p.LineTo(new Vector2(r.xMax, r.yMin));
+            p.LineTo(new Vector2(r.center.x, r.yMax)); // point faces the marked unit
+            p.ClosePath();
+            p.Fill();
+        }
+    }
+
+    /// <summary>
+    /// Vector-drawn reticle (generateVisualContent + Painter2D). Switches on the current
+    /// weapon's reticleId: disc / chain / sniper / missile / beam / default. Also hosts
+    /// the hit-marker X flash (white on hit, red on kill).
+    /// </summary>
+    public class ReticleElement : VisualElement
+    {
+        const float HitFlashSeconds = 0.25f;
+
+        string _id = "default";
+        float _spreadPx;
+        float _lockProgress;
+        float _spinup;
+        float _hitTime = -999f;
+        bool _hitLethal;
+
+        public ReticleElement()
+        {
+            pickingMode = PickingMode.Ignore;
+            style.position = Position.Absolute;
+            style.width = 200f;
+            style.height = 200f;
+            style.left = Length.Percent(50);
+            style.top = Length.Percent(50);
+            style.translate = new Translate(Length.Percent(-50), Length.Percent(-50));
+            generateVisualContent += OnGenerateVisualContent;
+        }
+
+        public void SetState(string id, float spreadPx, float lockProgress, float spinup)
+        {
+            bool dirty = id != _id
+                || Mathf.Abs(spreadPx - _spreadPx) > 0.1f
+                || Mathf.Abs(lockProgress - _lockProgress) > 0.004f
+                || Mathf.Abs(spinup - _spinup) > 0.02f;
+            _id = id;
+            _spreadPx = spreadPx;
+            _lockProgress = lockProgress;
+            _spinup = spinup;
+            if (dirty) MarkDirtyRepaint();
+        }
+
+        /// <summary>Flash the hit-marker X (red when the hit was lethal).</summary>
+        public void FlashHit(bool lethal)
+        {
+            _hitTime = Time.time;
+            _hitLethal = lethal;
+            MarkDirtyRepaint();
+        }
+
+        /// <summary>Keep repainting while the hit flash animates (called once per frame).</summary>
+        public void Tick(float now)
+        {
+            if (now - _hitTime < HitFlashSeconds) MarkDirtyRepaint();
+        }
+
+        void OnGenerateVisualContent(MeshGenerationContext ctx)
+        {
+            var p = ctx.painter2D;
+            Vector2 c = contentRect.center;
+
+            switch (_id)
+            {
+                case "disc":
+                    p.strokeColor = Styles.Accent;
+                    p.lineWidth = 2f;
+                    p.BeginPath();
+                    p.Arc(c, 13f, 0f, 360f);
+                    p.Stroke();
+                    Dot(p, c, 2f, Styles.Accent);
+                    break;
+
+                case "chain":
+                {
+                    float r = 7f + _spreadPx;
+                    Color col = Color.Lerp(Styles.Text, Styles.Accent, Mathf.Clamp01(_spinup));
+                    p.strokeColor = col;
+                    p.lineWidth = 2f;
+                    p.BeginPath();
+                    Tick(p, c, new Vector2(0f, -1f), r, 9f);
+                    Tick(p, c, new Vector2(0f, 1f), r, 9f);
+                    Tick(p, c, new Vector2(-1f, 0f), r, 9f);
+                    Tick(p, c, new Vector2(1f, 0f), r, 9f);
+                    p.Stroke();
+                    Dot(p, c, 1.5f, col);
+                    break;
+                }
+
+                case "sniper":
+                    p.strokeColor = Styles.Accent;
+                    p.lineWidth = 1f;
+                    p.BeginPath();
+                    CrossPaths(p, c, 3f, 12f);
+                    p.Stroke();
+                    Dot(p, c, 1f, Styles.Accent);
+                    break;
+
+                case "missile":
+                {
+                    bool locked = _lockProgress >= 0.999f;
+                    Color col = locked ? Styles.Danger : Styles.Accent;
+                    DiamondPath(p, c, 16f);
+                    p.strokeColor = col;
+                    p.lineWidth = 2f;
+                    p.Stroke();
+                    float fillR = 16f * Mathf.Clamp01(_lockProgress);
+                    if (fillR > 0.5f)
+                    {
+                        DiamondPath(p, c, fillR);
+                        p.fillColor = new Color(col.r, col.g, col.b, locked ? 0.85f : 0.55f);
+                        p.Fill();
+                    }
+                    break;
+                }
+
+                default: // "beam" and any unknown id: small cross.
+                    p.strokeColor = Styles.Text;
+                    p.lineWidth = 2f;
+                    p.BeginPath();
+                    CrossPaths(p, c, 4f, 7f);
+                    p.Stroke();
+                    break;
+            }
+
+            // Hit-marker X flash on top of any reticle.
+            float age = Time.time - _hitTime;
+            if (age >= 0f && age < HitFlashSeconds)
+            {
+                float t = age / HitFlashSeconds;
+                Color col = _hitLethal ? Styles.Danger : Color.white;
+                col.a = 1f - t;
+                float gap = 8f + 6f * t;
+                float len = _hitLethal ? 11f : 8f;
+                const float d = 0.7071f;
+                p.strokeColor = col;
+                p.lineWidth = 2f;
+                p.BeginPath();
+                Tick(p, c, new Vector2(-d, -d), gap, len);
+                Tick(p, c, new Vector2(d, -d), gap, len);
+                Tick(p, c, new Vector2(-d, d), gap, len);
+                Tick(p, c, new Vector2(d, d), gap, len);
+                p.Stroke();
+            }
+        }
+
+        static void Tick(Painter2D p, Vector2 c, Vector2 dir, float from, float length)
+        {
+            p.MoveTo(c + dir * from);
+            p.LineTo(c + dir * (from + length));
+        }
+
+        static void CrossPaths(Painter2D p, Vector2 c, float gap, float length)
+        {
+            Tick(p, c, new Vector2(0f, -1f), gap, length);
+            Tick(p, c, new Vector2(0f, 1f), gap, length);
+            Tick(p, c, new Vector2(-1f, 0f), gap, length);
+            Tick(p, c, new Vector2(1f, 0f), gap, length);
+        }
+
+        static void DiamondPath(Painter2D p, Vector2 c, float r)
+        {
+            p.BeginPath();
+            p.MoveTo(c + new Vector2(0f, -r));
+            p.LineTo(c + new Vector2(r, 0f));
+            p.LineTo(c + new Vector2(0f, r));
+            p.LineTo(c + new Vector2(-r, 0f));
+            p.ClosePath();
+        }
+
+        static void Dot(Painter2D p, Vector2 c, float r, Color color)
+        {
+            p.fillColor = color;
+            p.BeginPath();
+            p.Arc(c, r, 0f, 360f);
+            p.Fill();
+        }
+    }
+}

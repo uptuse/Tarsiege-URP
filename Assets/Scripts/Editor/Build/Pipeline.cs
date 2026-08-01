@@ -1,0 +1,239 @@
+using System;
+using System.IO;
+using UnityEditor;
+using UnityEngine;
+
+namespace Tarsiege.EditorBuild
+{
+    /// <summary>
+    /// Headless one-shot build pipeline. Each public method is a zero-arg batchmode
+    /// entry point: Unity -batchmode -executeMethod Tarsiege.EditorBuild.Pipeline.&lt;Step&gt;
+    /// (no -quit; the Guard calls EditorApplication.Exit itself).
+    ///
+    /// Canonical full re-forge chain (v2 — meshes/materials are delete-then-create,
+    /// so everything downstream must re-run after any upstream touch):
+    ///   ConfigureProject → FetchCharacter → ForgeAudio → ForgeSky → ForgeMeshes →
+    ///   ForgeMaterials → ForgeCharacter → ForgeGrass → ForgeTerrain → SetupUrp →
+    ///   ForgeGameAssets → ForgePrefabs → ForgeArchitecture → ForgeScene → RunSmoke.
+    /// (Screenshot runs after RunSmoke for visual verification.)
+    /// </summary>
+    public static class Pipeline
+    {
+        public static void ConfigureProject() => Guard(ProjectConfigurator.Run);
+        public static void SetupUrp() => Guard(UrpSetup.Run);
+        public static void FetchAssets() => Guard(AssetFetcher.Run);
+        public static void ForgeTerrain() => Guard(TerrainForge.Run);
+        public static void ForgeGrass() => Guard(GrassForge.Run);
+        public static void ForgeMaterials() => Guard(MaterialForge.Run);
+        public static void UpgradePlaneMaterials() => Guard(PlaneMaterialUpgrade.Run);
+        public static void UpgradeTerrainSurfaces() => Guard(TerrainSurfaceUpgrade.Run);
+        public static void RepaintTerrainSurfaces() => Guard(() =>
+        {
+            TerrainSurfaceUpgrade.Run();
+            TerrainForge.RepaintExisting();
+        });
+        public static void BakeDecals() => Guard(DecalAtlasBaker.Run);
+        public static void BakeVfxTextures() => Guard(VfxTextureBaker.Run);
+        public static void ForgeAudio() => Guard(AudioForge.Run);
+        public static void ForgeSky() => Guard(SkyForge.Run);
+        public static void ForgeMeshes() => Guard(MeshForge.Run);
+        public static void ForgeGameAssets() => Guard(AssetForge.Run);
+        public static void ForgePrefabs() => Guard(PrefabForge.Run);
+        public static void ForgeArchitecture() => Guard(ArchitectureForge.Run);
+        public static void ForgeCliffs() => Guard(CliffForge.Run);
+        public static void ForgeAesthetics() => Guard(AestheticForge.Run);
+        public static void ForgeScene() => Guard(SceneForge.Run);
+        // Needs a GPU: run WITHOUT -nographics. Runs after ForgeScene in the regen chain.
+        public static void BakeApv() => Guard(ApvForge.Run);
+        public static void CheckApv() => Guard(ApvForge.Check);
+        public static void RunSmoke() => Guard(SmokeRunner.Run);
+        public static void Screenshot() => Guard(ScreenshotTool.Run);
+
+        /// <summary>
+        /// Dumps compile errors for every shader under Assets/Shaders. Batch-mode logs
+        /// report only "All subshaders removed" with no detail, which is useless for
+        /// fixing a hand-written shader; ShaderUtil has the actual messages.
+        /// </summary>
+        public static void ReportShaderErrors() => Guard(() =>
+        {
+            int broken = 0;
+            foreach (string guid in UnityEditor.AssetDatabase.FindAssets(
+                         "t:Shader", new[] { "Assets/Shaders" }))
+            {
+                string path = UnityEditor.AssetDatabase.GUIDToAssetPath(guid);
+                var shader = UnityEditor.AssetDatabase.LoadAssetAtPath<Shader>(path);
+                if (shader == null) continue;
+                var messages = UnityEditor.ShaderUtil.GetShaderMessages(shader);
+                if (messages == null || messages.Length == 0) continue;
+                broken++;
+                Debug.Log("[ShaderCheck] " + path + " — " + messages.Length + " message(s)");
+                foreach (var m in messages)
+                    Debug.Log(string.Format("[ShaderCheck]   {0}({1}): {2}",
+                        string.IsNullOrEmpty(m.file) ? path : m.file, m.line, m.message));
+            }
+            Debug.Log("[ShaderCheck] Shaders with messages: " + broken);
+        });
+        // Needs a GPU: run WITHOUT -nographics.
+        public static void RecordCliffFlythrough() => Guard(FlythroughRecorder.RunCliffOrbit);
+        public static void FetchCharacter() => Guard(CharacterFetch.Run);
+        public static void ForgeCharacter() => Guard(CharacterForge.Run);
+        public static void ForgeSpinfusorVisuals() => Guard(SpinfusorVisualForge.Run);
+        public static void CheckRobotImport() => Guard(CharacterForge.CheckRobots);
+
+        public static void ForgePhotorealEnvironment() => Guard(() =>
+        {
+            AestheticForge.Run();
+            CliffForge.Run();
+            TerrainForge.Run();
+            UrpSetup.Run();
+            SceneForge.Run();
+        });
+
+        // MUST run after ForgeCharacter: BloodEagleForge injects the Blood Eagle
+        // Spinfusor's viewmodel into the two character prefabs, and CharacterForge
+        // delete-and-recreates those, erasing the injection. (BESViewmodelWatcher in
+        // the scene also heals this at runtime; this keeps the built prefabs correct.)
+        public static void ForgeBloodEagle() => Guard(BloodEagleForge.Run);
+
+        // Armor-kit calibration loop in one editor boot: meshes are delete-then-create,
+        // so character + prefabs must re-forge in the same run to keep references live.
+        public static void ForgeArmorChain() => Guard(() =>
+        {
+            MeshForge.Run();
+            MaterialForge.Run();
+            CharacterForge.Run();
+            PrefabForge.Run();
+        });
+
+        static void Guard(Action step)
+        {
+            try
+            {
+                step();
+                AssetDatabase.SaveAssets();
+                AssetDatabase.Refresh();
+                Debug.Log("[Forge] Step completed cleanly.");
+                EditorApplication.Exit(0);
+            }
+            catch (Exception e)
+            {
+                Debug.LogError("[Forge] STEP FAILED: " + e);
+                EditorApplication.Exit(1);
+            }
+        }
+    }
+
+    /// <summary>Shared helpers for all forges. Idempotent asset creation + logging.</summary>
+    internal static class Forge
+    {
+        /// <summary>Absolute filesystem path of the project root (parent of Assets/).</summary>
+        internal static string ProjectRoot => Directory.GetParent(Application.dataPath).FullName;
+
+        internal static void Ok(string assetPath) => Debug.Log("[Forge] OK " + assetPath);
+
+        internal static string ToAbsolute(string assetPath) =>
+            Path.Combine(ProjectRoot, assetPath.Replace('/', Path.DirectorySeparatorChar));
+
+        /// <summary>Create an Assets/-relative folder chain if missing.</summary>
+        internal static void EnsureFolder(string assetFolder)
+        {
+            assetFolder = assetFolder.TrimEnd('/');
+            if (string.IsNullOrEmpty(assetFolder) || AssetDatabase.IsValidFolder(assetFolder))
+                return;
+            string[] parts = assetFolder.Split('/');
+            string current = parts[0]; // "Assets"
+            for (int i = 1; i < parts.Length; i++)
+            {
+                string next = current + "/" + parts[i];
+                if (!AssetDatabase.IsValidFolder(next))
+                    AssetDatabase.CreateFolder(current, parts[i]);
+                current = next;
+            }
+        }
+
+        /// <summary>
+        /// Create or update an asset without changing its GUID. Preserving the existing object is
+        /// essential: delete-then-create invalidates every serialized scene and prefab reference
+        /// whenever an individual forge step is run.
+        /// </summary>
+        internal static T CreateAsset<T>(T obj, string assetPath) where T : UnityEngine.Object
+        {
+            string dir = Path.GetDirectoryName(assetPath)?.Replace('\\', '/');
+            EnsureFolder(dir);
+
+            UnityEngine.Object existingObject =
+                AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(assetPath);
+            if (existingObject is T existing)
+            {
+                if (!ReferenceEquals(existing, obj))
+                {
+                    EditorUtility.CopySerialized(obj, existing);
+                    existing.name = obj.name;
+                    UnityEngine.Object.DestroyImmediate(obj);
+                }
+                EditorUtility.SetDirty(existing);
+                Ok(assetPath);
+                return existing;
+            }
+
+            // Type changes cannot be copied in place; this is the only case that needs replacement.
+            if (existingObject != null)
+                AssetDatabase.DeleteAsset(assetPath);
+            AssetDatabase.CreateAsset(obj, assetPath);
+            Ok(assetPath);
+            return obj;
+        }
+
+        /// <summary>Write raw bytes to an Assets/-relative path and import it.</summary>
+        internal static void WriteBytesAndImport(string assetPath, byte[] bytes)
+        {
+            string dir = Path.GetDirectoryName(assetPath)?.Replace('\\', '/');
+            EnsureFolder(dir);
+            File.WriteAllBytes(ToAbsolute(assetPath), bytes);
+            AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
+            Ok(assetPath);
+        }
+
+        /// <summary>Encode a Texture2D to PNG at an Assets/-relative path and import it.</summary>
+        internal static void WritePngAndImport(string assetPath, Texture2D tex)
+        {
+            WriteBytesAndImport(assetPath, tex.EncodeToPNG());
+        }
+
+        /// <summary>
+        /// Set a SerializedProperty by path with a null-guard: logs and skips when the
+        /// property does not exist in this Unity/HDRP version. Never throws.
+        /// </summary>
+        internal static bool SetProp(SerializedObject so, string path, Action<SerializedProperty> setter)
+        {
+            try
+            {
+                SerializedProperty p = so.FindProperty(path);
+                if (p == null)
+                {
+                    Debug.LogWarning("[Forge] Serialized property not found (skipped): " + path);
+                    return false;
+                }
+                setter(p);
+                return true;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[Forge] Failed setting property " + path + ": " + e.Message);
+                return false;
+            }
+        }
+
+        /// <summary>Generate a small solid-color texture (used as fallback when downloads are missing).</summary>
+        internal static Texture2D SolidTexture(Color color, int size = 128)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            var px = new Color32[size * size];
+            Color32 c = color;
+            for (int i = 0; i < px.Length; i++) px[i] = c;
+            tex.SetPixels32(px);
+            tex.Apply();
+            return tex;
+        }
+    }
+}

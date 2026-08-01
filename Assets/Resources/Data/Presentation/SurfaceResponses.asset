@@ -1,0 +1,50 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 58bc9fc50f767473285509de538a7561, type: 3}
+  m_Name: SurfaceResponses
+  m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.SurfaceResponseProfile
+  effects:
+  - surface: 0
+    lightFx: FX_Impact
+    heavyFx: FX_Explosion_M
+    heavyEnergy: 75
+    lifetime: 3
+  - surface: 1
+    lightFx: FX_Impact_Soil
+    heavyFx: FX_Explosion_M
+    heavyEnergy: 70
+    lifetime: 3
+  - surface: 2
+    lightFx: FX_Impact_Soil
+    heavyFx: FX_Explosion_M
+    heavyEnergy: 70
+    lifetime: 3
+  - surface: 3
+    lightFx: FX_Impact_Rock
+    heavyFx: FX_Explosion_M
+    heavyEnergy: 85
+    lifetime: 3
+  - surface: 4
+    lightFx: FX_Impact_Armor
+    heavyFx: FX_Explosion_M
+    heavyEnergy: 85
+    lifetime: 3
+  - surface: 5
+    lightFx: FX_Impact_Shield
+    heavyFx: FX_Explosion_M
+    heavyEnergy: 90
+    lifetime: 3
+  - surface: 6
+    lightFx: FX_Impact_Armor
+    heavyFx: FX_Explosion_M
+    heavyEnergy: 75
+    lifetime: 3

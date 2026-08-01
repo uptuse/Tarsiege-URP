@@ -1,0 +1,498 @@
+using System;
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace Tarsiege.EditorBuild
+{
+    /// <summary>
+    /// Non-playmode smoke gate (batchmode PlayMode is unreliable under HDRP): opens the
+    /// sandbox scene and verifies every Resources load the runtime performs, plus core
+    /// scene wiring. Logs [Smoke] lines; throws (→ exit 1 via Pipeline.Guard) on failure.
+    /// </summary>
+    internal static class SmokeRunner
+    {
+        const string ScenePath = "Assets/Scenes/TarsiegeSandbox.unity";
+
+        // Scene-wide light budget. v3: two BunkerHalls × 12 + Bastion × 2 = 26
+        // building lights (per-building cap lives in ArchitectureForge.
+        // MaxLightsPerBuilding), plus ~6 of slack for the sun and scene lights.
+        // Shadow-map budget is unchanged: 2 shadowed per hall + slack.
+        const int MaxSceneLights = 32;
+        const int MaxSceneShadowed = 6;
+
+        static readonly List<string> Failures = new List<string>();
+
+        internal static void Run()
+        {
+            Failures.Clear();
+
+            if (AssetDatabase.LoadAssetAtPath<SceneAsset>(ScenePath) == null)
+                throw new InvalidOperationException("[Smoke] Scene missing at " + ScenePath +
+                                                    " — run ForgeScene first.");
+            EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+            Ok("Scene opened: " + ScenePath);
+
+            CheckSceneObjects();
+            CheckResources();
+            CheckMissingScripts();
+            CheckArchitecture();
+            CheckTheme();
+            CheckNewResources();
+            CheckArmorKits();
+
+            if (Failures.Count > 0)
+            {
+                foreach (string f in Failures)
+                    Debug.LogError("[Smoke] FAIL " + f);
+                throw new InvalidOperationException("[Smoke] " + Failures.Count + " check(s) failed.");
+            }
+            Debug.Log("[Smoke] ALL CHECKS PASSED");
+        }
+
+        static void Ok(string message) => Debug.Log("[Smoke] OK " + message);
+
+        static void Fail(string message) => Failures.Add(message);
+
+        static void Check(bool condition, string label)
+        {
+            if (condition) Ok(label);
+            else Fail(label);
+        }
+
+        // ======================================================================= scene
+
+        static void CheckSceneObjects()
+        {
+            var terrain = UnityEngine.Object.FindFirstObjectByType<Terrain>();
+            Check(terrain != null && terrain.terrainData != null, "Terrain present with TerrainData");
+
+            int alphaGens = 0, betaGens = 0;
+            foreach (var g in UnityEngine.Object.FindObjectsByType<Generator>(
+                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                var h = g.GetComponent<Health>();
+                if (h == null) continue;
+                if (h.team == Team.Alpha) alphaGens++;
+                if (h.team == Team.Beta) betaGens++;
+            }
+            Check(alphaGens >= 2, "≥2 Alpha generators (found " + alphaGens + ")");
+            Check(betaGens >= 2, "≥2 Beta generators (found " + betaGens + ")");
+
+            foreach (var t in UnityEngine.Object.FindObjectsByType<BaseTurret>(
+                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                if (t.barrel == null || t.barrel.projectile == null)
+                    Fail("Turret '" + t.name + "' barrel/projectile unwired");
+                if (t.muzzle == null)
+                    Fail("Turret '" + t.name + "' muzzle unwired");
+            }
+            Ok("Turret wiring scanned");
+
+            Check(UnityEngine.Object.FindFirstObjectByType<RespawnManager>() != null,
+                "RespawnManager in scene");
+            Check(UnityEngine.Object.FindFirstObjectByType<UIRouter>() != null, "UIRouter in scene");
+            Check(UnityEngine.Object.FindObjectsByType<SpawnPoint>(
+                      FindObjectsInactive.Include, FindObjectsSortMode.None).Length >= 4,
+                "≥4 spawn points");
+
+            var course = UnityEngine.Object.FindFirstObjectByType<PracticeCourse>();
+            Check(course != null && course.gates != null && course.gates.Length == 6,
+                "PracticeCourse with 6 gates");
+        }
+
+        // =================================================================== resources
+
+        static void CheckResources()
+        {
+            // Armors — asset name is the loadout key.
+            foreach (string armor in new[] { "Light", "Medium", "Heavy" })
+                Check(Resources.Load<ArmorDefinition>(TarsiegePaths.ArmorDir + armor) != null,
+                    "Armor def '" + armor + "'");
+
+            // Weapons (player + vehicle).
+            string[] weapons =
+            {
+                "Spinfusor", "Chaingun", "Blaster", "Plasma", "GrenadeLauncher", "LaserRifle",
+                "Mortar", "MissileLauncher", "Elf", "Shocklance", "HandGrenade", "Mine",
+                "RepairTool", "TargetingLaser", "VehicleBlaster", "HavocBomb"
+            };
+            foreach (string w in weapons)
+                Check(Resources.Load<WeaponDefinition>(TarsiegePaths.WeaponDir + w) != null,
+                    "Weapon def '" + w + "'");
+
+            // Packs.
+            string[] packs =
+            {
+                "EnergyPack", "ShieldPack", "RepairPack", "AmmoPack", "JammerPack", "CloakPack",
+                "DeployInvStation", "DeployTurret", "DeployPulseSensor", "DeployMotionSensor",
+                "SatchelPack"
+            };
+            foreach (string p in packs)
+                Check(Resources.Load<PackDefinition>(TarsiegePaths.PackDir + p) != null,
+                    "Pack def '" + p + "'");
+
+            foreach (string tier in new[] { "Performance", "High", "Showcase" })
+            {
+                var profile = Resources.Load<VisualQualityProfile>(
+                    "Data/Presentation/VisualQuality_" + tier);
+                Check(profile != null && profile.pipelineAsset != null,
+                    "Visual quality '" + tier + "' has its URP pipeline asset");
+            }
+
+            // Turret barrels + their projectile prefabs.
+            foreach (string b in new[] { "AABarrel", "PlasmaBarrel", "MortarBarrel",
+                                         "MissileBarrel", "ClampBarrel" })
+            {
+                var barrel = Resources.Load<TurretBarrelDef>(TarsiegePaths.TurretDir + b);
+                if (barrel == null) { Fail("Barrel def '" + b + "'"); continue; }
+                if (barrel.projectile == null) { Fail("Barrel '" + b + "' projectile null"); continue; }
+                Check(Resources.Load<GameObject>(TarsiegePaths.ProjectilePrefabDir +
+                                                 barrel.projectile.projectilePrefabName) != null,
+                    "Barrel '" + b + "' → projectile prefab '" +
+                    barrel.projectile.projectilePrefabName + "'");
+            }
+
+            // Vehicles: def + prefab chain used by VehicleStation.SpawnVehicle.
+            foreach (string v in new[] { "Shrike", "Havoc" })
+            {
+                var def = Resources.Load<VehicleDefinition>(TarsiegePaths.VehicleDir + v);
+                if (def == null) { Fail("Vehicle def '" + v + "'"); continue; }
+                Check(Resources.Load<GameObject>(TarsiegePaths.VehiclePrefabDir + def.prefabName) != null,
+                    "Vehicle '" + v + "' prefab '" + def.prefabName + "'");
+            }
+
+            // Player rig — RespawnManager expectations.
+            var player = Resources.Load<GameObject>(TarsiegePaths.PlayerPrefabDir + "Player");
+            if (player == null)
+            {
+                Fail("Player prefab at " + TarsiegePaths.PlayerPrefabDir + "Player");
+            }
+            else
+            {
+                Ok("Player prefab");
+                var health = player.GetComponent<Health>();
+                Check(health != null && !health.destroyOnDeath,
+                    "Player Health.destroyOnDeath == false");
+                var avatar = player.GetComponent<PlayerAvatar>();
+                Check(avatar != null && avatar.cameraRig != null, "PlayerAvatar.cameraRig wired");
+                var wc = player.GetComponent<WeaponController>();
+                Check(wc != null && wc.muzzle != null, "WeaponController.muzzle wired");
+                Check(player.GetComponent<PlayerMotor>() != null &&
+                      player.GetComponent<CharacterController>() != null,
+                    "Player motor + controller");
+            }
+
+            // UI panel settings.
+            Check(Resources.Load<PanelSettings>(TarsiegePaths.PanelSettings) != null,
+                "PanelSettings at " + TarsiegePaths.PanelSettings);
+
+            // FX names hardcoded in runtime code.
+            foreach (string fx in new[] { "FX_Explosion_S", "FX_Explosion_M", "FX_Explosion_L",
+                                          "FX_Sparks", "FX_Tracer", "FX_Impact", "Flare",
+                                          "FX_MuzzleFlash" })
+                Check(Resources.Load<GameObject>(TarsiegePaths.FxPrefabDir + fx) != null,
+                    "FX prefab '" + fx + "'");
+
+            // Deployables referenced by packs/mine.
+            foreach (string dep in new[] { "Dep_InvStation", "Dep_Turret", "Dep_PulseSensor",
+                                           "Dep_MotionSensor", "Dep_Satchel", "Dep_Mine" })
+                Check(Resources.Load<GameObject>(TarsiegePaths.DeployablePrefabDir + dep) != null,
+                    "Deployable prefab '" + dep + "'");
+        }
+
+        static void CheckMissingScripts()
+        {
+            int missing = 0;
+            foreach (Transform transform in UnityEngine.Object.FindObjectsByType<Transform>(
+                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                int count = GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(
+                    transform.gameObject);
+                if (count == 0) continue;
+                missing += count;
+                Fail($"Scene object '{transform.name}' has {count} missing script(s)");
+            }
+
+            foreach (string guid in AssetDatabase.FindAssets("t:Prefab",
+                         new[] { "Assets/Resources" }))
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guid);
+                GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                if (prefab == null) continue;
+                foreach (Transform transform in prefab.GetComponentsInChildren<Transform>(true))
+                {
+                    int count = GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(
+                        transform.gameObject);
+                    if (count == 0) continue;
+                    missing += count;
+                    Fail($"Resource prefab '{path}' object '{transform.name}' has " +
+                         $"{count} missing script(s)");
+                }
+            }
+
+            Check(missing == 0, "No missing scripts in the build scene or Resources prefabs");
+        }
+
+        // ================================================================ architecture
+
+        /// <summary>
+        /// v3 enterable-building checks: capsule traversal outside → vehicle door →
+        /// corridor → generator hall → west flank door → interior ramp → mezzanine
+        /// → armory (+ side-room spur), Shrike door clearance, and
+        /// the per-building / scene-wide light budgets. Waypoints come from
+        /// ArchitectureForge (single source of truth) transformed through the placed
+        /// building instance, so SceneForge layout changes never desync this test.
+        /// </summary>
+        static void CheckArchitecture()
+        {
+            foreach (string prefab in new[] { "BunkerHall_A", "BunkerHall_B", "Bastion_B" })
+                Check(AssetDatabase.LoadAssetAtPath<GameObject>(
+                          "Assets/Prefabs/Buildings/" + prefab + ".prefab") != null,
+                    "Building prefab '" + prefab + "'");
+            Check(Resources.Load<GameObject>(TarsiegePaths.BasePrefabDir + "ForceField_Large") != null,
+                "ForceField_Large prefab");
+
+            var powered = UnityEngine.Object.FindObjectsByType<PoweredObject>(
+                FindObjectsInactive.Include, FindObjectsSortMode.None);
+            var buildings = new List<PoweredObject>();
+            PoweredObject alphaHall = null;
+            foreach (var p in powered)
+            {
+                // Match by source prefab, not instance name — SceneForge renames
+                // placed buildings ("Alpha Bunker" etc.).
+                var src = PrefabUtility.GetCorrespondingObjectFromSource(p.gameObject);
+                string srcName = src != null ? src.name : p.name;
+                bool isHall = srcName.StartsWith("BunkerHall");
+                if (!isHall && !srcName.StartsWith("Bastion")) continue;
+                buildings.Add(p);
+                if (isHall && (alphaHall == null || p.team == Team.Alpha))
+                    if (alphaHall == null || alphaHall.team != Team.Alpha)
+                        alphaHall = p;
+            }
+            if (alphaHall == null)
+            {
+                Fail("BunkerHall building instance in scene (traversal + door checks skipped)");
+                return;
+            }
+            Ok("Buildings in scene: " + buildings.Count + " (traversing '" + alphaHall.name + "')");
+
+            Physics.SyncTransforms();
+            Transform bt = alphaHall.transform;
+            // Default | Terrain | BaseObject — the ForceField layer is deliberately
+            // excluded (the powered door field legitimately blocks hostiles).
+            int mask = (1 << 0) | (1 << GameLayers.Terrain) | (1 << GameLayers.BaseObject);
+
+            void CastChain(string label, Vector3[] localPoints)
+            {
+                for (int i = 0; i < localPoints.Length; i++)
+                {
+                    Vector3 w = bt.TransformPoint(localPoints[i]);
+                    bool blocked = Physics.CheckCapsule(w + Vector3.up * 0.55f,
+                        w + Vector3.up * 1.55f, 0.45f, mask, QueryTriggerInteraction.Ignore);
+                    Check(!blocked, label + " waypoint " + i + " clear at " + localPoints[i]);
+                    if (i == 0) continue;
+                    Vector3 prev = bt.TransformPoint(localPoints[i - 1]);
+                    Vector3 delta = w - prev;
+                    float dist = delta.magnitude;
+                    bool hit = Physics.CapsuleCast(prev + Vector3.up * 0.55f,
+                        prev + Vector3.up * 1.55f, 0.45f, delta / dist, dist, mask,
+                        QueryTriggerInteraction.Ignore);
+                    Check(!hit, label + " segment " + (i - 1) + "→" + i + " passable");
+                }
+            }
+            CastChain("Traversal", ArchitectureForge.TraversalMainLocal);
+            CastChain("SideRoom", ArchitectureForge.TraversalSideLocal);
+
+            // Shrike clearance through the 10×6 m vehicle door (wing collider 8.2 m).
+            Vector3 door = bt.TransformPoint(ArchitectureForge.VehicleDoorLocal);
+            bool doorBlocked = Physics.CheckBox(door + Vector3.up * 3f,
+                ArchitectureForge.VehicleDoorClearHalfExtents, bt.rotation, mask,
+                QueryTriggerInteraction.Ignore);
+            Check(!doorBlocked, "Shrike clearance box through the vehicle door");
+
+            // Generators actually sit inside the generator hall (local AABB).
+            int gensInside = 0;
+            foreach (var g in UnityEngine.Object.FindObjectsByType<Generator>(
+                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                Vector3 l = bt.InverseTransformPoint(g.transform.position);
+                if (Mathf.Abs(l.x) <= 20f && l.z >= 4f && l.z <= 31.6f) gensInside++;
+            }
+            Check(gensInside >= 2, "≥2 generators inside the '" + alphaHall.name +
+                                   "' generator hall (found " + gensInside + ")");
+
+            // Per-building light budget.
+            foreach (var b in buildings)
+            {
+                var lights = b.GetComponentsInChildren<Light>(true);
+                int shadowed = 0;
+                foreach (var l in lights)
+                    if (l.shadows != LightShadows.None) shadowed++;
+                Check(lights.Length <= ArchitectureForge.MaxLightsPerBuilding &&
+                      shadowed <= ArchitectureForge.MaxShadowedPerBuilding,
+                    "Light budget on '" + b.name + "' (" + lights.Length + " lights / " +
+                    shadowed + " shadowed, max " + ArchitectureForge.MaxLightsPerBuilding +
+                    "/" + ArchitectureForge.MaxShadowedPerBuilding + ")");
+            }
+
+            // Scene-wide budget (see MaxSceneLights/MaxSceneShadowed above).
+            var all = UnityEngine.Object.FindObjectsByType<Light>(
+                FindObjectsInactive.Include, FindObjectsSortMode.None);
+            int allShadowed = 0;
+            foreach (var l in all)
+                if (l.shadows != LightShadows.None) allShadowed++;
+            Check(all.Length <= MaxSceneLights && allShadowed <= MaxSceneShadowed,
+                "Scene light budget (" + all.Length + " lights / " + allShadowed +
+                " shadowed, max " + MaxSceneLights + "/" + MaxSceneShadowed + ")");
+        }
+
+        // ======================================================================= theme
+
+        /// <summary>ProjectConfigurator now writes a real .tss theme — an empty
+        /// ThemeStyleSheet collapses the whole HUD layout to zero height.</summary>
+        static void CheckTheme()
+        {
+            var panel = Resources.Load<PanelSettings>(TarsiegePaths.PanelSettings);
+            if (panel == null)
+            {
+                Fail("PanelSettings missing (theme check skipped)");
+                return;
+            }
+            ThemeStyleSheet theme = panel.themeStyleSheet;
+            Check(theme != null, "PanelSettings.themeStyleSheet assigned");
+            if (theme == null) return;
+
+            // Non-empty = has rules or imports. Serialized field names are version-
+            // sensitive, so probe candidates and warn (not fail) if none resolve.
+            var so = new SerializedObject(theme);
+            bool found = false, nonEmpty = false;
+            foreach (string prop in new[] { "m_Rules", "rules", "imports", "m_Imports",
+                                            "m_ImportedStyleSheets" })
+            {
+                SerializedProperty p = so.FindProperty(prop);
+                if (p == null || !p.isArray) continue;
+                found = true;
+                if (p.arraySize > 0) { nonEmpty = true; break; }
+            }
+            if (!found)
+                Debug.LogWarning("[Smoke] ThemeStyleSheet serialized layout unrecognized; " +
+                                 "cannot verify non-empty (non-fatal).");
+            else
+                Check(nonEmpty, "ThemeStyleSheet non-empty (rules/imports present)");
+        }
+
+        // =============================================================== v2 resources
+
+        /// <summary>New v2 assets wired by parallel forges: world-event prefabs,
+        /// ghost material, event audio, character visuals (warn-only).</summary>
+        /// <summary>
+        /// Armor kits: every forged mesh + the plate material exist; the character
+        /// body prefab carries the ArmorSocket_*/ARM_* hierarchy with Medium active;
+        /// the Player prefab has the runtime controller. Character prefab absence is
+        /// warn-only (capsule-fallback convention).
+        /// </summary>
+        static void CheckArmorKits()
+        {
+            if (!ArmorKitForge.Enabled)
+            {
+                Debug.Log("[Smoke] Armor kits soft-disabled — socket/holder/controller " +
+                          "checks skipped (meshes/material still verified below).");
+            }
+
+            foreach (var piece in ArmorKitForge.Pieces)
+                Check(AssetDatabase.LoadAssetAtPath<Mesh>(
+                          "Assets/Meshes/" + piece.Mesh + ".asset") != null,
+                    "Armor mesh '" + piece.Mesh + "'");
+            Check(AssetDatabase.LoadAssetAtPath<Material>(
+                      "Assets/Materials/M_ArmorPlate.mat") != null, "M_ArmorPlate material");
+
+            var body = Resources.Load<GameObject>("Prefabs/Character/TerraformerBody_3P");
+            if (body == null)
+            {
+                Debug.LogWarning("[Smoke] TerraformerBody_3P missing — armor socket " +
+                                 "checks skipped (capsule fallback).");
+            }
+            else if (!ArmorKitForge.Enabled)
+            {
+                // Disabled: Attach() no-ops, so the prefab correctly has zero sockets.
+            }
+            else
+            {
+                int sockets = 0, holders = 0, mediumActive = 0, otherActive = 0;
+                foreach (var t in body.GetComponentsInChildren<Transform>(true))
+                {
+                    if (t.name.StartsWith("ArmorSocket_", StringComparison.Ordinal)) sockets++;
+                    if (!t.name.StartsWith("ARM_", StringComparison.Ordinal)) continue;
+                    holders++;
+                    if (t.GetComponentsInChildren<Renderer>(true).Length == 0)
+                        Fail("Armor holder '" + t.name + "' has no renderers");
+                    if (t.gameObject.activeSelf)
+                    {
+                        if (t.name == "ARM_Medium") mediumActive++;
+                        else otherActive++;
+                    }
+                }
+                Check(sockets >= 6, "≥6 armor sockets on body prefab (found " + sockets + ")");
+                Check(holders >= sockets * 2,
+                    "armor holders populated (" + holders + " across " + sockets + " sockets)");
+                Check(mediumActive > 0 && otherActive == 0,
+                    "ARM_Medium default active, others inactive (" +
+                    mediumActive + "/" + otherActive + ")");
+            }
+
+            if (ArmorKitForge.Enabled)
+            {
+                var player = Resources.Load<GameObject>(TarsiegePaths.PlayerPrefabDir + "Player");
+                Check(player != null && player.GetComponent<ArmorVisualController>() != null,
+                    "Player prefab has ArmorVisualController");
+            }
+        }
+
+        static void CheckNewResources()
+        {
+            // Gameplay prefabs — probe the canonical dir plus existing prefab dirs so
+            // a path choice by the wiring agent downgrades to a note, not a failure.
+            string[] prefabDirs =
+            {
+                "Prefabs/Gameplay/", TarsiegePaths.SandboxPrefabDir,
+                TarsiegePaths.BasePrefabDir, TarsiegePaths.DeployablePrefabDir,
+                TarsiegePaths.FxPrefabDir,
+            };
+            foreach (string prefab in new[] { "SupplyCrate", "Drone" })
+            {
+                string foundIn = null;
+                foreach (string dir in prefabDirs)
+                    if (Resources.Load<GameObject>(dir + prefab) != null) { foundIn = dir; break; }
+                if (foundIn == null)
+                    Fail("Gameplay prefab '" + prefab + "' (probed " +
+                         string.Join(", ", prefabDirs) + ")");
+                else
+                    Ok("Gameplay prefab '" + prefab + "' at Resources/" + foundIn +
+                       (foundIn == "Prefabs/Gameplay/" ? "" : " (non-canonical path)"));
+            }
+
+            Check(AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/M_Ghost.mat") != null,
+                "Material M_Ghost");
+
+            foreach (string clip in new[] { "alarm_klaxon", "drone_hum", "ping_blip",
+                                            "xp_chime", "thunder_distant", "meteor_rumble" })
+                Check(AssetDatabase.LoadAssetAtPath<AudioClip>(
+                          "Assets/Audio/Generated/" + clip + ".wav") != null,
+                    "Audio clip '" + clip + "'");
+
+            // Character visuals degrade gracefully to the capsule — warn, never fail.
+            foreach (string ch in new[] { "TerraformerBody_3P", "TerraformerArms_1P" })
+            {
+                if (Resources.Load<GameObject>("Prefabs/Character/" + ch) != null)
+                    Ok("Character prefab '" + ch + "'");
+                else
+                    Debug.LogWarning("[Smoke] Character prefab '" + ch + "' missing at " +
+                                     "Resources/Prefabs/Character/ — capsule fallback in effect " +
+                                     "(non-fatal).");
+            }
+        }
+    }
+}

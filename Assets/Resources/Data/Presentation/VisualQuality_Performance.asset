@@ -1,0 +1,35 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 76218c4037fb54842be7d7c672361a28, type: 3}
+  m_Name: VisualQuality_Performance
+  m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.VisualQualityProfile
+  tier: 0
+  unityQualityLevel: 2
+  targetFrameRate: 120
+  shadowDistance: 60
+  shadowCascades: 2
+  lodBias: 0.8
+  grassDistance: 0
+  detailDensity: 0
+  maxPooledFx: 64
+  maxTransientLights: 24
+  maxPersistentDecals: 128
+  pipelineAsset: {fileID: 11400000, guid: 6299dcbb3a9394b5ba638af1d64c78f3, type: 2}
+  ambientOcclusion: 0
+  highQualityReflections: 0
+  volumetrics: 0
+  volumetricClouds: 0
+  screenSpaceReflections: 0
+  screenSpaceGlobalIllumination: 0
+  contactShadows: 0
+  cameraFarClip: 2200
+  renderScale: 1

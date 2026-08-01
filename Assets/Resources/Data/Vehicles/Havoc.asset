@@ -1,0 +1,39 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bb271b0bfac1040c697ebe57c04ddde5, type: 3}
+  m_Name: Havoc
+  m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.VehicleDefinition
+  displayName: Havoc
+  vehicleId: Havoc
+  prefabName: Vehicle_Havoc
+  maxHealth: 900
+  mass: 3500
+  maxSpeed: 45
+  boostMaxSpeed: 45
+  thrustAccel: 25
+  strafeFactor: 0.5
+  vertUpAccel: 20
+  vertDownAccel: 12
+  boostAccel: 0
+  boostEnergyPerSecond: 0
+  energyCapacity: 100
+  energyRegen: 20
+  pitchYawSpeed: 60
+  maxBank: 30
+  hoverAssistFullHeight: 4
+  hoverAssistFadeHeight: 8
+  flares: 8
+  flareCooldown: 2
+  crashDamageK: 0.04
+  crashMinSpeed: 12
+  explosionDamage: 200
+  explosionRadius: 12

@@ -1,0 +1,44 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4abde950bdfe24d9db7c001140fee642, type: 3}
+  m_Name: TurretMissile
+  m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.ProjectileWeaponDef
+  displayName: TurretMissile
+  weaponId: TurretMissile
+  reticleId: default
+  fireInterval: 1
+  energyCostPerShot: 0
+  ammoType: 
+  maxAmmo: 0
+  ammoPerShot: 1
+  viewmodelId: 
+  inheritFactor: 0
+  muzzleFlashPrefab: {fileID: 0}
+  fireSound: {fileID: 0}
+  damage: 110
+  splashRadius: 5
+  impulseNs: 2000
+  muzzleSpeed: 70
+  projectileGravity: 0
+  lifetime: 10
+  bounces: 0
+  bounciness: 1
+  fuseSeconds: 0
+  projectileRadius: 0.15
+  sticky: 0
+  damageType: 1
+  projectilePrefabName: Proj_Missile
+  automatic: 0
+  homing: 1
+  homingTurnRate: 120
+  homingAccel: 40
+  maxSpeed: 110

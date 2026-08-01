@@ -1,0 +1,52 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e56fbcfebf3f54ccca9b4523cd09ffe6, type: 3}
+  m_Name: EnvironmentAuthoring
+  m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.EnvironmentAuthoringProfile
+  routes:
+  - name: Valley Run
+    kind: 0
+    visualWidth: 22
+    worldPoints:
+    - {x: 900, y: 1000}
+    - {x: 1500, y: 1740}
+    - {x: 2380, y: 2470}
+    - {x: 3200, y: 3100}
+  - name: Western Crown
+    kind: 1
+    visualWidth: 13
+    worldPoints:
+    - {x: 820, y: 1120}
+    - {x: 1230, y: 1900}
+    - {x: 1880, y: 2780}
+    - {x: 2830, y: 3260}
+  - name: Eastern Defile
+    kind: 2
+    visualWidth: 16
+    worldPoints:
+    - {x: 1030, y: 1050}
+    - {x: 1740, y: 1510}
+    - {x: 2580, y: 2220}
+    - {x: 3270, y: 3000}
+  biomeZones:
+  - name: Alpha Trampled Perimeter
+    center: {x: 900, y: 1000}
+    radius: 250
+    vegetationBias: -0.65
+    exposedSoilBias: 0.55
+    macroTint: {r: 0.92, g: 0.92, b: 0.88, a: 1}
+  - name: Central Meadow
+    center: {x: 2100, y: 2200}
+    radius: 620
+    vegetationBias: 0.35
+    exposedSoilBias: -0.2
+    macroTint: {r: 0.86, g: 1, b: 0.8, a: 1}

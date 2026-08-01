@@ -1,0 +1,44 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4abde950bdfe24d9db7c001140fee642, type: 3}
+  m_Name: VehicleBlaster
+  m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.ProjectileWeaponDef
+  displayName: Vehicle Blaster
+  weaponId: VehicleBlaster
+  reticleId: default
+  fireInterval: 0.125
+  energyCostPerShot: 3
+  ammoType: 
+  maxAmmo: 0
+  ammoPerShot: 1
+  viewmodelId: 
+  inheritFactor: 1
+  muzzleFlashPrefab: {fileID: 2641233577360727392, guid: 97b2e3ea4b7004294a61d4aa0fa5e27c, type: 3}
+  fireSound: {fileID: 8300000, guid: 89a3781a77fa541b2a047dcf6a049344, type: 3}
+  damage: 14
+  splashRadius: 0
+  impulseNs: 200
+  muzzleSpeed: 120
+  projectileGravity: 0
+  lifetime: 4
+  bounces: 0
+  bounciness: 1
+  fuseSeconds: 0
+  projectileRadius: 0.1
+  sticky: 0
+  damageType: 2
+  projectilePrefabName: Proj_Blaster
+  automatic: 1
+  homing: 0
+  homingTurnRate: 90
+  homingAccel: 40
+  maxSpeed: 110

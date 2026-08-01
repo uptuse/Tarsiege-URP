@@ -1,0 +1,58 @@
+using UnityEngine;
+
+namespace Tarsiege
+{
+    public enum TargetKind
+    {
+        Infantry,
+        GroundVehicle,
+        Flyer,
+        Deployable,
+        BaseStructure
+    }
+
+    /// <summary>
+    /// Attach to anything turrets/sensors/missiles may target. The single contract
+    /// consumed by AI + sensor systems.
+    /// </summary>
+    public class TargetableEntity : MonoBehaviour
+    {
+        public Team team = Team.Neutral;
+        public TargetKind kind = TargetKind.Infantry;
+        [Tooltip("Offset from transform.position to aim at (e.g. chest height).")]
+        public Vector3 aimOffset = Vector3.up;
+
+        public bool IsCloaked { get; set; }
+        public float LastFiredTime { get; set; } = -999f;
+
+        Health _health;
+        Vector3 _lastPos;
+        public Vector3 Velocity { get; private set; }
+
+        public Vector3 AimPoint => transform.position + transform.rotation * aimOffset;
+        public bool IsAlive => _health == null || _health.IsAlive;
+        public bool FiredRecently => Time.time - LastFiredTime < 2f;
+
+        void Awake()
+        {
+            _health = GetComponent<Health>();
+            _lastPos = transform.position;
+        }
+
+        void OnEnable()
+        {
+            _lastPos = transform.position;
+            RegistryOf<TargetableEntity>.Register(this);
+        }
+
+        void OnDisable() => RegistryOf<TargetableEntity>.Unregister(this);
+
+        void Update()
+        {
+            float dt = Time.deltaTime;
+            if (dt > 0.0001f)
+                Velocity = (transform.position - _lastPos) / dt;
+            _lastPos = transform.position;
+        }
+    }
+}

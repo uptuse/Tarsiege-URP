@@ -1,0 +1,29 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3cf08a948fd9244f385a629671441ed0, type: 3}
+  m_Name: MortarBarrel
+  m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.TurretBarrelDef
+  displayName: Mortar Sentry
+  barrelId: MortarBarrel
+  projectile: {fileID: 11400000, guid: 625d976e7cabb4ca180217e48c1cbf33, type: 2}
+  range: 300
+  fireInterval: 4
+  energyPerShot: 10
+  traverseYawSpeed: 60
+  pitchSpeed: 50
+  minPitch: 10
+  maxPitch: 85
+  aimToleranceDegrees: 4
+  preference: 0
+  preferenceMultiplier: 1
+  useBallisticArc: 1
+  minRange: 40
