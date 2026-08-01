@@ -19,7 +19,12 @@ namespace Tarsiege.EditorBuild
         static readonly string[] TerrainSlugs =
         {
             "snow_02", "snow_field_aerial", "rock_face_03",
-            "rocks_ground_02", "gravel_road", "rocky_terrain"
+            "rocks_ground_02", "gravel_road", "rocky_terrain",
+            // The four slugs TerrainForge.LayerDefs actually paints. Three of them were
+            // never in this list — they arrived by some other route without a _disp map,
+            // so TerrainSurfaceForge could shape rock and nothing else. Downloads skip
+            // files already present, so adding them here only pulls what is missing.
+            "forrest_ground_01", "aerial_grass_rock", "brown_mud_leaves_01"
         };
 
         static readonly string[] MetalSlugs =

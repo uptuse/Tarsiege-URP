@@ -55,6 +55,21 @@ struct Varyings
     UNITY_VERTEX_OUTPUT_STEREO
 };
 
+// ---------------------------------------------------------- Tarsiege baked occlusion
+//
+// A terrain-wide ambient occlusion map baked offline by TerrainSurfaceForge using
+// horizon sampling: gullies, the feet of cliffs and valley floors darken, ridges and
+// open ground stay bright. Sampled with the main terrain UV, so it is one texture read
+// and it agrees with the geometry because it was derived from it.
+//
+// Declared at file scope, NOT inside the TERRAIN_SPLAT_BASEPASS guard: both the
+// basepass and the splat path call it. Defaults to white, so a material without the
+// map assigned is simply unshadowed rather than black.
+half TarsiegeBakedOcclusion(float2 terrainUV)
+{
+    return SAMPLE_TEXTURE2D(_TarsiegeOcclusionMap, sampler_TarsiegeOcclusionMap, terrainUV).r;
+}
+
 void InitializeInputData(Varyings IN, half3 normalTS, out InputData inputData)
 {
     inputData = (InputData)0;
@@ -477,7 +492,7 @@ void SplatmapFragment(
     half smoothness = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, IN.uvMainAndLM.xy).a;
     half metallic = SAMPLE_TEXTURE2D(_MetallicTex, sampler_MetallicTex, IN.uvMainAndLM.xy).r;
     half alpha = 1;
-    half occlusion = 1;
+    half occlusion = TarsiegeBakedOcclusion(IN.uvMainAndLM.xy);
 #else
 
     half4 hasMask = half4(_LayerHasMask0, _LayerHasMask1, _LayerHasMask2, _LayerHasMask3);
@@ -515,7 +530,8 @@ void SplatmapFragment(
 
     half4 maskOcclusion = half4(masks[0].g, masks[1].g, masks[2].g, masks[3].g);
     defaultOcclusion = lerp(defaultOcclusion, maskOcclusion, hasMask);
-    half occlusion = dot(splatControl, defaultOcclusion);
+    half occlusion = dot(splatControl, defaultOcclusion) *
+                     TarsiegeBakedOcclusion(IN.uvMainAndLM.xy);
 #endif
 
     InputData inputData;

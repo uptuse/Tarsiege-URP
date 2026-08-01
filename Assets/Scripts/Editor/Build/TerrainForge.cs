@@ -79,26 +79,36 @@ namespace Tarsiege.EditorBuild
             // reversing these two lines silently flattened the whole 4 km map.
             td.terrainLayers = CreateLayers();
             td.SetHeights(0, 0, heights);
-            // Splats are painted twice, and the ordering is load-bearing. Cliff band
-            // detection reads the rock channel, so it needs a painted map to work
-            // from; but sculpting then changes the very slopes the paint is derived
-            // from. Paint, sculpt, re-derive. PaintSplats builds a fresh map from the
-            // heights each call, so the second pass replaces rather than accumulates.
+            // Splats are painted twice, and the ordering is load-bearing. The surface
+            // pass needs a painted map to know which material is where; but displacing
+            // then changes the slopes the paint is derived from. Paint, displace,
+            // re-derive. PaintSplats builds a fresh map each call, so the second pass
+            // replaces rather than accumulates.
             Debug.Log("[Forge] TerrainForge: painting splats...");
-            PaintSplats(td, heights);
+            float[,,] splat = PaintSplats(td, heights);
 
-            // Rough up every steep face using the rock texture's own depth map, so the
-            // ground agrees with the rock painted on it. This replaced contour-course
-            // sculpting (CliffRibbonForge.Sculpt), which cut clean evenly-spaced
-            // benches that read as an open-pit quarry. Sculpt is left intact and
-            // uncalled — swap the two lines to compare.
-            Debug.Log("[Forge] TerrainForge: roughing steep terrain...");
-            CliffRoughForge.Run(td, Size);
-            // CliffRibbonForge.Sculpt(td, Size, Seed, SiteA);
+            // Shape the surface from every layer's own depth map, so ground and paint
+            // agree. Supersedes CliffRoughForge (rock only, slope-gated) and
+            // CliffRibbonForge.Sculpt (contour terraces, read as a quarry); both are
+            // left in the repo and uncalled.
+            Debug.Log("[Forge] TerrainForge: shaping surface from layer depth maps...");
+            var layerSpec = new (string slug, float tile)[LayerDefs.Length];
+            for (int i = 0; i < LayerDefs.Length; i++)
+                layerSpec[i] = (LayerDefs[i].slug, LayerDefs[i].tile);
+            float[,] cavity = TerrainSurfaceForge.Run(
+                td, Size, splat, layerSpec, new[] { SiteA, SiteB });
             heights = td.GetHeights(0, 0, HRes, HRes);
 
-            Debug.Log("[Forge] TerrainForge: repainting splats over sculpted cliffs...");
-            float[,,] splat = PaintSplats(td, heights);
+            Debug.Log("[Forge] TerrainForge: repainting splats over the new surface...");
+            splat = PaintSplats(td, heights);
+            // Vegetation gathers in the hollows the displacement just created; rock and
+            // scree hold the ridges.
+            TerrainSurfaceForge.BiasSplat(splat, cavity, HRes);
+            td.SetAlphamaps(0, 0, splat);
+
+            Debug.Log("[Forge] TerrainForge: baking terrain occlusion...");
+            TerrainSurfaceForge.BakeOcclusion(td, Size);
+
             Debug.Log("[Forge] TerrainForge: painting grass details...");
             PaintDetails(td, splat);
             EditorUtility.SetDirty(td);

@@ -32,7 +32,7 @@ namespace Tarsiege.EditorBuild
         // Metal (projected transparent texels punch holes in opaque architecture).
         // Keep the authored placements dormant until a receiver-safe decal graph
         // replaces it; clean intact surfaces are preferable to broken silhouettes.
-        const bool ProceduralDecalsEnabled = false;
+        static readonly bool ProceduralDecalsEnabled = false;
 
         static readonly Vector2 SiteA = new Vector2(900f, 1000f);
         static readonly Vector2 SiteB = new Vector2(3200f, 3100f);
@@ -43,7 +43,7 @@ namespace Tarsiege.EditorBuild
         // build artifact — SceneForge.Run rebuilds it from an empty scene every time).
         // Prototype showroom only; never include dozens of animated skinned robots
         // in the production sandbox scene.
-        const bool ColourLineupEnabled = false;
+        static readonly bool ColourLineupEnabled = false;
         const string RobotPackDir = "Assets/FaxLab3D/SciFiRobotCharactersPack/";
 
         static Terrain _terrain;
@@ -1990,7 +1990,7 @@ namespace Tarsiege.EditorBuild
             var failures = new List<string>();
 
             var turrets = UnityEngine.Object.FindObjectsByType<BaseTurret>(
-                FindObjectsInactive.Include, FindObjectsSortMode.None);
+                FindObjectsInactive.Include);
             foreach (var t in turrets)
             {
                 if (t.barrel == null) failures.Add("Turret '" + t.name + "' has no barrel def");
@@ -2001,7 +2001,7 @@ namespace Tarsiege.EditorBuild
 
             int alphaGens = 0, betaGens = 0;
             foreach (var g in UnityEngine.Object.FindObjectsByType<Generator>(
-                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+                         FindObjectsInactive.Include))
             {
                 var h = g.GetComponent<Health>();
                 if (h == null) { failures.Add("Generator '" + g.name + "' missing Health"); continue; }
@@ -2013,68 +2013,68 @@ namespace Tarsiege.EditorBuild
             if (betaGens < 2) failures.Add("Expected ≥2 Beta generators, found " + betaGens);
 
             foreach (var p in UnityEngine.Object.FindObjectsByType<PoweredObject>(
-                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+                         FindObjectsInactive.Include))
                 if (p.team == Team.Neutral)
                     failures.Add("PoweredObject '" + p.name + "' left neutral (would never power down)");
 
-            var course = UnityEngine.Object.FindFirstObjectByType<PracticeCourse>();
+            var course = UnityEngine.Object.FindAnyObjectByType<PracticeCourse>();
             if (course == null) failures.Add("PracticeCourse missing");
             else if (course.gates == null || course.gates.Length == 0)
                 failures.Add("PracticeCourse.gates empty");
 
             int spawnPoints = UnityEngine.Object.FindObjectsByType<SpawnPoint>(
-                FindObjectsInactive.Include, FindObjectsSortMode.None).Length;
+                FindObjectsInactive.Include).Length;
             if (spawnPoints < 4) failures.Add("Expected ≥4 spawn points, found " + spawnPoints);
 
-            if (UnityEngine.Object.FindFirstObjectByType<Terrain>() == null)
+            if (UnityEngine.Object.FindAnyObjectByType<Terrain>() == null)
                 failures.Add("Terrain missing");
-            if (UnityEngine.Object.FindFirstObjectByType<RespawnManager>() == null)
+            if (UnityEngine.Object.FindAnyObjectByType<RespawnManager>() == null)
                 failures.Add("RespawnManager missing");
-            if (UnityEngine.Object.FindFirstObjectByType<UIRouter>() == null)
+            if (UnityEngine.Object.FindAnyObjectByType<UIRouter>() == null)
                 failures.Add("UIRouter missing");
-            if (UnityEngine.Object.FindFirstObjectByType<CinemachineBrain>() == null)
+            if (UnityEngine.Object.FindAnyObjectByType<CinemachineBrain>() == null)
                 failures.Add("CinemachineBrain missing");
 
             // Wave-2 feature systems.
-            if (UnityEngine.Object.FindFirstObjectByType<TimeOfDaySystem>() == null)
+            if (UnityEngine.Object.FindAnyObjectByType<TimeOfDaySystem>() == null)
                 failures.Add("TimeOfDaySystem missing");
-            if (UnityEngine.Object.FindFirstObjectByType<WorldEventScheduler>() == null)
+            if (UnityEngine.Object.FindAnyObjectByType<WorldEventScheduler>() == null)
                 failures.Add("WorldEventScheduler missing");
-            var patrolEvent = UnityEngine.Object.FindFirstObjectByType<PatrolWaveEvent>();
+            var patrolEvent = UnityEngine.Object.FindAnyObjectByType<PatrolWaveEvent>();
             if (patrolEvent == null || patrolEvent.patrolRoute == null ||
                 patrolEvent.patrolRoute.Length == 0)
                 failures.Add("PatrolWaveEvent.patrolRoute empty");
-            if (UnityEngine.Object.FindFirstObjectByType<BaseAlarmSystem>() == null)
+            if (UnityEngine.Object.FindAnyObjectByType<BaseAlarmSystem>() == null)
                 failures.Add("BaseAlarmSystem missing");
-            if (UnityEngine.Object.FindFirstObjectByType<MinimapSystem>() == null)
+            if (UnityEngine.Object.FindAnyObjectByType<MinimapSystem>() == null)
                 failures.Add("MinimapSystem missing");
-            if (UnityEngine.Object.FindFirstObjectByType<PingSystem>() == null)
+            if (UnityEngine.Object.FindAnyObjectByType<PingSystem>() == null)
                 failures.Add("PingSystem missing");
-            if (UnityEngine.Object.FindFirstObjectByType<SkiFlowFeedback>() == null)
+            if (UnityEngine.Object.FindAnyObjectByType<SkiFlowFeedback>() == null)
                 failures.Add("SkiFlowFeedback missing");
-            if (UnityEngine.Object.FindFirstObjectByType<GhostRecorder>() == null)
+            if (UnityEngine.Object.FindAnyObjectByType<GhostRecorder>() == null)
                 failures.Add("GhostRecorder missing");
-            if (UnityEngine.Object.FindFirstObjectByType<ProgressionHooks>() == null)
+            if (UnityEngine.Object.FindAnyObjectByType<ProgressionHooks>() == null)
                 failures.Add("ProgressionHooks missing");
-            if (UnityEngine.Object.FindFirstObjectByType<CompanionDroneManager>() == null)
+            if (UnityEngine.Object.FindAnyObjectByType<CompanionDroneManager>() == null)
                 failures.Add("CompanionDroneManager missing");
-            if (UnityEngine.Object.FindFirstObjectByType<SkiTrailController>() == null)
+            if (UnityEngine.Object.FindAnyObjectByType<SkiTrailController>() == null)
                 failures.Add("SkiTrailController missing");
-            if (UnityEngine.Object.FindFirstObjectByType<PhotoMode>() == null)
+            if (UnityEngine.Object.FindAnyObjectByType<PhotoMode>() == null)
                 failures.Add("PhotoMode missing");
-            if (UnityEngine.Object.FindFirstObjectByType<SettingsScreen>() == null)
+            if (UnityEngine.Object.FindAnyObjectByType<SettingsScreen>() == null)
                 failures.Add("SettingsScreen missing");
-            if (UnityEngine.Object.FindFirstObjectByType<CommandMapScreen>() == null)
+            if (UnityEngine.Object.FindAnyObjectByType<CommandMapScreen>() == null)
                 failures.Add("CommandMapScreen missing");
-            if (UnityEngine.Object.FindFirstObjectByType<SkyDirector>() == null)
+            if (UnityEngine.Object.FindAnyObjectByType<SkyDirector>() == null)
                 failures.Add("SkyDirector missing");
 
             int dummies = UnityEngine.Object.FindObjectsByType<TargetDummy>(
-                FindObjectsInactive.Include, FindObjectsSortMode.None).Length;
+                FindObjectsInactive.Include).Length;
             int waypoints = UnityEngine.Object.FindObjectsByType<Waypoint>(
-                FindObjectsInactive.Include, FindObjectsSortMode.None).Length;
+                FindObjectsInactive.Include).Length;
             int seats = UnityEngine.Object.FindObjectsByType<VehicleSeat>(
-                FindObjectsInactive.Include, FindObjectsSortMode.None).Length;
+                FindObjectsInactive.Include).Length;
 
             Debug.Log("[Forge] Scene summary: " + turrets.Length + " turrets, " +
                       (alphaGens + betaGens) + " generators (A" + alphaGens + "/B" + betaGens + "), " +

@@ -19,6 +19,9 @@ CBUFFER_START(UnityPerMaterial)
     UNITY_TEXTURE_STREAMING_DEBUG_VARS_FOR_TEX(_Splat3);
 CBUFFER_END
 
+TEXTURE2D(_TarsiegeOcclusionMap);
+SAMPLER(sampler_TarsiegeOcclusionMap);
+
 #define _Surface 0.0 // Terrain is always opaque
 
 CBUFFER_START(_Terrain)

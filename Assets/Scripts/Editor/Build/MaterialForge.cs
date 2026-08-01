@@ -495,6 +495,13 @@ namespace Tarsiege.EditorBuild
             SafeSetFloat(mat, "_TriplanarSlopeStart", 0.25f);
             SafeSetFloat(mat, "_TriplanarSlopeEnd", 0.55f);
             SafeSetFloat(mat, "_TriplanarSharpness", 5f);
+            // Baked by TerrainSurfaceForge during ForgeTerrain. Absent on a first run
+            // (materials are forged before terrain), and the shader defaults to white,
+            // so the map simply appears on the next ForgeMaterials pass.
+            var ao = AssetDatabase.LoadAssetAtPath<Texture2D>(TerrainSurfaceForge.AoPath);
+            if (ao != null) mat.SetTexture("_TarsiegeOcclusionMap", ao);
+            else Debug.Log("[Forge] Terrain occlusion map not baked yet; " +
+                           "re-run ForgeMaterials after ForgeTerrain to attach it.");
             try { mat.EnableKeyword("_TERRAIN_BLEND_HEIGHT"); }
             catch (Exception e) { Debug.LogWarning("[Forge] height-blend keyword: " + e.Message); }
             Forge.CreateAsset(mat, MatDir + "M_TerrainTriplanar.mat");

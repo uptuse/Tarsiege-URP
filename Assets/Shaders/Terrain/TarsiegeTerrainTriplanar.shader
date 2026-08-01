@@ -12,6 +12,10 @@ Shader "Tarsiege/TerrainTriplanar"
         _TriplanarSlopeEnd("Triplanar Slope End", Range(0, 1)) = 0.55
         _TriplanarSharpness("Triplanar Blend Sharpness", Range(1, 16)) = 5.0
 
+        // Terrain-wide occlusion baked by TerrainSurfaceForge from the heightmap.
+        // White default means an unassigned map leaves lighting untouched.
+        [NoScaleOffset] _TarsiegeOcclusionMap("Baked Terrain Occlusion", 2D) = "white" {}
+
         [HideInInspector] [ToggleUI] _EnableHeightBlend("EnableHeightBlend", Float) = 0.0
         _HeightTransition("Height Transition", Range(0, 1.0)) = 0.0
         // Layer count is passed down to guide height-blend enable/disable, due
