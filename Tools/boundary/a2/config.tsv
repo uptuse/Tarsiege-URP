@@ -32,10 +32,11 @@ entity_policy_id_field	stableContentId
 content_script_root	Assets/Scripts/Runtime
 content_asset_root	Assets
 
-# Ceiling on manifest entries whose kind SimulationContentKind cannot name yet: two
-# vehicles and five turret barrels. A ratchet, not permission — adding an eighth fails
-# until SimulationContentKind grows the value, which is a §C8 content version change.
-unclassified_content_max	7
+# Ceiling on manifest entries whose kind SimulationContentKind cannot name yet.
+# Zero since the protocol v3 kind-migrate (Vehicle, TurretBarrel): every entry is
+# classified, and any future unclassified content forces the enum conversation
+# immediately — a §C8 content version change, never quiet headroom.
+unclassified_content_max	0
 
 # --- A2-004 / A2-007: code that may declare network messages.
 net_code_root	Assets/Scripts/Networking

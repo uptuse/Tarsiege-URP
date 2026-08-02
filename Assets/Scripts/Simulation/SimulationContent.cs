@@ -13,7 +13,11 @@ namespace Tarsiege.Simulation
         PhysicsSettings = 5,
         MapColliderRevision = 6,
         NetworkPrefab = 7,
-        EntityPolicy = 8
+        EntityPolicy = 8,
+        // Protocol v3 (catalog #112 kind-migrate): the Unclassified ratchet's forced
+        // conversation, adversarially approved 2026-08-02.
+        Vehicle = 9,
+        TurretBarrel = 10
     }
 
     public readonly struct SimulationContentEntry

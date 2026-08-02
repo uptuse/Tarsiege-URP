@@ -37,8 +37,8 @@ ProjectileWeaponDef	Weapon	script	Assets/Scripts/Runtime/Weapons/ProjectileWeapo
 HitscanWeaponDef	Weapon	script	Assets/Scripts/Runtime/Weapons/HitscanWeaponDef.cs	spread and damage; §C7 assigns the spread stream
 BeamWeaponDef	Weapon	script	Assets/Scripts/Runtime/Weapons/BeamWeaponDef.cs	tick damage and range
 DeployableWeaponDef	Weapon	script	Assets/Scripts/Runtime/Weapons/DeployableWeaponDef.cs	arming time, trigger radius, damage
-VehicleDefinition	Unclassified	script	Assets/Scripts/Runtime/Vehicles/VehicleDefinition.cs	simulation-sensitive: mass, thrust and seat layout decide collision and control. SimulationContentKind has no Vehicle value.
-TurretBarrelDef	Unclassified	script	Assets/Scripts/Runtime/Base/TurretBarrelDef.cs	simulation-sensitive: traverse rate and shot selection decide server-side hits. SimulationContentKind has no TurretBarrel value.
+VehicleDefinition	Vehicle	script	Assets/Scripts/Runtime/Vehicles/VehicleDefinition.cs	simulation-sensitive: mass, thrust and seat layout decide collision and control. Kind since protocol v3 (catalog #112 kind-migrate).
+TurretBarrelDef	TurretBarrel	script	Assets/Scripts/Runtime/Base/TurretBarrelDef.cs	simulation-sensitive: traverse rate and shot selection decide server-side hits. Kind since protocol v3 (catalog #112 kind-migrate).
 ArtDirectionProfile	Presentation	script	Assets/Scripts/Runtime/Presentation/ArtDirectionProfile.cs	grading and exposure; §C8 excludes presentation-only assets from the compatibility hash
 EnvironmentAuthoringProfile	Presentation	script	Assets/Scripts/Runtime/Presentation/EnvironmentAuthoringProfile.cs	sky, fog and lighting authoring
 JetpackPostureSet	Presentation	script	Assets/Scripts/Runtime/Presentation/JetpackPostureSet.cs	vane and fairing poses; read by JetpackVisualController only

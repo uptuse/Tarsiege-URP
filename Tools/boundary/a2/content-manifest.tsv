@@ -26,7 +26,9 @@
 # changes every §C8 content hash and rejects every client on a different build.
 #
 # kind Unclassified marks content SimulationContentKind cannot name yet; see
-# content-sources.tsv. The count is bounded by unclassified-content-baseline.
+# content-sources.tsv. The count is bounded by unclassified-content-baseline —
+# ceiling 0 since the protocol v3 kind-migrate (catalog #112): Vehicle and
+# TurretBarrel exist, so new content must be classified on arrival.
 #
 # Format: stable_id <TAB> kind <TAB> schema_version <TAB> source_path
 
@@ -68,13 +70,15 @@ stable_id	kind	schema_version	source_path
 3009	Pack	1	Assets/Resources/Data/Packs/RepairPack.asset
 3010	Pack	1	Assets/Resources/Data/Packs/SatchelPack.asset
 3011	Pack	1	Assets/Resources/Data/Packs/ShieldPack.asset
-4001	Unclassified	1	Assets/Resources/Data/Vehicles/Havoc.asset
-4002	Unclassified	1	Assets/Resources/Data/Vehicles/Shrike.asset
-5001	Unclassified	1	Assets/Resources/Data/Turrets/AABarrel.asset
-5002	Unclassified	1	Assets/Resources/Data/Turrets/ClampBarrel.asset
-5003	Unclassified	1	Assets/Resources/Data/Turrets/MissileBarrel.asset
-5004	Unclassified	1	Assets/Resources/Data/Turrets/MortarBarrel.asset
-5005	Unclassified	1	Assets/Resources/Data/Turrets/PlasmaBarrel.asset
+4001	Vehicle	1	Assets/Resources/Data/Vehicles/Havoc.asset
+4002	Vehicle	1	Assets/Resources/Data/Vehicles/Shrike.asset
+5001	TurretBarrel	1	Assets/Resources/Data/Turrets/AABarrel.asset
+5002	TurretBarrel	1	Assets/Resources/Data/Turrets/ClampBarrel.asset
+5003	TurretBarrel	1	Assets/Resources/Data/Turrets/MissileBarrel.asset
+5004	TurretBarrel	1	Assets/Resources/Data/Turrets/MortarBarrel.asset
+5005	TurretBarrel	1	Assets/Resources/Data/Turrets/PlasmaBarrel.asset
 6001	PhysicsSettings	1	ProjectSettings/DynamicsManager.asset
 6002	PhysicsSettings	1	ProjectSettings/TimeManager.asset
 6101	MapColliderRevision	1	Assets/Scenes/TarsiegeSandbox.unity
+4003	Vehicle	1	Assets/Resources/Data/Vehicles/R35.asset
+4004	Vehicle	1	Assets/Resources/Data/Vehicles/Sparrow.asset

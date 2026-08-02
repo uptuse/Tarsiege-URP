@@ -314,12 +314,114 @@ The same protocol applies to the manifest-closure enum decision (gate 2).
      canonical 24); PlayMode 33 tests, job `a0be85bc9f724a58bb62fca7eca9d8ee`,
      reddiff SAME (the 4 blessed). Console clean modulo MCP bridge noise.
 
-   **The C4 checkpoint is closed end to end.** Next serial item: canonical-manifest
-   closure (acceptance queue 2) — the two A2-005 vehicle rows (4003/4004 via
-   `id_alloc.py`), the `SimulationContentKind`/`unclassified-content-baseline`
-   decision (adversarial-review gated per the standing delegation), permanent collider
-   identity, generated golden manifest, and the common runtime binding that closes
-   C1's shipping-scene composition gate. Then StructureShatter hardening, C5, C6.
+   **The C4 checkpoint is closed end to end.** All lane work through the freeze was
+   committed by the user's direction as `60b1aa1` (whole-tree snapshot per repo
+   convention; worktree clean afterwards).
+
+## Manifest closure, part 1 — kind-migrate (2026-08-02, adversarially approved)
+
+The A2-005 half of acceptance-queue item 2 is done and the gate's content rules are
+fully green. A second adversarial review (manifest-closure package) returned APPROVE
+with four execution conditions, all honored:
+
+- `SimulationContentKind` gained `Vehicle = 9` and `TurretBarrel = 10` (append-only;
+  no exhaustive switches or member-count pins exist — reviewer-verified).
+- The seven `Unclassified` manifest rows reclassified (4001/4002 Vehicle, 5001–5005
+  TurretBarrel); rows 4003 (R35) / 4004 (Sparrow) added via the fixed `id_alloc.py`
+  (its BLOCKS table wrote "Unclassified" for vehicle/turret — reviewer finding 2 —
+  now writes the real kinds; catalog #112 kind-migrate). `content-sources.tsv`
+  reclassified in the same change (reviewer finding 1: the gate cross-checks manifest
+  kind against sources kind). `unclassified_content_max` ratcheted 7 → 0 — the valid
+  fixture already modeled 0, and raising to 9 was rejected because `Unclassified` is
+  unrepresentable in the runtime manifest (`SimulationContentEntry` throws), so it
+  could never reach the §C8 hash. `tsv_lint.py` clean.
+- `SimulationProtocol.Version` 2 → 3 agent-side with the `TarsiegeProtocolTests` pin
+  moved in step (reviewer finding 3). The v3 goldens are BYTE-IDENTICAL to v2's by
+  design — enum membership has no golden representation — and the staged history note
+  records that rationale so a future audit does not read it as a ritual bump
+  (reviewer finding 4).
+- **Staged for one keystroke:** `bash Tools/session/apply-v3-history.sh` appends
+  history row 3. Freshness is git-scoped (refuses unless the tree differs from
+  `60b1aa1` only in the nine reviewed paths); it computes the v3 fingerprint under
+  the operator's hand and expects goldens untouched. `--check` verified ready:
+  fingerprint `c89aff4d6b09354c`, golden sha `7ec064c4…` unchanged. Void path proven
+  (planted wrong golden sha → void, exit 2, zero writes). Note: the permission
+  classifier blocked agent-side fingerprint computation right after the bump — the
+  self-blessing guardrail working as intended; no workaround was attempted, which is
+  why the script computes it at run time instead of pinning agent-computed values.
+- Verification at the staged state: gate at A2-005 = 0 with the single expected
+  A2-006 pre-append finding; EditMode 400 (job `57b9674fe2d64f14ace4cb91e31f22b3`)
+  and PlayMode 33 (job `3bc98eda5dc04f3c85bcaa3ad6a0012e`), reddiff SAME both modes.
+
+**Row 3 EXECUTED by the user 2026-08-02 (`"verdict":"frozen"`); the FULL A2 gate is
+green — all eight rules at zero findings — for the first time in the lane's history.**
+Post-append verification: fingerprint `c89aff4d6b09354c` at version 3, EditMode 400 /
+PlayMode 33 reddiff SAME (jobs `57b9674f…`/`3bc98eda…`).
+
+## Manifest closure, part 2 — execution map (written for map-driven execution)
+
+The user is rotating to a lower-cost model; this map is sized so any executor that
+obeys the gates can carry it. Work serially; adversarial-review any step marked [AR]
+per the standing delegation; every stretch ends with gates + suites + a record here.
+
+1. **Production manifest builder.** New `Assets/Scripts/Runtime/Simulation/
+   CanonicalManifestSource.cs` (Runtime; needs Resources access): walks the frozen
+   content the manifest TSV inventories — armor/weapon/pack definitions via their
+   stable-ID tables, vehicles/barrels via `PackTypeIds`-style lookup or definition
+   scan, settings + map revision — and emits `SimulationContentEntry` rows (stable id,
+   kind, schema_version, canonical payload bytes) into
+   `SimulationContentManifestBuilder`. Canonical payloads: §C8 — stable IDs +
+   simulation-relevant fields in fixed order/format, NEVER Unity YAML bytes. Start
+   from `Tools/content/weapon_spec.py` (the weapon SSOT) for which fields are
+   simulation-relevant per kind; quantize floats like `SimulationEventPayloads` does
+   (mm / centi ints). Cross-check coverage against `Tools/boundary/a2/
+   content-manifest.tsv` at runtime: a TSV row with no built entry (or vice versa) is
+   a named construction failure, not a warning. EditMode tests: determinism (two
+   builds → identical hash), coverage completeness vs the TSV, a planted
+   presentation-field change NOT moving the hash, a planted gameplay-field change
+   moving it. [AR: the per-kind field selection — what is simulation-relevant — before
+   freezing the first generated hash.]
+2. **Permanent collider identity.** Today `SimColliderRegistry.BuildFromLoadedObjects`
+   (SimColliderRegistry.cs:33) derives bindings from loaded colliders at bind time.
+   Coordinator finding: missing stable identity must be a scene-registration failure,
+   not a runtime guess. Add an authoring component (`StableColliderAuthoring`:
+   uint id + `SimColliderClass`) emitted by the terrain/base forges (change the
+   generators — `CollisionProxyForge.cs` exists since the feel-test wave — never the
+   scene by hand; escape hatch is the overlay ledger). Registry build fails closed on
+   an in-mask collider without authoring. The map/collider revision (manifest row
+   6101) hashes the authored id set + transforms quantized — that closes §C8's
+   "map and collider revision" contract. Needs the editor lease + a forge re-run +
+   Smoke (`Tools/forge.sh`; gates table in CLAUDE.md).
+3. **Shipping-scene binding.** `SimulationHostBootstrap.Start` currently refuses (no
+   manifest). Wire: sandbox bootstrap flow builds the canonical manifest (step 1),
+   constructs the production bundle via `SessionCapabilitiesInstaller`
+   (`BuildFromNetworkPrefabs` + `PackDeployableCatalog`), calls the 5-arg
+   `BindSession`. Offline sandbox = Server authority, Live mode. PlayMode test:
+   the shipping scene binds, ticks, `PhaseC1` expectations still hold for the
+   no-event composition. NOTE: `AdoptOfflineAvatars` + `RegisterAvatar` already bind
+   pack lifecycle when capabilities are present.
+4. **Mismatch rejection.** NGO connection approval (`NetworkSessionController`)
+   compares protocol version + content hash; a differing client is rejected with a
+   §C13 reason code from `Tools/boundary/a2/reason-codes.tsv` (never an inline
+   string — `approval_audit.py` enforces). The wire change (approval payload carries
+   the hash) may touch [Rpc]/message surface → if so it is a protocol event: stage
+   the bump exactly like v2/v3 (agent-side edits + user-run history script; goldens
+   gain/regen message rows this time). [AR before any wire change.]
+5. **Player field audit + string identity removal** — sweep per the original blocker
+   list; `Tools/content/simfield_assist.py` helps. Fold findings into step 1's
+   canonical payloads where gameplay-relevant.
+
+Standing constraints for the next executor: editor lease before ANY editor mutation;
+full suites only (MCP filters are ignored); reddiff SAME/IMPROVED or a blessed row;
+never touch `Tools/boundary/a2/golden/**` / `protocol-history.tsv` directly — bumps
+are staged scripts the user runs; `.claude/worktrees/**` off limits; adversarial
+review for protocol/enum/wire decisions per the delegation; record every stretch here.
+
+Then: StructureShatter hardening (acceptance queue 4), C5 (use
+`docs/proposed/phase-c5/MIGRATION_PLAN.md` — B1ScenarioCoordinator is evidence, do
+not modify), C6, then B2 per `docs/MULTIPLAYER_B2_D_EXECUTION_MAP.md` (whose §5
+version slots all shift +1 and §6.3's SimulationConfig lane-free premise is obsolete
+— coordinator pass still owed).
 
 ## Integrated commits already on `master`
 

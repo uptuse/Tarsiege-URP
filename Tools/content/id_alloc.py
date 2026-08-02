@@ -33,15 +33,15 @@ MANIFEST = os.path.join(ROOT, "Tools", "boundary", "a2", "content-manifest.tsv")
 NETPREFABS = os.path.join(ROOT, "Tools", "boundary", "a2", "network-prefabs.tsv")
 WEAPON_IDS = os.path.join(ROOT, "Assets", "Scripts", "Simulation", "WeaponTypeIds.cs")
 
-# kind → (block base, manifest kind string to WRITE). Vehicles/turrets ride as
-# Unclassified today (SimulationContentKind lacks their values — catalog #112
-# kind-migrate); writing the aspirational kind would trip the A2 gate.
+# kind → (block base, manifest kind string to WRITE). Catalog #112 kind-migrate
+# landed with the protocol v3 widening: SimulationContentKind carries Vehicle and
+# TurretBarrel, so the allocator writes the real kinds.
 BLOCKS = {
     "armor": (1000, "Armor"),
     "weapon": (2000, "Weapon"),
     "pack": (3000, "Pack"),
-    "vehicle": (4000, "Unclassified"),
-    "turret": (5000, "Unclassified"),
+    "vehicle": (4000, "Vehicle"),
+    "turret": (5000, "TurretBarrel"),
     "setting": (6000, "PhysicsSettings"),
     "map": (6100, "MapColliderRevision"),
     "netprefab": (7000, None),
