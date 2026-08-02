@@ -411,6 +411,16 @@ per the standing delegation; every stretch ends with gates + suites + a record h
    list; `Tools/content/simfield_assist.py` helps. Fold findings into step 1's
    canonical payloads where gameplay-relevant.
 
+**Step 1 mechanism LANDED (`1349acd`, 2026-08-02):**
+`Assets/Scripts/Runtime/Simulation/CanonicalManifestSource.cs` + 5 EditMode tests
+(`C4CanonicalManifestTests`, in the 405/405 suite, job `f10bf895…`). Encodes
+Armor/Pack/Vehicle/TurretBarrel canonical payloads per the table below; builds in
+stable-id order; fails closed on identity gaps. NOT yet done (step 1b, [AR] first):
+Weapon kind via `weapon_spec.py`, settings/map rows, the armor/vehicle/barrel
+id-table-vs-injection ruling, and the two excluded links (`forbiddenWeapons`,
+barrel `projectile`) which MUST enter the payload before any hash binds. No hash is
+bound anywhere yet.
+
 ### Step 1 input — proposed canonical field selection (the [AR] reviewer validates
 the final enumeration against the actual class declarations before the first
 generated hash freezes):
