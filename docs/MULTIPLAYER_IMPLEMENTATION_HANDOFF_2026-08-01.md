@@ -411,6 +411,41 @@ per the standing delegation; every stretch ends with gates + suites + a record h
    list; `Tools/content/simfield_assist.py` helps. Fold findings into step 1's
    canonical payloads where gameplay-relevant.
 
+### Step 1 input — proposed canonical field selection (the [AR] reviewer validates
+the final enumeration against the actual class declarations before the first
+generated hash freezes):
+
+- **Armor** (`ArmorDefinition.cs`): mass, maxHealth, capsuleRadius/Height, eyeHeight,
+  stepOffset, energyCapacity/Regen, every jet/ski/ground tuning float, weaponSlots,
+  forbiddenWeapons (as stable weapon IDs, sorted — never strings). EXCLUDE
+  displayName. NOTE: several fields carry inline unit comments — enumerate from the
+  file, not from any grep.
+- **Weapon** (`ProjectileWeaponDef`/`HitscanWeaponDef`/`BeamWeaponDef`/
+  `DeployableWeaponDef`): use `Tools/content/weapon_spec.py` as the SSOT for the
+  simulation-relevant set (it already distinguishes feel/presentation columns from
+  gameplay columns). EXCLUDE display/audio/FX references.
+- **Pack** (`PackDefinition.cs`): kind, energyDrainPerSecond, maxDeployed,
+  passiveEffect, param1, param2, and the DEPLOYABLE CONTENT LINK as the pack's own
+  stable id (the C4 item-6 rule: deployable content id = pack id), replacing
+  deployPrefabName's string identity in the hash. EXCLUDE displayName, packId string
+  (the stable id row covers identity).
+- **Vehicle** (`VehicleDefinition.cs`): maxHealth, mass, maxSpeed, boostMaxSpeed,
+  thrustAccel, strafeFactor, vertUp/DownAccel, boostAccel, boostEnergyPerSecond,
+  energyCapacity/Regen, pitchYawSpeed, maxBank, plus the crash/explosion damage
+  fields (VehicleDefinition.cs:16-45 per the earlier review). EXCLUDE seat/visual
+  naming.
+- **TurretBarrel** (`TurretBarrelDef.cs`): range, minRange, fireInterval,
+  energyPerShot, traverse/pitch limits + rates, aimToleranceDegrees, preference +
+  preferenceMultiplier, useBallisticArc, and the projectile link as a stable weapon
+  id. EXCLUDE displayName, barrelId string.
+- **PhysicsSettings/MapColliderRevision** (rows 6001/6002/6101): gravity + fixed
+  timestep from the settings assets; the map row comes from step 2's authored
+  collider id/transform hash — until step 2 lands, keep the current schema_version 1
+  placeholder payload and record that the hash is not yet §C8-complete.
+- Encoding: every float quantized (mm / centi / milli as unit-appropriate) through
+  `SimStateBytes`-style little-endian writes; enums as their numeric values; arrays
+  length-prefixed and sorted where order is not gameplay-meaningful.
+
 Standing constraints for the next executor: editor lease before ANY editor mutation;
 full suites only (MCP filters are ignored); reddiff SAME/IMPROVED or a blessed row;
 never touch `Tools/boundary/a2/golden/**` / `protocol-history.tsv` directly — bumps
