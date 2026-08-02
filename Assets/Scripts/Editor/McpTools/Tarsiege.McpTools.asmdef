@@ -1,0 +1,19 @@
+{
+    "name": "Tarsiege.McpTools",
+    "rootNamespace": "Tarsiege.McpTools",
+    "references": [
+        "MCPForUnity.Editor",
+        "Tarsiege.Editor"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

@@ -1,0 +1,6 @@
+# planted-bad fixture for tsv_lint --self-test — every row is wrong on purpose
+stable_id	kind	schema_version	source_path
+2001	Weapon	1	Weapons/Exists.asset
+2001	Weapon	1	Weapons/Exists.asset
+9001	Weapon	1	Weapons/Exists.asset
+2002	Weapon	1	Weapons/DoesNotExist.asset

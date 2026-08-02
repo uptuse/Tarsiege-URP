@@ -1,0 +1,7 @@
+Unity Editor version:    6000.5.3f1
+Refreshing native plugins compatible for Editor in 10.00 ms
+Begin MonoManager ReloadAssembly
+NullReferenceException: Object reference not set to an instance of an object
+  at Tarsiege.Runtime.Core.GameBootstrap.Start () [0x0001a] in /Users/koshy/Tarsiege-URP/Assets/Scripts/Runtime/Core/GameBootstrap.cs:44
+UnityEngine.Debug:LogException(Exception)
+Exiting without the bug reporter. Application will terminate with return code 1

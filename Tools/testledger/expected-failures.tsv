@@ -1,0 +1,21 @@
+# Tarsiege expected-failures ledger — the machine-readable red set.
+# A test failure is only acceptable when a row here matches it. reddiff.py
+# reports REGRESSED (exit 1) for any failure with no row, and flags rows whose
+# expiry has lapsed while the test is still red.
+#
+# pattern: fnmatch glob against the full test id. mode: EditMode|PlayMode|any.
+# Append rows via `reddiff.py --bless` (requires --reason); never bless
+# without understanding the failure.
+#
+# CALIBRATION NOTE (2026-08-02): EditMode rows below are seeded from
+# docs/VERTICAL_SLICE_LEDGER_2026-08-02.md class-level red sets. The 18 known
+# PlayMode reds (bare-rig fixtures not yet migrated to explicit ISimWorldQuery
+# binding) are deliberately NOT seeded as a wildcard — run PlayMode once and
+# bless the exact ids so new regressions cannot hide behind the known root
+# cause.
+#
+# pattern	mode	reason	owner	expiry
+*MatchWorldResetTests*	EditMode	World reset restore regressions (vertical-slice known red x7)	vertical-slice	2026-09-30
+*SpawnAllocationTests*	EditMode	Team spawn allocation fallback rework pending (known red x14)	vertical-slice	2026-09-30
+*CreditsTests*	EditMode	Red by design until third-party licences verified (WeaponImports.json unverified rows)	content	2027-01-31
+*StableContentId*	EditMode	StableContentId golden pending A2-006 protocol freeze (known red x1)	networking	2026-10-31

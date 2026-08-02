@@ -1,0 +1,13 @@
+Unity Editor version:    6000.5.3f1
+COMMAND LINE ARGUMENTS:
+-batchmode
+-nographics
+-executeMethod
+Tarsiege.EditorBuild.Pipeline.ForgeGameAssets
+Refreshing native plugins compatible for Editor in 12.34 ms
+Starting: compile Tarsiege.Runtime.dll
+Assets/Scripts/Runtime/Weapons/WeaponController.cs(214,18): error CS1002: ; expected
+Assets/Scripts/Runtime/Weapons/WeaponController.cs(215,1): error CS1022: Type or namespace definition, or end-of-file expected
+Scripts have compiler errors.
+Aborting batchmode due to failure:
+Scripts have compiler errors.

@@ -1,0 +1,1 @@
+2099	Weapon	1	Assets/Resources/Data/Weapons/SomeOtherGun.asset

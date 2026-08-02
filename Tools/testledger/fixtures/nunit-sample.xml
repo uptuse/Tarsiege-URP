@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<test-run id="2" testcasecount="4" result="Failed" total="4" passed="1" failed="2" skipped="1">
+  <test-suite type="Assembly" name="Tarsiege.Tests.EditMode.dll" result="Failed">
+    <test-case id="1001" name="Intercept_HeadOn" fullname="Tarsiege.Tests.EditMode.CoreMathTests.Intercept_HeadOn" result="Passed" duration="0.014200" />
+    <test-case id="1002" name="Reset_RestoresGenerator" fullname="Tarsiege.Tests.EditMode.MatchWorldResetTests.Reset_RestoresGenerator" result="Failed" duration="0.201000">
+      <failure>
+        <message><![CDATA[Expected generator to be restored after world reset]]></message>
+      </failure>
+    </test-case>
+    <test-case id="1003" name="Attribution_Verbatim" fullname="Tarsiege.Tests.EditMode.CreditsTests.Attribution_Verbatim" result="Failed" duration="0.005500" />
+    <test-case id="1004" name="Ping_Expires" fullname="Tarsiege.Tests.EditMode.PingTests.Ping_Expires" result="Skipped" duration="0.000100" />
+  </test-suite>
+</test-run>

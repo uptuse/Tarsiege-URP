@@ -1,0 +1,7 @@
+Unity Editor version:    6000.5.3f1
+Loaded scene 'Assets/Scenes/TarsiegeSandbox.unity'
+[Forge] OK Assets/Resources/Data/Weapons/Spinfusor.asset
+[Forge] STEP FAILED: System.InvalidOperationException: PrefabForge: Proj_Disc missing Rigidbody wiring
+  at Tarsiege.EditorBuild.PrefabForge.ForgeProjectiles () [0x00042] in /Users/koshy/Tarsiege-URP/Assets/Scripts/Editor/Build/PrefabForge.cs:512
+  at Tarsiege.EditorBuild.Pipeline.Guard (System.Action step) [0x00001] in /Users/koshy/Tarsiege-URP/Assets/Scripts/Editor/Build/Pipeline.cs:158
+Exiting batchmode successfully now!

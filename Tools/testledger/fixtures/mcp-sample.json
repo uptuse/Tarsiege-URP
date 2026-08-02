@@ -1,0 +1,44 @@
+{
+  "success": true,
+  "message": "Test job status retrieved.",
+  "data": {
+    "job_id": "job-abc123",
+    "status": "succeeded",
+    "mode": "EditMode",
+    "started_unix_ms": 1785670000000,
+    "finished_unix_ms": 1785670090000,
+    "progress": {
+      "completed": 368,
+      "total": 368,
+      "stuck_suspected": false,
+      "failures_so_far": null,
+      "failures_capped": false
+    },
+    "error": null,
+    "result": {
+      "mode": "EditMode",
+      "summary": {
+        "total": 368,
+        "passed": 346,
+        "failed": 2,
+        "skipped": 20,
+        "durationSeconds": 88.4,
+        "resultState": "Failed"
+      },
+      "results": [
+        {
+          "fullName": "Tarsiege.Tests.EditMode.MatchWorldResetTests.Reset_RestoresGenerator",
+          "state": "Failed",
+          "durationSeconds": 0.201,
+          "message": "Expected generator to be restored after world reset"
+        },
+        {
+          "fullName": "Tarsiege.Tests.EditMode.CreditsTests.Attribution_Verbatim",
+          "state": "Failed",
+          "durationSeconds": 0.0055,
+          "message": "CC-BY attribution must be verbatim"
+        }
+      ]
+    }
+  }
+}
