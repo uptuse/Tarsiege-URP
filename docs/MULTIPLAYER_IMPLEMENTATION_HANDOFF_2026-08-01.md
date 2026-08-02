@@ -723,3 +723,17 @@ those runtime artifacts.
 6. Continue StructureShatter, C5/C6, B2/D, then E/F/G evidence and final adversarial audit.
 
 The copy-ready outside-worker prompt is stored in `docs/FABLE_SAFE_WORK_PROMPT.md`.
+
+## Model routing (user-ratified guidance, 2026-08-02)
+
+Executor: Opus-tier for map-driven work (manifest steps 2/3/5, StructureShatter, C5,
+C6, E orchestration, routine staged bumps). Escalate the EXECUTOR to Fable/Sol for
+B2 divergence interpretation and D-3/D-4 (prediction/reconciliation/event-key
+finalization). The [AR] REVIEWER seat is where tier matters most — this lane's three
+reviews each caught defects the gates could not (keyspace collision, false SSOT
+premise, unpinned coverage, slot arithmetic): use Fable/Sol for any review touching
+wire format, protocol enums, or experiment interpretation; the Phase G final
+adversarial audit is frontier-reserved by the plan itself. Executor tripwires — stop
+and escalate on: two failed attempts at one gate; a contradiction between two
+contract documents; any impulse to touch goldens/history outside the staged-script
+ritual.
