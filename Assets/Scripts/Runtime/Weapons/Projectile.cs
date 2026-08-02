@@ -186,7 +186,7 @@ namespace Tarsiege
             if (_def.splashRadius > 0f)
             {
                 Explosion.Apply(point + normal * 0.05f, _def.damage, _def.splashRadius,
-                    _def.impulseNs, _def.damageType, _team, _owner);
+                    _def.impulseNs, _def.damageType, _team, _owner, _def.bonusVsStructures);
             }
             else if (hitCollider != null)
             {
@@ -205,7 +205,8 @@ namespace Tarsiege
                         hitPoint = point,
                         source = _owner,
                         sourceTeam = _team,
-                        selfInflicted = self
+                        selfInflicted = self,
+                        bonusVsStructures = _def.bonusVsStructures
                     });
                 }
 

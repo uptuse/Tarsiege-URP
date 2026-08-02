@@ -146,6 +146,11 @@ namespace Tarsiege
         {
             if (amount <= 0f) return 1f;
             float drained = Mathf.Min(Value, amount);
+            // An empty pool drains nothing, so it must not re-block regen: a held
+            // beam/jet at zero energy would otherwise re-arm the drain delay every
+            // tick and starve the pool forever ("no regen after any drain" — and
+            // zero drain is not a drain).
+            if (drained <= 0f) return 0f;
             Value -= drained;
             BlockRegen(_drainBlockTicks);
             if (Value <= StarvedEpsilon) MarkEmptied();

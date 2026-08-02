@@ -36,9 +36,13 @@ namespace Tarsiege.EditorBuild
                 GameObject root = PrefabUtility.LoadPrefabContents(path);
                 try
                 {
-                    foreach (var tr in root.GetComponentsInChildren<Transform>(true))
+                    // Snapshot first: destroying old payloads invalidates entries in
+                    // the live GetComponentsInChildren array mid-iteration.
+                    var thrustNodes = new List<Transform>();
+                    foreach (var tr0 in root.GetComponentsInChildren<Transform>(true))
+                        if (tr0.name.StartsWith("FX_Thrust")) thrustNodes.Add(tr0);
+                    foreach (var tr in thrustNodes)
                     {
-                        if (!tr.name.StartsWith("FX_Thrust")) continue;
                         var old = tr.Find(PayloadName);
                         if (old != null) Object.DestroyImmediate(old.gameObject);
 

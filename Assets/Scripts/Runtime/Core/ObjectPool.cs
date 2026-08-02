@@ -3,7 +3,18 @@ using UnityEngine;
 
 namespace Tarsiege
 {
-    /// <summary>Simple prefab pool. Rent activates, Return deactivates and stores.</summary>
+    /// <summary>
+    /// Simple prefab pool. Rent activates, Return deactivates and stores.
+    ///
+    /// <para><b>C4 item 6 — the pool is a bridge, not a lifecycle.</b> Gameplay
+    /// spawn/despawn goes through <c>IEntityLifecycle</c>; the production backend
+    /// (`PooledEntityLifecycleBackend`) is the only gameplay-lifecycle caller of
+    /// Rent/Return, which is why this type stays public across assemblies.
+    /// Presentation-role FX callers (`FxUtil`, `FxAutoReturn`, weapon flash) remain
+    /// legitimate direct users — §C5 layer 2b is not entity lifecycle. The remaining
+    /// gameplay callers (`Projectile`, `HomingMissile`, `Flare`, `FlareDispenser`,
+    /// `MatchWorldReset`) migrate with C5's caller wave; do not add new ones.</para>
+    /// </summary>
     public static class ObjectPool
     {
         class PooledTag : MonoBehaviour

@@ -67,6 +67,7 @@ namespace Tarsiege
         Label _courseLabel;
         bool _courseRunning;
         float _courseStartedAt;
+        float _courseProgressAt;
         int _courseGate, _courseTotal;
         float _courseFinishedTime = -1f, _courseFinishedAt = -999f;
 
@@ -77,6 +78,7 @@ namespace Tarsiege
         // target changes so a stale handle can never point at a returned flag.
         int _flagPip = -1;
         Transform _flagPipTarget;
+        Color _flagPipColor;
 
         // Top-center: compass strip + alert banner.
         CompassElement _compass;
@@ -154,6 +156,22 @@ namespace Tarsiege
         readonly List<Label> _wpLabels = new List<Label>();
         float _wpNextTextUpdate;
 
+        // Declutter scratch: screen-space placements, sorted nearest-first so the
+        // closest label of an overlapping cluster keeps its spot and the farther
+        // ones stack below it (playtest F0004: labels collided into an unreadable
+        // pile at screen center).
+        struct WpPlacement
+        {
+            public Label label;
+            public float x, y, dist;
+        }
+        readonly List<WpPlacement> _wpPlacements = new List<WpPlacement>(12);
+        readonly Comparison<WpPlacement> _wpByDistance =
+            (a, b) => a.dist.CompareTo(b.dist);
+        const float WpOverlapX = 40f;
+        const float WpOverlapY = 16f;
+        const float WpStackStepPx = 15f;
+
         // Bottom-left: thin bars + numerals + armor tag.
         VisualElement _barsCluster, _healthFill, _energyFill;
         Label _healthValue, _energyValue, _armorTag;
@@ -182,6 +200,7 @@ namespace Tarsiege
         EnergyPool _vehEnergy;
         FlareDispenser _vehFlares;
         VehicleRoot _vehVr;
+        FlyerMotor _vehFlyer;
 
         // Change caches to avoid per-frame string churn.
         WeaponDefinition _lastWeapon;
@@ -218,6 +237,7 @@ namespace Tarsiege
             GameEvents.ObjectDestroyed += OnObjectDestroyed;
             GameEvents.PlayerSpawned += OnPlayerSpawnedHud;
             GameEvents.MatchEnded += OnMatchEndedHud;
+            GameEvents.PowerChanged += OnPowerChanged;
             GameEvents.Notification += OnNotification;
             GameEvents.DamageDealt += OnDamageDealt;
             GameEvents.XpGained += OnXpGained;
@@ -226,6 +246,7 @@ namespace Tarsiege
             PracticeCourse.CourseStarted += OnCourseStarted;
             PracticeCourse.GateReached += OnGateReached;
             PracticeCourse.CourseFinished += OnCourseFinished;
+            PracticeCourse.CourseReset += OnCourseReset;
         }
 
         public void Dispose()
@@ -233,6 +254,7 @@ namespace Tarsiege
             GameEvents.ObjectDestroyed -= OnObjectDestroyed;
             GameEvents.PlayerSpawned -= OnPlayerSpawnedHud;
             GameEvents.MatchEnded -= OnMatchEndedHud;
+            GameEvents.PowerChanged -= OnPowerChanged;
             GameEvents.Notification -= OnNotification;
             GameEvents.DamageDealt -= OnDamageDealt;
             GameEvents.XpGained -= OnXpGained;
@@ -241,6 +263,7 @@ namespace Tarsiege
             PracticeCourse.CourseStarted -= OnCourseStarted;
             PracticeCourse.GateReached -= OnGateReached;
             PracticeCourse.CourseFinished -= OnCourseFinished;
+            PracticeCourse.CourseReset -= OnCourseReset;
             if (_boundHealth != null) _boundHealth.Damaged -= OnLocalDamaged;
             _boundHealth = null;
             _root.RemoveFromHierarchy();
@@ -446,7 +469,9 @@ namespace Tarsiege
             _matchObjective.style.letterSpacing = 1f;
             _matchStrip.Add(_matchObjective);
 
-            _matchTally = Styles.HudText("", 12, Styles.TextDim);
+            // Readable tally (playtest F: "CAPTURES 0/3" was near-invisible gray).
+            _matchTally = Styles.HudText("", 14, Styles.Text, true);
+            _matchTally.style.letterSpacing = 1f;
             _matchStrip.Add(_matchTally);
 
             _root.Add(_matchStrip);
@@ -596,6 +621,9 @@ namespace Tarsiege
             string text = outcome == MatchOutcome.Draw ? "DRAW"
                 : won ? "VICTORY" : "DEFEAT";
             ShowAlert(text, 2.4f, won ? Styles.Positive : Styles.Danger);
+            // Course timing is over with the match, whatever state it was in.
+            _courseRunning = false;
+            _courseFinishedTime = -1f;
         }
 
         void UpdateDeathOverlay(float now)
@@ -919,9 +947,16 @@ namespace Tarsiege
             }
 
             bool involvesLocal = victimIsLocal || killerName == "You";
-            AddFeedLine(killerName == null
-                ? victimName + " destroyed"
-                : killerName + " » " + victimName, involvesLocal);
+            string line;
+            if (killerName != null)
+                line = killerName + " » " + victimName;
+            else if (info.selfInflicted && victim.category == HealthCategory.Player)
+                // Falls and self-kills: "You destroyed" read like a kill the
+                // player scored; say what happened to the victim instead.
+                line = victimName + " died";
+            else
+                line = victimName + " destroyed";
+            AddFeedLine(line, involvesLocal);
 
             if (victimIsLocal && _deathOverlay != null)
             {
@@ -938,7 +973,54 @@ namespace Tarsiege
             }
         }
 
-        void OnNotification(string message) => AddFeedLine(message);
+        // Identical notifications inside this window are one event stuttering
+        // (playtest: "Resupplied" fired 3-6x per pad visit — multi-collider trigger
+        // enters plus pad-edge flutter), not information. Dedupe at the display.
+        const float NotificationDedupeSeconds = 2.5f;
+        string _lastNotification;
+        float _lastNotificationAt = -999f;
+
+        // F0029: power IS the flag shield, but its flip only ever surfaced as a
+        // quiet objective-text change. Announce the beat that changes what players
+        // may do. Edge-tracked per team, because PowerNetwork re-raises with an
+        // unchanged value on every generator register (scene load, world reset);
+        // the first observation per session is baseline, not a flip.
+        readonly System.Collections.Generic.Dictionary<Team, bool> _lastPower =
+            new System.Collections.Generic.Dictionary<Team, bool>();
+
+        void OnPowerChanged(Team team, bool powered)
+        {
+            bool known = _lastPower.TryGetValue(team, out bool prev);
+            _lastPower[team] = powered;
+            if (!known || prev == powered) return;
+            // World-reset repairs re-power both bases under SuppressNotifications;
+            // honor the same mute here so a restart doesn't open with beat spam.
+            if (GameEvents.NotificationsMuted) return;
+
+            var director = MatchDirector.Instance;
+            MatchCore core = director != null ? director.Core : null;
+            if (core == null || core.State != MatchState.Active) return;
+
+            bool enemy = director.ViewTeam != team;
+            string msg = powered
+                ? team + " force field UP — flag secured"
+                : team + " force field DOWN — flag vulnerable";
+            AddFeedLine(msg);
+            // The enemy field dropping is the "go" moment of the whole mode — give
+            // it the big alert treatment, not just a feed line.
+            if (enemy && !powered) ShowAlert(msg, 4f);
+        }
+
+        void OnNotification(string message)
+        {
+            float now = Time.time;
+            if (message == _lastNotification &&
+                now - _lastNotificationAt < NotificationDedupeSeconds)
+                return; // window anchored at the shown line, so a real repeat still shows
+            _lastNotification = message;
+            _lastNotificationAt = now;
+            AddFeedLine(message);
+        }
 
         // GameEvents.DamageDealt — raised by the combat layer for local-player-dealt hits.
         void OnDamageDealt(Vector3 worldPos, float amount, bool lethal)
@@ -1007,6 +1089,7 @@ namespace Tarsiege
         {
             _courseRunning = true;
             _courseStartedAt = Time.time;
+            _courseProgressAt = Time.time;
             _courseGate = 0;
             _courseTotal = 0;
             _courseFinishedTime = -1f;
@@ -1016,6 +1099,13 @@ namespace Tarsiege
         {
             _courseGate = gate;
             _courseTotal = total;
+            _courseProgressAt = Time.time;
+        }
+
+        void OnCourseReset()
+        {
+            _courseRunning = false;
+            _courseFinishedTime = -1f;
         }
 
         void OnCourseFinished(float seconds)
@@ -1125,6 +1215,7 @@ namespace Tarsiege
             _vehEnergy = root != avatar.transform ? root.GetComponent<EnergyPool>() : null;
             _vehFlares = root != avatar.transform ? root.GetComponentInChildren<FlareDispenser>() : null;
             _vehVr = root.GetComponent<VehicleRoot>();
+            _vehFlyer = root.GetComponent<FlyerMotor>();
             _lastVehName = null;
             _lastVehAlt = int.MinValue;
             _lastVehFlares = int.MinValue;
@@ -1138,6 +1229,7 @@ namespace Tarsiege
             _vehEnergy = null;
             _vehFlares = null;
             _vehVr = null;
+            _vehFlyer = null;
         }
 
         void UpdateBars(float now, bool hasAvatar)
@@ -1204,10 +1296,16 @@ namespace Tarsiege
                 bool jet = _avatar.motor.Jetting;
                 tag = ski && jet ? "SKI+JET" : ski ? "SKI" : jet ? "JET" : "";
             }
+            // F0046: the cloak wearer could not tell they were cloaked (solid model,
+            // tiny pack dot). State chip on the speedometer, warn-colored.
+            bool cloaked = !inVehicle && hasAvatar &&
+                           _avatar.targetable != null && _avatar.targetable.IsCloaked;
+            if (cloaked) tag = tag.Length > 0 ? "CLOAKED " + tag : "CLOAKED";
             if (tag != _lastTag)
             {
                 _lastTag = tag;
                 _moveTag.text = tag;
+                _moveTag.style.color = cloaked ? Styles.Warn : Styles.Accent;
             }
 
             // Ski-flow speed lines: infantry speed only, ramping in above 30 m/s.
@@ -1287,15 +1385,19 @@ namespace Tarsiege
                     _vehName.text = vname;
                 }
 
-                float alt = 0f;
-                if (_vehRoot != null && Physics.Raycast(_vehRoot.position, Vector3.down,
+                // Prefer the motor's own ground probe (package 4 made FlyerMotor.Altitude
+                // real); fall back to a HUD raycast for vehicles without a FlyerMotor.
+                float alt = -1f;
+                if (_vehFlyer != null)
+                    alt = _vehFlyer.Altitude;
+                else if (_vehRoot != null && Physics.Raycast(_vehRoot.position, Vector3.down,
                         out RaycastHit hit, 4000f, GameLayers.GroundMask, QueryTriggerInteraction.Ignore))
                     alt = hit.distance;
-                int altI = Mathf.RoundToInt(alt);
+                int altI = alt >= 0f ? Mathf.RoundToInt(alt) : -1;
                 if (altI != _lastVehAlt)
                 {
                     _lastVehAlt = altI;
-                    _vehAltLabel.text = "ALT " + altI + " m";
+                    _vehAltLabel.text = altI >= 0 ? "ALT " + altI + " m" : "ALT — m";
                 }
 
                 int flares = _vehFlares != null ? _vehFlares.flares : -1;
@@ -1309,6 +1411,9 @@ namespace Tarsiege
                     Length.Percent(Mathf.Clamp01(_vehHealth != null ? _vehHealth.Fraction : 0f) * 100f);
                 _vehEnergyFill.style.width =
                     Length.Percent(Mathf.Clamp01(_vehEnergy != null ? _vehEnergy.Fraction : 0f) * 100f);
+                // Boost state: the bar burns warn-colored while boost is actually on.
+                _vehEnergyFill.style.backgroundColor =
+                    _vehFlyer != null && _vehFlyer.Boosting ? Styles.Warn : Styles.Accent;
             }
         }
 
@@ -1371,24 +1476,38 @@ namespace Tarsiege
             else
             {
                 CarryableFlag flag = CarryableFlag.For(enemy);
-                SetFlagPip(flag != null ? flag.transform : null, TeamUtil.AccentColor(enemy));
+                // F0029: while the enemy's power still shields their flag, the pip
+                // reads dimmed — a locked door, not an inviting objective marker.
+                // The moment CanTakeFlagOf flips, it snaps to the enemy accent
+                // (SetFlagPip re-issues on color change, not just target change).
+                bool locked = !core.CanTakeFlagOf(enemy);
+                SetFlagPip(flag != null ? flag.transform : null,
+                    locked ? Styles.TextDim : TeamUtil.AccentColor(enemy));
             }
         }
 
         void SetFlagPip(Transform target, Color color)
         {
-            if (ReferenceEquals(target, _flagPipTarget)) return;
+            if (ReferenceEquals(target, _flagPipTarget) && color == _flagPipColor) return;
             if (_flagPip >= 0)
             {
                 RemoveCompassPip(_flagPip);
                 _flagPip = -1;
             }
             _flagPipTarget = target;
+            _flagPipColor = color;
             if (target != null) _flagPip = AddCompassPip(target, color);
         }
 
         void UpdateCourse(float now)
         {
+            // Belt-and-braces against a stale timer (playtest: COURSE ran forever):
+            // PracticeCourse.CourseReset is authoritative, but if the course object
+            // died without firing it, dismiss after a minute of no gate progress.
+            if (_courseRunning &&
+                now - _courseProgressAt > PracticeCourse.ProgressTimeout + 15f)
+                _courseRunning = false;
+
             if (_courseRunning)
             {
                 _courseLabel.style.display = DisplayStyle.Flex;
@@ -1433,8 +1552,14 @@ namespace Tarsiege
             bool refreshText = now >= _wpNextTextUpdate;
             if (refreshText) _wpNextTextUpdate = now + 0.2f;
 
+            _wpPlacements.Clear();
             if (cam != null)
             {
+                float panelW = _root.resolvedStyle.width;
+                float panelH = _root.resolvedStyle.height;
+                if (float.IsNaN(panelW) || panelW <= 0f) panelW = Screen.width;
+                if (float.IsNaN(panelH) || panelH <= 0f) panelH = Screen.height;
+
                 Vector3 refPos = _avatar != null ? _avatar.transform.position : cam.transform.position;
                 for (int i = 0; i < items.Count; i++)
                 {
@@ -1446,16 +1571,41 @@ namespace Tarsiege
 
                     if (used >= _wpLabels.Count) _wpLabels.Add(MakeWaypointLabel());
                     var l = _wpLabels[used++];
-                    l.style.display = DisplayStyle.Flex;
-                    l.style.left = Length.Percent(Mathf.Clamp01(vp.x) * 100f);
-                    l.style.top = Length.Percent((1f - Mathf.Clamp01(vp.y)) * 100f);
+                    float dist = Vector3.Distance(refPos, wp.transform.position);
                     if (refreshText)
-                    {
-                        float dist = Vector3.Distance(refPos, wp.transform.position);
                         l.text = "◇ " + wp.label + " " + Mathf.RoundToInt(dist) + "m";
-                    }
+                    _wpPlacements.Add(new WpPlacement
+                    {
+                        label = l,
+                        x = Mathf.Clamp01(vp.x) * panelW,
+                        y = (1f - Mathf.Clamp01(vp.y)) * panelH,
+                        dist = dist,
+                    });
                 }
             }
+
+            // Declutter: nearest label wins its spot; any label whose anchor sits
+            // within one line of an already-placed nearer label stacks one step
+            // down per collision and fades slightly. O(n²) over on-screen labels
+            // (a handful) — cheap.
+            _wpPlacements.Sort(_wpByDistance);
+            for (int i = 0; i < _wpPlacements.Count; i++)
+            {
+                var e = _wpPlacements[i];
+                int stacked = 0;
+                for (int j = 0; j < i; j++)
+                {
+                    var o = _wpPlacements[j];
+                    if (Mathf.Abs(e.x - o.x) < WpOverlapX &&
+                        Mathf.Abs(e.y - o.y) < WpOverlapY) stacked++;
+                }
+                var l = e.label;
+                l.style.display = DisplayStyle.Flex;
+                l.style.left = e.x;
+                l.style.top = e.y + stacked * WpStackStepPx;
+                l.style.opacity = stacked > 0 ? 0.7f : 1f;
+            }
+
             for (int i = used; i < _wpLabels.Count; i++)
                 _wpLabels[i].style.display = DisplayStyle.None;
         }
@@ -1892,6 +2042,12 @@ namespace Tarsiege
     {
         const float HitFlashSeconds = 0.25f;
 
+        // Playtest F0005: the thin cyan reticle vanished against sky and lit
+        // structures. Every stroke gets a dark halo pass underneath so it reads on
+        // any background.
+        static readonly Color OutlineColor = new Color(0f, 0f, 0f, 0.8f);
+        const float OutlineExtraWidth = 2f;
+
         string _id = "default";
         float _spreadPx;
         float _lockProgress;
@@ -1946,11 +2102,9 @@ namespace Tarsiege
             switch (_id)
             {
                 case "disc":
-                    p.strokeColor = Styles.Accent;
-                    p.lineWidth = 2f;
                     p.BeginPath();
                     p.Arc(c, 13f, 0f, 360f);
-                    p.Stroke();
+                    StrokeOutlined(p, Styles.Accent, 2f);
                     Dot(p, c, 2f, Styles.Accent);
                     break;
 
@@ -1958,24 +2112,20 @@ namespace Tarsiege
                 {
                     float r = 7f + _spreadPx;
                     Color col = Color.Lerp(Styles.Text, Styles.Accent, Mathf.Clamp01(_spinup));
-                    p.strokeColor = col;
-                    p.lineWidth = 2f;
                     p.BeginPath();
                     Tick(p, c, new Vector2(0f, -1f), r, 9f);
                     Tick(p, c, new Vector2(0f, 1f), r, 9f);
                     Tick(p, c, new Vector2(-1f, 0f), r, 9f);
                     Tick(p, c, new Vector2(1f, 0f), r, 9f);
-                    p.Stroke();
+                    StrokeOutlined(p, col, 2f);
                     Dot(p, c, 1.5f, col);
                     break;
                 }
 
                 case "sniper":
-                    p.strokeColor = Styles.Accent;
-                    p.lineWidth = 1f;
                     p.BeginPath();
                     CrossPaths(p, c, 3f, 12f);
-                    p.Stroke();
+                    StrokeOutlined(p, Styles.Accent, 1f);
                     Dot(p, c, 1f, Styles.Accent);
                     break;
 
@@ -1984,9 +2134,7 @@ namespace Tarsiege
                     bool locked = _lockProgress >= 0.999f;
                     Color col = locked ? Styles.Danger : Styles.Accent;
                     DiamondPath(p, c, 16f);
-                    p.strokeColor = col;
-                    p.lineWidth = 2f;
-                    p.Stroke();
+                    StrokeOutlined(p, col, 2f);
                     float fillR = 16f * Mathf.Clamp01(_lockProgress);
                     if (fillR > 0.5f)
                     {
@@ -1998,11 +2146,9 @@ namespace Tarsiege
                 }
 
                 default: // "beam" and any unknown id: small cross.
-                    p.strokeColor = Styles.Text;
-                    p.lineWidth = 2f;
                     p.BeginPath();
                     CrossPaths(p, c, 4f, 7f);
-                    p.Stroke();
+                    StrokeOutlined(p, Styles.Text, 2f);
                     break;
             }
 
@@ -2016,15 +2162,28 @@ namespace Tarsiege
                 float gap = 8f + 6f * t;
                 float len = _hitLethal ? 11f : 8f;
                 const float d = 0.7071f;
-                p.strokeColor = col;
-                p.lineWidth = 2f;
                 p.BeginPath();
                 Tick(p, c, new Vector2(-d, -d), gap, len);
                 Tick(p, c, new Vector2(d, -d), gap, len);
                 Tick(p, c, new Vector2(-d, d), gap, len);
                 Tick(p, c, new Vector2(d, d), gap, len);
-                p.Stroke();
+                StrokeOutlined(p, col, 2f);
             }
+        }
+
+        /// <summary>Stroke the current path twice: a wider dark halo, then the real
+        /// color on top. The path persists across Stroke calls (only BeginPath
+        /// resets it), so this needs no path rebuild.</summary>
+        static void StrokeOutlined(Painter2D p, Color color, float width)
+        {
+            Color halo = OutlineColor;
+            halo.a *= color.a;
+            p.strokeColor = halo;
+            p.lineWidth = width + OutlineExtraWidth;
+            p.Stroke();
+            p.strokeColor = color;
+            p.lineWidth = width;
+            p.Stroke();
         }
 
         static void Tick(Painter2D p, Vector2 c, Vector2 dir, float from, float length)
@@ -2053,6 +2212,10 @@ namespace Tarsiege
 
         static void Dot(Painter2D p, Vector2 c, float r, Color color)
         {
+            p.fillColor = OutlineColor;
+            p.BeginPath();
+            p.Arc(c, r + 1f, 0f, 360f);
+            p.Fill();
             p.fillColor = color;
             p.BeginPath();
             p.Arc(c, r, 0f, 360f);

@@ -67,6 +67,8 @@ namespace Tarsiege.EditorBuild
             { "ForgeBaseStructures", BaseStructureForge.Run },
             // Triage first, credits second (licence records feed CreditsForge).
             { "TriageWeapons", () => { WeaponImportForge.Run(); CreditsForge.Run(); } },
+            { "ForgeGunGauntlet", GunGauntletForge.Run },
+            { "ForgeCollisionProxies", CollisionProxyForge.Run },
             { "ForgeUiSkin", UiSkinForge.Run },
             { "ForgePrefabs", PrefabForge.Run },
             { "ForgeArchitecture", ArchitectureForge.Run },
@@ -138,6 +140,16 @@ namespace Tarsiege.EditorBuild
         /// <summary>Run one step in place. Never exits the editor.</summary>
         public static StepResult RunOne(string step)
         {
+            return RunOne(step, saveAndRefresh: true);
+        }
+
+        /// <summary>
+        /// Overload for read-only check steps (CheckApv, ReportShaderErrors,
+        /// CheckRobotImport): saveAndRefresh=false skips AssetDatabase.SaveAssets
+        /// so probing a live editor never flushes the user's unsaved asset edits.
+        /// </summary>
+        public static StepResult RunOne(string step, bool saveAndRefresh)
+        {
             var result = new StepResult { Step = step };
             var drift = ValidateStepTable();
             if (drift.Count > 0)
@@ -155,8 +167,11 @@ namespace Tarsiege.EditorBuild
             try
             {
                 action();
-                AssetDatabase.SaveAssets();
-                AssetDatabase.Refresh();
+                if (saveAndRefresh)
+                {
+                    AssetDatabase.SaveAssets();
+                    AssetDatabase.Refresh();
+                }
                 result.Ok = true;
                 Debug.Log("[PipelineSteps] OK " + step + " (" + sw.ElapsedMilliseconds + " ms)");
             }

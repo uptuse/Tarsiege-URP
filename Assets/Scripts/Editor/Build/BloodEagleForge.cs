@@ -670,6 +670,10 @@ namespace Tarsiege.EditorBuild
         static void BuildWeaponDef()
         {
             var def = ScriptableObject.CreateInstance<ProjectileWeaponDef>();
+            // Asset object name (m_Name) == Resources load key. CreateAsset copies the
+            // in-memory name over the existing asset, so leaving it unset serialized an
+            // empty m_Name — loadout slots that display def.name showed a blank entry.
+            def.name = "SpinfusorBE";
             def.displayName = "Blood Eagle Spinfusor";
             def.weaponId = BEDiscCradle.WeaponId;
             def.reticleId = "disc";

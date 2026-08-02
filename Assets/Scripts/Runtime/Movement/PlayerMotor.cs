@@ -160,6 +160,19 @@ public float skiFloorSpeed = 26f;
         [SimField(SimFieldClass.SimConfig)]
         public float carveMinSpeed = 2f;        // below this, walk accel owns steering instead
 
+        // Ski standstill deadlock fix (playtest 2026-08: "ski held below ~3 m/s on
+        // flat = zero propulsion; flat base yards give a carrier no ski exit").
+        // Below Release, held move input blends walk traction into the ski; at or
+        // below Engage the blend is full. The 2.5→4 band IS the hysteresis: it is a
+        // continuous ramp, not an on/off latch, so it cannot oscillate — and above
+        // Release, skiing is bit-identical to before (skiing stays sacred).
+        [Tooltip("Full walk-traction assist at or below this horizontal speed (m/s).")]
+        [SimField(SimFieldClass.SimConfig)]
+        public float skiLowSpeedAssistEngage = 2.5f;
+        [Tooltip("No assist at or above this horizontal speed (m/s); ramp between.")]
+        [SimField(SimFieldClass.SimConfig)]
+        public float skiLowSpeedAssistRelease = 4f;
+
         [Header("Firewolf flight")]
         [SimField(SimFieldClass.SimConfig)]
         public float jetForwardAccel = 9f;
@@ -642,16 +655,36 @@ void Update()
                     }
 
                     // Ski landings only shed the damage they actually earned.
+                    //
+                    // Feel contract after the 2026-08 physics pass (softCaps raised
+                    // in AssetForge: Light/Medium 40, Heavy 35 — were 22/20/18):
+                    // a 45 m/s shallow-angle ski landing has quality ≈ 1, so its
+                    // effective impact is ~0 — free, as ordinary ski-route landings
+                    // should be. Even a no-ski 40 m/s flat landing is now damage-
+                    // free. A steep 60+ m/s pancake has quality ≈ 0 and pays
+                    // (60 − cap) ≈ 20-25 hp — still a real mistake, no longer a
+                    // death sentence for simply traversing the map.
                     float effectiveImpact = skiHeld ? impact * (1f - quality) : impact;
                     if (effectiveImpact > armor.landingSoftCap && _health != null)
                     {
+                        // Attributed to ourselves: a default-initialised info here
+                        // fed the feeds "? (Neutral)" for every fall death.
                         _health.ApplyDamage(new DamageInfo
                         {
                             amount = effectiveImpact - armor.landingSoftCap,
                             type = DamageType.Kinetic,
                             hitPoint = transform.position,
+                            source = gameObject,
+                            sourceTeam = _health.team,
                             selfInflicted = true
                         });
+
+                        // A lethal landing runs the corpse path synchronously from
+                        // Health.Died (RespawnManager disables this motor and its
+                        // CharacterController mid-call); finishing the tick would
+                        // Move a disabled controller, which errors on every fall
+                        // death. The corpse stays where it hit.
+                        if (!enabled || !_controller.enabled) return;
                     }
                 }
             }
@@ -716,6 +749,27 @@ void Update()
                     _velocity.z *= skiDamp;
 
                     ApplyCarve(wishDir, steepFactor, dt);
+
+                    // Low-speed assist: a stationary skier holding a direction gets
+                    // walk traction blended in (see skiLowSpeedAssistEngage above)
+                    // so the ski key can never deadlock movement on flat ground.
+                    // Only on walkable ground — a skier stalled on a steep face
+                    // should slide back down, not walk up it.
+                    if (wishDir != Vector3.zero && walkable)
+                    {
+                        Vector3 hVel = MathsUtil.Horizontal(_velocity);
+                        float band = Mathf.Max(
+                            skiLowSpeedAssistRelease - skiLowSpeedAssistEngage, 0.01f);
+                        float assist = Mathf.Clamp01(
+                            (skiLowSpeedAssistRelease - hVel.magnitude) / band);
+                        if (assist > 0f)
+                        {
+                            hVel = Vector3.MoveTowards(hVel, wishDir * armor.runSpeed,
+                                armor.groundAccel * assist * dt);
+                            _velocity.x = hVel.x;
+                            _velocity.z = hVel.z;
+                        }
+                    }
                 }
                 else if (walkable)
                 {
@@ -792,9 +846,19 @@ void Update()
                         _velocity += Vector3.up * armor.jetThrust * fraction * dt;
                         if (wishDir != Vector3.zero)
                         {
+                            // Physics pass 2026-08 ("jetpack is a vertical rocket"):
+                            // directional authority now comes from the armor row —
+                            // jetThrust * jetDirectionalFactor (34 * 0.5 = 17 m/s²
+                            // after the AssetForge pass) instead of the fixed
+                            // jetForwardAccel = 9 m/s²; the armor's 0.28 factor was
+                            // never read by the motor at all. The jet should glide
+                            // you forward across country, not only pogo you upward.
+                            float dirAccel = armor.jetDirectionalFactor > 0f
+                                ? armor.jetThrust * armor.jetDirectionalFactor
+                                : jetForwardAccel; // legacy armor assets: old feel
                             float along = Vector3.Dot(MathsUtil.Horizontal(_velocity), wishDir);
                             float room = Mathf.Max(jetForwardSoftCap - along, 0f);
-                            _velocity += wishDir * Mathf.Min(jetForwardAccel * fraction * dt, room);
+                            _velocity += wishDir * Mathf.Min(dirAccel * fraction * dt, room);
                         }
                         if (_velocity.y > jetVerticalSoftCap)
                             _velocity.y = jetVerticalSoftCap;

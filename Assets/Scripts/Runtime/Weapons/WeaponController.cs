@@ -437,9 +437,14 @@ bool TryFire(WeaponDefinition def, uint ammoTypeRaw)
                         $"Weapon '{def.name}' resolved unknown ammo StableContentId {ammoTypeRaw}.");
             }
 
-            var proj = def as ProjectileWeaponDef;
-            if (proj != null && proj.homing &&
-                (_missileLock == null || _missileLock.LockedTarget == null)) return false;
+            // Homing weapons fire without a lock as straight dumbfire shots:
+            // ProjectileWeaponDef.Fire already falls back to a plain Projectile when
+            // ctx.lockTarget is null. The old hard gate (return false without a lock)
+            // left the Missile Launcher silently inert against infantry, because
+            // MissileLock only ever acquires vehicles/flyers/base structures (F0047).
+            // TODO(lock design): when the lock-on/spotting chain lands (TargetingLaser
+            // mortar-spotting chip + MissileLock HUD feedback), revisit whether
+            // dumbfire stays or the gate returns WITH audible/reticle lock feedback.
 
             var hs = def as HitscanWeaponDef;
             if (hs != null && hs.energyScaled &&

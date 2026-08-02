@@ -182,6 +182,7 @@ namespace Tarsiege.EditorBuild
 
             CreateGlass();
             CreateGhost();
+            CreateFlagShield();
             CreateTerrainLit();
 
             CreateSimple("M_Dark", new Color(0.09f, 0.09f, 0.10f), 0.4f, 0.65f);
@@ -519,6 +520,36 @@ namespace Tarsiege.EditorBuild
             mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
             Validate(mat);
             Forge.CreateAsset(mat, MatDir + "M_Glass.mat");
+        }
+
+        /// <summary>
+        /// Flag shield dome (playtest F0029: the flag lock was invisible). Transparent
+        /// energy surface for the dome SceneForge raises over each flag stand. Kept
+        /// neutral here — FlagShieldVisual tints _BaseColor/_EmissionColor to the
+        /// owning team's accent at runtime via MaterialPropertyBlock, so one asset
+        /// serves both teams. Double-sided, because a raider who slips inside the
+        /// dome must still see they are standing in a locked zone.
+        /// </summary>
+        static void CreateFlagShield()
+        {
+            var mat = new Material(LitShader()) { name = "M_FlagShield" };
+            UrpMaterialCompat.SetFloat(mat, "_SurfaceType", 1f); // Transparent
+            SafeSetFloat(mat, "_Blend", 0f); // Alpha
+            UrpMaterialCompat.SetColor(mat, "_BaseColor", new Color(1f, 1f, 1f, 0.16f));
+            UrpMaterialCompat.SetFloat(mat, "_Metallic", 0f);
+            UrpMaterialCompat.SetFloat(mat, "_Smoothness", 0.85f);
+            SafeSetFloat(mat, "_ZWrite", 0f);
+            SafeSetFloat(mat, "_Cull", 0f); // double-sided
+            // Emission enabled so the runtime _EmissionColor pulse actually renders.
+            SafeSetFloat(mat, "_UseEmissiveIntensity", 1f);
+            SafeSetFloat(mat, "_EmissiveIntensity", 1f);
+            SafeSetColor(mat, "_EmissiveColorLDR", new Color(0.5f, 0.5f, 0.5f));
+            UrpMaterialCompat.SetColor(mat, "_EmissionColor", new Color(0.5f, 0.5f, 0.5f));
+            try { mat.EnableKeyword("_EMISSION"); }
+            catch (Exception e) { Debug.LogWarning("[Forge] flag shield emission keyword: " + e.Message); }
+            mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            Validate(mat);
+            Forge.CreateAsset(mat, MatDir + "M_FlagShield.mat");
         }
 
         /// <summary>

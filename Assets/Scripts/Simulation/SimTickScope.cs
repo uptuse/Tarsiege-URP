@@ -43,9 +43,21 @@ namespace Tarsiege.Simulation
         static bool _insideTick;
         [SimField(SimFieldClass.TickScratch)]
         static int _depth;
+        [SimField(SimFieldClass.TickScratch)]
+        static int _commitWindowDepth;
 
         /// <summary>True while a tick is executing on this peer.</summary>
         public static bool IsInsideTick => _insideTick;
+
+        /// <summary>
+        /// True while the §C3 <c>CommitConfirmedEffects</c> stage is translating (§C5
+        /// layers 2b/3). That stage is BY DESIGN the sanctioned crossing from confirmed
+        /// simulation events to presentation — "a commit adapter translates confirmed
+        /// events into VFX, audio, UI" — so the <c>GameEvents</c> guard must permit it
+        /// while still refusing every layer 1/2a raise earlier in the tick. Only the
+        /// commit adapter and the local-cue pump open this window.
+        /// </summary>
+        public static bool IsCommitWindowOpen => _commitWindowDepth > 0;
 
         /// <summary>
         /// Nesting depth. Exposed because a depth above 1 is itself a defect worth seeing —
@@ -61,6 +73,7 @@ namespace Tarsiege.Simulation
         {
             _insideTick = false;
             _depth = 0;
+            _commitWindowDepth = 0;
         }
 
         /// <summary>
@@ -72,6 +85,29 @@ namespace Tarsiege.Simulation
         /// bug into a dead HUD.
         /// </summary>
         public static Scope Enter() => new Scope(true);
+
+        /// <summary>
+        /// <c>using (SimTickScope.EnterCommitWindow()) { handler.TryApply(...); }</c>
+        /// Restores the previous depth on dispose for the same stuck-open reason as
+        /// <see cref="Enter"/>.
+        /// </summary>
+        public static CommitWindow EnterCommitWindow() => new CommitWindow(true);
+
+        public readonly struct CommitWindow : System.IDisposable
+        {
+            readonly int _previousDepth;
+
+            internal CommitWindow(bool open)
+            {
+                _previousDepth = _commitWindowDepth;
+                _commitWindowDepth = open ? _previousDepth + 1 : _previousDepth;
+            }
+
+            public void Dispose()
+            {
+                _commitWindowDepth = _previousDepth;
+            }
+        }
 
         public readonly struct Scope : System.IDisposable
         {

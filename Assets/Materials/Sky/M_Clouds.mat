@@ -24,7 +24,7 @@ Material:
     serializedVersion: 3
     m_TexEnvs:
     - _CloudAtlas:
-        m_Texture: {fileID: 2800000, guid: 98bb9d0f82d04483f92bc80cbc4c668a, type: 3}
+        m_Texture: {fileID: 2800000, guid: daf28946d014747a2ae410006b54ba14, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     m_Ints: []

@@ -1,0 +1,15 @@
+# crash-signatures.tsv — known fatal patterns with cause + next move.
+# Consumed by Tools/logs/crash_match.py; first matching row wins.
+# pattern is a case-sensitive substring of any log line.
+#
+# pattern	cause	fix_hint
+Multiple Unity instances cannot open the same project	A second editor/batch process holds the project lock	Close the other editor or use the in-editor MCP tools; Tools/session/lease.sh coordinates agents; unity-batch.sh preflights this
+another Unity instance is running with this project open	Same as above — Unity's own lock refused the boot	See lease.sh; the stale-file case is EditorInstance.json — trust pgrep
+No valid Unity license	Licence token expired or Hub signed out	Open Unity Hub and re-sign-in; batch runs cannot fix this themselves
+Scripts have compiler errors	C# does not compile; every downstream result is void	Read the first error (Tools/logs/first_error.py <log>); fix before ANY re-run
+GfxDevice: creating device client failed	Graphics device init failed (often -nographics needed, or headless GPU state)	CPU-only steps: pass -nographics (unity-batch default); GPU steps need a real session
+D3D11/Metal: device removed	GPU device lost mid-run	Re-run once; if it repeats, capture the log and stop — hardware/driver issue, not code
+Burst compiler	Burst compilation crashed	Re-run with BURST_DISABLE_COMPILATION=1 to confirm; if it passes, report a Burst bug, do not ship the flag
+Address already in use	Port collision — usually a leftover server/client process from a smoke run	pkill the stale Tarsiege processes; smoke scripts should own cleanup
+Connection refused	Peer not listening — server died before the client dialled	Read the SERVER log first (Tools/logs/merge_timeline.py orders the story)
+Fatal Error! It looks like Unity crashed	Editor hard crash	Logs/Editor.log tail + Library/CrashDumps if present; re-open before diagnosing anything else

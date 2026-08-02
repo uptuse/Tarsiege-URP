@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: Sparrow
   m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.VehicleDefinition
   displayName: Sparrow
-  vehicleId: sparrow
+  vehicleId: Sparrow
   prefabName: Vehicle_Sparrow
   maxHealth: 240
   mass: 700

@@ -65,4 +65,4 @@ mv-airborne	PlayerMovementState	0000c03f000010c0000070400000803f000000c000006040
 NetworkPlayerOwnership.SubmitInputRpc	ProtocolMessageSchema	94cd79c6278db95d	rpc|NetworkPlayerOwnership.SubmitInputRpc|sendto=Server|delivery=Unreliable|params=uint;float;float;bool;bool;bool;float;float;byte;byte;RpcParams
 NetworkPlayerOwnership.HitConfirmedRpc	ProtocolMessageSchema	1ecf792551db0835	rpc|NetworkPlayerOwnership.HitConfirmedRpc|sendto=Owner|delivery=Reliable|params=uint;float
 NetworkPlayerOwnership._scenarioStartServerTime	ProtocolMessageSchema	6b62829900f69726	netvar|NetworkPlayerOwnership._scenarioStartServerTime|sendto=-|delivery=ReliableSequenced|params=double
-SimulationConfig	SimulationConfigLayout	c7ba221535d2a906	simconfig|SimulationConfig|1:-:ushort:ProtocolVersion|2:-:ushort:TickRate|3:-:byte:MovementSubsteps|4:-:ulong:MatchSeed|5:-:ContentHash256:ContentHash
+SimulationConfig	SimulationConfigLayout	6b86c1a414fac313	simconfig|SimulationConfig|1:-:ushort:ProtocolVersion|2:-:ushort:TickRate|3:-:byte:MovementSubsteps|4:-:ulong:MatchSeed|5:-:ContentHash256:ContentHash|6:-:ushort:DistanceQuantumMillimetres

@@ -171,7 +171,10 @@ namespace Tarsiege.EditorBuild
                 : ScriptableObject.CreateInstance<Tarsiege.VehicleDefinition>();
             def.name = j.defName;
             def.displayName = j.displayName;
-            def.vehicleId = j.defName.ToLowerInvariant();
+            // vehicleId must match the asset name exactly: VehicleStation resolves ids via
+            // Resources.Load path lookup, and the old lowercased id ("r35") silently failed
+            // against the "R35.asset" file (playtest: station could not spawn R35/Sparrow).
+            def.vehicleId = j.defName;
             def.prefabName = j.vehicle;
             if (j.tune != null) j.tune(def);
             Forge.CreateAsset(def, DefDir + j.defName + ".asset");
@@ -186,6 +189,14 @@ namespace Tarsiege.EditorBuild
                 if (motor != null) motor.def = loaded;
                 var vroot = root.GetComponent<Tarsiege.VehicleRoot>();
                 if (vroot != null) vroot.def = loaded;
+                // Cloned rigs keep the donor's serialized Health identity ("Shrike"),
+                // which leaks into prompts and the kill feed. Re-brand the clone.
+                var health = root.GetComponent<Tarsiege.Health>();
+                if (health != null)
+                {
+                    health.displayName = j.displayName;
+                    health.maxHealth = loaded != null ? loaded.maxHealth : health.maxHealth;
+                }
                 PrefabUtility.SaveAsPrefabAsset(root, prefabPath, out _);
             }
             finally { PrefabUtility.UnloadPrefabContents(root); }

@@ -135,4 +135,46 @@ namespace Tarsiege.Simulation
         // 12 (SimVec3) + 4 (float) + 1 (one bool, bit-packed and rounded up) = 17.
         public const int ByteSize = 17;
     }
+
+    public readonly struct SimTick
+    {
+        public readonly ulong Value;
+
+        public SimTick(ulong value) => Value = value;
+    }
+
+    public readonly struct SimTime
+    {
+        public readonly SimTick Tick;
+        public readonly float DeltaSeconds;
+
+        public SimTime(SimTick tick, float deltaSeconds)
+        {
+            Tick = tick;
+            DeltaSeconds = deltaSeconds;
+        }
+    }
+
+    public readonly struct SimContext
+    {
+        public readonly SimTime Time;
+
+        public SimContext(SimTime time) => Time = time;
+    }
+
+    /// <summary>
+    /// §C4's sanctioned time source, exercised the way real systems spell it:
+    /// <c>context.Time.Tick</c> is a member access on SimContext, not the engine
+    /// clock, and the TIME pattern must stay silent about it. Under the pre-2026-08-02
+    /// over-broad pattern this valid tree failed A2-001, so this type is what pins
+    /// the refinement: revert the pattern and --self-test breaks.
+    /// </summary>
+    public sealed class TickObserver
+    {
+        [SimField(SimFieldClass.TickScratch)] SimTick _tick;
+
+        public SimTick Observed => _tick;
+
+        public void BeginTick(in SimContext context) => _tick = context.Time.Tick;
+    }
 }

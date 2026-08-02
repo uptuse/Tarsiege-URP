@@ -16,11 +16,18 @@ namespace Tarsiege
         public Transform[] gates;
         public float timeLimit = 120f;
 
+        /// <summary>Seconds without reaching the next gate before a run is abandoned
+        /// (playtest: a grazed start gate left the HUD timer running forever).</summary>
+        public const float ProgressTimeout = 60f;
+
         /// <summary>(gates passed, total gates)</summary>
         public static event Action<int, int> GateReached;
         /// <summary>(elapsed seconds)</summary>
         public static event Action<float> CourseFinished;
         public static event Action CourseStarted;
+        /// <summary>Run abandoned without finishing (wrong order, timeout, death,
+        /// match end). HUD must hide the timer on this.</summary>
+        public static event Action CourseReset;
 
         /// <summary>
         /// Domain reload is disabled, so these keep the previous play session's HUD, ghost
@@ -33,14 +40,43 @@ namespace Tarsiege
             GateReached = null;
             CourseFinished = null;
             CourseStarted = null;
+            CourseReset = null;
         }
 
         int _nextGate;
         bool _running;
         float _startTime;
+        float _lastProgressTime;
 
         public bool Running => _running;
         public float Elapsed => _running ? Time.time - _startTime : 0f;
+
+        void OnEnable()
+        {
+            GameEvents.ObjectDestroyed += OnObjectDestroyed;
+            GameEvents.MatchEnded += OnMatchEnded;
+        }
+
+        void OnDisable()
+        {
+            GameEvents.ObjectDestroyed -= OnObjectDestroyed;
+            GameEvents.MatchEnded -= OnMatchEnded;
+        }
+
+        /// <summary>A dead runner's course is over; reset quietly (no feed noise on
+        /// top of the death beat).</summary>
+        void OnObjectDestroyed(Health victim, DamageInfo info)
+        {
+            if (!_running || victim == null) return;
+            var avatar = victim.GetComponentInParent<PlayerAvatar>();
+            if (avatar != null && avatar == LocalPlayerContext.Avatar)
+                ResetCourse(null);
+        }
+
+        void OnMatchEnded(MatchOutcome outcome)
+        {
+            if (_running) ResetCourse(null);
+        }
 
         void Start()
         {
@@ -57,8 +93,13 @@ namespace Tarsiege
 
         void Update()
         {
-            if (_running && Time.time - _startTime > timeLimit)
+            if (!_running) return;
+            if (Time.time - _startTime > timeLimit)
                 ResetCourse("Course reset — time limit");
+            // A grazed start gate with no follow-through is an abandoned run, not a
+            // permanent HUD fixture: dismiss quietly after a minute of no progress.
+            else if (Time.time - _lastProgressTime > ProgressTimeout)
+                ResetCourse(null);
         }
 
         internal void OnGatePassed(int index)
@@ -69,6 +110,7 @@ namespace Tarsiege
             {
                 _running = true;
                 _startTime = Time.time;
+                _lastProgressTime = Time.time;
                 _nextGate = 1;
                 CourseStarted?.Invoke();
                 GateReached?.Invoke(1, gates.Length);
@@ -81,6 +123,7 @@ namespace Tarsiege
             if (index == _nextGate)
             {
                 _nextGate++;
+                _lastProgressTime = Time.time;
                 GateReached?.Invoke(_nextGate, gates.Length);
                 if (_nextGate >= gates.Length) Finish();
             }
@@ -99,11 +142,13 @@ namespace Tarsiege
             CourseFinished?.Invoke(elapsed);
         }
 
+        /// <summary>Abandon the run. Null reason = quiet (death/match end/timeout).</summary>
         void ResetCourse(string reason)
         {
             _running = false;
             _nextGate = 0;
-            GameEvents.Notify(reason);
+            CourseReset?.Invoke();
+            if (!string.IsNullOrEmpty(reason)) GameEvents.Notify(reason);
         }
 
         /// <summary>

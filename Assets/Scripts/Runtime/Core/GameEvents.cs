@@ -9,7 +9,11 @@ namespace Tarsiege
         static void RequireOutsideSimulationTick()
         {
 #if UNITY_EDITOR
-            if (SimTickScope.IsInsideTick)
+            // The CommitConfirmedEffects window is the sanctioned §C5 crossing: the
+            // commit adapter and cue pump open it while translating confirmed events
+            // and speculative cues into presentation. Everything earlier in the tick
+            // (layers 1/2a) still throws.
+            if (SimTickScope.IsInsideTick && !SimTickScope.IsCommitWindowOpen)
                 throw new InvalidOperationException(
                     "GameEvents may only be raised by presentation/commit code outside a simulation tick.");
 #endif

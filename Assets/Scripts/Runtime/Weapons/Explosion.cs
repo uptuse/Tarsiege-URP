@@ -18,7 +18,7 @@ namespace Tarsiege
         }
 
         public static void Apply(Vector3 center, float damage, float radius, float impulseNs,
-            DamageType type, Team team, GameObject source)
+            DamageType type, Team team, GameObject source, float bonusVsStructures = 0f)
         {
             if (radius <= 0f) return;
 
@@ -78,7 +78,8 @@ namespace Tarsiege
                     hitPoint = targetCenter,
                     source = source,
                     sourceTeam = team,
-                    selfInflicted = selfInflicted
+                    selfInflicted = selfInflicted,
+                    bonusVsStructures = bonusVsStructures
                 });
 
                 // Primary impulse path; DamageInfo.impulse covers Health-routed receivers.

@@ -20,9 +20,15 @@ Usage:
   weapon_spec.py gen <Name>                  # spec → C# block on stdout
   weapon_spec.py diff <Name>                 # ROUND-TRIP PROOF: gen vs live block
   weapon_spec.py new <Name> --like <Existing> [--set field=literal ...]
+  weapon_spec.py new <Name> --extends <Base> [--set ...]   # sparse child spec
+  weapon_spec.py sync <Name>                 # spec → REPLACE the live block in place
   weapon_spec.py apply <Name> [--dry-run]    # insert into all touchpoints
   weapon_spec.py revert <Name>               # undo an apply (uses its record)
   weapon_spec.py --self-test
+
+Specs may carry {"extends": "Base"}: fields resolve base-first with the child's
+ordered fields overriding by name (cycle-guarded). gen/diff/sync/apply always
+operate on the RESOLVED spec.
 
 Exit: 0 ok/zero-diff · 1 drift/refused · 2 tool error.  Stdlib only.
 """
@@ -117,6 +123,50 @@ def extract(name):
         "comment": comment,
         "fields": fields,
     }
+
+
+# --- inheritance -------------------------------------------------------------
+
+def resolve_spec(spec, _seen=None):
+    """Resolve an {"extends": Base} chain: base fields first, child overrides
+    by field name (child-only fields append in child order). Non-field keys
+    (def_type, comment, var_name) fall back to the base when absent."""
+    base_name = spec.get("extends")
+    if not base_name:
+        return spec
+    seen = _seen or set()
+    if base_name in seen:
+        raise ValueError("extends cycle involving %r" % base_name)
+    seen.add(base_name)
+    base_path = spec_path(base_name)
+    base = (json.loads(read(base_path)) if os.path.exists(base_path)
+            else extract(base_name))
+    base = resolve_spec(base, seen)
+
+    merged = dict(base)
+    merged.update({k: v for k, v in spec.items()
+                   if k not in ("fields", "extends") and v is not None})
+    child_fields = {f[0]: f[1] for f in spec.get("fields", [])}
+    fields = []
+    for fname, literal in base.get("fields", []):
+        fields.append([fname, child_fields.pop(fname, literal)])
+    for fname, literal in spec.get("fields", []):
+        if fname in child_fields:          # child-only additions, child order
+            fields.append([fname, child_fields.pop(fname)])
+    merged["fields"] = fields
+    merged["weapon_id"] = spec["weapon_id"]
+    merged.pop("extends", None)
+    # Identity fields always follow the child's name.
+    for f in merged["fields"]:
+        if f[0] in ("displayName", "weaponId") and f[1] == '"%s"' % base["weapon_id"]:
+            f[1] = '"%s"' % spec["weapon_id"]
+    if merged.get("var_name") == base.get("var_name"):
+        merged["var_name"] = spec["weapon_id"][:1].lower() + spec["weapon_id"][1:]
+    return merged
+
+
+def load_resolved(name):
+    return resolve_spec(json.loads(read(spec_path(name))))
 
 
 # --- generation -------------------------------------------------------------
@@ -227,8 +277,32 @@ def insert_into_smoke(name, text):
     return text[:m.start(2)] + new_inner + text[m.end(2):]
 
 
+def sync_spec(name, dry_run):
+    """Replace an EXISTING weapon's live AssetForge block with gen(resolved
+    spec) — the edit-existing-weapon loop. Refuses when the weapon has no live
+    block (use apply for new weapons)."""
+    spec = resolve_spec(json.loads(read(spec_path(name))))
+    problems = [p for p in lint(spec) if "no generated wav" not in p
+                and "no prefab yet" not in p]
+    if problems:
+        return {"verdict": "refused", "lint": problems}
+    live, _v, _t, _c, _f = extract_block(name)
+    generated = gen_block(spec)
+    if normalize(live) == normalize(generated):
+        return {"verdict": "in-sync", "weapon": name}
+    text = read(ASSET_FORGE)
+    if dry_run:
+        diff_text = "\n".join(difflib.unified_diff(
+            normalize(live).splitlines(), normalize(generated).splitlines(),
+            "live", "spec", lineterm=""))
+        return {"verdict": "dry-run", "weapon": name, "diff": diff_text}
+    write(ASSET_FORGE, text.replace(live, generated, 1))
+    return {"verdict": "synced", "weapon": name,
+            "next": "Tools/forge.sh ForgeGameAssets  (refresh the .asset)"}
+
+
 def apply_spec(name, dry_run):
-    spec = json.loads(read(spec_path(name)))
+    spec = resolve_spec(json.loads(read(spec_path(name))))
     problems = lint(spec)
     hard = [p for p in problems if "no generated wav" not in p
             and "no prefab yet" not in p]
@@ -412,11 +486,15 @@ def main(argv):
                               "fields": len(spec["fields"])}))
             return 0
         if cmd == "gen" and len(args) >= 2:
-            print(gen_block(json.loads(read(spec_path(args[1])))))
+            print(gen_block(load_resolved(args[1])))
             return 0
+        if cmd == "sync" and len(args) >= 2:
+            out = sync_spec(args[1], "--dry-run" in args)
+            print(json.dumps(out))
+            return 0 if out["verdict"] in ("synced", "in-sync", "dry-run") else 1
         if cmd == "diff" and len(args) >= 2:
             live, _v, _t, _c, _f = extract_block(args[1])
-            generated = gen_block(json.loads(read(spec_path(args[1]))))
+            generated = gen_block(load_resolved(args[1]))
             a, b = normalize(live), normalize(generated)
             if a == b:
                 print(json.dumps({"verdict": "zero-diff", "weapon": args[1],
@@ -430,17 +508,39 @@ def main(argv):
         if cmd == "new" and len(args) >= 2:
             name = args[1]
             like = None
+            extends = None
             sets = []
             i = 2
             while i < len(args):
                 if args[i] == "--like" and i + 1 < len(args):
                     like = args[i + 1]; i += 2
+                elif args[i] == "--extends" and i + 1 < len(args):
+                    extends = args[i + 1]; i += 2
                 elif args[i] == "--set" and i + 1 < len(args):
                     sets.append(args[i + 1]); i += 2
                 else:
                     raise ValueError("unknown argument %r" % args[i])
+            if extends:
+                # Sparse child: only identity + overrides live in the file.
+                child = {"schema": "tarsiege-weapon-spec/1", "weapon_id": name,
+                         "extends": extends,
+                         "var_name": name[:1].lower() + name[1:],
+                         "comment": "// ---- %s: extends %s." % (name, extends),
+                         "fields": [["displayName", '"%s"' % name],
+                                    ["weaponId", '"%s"' % name]]}
+                for setter in sets:
+                    key, _, value = setter.partition("=")
+                    child["fields"].append([key, value])
+                resolved = resolve_spec(child)   # validates the chain now
+                os.makedirs(SPEC_DIR, exist_ok=True)
+                write(spec_path(name), json.dumps(child, indent=1))
+                print(json.dumps({"verdict": "created", "sparse": True,
+                                  "path": os.path.relpath(spec_path(name), ROOT),
+                                  "resolved_fields": len(resolved["fields"]),
+                                  "lint": lint(resolved)}))
+                return 0
             if not like:
-                raise ValueError("new requires --like <ExistingWeapon>")
+                raise ValueError("new requires --like <Existing> or --extends <Base>")
             template_path = spec_path(like)
             spec = (json.loads(read(template_path)) if os.path.exists(template_path)
                     else extract(like))

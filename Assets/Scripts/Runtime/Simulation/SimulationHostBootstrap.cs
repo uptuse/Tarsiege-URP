@@ -65,6 +65,9 @@ namespace Tarsiege
         [SimField(SimFieldClass.SimConfig)]
         UnityFrameClock _clock;
 
+        [SimField(SimFieldClass.SimConfig)]
+        SimulationSessionCapabilities _sessionCapabilities;
+
         [SimField(SimFieldClass.SimState)]
         ulong _nextLocalEntityId = LocalEntityIdBase;
 
@@ -79,6 +82,9 @@ namespace Tarsiege
         public SimulationHost Host => _host;
         public SimCommandQueue Commands => _commands;
         public RuntimeSimDiagnostics Diagnostics => _diagnostics;
+
+        /// <summary>Null exactly when the session was bound with the no-event overload.</summary>
+        public SimulationSessionCapabilities SessionCapabilities => _sessionCapabilities;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()
@@ -124,11 +130,46 @@ namespace Tarsiege
             _worldQueryConfigured = true;
         }
 
+        /// <summary>
+        /// The explicit no-event composition: lifecycle and event capabilities are the
+        /// C1Unavailable placeholders, which throw on first use (§C9 fail closed). A
+        /// session that carries events binds through the
+        /// <see cref="SimulationSessionCapabilities"/> overload instead.
+        /// </summary>
         public void BindSession(
             SimulationContentManifest canonicalManifest,
             ulong matchSeed,
             SimulationAuthority authority,
-            SimulationExecutionMode executionMode)
+            SimulationExecutionMode executionMode) =>
+            BindSessionCore(canonicalManifest, matchSeed, authority, executionMode, null);
+
+        /// <summary>
+        /// The C4 session composition. The bundle's router becomes the context event
+        /// sink (the host calls its BeginTick each tick), its lifecycle service becomes
+        /// the context lifecycle capability, and its commit adapter is registered as the
+        /// CommitConfirmedEffects system.
+        /// </summary>
+        public void BindSession(
+            SimulationContentManifest canonicalManifest,
+            ulong matchSeed,
+            SimulationAuthority authority,
+            SimulationExecutionMode executionMode,
+            SimulationSessionCapabilities capabilities)
+        {
+            if (capabilities == null)
+                throw new ArgumentNullException(
+                    nameof(capabilities),
+                    "A session that carries events requires the C4 capability bundle; " +
+                    "the 4-argument overload is the explicit no-event composition.");
+            BindSessionCore(canonicalManifest, matchSeed, authority, executionMode, capabilities);
+        }
+
+        void BindSessionCore(
+            SimulationContentManifest canonicalManifest,
+            ulong matchSeed,
+            SimulationAuthority authority,
+            SimulationExecutionMode executionMode,
+            SimulationSessionCapabilities capabilities)
         {
             if (_sessionBound)
                 throw new InvalidOperationException(
@@ -196,9 +237,13 @@ namespace Tarsiege
                 executionMode,
                 new DeterministicRngStreams(matchSeed),
                 _world,
-                new C1UnavailableEntityLifecycle(),
+                capabilities != null
+                    ? capabilities.Lifecycle
+                    : (IEntityLifecycle)new C1UnavailableEntityLifecycle(),
                 new C1UnavailableMutationSink(),
-                new C1UnavailableEventSink(),
+                capabilities != null
+                    ? capabilities.Router
+                    : (ISimEventSink)new C1UnavailableEventSink(),
                 _diagnostics);
 
             _host.Bind(contexts, _commands, _clock, _actors);
@@ -209,8 +254,13 @@ namespace Tarsiege
             _host.Register(new SimMovementSubstepSystem(
                 MovementSubstep2SystemId, SimStage.MovementSubstep2, _actors));
             _host.Register(new AvatarGameplaySystem(_gameplayActors));
+            if (capabilities != null)
+            {
+                _host.Register(capabilities.CuePump);
+                _host.Register(capabilities.CommitSystem);
+            }
 
-
+            _sessionCapabilities = capabilities;
             _sessionBound = true;
             enabled = true;
         }
@@ -235,10 +285,28 @@ namespace Tarsiege
                     "A registered motor requires GroundProbe.");
 
             probe.BindWorldQuery(_world);
+            BindPackLifecycle(entity, avatar);
             bool routed = _applier.Register(entity, avatar);
             bool driven = _actors.Add(entity, avatar.motor);
             bool gameplay = _gameplayActors.Register(entity, avatar);
             return routed || driven || gameplay;
+        }
+
+        /// <summary>
+        /// C4 item 6: an avatar registered under an event-carrying session gets its
+        /// deployables bound to durable lifecycle identity. The no-event composition
+        /// leaves packs on the legacy path and its fail-closed capture gate.
+        /// </summary>
+        void BindPackLifecycle(EntityId entity, PlayerAvatar avatar)
+        {
+            if (_sessionCapabilities == null ||
+                _sessionCapabilities.InstanceResolver == null ||
+                avatar == null || avatar.packs == null)
+                return;
+            avatar.packs.BindEntityLifecycle(
+                _sessionCapabilities.Lifecycle,
+                _sessionCapabilities.InstanceResolver,
+                entity);
         }
 
         public bool UnregisterAvatar(PlayerAvatar avatar)
@@ -288,6 +356,7 @@ namespace Tarsiege
                     continue;
 
                 EntityId entity = new EntityId(_nextLocalEntityId++);
+                BindPackLifecycle(entity, avatar);
                 if (!_actors.Add(entity, avatar.motor))
                     throw new InvalidOperationException(
                         "An offline motor could not be registered with the serial host.");

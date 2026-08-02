@@ -24,6 +24,7 @@ namespace Tarsiege
         const float FlashIntensity = 40f;
 
         Health _health;
+        TargetableEntity _targetable;
         Renderer[] _renderers;
         Collider[] _colliders;
         MaterialPropertyBlock _mpb;
@@ -31,11 +32,14 @@ namespace Tarsiege
         bool _flashApplied;
         int _patrolIndex;
         int _patrolDir = 1;
+        float _matchPoll;
+        bool _matchSuppressed;
         Coroutine _revive;
 
         void Awake()
         {
             _health = GetComponent<Health>();
+            _targetable = GetComponent<TargetableEntity>();
             if (_health != null)
             {
                 _health.team = Team.Beta;
@@ -79,9 +83,10 @@ namespace Tarsiege
         IEnumerator ReviveRoutine()
         {
             yield return new WaitForSeconds(reviveDelay);
+            _revive = null;
+            if (_matchSuppressed) yield break; // match gate owns visibility now
             if (_health != null) _health.Repair(_health.maxHealth);
             SetVisible(true);
-            _revive = null;
         }
 
         void SetVisible(bool visible)
@@ -94,8 +99,48 @@ namespace Tarsiege
 
         void Update()
         {
+            UpdateMatchGate();
+            if (_matchSuppressed) return;
             UpdateFlash();
             UpdatePatrol();
+        }
+
+        /// <summary>
+        /// Practice dummies are forged into the Alpha yard as permanently
+        /// Beta-team, self-reviving targets. During a live match every turret
+        /// and bot farms them forever — endless kill-feed spam and splash that
+        /// wrecks the base around them. While a match runs they go dark: hidden,
+        /// colliders off, TargetableEntity disabled (which unregisters it from
+        /// every acquisition sweep). Restored at full health when the match ends
+        /// so the training loop still works between matches.
+        /// </summary>
+        void UpdateMatchGate()
+        {
+            _matchPoll -= Time.deltaTime;
+            if (_matchPoll > 0f) return;
+            _matchPoll = 0.5f;
+
+            var director = MatchDirector.Instance;
+            bool live = director != null && director.MatchRunning;
+            if (live == _matchSuppressed) return;
+            _matchSuppressed = live;
+
+            if (live)
+            {
+                if (_revive != null)
+                {
+                    StopCoroutine(_revive);
+                    _revive = null;
+                }
+                SetVisible(false);
+                if (_targetable != null) _targetable.enabled = false;
+            }
+            else
+            {
+                if (_health != null) _health.Repair(_health.maxHealth);
+                if (_targetable != null) _targetable.enabled = true;
+                SetVisible(true);
+            }
         }
 
         void UpdateFlash()

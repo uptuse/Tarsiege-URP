@@ -3,6 +3,7 @@
     "rootNamespace": "Tarsiege.Networking",
     "references": [
         "Tarsiege.Simulation",
+        "Tarsiege.Simulation.Unity",
         "Tarsiege.Runtime",
         "Unity.Netcode.Runtime",
         "Unity.Networking.Transport",

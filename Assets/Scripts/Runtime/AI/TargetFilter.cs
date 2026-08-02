@@ -20,11 +20,54 @@ namespace Tarsiege
             float dist = Vector3.Distance(sensorPos, aim);
             if (dist > maxRange) return false;
 
-            bool detected = SensorNetwork.Detects(myTeam, t) ||
-                            (dist < DirectSightRange && (!t.IsCloaked || t.FiredRecently));
+            // Un-cloaked hostiles are engageable anywhere inside range + LOS.
+            // (The old rule needed sensor coverage beyond 60 m, so a silent
+            // raider could walk to the walls untouched and only drew fire after
+            // shooting.) Cloak still means something: a cloaked target needs
+            // the sensor net (motion sensors see cloaked movers) or a
+            // close-range cloak break (FiredRecently) before it is valid.
+            bool detected = !t.IsCloaked ||
+                            SensorNetwork.Detects(myTeam, t) ||
+                            (dist < DirectSightRange && t.FiredRecently);
             if (!detected) return false;
 
             return HasLineOfSight(sensorPos, t, aim, dist);
+        }
+
+        /// <summary>
+        /// Hold-fire guard: true when a living same-team entity (teammate,
+        /// vehicle, structure, deployable) stands in the fire corridor between
+        /// origin and the aim point. Friendly fire is real in this game
+        /// (Health.ApplyDamage has no team gate), so AI triggers run this
+        /// before committing a shot. Entities in the last 15% of the line never
+        /// screen it — damage there lands on the enemy anyway, and end-to-end
+        /// screening mutes whole teams in 16v16 brawls. selfRoot exempts the
+        /// shooter's own hierarchy.
+        /// </summary>
+        public static bool FriendlyInFireLane(Team myTeam, Transform selfRoot,
+            Vector3 origin, Vector3 aimPoint)
+        {
+            Vector3 line = aimPoint - origin;
+            float len = line.magnitude;
+            if (len < 8f) return false; // point-blank duels are their own problem
+            Vector3 dir = line / len;
+
+            var items = RegistryOf<TargetableEntity>.Items;
+            for (int i = 0; i < items.Count; i++)
+            {
+                var t = items[i];
+                if (t == null || t.team != myTeam || !t.IsAlive) continue;
+                if (selfRoot != null && t.transform.root == selfRoot) continue;
+
+                Vector3 to = t.AimPoint - origin;
+                float along = Vector3.Dot(to, dir);
+                if (along < 2f || along > len * 0.85f) continue;
+
+                // Infantry hitbox vs the wider silhouette of vehicles/structures.
+                float radius = t.kind == TargetKind.Infantry ? 1.2f : 3f;
+                if ((to - dir * along).sqrMagnitude < radius * radius) return true;
+            }
+            return false;
         }
 
         static bool HasLineOfSight(Vector3 from, TargetableEntity t, Vector3 aim, float dist)

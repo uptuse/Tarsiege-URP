@@ -64,16 +64,31 @@ namespace Tarsiege.EditorBuild
             WeaponImportForge.Run();
             CreditsForge.Run();
         });
+
+        /// <summary>Feel-test gun gauntlet (assumes staging already triaged).</summary>
+        public static void ForgeGunGauntlet() => Guard(GunGauntletForge.Run);
+        /// <summary>Smooth decimated collision proxies for heavy imported colliders.</summary>
+        public static void ForgeCollisionProxies() => Guard(CollisionProxyForge.Run);
         /// <summary>Optional SunGraphica UI skin. Exits cleanly (with an actionable warning) when the source archive is absent.</summary>
         public static void ForgeUiSkin() => Guard(UiSkinForge.Run);
-        public static void ForgePrefabs() => Guard(PrefabForge.Run);
+        // PrefabForge rebuilds the vehicle prefabs from scratch, which strips the
+        // imported ship visuals + exhaust FX. Re-apply them in the same step so no
+        // caller can end up with reverted greybox vehicles.
+        public static void ForgePrefabs() => Guard(() =>
+        {
+            PrefabForge.Run();
+            ShipVisualForge.Run();
+            ExhaustFxForge.Run();
+        });
 
         [MenuItem("Tarsiege/Pipeline/Forge Prefabs")]
         public static void ForgePrefabsInEditor()
         {
             PrefabForge.Run();
+            ShipVisualForge.Run();
+            ExhaustFxForge.Run();
             AssetDatabase.SaveAssets();
-            Debug.Log("[Forge] Prefabs completed cleanly in the active Editor.");
+            Debug.Log("[Forge] Prefabs (+ship visuals/exhaust) completed cleanly in the active Editor.");
         }
         public static void ForgeArchitecture() => Guard(ArchitectureForge.Run);
         public static void ForgeCliffs() => Guard(CliffForge.Run);

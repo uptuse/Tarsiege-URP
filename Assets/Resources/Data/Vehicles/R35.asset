@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: R35
   m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.VehicleDefinition
   displayName: Dropship R35
-  vehicleId: r35
+  vehicleId: R35
   prefabName: Vehicle_R35
   maxHealth: 900
   mass: 2800

@@ -77,7 +77,7 @@ namespace Tarsiege
             }
 
             Steer(steerTo, target != null);
-            Fire(target, steerTo, wantFire);
+            Fire(myTeam, target, steerTo, wantFire);
         }
 
         TargetableEntity AcquireTarget(Team myTeam)
@@ -142,7 +142,7 @@ namespace Tarsiege
             _motor.boostHeld = false;
         }
 
-        void Fire(TargetableEntity target, Vector3 aimPoint, bool wantFire)
+        void Fire(Team myTeam, TargetableEntity target, Vector3 aimPoint, bool wantFire)
         {
             if (_weapons == null) return;
             if (!wantFire || target == null)
@@ -152,8 +152,14 @@ namespace Tarsiege
             }
             Vector3 to = aimPoint - transform.position;
             float err = Vector3.Angle(transform.forward, to);
-            _weapons.SetFireHeld(err < fireConeDegrees);
-            if (_self != null && err < fireConeDegrees)
+            // Wingmates fly the same patrol loop, so the craft ahead is often
+            // dead-centre in the cone — without the lane check patrol Shrikes
+            // shot each other down (friendly fire has no team gate).
+            bool clear = err < fireConeDegrees &&
+                !TargetFilter.FriendlyInFireLane(myTeam, transform.root,
+                    transform.position, aimPoint);
+            _weapons.SetFireHeld(clear);
+            if (_self != null && clear)
                 _self.LastFiredTime = Time.time;
         }
 

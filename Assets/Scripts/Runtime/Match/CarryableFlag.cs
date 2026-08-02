@@ -29,6 +29,16 @@ namespace Tarsiege
         [Tooltip("Carry position in the carrier's local space.")]
         public Vector3 carryOffset = new Vector3(0.35f, 1.15f, -0.45f);
 
+        /// <summary>
+        /// Raised each poll in which a hostile stood in pickup reach but the pickup
+        /// was refused (F0029: touching a locked flag previously did nothing at
+        /// all). Presentation (FlagLockStatus) subscribes and decides whether and
+        /// how to tell the player; this file stays clock- and GameEvents-free so
+        /// §C9 keeps holding for the Match lane. Fires only on the authority path,
+        /// like every other flag decision here.
+        /// </summary>
+        public event System.Action<TargetableEntity> PickupRefused;
+
         public FlagCarryState State { get; private set; } = FlagCarryState.AtStand;
         public TargetableEntity Carrier { get; private set; }
 
@@ -114,6 +124,7 @@ namespace Tarsiege
                 if (TeamUtil.IsHostile(team, actor.team))
                 {
                     if (director.RequestPickup(this, actor)) return;
+                    PickupRefused?.Invoke(actor);
                 }
                 else if (State == FlagCarryState.Dropped && actor.team == team)
                 {

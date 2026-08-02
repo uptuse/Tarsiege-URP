@@ -157,22 +157,23 @@ namespace Tarsiege.Tests
         }
 
         [Test]
-        public void LiveDeployablesFailClosedUntilC4ProvidesLifecycleIdentity()
+        public void IdentityLessLiveDeployablesStillFailClosed()
         {
+            // C4 item 6 narrowed this gate: BOUND deployables carry durable ids and
+            // capture legally; a live deployable WITHOUT identity (the legacy unbound
+            // path) must still refuse. The satchel field is that path's simplest shape.
             var adapter = new PackControllerStateAdapter(_packs);
             byte[] emptyCapture = adapter.Capture();
 
             FieldInfo field = typeof(PackController).GetField(
-                "_deployed",
+                "_satchel",
                 BindingFlags.Instance | BindingFlags.NonPublic);
             Assert.That(field, Is.Not.Null);
-            var deployed =
-                (System.Collections.Generic.List<GameObject>)field.GetValue(_packs);
             var marker = new GameObject("UnidentifiedDeployable");
 
             try
             {
-                deployed.Add(marker);
+                field.SetValue(_packs, marker);
 
                 InvalidOperationException captureError =
                     Assert.Throws<InvalidOperationException>(
@@ -186,7 +187,7 @@ namespace Tarsiege.Tests
             }
             finally
             {
-                deployed.Remove(marker);
+                field.SetValue(_packs, null);
                 UnityEngine.Object.DestroyImmediate(marker);
             }
         }

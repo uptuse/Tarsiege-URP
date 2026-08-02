@@ -39,6 +39,8 @@ namespace Tarsiege
         PlayerAvatar _occupant;
         PlayerInputRelay _relay;
         CameraDirector _director;
+        Transform _followAnchor;   // non-null = manual pose follow instead of parenting
+        bool _parentedAvatar;      // avatar was reparented under the anchor (must unparent on exit)
 
         Health _rootHealth;
         Rigidbody _rb;
@@ -106,10 +108,7 @@ namespace Tarsiege
             avatar.CurrentSeat = this;
             avatar.DisableForSeat();
 
-            Transform anchor = seatAnchor != null ? seatAnchor : transform;
-            avatar.transform.SetParent(anchor, false);
-            avatar.transform.localPosition = Vector3.zero;
-            avatar.transform.localRotation = Quaternion.identity;
+            AttachToAnchor(avatar);
 
             _relay.ExitVehicleRequested += OnExitRequested;
             _relay.Interacted += OnExitRequested; // E exits too
@@ -131,6 +130,49 @@ namespace Tarsiege
                 _motor.boostHeld = false;
                 _motor.PilotPresent = true;
             }
+        }
+
+        /// <summary>
+        /// Seats the avatar on the anchor. Avatars that carry a NetworkObject are NEVER
+        /// reparented: with a non-listening NetworkManager in the scene, NGO's
+        /// OnTransformParentChanged reverts the parent and throws (playtest NRE at
+        /// NetworkObject.cs:2294), leaving the avatar stranded at the world origin —
+        /// the "insta-eject" seen on the force-spawned Sparrow. Those avatars are pose-
+        /// followed in LateUpdate instead; plain avatars are parented as before.
+        /// (Runtime cannot reference Unity.Netcode — the asmdef ladder points the other
+        /// way — hence the string-typed component check.)
+        /// </summary>
+        void AttachToAnchor(PlayerAvatar avatar)
+        {
+            Transform anchor = seatAnchor != null ? seatAnchor : transform;
+            _followAnchor = null;
+            _parentedAvatar = false;
+
+            bool hasNetworkObject = avatar.GetComponent("NetworkObject") != null;
+            if (!hasNetworkObject)
+            {
+                avatar.transform.SetParent(anchor, false);
+                _parentedAvatar = avatar.transform.parent == anchor;
+            }
+
+            if (_parentedAvatar)
+            {
+                avatar.transform.localPosition = Vector3.zero;
+                avatar.transform.localRotation = Quaternion.identity;
+            }
+            else
+            {
+                // Reparent unavailable (NetworkObject) or intercepted: follow manually.
+                _followAnchor = anchor;
+                avatar.transform.SetPositionAndRotation(anchor.position, anchor.rotation);
+            }
+        }
+
+        void LateUpdate()
+        {
+            if (_occupant != null && _followAnchor != null)
+                _occupant.transform.SetPositionAndRotation(
+                    _followAnchor.position, _followAnchor.rotation);
         }
 
         void Update()
@@ -195,7 +237,45 @@ namespace Tarsiege
 
         void OnBombRequested()
         {
-            if (bombDef == null || _occupant == null) return;
+            if (_occupant == null) return;
+
+            // Solo-friendly bomb routing: an occupied bombardier owns the release; when
+            // that seat is EMPTY the pilot drops from the bombardier's rack instead, so
+            // the Havoc is not dead content offline. Other roles only drop their own.
+            VehicleSeat rack = this;
+            if (role == SeatRole.Pilot)
+            {
+                var bombardier = SiblingBombardierSeat();
+                if (bombardier != null)
+                {
+                    if (bombardier.IsOccupied) return; // bombardier's call, not the pilot's
+                    rack = bombardier;
+                }
+            }
+            if (rack.bombDef == null) return; // vehicle carries no bombs: normal no-op
+            rack.DropBombFor(_occupant);
+        }
+
+        VehicleSeat SiblingBombardierSeat()
+        {
+            Transform root = _rootHealth != null ? _rootHealth.transform : transform.root;
+            foreach (var seat in root.GetComponentsInChildren<VehicleSeat>())
+                if (seat != null && seat != this &&
+                    seat.role == SeatRole.Bombardier && seat.bombDef != null)
+                    return seat;
+            return null;
+        }
+
+        /// <summary>Drops one bomb from THIS seat's rack, credited to the given avatar.
+        /// Guards every forge-wired reference — a missing bay or def is a logged no-op,
+        /// never a throw.</summary>
+        public void DropBombFor(PlayerAvatar shooter)
+        {
+            if (bombDef == null)
+            {
+                Debug.LogWarning($"[VehicleSeat] '{name}' has no bombDef; bomb request ignored.");
+                return;
+            }
             if (Time.time < _nextBombTime) return;
             _nextBombTime = Time.time + Mathf.Max(bombInterval, 0.1f);
 
@@ -211,7 +291,7 @@ namespace Tarsiege
                 energyPool = _energy
             };
             bombDef.Fire(in ctx);
-            _occupant.MarkFired();
+            if (shooter != null) shooter.MarkFired();
         }
 
         void OnFlare()
@@ -255,7 +335,10 @@ namespace Tarsiege
                 _motor.boostHeld = false;
             }
 
-            avatar.transform.SetParent(null, true);
+            if (_parentedAvatar)
+                avatar.transform.SetParent(null, true);
+            _parentedAvatar = false;
+            _followAnchor = null;
             Vector3 exitPos = PickExitPosition();
             Vector3 vel = (_rb != null ? _rb.linearVelocity : Vector3.zero) + extraVel;
             avatar.EnableAfterSeat(exitPos, vel);

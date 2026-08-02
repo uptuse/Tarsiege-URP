@@ -132,8 +132,11 @@ namespace Tarsiege.EditorBuild
                 // the edit-mode deterministic capture.
                 heightOffset = 2.1f, lookHeight = 1.3f, fixedEV = 5.5f, interiorAnchors = true,
             },
-            // Midnight vista: moon, stars, aurora, emissive trims.
-            ["night_sky"] = new Bookmark { pos = new Vector2(900f, 1250f), lookAt = new Vector2(500f, 3500f), heightOffset = 25f, timeOfDay01 = 0f, fixedEV = 4.5f },
+            // Midnight vista: moon, stars, aurora, emissive trims. lookHeight 1500
+            // pitches ~30 deg up into the aurora band (ribbons sit at 40-70 deg
+            // elevation north) — at the old horizon framing the entire display sat
+            // above the frame and this bookmark never showed it.
+            ["night_sky"] = new Bookmark { pos = new Vector2(900f, 1250f), lookAt = new Vector2(500f, 3500f), heightOffset = 25f, lookHeight = 1500f, timeOfDay01 = 0f, fixedEV = 4.5f },
             // Civil dusk down-valley: the ringed planet sits at azimuth 48, dead
             // center of the vista framing toward Beta.
             ["planet_vista"] = new Bookmark { pos = new Vector2(900f, 1250f), lookAt = new Vector2(3200f, 3100f), heightOffset = 25f, timeOfDay01 = 0.80f, fixedEV = 10f },

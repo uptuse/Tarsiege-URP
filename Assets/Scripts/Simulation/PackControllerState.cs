@@ -13,18 +13,24 @@ namespace Tarsiege.Simulation
     /// because zero is the "no pack" case and <c>StableContentId</c>'s constructor rejects zero
     /// (SimulationPrimitives.cs:123). Use <see cref="TryGetEquippedPack"/>.
     ///
-    /// **Declared C3 restore gap — `_satchel` and `_deployed`.** Both are `GameObject` references to
-    /// spawned entities, classified `SimState` (they are authoritative: the satchel's existence is
-    /// the difference between "deploy" and "detonate" on the next press, PackController.cs:149-153),
-    /// and both are UNCAPTURABLE in C3 because entity identity does not exist until C4 assigns
-    /// `EntityId`. They are on the declared deferral list in
-    /// tests/RestoreCompletenessTests.cs.proposed, which asserts that each entry is still
-    /// SimState-classified and still absent — so the gap cannot rot into a forgotten hole, and
-    /// closing it is a visible line-deletion in C4.
+    /// **The C3 restore gap is closed as of schema v3 (C4 item 6).** Deployables spawned through
+    /// the bound lifecycle seam carry durable <c>EntityId</c>s derived by
+    /// <see cref="SimulationSpawnedEntityIds"/>; the satchel and deployed identities plus the
+    /// per-owner <see cref="DeploySequence"/> are captured here, and instances are re-derived
+    /// through the backend's resolver on restore. Legacy (unbound) spawns still have no identity
+    /// and still fail capture/restore closed — that gate now guards only the not-yet-bound
+    /// offline composition instead of every live deployable.
     /// </summary>
     public struct PackControllerState
     {
-        public const ushort CurrentSchemaVersion = 2;
+        public const ushort CurrentSchemaVersion = 3;
+
+        /// <summary>
+        /// Fixed capture capacity for concurrently-tracked deployed entities. A pack
+        /// definition's <c>maxDeployed</c> must fit inside it; the codec is fixed-size so
+        /// the §C6 layout stays arithmetic.
+        /// </summary>
+        public const int MaxDeployedEntities = 8;
 
         /// <summary>Equipped pack's stable content ID, or 0 for "none equipped".</summary>
         [SimField(SimFieldClass.SimState)] public uint EquippedPack;
@@ -54,6 +60,25 @@ namespace Tarsiege.Simulation
 
         /// <summary><see cref="PackTypeIds.TableVersion"/> at capture time.</summary>
         [SimField(SimFieldClass.SimConfig)] public ushort TableVersion;
+
+        /// <summary>
+        /// Per-owner deploy counter feeding <see cref="SimulationSpawnedEntityIds"/>.
+        /// Captured so a replayed deploy re-derives the identical entity id and request
+        /// sequence, which is what lets the lifecycle service dedup the re-execution.
+        /// </summary>
+        [SimField(SimFieldClass.SimState)] public ulong DeploySequence;
+
+        /// <summary>Durable identity of the live satchel, or 0 for none.</summary>
+        [SimField(SimFieldClass.SimState)] public ulong SatchelEntity;
+
+        /// <summary>Live deployed-entity count; entries beyond it must be zero.</summary>
+        [SimField(SimFieldClass.SimState)] public byte DeployedCount;
+
+        /// <summary>
+        /// Oldest-first durable identities of live deployed entities (order is state —
+        /// over-cap eviction removes the head). Null is the canonical empty list.
+        /// </summary>
+        [SimField(SimFieldClass.SimState)] public ulong[] DeployedEntities;
 
         /// <summary>
         /// Default construction is VALID and means "no pack equipped, inactive, no bonus, no
@@ -91,6 +116,23 @@ namespace Tarsiege.Simulation
             if (IsActive && EquippedPack == PackTypeIds.None)
                 return StateValidationResult.Invalid("pack.active_without_pack");
 
+            if (DeployedCount > MaxDeployedEntities)
+                return StateValidationResult.Invalid("pack.deployed_overflow");
+            if (DeployedCount > 0 &&
+                (DeployedEntities == null || DeployedEntities.Length < DeployedCount))
+                return StateValidationResult.Invalid("pack.deployed_missing");
+            for (int i = 0; i < DeployedCount; i++)
+            {
+                ulong entity = DeployedEntities[i];
+                if (entity == 0UL)
+                    return StateValidationResult.Invalid("pack.zero_deployed_entity");
+                if (entity == SatchelEntity)
+                    return StateValidationResult.Invalid("pack.duplicate_deployed_entity");
+                for (int j = 0; j < i; j++)
+                    if (DeployedEntities[j] == entity)
+                        return StateValidationResult.Invalid("pack.duplicate_deployed_entity");
+            }
+
             return StateValidationResult.Valid;
         }
 
@@ -101,6 +143,7 @@ namespace Tarsiege.Simulation
             builder.AppendUInt64(CloakBreakUntilTick);
             builder.AppendSingle(EnergyCapBonus);
             builder.AppendByte(PackFlags(this));
+            AppendIdentities(ref builder);
         }
 
         public void AppendDiagnostic(ref StateHashBuilder builder)
@@ -110,6 +153,16 @@ namespace Tarsiege.Simulation
             builder.AppendUInt64(CloakBreakUntilTick);
             builder.AppendQuantized(EnergyCapBonus, 0.01f);
             builder.AppendByte(PackFlags(this));
+            AppendIdentities(ref builder);
+        }
+
+        void AppendIdentities(ref StateHashBuilder builder)
+        {
+            builder.AppendUInt64(DeploySequence);
+            builder.AppendUInt64(SatchelEntity);
+            builder.AppendByte(DeployedCount);
+            for (int i = 0; i < DeployedCount; i++)
+                builder.AppendUInt64(DeployedEntities[i]);
         }
 
         internal static byte PackFlags(in PackControllerState state)
@@ -130,11 +183,20 @@ namespace Tarsiege.Simulation
     public static class PackControllerStateCodec
     {
         public const string ComponentName = "PackController";
-        public const int ByteSize = SimStateBytes.HeaderSize + 2 + 4 + 8 + 4 + 1; // 21
+
+        // header + table + pack + cloak + bonus + flags        = 21   (the v2 layout)
+        // + deploySequence + satchel + count + 8 id slots      = 81   (schema v3)
+        public const int ByteSize = SimStateBytes.HeaderSize + 2 + 4 + 8 + 4 + 1 +
+                                    8 + 8 + 1 +
+                                    PackControllerState.MaxDeployedEntities * 8; // 102
 
 
         public static byte[] Serialize(in PackControllerState state)
         {
+            if (state.DeployedCount > PackControllerState.MaxDeployedEntities)
+                throw new System.ArgumentException(
+                    "Deployed count exceeds the fixed capture capacity.", nameof(state));
+
             var bytes = new byte[ByteSize];
             int offset = 0;
             SimStateBytes.WriteHeader(bytes, ref offset, PackControllerState.CurrentSchemaVersion);
@@ -143,6 +205,12 @@ namespace Tarsiege.Simulation
             SimStateBytes.WriteUInt64(bytes, ref offset, state.CloakBreakUntilTick);
             SimStateBytes.WriteSingle(bytes, ref offset, state.EnergyCapBonus);
             SimStateBytes.WriteByte(bytes, ref offset, PackControllerState.PackFlags(state));
+            SimStateBytes.WriteUInt64(bytes, ref offset, state.DeploySequence);
+            SimStateBytes.WriteUInt64(bytes, ref offset, state.SatchelEntity);
+            SimStateBytes.WriteByte(bytes, ref offset, state.DeployedCount);
+            for (int i = 0; i < PackControllerState.MaxDeployedEntities; i++)
+                SimStateBytes.WriteUInt64(bytes, ref offset,
+                    i < state.DeployedCount ? state.DeployedEntities[i] : 0UL);
             SimStateBytes.RequireWritten(offset, ByteSize, ComponentName);
             return bytes;
         }
@@ -167,6 +235,31 @@ namespace Tarsiege.Simulation
                 EnergyCapBonus = SimStateBytes.ReadSingle(bytes, ref offset)
             };
             PackControllerState.UnpackFlags(SimStateBytes.ReadByte(bytes, ref offset), ref state);
+
+            state.DeploySequence = SimStateBytes.ReadUInt64(bytes, ref offset);
+            state.SatchelEntity = SimStateBytes.ReadUInt64(bytes, ref offset);
+            state.DeployedCount = SimStateBytes.ReadByte(bytes, ref offset);
+            if (state.DeployedCount > PackControllerState.MaxDeployedEntities)
+                throw new System.ArgumentException(
+                    "Deployed count exceeds the fixed capture capacity.", nameof(bytes));
+            state.DeployedEntities = state.DeployedCount > 0
+                ? new ulong[state.DeployedCount]
+                : null;
+            for (int i = 0; i < PackControllerState.MaxDeployedEntities; i++)
+            {
+                ulong entity = SimStateBytes.ReadUInt64(bytes, ref offset);
+                if (i < state.DeployedCount)
+                {
+                    state.DeployedEntities[i] = entity;
+                }
+                else if (entity != 0UL)
+                {
+                    // Non-canonical padding is a corrupt or hand-built payload, not a
+                    // shorter list — reject rather than guess.
+                    throw new System.ArgumentException(
+                        "Deployed-entity padding must be zero.", nameof(bytes));
+                }
+            }
             return state;
         }
     }

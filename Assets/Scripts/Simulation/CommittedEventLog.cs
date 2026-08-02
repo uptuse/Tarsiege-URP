@@ -110,19 +110,19 @@ namespace Tarsiege.Simulation
     {
         struct KeyEntry
         {
-            public ulong Source;
-            public ulong ActionSequence;
-            public ushort Ordinal;
-            public ushort EventType;
-            public ulong PayloadDigest;
+            [SimField(SimFieldClass.Presentation)] public ulong Source;
+            [SimField(SimFieldClass.Presentation)] public ulong ActionSequence;
+            [SimField(SimFieldClass.Presentation)] public ushort Ordinal;
+            [SimField(SimFieldClass.Presentation)] public ushort EventType;
+            [SimField(SimFieldClass.Presentation)] public ulong PayloadDigest;
         }
 
         struct TickBucket
         {
-            public SimTick Tick;
-            public bool Occupied;
-            public int Count;
-            public KeyEntry[] Entries;
+            [SimField(SimFieldClass.Presentation)] public SimTick Tick;
+            [SimField(SimFieldClass.Presentation)] public bool Occupied;
+            [SimField(SimFieldClass.Presentation)] public int Count;
+            [SimField(SimFieldClass.Presentation)] public KeyEntry[] Entries;
         }
 
         [SimField(SimFieldClass.Presentation)]

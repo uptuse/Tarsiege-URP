@@ -355,7 +355,14 @@ namespace Tarsiege.EditorBuild
             mi.SaveAndReimport();
         }
 
-        /// <summary>Static, collidable prefab with slot-name-mapped URP materials.</summary>
+        /// <summary>
+        /// Static, collidable prefab with slot-name-mapped URP materials. Packs that
+        /// ship authored _LODn sub-objects get a wired LODGroup: without one, Unity
+        /// draws EVERY LOD copy stacked (the hero cliffs rendered 583k tris where
+        /// LOD0's 311k suffice) and always at full detail regardless of distance.
+        /// Colliders only ever come from LOD0/unsuffixed geometry — collision on a
+        /// lower LOD copy is a duplicate shell PhysX walks for nothing.
+        /// </summary>
         static void BuildPrefab(Pack p, string meshAssetPath, string outDir,
                                 Dictionary<string, Material> matBySet)
         {
@@ -369,6 +376,10 @@ namespace Tarsiege.EditorBuild
             try
             {
                 inst.name = Path.GetFileNameWithoutExtension(meshAssetPath);
+                var lodRegex = new System.Text.RegularExpressions.Regex(
+                    @"_LOD(\d)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                var byLevel = new SortedDictionary<int, List<Renderer>>();
+
                 foreach (var r in inst.GetComponentsInChildren<MeshRenderer>(true))
                 {
                     var mats = r.sharedMaterials;
@@ -388,8 +399,15 @@ namespace Tarsiege.EditorBuild
                     }
                     r.sharedMaterials = mats;
                     r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+
+                    var match = lodRegex.Match(r.gameObject.name);
+                    int level = match.Success ? int.Parse(match.Groups[1].Value) : 0;
+                    if (!byLevel.TryGetValue(level, out var list))
+                        byLevel[level] = list = new List<Renderer>();
+                    list.Add(r);
+
                     var mf = r.GetComponent<MeshFilter>();
-                    if (mf != null && mf.sharedMesh != null &&
+                    if (level == 0 && mf != null && mf.sharedMesh != null &&
                         r.GetComponent<MeshCollider>() == null)
                     {
                         var mc = r.gameObject.AddComponent<MeshCollider>();
@@ -399,12 +417,43 @@ namespace Tarsiege.EditorBuild
                         StaticEditorFlags.BatchingStatic | StaticEditorFlags.OccluderStatic |
                         StaticEditorFlags.OccludeeStatic | StaticEditorFlags.ContributeGI);
                 }
+
+                if (byLevel.Count > 1) WireLodGroup(inst, byLevel);
+
                 string prefabPath = outDir + "/Prefabs/" + inst.name + ".prefab";
                 PrefabUtility.SaveAsPrefabAsset(inst, prefabPath, out bool ok);
                 if (ok) Forge.Ok(prefabPath);
                 else Debug.LogWarning("[FabForge] failed prefab save " + prefabPath);
             }
             finally { UnityEngine.Object.DestroyImmediate(inst); }
+        }
+
+        /// <summary>
+        /// Screen-relative switch heights tuned for hero-scale rocks: full detail
+        /// until the piece drops under ~25% of screen height, mid until ~8%, last
+        /// authored LOD down to 1%, then cull. A 200 m cliff crosses 25% around
+        /// ~700 m out and never reaches the cull band from inside the valley, so
+        /// skylines persist while close-range vertex load falls to the authored LOD0.
+        /// </summary>
+        static void WireLodGroup(GameObject root, SortedDictionary<int, List<Renderer>> byLevel)
+        {
+            float[] heights = { 0.25f, 0.08f, 0.03f, 0.01f };
+            var lods = new List<LOD>();
+            int index = 0;
+            foreach (var kv in byLevel)
+            {
+                float h = index < byLevel.Count - 1
+                    ? heights[Mathf.Min(index, heights.Length - 2)]
+                    : 0.01f; // last level: keep until 1% then cull
+                lods.Add(new LOD(h, kv.Value.ToArray()));
+                index++;
+            }
+            var group = root.GetComponent<LODGroup>();
+            if (group == null) group = root.AddComponent<LODGroup>();
+            group.fadeMode = LODFadeMode.CrossFade;
+            group.animateCrossFading = true;
+            group.SetLODs(lods.ToArray());
+            group.RecalculateBounds();
         }
     }
 }

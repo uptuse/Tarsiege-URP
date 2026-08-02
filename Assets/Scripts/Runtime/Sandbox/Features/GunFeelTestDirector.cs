@@ -29,7 +29,17 @@ namespace Tarsiege
         const string ResourceDir = "FeelTestGuns";
         const string IdPrefix = "ft_";
         const string ForwardPref = "FT_ForwardOffset";
-        const float DefaultForward = 0.18f;
+
+        // Calibrated in-game against the stock chaingun (2026-08-02 feel pass): the
+        // ViewmodelSocket rides the right HAND, whose grip axis pitches ~35° up, and
+        // stock meshes bake the compensation in. Imported guns are +Z-muzzle, so the
+        // mount supplies most of the counter-pitch (20° keeps a little cant so the
+        // silhouette reads instead of foreshortening into the crosshair), plus lift
+        // and a deliberate forward push — the user wants these further out than the
+        // stock mounts so the whole profile is visible.
+        const float DefaultForward = 0.38f;
+        const float MountPitch = 20f;
+        static readonly Vector3 MountLateral = new Vector3(-0.04f, 0.10f, 0f);
 
         static GunFeelTestDirector _instance;
 
@@ -40,6 +50,10 @@ namespace Tarsiege
         static void Bootstrap()
         {
             if (Application.isBatchMode) return;   // headless soaks / CI never feel guns
+            // Dev harness, not player UI (playtest F0002: the banner leaked into normal
+            // play and the main menu, overlapping the speedometer). Only exists when
+            // the dev-HUD gate is on: TARSIEGE_DEV_HUD=1 or -devhud.
+            if (!DevHud.Enabled) return;
             if (_instance != null) return;
             if (Resources.LoadAll<GameObject>(ResourceDir).Length == 0) return; // forge not run
 
@@ -73,12 +87,20 @@ namespace Tarsiege
         {
             if (_guns.Length == 0) return;
 
-            if (Input.GetKeyDown(KeyCode.RightBracket)) Select(_index + 1);
-            if (Input.GetKeyDown(KeyCode.LeftBracket)) Select(_index < 0 ? _guns.Length - 1 : _index - 1);
-            if (Input.GetKeyDown(KeyCode.Backslash)) Restore();
-            if (Input.GetKeyDown(KeyCode.P)) StepAnimation();
-            if (Input.GetKeyDown(KeyCode.Minus)) NudgeForward(-0.02f);
-            if (Input.GetKeyDown(KeyCode.Equals)) NudgeForward(+0.02f);
+            // Input System package only in this project — legacy UnityEngine.Input
+            // THROWS here, which silently killed this entire Update (keys and the
+            // self-heal sweep) until the exception spam was spotted in play mode.
+            var kb = UnityEngine.InputSystem.Keyboard.current;
+            if (kb != null)
+            {
+                if (kb.rightBracketKey.wasPressedThisFrame) Select(_index + 1);
+                if (kb.leftBracketKey.wasPressedThisFrame)
+                    Select(_index < 0 ? _guns.Length - 1 : _index - 1);
+                if (kb.backslashKey.wasPressedThisFrame) Restore();
+                if (kb.pKey.wasPressedThisFrame) StepAnimation();
+                if (kb.minusKey.wasPressedThisFrame) NudgeForward(-0.02f);
+                if (kb.equalsKey.wasPressedThisFrame) NudgeForward(+0.02f);
+            }
 
             if (_index >= 0 && Time.unscaledTime >= _nextSweep)
             {
@@ -105,7 +127,8 @@ namespace Tarsiege
                 Transform node = vmc.viewmodelSocket != null && CurrentPrefab != null
                     ? vmc.viewmodelSocket.Find("VM_" + IdPrefix + Info(CurrentPrefab).slug)
                     : null;
-                if (node != null) node.localPosition = new Vector3(0f, 0f, _forward);
+                if (node != null)
+                    node.localPosition = MountLateral + new Vector3(0f, 0f, _forward);
             }
         }
 
@@ -166,8 +189,15 @@ namespace Tarsiege
             vm.name = nodeName;
             vm.SetActive(false);
             vm.transform.SetParent(socket, false);
-            vm.transform.localPosition = firstPerson
-                ? new Vector3(0f, 0f, _forward) : Vector3.zero;
+            if (firstPerson)
+            {
+                vm.transform.localPosition = MountLateral + new Vector3(0f, 0f, _forward);
+                vm.transform.localRotation = Quaternion.Euler(MountPitch, 0f, 0f);
+            }
+            else
+            {
+                vm.transform.localPosition = Vector3.zero;
+            }
 
             if (firstPerson)
                 foreach (Renderer r in vm.GetComponentsInChildren<Renderer>(true))

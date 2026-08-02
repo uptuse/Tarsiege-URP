@@ -36,6 +36,15 @@ namespace Tarsiege.EditorBuild
         const string ReportPath = "FEELTEST_GUNS.md";
 
         /// <summary>
+        /// Tarsiege runs bigger than real-world scale: the Terraformer body measures
+        /// ~2.5 m and the stock viewmodels 0.9–1.5 m (spinfusor ~1.5 m diagonal), so
+        /// real-world gun lengths read "quite small" in hand — the user flagged
+        /// exactly that on the first pass. The per-gun Length table keeps real-world
+        /// PROPORTIONS between guns; this factor lifts them all into world scale.
+        /// </summary>
+        const float WorldScale = 1.45f;
+
+        /// <summary>
         /// One row per gun in the gauntlet. length = target longest-axis metres for a
         /// held weapon of that silhouette; preEuler fixes models whose authored axes
         /// defeat the long-axis auto-rotation; flipZ turns a gun found facing the
@@ -83,7 +92,7 @@ namespace Tarsiege.EditorBuild
             new Gun("tech-gun", "Tech Gun", 0.9f),
             new Gun("gun12", "Gun 12", 0.9f),
             new Gun("retro-proj", "Retro Projector", 0.85f),
-            new Gun("minigun-m-134", "Minigun M-134", 1.2f),
+            new Gun("minigun-m-134", "Minigun M-134", 1.05f),
             // Survivors of the previous triage batch that are actually guns.
             new Gun("heavy-assault-rifle", "Heavy Assault Rifle", 1.05f),
             new Gun("jawbone-scifi-submachine-gun-game-model-study", "Jawbone SMG", 0.7f),
@@ -236,7 +245,7 @@ namespace Tarsiege.EditorBuild
             public long BaseBytes;
         }
 
-        enum Channel { Skip, Base, Normal, PackedMR, Metal, Rough, Gloss, AO, Emissive }
+        enum Channel { Skip, Base, PlainBase, Normal, PackedMR, Metal, Rough, Gloss, AO, Emissive }
 
         /// <summary>
         /// Sweep every image in the staged gun folder, classify by filename, group into
@@ -259,11 +268,16 @@ namespace Tarsiege.EditorBuild
                 // textures/ dir first so it wins name collisions.
                 .OrderByDescending(f => f.Replace('\\', '/').Contains("/textures/"));
 
+            // Two passes: suffixed/keyword channels first, PlainBase candidates after —
+            // a plain "<gun>.jpg" only becomes an albedo when the download shipped no
+            // real one (single-texture OBJ guns), never alongside proper sets.
+            var plains = new List<string>();
             foreach (string src in images)
             {
                 string name = Path.GetFileNameWithoutExtension(src);
                 Channel ch = ClassifyChannel(name, out string key);
                 if (ch == Channel.Skip) continue;
+                if (ch == Channel.PlainBase) { plains.Add(src); continue; }
 
                 if (!sets.TryGetValue(key, out TexSet set))
                     sets[key] = set = new TexSet { Key = key };
@@ -304,6 +318,24 @@ namespace Tarsiege.EditorBuild
             // material to, and stray normal/rough singles just make noise.
             foreach (string k in sets.Keys.Where(k => sets[k].Base == null).ToList())
                 sets.Remove(k);
+
+            if (sets.Count == 0)
+            {
+                foreach (string src in plains)
+                {
+                    ClassifyChannel(Path.GetFileNameWithoutExtension(src), out string key);
+                    if (!sets.TryGetValue(key, out TexSet set))
+                        sets[key] = set = new TexSet { Key = key };
+                    long bytes = new FileInfo(src).Length;
+                    if (set.Base != null && bytes <= set.BaseBytes) continue;
+                    string assetPath = outDir + "/Textures/"
+                        + Sanitize(Path.GetFileNameWithoutExtension(src))
+                        + Path.GetExtension(src).ToLowerInvariant();
+                    chosen[assetPath] = src;
+                    set.Base = assetPath;
+                    set.BaseBytes = bytes;
+                }
+            }
 
             foreach (var kv in chosen)
             {
@@ -397,12 +429,28 @@ namespace Tarsiege.EditorBuild
             { ch = Channel.Normal; token = ""; }
             else if (raw.EndsWith("_e"))
             { ch = Channel.Emissive; token = ""; }
+            else if (raw.EndsWith("_ao"))
+            { ch = Channel.AO; token = ""; }
+            else if (raw.EndsWith("_r"))
+            { ch = Channel.Rough; token = ""; }
+            else if (raw.EndsWith("_m"))
+            { ch = Channel.Metal; token = ""; }
+            else if (raw.EndsWith("_g"))
+            { ch = Channel.Gloss; token = ""; }
+            else if (raw.EndsWith("_s") || raw.EndsWith("_o") || raw.EndsWith("_h"))
+            {
+                // Specular / opacity / height — nothing URP Lit consumes here, and the
+                // first sweep proved a bright "_R" or "_S" mistaken for albedo paints
+                // the whole gun white via longest-key slot matching.
+                return Channel.Skip;
+            }
             else
             {
-                // No channel token at all: a plain "<gun>.jpg" is nearly always the
-                // albedo of a single-material model.
+                // No channel token at all. A plain "<gun>.jpg" is the albedo of a
+                // single-material model — but only when the gun has no real, suffixed
+                // albedo anywhere. ImportTextures demotes these when proper sets exist.
                 key = squashed.Length == 0 ? "main" : squashed;
-                return Channel.Base;
+                return Channel.PlainBase;
             }
 
             string k = token.Length > 0 ? squashed.Replace(token, "") : Squash(
@@ -449,8 +497,8 @@ namespace Tarsiege.EditorBuild
             }
             else
             {
-                mat.SetFloat("_Metallic", 0.35f);
-                mat.SetFloat("_Smoothness", 0.45f);
+                mat.SetFloat("_Metallic", 0.25f);
+                mat.SetFloat("_Smoothness", 0.4f);
             }
 
             if (set.AO != null)
@@ -495,6 +543,10 @@ namespace Tarsiege.EditorBuild
             {
                 Color32[] px;
                 int w, h;
+                // Smoothness is capped: the sandbox has no local reflection probes, so
+                // a glossy metal viewmodel mirrors nothing but skybox and reads as a
+                // milky chrome blob (the first sweep's white minigun/jawbone).
+                const byte SmoothCap = 150;
                 if (packed != null && packed.isReadable)
                 {
                     w = packed.width; h = packed.height;
@@ -502,7 +554,7 @@ namespace Tarsiege.EditorBuild
                     px = new Color32[src.Length];
                     for (int i = 0; i < src.Length; i++)
                         px[i] = new Color32(src[i].b, src[i].b, src[i].b,
-                                            (byte)(255 - src[i].g));
+                                            (byte)Mathf.Min(SmoothCap, 255 - src[i].g));
                 }
                 else
                 {
@@ -518,7 +570,8 @@ namespace Tarsiege.EditorBuild
                         byte metallic = m != null ? m[i].r : (byte)0;
                         byte smooth = r != null ? (byte)(255 - r[i].r)
                                     : g != null ? g[i].r : (byte)115;
-                        px[i] = new Color32(metallic, metallic, metallic, smooth);
+                        px[i] = new Color32(metallic, metallic, metallic,
+                                            (byte)Mathf.Min(SmoothCap, smooth));
                     }
                 }
 
@@ -633,14 +686,14 @@ namespace Tarsiege.EditorBuild
                 float longest = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
                 if (longest < 0.0001f)
                     throw new InvalidOperationException("degenerate bounds");
-                float s = gun.Length / longest;
+                float s = gun.Length * WorldScale / longest;
                 model.transform.localScale = Vector3.one * s;
 
                 b = RendererBounds(root);
                 Vector3 shift = new Vector3(
                     -b.center.x,
                     gun.BarrelY - b.center.y,
-                    -b.min.z - gun.GripBack * gun.Length);
+                    -b.min.z - gun.GripBack * gun.Length * WorldScale);
                 model.transform.localPosition += shift;
 
                 b = RendererBounds(root);
@@ -727,15 +780,65 @@ namespace Tarsiege.EditorBuild
             return tris;
         }
 
+        /// <summary>
+        /// Prefab-local bounds from MESH data, not Renderer.bounds. Renderer bounds
+        /// lie at forge time (skinned meshes report authored localBounds, nothing has
+        /// rendered yet), which shipped a 1 cm fusion-plasma gun. Each mesh's local
+        /// AABB corners go through localToWorldMatrix; the temp root sits at origin
+        /// with identity rotation, so world == prefab-local here.
+        ///
+        /// Scatter rejection: some downloads are exploded parts displays. When a model
+        /// has enough parts to judge, parts whose centre sits far from the median
+        /// centre (relative to the median part size) are excluded from the bounds so
+        /// the grip/scale normalisation anchors on the assembled body.
+        /// </summary>
         static Bounds RendererBounds(GameObject root)
         {
-            var renderers = root.GetComponentsInChildren<Renderer>(true);
-            if (renderers.Length == 0) return new Bounds(Vector3.zero, Vector3.zero);
-            Bounds b = renderers[0].bounds;
-            foreach (Renderer r in renderers) b.Encapsulate(r.bounds);
-            // Renderer.bounds is world space; the temp root sits at the origin with
-            // identity rotation, so world == prefab-local here.
-            return b;
+            var entries = new List<(Vector3 center, Bounds b)>();
+            foreach (Renderer r in root.GetComponentsInChildren<Renderer>(true))
+            {
+                Mesh mesh = r is SkinnedMeshRenderer smr ? smr.sharedMesh
+                    : r.GetComponent<MeshFilter>() != null ? r.GetComponent<MeshFilter>().sharedMesh
+                    : null;
+                if (mesh == null) continue;
+                Bounds local = mesh.bounds;
+                Matrix4x4 m = r.transform.localToWorldMatrix;
+                Vector3 min = local.min, max = local.max;
+                var world = new Bounds(m.MultiplyPoint3x4(min), Vector3.zero);
+                for (int i = 1; i < 8; i++)
+                {
+                    var c = new Vector3(
+                        (i & 1) == 0 ? min.x : max.x,
+                        (i & 2) == 0 ? min.y : max.y,
+                        (i & 4) == 0 ? min.z : max.z);
+                    world.Encapsulate(m.MultiplyPoint3x4(c));
+                }
+                entries.Add((world.center, world));
+            }
+            if (entries.Count == 0) return new Bounds(Vector3.zero, Vector3.zero);
+
+            IEnumerable<(Vector3 center, Bounds b)> kept = entries;
+            if (entries.Count >= 8)
+            {
+                Vector3 median = new Vector3(
+                    Median(entries.Select(e => e.center.x)),
+                    Median(entries.Select(e => e.center.y)),
+                    Median(entries.Select(e => e.center.z)));
+                float medianSize = Median(entries.Select(e => e.b.size.magnitude));
+                float limit = Mathf.Max(medianSize * 6f, 0.05f);
+                var inliers = entries.Where(e => (e.center - median).magnitude <= limit).ToList();
+                if (inliers.Count >= entries.Count / 2) kept = inliers;
+            }
+
+            Bounds outB = kept.First().b;
+            foreach (var e in kept) outB.Encapsulate(e.b);
+            return outB;
+        }
+
+        static float Median(IEnumerable<float> values)
+        {
+            var list = values.OrderBy(v => v).ToList();
+            return list.Count == 0 ? 0f : list[list.Count / 2];
         }
 
         // -------------------------------------------------------------------- report
@@ -750,6 +853,10 @@ namespace Tarsiege.EditorBuild
             sb.AppendLine("Prefabs in `" + PrefabRoot + "` (gitignored, re-forgeable). " +
                           "In the sandbox: `]`/`[` cycle guns, `\\` stock, `P` steps " +
                           "animation states, `-`/`=` nudge the 1P forward offset.");
+            sb.AppendLine();
+            sb.AppendLine("The harness is dev-gated (playtest F0002: its banner leaked " +
+                          "into the player HUD): set `TARSIEGE_DEV_HUD=1` (or launch " +
+                          "with `-devhud`) or GunFeelTestDirector never spawns.");
             sb.AppendLine();
             sb.AppendLine("| Gun | Model | Materials | Tris | Animations |");
             sb.AppendLine("|---|---|---|---|---|");

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace Tarsiege
 {
@@ -20,9 +21,11 @@ namespace Tarsiege
     /// centralizes spawn/despawn and §C5 makes despawn a committed effect, but both are
     /// Phase A2/C work, and Phase C explicitly sequences the lifecycle path *before*
     /// migrating death behaviour. So this restores what can be restored in place and
-    /// removes what is unambiguously transient, and does not attempt to resurrect anything
-    /// that <c>Health.destroyOnDeath</c> already destroyed. That limitation is real and
-    /// stated in <see cref="Report"/> rather than hidden — see <see cref="Report.Missing"/>.
+    /// removes what is unambiguously transient. The one carve-out from "no resurrection
+    /// of <c>destroyOnDeath</c> objects" is scene-authored vehicles, which are snapshotted
+    /// at scene load and re-instantiated from their prefab (they cannot be healed in place
+    /// and a match without vehicles is a poorer match). Anything else destroyed outright
+    /// stays destroyed — stated in <see cref="Report"/>, see <see cref="Report.Missing"/>.
     ///
     /// Restoration works because the permanent base objects are all authored with
     /// <c>destroyOnDeath = false</c> (the disabled-repairable pattern), so a full
@@ -71,6 +74,59 @@ namespace Tarsiege
         // bug the moment a deployable is destroyed: Health.OnDisable unregisters itself.
         static readonly List<Health> Buffer = new List<Health>(64);
 
+        /// <summary>
+        /// Scene-authored vehicles, snapshotted at scene load — BEFORE stations, patrol
+        /// events or supply drops instantiate anything. Vehicles die with
+        /// <c>destroyOnDeath = true</c>, so unlike base objects they cannot be healed in
+        /// place; the reset re-instantiates any snapshot whose instance is gone
+        /// (playtest: "vehicles never respawn — world reset misses them").
+        /// </summary>
+        sealed class SceneVehicle
+        {
+            public GameObject Live;
+            public string PrefabName;
+            public Vector3 Position;
+            public Quaternion Rotation;
+            public Team Team;
+            public string DisplayName;
+        }
+
+        static readonly List<SceneVehicle> SceneVehicles = new List<SceneVehicle>(8);
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void HookSceneCapture()
+        {
+            // Idempotent across sessions (domain reload may be disabled).
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+            SceneManager.sceneLoaded += OnSceneLoaded;
+            CaptureSceneVehicles();
+        }
+
+        static void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            if (mode == LoadSceneMode.Single) CaptureSceneVehicles();
+        }
+
+        static void CaptureSceneVehicles()
+        {
+            SceneVehicles.Clear();
+            foreach (var root in Object.FindObjectsByType<VehicleRoot>())
+            {
+                if (root == null || root.def == null ||
+                    string.IsNullOrEmpty(root.def.prefabName)) continue;
+                var health = root.GetComponent<Health>();
+                SceneVehicles.Add(new SceneVehicle
+                {
+                    Live = root.gameObject,
+                    PrefabName = root.def.prefabName,
+                    Position = root.transform.position,
+                    Rotation = root.transform.rotation,
+                    Team = health != null ? health.team : Team.Neutral,
+                    DisplayName = health != null ? health.displayName : null,
+                });
+            }
+        }
+
         static System.Action<GameObject> _despawn;
 
         /// <summary>
@@ -106,6 +162,7 @@ namespace Tarsiege
         static void ResetStatics()
         {
             Buffer.Clear();
+            SceneVehicles.Clear(); // repopulated by HookSceneCapture after scene load
             _despawn = null; // back to the default; a fixture's override must not survive
         }
 
@@ -163,6 +220,7 @@ namespace Tarsiege
                     }
                 }
 
+                RestoreDestroyedSceneVehicles(ref vehicles, ref missing);
                 ClearStationVehicles();
                 ResetAlarm();
             }
@@ -189,6 +247,64 @@ namespace Tarsiege
             if (health.Current >= health.maxHealth) return true; // already whole
             health.Repair(health.maxHealth);
             return true;
+        }
+
+        /// <summary>
+        /// Re-instantiates scene-authored vehicles that a previous match destroyed
+        /// outright (<c>destroyOnDeath = true</c> means they cannot be Repair()ed like
+        /// base objects). Station-summoned and event-spawned vehicles are deliberately
+        /// NOT in the snapshot — stations own their own respawn timers, and patrol
+        /// Shrikes are transient by design.
+        /// </summary>
+        static void RestoreDestroyedSceneVehicles(ref int vehicles, ref int missing)
+        {
+            // A station may have respawned its default vehicle onto the same pad mid-match;
+            // re-instantiating the scene vehicle inside it would detonate both on contact.
+            var live = Object.FindObjectsByType<VehicleRoot>();
+
+            for (int i = 0; i < SceneVehicles.Count; i++)
+            {
+                SceneVehicle sv = SceneVehicles[i];
+                if (sv.Live != null) continue; // still alive: healed by the sweep above
+                if (AnyVehicleNear(live, sv.Position, 6f)) continue; // pad already occupied
+
+                var prefab = Resources.Load<GameObject>(
+                    TarsiegePaths.VehiclePrefabDir + sv.PrefabName);
+                if (prefab == null)
+                {
+                    missing++;
+                    Debug.LogWarning("[MatchWorldReset] Cannot restore scene vehicle: " +
+                        $"missing prefab '{sv.PrefabName}'.");
+                    continue;
+                }
+
+                // ObjectPool.Rent rather than a bare Instantiate: §C9 SIM003 keeps direct
+                // lifetime calls out of simulation code, and the pool is the closest thing
+                // to a spawn service until §C6 lands. Vehicles are never Returned, so this
+                // is a plain instantiation with a pool tag.
+                GameObject go = ObjectPool.Rent(prefab, sv.Position, sv.Rotation);
+                if (go == null) { missing++; continue; }
+                foreach (var h in go.GetComponentsInChildren<Health>())
+                    h.team = sv.Team;
+                foreach (var t in go.GetComponentsInChildren<TargetableEntity>())
+                    t.team = sv.Team;
+                var rootHealth = go.GetComponent<Health>();
+                if (rootHealth != null && !string.IsNullOrEmpty(sv.DisplayName))
+                    rootHealth.displayName = sv.DisplayName;
+
+                sv.Live = go;
+                vehicles++;
+            }
+        }
+
+        static bool AnyVehicleNear(VehicleRoot[] live, Vector3 position, float radius)
+        {
+            float sqr = radius * radius;
+            for (int i = 0; i < live.Length; i++)
+                if (live[i] != null &&
+                    (live[i].transform.position - position).sqrMagnitude < sqr)
+                    return true;
+            return false;
         }
 
         /// <summary>

@@ -19,7 +19,7 @@ id	pattern	what	instead
 ENGINE	\bUnityEngine\b	a UnityEngine dependency	the simulation assembly is engine-free by construction (§C1); keep types in Tarsiege.Simulation
 NETCODE	\bUnity\.Netcode\b	a Netcode dependency	transport belongs outside the boundary; simulation consumes SimContext (§C4)
 BEHAVIOUR	\b(MonoBehaviour|ScriptableObject)\b	a Unity object base type	simulation state is plain data; presentation adapters own the components
-TIME	\bTime[ \t]*\.	wall-clock time	SimTime on SimContext supplies tick and dt (§C4)
+TIME	(^|[^.\w])Time[ \t]*\.	wall-clock time	SimTime on SimContext supplies tick and dt (§C4). Member access `x.Time.` is that remedy and is excluded; fully-qualified UnityEngine.Time still fails via ENGINE
 CLOCK	\b(DateTime|DateTimeOffset)[ \t]*\.[ \t]*(Now|UtcNow|Today)	a wall clock	SimTime; a real clock is not replayable
 STOPWATCH	\bStopwatch\b	a wall clock	SimTime; measurement belongs in ISimDiagnostics
 ENVTICK	\bEnvironment[ \t]*\.[ \t]*TickCount	a wall clock	SimTime

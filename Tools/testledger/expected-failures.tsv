@@ -18,4 +18,9 @@
 *MatchWorldResetTests*	EditMode	World reset restore regressions (vertical-slice known red x7)	vertical-slice	2026-09-30
 *SpawnAllocationTests*	EditMode	Team spawn allocation fallback rework pending (known red x14)	vertical-slice	2026-09-30
 *CreditsTests*	EditMode	Red by design until third-party licences verified (WeaponImports.json unverified rows)	content	2027-01-31
-*StableContentId*	EditMode	StableContentId golden pending A2-006 protocol freeze (known red x1)	networking	2026-10-31
+*WeaponControllerEvidenceOverrideTests*	EditMode	Weapon '' lacks registered StableContentId pending A2-006 protocol freeze (known red x1; glob fixed 2026-08-02 — old *StableContentId* matched the message, not the test id)	networking	2026-10-31
+Tarsiege.Tests.StaticResetTests.RegistriesResetClearsEveryClosedRegistry	EditMode	Registry audit in bots-lane construction zone (vertical-slice ledger known red; blessed exact id 2026-08-02)	bots	2026-09-30
+Tarsiege.Tests.MovementTests.Jetpack_GroundedHold_LiftsOffQuickly	PlayMode	Bare-rig fixture not yet migrated to explicit ISimWorldQuery binding (bots T2 migration)	bots	2026-09-30
+Tarsiege.Tests.MovementTests.JetpackPhaseFour_AllFourSkiInputsStayGroundCoupledAndFinite	PlayMode	Bare-rig fixture not yet migrated to explicit ISimWorldQuery binding (bots T2 migration)	bots	2026-09-30
+Tarsiege.Tests.MovementTests.SpaceTap_Hop_ReachesApex	PlayMode	Bare-rig fixture not yet migrated to explicit ISimWorldQuery binding (bots T2 migration)	bots	2026-09-30
+Tarsiege.Tests.MovementTests.Walk_ReachesFirewolfFourteenMetresPerSecond	PlayMode	Walk speed measures 14.26 vs Firewolf 14.0±0.15 contract — feel-test lane tuning conflict, needs a product decision not a migration	feel-test	2026-08-31

@@ -58,7 +58,8 @@
     {
       "role": "harness",
       "patterns": [
-        "Assets/Scripts/Runtime/Sandbox/**"
+        "Assets/Scripts/Runtime/Sandbox/**",
+        "Assets/Scripts/Runtime/Playtest/**"
       ]
     },
     {
@@ -86,6 +87,7 @@
         "Assets/Scripts/Runtime/Core/SpawnPoints.cs",
         "Assets/Scripts/Runtime/Core/TargetableEntity.cs",
         "Assets/Scripts/Runtime/Core/Team.cs",
+        "Assets/Scripts/Runtime/Core/WorldBounds.cs",
         "Assets/Scripts/Networking/Match/**",
         "Assets/Scripts/Networking/Players/**"
       ]

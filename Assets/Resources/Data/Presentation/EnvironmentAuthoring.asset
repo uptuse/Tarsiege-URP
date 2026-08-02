@@ -10,7 +10,7 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: e56fbcfebf3f54ccca9b4523cd09ffe6, type: 3}
-  m_Name: EnvironmentAuthoring
+  m_Name: 
   m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.EnvironmentAuthoringProfile
   routes:
   - name: Valley Run

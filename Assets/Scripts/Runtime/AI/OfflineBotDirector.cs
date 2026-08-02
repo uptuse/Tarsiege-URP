@@ -196,16 +196,9 @@ namespace Tarsiege
                     continue;
                 }
 
-                // Void rescue: anything below the world (fell off the terrain
-                // edge, bad spawn, physics mishap) teleports home instead of
-                // falling forever.
-                if (bot.Avatar.transform.position.y < -40f)
-                {
-                    var home = FlagStand.For(bot.Team);
-                    if (home != null)
-                        bot.Avatar.motor.Teleport(
-                            home.RestPosition + Vector3.up * 2f, Vector3.zero);
-                }
+                // Void rescue moved to WorldBoundsSentinel (Sandbox), which
+                // covers every avatar — the human included — not just this
+                // roster (playtest S1: the player fell for ever, bots didn't).
 
                 bot.Actuator.Apply(bot.Brain.Think(now));
             }

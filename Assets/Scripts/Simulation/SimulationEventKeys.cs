@@ -464,9 +464,9 @@ namespace Tarsiege.Simulation
     {
         struct Slot
         {
-            public ulong Source;
-            public ulong Action;
-            public ushort Next;
+            [SimField(SimFieldClass.TickScratch)] public ulong Source;
+            [SimField(SimFieldClass.TickScratch)] public ulong Action;
+            [SimField(SimFieldClass.TickScratch)] public ushort Next;
         }
 
         [SimField(SimFieldClass.TickScratch)]

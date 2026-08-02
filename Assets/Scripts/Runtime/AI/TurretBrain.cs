@@ -102,7 +102,8 @@ namespace Tarsiege
                 if (lockReady &&
                     Time.time >= _nextFireTime &&
                     _turret.AimError(_aimPoint) < barrel.aimToleranceDegrees &&
-                    _turret.CanFire)
+                    _turret.CanFire &&
+                    !FriendlyFireRisk(barrel))
                 {
                     _turret.Fire(_target);
                     _nextFireTime = Time.time + barrel.fireInterval * Mathf.Max(0.1f, refireMultiplier);
@@ -215,11 +216,53 @@ namespace Tarsiege
         float EffectiveRange(TurretBarrelDef barrel) =>
             barrel.range * Mathf.Max(0.1f, rangeMultiplier);
 
+        /// <summary>
+        /// A splash barrel must never engage inside its own blast radius: the
+        /// mortar and plasma turrets both killed themselves firing at
+        /// point-blank targets (splash has no team gate and only ×0.5 self).
+        /// </summary>
+        static float MinSafeRange(TurretBarrelDef barrel)
+        {
+            float splash = barrel.projectile != null ? barrel.projectile.splashRadius : 0f;
+            return Mathf.Max(barrel.minRange, splash * 1.5f);
+        }
+
+        /// <summary>
+        /// Skip-shot guard (the target stays tracked, the trigger waits):
+        /// a friendly in the fire lane, a friendly inside the shell's splash at
+        /// the impact point, or an impact so close the turret sits in its own
+        /// blast. Ballistic barrels loft over the battlefield, so only the
+        /// splash checks apply to them.
+        /// </summary>
+        bool FriendlyFireRisk(TurretBarrelDef barrel)
+        {
+            Vector3 origin = _turret.muzzle != null ? _turret.muzzle.position : transform.position;
+            float splash = barrel.projectile != null ? barrel.projectile.splashRadius : 0f;
+            Vector3 impact = _target != null ? _target.AimPoint : _aimPoint;
+
+            if (splash > 0f)
+            {
+                if (Vector3.Distance(origin, impact) < splash * 1.5f) return true;
+
+                var items = RegistryOf<TargetableEntity>.Items;
+                for (int i = 0; i < items.Count; i++)
+                {
+                    var t = items[i];
+                    if (t == null || t.team != _turret.team || !t.IsAlive) continue;
+                    if (t.transform.root == transform.root) continue;
+                    if (Vector3.Distance(t.AimPoint, impact) < splash) return true;
+                }
+            }
+
+            return !barrel.useBallisticArc &&
+                   TargetFilter.FriendlyInFireLane(_turret.team, transform.root, origin, _aimPoint);
+        }
+
         bool IsEligible(TargetableEntity t, Vector3 eye, TurretBarrelDef barrel)
         {
             if (barrel.preference == TargetPreference.VehiclesOnly && t.kind == TargetKind.Infantry)
                 return false;
-            if (Vector3.Distance(eye, t.AimPoint) < barrel.minRange)
+            if (Vector3.Distance(eye, t.AimPoint) < MinSafeRange(barrel))
                 return false;
             if (!TargetFilter.IsValidTarget(_turret.team, eye, t, EffectiveRange(barrel)))
                 return false;

@@ -70,9 +70,10 @@ namespace Tarsiege
                 Screen.SetResolution(_benchmarkWidth, _benchmarkHeight, FullScreenMode.Windowed);
             }
             _samples = new float[Mathf.Max(60, sampleCount)];
-            // The perf HUD is a dev instrument. In player builds it stays off unless
-            // explicitly summoned; the editor keeps the authored default.
-            if (!Application.isEditor && !_benchmarkMode && !HasCommandLineFlag("-perfhud"))
+            // The perf HUD is a dev instrument. It stays off — editor included
+            // (playtest F0002: it sat over the player HUD in normal play) — unless
+            // explicitly summoned via the dev-HUD gate or -perfhud.
+            if (!_benchmarkMode && !DevHud.Enabled && !HasCommandLineFlag("-perfhud"))
                 showHud = false;
             if (_benchmarkMode)
             {

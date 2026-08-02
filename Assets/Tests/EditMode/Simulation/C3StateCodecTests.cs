@@ -129,7 +129,7 @@ namespace Tarsiege.Tests
                 PackControllerStateCodec.Serialize(expected));
             Assert.That(actual.Validate().IsValid, Is.True);
             Assert.That(ExactHash(actual), Is.EqualTo(ExactHash(expected)));
-            Assert.That(PackControllerStateCodec.ByteSize, Is.EqualTo(21));
+            Assert.That(PackControllerStateCodec.ByteSize, Is.EqualTo(102));
         }
 
         [Test]

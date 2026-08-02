@@ -43,8 +43,12 @@ namespace Tarsiege
                 sb.Append("   ·   Skied ").Append((DistanceSkied / 1000f).ToString("0.0"))
                   .Append(" km");
             if (ShotsFired > 0)
+                // Hits-of-shots-fired, hard-capped: multi-hit weapons (pellets,
+                // splash over several victims) once inflated this past 100%
+                // (playtest: "Hit rate 203%").
                 sb.Append("   ·   Hit rate ")
-                  .Append(Mathf.RoundToInt(100f * ShotsHit / ShotsFired)).Append("%");
+                  .Append(Mathf.Min(100, Mathf.RoundToInt(100f * ShotsHit / ShotsFired)))
+                  .Append("%");
             return sb.ToString();
         }
     }
@@ -62,6 +66,7 @@ namespace Tarsiege
         PlayerAvatar _avatar;
         WeaponController _weapons;
         float _nextSpeedToast = 60f;
+        int _lastHitFrame = -1;
 
         void OnEnable()
         {
@@ -111,8 +116,16 @@ namespace Tarsiege
 
         void OnDamageDealt(Vector3 worldPos, float amount, bool lethal)
         {
-            AccoladeSession.ShotsHit++;
             AccoladeSession.DamageDealt += amount;
+            // Hit rate is hits-of-shots-fired: a shotgun blast or a splash hit that
+            // damages several victims lands all its DamageDealt events in the same
+            // frame — credit one hit, not one per pellet/victim (F: 203% hit rate).
+            if (Time.frameCount != _lastHitFrame &&
+                AccoladeSession.ShotsHit < AccoladeSession.ShotsFired)
+            {
+                _lastHitFrame = Time.frameCount;
+                AccoladeSession.ShotsHit++;
+            }
         }
 
         void OnObjectDestroyed(Health victim, DamageInfo info)

@@ -25,6 +25,302 @@ Repository state at the pause:
 Never use `git reset`, `git clean`, `git stash`, branch switching, broad formatting, broad staging,
 or mass Unity regeneration in this worktree. Do not assume an untracked file is disposable.
 
+## Resume record — 2026-08-02 (Claude Fable, editor lease `claude-fable-multiplayer`)
+
+The user explicitly resumed this lane. Environment revalidated on `master` at `5331890` plus the
+shared dirty worktree: compile clean, console noise only (particle-curve FX from the playtest run
+and MCP bridge verification), and the pre-work evidence reproduced inside full-suite runs — the
+EditMode red set matched `Tools/testledger/expected-failures.tsv` exactly and every protected
+C1–C4 multiplayer test was green in both modes.
+
+C4 checkpoint progress, serially through this one Unity writer:
+
+1. **DONE — A2-002 zero.** The twelve fields are classified: `CommittedEventLog.KeyEntry` and
+   `TickBucket` nested struct fields as `Presentation` (the container's own argued §C6 class),
+   `EventOrdinalAllocator.Slot` fields as `TickScratch` (cleared every `BeginTick`). The protocol
+   surface fingerprint did not move (still `70ed77d8bb32e9aa`).
+2. **DONE — A2-001 zero, reviewed rather than allowlisted.** `context.Time.Tick` in
+   `SimulationEventRouter.BeginTick` is exactly the "SimTime on SimContext" remedy the rule's own
+   `instead` column prescribes; the finding was the pattern's over-breadth. The TIME pattern is
+   refined to `(^|[^.\w])Time[ \t]*\.` in both the real and fixture `forbidden-apis.tsv` (bare
+   `Time.` still fails; member access `x.Time.` passes; fully-qualified `UnityEngine.Time` still
+   fails via ENGINE). The valid fixture now contains a `context.Time.Tick` usage, so reverting
+   the pattern breaks `--self-test`. Self-test is back to its pre-existing 2-failure baseline
+   (the deferred SimConfig restatement pair only).
+3. **DONE — `SimulationSessionCapabilities` exists and is wired.**
+   `Assets/Scripts/Runtime/Simulation/SimulationSessionCapabilities.cs` is the single
+   construction site: one `CommittedEventLog`, one `SimulationEventRouter` over it, one
+   `EntityLifecycleService`/`PredictedArtifactRegistry` over one shared validated backend, the
+   `CommitAdapterSystem` draining the same log, and the `LocalCuePolicy` with bounds derived
+   from `CommittedEventProtocol` (never chosen). `SimulationHostBootstrap.BindSession` gained a
+   required-bundle overload that installs Router/Lifecycle on the context factory and registers
+   the commit adapter as the fifth system; the 4-argument overload is documented as the explicit
+   no-event composition and keeps its throwing `C1Unavailable*` placeholders.
+   `PhaseC1SimulationHostPlayModeTests` is untouched — its four-system expectation remains true
+   for the composition it binds. New coverage: `C4SessionCapabilitiesTests` (6 EditMode tests —
+   null seams, missing-handler rejection, baseline reset, same-log flow, a five-system host tick
+   committing an emitted event end-to-end, and bootstrap null-bundle rejection).
+
+Also fixed in-lane: `CommitAdapterSystem.RequiredEventTypes` demoted from a static readonly
+array to a constructor local, clearing the `StaticResetTests` mutable-static finding.
+
+Evidence at this checkpoint: EditMode 375 tests, job `50b2fc0ffede473993566dba4687585d`, red set
+exactly the blessed ledger rows; PlayMode 31 tests, job `db13f8455da14b89b8973cd69a3d88fd`, the
+four blessed reds only; `Tools/check-simulation-boundary.sh` reports A2-001 ×0, A2-002 ×0,
+A2-006 ×2 (deferred by design) plus the feel-test fallout below; `Tools/boundary/boundary check`
+attributes every above-baseline finding to `Runtime/AI/**` (bots lane), none to this lane's files.
+
+Test-ledger hygiene: the `*StableContentId*` expected-failure glob matched the failure MESSAGE
+rather than the test id and was corrected to `*WeaponControllerEvidenceOverrideTests*`; the four
+PlayMode known reds and the `RegistriesReset` registry audit are now blessed by exact id.
+
+**Boundary fallout SINCE the pause, introduced by the feel-test lane — triaged on resume:**
+
+- A2-003 ×3 — CLOSED 2026-08-02 through the live editor's own serializer
+  (`PrefabUtility.LoadPrefabContents`/`SaveAsPrefabAsset`): `Player.prefab` carries
+  `NetworkEntityPolicyAuthoring` again (stableContentId 7001, cells per its row), and
+  `Vehicle_R35`/`Vehicle_Sparrow` are registered as 7002/7003 with components and
+  `network-prefabs.tsv` rows. The vehicle cells mirror Player
+  (Server/ServerOnly/StateSnapshots/MatchScoped/Public/ServerSpawned/Always — VehicleStation
+  spawns them at runtime; nothing predicts vehicles today; §C12 argues Always for fast flyers)
+  and are FLAGGED IN THEIR ROW NOTES for feel-test/multiplayer review before the C4 freeze.
+- A2-005 ×2 — OPEN BY DESIGN: `R35.asset`/`Sparrow.asset` need `Unclassified` manifest rows
+  (next free 4003/4004), but `unclassified-content-baseline` fails on any increase — that ratchet
+  exists to force the SimulationContentKind conversation, so these rows belong to the
+  canonical-manifest closure (acceptance queue item 2), not a quiet baseline bump.
+- PlayMode `Walk_ReachesFirewolfFourteenMetresPerSecond` measures 14.26 m/s against the
+  14.0±0.15 contract — a feel-test product decision is needed, not a fixture migration.
+
+The gate therefore stands at exactly its two designed deferrals: A2-005 ×2 (manifest closure)
+and A2-006 ×2 (the single conscious version/golden update after the C2+C3+C4 freeze). Every
+other A2 rule is zero.
+
+4. **DONE — bounded local-cue pump before committed effects.**
+   `Assets/Scripts/Runtime/Presentation/LocalCuePumpSystem.cs` (stable system ID 29,
+   `CommitConfirmedEffects` order −1) drains the router's layer-2b queue through
+   `LocalCuePolicy` strictly before the commit adapter (ID 30, order 0) translates layer 3.
+   The per-tick drain bound is derived (`CommittedEventProtocol.MaxReadyEvents`, the queue's
+   own capacity), which also bounds a re-entrant sink; a replayed tick drains nothing, so a
+   live-recorded cue survives an interleaved rollback and still plays once; sink failures are
+   consumed and counted (`CuesUncorrectable`) because §C5 layer-2b loss is cosmetic, never
+   fatal. Predicted-artifact (2a) pumping is deliberately absent — its payload protocol is C5.
+   The bundle constructs and exposes `CuePump`; `BindSessionCore` registers it, so the event
+   composition is now SIX systems (the no-event/C1 composition stays four —
+   `PhaseC1SimulationHostPlayModeTests` untouched). New `C4LocalCuePumpTests` (7 EditMode
+   tests: null seams, schedule-before-commit via a sealed `SimPipeline`, at-most-once live
+   play, replay survival, duplicate suppression, consumed sink failure, bounded drain against
+   a re-entrant sink). `C4SessionCapabilitiesTests` five-system host test became
+   `HostTicksSixSystemsAndPlaysTheCueBeforeTheCommitUnderTheBundle` with an order-recording
+   sink/handler pair proving cue-before-commit end-to-end under one host tick.
+   Evidence: EditMode 382 tests (375 + 7 new), job `b5c52a69d6504b61b1306195d41ffc4e`,
+   reddiff SAME (the 24 blessed reds only); PlayMode 31 tests, job
+   `a242cd1c909b4cf888279628357fe47c`, reddiff SAME (the 4 blessed reds only); ledger records
+   under `Artifacts/test-ledger/`; both boundary gates unchanged at exactly the two designed
+   deferral pairs (A2-005 ×2, A2-006 ×2; Roslyn ratchet exit 0); console clean modulo the MCP
+   bridge noise line.
+
+5. **DONE — production Unity/NGO lifecycle backend, five concrete handlers, PlayMode
+   host/replay/retransmission coverage.**
+   - `Assets/Scripts/Networking/Simulation/PooledEntityLifecycleBackend.cs` — the production
+     `IEntityLifecycleBackend` over the shared `ObjectPool` + NGO, with `LifecycleEntityTag`
+     carrying stable identity restamped on every pooled rent. §C11 authority matrix fails
+     closed by name (`lifecycle.server_never_predicts`, `lifecycle.owner_not_authoritative`,
+     `lifecycle.role_forbidden`); unknown content, capacity, foreign artifacts, NGO refusals,
+     and partial resets are named rejections. The NGO leg (NetworkObject Spawn/Despawn(false))
+     engages exactly when a listening server session exists; its live-session evidence
+     belongs to the shipping-scene binding after manifest closure. Predicted artifacts are
+     always local-only (§C5 2a). The backend also implements the new
+     `IEntityInstanceResolver` seam over its own active table.
+   - `Assets/Scripts/Simulation/SimulationEventPayloads.cs` — versioned fixed-layout payload
+     codecs (2-byte schema header, little-endian, mm-quantized positions, centi-quantized
+     amounts) for all five committed types. Try-decode with §C13 codes; encode throws.
+     Protocol-surface movement is inside the standing A2-006 deferral for the item-7 freeze.
+   - `Assets/Scripts/Runtime/Presentation/CommittedEventHandlers.cs` — the five concrete §C5
+     translators: DamageDealt→`RaiseDamageDealt`, ObjectDestroyed→resolver→Health→
+     `RaiseObjectDestroyed` (unresolved victim is a loud named failure), ScoreAwarded→
+     `RaiseXpGained`, ObjectiveStateChanged→`RaiseFlagStateChanged`/`RaiseMatchStageChanged`
+     with enum validation, EntityDespawned→at-most-once accounting (despawn execution stays
+     with the lifecycle path; C5 owns emitters).
+   - **Commit-window mechanism** (design decision, recorded): `SimTickScope` gained
+     `EnterCommitWindow`/`IsCommitWindowOpen`, opened only by `CommitAdapterSystem` and
+     `LocalCuePumpSystem` around their drains; the `GameEvents` Editor guard now permits
+     raises inside that window only. Rationale: §C3 makes CommitConfirmedEffects a pipeline
+     stage inside the tick scope, and §C5 makes the commit adapter the one sanctioned
+     translator to the static bus — the sol-C4 proposal's "only commit handlers and
+     presentation callers may raise", delivered as a scoped depth counter that restores on
+     dispose.
+   - `Assets/Scripts/Networking/Simulation/SessionCapabilitiesInstaller.cs` — the production
+     composer: backend + five handlers + bundle, every bound derived from
+     `CommittedEventProtocol` (service 144/64/2048, predicted 256/60). The caller supplies
+     the layer-2b sink. `BuildFromNetworkPrefabs` scans `NetworkEntityPolicyAuthoring` on the
+     NGO prefab list (duplicate stable IDs throw).
+   - asmdefs (serial surface, this lane): `Tarsiege.Networking` gained the
+     `Tarsiege.Simulation.Unity` reference the backend seam requires (permitted direction,
+     no cycle); `Tarsiege.Tests.PlayMode` gained `Tarsiege.Networking`.
+   - Tests: `C4ProductionBackendTests` (12 EditMode — authority matrix, pooled identity
+     restamping, unknown content, predicted merge/cancel promotion, foreign rejection,
+     session-reset teardown, payload codec roundtrips + envelope rejections, all five
+     handler translations, installer null seams).
+     `C4ProductionLifecyclePlayModeTests` (1 PlayMode) binds the production bundle through
+     the real `SimulationHostBootstrap.BindSession` (7 systems with the test emitter), and in
+     one session proves: spawn through the production backend inside a host tick; all five
+     production handlers translating exactly once; the layer-2b cue playing exactly once;
+     triple retransmission of every committed event → `DuplicateSuppressed`, zero re-raises;
+     replay-mode re-recording behind the frontier → rejected, zero re-raises; despawn through
+     the service returning the pooled instance with resolver removal.
+   - Evidence: EditMode 394 tests, job `e89613fb78ff491a9c5d652bf2403aa3`, reddiff SAME (25
+     reds — the 24 blessed plus one newly blessed cross-lane row, below); PlayMode 32 tests,
+     job `7a7424ec4a9c445d8710b158f99c23a9`, reddiff SAME (the 4 blessed reds only);
+     `Tools/check-simulation-boundary.sh` still exactly A2-005 ×2 + A2-006 ×2, zero new
+     findings (payload/scope surface fully classified).
+
+**Concurrent-writer contention observed 2026-08-02 ~14:38–14:56 (this stretch, lease held
+by `claude-fable-multiplayer`):** another session wrote into the shared worktree mid-run —
+`DevHud.cs` created 14:38 (untracked), `FlagShieldVisual.cs`/`MatchDirector.cs` 14:55,
+`CarryableFlag.cs`/`HudScreen.cs` 14:56 — and its `SM_background_building_04_LOD*` imports
+cooked through this lane's leased editor. Consequences, preserved not fixed:
+
+- `StaticResetTests.EveryMutableStaticInTheRuntimeAssemblyIsResetOrJustified` went red on
+  their two new unreset statics (`DevHud._enabled`, `HudScreen.WpByDistance`). Blessed by
+  exact id, owner `feel-test`, expiry 2026-08-09 — remove the row when their lane adds
+  SubsystemRegistration resets.
+- `Tools/boundary/boundary check` now exits 1 with 17 above-baseline findings, all in
+  `Runtime/AI/**` (bots lane) and the 14:55–14:56 feel-test files (`MatchDirector` 17 vs 16
+  allowed GameEvents, `CarryableFlag` +2 `Time.time` +1 `Notify`, `FlagShieldVisual` +3).
+  None are in this lane's files; the morning pre-work run exited 0. Do not
+  `baseline --update` — that would absorb their regressions.
+
+6. **DONE — pack deployables on durable entity identity; pool is a documented bridge.**
+   The user resumed the lane after the concurrent feel-test session finished (it was a
+   bug-fix pass; it also added the missing static resets — the temporary blessed ledger
+   row was removed once `EveryMutableStatic…` went green again — and cleared its three
+   boundary-ratchet regressions).
+   - `Assets/Scripts/Simulation/SimulationSpawnedEntityIds.cs` — deterministic identity
+     for simulation-spawned entities: entity id = FNV(owner, deploySequence) under
+     namespace bit 50 (replay re-derives the identical id); request sequence =
+     FNV(owner, deploySequence, TICK), owner-salted because the lifecycle service dedups
+     on sequence alone, tick-salted so a post-rollback request can never collide with
+     history — the second property was DISCOVERED by the rollback test refusing with
+     `request_sequence_conflict` when the restored counter re-derived a spent sequence.
+   - `PackControllerState` schema v2→v3 (codec 21→102 bytes, fixed layout): captures
+     `DeploySequence`, `SatchelEntity`, and up to `MaxDeployedEntities` (8) oldest-first
+     deployed ids; validation rejects overflow/zero/duplicate ids and non-zero padding.
+     The declared C3 restore gap is CLOSED for bound spawns; the fail-closed gate now
+     guards only identity-less legacy spawns (`C3PackControllerTests` gate test reworked
+     to the satchel field and renamed `IdentityLessLiveDeployablesStillFailClosed`).
+   - `PackController`: `BindEntityLifecycle(lifecycle, resolver, owner)` seam (the
+     bootstrap binds it in `RegisterAvatar`/`AdoptOfflineAvatars` when the event bundle
+     carries a resolver); bound `Deploy` spawns through `IEntityLifecycle` with derived
+     ids and positions the resolved pooled instance; over-cap eviction, satchel
+     detonation, and restore-reconciliation despawn through the same helper
+     (`lifecycle.entity_not_active` tolerated — a rollback may have got there first);
+     restore rebuilds tracking from captured ids via the resolver, despawns live bound
+     entries absent from the restored set (rollback across a spawn un-spawns it), and
+     resets the deploy counter only AFTER reconciliation. Deploys ride the input path
+     until C5/D migrate them onto commands — recorded seam: a replay-driven re-deploy
+     that dedups to a despawned entity throws loudly for D to own.
+   - `PackDeployableCatalog` (Runtime): deployable content id = the deploying pack's
+     frozen stable id (1:1 via `deployPrefabName`, no invented registry rows);
+     fail-closed on unregistered packs/missing prefabs;
+     `PooledEntityLifecycleBackend.FromNetworkPrefabs` gained an `additionalContent`
+     merge (duplicates throw). The bundle exposes `InstanceResolver`.
+   - `ObjectPool` carries the bridge contract in its doc: the production backend is the
+     only gameplay-lifecycle caller; FX/presentation callers stay; the remaining
+     gameplay callers (`Projectile`, `HomingMissile`, `Flare`, `FlareDispenser`,
+     `MatchWorldReset`, `WeaponController`, `ProjectileWeaponDef`) are C5's caller wave.
+     Verified caller inventory matches exactly that set.
+   - Tests: `C4DeployableIdentityTests` (6 EditMode — id determinism incl. the tick-salt
+     property, v3 codec roundtrip + rejections, live-deployable capture/restore with
+     resolvable ids, rollback-across-spawn despawns the spawn and returns the pooled
+     instance, satchel identity capture, legacy unbound capture still throws) and a
+     PlayMode satchel gate (deploy→capture-by-id→detonate despawns through the
+     production backend; the satchel's own blast triggers Health's legacy Destroy — the
+     known §C5 irreversibility C5 removes — so the test asserts gone-from-world, not
+     pooled-return).
+   - Evidence: EditMode 400 tests, job `30f08625c5c74ab9a6041ecb514c1c71`, reddiff SAME
+     (the canonical 24 blessed reds, uncapped); PlayMode 33 tests, job
+     `748b31630afc482d84f43ca0cf765af6`, reddiff SAME (4 blessed reds); A2 gate exactly
+     A2-005 ×2 + A2-006 ×2, all else zero; Roslyn ratchet exit 1 with above-baseline
+     findings now ONLY in `Runtime/AI/**` (bots lane — the feel-test regressions from
+     earlier today are gone), none in this lane's files; console clean modulo runner
+     lifecycle noise and MCP bridge noise.
+
+**Item-7 approval delegation (user directive, 2026-08-02, in chat):** the user is
+travelling and explicitly delegated the freeze approval: "Me approving anything is dumb.
+Have an adversarial reviewer approve it. Unless a human POV is needed, keep me out of
+it." The freeze therefore proceeds behind an ADVERSARIAL REVIEW gate instead of a
+personal sign-off: an independent reviewer attacks the freeze package (surface diff vs
+C2–C4 intent, golden determinism, version arithmetic, the beautiful-lovelace
+merge-or-supersede call, the flagged vehicle rows 7002/7003) and the bump lands only on
+its approval, with the full package and rationale recorded here for post-flight audit.
+The same protocol applies to the manifest-closure enum decision (gate 2).
+
+7. **APPROVED AND STAGED — the C2+C3+C4 freeze awaits one human keystroke.**
+   The adversarial review ran 2026-08-02 (independent agent, read-only, ~58 tool calls)
+   and returned **VERDICT: APPROVE** for exactly this transaction:
+   `SimulationProtocol.Version` 1→2 (Assets/Scripts/Simulation/SimulationPrimitives.cs:219);
+   the golden `SimulationConfigLayout` row `c7ba221535d2a906` → `6b86c1a414fac313`
+   (6th field `DistanceQuantumMillimetres`); one `protocol-history.tsv` append. The
+   reviewer executed the transaction on a scratch tree: it drives A2-006 to 0 with no
+   fourth edit and yields **post-bump fingerprint `0f0d3f1204c9fd4e`, golden sha256
+   `7ec064c4b13009f4c582f72c9a00c57fb8037ceb85f358239be7e12f4ff24d4c`**. Review basis:
+   atom-by-atom surface audit `275a5cc1…`→`ee01f77932ea6949` mapped every moved constant
+   to documented C1–C4/A2 work; message surface confirmed unchanged (3 messages, no new
+   [Rpc]/NetworkVariable); the same-version restatement path is structurally impossible
+   (Assets changed), so bump-and-append is the only legal move.
+
+   **Reviewer decisions (binding under the user's delegation):** (a) the freeze takes
+   **version 2** — the B2_D map §5 "reservation" is a relative schedule, not an
+   allocation registry; every D slot shifts +1 (D-0 becomes 2→3 … D-9 becomes 8→9), and
+   §6.3's "SimulationConfig fields are lane-free" premise is obsolete since the second
+   restatement — the map needs a coordinator pass. (b) **beautiful-lovelace: SUPERSEDED**
+   — zero commits of its own, its same-version restatement can never satisfy condition 2
+   again, and its only deliverable regenerates from source; worktree removal stays a
+   human act. (c) **Vehicle rows 7002/7003: accepted for this freeze** — the flagged
+   review is hereby performed; policy rows are outside the A2-006 surface, so a Phase F
+   predicted-driving flip rides its own bump; disposition recorded here because the TSV
+   rows are append-only. Recorded concerns: the pinned pre-A2 fingerprint `275a5cc1…`
+   matches no reachable commit (the 5cafbc4 squash absorbed the delta; compensated by
+   the A2 report and the contemporaneous pause record) and the approval is
+   freshness-scoped. Corrections to earlier records in this file: `SimulationConfig`
+   lives in SimulationPrimitives.cs (not SimulationCapabilities.cs), and
+   SimulationEventRouter.cs is UNMODIFIED vs `5331890`.
+
+   **Execution state:** the agent-side write was attempted and the deny-list on
+   `Tools/boundary/a2/golden/**` / `protocol-history.tsv` blocked it mechanically —
+   by design (reviewer finding 10); no circumvention was attempted, and the tree was
+   reverted to the canonical deferred state (verified triple: version 1,
+   `ee01f77932ea6949`, `23451cf385691f51…`). The entire approved transaction is staged as
+   **`Tools/session/apply-c4-freeze.sh`** — it refuses to run if the tree moved since
+   review (freshness gate, proven fail-closed with a planted broken-checker run: void,
+   exit 2, zero writes), applies the three edits, requires the reviewer's exact pinned
+   outcome, appends the history row, and re-runs the gate expecting A2-006 = 0. Running
+   that script IS the blessing. Afterwards: full EditMode+PlayMode suites + reddiff
+   (expect SAME), then manifest closure (acceptance queue 2) unblocks C1's
+   shipping-scene binding.
+
+   **EXECUTED 2026-08-02 by the user** (`bash Tools/session/apply-c4-freeze.sh` →
+   `"verdict":"frozen"`). Post-freeze verification through the leased editor:
+   - Live triple matches the reviewer's pinned outcome exactly: version 2,
+     fingerprint `0f0d3f1204c9fd4e`, golden sha `7ec064c4b13009f4c582f72c9a00c57f…`;
+     history row 2 appended.
+   - `Tools/check-simulation-boundary.sh`: **A2-006 = 0** (both deferred findings
+     cleared); the gate now stands at A2-005 ×2 only (the manifest-closure pair).
+   - `TarsiegeProtocolTests.CompatibilityVersions_ArePositiveAndPinned` fired on the
+     bump exactly as designed (`TarsiegeProtocol.Version` is a passthrough of
+     `SimulationProtocol.Version`); the pin was consciously moved 1→2 citing history
+     row 2 — the one companion edit the freeze plan missed, now recorded.
+   - EditMode 400 tests, job `7c5ec09274ae4849bcbd1c9cedee7fb7`, reddiff SAME (the
+     canonical 24); PlayMode 33 tests, job `a0be85bc9f724a58bb62fca7eca9d8ee`,
+     reddiff SAME (the 4 blessed). Console clean modulo MCP bridge noise.
+
+   **The C4 checkpoint is closed end to end.** Next serial item: canonical-manifest
+   closure (acceptance queue 2) — the two A2-005 vehicle rows (4003/4004 via
+   `id_alloc.py`), the `SimulationContentKind`/`unclassified-content-baseline`
+   decision (adversarial-review gated per the standing delegation), permanent collider
+   identity, generated golden manifest, and the common runtime binding that closes
+   C1's shipping-scene composition gate. Then StructureShatter hardening, C5, C6.
+
 ## Integrated commits already on `master`
 
 | Commit | Accepted output |
@@ -160,8 +456,9 @@ are the exact next composition seams; do not interpret the green C4 core tests a
 
 ## Boundary and protocol state
 
-At the final 2026-08-02 pause, after the C4 foundation import,
-`Tools/check-simulation-boundary.sh` reports:
+SUPERSEDED on resume — see "Resume record — 2026-08-02" above for current numbers. Historical
+state at the final 2026-08-02 pause, after the C4 foundation import,
+`Tools/check-simulation-boundary.sh` reported:
 
 - A2-001: one C4 `SimulationEventRouter.BeginTick` finding requiring review
 - A2-002: twelve unclassified C4 internal fields

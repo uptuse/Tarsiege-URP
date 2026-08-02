@@ -4,19 +4,21 @@
 
 Prefabs in `Assets/ThirdParty/Weapons/_FeelTest/Resources/FeelTestGuns` (gitignored, re-forgeable). In the sandbox: `]`/`[` cycle guns, `\` stock, `P` steps animation states, `-`/`=` nudge the 1P forward offset.
 
+The harness is dev-gated (playtest F0002: its banner leaked into the player HUD): set `TARSIEGE_DEV_HUD=1` (or launch with `-devhud`) or GunFeelTestDirector never spawns.
+
 | Gun | Model | Materials | Tris | Animations |
 |---|---|---|---|---|
 | sci-fi-gun | Sci-fi Gun.fbx | 21 | 79,434 | none |
 | sci-fi-gun-2 | model.dae | 1 | 3,200 | none |
 | sci-fi-gun-3 | gun.fbx | 5 | 25,968 | none |
 | amk-48-lazer-gun | amk-48-lazer-gun.fbx | 33 | 2,786,442 | Cylinder.033|Cylinder.033Action.001, Cylinder.033|Cylinder.033Action.002 |
-| futuristic-sub-machine-gun | fustric submachine gun.obj | 3 | 1,909 | none |
+| futuristic-sub-machine-gun | fustric submachine gun.obj | 1 | 1,909 | none |
 | rifle-gun | rifle-gun.fbx | 1 | 31,162 | none |
 | sci-fi-m254-gun-high-poly | sci fi m254 gun - high poly.obj | 1 | 73,081 | none |
 | glorious-blaze-krm | glorious-blaze-krm.fbx | 18 | 9,978 | none |
 | vesper-burst-fire-machine-gun-marine-edition | fecc38d3603248c8a5901374b6deb11e.fbx.fbx | 1 | 10,814 | none |
-| renegade-rail-gun | Elite_Rail_Gun.fbx | 10 | 16,286 | none |
-| nexus-rail-gun | Elite_Rail_Gun.fbx | 8 | 16,286 | none |
+| renegade-rail-gun | Elite_Rail_Gun.fbx | 5 | 16,286 | none |
+| nexus-rail-gun | Elite_Rail_Gun.fbx | 4 | 16,286 | none |
 | viperfang-blaster-gun | model.dae | 1 | 6,860 | none |
 | sci-fi-fusion-plasma-gun | Low_Poly_Tris.fbx | 1 | 10,456 | none |
 | gun-fs-9-cranium | Cranium FS9.obj | 6 | 31,463 | none |
@@ -24,15 +26,15 @@ Prefabs in `Assets/ThirdParty/Weapons/_FeelTest/Resources/FeelTestGuns` (gitigno
 | taitanfall2-gun | taitanfall2-gun.fbx | 14 | 441,723 | none |
 | rail-gun | model.dae | 2 | 18,634 | none |
 | gun-repulzer | model.dae | 1 | 404,150 | none |
-| sci-fi-weapon-gameready-gun-rifle | sci-fi-weapon-gameready-gun-rifle.fbx | 16 | 28,026 | Empty.001|Empty.001Action |
+| sci-fi-weapon-gameready-gun-rifle | sci-fi-weapon-gameready-gun-rifle.fbx | 13 | 28,026 | Empty.001|Empty.001Action |
 | launcher-x | model.dae | 1 | 7,958 | none |
 | bloodsport-gun | Bloodsport gun.fbx | 0 | 55,270 | Take 001 |
 | tech-gun | tech-gun.fbx | 0 | 107,396 | none |
 | gun12 | gun12.fbx | 0 | 117,460 | none |
 | retro-proj | retro-proj.fbx | 0 | 120,392 | none |
 | minigun-m-134 | Minigun_M-134.fbx | 1 | 32,202 | Minigun_Rig|Rotation |
-| heavy-assault-rifle | heavy-assault-rifle.fbx | 2 | 47,261 | AnimationRing|Cylinder.010Action.004 |
-| jawbone-scifi-submachine-gun-game-model-study | 01_JawBone_18_lowpolly.obj | 3 | 10,249 | none |
+| heavy-assault-rifle | heavy-assault-rifle.fbx | 1 | 47,261 | AnimationRing|Cylinder.010Action.004 |
+| jawbone-scifi-submachine-gun-game-model-study | 01_JawBone_18_lowpolly.obj | 2 | 10,249 | none |
 | sci-fi-sniper-rifle | sniperTSR.fbx | 1 | 31,152 | none |
-| scifi-futuristic-gun-weapon-3d-model | Scifi-Gun.fbx | 4 | 59,352 | desirefx.me_001|desirefx.me_001|Take 001|BaseLayer, desirefx.me_001|desirefx.me_002|Take 001|BaseLayer, desirefx.me_002|desirefx.me_001|Take 001|BaseLayer, desirefx.me_002|desirefx.me_002|Take 001|BaseLayer |
-| semi-sci-fi-assault-rifle-free | Test low.FBX | 6 | 94,930 | none |
+| scifi-futuristic-gun-weapon-3d-model | Scifi-Gun.fbx | 1 | 59,352 | desirefx.me_001|desirefx.me_001|Take 001|BaseLayer, desirefx.me_001|desirefx.me_002|Take 001|BaseLayer, desirefx.me_002|desirefx.me_001|Take 001|BaseLayer, desirefx.me_002|desirefx.me_002|Take 001|BaseLayer |
+| semi-sci-fi-assault-rifle-free | Test low.FBX | 5 | 94,930 | none |

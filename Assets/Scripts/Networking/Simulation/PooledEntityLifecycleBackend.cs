@@ -1,0 +1,425 @@
+using System;
+using System.Collections.Generic;
+using Tarsiege.Simulation;
+using Tarsiege.SimulationUnity;
+using Unity.Netcode;
+using UnityEngine;
+using EntityId = Tarsiege.Simulation.EntityId;
+
+namespace Tarsiege.Networking
+{
+    /// <summary>
+    /// Stable simulation identity carried by every backend-spawned instance. The
+    /// identity lives here, stamped fresh on every pooled rent, so pooled
+    /// <see cref="GameObject"/> reuse never leaks a previous entity's identity — the
+    /// §C6 "integrates pooling without changing network identity" requirement made
+    /// concrete.
+    /// </summary>
+    [DisallowMultipleComponent]
+    public sealed class LifecycleEntityTag : MonoBehaviour, IEntityLifecycleInstance, IPredictedArtifact
+    {
+        [SimField(SimFieldClass.Presentation)]
+        EntityId _entity;
+        [SimField(SimFieldClass.Presentation)]
+        PredictionId _prediction;
+        [SimField(SimFieldClass.Presentation)]
+        StableContentId _content;
+        [SimField(SimFieldClass.Presentation)]
+        bool _alive;
+
+        public EntityId EntityId => _entity;
+        public PredictionId PredictionId => _prediction;
+        public StableContentId ContentId => _content;
+        public bool IsAlive => _alive && this != null;
+
+        internal void BindAuthoritative(EntityId entity, StableContentId content)
+        {
+            _entity = entity;
+            _prediction = default;
+            _content = content;
+            _alive = true;
+        }
+
+        internal void BindPredicted(PredictionId prediction, StableContentId content)
+        {
+            _entity = default;
+            _prediction = prediction;
+            _content = content;
+            _alive = true;
+        }
+
+        internal void PromoteToAuthoritative(EntityId entity) => _entity = entity;
+
+        internal void MarkDead()
+        {
+            _alive = false;
+            _entity = default;
+            _prediction = default;
+        }
+    }
+
+    /// <summary>
+    /// C4 checkpoint item 5: the production <see cref="IEntityLifecycleBackend"/> over
+    /// the shared <see cref="ObjectPool"/> and Unity Netcode. Authoritative spawns go
+    /// through the pool and — exactly when a server NGO session is listening and the
+    /// prefab carries a <see cref="NetworkObject"/> — through NGO spawn/despawn.
+    /// Predicted spawns are always local-only artifacts (§C5 layer 2a); a predicting
+    /// client never calls NGO. Authority is validated per §C11: the server never
+    /// predicts, an owning client never spawns or despawns authoritatively, and an
+    /// observer gets nothing.
+    ///
+    /// <para>Every seam fails closed by name: unknown content, capacity, a foreign
+    /// artifact, an NGO refusal, or a partial session reset are stable §C13 codes,
+    /// never a plausible success.</para>
+    /// </summary>
+    public sealed class PooledEntityLifecycleBackend : IEntityLifecycleBackend, IEntityInstanceResolver
+    {
+        struct Slot
+        {
+            [SimField(SimFieldClass.Presentation)] public bool Used;
+            [SimField(SimFieldClass.Presentation)] public LifecycleEntityTag Tag;
+            [SimField(SimFieldClass.Presentation)] public bool NgoSpawned;
+            [SimField(SimFieldClass.Presentation)] public bool Predicted;
+        }
+
+        [SimField(SimFieldClass.SimConfig)]
+        readonly Dictionary<uint, GameObject> _prefabsByContent;
+        [SimField(SimFieldClass.Presentation)]
+        readonly Slot[] _slots;
+        [SimField(SimFieldClass.Presentation)]
+        SimTick _baseline;
+
+        public PooledEntityLifecycleBackend(
+            IReadOnlyDictionary<uint, GameObject> prefabsByContent,
+            int maxTrackedInstances)
+        {
+            if (prefabsByContent == null)
+                throw new ArgumentNullException(nameof(prefabsByContent));
+            if (maxTrackedInstances < 1)
+                throw new ArgumentOutOfRangeException(nameof(maxTrackedInstances));
+
+            _prefabsByContent = new Dictionary<uint, GameObject>(prefabsByContent.Count);
+            foreach (KeyValuePair<uint, GameObject> pair in prefabsByContent)
+            {
+                if (pair.Key == 0U)
+                    throw new ArgumentException(
+                        "Stable content ID zero is reserved.", nameof(prefabsByContent));
+                if (pair.Value == null)
+                    throw new ArgumentException(
+                        $"Content {pair.Key} maps to a null prefab.", nameof(prefabsByContent));
+                _prefabsByContent.Add(pair.Key, pair.Value);
+            }
+
+            _slots = new Slot[maxTrackedInstances];
+        }
+
+        /// <summary>
+        /// Builds the catalog from the NGO prefab list: every registered network prefab
+        /// carrying a <see cref="NetworkEntityPolicyAuthoring"/> contributes its stable
+        /// content ID. <paramref name="additionalContent"/> merges non-network-prefab
+        /// content (pack deployables via <see cref="PackDeployableCatalog"/>); any
+        /// duplicate ID is a configuration defect and throws.
+        /// </summary>
+        public static PooledEntityLifecycleBackend FromNetworkPrefabs(
+            NetworkManager manager,
+            int maxTrackedInstances = CommittedEventProtocol.MaxLifecycleJournalEntries,
+            IReadOnlyDictionary<uint, GameObject> additionalContent = null)
+        {
+            if (manager == null) throw new ArgumentNullException(nameof(manager));
+
+            var catalog = new Dictionary<uint, GameObject>();
+            IReadOnlyList<NetworkPrefab> prefabs = manager.NetworkConfig.Prefabs.Prefabs;
+            for (int i = 0; i < prefabs.Count; i++)
+            {
+                GameObject prefab = prefabs[i]?.Prefab;
+                if (prefab == null) continue;
+                var authoring = prefab.GetComponent<NetworkEntityPolicyAuthoring>();
+                if (authoring == null) continue;
+                if (catalog.ContainsKey(authoring.StableContentId))
+                    throw new InvalidOperationException(
+                        $"Duplicate stable content ID {authoring.StableContentId} in the network prefab list.");
+                catalog.Add(authoring.StableContentId, prefab);
+            }
+
+            if (additionalContent != null)
+            {
+                foreach (KeyValuePair<uint, GameObject> pair in additionalContent)
+                {
+                    if (catalog.ContainsKey(pair.Key))
+                        throw new InvalidOperationException(
+                            $"Additional content ID {pair.Key} collides with a network prefab.");
+                    catalog.Add(pair.Key, pair.Value);
+                }
+            }
+
+            return new PooledEntityLifecycleBackend(catalog, maxTrackedInstances);
+        }
+
+        public int TrackedCount
+        {
+            get
+            {
+                int count = 0;
+                for (int i = 0; i < _slots.Length; i++)
+                    if (_slots[i].Used) count++;
+                return count;
+            }
+        }
+
+        public PredictedArtifactBackendCapabilities PredictedCapabilities =>
+            PredictedArtifactBackendCapabilities.Required;
+
+        public EntityLifecycleBackendCapabilities LifecycleCapabilities =>
+            EntityLifecycleBackendCapabilities.Required;
+
+        public bool IsAuthorized(
+            SimulationAuthority authority,
+            in EntityLifecycleRequest request,
+            out string rejectionCode)
+        {
+            bool predictedRequest = request.Prediction.HasValue;
+            switch (authority)
+            {
+                case SimulationAuthority.Server:
+                    // §C11: authority never predicts — a server-side predicted spawn,
+                    // merge, or cancel is a role violation, not a supported path.
+                    if (predictedRequest)
+                        return Fail("lifecycle.server_never_predicts", out rejectionCode);
+                    rejectionCode = string.Empty;
+                    return true;
+
+                case SimulationAuthority.PredictingOwner:
+                    if (!predictedRequest)
+                        return Fail("lifecycle.owner_not_authoritative", out rejectionCode);
+                    rejectionCode = string.Empty;
+                    return true;
+
+                default:
+                    return Fail("lifecycle.role_forbidden", out rejectionCode);
+            }
+        }
+
+        public bool TrySpawnAuthoritative(
+            in EntityLifecycleRequest request,
+            out IEntityLifecycleInstance instance,
+            out string rejectionCode)
+        {
+            instance = null;
+            if (!TryRent(request.Content, false, out int slot, out LifecycleEntityTag tag,
+                    out rejectionCode))
+                return false;
+
+            tag.BindAuthoritative(request.Entity, request.Content);
+
+            // The NGO leg runs exactly when a server session is live and the prefab is a
+            // network object. An offline host (no listening NetworkManager) is the
+            // explicit local-only composition, not a silent downgrade.
+            NetworkManager manager = NetworkManager.Singleton;
+            if (manager != null && manager.IsListening && manager.IsServer)
+            {
+                var networkObject = tag.GetComponent<NetworkObject>();
+                if (networkObject != null && !networkObject.IsSpawned)
+                {
+                    try
+                    {
+                        networkObject.Spawn();
+                        _slots[slot].NgoSpawned = true;
+                    }
+                    catch (Exception)
+                    {
+                        ReleaseSlot(slot);
+                        return Fail("lifecycle.ngo_spawn_failed", out rejectionCode);
+                    }
+                }
+            }
+
+            instance = tag;
+            rejectionCode = string.Empty;
+            return true;
+        }
+
+        public bool TrySpawnPredicted(
+            in EntityLifecycleRequest request,
+            out IPredictedArtifact artifact,
+            out string rejectionCode)
+        {
+            artifact = null;
+            if (!request.Prediction.HasValue)
+                return Fail("lifecycle.prediction_required", out rejectionCode);
+            if (!TryRent(request.Content, true, out _, out LifecycleEntityTag tag,
+                    out rejectionCode))
+                return false;
+
+            tag.BindPredicted(request.Prediction.Value, request.Content);
+            artifact = tag;
+            rejectionCode = string.Empty;
+            return true;
+        }
+
+        public bool TryMerge(
+            IPredictedArtifact artifact,
+            EntityId authoritativeEntity,
+            out IEntityLifecycleInstance merged,
+            out string rejectionCode)
+        {
+            merged = null;
+            int slot = FindSlot(artifact as LifecycleEntityTag, true);
+            if (slot < 0)
+                return Fail("lifecycle.foreign_artifact", out rejectionCode);
+
+            LifecycleEntityTag tag = _slots[slot].Tag;
+            if (!tag.IsAlive)
+                return Fail("lifecycle.artifact_dead", out rejectionCode);
+
+            tag.PromoteToAuthoritative(authoritativeEntity);
+            _slots[slot].Predicted = false;
+            merged = tag;
+            rejectionCode = string.Empty;
+            return true;
+        }
+
+        public bool TryCancel(IPredictedArtifact artifact, out string rejectionCode)
+        {
+            int slot = FindSlot(artifact as LifecycleEntityTag, true);
+            if (slot < 0)
+                return Fail("lifecycle.foreign_artifact", out rejectionCode);
+
+            ReleaseSlot(slot);
+            rejectionCode = string.Empty;
+            return true;
+        }
+
+        public bool TryDespawn(IEntityLifecycleInstance instance, out string rejectionCode)
+        {
+            int slot = FindSlot(instance as LifecycleEntityTag, false);
+            if (slot < 0)
+                return Fail("lifecycle.foreign_instance", out rejectionCode);
+
+            if (!TryReleaseNetworked(slot))
+                return Fail("lifecycle.ngo_despawn_failed", out rejectionCode);
+
+            ReleaseSlot(slot);
+            rejectionCode = string.Empty;
+            return true;
+        }
+
+        public bool TryResetSession(SimTick baseline, out string rejectionCode)
+        {
+            bool complete = true;
+            for (int i = 0; i < _slots.Length; i++)
+            {
+                if (!_slots[i].Used) continue;
+                if (!TryReleaseNetworked(i))
+                {
+                    complete = false;
+                    continue;
+                }
+                ReleaseSlot(i);
+            }
+
+            if (!complete)
+                return Fail("lifecycle.reset_incomplete", out rejectionCode);
+
+            _baseline = baseline;
+            rejectionCode = string.Empty;
+            return true;
+        }
+
+        public bool TryResolve(EntityId entity, out IEntityLifecycleInstance instance)
+        {
+            instance = null;
+            if (entity.Value == 0UL) return false;
+            for (int i = 0; i < _slots.Length; i++)
+            {
+                if (!_slots[i].Used || _slots[i].Predicted) continue;
+                LifecycleEntityTag tag = _slots[i].Tag;
+                if (tag == null || !tag.IsAlive || !tag.EntityId.Equals(entity)) continue;
+                instance = tag;
+                return true;
+            }
+            return false;
+        }
+
+        // ----------------------------------------------------------------- internals
+
+        bool TryRent(
+            StableContentId content,
+            bool predicted,
+            out int slot,
+            out LifecycleEntityTag tag,
+            out string rejectionCode)
+        {
+            slot = -1;
+            tag = null;
+            if (!_prefabsByContent.TryGetValue(content.Value, out GameObject prefab))
+                return Fail("lifecycle.unknown_content", out rejectionCode);
+
+            for (int i = 0; i < _slots.Length; i++)
+            {
+                // A scene teardown may have destroyed a pooled instance under a live
+                // slot; reclaim it rather than leaking the slot forever.
+                if (_slots[i].Used && _slots[i].Tag == null) _slots[i] = default;
+                if (!_slots[i].Used && slot < 0) slot = i;
+            }
+            if (slot < 0)
+                return Fail("lifecycle.backend_capacity", out rejectionCode);
+
+            GameObject rented = ObjectPool.Rent(prefab, Vector3.zero, Quaternion.identity);
+            if (rented == null)
+                return Fail("lifecycle.rent_failed", out rejectionCode);
+
+            tag = rented.GetComponent<LifecycleEntityTag>();
+            if (tag == null) tag = rented.AddComponent<LifecycleEntityTag>();
+
+            _slots[slot].Used = true;
+            _slots[slot].Tag = tag;
+            _slots[slot].NgoSpawned = false;
+            _slots[slot].Predicted = predicted;
+            rejectionCode = string.Empty;
+            return true;
+        }
+
+        bool TryReleaseNetworked(int slot)
+        {
+            if (!_slots[slot].NgoSpawned) return true;
+            LifecycleEntityTag tag = _slots[slot].Tag;
+            if (tag == null) return true;
+            var networkObject = tag.GetComponent<NetworkObject>();
+            if (networkObject == null || !networkObject.IsSpawned) return true;
+            try
+            {
+                networkObject.Despawn(false);
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        void ReleaseSlot(int slot)
+        {
+            LifecycleEntityTag tag = _slots[slot].Tag;
+            _slots[slot] = default;
+            if (tag == null) return;
+            tag.MarkDead();
+            ObjectPool.Return(tag.gameObject);
+        }
+
+        int FindSlot(LifecycleEntityTag tag, bool predicted)
+        {
+            if (tag == null) return -1;
+            for (int i = 0; i < _slots.Length; i++)
+                if (_slots[i].Used && _slots[i].Predicted == predicted &&
+                    ReferenceEquals(_slots[i].Tag, tag))
+                    return i;
+            return -1;
+        }
+
+        static bool Fail(string value, out string code)
+        {
+            code = value;
+            return false;
+        }
+    }
+}

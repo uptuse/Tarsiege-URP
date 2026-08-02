@@ -145,7 +145,8 @@ namespace Tarsiege
                 _avatar.cameraRig != null ? _avatar.cameraRig.forward : _avatar.transform.forward,
                 solution - eye);
             intent.Fire = reacted && recentlySeen && error < skill.fireConeDegrees &&
-                          !FriendlyInFireLine(view.MyTeam, eye, aim);
+                          !TargetFilter.FriendlyInFireLane(view.MyTeam,
+                              _avatar.transform.root, eye, aim);
             return true;
         }
 
@@ -172,40 +173,14 @@ namespace Tarsiege
             float error = Vector3.Angle(
                 _avatar.cameraRig != null ? _avatar.cameraRig.forward : _avatar.transform.forward,
                 dir);
+            // Hold fire while a friendly stands in the lane. The shared guard
+            // (TargetFilter.FriendlyInFireLane) also screens friendly vehicles,
+            // stations and deployed mines, not just teammates — defender bots
+            // used to grind down their own base shooting through it at targets
+            // beyond (F0035: Shrike, Vehicle Station, a friendly mine).
             intent.Fire = !blocked && error < 4f &&
-                          !FriendlyInFireLine(view.MyTeam, eye, aimPoint);
-        }
-
-        /// <summary>
-        /// Friendly fire is real in this game (Health.ApplyDamage has no team
-        /// gate), and a 16-bot team converging on one objective constantly
-        /// crosses its own fire lanes. Hold fire while a living teammate stands
-        /// inside a 1.5 m corridor along the shot. Registry sweep, no physics —
-        /// runs only on ticks that would otherwise pull the trigger.
-        /// </summary>
-        bool FriendlyInFireLine(Team myTeam, Vector3 eye, Vector3 aim)
-        {
-            Vector3 line = aim - eye;
-            float len = line.magnitude;
-            if (len < 8f) return false; // point-blank duels are their own problem
-            Vector3 dir = line / len;
-
-            var avatars = RegistryOf<PlayerAvatar>.Items;
-            for (int i = 0; i < avatars.Count; i++)
-            {
-                PlayerAvatar a = avatars[i];
-                if (a == null || a == _avatar || a.team != myTeam) continue;
-                if (a.health == null || !a.health.IsAlive) continue;
-
-                Vector3 to = a.transform.position + Vector3.up * 1f - eye;
-                float along = Vector3.Dot(to, dir);
-                // A friendly close to the TARGET no longer screens the shot —
-                // splash there lands on the enemy anyway, and in a 16-a-side brawl
-                // an end-to-end corridor mutes half the team's triggers.
-                if (along < 2f || along > len * 0.85f) continue;
-                if ((to - dir * along).sqrMagnitude < 1.44f) return true;
-            }
-            return false;
+                          !TargetFilter.FriendlyInFireLane(view.MyTeam,
+                              _avatar.transform.root, eye, aimPoint);
         }
 
         Vector3 SolveAim(IBotWorldView view, Vector3 eye, in BotContact contact)

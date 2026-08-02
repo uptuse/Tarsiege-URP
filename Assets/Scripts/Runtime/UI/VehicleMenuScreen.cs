@@ -73,7 +73,9 @@ namespace Tarsiege
 
         void Spawn(VehicleDefinition def)
         {
-            if (_station != null && def != null) _station.SpawnVehicle(def.vehicleId);
+            // Pass the definition itself — the string round-trip through vehicleId broke
+            // for defs whose vehicleId casing did not match their asset name (R35, Sparrow).
+            if (_station != null && def != null) _station.SpawnVehicle(def);
             if (UIRouter.Instance != null) UIRouter.Instance.CloseAll();
         }
     }

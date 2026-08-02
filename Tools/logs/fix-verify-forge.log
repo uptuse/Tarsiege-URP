@@ -1,0 +1,3 @@
+forge: running [ForgeMaterials,ForgeGameAssets,ForgeScene,RunSmoke,ForgeBloodEagle,ForgeShipVisuals] in one boot
+{"verdict":"tool-error","message":"a Unity editor already has this project open (pid 61226); use the in-editor MCP tool tarsiege_forge_run, or close that editor"}
+{"verdict": "pass", "steps": [{"step": "ForgeAudio", "ok": true, "skipped": false, "duration_ms": 5438, "error": null}, {"step": "ForgeGameAssets", "ok": true, "skipped": false, "duration_ms": 296, "error": null}, {"step": "ForgeAesthetics", "ok": true, "skipped": false, "duration_ms": 184, "error": null}, {"step": "ForgePrefabs", "ok": true, "skipped": false, "duration_ms": 1827, "error": null}], "skipped_clean": [], "stamped": ["ForgeGameAssets"]}

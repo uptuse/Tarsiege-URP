@@ -47,15 +47,6 @@ namespace Tarsiege
     {
         public const uint SystemId = 30;
 
-        static readonly ushort[] RequiredEventTypes =
-        {
-            SimulationEventType.DamageDealt,
-            SimulationEventType.ObjectDestroyed,
-            SimulationEventType.EntityDespawned,
-            SimulationEventType.ScoreAwarded,
-            SimulationEventType.ObjectiveStateChanged
-        };
-
         [SimField(SimFieldClass.Presentation)]
         readonly CommittedEventLog _log;
         [SimField(SimFieldClass.Presentation)]
@@ -92,10 +83,21 @@ namespace Tarsiege
                         $"Duplicate committed-event handler {handler.EventType}.");
             }
 
-            for (int i = 0; i < RequiredEventTypes.Length; i++)
-                if (FindHandler(RequiredEventTypes[i]) == null)
+            // A ctor local rather than a static table: StaticResetTests forbids a static
+            // readonly array's mutable interior from carrying state across play sessions,
+            // and this set is read exactly once, here.
+            ushort[] requiredEventTypes =
+            {
+                SimulationEventType.DamageDealt,
+                SimulationEventType.ObjectDestroyed,
+                SimulationEventType.EntityDespawned,
+                SimulationEventType.ScoreAwarded,
+                SimulationEventType.ObjectiveStateChanged
+            };
+            for (int i = 0; i < requiredEventTypes.Length; i++)
+                if (FindHandler(requiredEventTypes[i]) == null)
                     throw new InvalidOperationException(
-                        $"Missing committed-event handler {RequiredEventTypes[i]}.");
+                        $"Missing committed-event handler {requiredEventTypes[i]}.");
         }
 
         public void Tick(in SimContext context)
@@ -110,18 +112,21 @@ namespace Tarsiege
                     "The acknowledged frontier cannot exceed the local simulation tick.");
 
             _log.AdvanceFrontier(acknowledged);
-            while (_log.TryDequeueCommitted(out SimulationEvent simulationEvent))
+            using (SimTickScope.EnterCommitWindow())
             {
-                ICommittedEventHandler handler = FindHandler(simulationEvent.EventType);
-                if (handler == null)
-                    throw new InvalidOperationException(
-                        $"No committed-event handler for type {simulationEvent.EventType}.");
+                while (_log.TryDequeueCommitted(out SimulationEvent simulationEvent))
+                {
+                    ICommittedEventHandler handler = FindHandler(simulationEvent.EventType);
+                    if (handler == null)
+                        throw new InvalidOperationException(
+                            $"No committed-event handler for type {simulationEvent.EventType}.");
 
-                if (!handler.TryApply(simulationEvent, out string code))
-                    throw new InvalidOperationException(
-                        string.IsNullOrEmpty(code)
-                            ? $"Committed-event handler {simulationEvent.EventType} failed."
-                            : code);
+                    if (!handler.TryApply(simulationEvent, out string code))
+                        throw new InvalidOperationException(
+                            string.IsNullOrEmpty(code)
+                                ? $"Committed-event handler {simulationEvent.EventType} failed."
+                                : code);
+                }
             }
         }
 

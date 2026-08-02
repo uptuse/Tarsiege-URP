@@ -21,7 +21,8 @@ namespace Tarsiege
         [HideInInspector] public bool PilotPresent;
 
         public bool Boosting { get; private set; }
-        /// <summary>Metres above ground from the 10 m hover probe; -1 when out of range.</summary>
+        /// <summary>Metres above ground from the downward probe; -1 when nothing below
+        /// within <see cref="AltitudeProbeRange"/> (over the void / off the map).</summary>
         public float Altitude { get; private set; } = -1f;
         public float Speed => _rb != null ? _rb.linearVelocity.magnitude : 0f;
         public Vector3 Velocity => _rb != null ? _rb.linearVelocity : Vector3.zero;
@@ -30,6 +31,23 @@ namespace Tarsiege
         const float HoverAssistAccel = 20f;   // matches |Physics.gravity| (T2-style 20)
         const float ParkedExtraDrag = 1.5f;   // 1/s linear drag so unpiloted vehicles settle
         const float MaxPitch = 80f;
+
+        // Playtest F0027: the ground probe only reached 10 m (the hover-assist band), so
+        // Altitude sat at -1 in flight and the HUD showed ALT 0 m. One long ray serves
+        // both consumers: hover assist fades out within a few metres regardless, and the
+        // HUD gets a real reading at cruise altitude.
+        const float AltitudeProbeRange = 500f;
+
+        // Soft world bounds (playtest S1: a Shrike cruised to x/z 5190, a kilometre
+        // past the terrain edge, with nothing pushing back). Past the terrain rect
+        // + WorldBounds.Margin an inward acceleration ramps in; full push must beat
+        // the strongest outward accel (Shrike thrust 35 + boost 70 = 105 m/s²), so
+        // even a boosting flyer stalls within ~BoundsPushRamp metres and turns
+        // around. Below the void floor the same budget pushes UP (beats gravity
+        // 20), recovering vehicles that tunnelled or dropped off the world edge.
+        const float BoundsPushAccel = 160f;
+        const float BoundsPushBase = 0.25f;   // fraction applied immediately at the boundary
+        const float BoundsPushRamp = 200f;    // m of overshoot to reach full push
 
         Rigidbody _rb;
         EnergyPool _energy;
@@ -131,9 +149,10 @@ namespace Tarsiege
             a += Vector3.up * ((lift > 0f ? def.vertUpAccel : def.vertDownAccel) * lift);
 
             // Hover assist: gravity cancel, full below fullHeight, fading to 0 at fadeHeight.
+            // The same ray also feeds the HUD altimeter (see AltitudeProbeRange).
             Altitude = -1f;
             float assist = 0f;
-            if (Physics.Raycast(_rb.position, Vector3.down, out RaycastHit hit, 10f,
+            if (Physics.Raycast(_rb.position, Vector3.down, out RaycastHit hit, AltitudeProbeRange,
                     GameLayers.GroundMask, QueryTriggerInteraction.Ignore))
             {
                 Altitude = hit.distance;
@@ -159,6 +178,15 @@ namespace Tarsiege
 
             if (!PilotPresent)
                 a -= v * ParkedExtraDrag;
+
+            // Soft world bounds + void floor (see the Bounds* constants above).
+            float overshoot = WorldBounds.Overshoot(_rb.position, out Vector3 inward);
+            if (overshoot > 0f)
+                a += inward * (BoundsPushAccel * Mathf.Lerp(
+                    BoundsPushBase, 1f, Mathf.Clamp01(overshoot / BoundsPushRamp)));
+            if (_rb.position.y < WorldBounds.VoidFloorY)
+                a += Vector3.up * (2f * HoverAssistAccel + BoundsPushAccel *
+                    Mathf.Clamp01((WorldBounds.VoidFloorY - _rb.position.y) / BoundsPushRamp));
 
             _rb.AddForce(a, ForceMode.Acceleration);
         }

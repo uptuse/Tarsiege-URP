@@ -93,6 +93,8 @@ namespace Tarsiege
                 return;
             }
             info.amount *= TypeMultiplier(info.type);
+            if (category == HealthCategory.BaseObject && info.bonusVsStructures > 0f)
+                info.amount *= 1f + info.bonusVsStructures;
             if (info.selfInflicted) info.amount *= 0.5f;
             if (damageModifier != null) info = damageModifier(info);
 

@@ -393,12 +393,37 @@ namespace Tarsiege.EditorBuild
             var area = Group(team + " Flag Area", parent);
             area.transform.SetPositionAndRotation(position, Quaternion.Euler(0f, yaw, 0f));
 
-            FlagPart(PrimitiveType.Cylinder, "Flag Platform", area.transform,
-                new Vector3(0f, 0.15f, 0f), new Vector3(2.8f, 0.15f, 2.8f), floor, true);
+            // Platform collider: NOT the primitive's CapsuleCollider. A capsule under
+            // a squashed non-uniform scale (2.8, 0.15, 2.8) degenerates into a ~1.4 m
+            // radius bulge around the pole — an invisible wall that pinned three flag
+            // carriers on the "lip" in the 2026-08-02 playtest. A convex MeshCollider
+            // on the cylinder mesh matches the visual disc exactly.
+            var platform = FlagPart(PrimitiveType.Cylinder, "Flag Platform", area.transform,
+                new Vector3(0f, 0.15f, 0f), new Vector3(2.8f, 0.15f, 2.8f), floor, false);
+            var platformCol = platform.AddComponent<MeshCollider>();
+            platformCol.sharedMesh = platform.GetComponent<MeshFilter>().sharedMesh;
+            platformCol.convex = true;
             FlagPart(PrimitiveType.Cylinder, "Flag Platform Glow", area.transform,
                 new Vector3(0f, 0.34f, 0f), new Vector3(2.35f, 0.05f, 2.35f), trim, false);
             FlagPart(PrimitiveType.Cylinder, "Flag Pole", area.transform,
                 new Vector3(0f, 3.55f, 0f), new Vector3(0.09f, 3.2f, 0.09f), floor, false);
+
+            // Egress ramps on two opposite sides (playtest S2: flat flag yards give a
+            // walk-speed carrier no ski exit). ~5° prisms from the platform top to the
+            // ground: shallow enough to ski down and to walk up, and they keep the
+            // stand's raised identity instead of flattening it.
+            const float rampLen = 3.6f, rampThick = 0.12f, rampWidth = 2.4f, lipTop = 0.30f;
+            float rampAngle = Mathf.Atan2(lipTop, rampLen) * Mathf.Rad2Deg;
+            for (int side = 0; side < 2; side++)
+            {
+                float sign = side == 0 ? 1f : -1f;
+                var ramp = FlagPart(PrimitiveType.Cube,
+                    side == 0 ? "Flag Ramp E" : "Flag Ramp W", area.transform,
+                    new Vector3(sign * (1.4f + rampLen * 0.5f - 0.25f), lipTop * 0.5f, 0f),
+                    new Vector3(rampLen, rampThick, rampWidth), floor, true);
+                // Slope down and away from the platform edge.
+                ramp.transform.localRotation = Quaternion.Euler(0f, 0f, -sign * rampAngle);
+            }
 
             // Scoring volume + the flag's rest point.
             var standGo = Group("Flag Stand", area.transform);
@@ -427,6 +452,25 @@ namespace Tarsiege.EditorBuild
             var marker = Group("Flag Marker", area.transform);
             marker.transform.localPosition = new Vector3(0f, 6.9f, 0f);
             marker.AddComponent<Waypoint>().label = team + " Flag";
+            // F0029: the waypoint label carries the lock state ("[LOCKED]" while the
+            // owner's power still shields the flag).
+            var lockStatus = marker.AddComponent<FlagLockStatus>();
+            lockStatus.team = team;
+
+            // The lock made visible (F0029): a team-colored energy dome over the
+            // stand while this team's generators keep it powered. Presentation only —
+            // no collider; the authoritative gate stays MatchCore.CanTakeFlagOf,
+            // which reads the same POWER state FlagShieldVisual mirrors. Sphere r4.5
+            // centred at y 3.4 wraps platform, pole and banner with air to spare.
+            var shieldMat = AssetDatabase.LoadAssetAtPath<Material>(
+                "Assets/Materials/M_FlagShield.mat");
+            if (shieldMat == null)
+                shieldMat = AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/M_Glass.mat");
+            var dome = FlagPart(PrimitiveType.Sphere, "Flag Shield Dome", area.transform,
+                new Vector3(0f, 3.4f, 0f), new Vector3(9f, 9f, 9f), shieldMat, false,
+                markStatic: false); // renderer toggles + MPB pulse — must not batch
+            var shieldVis = dome.AddComponent<FlagShieldVisual>();
+            shieldVis.team = team;
         }
 
         static List<Transform> FindAnchorsByPrefix(GameObject building, string prefix)

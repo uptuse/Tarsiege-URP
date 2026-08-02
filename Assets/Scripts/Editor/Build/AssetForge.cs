@@ -46,28 +46,44 @@ namespace Tarsiege.EditorBuild
         static void ForgeArmors()
         {
             // Movement is shared across armor classes, matching Firewolf's live gameplay
-            // contract (WalkSpeed 14, JetAccel 40, fuel 100/15/25).
+            // contract (WalkSpeed 14, fuel 100/15/25).
+            //
+            // Physics pass 2026-08 (first live playtest, SESSION-20260802):
+            // - jetThrust 40 → 34 (gravity 20): a full hold is a strong climb, not a
+            //   moon-launch — 4 s of hold used to buy +100 m of altitude and a full
+            //   energy dump, turning cross-country into pogo.
+            // - jetDirectionalFactor 0.28 → 0.5, and PlayerMotor now actually consumes
+            //   it (directional accel = thrust * factor = 17 m/s², was a fixed 9):
+            //   more horizontal glide authority for the same energy.
+            // - landingSoftCap 22/20/18 → 40/40/35: ordinary ski-route landings
+            //   (~45 m/s, shallow angle) stop shredding hp; steep 60+ m/s pancakes
+            //   still pay. Traversal alone once took a player 150 → 19 hp.
+            // - Energy economy unchanged: jetDrain 25, regen untouched.
             Armor("Light", mass: 75f, hp: 100f, energy: 100f, regen: 22f,
-                jetThrust: 40f, jetDrain: 25f, runSpeed: 14f, groundAccel: 120f, airAccel: 31.5f,
+                jetThrust: 34f /* was 40f */, jetDrain: 25f, jetDirectional: 0.5f /* was 0.28f */,
+                runSpeed: 14f, groundAccel: 120f, airAccel: 31.5f,
                 skiFriction: 0.010f, speedCap: 120f, radius: 0.40f, height: 1.90f, eye: 1.70f,
-                step: 0.40f, slots: 3, landingSoftCap: 22f,
+                step: 0.40f, slots: 3, landingSoftCap: 40f /* was 22f */,
                 forbidden: new[] { "Mortar", "MissileLauncher" });
 
             Armor("Medium", mass: 100f, hp: 150f, energy: 90f, regen: 18f,
-                jetThrust: 40f, jetDrain: 25f, runSpeed: 14f, groundAccel: 120f, airAccel: 31.5f,
+                jetThrust: 34f /* was 40f */, jetDrain: 25f, jetDirectional: 0.5f /* was 0.28f */,
+                runSpeed: 14f, groundAccel: 120f, airAccel: 31.5f,
                 skiFriction: 0.012f, speedCap: 110f, radius: 0.45f, height: 2.00f, eye: 1.80f,
-                step: 0.45f, slots: 4, landingSoftCap: 20f,
+                step: 0.45f, slots: 4, landingSoftCap: 40f /* was 20f */,
                 forbidden: new[] { "Mortar" });
 
             Armor("Heavy", mass: 130f, hp: 220f, energy: 80f, regen: 15f,
-                jetThrust: 40f, jetDrain: 25f, runSpeed: 14f, groundAccel: 120f, airAccel: 31.5f,
+                jetThrust: 34f /* was 40f */, jetDrain: 25f, jetDirectional: 0.5f /* was 0.28f */,
+                runSpeed: 14f, groundAccel: 120f, airAccel: 31.5f,
                 skiFriction: 0.015f, speedCap: 100f, radius: 0.55f, height: 2.20f, eye: 1.95f,
-                step: 0.50f, slots: 5, landingSoftCap: 18f,
+                step: 0.50f, slots: 5, landingSoftCap: 35f /* was 18f */,
                 forbidden: new string[0]);
         }
 
         static void Armor(string armorName, float mass, float hp, float energy, float regen,
-            float jetThrust, float jetDrain, float runSpeed, float groundAccel, float airAccel,
+            float jetThrust, float jetDrain, float jetDirectional, float runSpeed,
+            float groundAccel, float airAccel,
             float skiFriction, float speedCap, float radius, float height, float eye,
             float step, int slots, float landingSoftCap, string[] forbidden)
         {
@@ -83,7 +99,7 @@ namespace Tarsiege.EditorBuild
             a.energyRegen = regen;
             a.jetThrust = jetThrust;
             a.jetEnergyDrain = jetDrain;
-            a.jetDirectionalFactor = 0.28f;
+            a.jetDirectionalFactor = jetDirectional; // was a hardcoded 0.28f
             a.diveEnergyDrain = 0f; // Firewolf dive is aerodynamic, not powered.
             a.runSpeed = runSpeed;
             a.groundAccel = groundAccel;
@@ -304,12 +320,17 @@ namespace Tarsiege.EditorBuild
             mortar.projectileRadius = 0.2f;
             mortar.sticky = false;
             mortar.damageType = DamageType.Explosive;
+            // Siege role: ×3 vs BaseObject structures (F0047 matrix measured ~14.5/shell
+            // of occluded splash vs a 300 hp generator → ~43.5 → dead in ~7 shells).
+            // Anti-infantry damage is untouched: the bonus only applies to BaseObject.
+            mortar.bonusVsStructures = 2f;
             mortar.projectilePrefabName = "Proj_Mortar";
             mortar.automatic = false;
             mortar.viewmodelId = "weapon_generic";
             Save(mortar, TarsiegePaths.WeaponDir, "Mortar");
 
-            // ---- Missile Launcher: lock-on homing (MissileLock gates firing).
+            // ---- Missile Launcher: homing when MissileLock has a target
+            // (vehicles/flyers/structures), straight dumbfire otherwise.
             var missile = ScriptableObject.CreateInstance<ProjectileWeaponDef>();
             missile.displayName = "Missile Launcher";
             missile.weaponId = "MissileLauncher";
@@ -380,7 +401,10 @@ namespace Tarsiege.EditorBuild
             lance.damage = 60f;
             lance.damageType = DamageType.Energy;
             lance.impulseNs = 800f;
-            lance.range = 6f;
+            // 8 m, not 6: the ray starts at the muzzle and must cover the advertised
+            // ~6 m engagement envelope including muzzle offset and aim slant (F0047
+            // tested at 6.1 m and the 6 m ray sat exactly on the miss boundary).
+            lance.range = 8f;
             lance.pelletCount = 1;
             lance.automatic = false;
             lance.spinupSeconds = 0f;
@@ -482,7 +506,9 @@ namespace Tarsiege.EditorBuild
             tl.fireSound = null;
             tl.mode = BeamMode.TargetingLaser;
             tl.range = 300f;
-            tl.energyDrainPerSecond = 0f;
+            // Nonzero so firing has an observable cost signature (F0047 read the free
+            // beam as inert); it also gates painting behind the energy economy.
+            tl.energyDrainPerSecond = 10f;
             tl.beamRadius = 0.2f;
             tl.beamColor = new Color(1f, 0.25f, 0.2f);
             tl.healPerSecond = 0f;

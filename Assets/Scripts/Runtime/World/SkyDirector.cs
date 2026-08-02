@@ -486,6 +486,9 @@ namespace Tarsiege
             float cloudReflectionDim = CloudLightingDim(CloudReflectionDimStrength);
 
             float exposure = Mathf.Lerp(NightSkyExposure, DaySkyExposure, day01) * stormDim * cloudSkyDim;
+            // Storm floor: a full storm at midday used to render a ~95% black frame
+            // (storm.png). Day01-scaled so nights stay genuinely dark.
+            exposure = Mathf.Max(exposure, 0.16f * day01);
             if (_skyboxInstance.HasProperty(SkyExposureId))
                 _skyboxInstance.SetFloat(SkyExposureId, exposure);
             if (_skyboxInstance.HasProperty(SkyTintId))

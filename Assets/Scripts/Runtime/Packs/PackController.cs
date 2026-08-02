@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using Tarsiege.Simulation;
+using Tarsiege.SimulationUnity;
+using EntityId = Tarsiege.Simulation.EntityId;
 
 
 namespace Tarsiege
@@ -45,10 +47,38 @@ namespace Tarsiege
 
         [SimField(SimFieldClass.SimState)]
         bool _shieldInstalled;
+
+        /// <summary>
+        /// One tracked deployable. <see cref="Entity"/> is zero exactly when the spawn
+        /// went through the legacy unbound path — those entries keep the C3 fail-closed
+        /// capture gate; bound entries carry durable identity and capture as ids.
+        /// </summary>
+        struct DeployedEntry
+        {
+            [SimField(SimFieldClass.SimState)] public ulong Entity;
+            [SimField(SimFieldClass.SimState)] public uint ContentRaw;
+            [SimField(SimFieldClass.SimState)] public GameObject Instance;
+        }
+
         [SimField(SimFieldClass.SimState)]
-        readonly List<GameObject> _deployed = new List<GameObject>();
+        readonly List<DeployedEntry> _deployed = new List<DeployedEntry>();
         [SimField(SimFieldClass.SimState)]
         GameObject _satchel;
+        [SimField(SimFieldClass.SimState)]
+        ulong _satchelEntity;
+        [SimField(SimFieldClass.SimState)]
+        uint _satchelContent;
+        [SimField(SimFieldClass.SimState)]
+        ulong _deploySequence;
+
+        [SimField(SimFieldClass.SimConfig)]
+        IEntityLifecycle _entityLifecycle;
+        [SimField(SimFieldClass.SimConfig)]
+        IEntityInstanceResolver _instanceResolver;
+        [SimField(SimFieldClass.SimConfig)]
+        EntityId _ownerEntity;
+        [SimField(SimFieldClass.DerivedCache)]
+        ulong _lastSimTick;
 
         const float SatchelDamage = 400f;
         const float SatchelRadius = 12f;
@@ -88,6 +118,30 @@ static uint StablePackId(PackDefinition def)
             return id.Value;
         }
 
+
+        /// <summary>
+        /// C4 item 6: installs the durable-identity seam. Once bound, every deployable
+        /// spawn/despawn goes through the lifecycle service with ids derived by
+        /// <see cref="SimulationSpawnedEntityIds"/>, and capture/restore carries them.
+        /// Unbound controllers keep the legacy Instantiate path and its fail-closed
+        /// capture gate.
+        /// </summary>
+        public void BindEntityLifecycle(
+            IEntityLifecycle lifecycle,
+            IEntityInstanceResolver resolver,
+            EntityId owner)
+        {
+            if (lifecycle == null) throw new ArgumentNullException(nameof(lifecycle));
+            if (resolver == null) throw new ArgumentNullException(nameof(resolver));
+            if (owner.Value == 0UL) throw new ArgumentOutOfRangeException(nameof(owner));
+            if (_entityLifecycle != null && !ReferenceEquals(_entityLifecycle, lifecycle))
+                throw new InvalidOperationException(
+                    "PackController is already bound to a different lifecycle.");
+
+            _entityLifecycle = lifecycle;
+            _instanceResolver = resolver;
+            _ownerEntity = owner;
+        }
 
         public void Equip(PackDefinition def)
         {
@@ -190,7 +244,7 @@ static uint StablePackId(PackDefinition def)
                 case PackKind.Deployable:
                     if (HasBehaviour(Current, PackBehaviour.Satchel))
                     {
-                        if (_satchel == null) Deploy(Current, true);
+                        if (_satchel == null && _satchelEntity == 0UL) Deploy(Current, true);
                         else DetonateSatchel();
                     }
                     else
@@ -240,6 +294,7 @@ static uint StablePackId(PackDefinition def)
 
         public void StepPack(in SimTime time)
         {
+            _lastSimTick = time.Tick.Value;
             RefreshSimulationTargetability(time.Tick);
 
             if (!IsActive || Current == null || Current.kind != PackKind.ActiveToggle) return;
@@ -322,26 +377,41 @@ static PackDefinition ResolvePackDefinition(uint rawId)
 
         public PackControllerState CaptureSimulationState()
         {
-            RequireNoLiveDeployables("capture");
-            return new PackControllerState
+            PruneDeadDeployables();
+            RequireIdentityForLiveDeployables("capture");
+
+            var state = new PackControllerState
             {
                 EquippedPack = _equippedPackId,
                 IsActive = IsActive,
                 EnergyCapBonus = _energyCapBonus,
                 ShieldInstalled = _shieldInstalled,
                 CloakBreakUntilTick = _cloakBreakUntilTick,
-                TableVersion = PackTypeIds.TableVersion
+                TableVersion = PackTypeIds.TableVersion,
+                DeploySequence = _deploySequence,
+                SatchelEntity = _satchelEntity,
+                DeployedCount = (byte)_deployed.Count
             };
+            if (_deployed.Count > 0)
+            {
+                state.DeployedEntities = new ulong[_deployed.Count];
+                for (int i = 0; i < _deployed.Count; i++)
+                    state.DeployedEntities[i] = _deployed[i].Entity;
+            }
+            return state;
         }
 
 
 public void RestoreSimulationState(in PackControllerState state)
         {
-            RequireNoLiveDeployables("restore");
+            PruneDeadDeployables();
+            RequireIdentityForLiveDeployables("restore");
             StateValidationResult validation = state.Validate();
             if (!validation.IsValid)
                 throw new ArgumentException(
                     $"Invalid pack state: {validation.Code}", nameof(state));
+
+            RestoreDeployables(state);
 
             PackDefinition definition =
                 ResolvePackDefinition(state.EquippedPack);
@@ -402,17 +472,58 @@ public void RestoreSimulationState(in PackControllerState state)
                 return;
             }
 
-            var prefab = Resources.Load<GameObject>(TarsiegePaths.DeployablePrefabDir + def.deployPrefabName);
-            if (prefab == null)
-            {
-                Debug.LogWarning($"[PackController] Missing deployable prefab " +
-                    $"'{TarsiegePaths.DeployablePrefabDir}{def.deployPrefabName}'");
-                return;
-            }
-
             Vector3 fwd = Vector3.ProjectOnPlane(transform.forward, hit.normal);
             if (fwd.sqrMagnitude < 1e-4f) fwd = Vector3.ProjectOnPlane(Vector3.forward, hit.normal);
-            GameObject go = Instantiate(prefab, pos, Quaternion.LookRotation(fwd.normalized, hit.normal));
+            Quaternion rotation = Quaternion.LookRotation(fwd.normalized, hit.normal);
+
+            GameObject go;
+            ulong entityValue = 0UL;
+            uint contentValue = 0U;
+            if (_entityLifecycle != null)
+            {
+                contentValue = StablePackId(def);
+                _deploySequence++;
+                EntityId entity = SimulationSpawnedEntityIds.DeriveDeployable(
+                    _ownerEntity, _deploySequence);
+                EntityLifecycleResult applied = _entityLifecycle.Apply(
+                    new EntityLifecycleRequest(
+                        EntityLifecycleKind.Spawn,
+                        entity,
+                        null,
+                        new StableContentId(contentValue),
+                        new SimTick(_lastSimTick),
+                        SimulationSpawnedEntityIds.DeriveRequestSequence(
+                            _ownerEntity, _deploySequence, _lastSimTick)));
+                if (!applied.Applied && !applied.WasDuplicate)
+                {
+                    Debug.LogWarning(
+                        $"[PackController] Deployable spawn refused: {applied.RejectionCode}");
+                    return;
+                }
+
+                if (!_instanceResolver.TryResolve(
+                        entity, out IEntityLifecycleInstance instance) ||
+                    !(instance is Component component))
+                    throw new InvalidOperationException(
+                        "A spawned deployable has no resolvable lifecycle instance; " +
+                        "the session composition is broken.");
+
+                go = component.gameObject;
+                go.transform.SetPositionAndRotation(pos, rotation);
+                entityValue = entity.Value;
+            }
+            else
+            {
+                var prefab = Resources.Load<GameObject>(
+                    TarsiegePaths.DeployablePrefabDir + def.deployPrefabName);
+                if (prefab == null)
+                {
+                    Debug.LogWarning($"[PackController] Missing deployable prefab " +
+                        $"'{TarsiegePaths.DeployablePrefabDir}{def.deployPrefabName}'");
+                    return;
+                }
+                go = Instantiate(prefab, pos, rotation);
+            }
 
             foreach (var h in go.GetComponentsInChildren<Health>(true)) h.team = MyTeam;
             foreach (var t in go.GetComponentsInChildren<TargetableEntity>(true)) t.team = MyTeam;
@@ -420,42 +531,197 @@ public void RestoreSimulationState(in PackControllerState state)
             if (isSatchel)
             {
                 _satchel = go;
+                _satchelEntity = entityValue;
+                _satchelContent = contentValue;
             }
             else
             {
-                _deployed.RemoveAll(g => g == null);
-                _deployed.Add(go);
-                int cap = Mathf.Max(1, def.maxDeployed);
+                PruneDeadDeployables();
+                _deployed.Add(new DeployedEntry
+                {
+                    Entity = entityValue,
+                    ContentRaw = contentValue,
+                    Instance = go
+                });
+                // The state schema's fixed capture capacity is the hard ceiling; a pack
+                // definition may only tighten it.
+                int cap = Mathf.Min(
+                    Mathf.Max(1, def.maxDeployed),
+                    PackControllerState.MaxDeployedEntities);
                 while (_deployed.Count > cap)
                 {
-                    GameObject oldest = _deployed[0];
+                    DeployedEntry oldest = _deployed[0];
                     _deployed.RemoveAt(0);
-                    if (oldest != null) Destroy(oldest);
+                    RemoveDeployedInstance(oldest);
                 }
+            }
+        }
+
+        /// <summary>
+        /// Despawns one tracked deployable through whichever path spawned it. A bound
+        /// entry whose entity is already inactive is tolerated — a rollback may have
+        /// despawned it first; any other refusal is a composition defect and throws.
+        /// </summary>
+        void RemoveDeployedInstance(in DeployedEntry entry)
+        {
+            if (entry.Entity != 0UL && _entityLifecycle != null && entry.ContentRaw != 0U)
+            {
+                _deploySequence++;
+                EntityLifecycleResult result = _entityLifecycle.Apply(
+                    new EntityLifecycleRequest(
+                        EntityLifecycleKind.Despawn,
+                        new EntityId(entry.Entity),
+                        null,
+                        new StableContentId(entry.ContentRaw),
+                        new SimTick(_lastSimTick),
+                        SimulationSpawnedEntityIds.DeriveRequestSequence(
+                            _ownerEntity, _deploySequence, _lastSimTick)));
+                if (!result.Applied && !result.WasDuplicate &&
+                    result.RejectionCode != "lifecycle.entity_not_active")
+                    throw new InvalidOperationException(
+                        $"Deployable despawn refused: {result.RejectionCode}");
+                return;
+            }
+
+            if (entry.Instance != null) Destroy(entry.Instance);
+        }
+
+        void PruneDeadDeployables()
+        {
+            _deployed.RemoveAll(entry => entry.Instance == null);
+            if (_satchel == null && _satchelEntity != 0UL)
+            {
+                _satchelEntity = 0UL;
+                _satchelContent = 0U;
             }
         }
 
         void DetonateSatchel()
         {
-            if (_satchel == null) return;
-            Vector3 pos = _satchel.transform.position;
-            Explosion.Apply(pos, SatchelDamage, SatchelRadius, SatchelImpulse,
-                DamageType.Explosive, MyTeam, gameObject);
-            FxUtil.Spawn("FX_Explosion_L", pos, Quaternion.identity, 4f);
-            Destroy(_satchel);
+            if (_satchel == null && _satchelEntity == 0UL) return;
+
+            if (_satchel != null)
+            {
+                Vector3 pos = _satchel.transform.position;
+                Explosion.Apply(pos, SatchelDamage, SatchelRadius, SatchelImpulse,
+                    DamageType.Explosive, MyTeam, gameObject);
+                FxUtil.Spawn("FX_Explosion_L", pos, Quaternion.identity, 4f);
+            }
+
+            if (_satchelEntity != 0UL)
+            {
+                RemoveDeployedInstance(new DeployedEntry
+                {
+                    Entity = _satchelEntity,
+                    ContentRaw = _satchelContent,
+                    Instance = _satchel
+                });
+            }
+            else if (_satchel != null)
+            {
+                Destroy(_satchel);
+            }
+
             _satchel = null;
+            _satchelEntity = 0UL;
+            _satchelContent = 0U;
         }
 
 
-void RequireNoLiveDeployables(string operation)
+        /// <summary>
+        /// Rebuilds tracked deployables from restored durable identities: entries that
+        /// still resolve adopt their live instances; unresolvable ids are dropped (the
+        /// entity despawned between capture and restore); live bound entries absent
+        /// from the restored set are despawned — a rollback across a spawn un-spawns it.
+        /// </summary>
+        void RestoreDeployables(in PackControllerState state)
         {
-            if (_satchel != null)
+            // Reconcile BEFORE the counter resets: the despawn requests consume live
+            // sequence numbers, so they can never re-derive a request the original
+            // spawns already spent.
+            for (int i = _deployed.Count - 1; i >= 0; i--)
+            {
+                DeployedEntry live = _deployed[i];
+                if (live.Entity == 0UL) continue;
+                bool retained = false;
+                for (int j = 0; j < state.DeployedCount && !retained; j++)
+                    retained = state.DeployedEntities[j] == live.Entity;
+                if (retained) continue;
+                _deployed.RemoveAt(i);
+                RemoveDeployedInstance(live);
+            }
+            if (_satchelEntity != 0UL && _satchelEntity != state.SatchelEntity)
+            {
+                RemoveDeployedInstance(new DeployedEntry
+                {
+                    Entity = _satchelEntity,
+                    ContentRaw = _satchelContent,
+                    Instance = _satchel
+                });
+                _satchel = null;
+                _satchelEntity = 0UL;
+                _satchelContent = 0U;
+            }
+
+            _deploySequence = state.DeploySequence;
+
+            _deployed.Clear();
+            for (int i = 0; i < state.DeployedCount; i++)
+            {
+                ulong entity = state.DeployedEntities[i];
+                if (!TryResolveDeployed(entity,
+                        out GameObject instance, out uint content))
+                    continue;
+                _deployed.Add(new DeployedEntry
+                {
+                    Entity = entity,
+                    ContentRaw = content,
+                    Instance = instance
+                });
+            }
+
+            if (state.SatchelEntity != 0UL &&
+                TryResolveDeployed(state.SatchelEntity,
+                    out GameObject satchel, out uint satchelContent))
+            {
+                _satchel = satchel;
+                _satchelEntity = state.SatchelEntity;
+                _satchelContent = satchelContent;
+            }
+            else if (_satchelEntity == 0UL)
+            {
+                _satchel = null;
+                _satchelContent = 0U;
+            }
+        }
+
+        bool TryResolveDeployed(ulong entity, out GameObject instance, out uint content)
+        {
+            instance = null;
+            content = 0U;
+            if (_instanceResolver == null ||
+                !_instanceResolver.TryResolve(
+                    new EntityId(entity), out IEntityLifecycleInstance resolved) ||
+                !(resolved is Component component))
+                return false;
+            instance = component.gameObject;
+            content = resolved.ContentId.Value;
+            return true;
+        }
+
+        /// <summary>
+        /// The C3 gate, narrowed by C4 item 6: only a live deployable WITHOUT durable
+        /// identity (a legacy unbound spawn) still refuses capture/restore.
+        /// </summary>
+        void RequireIdentityForLiveDeployables(string operation)
+        {
+            if (_satchel != null && _satchelEntity == 0UL)
                 throw new InvalidOperationException(
                     $"Pack {operation} requires C4 lifecycle identity for the live satchel.");
 
             for (int i = 0; i < _deployed.Count; i++)
             {
-                if (_deployed[i] != null)
+                if (_deployed[i].Instance != null && _deployed[i].Entity == 0UL)
                     throw new InvalidOperationException(
                         $"Pack {operation} requires C4 lifecycle identity for deployed entity {i}.");
             }

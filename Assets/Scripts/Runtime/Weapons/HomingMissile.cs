@@ -170,7 +170,8 @@ namespace Tarsiege
 
             if (splash > 0f)
             {
-                Explosion.Apply(point, damage, splash, impulse, type, _team, _owner);
+                Explosion.Apply(point, damage, splash, impulse, type, _team, _owner,
+                    def != null ? def.bonusVsStructures : 0f);
             }
             else if (hitCollider != null)
             {

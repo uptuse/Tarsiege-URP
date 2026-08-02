@@ -61,8 +61,13 @@ namespace Tarsiege
         {
             var avatar = other.GetComponentInParent<PlayerAvatar>();
             if (!IsFriendly(avatar)) return;
-            _occupant = avatar;
-            _restocked = false;
+            // A second collider of the already-registered occupant is not a new
+            // visit — don't re-arm the restock (that was the toast spam).
+            if (avatar != _occupant)
+            {
+                _occupant = avatar;
+                _restocked = false;
+            }
             TryRestock(avatar);
         }
 
@@ -102,6 +107,8 @@ namespace Tarsiege
             if (_restocked || !Usable || avatar == null) return;
             if (avatar.ammo != null) avatar.ammo.RestockFull();
             _restocked = true;
+            // Residual burst dedupe (pad-edge exit/re-enter flutter) lives in the
+            // HUD's notification handler — no wall-clock in this simulation file.
             GameEvents.Notify("Resupplied");
         }
 

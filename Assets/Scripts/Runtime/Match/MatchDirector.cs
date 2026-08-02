@@ -265,6 +265,9 @@ namespace Tarsiege
         {
             if (!MatchAuthority.IsAuthority) return;
             _core.NotifyPower(team, powered);
+            // F0029 note: the "force field DOWN — flag vulnerable" beat lives in
+            // HudScreen.OnPowerChanged (presentation), not here — §C9 keeps new
+            // GameEvents traffic out of simulation-classified files.
         }
 
         void OnObjectDestroyed(Health victim, DamageInfo info)

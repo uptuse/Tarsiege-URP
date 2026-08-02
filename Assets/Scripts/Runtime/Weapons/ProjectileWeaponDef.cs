@@ -25,6 +25,9 @@ namespace Tarsiege
         public float projectileRadius = 0.15f;
         public bool sticky = false;
         public DamageType damageType = DamageType.Explosive;
+        [Tooltip("Extra fractional damage vs BaseObject structures (0 = none, 2 = triple). " +
+                 "Siege tuning knob: leaves anti-infantry damage untouched.")]
+        public float bonusVsStructures = 0f;
         [Tooltip("Prefab name under Resources/" + "Prefabs/Projectiles/")]
         public string projectilePrefabName = "";
         [Tooltip("Refires at fireInterval while held.")]

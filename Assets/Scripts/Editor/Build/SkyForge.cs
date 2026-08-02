@@ -748,7 +748,29 @@ namespace Tarsiege.EditorBuild
                 return;
             }
             var mat = new Material(shader) { name = "M_Clouds" };
-            var atlas = AssetDatabase.LoadAssetAtPath<Texture2D>(TexDir + "cloud_sprites.png");
+            // Photoreal CC0 cloud photography (OlegVegan, itch.io) staged by the
+            // asset run; falls back to the procedural bake if the staging is absent.
+            string staged = System.IO.Path.Combine(Forge.ProjectRoot,
+                "ThirdPartyStaging/CloudSprites/cloud_photo_atlas.png");
+            if (System.IO.File.Exists(staged))
+            {
+                System.IO.File.Copy(staged,
+                    System.IO.Path.Combine(Forge.ProjectRoot, TexDir + "cloud_photo_atlas.png"),
+                    overwrite: true);
+                AssetDatabase.ImportAsset(TexDir + "cloud_photo_atlas.png",
+                    ImportAssetOptions.ForceSynchronousImport);
+                if (AssetImporter.GetAtPath(TexDir + "cloud_photo_atlas.png") is TextureImporter ti)
+                {
+                    ti.sRGBTexture = true;
+                    ti.alphaIsTransparency = true;
+                    ti.wrapMode = TextureWrapMode.Clamp;
+                    ti.maxTextureSize = 4096;
+                    ti.SaveAndReimport();
+                }
+            }
+            var atlas = AssetDatabase.LoadAssetAtPath<Texture2D>(TexDir + "cloud_photo_atlas.png");
+            if (atlas == null)
+                atlas = AssetDatabase.LoadAssetAtPath<Texture2D>(TexDir + "cloud_sprites.png");
             if (atlas != null) mat.SetTexture("_CloudAtlas", atlas);
             mat.SetColor("_SunColor", new Color(1f, 0.99f, 0.96f, 1f));
             mat.SetFloat("_Intensity", 1f);
@@ -935,9 +957,11 @@ namespace Tarsiege.EditorBuild
             {
                 // Star dome first so it sorts behind everything else.
                 AddDome(root, "StarDome", "sky_star_dome", "M_Stars", 5200f, sphere: true);
-                // Sprite cloud field replaces the raymarched dome; the renderer keeps
-                // the CloudDome name so SkyDirector's ResolveDomes/MPB drive still binds.
-                AddCloudSprites(root);
+                // Clouds removed per art direction (2026-08-02): the raymarch was cut,
+                // and the sprite-cloud replacement is parked until it clears the
+                // beauty bar. Re-enable by restoring this call; SkyDirector
+                // null-tolerates the missing dome.
+                // AddCloudSprites(root);
 
                 var moonA = CelestialChild(root, "Moon_A", "moon_sphere", "M_Moon",
                     Dir(155f, 22f) * 4500f, 240f);
@@ -1020,19 +1044,23 @@ namespace Tarsiege.EditorBuild
                     widths.Add(baseW * (q == 0 ? 1f : 0.55f + 0.3f * (float)rng.NextDouble()));
                 }
             }
+            // Per-cell aspect of the 4x3 photo atlas (10 used cells).
+            float[] aspects = { 0.446f, 0.652f, 0.545f, 0.606f, 0.481f,
+                                0.506f, 0.424f, 0.705f, 0.697f, 0.579f };
             for (int i = 0; i < centers.Count; i++)
             {
                 Vector3 center = centers[i];
                 float w = widths[i];
-                float h = w * (0.42f + (float)rng.NextDouble() * 0.2f);
-                int cell = rng.Next(4);
-                float u0 = (cell % 2) * 0.5f, v0 = (cell / 2) * 0.5f;
+                int cell = rng.Next(aspects.Length);
+                float h = w * aspects[cell];
+                float u0 = (cell % 4) * 0.25f, v0 = (cell / 4) * (1f / 3f);
+                const float du = 0.25f, dv = 1f / 3f;
                 int b = v.Count;
                 for (int c = 0; c < 4; c++) v.Add(center);
                 uv.Add(new Vector2(u0, v0));
-                uv.Add(new Vector2(u0 + 0.5f, v0));
-                uv.Add(new Vector2(u0, v0 + 0.5f));
-                uv.Add(new Vector2(u0 + 0.5f, v0 + 0.5f));
+                uv.Add(new Vector2(u0 + du, v0));
+                uv.Add(new Vector2(u0, v0 + dv));
+                uv.Add(new Vector2(u0 + du, v0 + dv));
                 corner.Add(new Vector2(-w * 0.5f, -h * 0.5f));
                 corner.Add(new Vector2(w * 0.5f, -h * 0.5f));
                 corner.Add(new Vector2(-w * 0.5f, h * 0.5f));
