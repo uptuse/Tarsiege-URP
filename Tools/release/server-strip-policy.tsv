@@ -1,0 +1,76 @@
+# server-strip-policy.tsv — what may not survive into a dedicated-server build (R2).
+#
+# TSV dialect identical to Tools/check-simulation-boundary.sh: '#' comments and blank
+# lines ignored, first surviving line is the header, exact column count, tabs only.
+#
+# WHAT THIS ENFORCES, AND WHY IT IS NOT ALREADY ENFORCED.
+#
+# docs/MULTIPLAYER_DESIGN.md §C1 states the rule and, unusually, states its own failure
+# mode in the same sentence:
+#
+#     "Networking → Presentation is forbidden, or dedicated-server stripping stays a
+#      convention rather than compiler-enforced architecture."
+#
+# It is currently a convention. Assets/Scripts/Networking/Tarsiege.Networking.asmdef
+# references Unity.Cinemachine directly and Tarsiege.Runtime transitively, and
+# Tarsiege.Runtime references Unity.RenderPipelines.Universal.Runtime, Unity.InputSystem,
+# Unity.Cinemachine and Unity.Animation.Rigging. So the compiler enforces nothing here:
+# the edge §C1 forbids is declared in the asmdef, and the call sites exist —
+# NetworkPlayerOwnership.cs drives CinemachineCamera, Camera and Renderer directly.
+#
+# That is not a discovery about someone's carelessness. Those call sites are there for a
+# real reason, spelled out in the file's own comment: a remote player's vcam would steal
+# the single scene CinemachineBrain from the local one. The point of this table is that
+# the cost of that shortcut is now a number that a gate prints, rather than an
+# architectural claim in a document that nothing checks.
+#
+# FOUR INDEPENDENT CHECKS, because each alone has a hole:
+#
+#   forbidden-ref         the asmdef declares the edge. Cheapest and most decisive:
+#                         removing the reference is what makes the compiler enforce it.
+#   forbidden-transitive  the edge exists through an intermediate assembly. An asmdef
+#                         that stops naming Unity.Cinemachine but keeps Tarsiege.Runtime
+#                         has changed nothing.
+#   forbidden-symbol      a presentation type is named in the assembly's sources. Catches
+#                         the reverse fix — dropping the reference while the call sites
+#                         stay, which does not compile, but also catches a type reached
+#                         through a helper that keeps compiling.
+#   elf-forbidden-lib     the shipped server binary links a graphics or audio library.
+#                         The only check that sees what Unity's stripping actually did,
+#                         and the only one that needs a Linux artifact.
+#
+# The first three need no Unity, no build and no Linux — asmdefs are JSON and sources are
+# text. The fourth needs a Linux ELF and is labelled local-linux in release-gates.tsv for
+# exactly that reason.
+#
+# severity:
+#   fail     above the baseline, this fails the gate
+#   record   reported and never fails; for facts worth watching that are not violations
+#
+# subject is an assembly name for the first three kinds and the literal `server` for the
+# ELF kind. value is matched exactly unless it ends in '*', which is a prefix match.
+
+rule_id	kind	subject	value	severity	contract	note
+R2-REF-001	forbidden-ref	Tarsiege.Networking	Unity.Cinemachine	fail	§C1	§C1's assembly table: Tarsiege.Networking must never reference Presentation, UI, Cinemachine, URP or audio. This is the direct edge, and it is present today.
+R2-REF-002	forbidden-ref	Tarsiege.Networking	Unity.RenderPipelines.*	fail	§C1	URP. Not currently a direct edge; present transitively through Tarsiege.Runtime, which R2-TRN-001 catches.
+R2-REF-003	forbidden-ref	Tarsiege.Networking	Unity.InputSystem	fail	§C1	§C4: simulation never directly reads live input. The Networking assembly parses commands off the wire; it has no business reading a device.
+R2-REF-004	forbidden-ref	Tarsiege.Networking	Unity.TextMeshPro	fail	§C1	UI.
+R2-REF-005	forbidden-ref	Tarsiege.Networking	Unity.Animation.Rigging	fail	§C1	Presentation. Reaches Networking transitively through Tarsiege.Runtime today.
+R2-REF-006	forbidden-ref	Tarsiege.Simulation	*	record	§C1	Tarsiege.Simulation references nothing, which is the strongest statement in the whole graph and the one most worth noticing if it ever changes. Recorded rather than failed because the wildcard would fire on any future addition, including a legitimate one; the point is that it becomes a line in a diff.
+R2-TRN-001	forbidden-transitive	Tarsiege.Networking	Unity.RenderPipelines.Universal.Runtime	fail	§C1	Through Tarsiege.Runtime. The edge §C1 forbids, arrived at by one hop — which is why the direct check alone is not enough.
+R2-TRN-002	forbidden-transitive	Tarsiege.Networking	Unity.InputSystem	fail	§C1	Through Tarsiege.Runtime.
+R2-TRN-003	forbidden-transitive	Tarsiege.Networking	Unity.Animation.Rigging	fail	§C1	Through Tarsiege.Runtime.
+R2-SYM-001	forbidden-symbol	Tarsiege.Networking	\bCinemachine[A-Za-z]*\b	fail	§C1	NetworkPlayerOwnership.cs drives CinemachineCamera priorities directly. The file explains why — a remote player's vcam would steal the scene CinemachineBrain — and the fix is a presentation-side subscriber, not a smaller regex.
+R2-SYM-002	forbidden-symbol	Tarsiege.Networking	\bUnityEngine\.UI\b	fail	§C1	-
+R2-SYM-003	forbidden-symbol	Tarsiege.Networking	\bAudioSource\b|\bAudioListener\b	fail	§C1	Audio is presentation and is stripped from a server build. Code that touches it is code that either no-ops on the server or crashes on it, and neither is a design.
+R2-SYM-004	forbidden-symbol	Tarsiege.Networking	\bRenderer\b|\bMeshRenderer\b|\bSkinnedMeshRenderer\b	fail	§C1	NetworkPlayerOwnership.cs disables first-person-rig Renderers for remote players. Presentation reacting to a state change, written on the networking side.
+R2-SYM-005	forbidden-symbol	Tarsiege.Networking	(^|[^A-Za-z.])Camera\b	fail	§C1	Deliberately not \bCamera\b: that also matches CameraModeController and CameraDirector, which are Tarsiege presentation types caught by R2-SYM-006 with a message that names them.
+R2-SYM-006	forbidden-symbol	Tarsiege.Networking	\bCameraModeController\b|\bCameraDirector\b	fail	§C1	Tarsiege's own presentation controllers, reached by GetComponent from the networking layer. Same class of coupling as the Cinemachine one and the same fix.
+R2-SYM-007	forbidden-symbol	Tarsiege.Simulation	\bUnityEngine\.(UI|Rendering|Audio|InputSystem)\b	fail	§C1	Belt and braces. Tools/check-simulation-boundary.sh A2-001 already owns the simulation assembly at zero tolerance; this row exists so that a reader of this table sees the whole boundary, and it should never fire.
+R2-ELF-001	elf-forbidden-lib	server	libGL	fail	§C1	A dedicated server linking OpenGL has not been stripped. Unity's Server subtarget should remove it; this asserts that it did, rather than assuming.
+R2-ELF-002	elf-forbidden-lib	server	libX11	fail	§C1	X11. Same reasoning. Also the practical failure: a server that needs X11 will not start on a headless host, and the error surfaces at deploy time rather than at build time.
+R2-ELF-003	elf-forbidden-lib	server	libasound	fail	§C1	ALSA. Audio.
+R2-ELF-004	elf-forbidden-lib	server	libpulse	fail	§C1	PulseAudio.
+R2-ELF-005	elf-forbidden-lib	server	libXrandr	fail	§C1	Display mode setting.
+R2-ELF-006	elf-forbidden-lib	server	libvulkan	fail	§C1	Vulkan.
+R2-ELF-007	elf-forbidden-lib	server	libGLX	fail	§C1	GLX.
