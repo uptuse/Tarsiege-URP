@@ -1,0 +1,22 @@
+operation	from	to	assembly_after	note
+move	Assets/Scripts/Runtime/Net/LaunchArgs.cs	Assets/Scripts/Networking/Contracts/LaunchArgs.cs	Tarsiege.Networking	move with .meta
+move	Assets/Scripts/Runtime/Net/LaunchConfigProvider.cs	Assets/Scripts/Networking/Contracts/LaunchConfigProvider.cs	Tarsiege.Networking	move with .meta
+move	Assets/Scripts/Runtime/Net/NdjsonTrace.cs	Assets/Scripts/Networking/Contracts/NdjsonTrace.cs	Tarsiege.Networking	move with .meta
+move	Assets/Scripts/Runtime/Net/TarsiegeProtocol.cs	Assets/Scripts/Networking/Contracts/TarsiegeProtocol.cs	Tarsiege.Networking	move with .meta
+move	Assets/Scripts/Runtime/Net/ISessionControl.cs	Assets/Scripts/Networking/Contracts/ISessionControl.cs	Tarsiege.Networking	preserve namespace Tarsiege and .meta
+move	Assets/Scripts/Runtime/Match/IMatchAuthority.cs	Assets/Scripts/Networking/Contracts/IMatchAuthority.cs	Tarsiege.Networking	preserve namespace Tarsiege and .meta
+move	Assets/Scripts/Networking/Evidence/B1ScenarioTimeline.cs	Assets/Scripts/Networking/Protocol/B1ScenarioTimeline.cs	Tarsiege.Networking	move with .meta before child evidence asmdef
+move	Assets/Scripts/Networking/Evidence/B1ScenarioCoordinator.cs	Assets/Scripts/NetworkingEvidence/B1ScenarioCoordinator.cs	Tarsiege.Networking.Evidence	move with .meta
+add	-	Assets/Scripts/Networking/Players/INetworkPlayerRuntimeAdapter.cs	Tarsiege.Networking	complete candidate supplied
+add	-	Assets/Scripts/Runtime/Networking/NetworkPlayerRuntimeAdapter.cs	Tarsiege.Runtime	complete candidate supplied
+add	-	Assets/Scripts/NetworkingEvidence/Tarsiege.Networking.Evidence.asmdef	Tarsiege.Networking.Evidence	complete candidate supplied
+add	-	Assets/Scripts/ClientPresentation/Networking/Tarsiege.Presentation.Networking.asmdef	Tarsiege.Presentation.Networking	!UNITY_SERVER candidate supplied
+planned	-	Assets/Scripts/ClientPresentation/Networking/NetworkPlayerPresentationObserver.cs	Tarsiege.Presentation.Networking	not supplied; conservation stop
+edit	Assets/Scripts/Networking/Tarsiege.Networking.asmdef	same	Tarsiege.Networking	replacement supplied
+edit	Assets/Scripts/Runtime/Tarsiege.Runtime.asmdef	same	Tarsiege.Runtime	remove no package refs; add Tarsiege.Networking
+planned	Assets/Scripts/Networking/Players/NetworkPlayerOwnership.cs	same	Tarsiege.Networking	hunks not supplied; conservation stop
+planned	Assets/Scripts/Editor/Tarsiege.Editor.asmdef	same	Tarsiege.Editor	not supplied; assess explicit refs after compile
+planned	Assets/Tests/EditMode/Tarsiege.Tests.EditMode.asmdef	same	Tarsiege.Tests.EditMode	not supplied; split boundary tests from presentation tests
+planned	Assets/Resources/Prefabs/Player/Player.prefab	same	asset	Unity MCP only: add runtime adapter; never hand-edit YAML
+planned	Tools/release/server-strip-policy.tsv	same	tooling	not supplied; forbid Runtime/Presentation direct and Cinemachine transitive
+planned	Tools/release/test_server_strip.py	same	tooling	not supplied; plant and detect each new rule
