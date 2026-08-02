@@ -1,0 +1,243 @@
+// PROPOSED — target path: Assets/Scripts/Simulation/OwnerCorrection.cs
+// Owner: D-3 (new file, no existing owner). Not compiled; see README.proposed.md.
+//
+// DEVIATION FROM THE EXECUTION MAP'S FILE LIST, and why. D-3 lists
+// `Assets/Scripts/Networking/Players/OwnerCorrectionMessage.cs` and no Simulation file for
+// the correction. This proposal splits it in two:
+//
+//   Assets/Scripts/Simulation/OwnerCorrection.cs          <- this file: payload + codec, pure
+//   Assets/Scripts/Networking/Players/OwnerCorrectionMessage.cs  <- INetworkSerializable wrapper
+//
+// The split is forced by two constraints that meet here. Tarsiege.Simulation declares
+// `noEngineReferences: true`, so it cannot implement Unity.Netcode's INetworkSerializable
+// without inverting §C1's one-way assembly dependency. And A2-007's `wire_size` refuses any
+// parameter type absent from codec-sizes.tsv — "an unknown type is an ERROR, not a zero" —
+// so the RPC cannot take a bare byte[] either. A named wrapper in Networking is the one
+// shape that is both serializable by Netcode and sizeable by the gate. INTEGRATION.md §3.2
+// specifies the wrapper and §5 gives its codec-sizes row.
+//
+// LANE NOTE — surface-moving declarations in this file:
+//   const OwnerCorrection.CurrentSchemaVersion
+//   const OwnerCorrectionCodec.ByteSize
+
+using System;
+
+namespace Tarsiege.Simulation
+{
+    /// <summary>
+    /// What the server sends the owning client so it can reconcile: the authoritative tick,
+    /// the last command sequence the server accepted, and the authoritative movement state
+    /// at that tick.
+    ///
+    /// §C16 fixes the first two: "Owner correction carries the authoritative tick and the
+    /// last accepted command sequence, so the client knows exactly what to replay from."
+    /// They answer different questions and both are needed. The *tick* says which of the
+    /// client's 128 predicted states to throw away and re-derive. The *sequence* says which
+    /// of the client's commands the server has actually consumed, which is how the client
+    /// checks that its own tick→sequence mapping still matches the server's — if it does
+    /// not, replaying from that tick reproduces the divergence rather than correcting it.
+    ///
+    /// DELIVERY IS UNRELIABLE, deliberately. This is §C16 "replaceable state": a correction
+    /// is superseded by the next one 16.67 ms later, so a lost packet costs one tick of
+    /// staleness and a retransmission would deliver state that is already wrong. That is the
+    /// opposite of the reliable policy a committed effect needs, and the two must not share
+    /// a channel.
+    ///
+    /// DIRECTION IS SERVER → OWNER, AND ONLY THAT. There is no reverse constructor, no
+    /// client-side producer, and no field a client could fill. §C15.2 keeps displacement off
+    /// the upstream path; the way to keep it off is to have no type that carries it upstream.
+    ///
+    /// WHAT IS DELIBERATELY ABSENT: the server's DiagnosticStateDigest. Including it would
+    /// let the client report <c>StateHashMismatchByComponent</c> directly, which §C13 wants.
+    /// It is left out because the digest cannot currently be compared across peers at all:
+    /// <c>PlayerMovementState.SimulationTick</c> is <c>PlayerMotor._simulationTickCount</c>,
+    /// a per-process counter, and it is inside both <c>AppendExact</c> and
+    /// <c>AppendDiagnostic</c>. Two peers that spawned on different frames therefore produce
+    /// different digests for identical physical state, permanently. Shipping the digest
+    /// before that is fixed would ship a field that is always mismatched, and a diagnostic
+    /// that always fires is a diagnostic nobody reads. Full write-up and the two candidate
+    /// resolutions: INTEGRATION.md §7.1. Adding it afterwards is a schema bump, which is the
+    /// correct cost.
+    /// </summary>
+    public readonly struct OwnerCorrection
+    {
+        public const ushort CurrentSchemaVersion = 1;
+
+        /// <summary>
+        /// The server tick <see cref="MovementState"/> is the state *after*. The client
+        /// restores to this tick and replays every command it holds for later ticks.
+        /// </summary>
+        public readonly uint AuthoritativeTick;
+
+        /// <summary>
+        /// The highest command sequence the server had accepted when this correction was
+        /// built. 16-bit and wrap-compared through D-1's <c>SequenceMath</c>, never with a
+        /// bare <c>&gt;</c>.
+        /// </summary>
+        public readonly ushort LastAcceptedSequence;
+
+        /// <summary>Authoritative movement state at <see cref="AuthoritativeTick"/>.</summary>
+        public readonly PlayerMovementState MovementState;
+
+        public OwnerCorrection(
+            uint authoritativeTick,
+            ushort lastAcceptedSequence,
+            in PlayerMovementState movementState)
+        {
+            AuthoritativeTick = authoritativeTick;
+            LastAcceptedSequence = lastAcceptedSequence;
+            MovementState = movementState;
+        }
+    }
+
+    /// <summary>
+    /// The outcome of parsing a correction off the wire.
+    ///
+    /// Parsing returns a coded result rather than throwing because this runs on the ingress
+    /// path, where the input is remote and untrusted. Ground rule G3: no bundle returns a
+    /// bare <c>false</c>. §C16 permits exactly three things in a transport callback —
+    /// validate, parse, enqueue — and this type is the "validate" half's answer.
+    /// </summary>
+    public readonly struct OwnerCorrectionParseResult
+    {
+        public readonly bool Accepted;
+        public readonly OwnerCorrection Correction;
+
+        /// <summary>
+        /// Set on rejection. See INTEGRATION.md §4 for the exact
+        /// <c>SimDiagnosticCode</c> members used and the one append this needs from D-0.
+        /// </summary>
+        public readonly SimDiagnosticCode Code;
+
+        /// <summary>
+        /// On rejection caused by state validation, the dotted code
+        /// <c>PlayerMovementState.Validate</c> returned — e.g.
+        /// <c>movement.non_finite_vector</c>. Carried because the
+        /// <c>SimDiagnosticCode</c> says the payload was invalid and this says which field
+        /// made it so, and §C6 is explicit that diagnostics report the typed error and not
+        /// merely that something differed.
+        /// </summary>
+        public readonly string ValidationCode;
+
+        OwnerCorrectionParseResult(
+            bool accepted,
+            in OwnerCorrection correction,
+            SimDiagnosticCode code,
+            string validationCode)
+        {
+            Accepted = accepted;
+            Correction = correction;
+            Code = code;
+            ValidationCode = validationCode ?? string.Empty;
+        }
+
+        public static OwnerCorrectionParseResult Ok(in OwnerCorrection correction) =>
+            new OwnerCorrectionParseResult(true, correction, default, string.Empty);
+
+        public static OwnerCorrectionParseResult Rejected(SimDiagnosticCode code, string validationCode) =>
+            new OwnerCorrectionParseResult(false, default, code, validationCode);
+    }
+
+    /// <summary>
+    /// Canonical little-endian wire form, laid out exactly like
+    /// <c>PlayerMovementStateCodec</c> so A2-006's codec-size arithmetic and the golden
+    /// vectors apply unchanged.
+    ///
+    ///   offset  size  field
+    ///   0        4    AuthoritativeTick     (uint32)
+    ///   4        2    LastAcceptedSequence  (uint16)
+    ///   6       77    PlayerMovementStateCodec payload
+    ///   ----------------------------------------------
+    ///                 83 = <see cref="ByteSize"/>
+    ///
+    /// The map requires "Max size ≥ PlayerMovementStateCodec.ByteSize + 8" — 85. This is 83,
+    /// which is inside it: the map's +8 anticipated an 8-byte tick, and §C16's tick domain is
+    /// the 32-bit one D-1's <c>PlayerCommand.Tick</c> already uses. Using a <c>ulong</c> here
+    /// and a <c>uint</c> there would put a narrowing conversion on the reconciliation path,
+    /// which is the one place a silently truncated tick would restore the wrong state.
+    /// </summary>
+    public static class OwnerCorrectionCodec
+    {
+        public const int ByteSize = 6 + PlayerMovementStateCodec.ByteSize;
+
+        public static byte[] Serialize(in OwnerCorrection correction)
+        {
+            var bytes = new byte[ByteSize];
+            int offset = 0;
+            WriteUInt32(bytes, ref offset, correction.AuthoritativeTick);
+            WriteUInt16(bytes, ref offset, correction.LastAcceptedSequence);
+
+            byte[] state = PlayerMovementStateCodec.Serialize(correction.MovementState);
+            state.CopyTo(bytes, offset);
+            offset += state.Length;
+
+            if (offset != ByteSize)
+                throw new InvalidOperationException(
+                    $"Owner correction codec wrote {offset}, expected {ByteSize} bytes.");
+            return bytes;
+        }
+
+        /// <summary>
+        /// Parse and validate. Never throws on a malformed payload; never returns a state
+        /// that has not passed <c>PlayerMovementState.Validate</c>.
+        ///
+        /// The validate-before-accept ordering is the point. <c>PlayerMotor.RestoreSimulationState</c>
+        /// throws on an invalid state, and it throws *after* deciding to restore — so a
+        /// correction carrying a NaN would take the exception path from inside the movement
+        /// tick. Validating here means the bad payload is a counted, coded rejection at the
+        /// edge instead of an exception in the middle.
+        /// </summary>
+        public static OwnerCorrectionParseResult TryDeserialize(ReadOnlySpan<byte> bytes)
+        {
+            if (bytes.Length != ByteSize)
+                return OwnerCorrectionParseResult.Rejected(
+                    SimDiagnosticCode.CorrectionPayloadInvalid, "correction.byte_length");
+
+            int offset = 0;
+            uint authoritativeTick = ReadUInt32(bytes, ref offset);
+            ushort lastAcceptedSequence = ReadUInt16(bytes, ref offset);
+
+            PlayerMovementState state =
+                PlayerMovementStateCodec.Deserialize(bytes.Slice(offset, PlayerMovementStateCodec.ByteSize));
+
+            StateValidationResult validation = state.Validate();
+            if (!validation.IsValid)
+                return OwnerCorrectionParseResult.Rejected(
+                    SimDiagnosticCode.CorrectionPayloadInvalid, validation.Code);
+
+            return OwnerCorrectionParseResult.Ok(
+                new OwnerCorrection(authoritativeTick, lastAcceptedSequence, state));
+        }
+
+        static void WriteUInt16(byte[] bytes, ref int offset, ushort value)
+        {
+            bytes[offset++] = (byte)value;
+            bytes[offset++] = (byte)(value >> 8);
+        }
+
+        static void WriteUInt32(byte[] bytes, ref int offset, uint value)
+        {
+            bytes[offset++] = (byte)value;
+            bytes[offset++] = (byte)(value >> 8);
+            bytes[offset++] = (byte)(value >> 16);
+            bytes[offset++] = (byte)(value >> 24);
+        }
+
+        static ushort ReadUInt16(ReadOnlySpan<byte> bytes, ref int offset)
+        {
+            ushort value = (ushort)(bytes[offset] | bytes[offset + 1] << 8);
+            offset += 2;
+            return value;
+        }
+
+        static uint ReadUInt32(ReadOnlySpan<byte> bytes, ref int offset)
+        {
+            uint value = (uint)(bytes[offset] |
+                                bytes[offset + 1] << 8 |
+                                bytes[offset + 2] << 16 |
+                                bytes[offset + 3] << 24);
+            offset += 4;
+            return value;
+        }
+    }
+}

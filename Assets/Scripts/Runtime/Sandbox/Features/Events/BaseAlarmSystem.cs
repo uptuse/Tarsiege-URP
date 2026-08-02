@@ -100,6 +100,20 @@ namespace Tarsiege
             else _alarmLeft = Mathf.Max(_alarmLeft, alarmDuration);
         }
 
+        /// <summary>
+        /// Drops the alarm now and clears the turret buffs.
+        ///
+        /// Distinct from <c>SetLatched(false)</c>, which only stops the alarm being *held*
+        /// up and then extends its timer by a full duration. Restarting a match needs the
+        /// alarm actually down, not down-in-a-minute.
+        /// </summary>
+        public void Silence()
+        {
+            Latched = false;
+            _alarmLeft = 0f;
+            EndAlarm();
+        }
+
         /// <summary>Steps defensive pressure. Applies immediately if the alarm is up.</summary>
         public void SetEscalation(int level)
         {
@@ -197,7 +211,7 @@ namespace Tarsiege
 
         Vector3 FallbackBetaCenter()
         {
-            foreach (var label in FindObjectsByType<BaseLabel>(FindObjectsSortMode.None))
+            foreach (var label in FindObjectsByType<BaseLabel>())
                 if (label.team == Team.Beta)
                 {
                     _betaCenter = label.transform.position;

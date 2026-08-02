@@ -1,0 +1,49 @@
+// PROPOSED — target path: Assets/Scripts/Runtime/Weapons/WeaponControllerStateAdapter.cs
+// Owner: C3, ComponentTypeId 5. Not compiled; see ../README.md.
+//
+// Requires: WeaponController.CaptureSimulationState() and
+// .RestoreSimulationState(in WeaponControllerState) — ../PATCH_NOTES.md §3.
+//
+// Restore rejects a state whose LoadoutFingerprint does not match the currently equipped slots
+// (WeaponControllerState remarks explain why). That check lives in the component, so the adapter
+// stays the same four-method codec bridge as the template.
+
+using System;
+using Tarsiege.Simulation;
+
+namespace Tarsiege
+{
+    public sealed class WeaponControllerStateAdapter : IComponentStateAdapter
+    {
+        public static readonly ComponentTypeId StableComponentType = new ComponentTypeId(5);
+
+        readonly WeaponController _weapons;
+
+        public ComponentTypeId ComponentType => StableComponentType;
+        public ushort SchemaVersion => WeaponControllerState.CurrentSchemaVersion;
+
+        public WeaponControllerStateAdapter(WeaponController weapons) =>
+            _weapons = weapons != null ? weapons : throw new ArgumentNullException(nameof(weapons));
+
+        public byte[] Capture() =>
+            WeaponControllerStateCodec.Serialize(_weapons.CaptureSimulationState());
+
+        public void Restore(ReadOnlySpan<byte> state) =>
+            _weapons.RestoreSimulationState(WeaponControllerStateCodec.Deserialize(state));
+
+        public void AppendExactState(ref StateHashBuilder builder)
+        {
+            WeaponControllerState state = _weapons.CaptureSimulationState();
+            state.AppendExact(ref builder);
+        }
+
+        public void AppendDiagnosticState(ref StateHashBuilder builder)
+        {
+            WeaponControllerState state = _weapons.CaptureSimulationState();
+            state.AppendDiagnostic(ref builder);
+        }
+
+        public StateValidationResult Validate() =>
+            _weapons.CaptureSimulationState().Validate();
+    }
+}

@@ -1,0 +1,221 @@
+// PROPOSED — target path: Assets/Scripts/Runtime/Energy/EnergyPool.cs  (COMPLETE REPLACEMENT)
+// Owner: C3, ComponentTypeId 3. Not compiled; see ../README.md.
+//
+// Full replacement rather than hunks because every line of the original either moves off the clock
+// or gains a classification: at 88 lines the diff IS the file, and a hunk list would be harder to
+// review than the result.
+//
+// Lint delta: SIM001 4 → 0 (EnergyPool.cs:33,35,77,85 in Tools/boundary/baseline.json — the exact
+// four §C3 names). No other rule fires on this file today and none is introduced.
+//
+// BEHAVIOURAL CHANGE THE REVIEWER MUST AGREE TO: `Update()` is deleted. The pool no longer drives
+// itself; `Step` is called once per game tick by whoever owns the tick. ../PATCH_NOTES.md §5 carries
+// the call-site hunk and the once-per-tick-not-once-per-substep argument. Landing this file without
+// that hunk means energy never regenerates.
+
+using System;
+using UnityEngine;
+using Tarsiege.Simulation;
+
+namespace Tarsiege
+{
+    /// <summary>
+    /// Shared energy pool: jetpack, energy weapons, packs. One per avatar/vehicle/turret.
+    ///
+    /// §C6 classification, in one place because the reasoning is shared: <c>capacity</c> and
+    /// <c>regenMultiplier</c> are authored fields that are nevertheless <c>SimState</c>, because
+    /// `PlayerMotor.ApplyArmor` and `PackController` write both at runtime and `Unequip`'s fallback
+    /// branch makes the result depend on the ORDER of past equips. <see cref="EnergyPoolState"/>
+    /// carries the full argument.
+    /// </summary>
+    public class EnergyPool : MonoBehaviour
+    {
+        [SimField(SimFieldClass.SimState)] public float capacity = 100f;
+        [SimField(SimFieldClass.SimConfig)] public float regenPerSecond = 20f;
+
+        [Tooltip("Seconds of no regen after the pool is fully emptied.")]
+        [SimField(SimFieldClass.SimConfig)] public float emptyRegenDelay = 0.35f;
+
+        [Tooltip("Seconds of no regen after any drain — jets/weapons fight the full drain rate.")]
+        [SimField(SimFieldClass.SimConfig)] public float drainRegenDelay = 0.2f;
+
+        /// <summary>Multiplier applied to regen (Energy Pack sets 1.35).</summary>
+        [SimField(SimFieldClass.SimState)] public float regenMultiplier = 1f;
+
+        [field: SimField(SimFieldClass.SimState)]
+        public float Value { get; private set; }
+
+        public float Fraction => capacity > 0f ? Value / capacity : 0f;
+        public bool IsStarved => Value <= StarvedEpsilon;
+
+        /// <summary>
+        /// Fires on every mutation. §C5: "Mutation notifications … must be suppressible, or
+        /// presentation subscribes to a post-confirmation channel instead."
+        /// <see cref="RestoreSimulationState"/> never raises it; see
+        /// <see cref="SuppressNotifications"/> for the replay window.
+        /// </summary>
+        [field: SimField(SimFieldClass.Presentation)]
+        public event Action<float, float> Changed; // (value, capacity)
+
+        /// <summary>The "empty" threshold. Was an inline 0.01f at three call sites.</summary>
+        public const float StarvedEpsilon = 0.01f;
+
+        /// <summary>
+        /// Tick at which regen resumes. Replaces `_regenBlockedUntil`, which compared `Time.time`
+        /// against a wall-clock float. Zero means "not blocked" — tick 0 is in the past for every
+        /// tick that can observe it, exactly as `0f` was for a monotonically increasing `Time.time`.
+        /// </summary>
+        [SimField(SimFieldClass.SimState)] SimTick _regenBlockedUntilTick;
+
+        /// <summary>The tick most recently passed to <see cref="Step"/>.</summary>
+        [SimField(SimFieldClass.SimState)] SimTick _tick;
+
+        /// <summary>
+        /// <see cref="drainRegenDelay"/> and <see cref="emptyRegenDelay"/> in ticks. Converted once
+        /// by <see cref="Configure"/> from the frozen match tick rate, never per tick from a live
+        /// float — that is what makes the tick count part of the §C8 content hash instead of a
+        /// per-machine rounding artifact. Recomputable from SimConfig, hence DerivedCache.
+        /// </summary>
+        [SimField(SimFieldClass.DerivedCache)] uint _drainBlockTicks;
+        [SimField(SimFieldClass.DerivedCache)] uint _emptyBlockTicks;
+        [SimField(SimFieldClass.DerivedCache)] ushort _tickRate = SimulationProtocol.AuthoritativeTickRate;
+
+        /// <summary>
+        /// Set for the duration of a rollback replay so presentation is not driven once per
+        /// replayed tick. Gates only <see cref="Changed"/>; no simulation branch reads it. Wiring
+        /// it to `SimContext.ExecutionMode == Replay` is C5's row 6, not C3's.
+        /// </summary>
+        [SimField(SimFieldClass.Presentation)] bool _suppressNotifications;
+
+        void Awake()
+        {
+            Value = capacity;
+            Configure(_tickRate);
+        }
+
+        /// <summary>
+        /// Freezes the authored second-durations into tick counts at the match's tick rate.
+        /// Call from match start with `SimulationConfig.TickRate`.
+        /// </summary>
+        public void Configure(ushort tickRate)
+        {
+            _tickRate = tickRate;
+            _drainBlockTicks = SimDuration.TicksFromSeconds(Mathf.Max(0f, drainRegenDelay), tickRate);
+            _emptyBlockTicks = SimDuration.TicksFromSeconds(Mathf.Max(0f, emptyRegenDelay), tickRate);
+        }
+
+        public bool NotificationsSuppressed => _suppressNotifications;
+
+        public void SuppressNotifications(bool suppress) => _suppressNotifications = suppress;
+
+        /// <summary>
+        /// Advances regen by one game tick.
+        ///
+        /// **Called once per game tick, not once per movement substep.** §C2 runs two 120 Hz
+        /// substeps inside one 60 Hz tick; calling this from the substep loop doubles the regen
+        /// rate, and the resulting 40/s-instead-of-20/s pool reads as a tuning change rather than
+        /// as a bug. <paramref name="dt"/> is the tick duration (`SimTime.TickSeconds`), supplied
+        /// by the caller — the pool never reads `Time`.
+        /// </summary>
+        public void Step(SimTick tick, float dt)
+        {
+            _tick = tick;
+            if (dt <= 0f) return;
+            if (Value >= capacity) return;
+            if (!SimDuration.HasExpired(tick, _regenBlockedUntilTick)) return;
+
+            Value = Mathf.Min(capacity, Value + regenPerSecond * regenMultiplier * dt);
+            Notify();
+        }
+
+        /// <summary>All-or-nothing drain (weapon shots). False if insufficient.</summary>
+        public bool TryDrain(float amount)
+        {
+            if (Value < amount) return false;
+            Value -= amount;
+            BlockRegen(_drainBlockTicks);
+            if (Value <= StarvedEpsilon) MarkEmptied();
+            Notify();
+            return true;
+        }
+
+        /// <summary>
+        /// Partial drain (jetpack, beams): drains up to amount, returns the fraction
+        /// actually available (0..1) so thrust can sputter out.
+        /// </summary>
+        public float DrainUpTo(float amount)
+        {
+            if (amount <= 0f) return 1f;
+            float drained = Mathf.Min(Value, amount);
+            Value -= drained;
+            BlockRegen(_drainBlockTicks);
+            if (Value <= StarvedEpsilon) MarkEmptied();
+            Notify();
+            return drained / amount;
+        }
+
+        /// <summary>External drain (ELF beam). Negative amounts restore energy.</summary>
+        public void ForceDrain(float amount)
+        {
+            Value = Mathf.Clamp(Value - amount, 0f, capacity);
+            if (amount > 0f) BlockRegen(_drainBlockTicks);
+            if (Value <= StarvedEpsilon) MarkEmptied();
+            Notify();
+        }
+
+        public void SetFull()
+        {
+            Value = capacity;
+            Notify();
+        }
+
+        // --- §C6 capture / restore ---
+
+        public EnergyPoolState CaptureSimulationState() =>
+            new EnergyPoolState
+            {
+                Value = Value,
+                Capacity = capacity,
+                RegenMultiplier = regenMultiplier,
+                RegenBlockedUntilTick = _regenBlockedUntilTick.Value
+            };
+
+        /// <summary>
+        /// Writes captured state back. Deliberately does NOT raise <see cref="Changed"/>: a
+        /// rollback restores up to 16 ticks (§C2) and a notifying restore drives the HUD, the
+        /// low-energy warning and every other subscriber once per replayed tick.
+        /// tests/RestoreCompletenessTests asserts the silence.
+        /// </summary>
+        public void RestoreSimulationState(in EnergyPoolState state)
+        {
+            StateValidationResult validation = state.Validate();
+            if (!validation.IsValid)
+                throw new ArgumentException(
+                    $"Invalid energy state: {validation.Code}", nameof(state));
+
+            Value = state.Value;
+            capacity = state.Capacity;
+            regenMultiplier = state.RegenMultiplier;
+            _regenBlockedUntilTick = new SimTick(state.RegenBlockedUntilTick);
+        }
+
+        void BlockRegen(uint ticks) =>
+            _regenBlockedUntilTick = SimDuration.Later(
+                _regenBlockedUntilTick, SimDuration.Deadline(_tick, ticks));
+
+        void MarkEmptied()
+        {
+            Value = 0f;
+            // The original ASSIGNED here rather than taking a max (EnergyPool.cs:85), so an empty
+            // shortens a longer outstanding drain block. Preserved exactly: changing it would be a
+            // tuning change smuggled in behind a clock migration.
+            _regenBlockedUntilTick = SimDuration.Deadline(_tick, _emptyBlockTicks);
+        }
+
+        void Notify()
+        {
+            if (_suppressNotifications) return;
+            Changed?.Invoke(Value, capacity);
+        }
+    }
+}

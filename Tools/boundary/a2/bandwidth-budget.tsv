@@ -1,0 +1,95 @@
+# bandwidth-budget.tsv — the §C11 per-type ledger. E9.
+#
+# §C11: an entity policy's "aggregate budget counts against the per-client total, so
+# later content cannot silently consume an unattributed shared budget." Durability risk
+# 4 in docs/MULTIPLAYER_E_G_EXECUTION_MAP.md states the failure plainly: "Nine waves
+# against one unowned pool is exactly that failure. E9 must precede wave B."
+#
+# This file is the allocator. It exists now, before wave B, with its structure complete
+# and every number absent — which is the honest state, and is deliberately not the same
+# thing as an empty file.
+#
+# ---------------------------------------------------------------------------------
+# WHY EVERY NUMBER IS A SENTINEL TODAY
+#
+# Two independent reasons, and both of them are the point:
+#
+#   allocation_bytes_per_s is `not-allocated` because no per-client bandwidth total has
+#   ever been decided. MULTIPLAYER_PLAN.md says only that 200 projectiles at 12 B and
+#   10 Hz would be "nearly the whole per-client budget" — an argument that the budget is
+#   tight, not a declaration of what it is. Splitting an undecided total into per-type
+#   shares would be inventing the total by arithmetic from the shares, which is the
+#   derivation this lane exists to refuse. The total is set by
+#   docs/MULTIPLAYER_E_PREREGISTRATION.md, before the run, or it is not set.
+#
+#   measured_bytes_per_s is `not-measured` because there are no wire captures and no
+#   decoder. MULTIPLAYER_PLAN.md: "Bandwidth is measured, never derived. Rev 3's
+#   arithmetic was refuted." E1 declares the wire schema, E2 decodes captures into
+#   per-type totals, and until both exist, every cell here says so out loud.
+#
+# The consequence is intentional: Tools/evidence/registry.py reports the sum check as
+# UNABLE, never PASS. A ledger that cannot yet add up must not report that it adds up.
+# The moment a total and the allocations are declared, `sum(allocations) <= total` is
+# arithmetic and it fails loudly.
+# ---------------------------------------------------------------------------------
+#
+# Rules, all enforced by Tools/evidence/registry.py and fail-closed:
+#
+#   scope   total / entity_type / message_type.
+#   key     for entity_type, the stable_id from network-prefabs.tsv.
+#           for message_type, the message_id from protocol-messages.tsv.
+#           for total, one of the declared total names below.
+#           Both cross-references are checked: a §C11 policy with no ledger row fails
+#           (E9's rule), and a declared network message with no ledger row fails.
+#   name    human-readable, for the report. Never an identity — §C8.
+#   counts_against
+#           which `total` row this allocation is charged to, or `-` for a total row.
+#           A client command is UPSTREAM and a snapshot is DOWNSTREAM; adding them into
+#           one figure would report a budget no link ever carries. §C11's rule is that an
+#           entity's aggregate budget "counts against the per-client total" — this column
+#           is which total, and an allocation that names none fails, because an uncharged
+#           row is precisely the unattributed budget §C11 forbids.
+#   allocation_bytes_per_s     a non-negative number, or `not-allocated`.
+#   allocation_events_per_s    a non-negative number, or `not-allocated`. §C11's budget
+#                              is "max update rate AND max events per second"; a state
+#                              channel and a reliable-event channel exhaust different
+#                              resources and one number cannot express both.
+#   measured_bytes_per_s       a non-negative number, or `not-measured`. A measured rate
+#                              MUST name a capture — a byte rate with no capture behind
+#                              it is the derived number the plan forbids.
+#   capture the §7.3 wire capture that supplies (or must supply) the measurement. Named
+#           even while the cell is not-measured, so an empty cell still says where its
+#           number comes from rather than merely that it is missing.
+#   note    what the row covers, and what it must not be read as covering.
+#
+# The six §7.3 captures, for the `capture` column:
+#   quiet-movement · traversal-64 · projectiles-200 · latejoin-churn ·
+#   reliable-burst · loss-retransmit
+#
+# Format: scope <TAB> key <TAB> name <TAB> counts_against <TAB>
+#         allocation_bytes_per_s <TAB> allocation_events_per_s <TAB>
+#         measured_bytes_per_s <TAB> capture <TAB> note
+
+scope	key	name	counts_against	allocation_bytes_per_s	allocation_events_per_s	measured_bytes_per_s	capture	note
+
+# --- totals. Everything below counts against these.
+
+total	per_client_downstream	Per-client downstream	-	not-allocated	not-allocated	not-measured	traversal-64	Server to one client. The total §C11's per-entity budgets are counted against, and the one the entity_type and message_type rows sum into. Undecided: see the header. MULTIPLAYER_PLAN.md requires downstream and upstream to be reported separately, never as one figure.
+total	per_client_upstream	Per-client upstream	-	not-allocated	not-allocated	not-measured	traversal-64	One client to server: commands, and nothing else, per §C15.2. Small and bounded by §C16's one-command-per-tick rule, which is why it is a separate total rather than a rounding error inside the downstream one.
+total	server_egress	Total server egress	-	not-allocated	not-allocated	not-measured	traversal-64	Aggregate across all clients. Reported separately because owner correction is one stream PER CLIENT, so this scales with player count while the per-client total does not — the distinction the plan calls out explicitly.
+total	server_ingress	Total server ingress	-	not-allocated	not-allocated	not-measured	traversal-64	Aggregate command intake at 64 players. Bounds the §C16 ingress path and the rate limiter behind it.
+
+# --- entity types. One row per §C11 policy in network-prefabs.tsv; E9's rule is that a
+# policy whose declared Budget has no row here fails.
+#
+# network-prefabs.tsv has no budget columns today, so the link is by stable_id and the
+# Budget half of §C11's policy shape lives here. That split is recorded in
+# docs/EVIDENCE_ENVELOPE.md as an integration item, not as a design intent.
+
+entity_type	7001	Player	per_client_downstream	not-allocated	not-allocated	not-measured	traversal-64	Assets/Resources/Prefabs/Player/Player.prefab. relevance=Always under §C12 degrade-never-cull, so its cost is paid for every player by every client and it is the floor the traversal capture measures. simulation=ServerOnly today; Phase D prediction adds a correction stream per owner without changing this row's identity.
+
+# --- message types. One row per message in protocol-messages.tsv.
+
+message_type	1	SubmitInputRpc	per_client_upstream	not-allocated	not-allocated	not-measured	quiet-movement	Client command: 25 B on the wire, unreliable, one per tick per §C16. The dominant term in per_client_upstream. Its allocation is a rate ceiling, not an observation — the observation is what the quiet-movement capture supplies.
+message_type	2	HitConfirmedRpc	per_client_downstream	not-allocated	not-allocated	not-measured	reliable-burst	Server hit confirmation: 8 B, reliable, one per confirmed hit. A §C5 layer-3 committed effect, so its events-per-second allocation is the meaningful half; the reliable-burst capture measures ordering and retransmission cost against it.
+message_type	3	_scenarioStartServerTime	per_client_downstream	not-allocated	not-allocated	not-measured	quiet-movement	Replicated scenario epoch, one double, server-write everyone-read. Belongs to the B1 evidence harness. E4 retires B1ScenarioCoordinator into the load driver; when that lands, this row is retired in the same change rather than left to accrue an allocation nothing spends.

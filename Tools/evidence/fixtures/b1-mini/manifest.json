@@ -1,0 +1,18 @@
+{
+  "calibration_repetitions": 0,
+  "commit": "000000000000",
+  "debug": false,
+  "dirty": false,
+  "ended_at": "2026-08-02T00:10:00Z",
+  "executable_sha256": "abababababababababababababababababababababababababababababababab",
+  "fixture": true,
+  "hardware": "synthetic fixture; not a machine",
+  "os": "synthetic fixture",
+  "prereg_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+  "repetitions": 2,
+  "schema": 1,
+  "started_at": "2026-08-02T00:00:00Z",
+  "status": "failed",
+  "topology": "dedicated+2-standalone",
+  "unity": "6000.5.3f1"
+}

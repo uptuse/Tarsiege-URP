@@ -5,7 +5,10 @@
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner",
         "Tarsiege.Runtime",
-        "Tarsiege.Editor"
+        "Tarsiege.Editor",
+        "Tarsiege.Networking",
+        "Tarsiege.Simulation",
+        "Tarsiege.Simulation.Unity"
     ],
     "includePlatforms": [
         "Editor"

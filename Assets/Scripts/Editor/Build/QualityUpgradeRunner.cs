@@ -169,7 +169,7 @@ namespace Tarsiege.EditorBuild
         static void UpgradeReflectionProbes()
         {
             foreach (ReflectionProbe probe in Object.FindObjectsByType<ReflectionProbe>(
-                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+                         FindObjectsInactive.Include))
                 Object.DestroyImmediate(probe.gameObject);
 
             CreateBaseProbe("Alpha Base Reflection Probe", GameObject.Find("AlphaBase"));

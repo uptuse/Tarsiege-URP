@@ -20,6 +20,23 @@ namespace Tarsiege
         static float _targetFrameMs = 8.33f;
         static bool _enabled;
 
+        /// <summary>
+        /// Domain reload is disabled, so a session that ended mid-downscale starts the next
+        /// one already downscaled — and with a smoothed frame time inherited from a
+        /// different scene, which is what the smoothing exists to avoid reacting to.
+        /// Restores the authored defaults rather than merely disabling.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            _minimum = 0.67f;
+            _maximum = 1f;
+            _current = 1f;
+            _smoothedFrameMs = 8.33f;
+            _targetFrameMs = 8.33f;
+            _enabled = false;
+        }
+
         public static void Configure(float minimumScale, float maximumScale, int targetFps)
         {
             _minimum = Mathf.Clamp(minimumScale, 0.5f, 1f);

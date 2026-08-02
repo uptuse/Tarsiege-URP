@@ -1,0 +1,26 @@
+# PLANTED, and it must be GREEN. This overlay is the restate-or-bump decision written
+# down as a test rather than as a paragraph.
+#
+# It adds a sixth field to the §C8 match config, updates the SimulationConfigLayout
+# golden row to the layout that field produces, and RESTATES the version-1 row with the
+# new surface fingerprint and the new golden digest instead of appending a version 2.
+# The gate accepts it. That is deliberate, and it is the semantics A2-006 was given:
+#
+#   the recorded triple must equal the CURRENT (version, surface, goldens), and versions
+#   must strictly increase DOWN the file. Neither says the last row may never be
+#   rewritten — protocol-history.tsv says so itself: "Rewriting history is possible —
+#   every baseline in this repository can be rewritten — but not invisibly."
+#
+# So a restatement is a reviewed human decision, not something the gate can make for
+# anyone. What the gate guarantees is that the decision cannot be skipped: without this
+# overlay's three coordinated edits the tree is red, and the diff that makes it green is
+# a visible line in a small file.
+#
+# If someone later decides restatement must be forbidden outright — the honest reading
+# once version 1 has shipped — this fixture is what fails and forces the conversation.
+# Its sibling rule-6n-simconfig-bumped-goldens-frozen holds the other end: a bump that
+# records nothing is still a finding.
+
+protocol_version	surface_fingerprint	golden_sha256	note
+
+1	9ac5a09d2ae1acba	79a01bcfad96217f2c6297d63b1d12c90b28a2925770dcc0a9ce9dedca75ca25	fixture baseline, restated at the same unshipped version for a sixth config field

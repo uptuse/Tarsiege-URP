@@ -28,11 +28,24 @@ namespace Tarsiege
         public ArmorDefinition Armor => motor != null ? motor.armor : null;
 
         /// <summary>Set while seated so vehicles can read intents. Null otherwise.</summary>
-        public object CurrentSeat { get; set; }
 
-        float _pitch;
 
-        void Awake()
+        public float YawDegrees => _externalInput ? _externalYaw : _yaw;
+        public float PitchDegrees => _externalInput ? _externalPitch : _pitch;
+public object CurrentSeat { get; set; }
+
+
+        float _yaw;
+        bool _externalInput;
+        Vector2 _externalMove;
+        bool _externalSpace;
+        bool _externalSki;
+        bool _externalFire;
+        float _externalYaw;
+        float _externalPitch;
+float _pitch;
+
+void Awake()
         {
             motor = GetComponent<PlayerMotor>();
             relay = GetComponent<PlayerInputRelay>();
@@ -44,6 +57,7 @@ namespace Tarsiege
             interaction = GetComponent<InteractionProbe>();
             targetable = GetComponent<TargetableEntity>();
 
+            _yaw = transform.eulerAngles.y;
             if (cameraRig != null)
             {
                 motor.SetYawReference(cameraRig);
@@ -81,20 +95,93 @@ namespace Tarsiege
             relay.PackActivated -= OnPack;
         }
 
-        void Update()
+void Update()
         {
             if (InVehicle) return;
 
+            if (_externalInput)
+            {
+                transform.rotation = Quaternion.Euler(0f, _externalYaw, 0f);
+                if (cameraRig != null)
+                    cameraRig.localRotation = Quaternion.Euler(_externalPitch, 0f, 0f);
+                if (motor != null)
+                {
+                    motor.moveInput = _externalMove;
+                    motor.spaceHeld = _externalSpace;
+                    motor.skiHeld = _externalSki;
+                }
+                if (weapons != null) weapons.SetFireHeld(_externalFire);
+                return;
+            }
+
             // Look: yaw on root, pitch on camera rig.
-            Vector2 look = relay.Look;
-            transform.Rotate(0f, look.x, 0f);
+            Vector2 look = relay != null ? relay.Look : Vector2.zero;
+            _yaw = Mathf.Repeat(_yaw + look.x, 360f);
+            transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
             _pitch = Mathf.Clamp(_pitch - look.y, -89f, 89f);
             if (cameraRig != null)
                 cameraRig.localRotation = Quaternion.Euler(_pitch, 0f, 0f);
 
-            motor.moveInput = relay.Move;
-            motor.spaceHeld = relay.SpaceHeld;
+            if (motor != null && relay != null)
+            {
+                motor.moveInput = relay.Move;
+                motor.spaceHeld = relay.SpaceHeld;
+            }
         }
+
+/// <summary>
+        /// Applies validated input intent supplied by the authoritative networking adapter.
+        /// No displacement, velocity, damage, or hit result crosses this boundary.
+        /// </summary>
+public void SetExternalInput(
+            Vector2 move,
+            bool space,
+            bool ski,
+            bool fire,
+            float yawDegrees,
+            float pitchDegrees)
+        {
+            _externalInput = true;
+            _externalMove = Vector2.ClampMagnitude(move, 1f);
+            _externalSpace = space;
+            _externalSki = ski;
+            _externalFire = fire;
+            _externalYaw = Mathf.Repeat(yawDegrees, 360f);
+            _externalPitch = Mathf.Clamp(pitchDegrees, -89f, 89f);
+
+            // This method is called by SimCommandIngestSystem at the acceptance stage.
+            // Apply intent immediately so movement substep 1 sees it in the same tick;
+            // waiting for this MonoBehaviour's Update would add a frame of input delay.
+            transform.rotation = Quaternion.Euler(0f, _externalYaw, 0f);
+            if (cameraRig != null)
+                cameraRig.localRotation = Quaternion.Euler(_externalPitch, 0f, 0f);
+            if (motor != null)
+            {
+                motor.ExternalInput = true;
+                motor.moveInput = _externalMove;
+                motor.spaceHeld = _externalSpace;
+                motor.skiHeld = _externalSki;
+            }
+            if (weapons != null) weapons.SetFireHeld(_externalFire);
+        }
+
+        public void ClearExternalInput()
+        {
+            _externalInput = false;
+            _externalMove = Vector2.zero;
+            _externalSpace = false;
+            _externalSki = false;
+            _externalFire = false;
+            if (motor != null)
+            {
+                motor.ExternalInput = false;
+                motor.moveInput = Vector2.zero;
+                motor.spaceHeld = false;
+                motor.skiHeld = false;
+            }
+            if (weapons != null) weapons.SetFireHeld(false);
+        }
+
 
         void OnSpaceTapped() { if (!InVehicle) motor.TryJump(); }
         void OnInteract() { if (!InVehicle) interaction?.TryInteract(); }
@@ -147,6 +234,31 @@ namespace Tarsiege
                 if (health != null) health.SetHealth(health.maxHealth);
                 if (energy != null) energy.SetFull();
             }
+        }
+
+        /// <summary>
+        /// Applies a team to every component on this avatar that carries one.
+        ///
+        /// Team is currently duplicated across the avatar, health, targetable entity and
+        /// weapon controller (BOT_PLAN.md T1.4 catalogues the full set). Unifying that
+        /// behind an authority-owned roster is T1.4 work, gated on A2 — this is not that.
+        /// It is the one seam that makes the duplication *consistent*, so that spawning as
+        /// Beta produces an avatar hostile turrets shoot at and flags respond to, instead
+        /// of one wearing three different teams.
+        ///
+        /// <see cref="WeaponController.Initialize"/> is called rather than written through,
+        /// because it caches the team in <c>Awake</c> from <c>Health</c> — by the time a
+        /// spawner holds this reference, that read has already happened. Its other
+        /// arguments are null-tolerant by design, which is what makes it usable as a
+        /// team-only update. BOT_PLAN.md T1.4 names it as the existing seam; this uses it
+        /// rather than adding a competing one.
+        /// </summary>
+        public void SetTeam(Team value)
+        {
+            team = value;
+            if (health != null) health.team = value;
+            if (targetable != null) targetable.team = value;
+            if (weapons != null) weapons.Initialize(null, value, null, null, null);
         }
 
         /// <summary>Vehicle seat handoff: hide + freeze the avatar while seated.</summary>

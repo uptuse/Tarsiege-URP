@@ -103,6 +103,22 @@ namespace Tarsiege
 
         // Top-right: kill feed (boxed lines by design).
         VisualElement _feed;
+        PlayerInputRelay _relay;
+        VisualElement _scoreboard;
+        VisualElement _deathOverlay;
+        Label _deathTitle;
+        Label _deathCountdown;
+        float _deathAt = float.MinValue;
+        float _respawnDelay = 3f;
+        VisualElement _damageFlash;
+        float _damageFlashUntil = float.MinValue;
+        VisualElement _lowHealthFrame;
+        float _lastHpFrac = 1f;
+        Label _sbObjective;
+        Label _sbClock;
+        readonly Label[] _sbAlphaCells = new Label[5];
+        readonly Label[] _sbBetaCells = new Label[5];
+        float _sbNextFill;
         class FeedLine { public Label label; public float time; }
         readonly List<FeedLine> _feedLines = new List<FeedLine>();
 
@@ -189,6 +205,8 @@ namespace Tarsiege
             BuildBanner();
             BuildMatchStrip();
             BuildFeed();
+            BuildScoreboard();
+            BuildDeathOverlay();
             BuildReticle();
             BuildDamageNumbers();
             BuildPromptAndDrone();
@@ -198,6 +216,8 @@ namespace Tarsiege
             BuildPips();
 
             GameEvents.ObjectDestroyed += OnObjectDestroyed;
+            GameEvents.PlayerSpawned += OnPlayerSpawnedHud;
+            GameEvents.MatchEnded += OnMatchEndedHud;
             GameEvents.Notification += OnNotification;
             GameEvents.DamageDealt += OnDamageDealt;
             GameEvents.XpGained += OnXpGained;
@@ -211,6 +231,8 @@ namespace Tarsiege
         public void Dispose()
         {
             GameEvents.ObjectDestroyed -= OnObjectDestroyed;
+            GameEvents.PlayerSpawned -= OnPlayerSpawnedHud;
+            GameEvents.MatchEnded -= OnMatchEndedHud;
             GameEvents.Notification -= OnNotification;
             GameEvents.DamageDealt -= OnDamageDealt;
             GameEvents.XpGained -= OnXpGained;
@@ -437,6 +459,211 @@ namespace Tarsiege
             _feed.pickingMode = PickingMode.Ignore;
             _feed.style.alignItems = Align.FlexEnd;
             _root.Add(_feed);
+        }
+
+        /// <summary>
+        /// Hold-Tab match summary. Deliberately NOT a MenuLayer surface: it must not
+        /// free the cursor, must not disable gameplay input and must never eat an Esc —
+        /// it is HUD content that hides itself whenever a real menu is up.
+        /// </summary>
+        void BuildScoreboard()
+        {
+            Label Cell(string text, Color color, bool bold)
+            {
+                var l = Styles.Label(text, 13, color, bold);
+                l.style.height = 22f;
+                l.style.unityTextAlign = TextAnchor.MiddleLeft;
+                return l;
+            }
+
+            _scoreboard = Styles.Column();
+            _scoreboard.pickingMode = PickingMode.Ignore;
+            _scoreboard.style.position = Position.Absolute;
+            _scoreboard.style.left = Length.Percent(50f);
+            _scoreboard.style.top = Length.Percent(38f);
+            _scoreboard.style.translate = new Translate(Length.Percent(-50), Length.Percent(-50));
+            _scoreboard.style.width = 560f;
+            Styles.Panel(_scoreboard);
+            SkinLibrary.PanelChrome(_scoreboard);
+            Styles.Pad(_scoreboard, 18f);
+            _scoreboard.style.display = DisplayStyle.None;
+
+            var title = Styles.Row();
+            title.style.justifyContent = Justify.SpaceBetween;
+            title.Add(Styles.Label("RAID STATUS", 16, Styles.Accent, true));
+            _sbClock = Styles.Label("", 16, Styles.Text, true);
+            title.Add(_sbClock);
+            _scoreboard.Add(title);
+
+            _sbObjective = Styles.Label("", 12, Styles.TextDim);
+            _sbObjective.style.marginTop = 2f;
+            _sbObjective.style.marginBottom = 10f;
+            _scoreboard.Add(_sbObjective);
+
+            var grid = Styles.Row();
+            grid.style.justifyContent = Justify.SpaceBetween;
+
+            var names = Styles.Column();
+            names.Add(Cell(" ", Styles.TextDim, true));
+            string[] rows = { "SCORE", "CAPTURES", "GENERATORS", "TURRETS", "DEATHS" };
+            foreach (string r in rows) names.Add(Cell(r, Styles.TextDim, false));
+            grid.Add(names);
+
+            for (int t = 0; t < 2; t++)
+            {
+                Team team = t == 0 ? Team.Alpha : Team.Beta;
+                Label[] cells = t == 0 ? _sbAlphaCells : _sbBetaCells;
+                var col = Styles.Column();
+                col.style.alignItems = Align.FlexEnd;
+                col.style.minWidth = 110f;
+                var header = Cell(team == Team.Alpha ? "ALPHA" : "BETA",
+                    TeamUtil.AccentColor(team), true);
+                col.Add(header);
+                for (int i = 0; i < cells.Length; i++)
+                {
+                    cells[i] = Cell("-", Styles.Text, i == 0);
+                    col.Add(cells[i]);
+                }
+                grid.Add(col);
+            }
+            _scoreboard.Add(grid);
+
+            var hint = Styles.Label("hold TAB", 10, Styles.TextDim);
+            hint.style.alignSelf = Align.Center;
+            hint.style.marginTop = 12f;
+            _scoreboard.Add(hint);
+
+            _root.Add(_scoreboard);
+        }
+
+        /// <summary>
+        /// The death beat's HUD half: attribution, redeploy countdown, a red damage
+        /// flash and a low-health frame. HUD content, deliberately not a MenuLayer
+        /// surface — Esc and the pause menu keep working over a corpse.
+        /// </summary>
+        void BuildDeathOverlay()
+        {
+            // Full-screen red flash under everything else in this group.
+            _damageFlash = Styles.FullScreen();
+            _damageFlash.pickingMode = PickingMode.Ignore;
+            _damageFlash.style.backgroundColor = new Color(0.9f, 0.1f, 0.08f, 1f);
+            _damageFlash.style.opacity = 0f;
+            _root.Add(_damageFlash);
+
+            // Low-health frame: a thick translucent border reads as a vignette
+            // without needing gradient textures.
+            _lowHealthFrame = Styles.FullScreen();
+            _lowHealthFrame.pickingMode = PickingMode.Ignore;
+            Styles.Border(_lowHealthFrame, 46f, new Color(0.75f, 0.05f, 0.05f, 0.28f), 40f);
+            _lowHealthFrame.style.display = DisplayStyle.None;
+            _root.Add(_lowHealthFrame);
+
+            _deathOverlay = Styles.Column();
+            _deathOverlay.pickingMode = PickingMode.Ignore;
+            _deathOverlay.style.position = Position.Absolute;
+            _deathOverlay.style.left = Length.Percent(50f);
+            _deathOverlay.style.top = Length.Percent(30f);
+            _deathOverlay.style.translate =
+                new Translate(Length.Percent(-50), Length.Percent(-50));
+            _deathOverlay.style.alignItems = Align.Center;
+            _deathOverlay.style.display = DisplayStyle.None;
+
+            _deathTitle = Styles.Label("DESTROYED", 26, Styles.Danger, true);
+            _deathTitle.style.letterSpacing = 3f;
+            Styles.Shadow(_deathTitle);
+            _deathOverlay.Add(_deathTitle);
+
+            _deathCountdown = Styles.Label("", 14, Styles.Text);
+            _deathCountdown.style.marginTop = 6f;
+            _deathOverlay.Add(_deathCountdown);
+
+            _root.Add(_deathOverlay);
+        }
+
+        void OnPlayerSpawnedHud(GameObject player)
+        {
+            _deathAt = float.MinValue;
+            if (_deathOverlay != null) _deathOverlay.style.display = DisplayStyle.None;
+        }
+
+        /// <summary>The victory/defeat beat's HUD half — a moment before the results.</summary>
+        void OnMatchEndedHud(MatchOutcome outcome)
+        {
+            var director = MatchDirector.Instance;
+            Team view = director != null ? director.ViewTeam : Team.Alpha;
+            bool won = (outcome == MatchOutcome.AlphaWin && view == Team.Alpha) ||
+                       (outcome == MatchOutcome.BetaWin && view == Team.Beta);
+            string text = outcome == MatchOutcome.Draw ? "DRAW"
+                : won ? "VICTORY" : "DEFEAT";
+            ShowAlert(text, 2.4f, won ? Styles.Positive : Styles.Danger);
+        }
+
+        void UpdateDeathOverlay(float now)
+        {
+            if (_deathOverlay == null ||
+                _deathOverlay.style.display == DisplayStyle.None) return;
+            float left = Mathf.Max(0f, _respawnDelay - (now - _deathAt));
+            _deathCountdown.text = left > 0.05f
+                ? "REDEPLOY IN " + left.ToString("0.0") + "s"
+                : "REDEPLOYING…";
+        }
+
+        void UpdateDamageFeedback(float now, bool hasAvatar)
+        {
+            if (_damageFlash != null)
+            {
+                float t = _damageFlashUntil - now;
+                _damageFlash.style.opacity = t > 0f ? Mathf.Min(0.35f, t * 0.9f) : 0f;
+            }
+            if (_lowHealthFrame != null)
+            {
+                bool low = hasAvatar && _lastHpFrac < 0.35f &&
+                    (_deathOverlay == null ||
+                     _deathOverlay.style.display == DisplayStyle.None);
+                _lowHealthFrame.style.display =
+                    low ? DisplayStyle.Flex : DisplayStyle.None;
+                if (low)
+                {
+                    float pulse = 0.55f + 0.45f * Mathf.Sin(now * 5f);
+                    _lowHealthFrame.style.opacity =
+                        Mathf.Lerp(0.35f, 1f, pulse) * (1f - _lastHpFrac / 0.35f) + 0.15f;
+                }
+            }
+        }
+
+        void UpdateScoreboard(float now)
+        {
+            var director = MatchDirector.Instance;
+            MatchCore core = director != null ? director.Core : null;
+            bool show = _relay != null && _relay.ScoreboardHeld
+                && !MenuLayer.AnyOpen && core != null;
+            _scoreboard.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!show) return;
+            if (now < _sbNextFill) return;
+            _sbNextFill = now + 0.25f;
+
+            _sbClock.text = core.Rules.HasTimeLimit
+                ? MatchCore.FormatTime(core.Remaining)
+                : MatchCore.FormatTime(core.Elapsed);
+
+            Team view = director.ViewTeam;
+            _sbObjective.text = core.State == MatchState.Active
+                ? MatchCore.ObjectiveText(core.StageFor(view), MatchCore.Opponent(view))
+                : "MATCH " + core.State.ToString().ToUpperInvariant();
+
+            for (int t = 0; t < 2; t++)
+            {
+                Team team = t == 0 ? Team.Alpha : Team.Beta;
+                Label[] cells = t == 0 ? _sbAlphaCells : _sbBetaCells;
+                TeamStats s = core.Stats(team);
+                cells[0].text = core.Score(team).ToString();
+                cells[1].text = core.Rules.HasCapTarget
+                    ? s.captures + " / " + core.Rules.capTarget
+                    : s.captures.ToString();
+                cells[2].text = s.generatorsDestroyed.ToString();
+                cells[3].text = s.turretsDestroyed.ToString();
+                cells[4].text = s.deaths.ToString();
+            }
         }
 
         void BuildReticle()
@@ -673,7 +900,42 @@ namespace Tarsiege
         void OnObjectDestroyed(Health victim, DamageInfo info)
         {
             if (victim == null) return;
-            AddFeedLine(victim.displayName + " destroyed");
+
+            var local = LocalPlayerContext.Avatar;
+            bool victimIsLocal = local != null &&
+                victim.GetComponentInParent<PlayerAvatar>() == local;
+            string victimName = victimIsLocal ? "You" : victim.displayName;
+
+            // DamageInfo.source is the owning combatant (avatar or vehicle root), so
+            // attribution needs no extra plumbing — it was just never displayed.
+            string killerName = null;
+            if (!info.selfInflicted && info.source != null)
+            {
+                var killer = info.source.GetComponentInParent<Health>();
+                if (killer != null && killer != victim)
+                    killerName = local != null &&
+                        info.source.GetComponentInParent<PlayerAvatar>() == local
+                        ? "You" : killer.displayName;
+            }
+
+            bool involvesLocal = victimIsLocal || killerName == "You";
+            AddFeedLine(killerName == null
+                ? victimName + " destroyed"
+                : killerName + " » " + victimName, involvesLocal);
+
+            if (victimIsLocal && _deathOverlay != null)
+            {
+                if (_respawnDelay <= 0f || _deathAt == float.MinValue)
+                {
+                    var rm = UnityEngine.Object.FindAnyObjectByType<RespawnManager>();
+                    if (rm != null) _respawnDelay = rm.respawnDelay;
+                }
+                _deathAt = Time.time;
+                _deathTitle.text = killerName != null && killerName != "You"
+                    ? "DESTROYED BY " + killerName.ToUpperInvariant()
+                    : "DESTROYED";
+                _deathOverlay.style.display = DisplayStyle.Flex;
+            }
         }
 
         void OnNotification(string message) => AddFeedLine(message);
@@ -766,6 +1028,8 @@ namespace Tarsiege
         void OnLocalDamaged(DamageInfo info)
         {
             if (_avatar == null) return;
+            _damageFlashUntil = Time.time +
+                Mathf.Clamp(info.amount * 0.006f, 0.12f, 0.4f);
             Vector3 origin = _avatar.transform.position + Vector3.up;
             Vector3 dir = MathsUtil.Horizontal(info.hitPoint - origin);
             if (dir.sqrMagnitude < 0.01f) return;
@@ -783,12 +1047,13 @@ namespace Tarsiege
             pip.root.style.opacity = 1f;
         }
 
-        void AddFeedLine(string message)
+        void AddFeedLine(string message, bool highlight = false)
         {
             if (_feed == null || string.IsNullOrEmpty(message)) return;
-            var l = Styles.Label(message, 13, Styles.Text, false);
+            var l = Styles.Label(message, 13, highlight ? Styles.Accent : Styles.Text,
+                highlight);
             l.style.backgroundColor = Styles.Bg;
-            Styles.Border(l, 1f, Styles.OutlineDim, 3f);
+            Styles.Border(l, 1f, highlight ? Styles.Accent : Styles.OutlineDim, 3f);
             l.style.paddingLeft = 8f;
             l.style.paddingRight = 8f;
             l.style.paddingTop = 3f;
@@ -810,6 +1075,9 @@ namespace Tarsiege
             if (!_visible) return;
             float now = Time.time;
             if (avatar != _avatar) Rebind(avatar);
+            UpdateScoreboard(now);
+            UpdateDeathOverlay(now);
+            UpdateDamageFeedback(now, avatar != null);
 
             UpdateFeed(now);
             UpdateCourse(now);
@@ -843,6 +1111,7 @@ namespace Tarsiege
             _boundHealth = avatar != null ? avatar.health : null;
             if (_boundHealth != null) _boundHealth.Damaged += OnLocalDamaged;
             _missileLock = avatar != null ? avatar.GetComponent<MissileLock>() : null;
+            _relay = avatar != null ? avatar.GetComponent<PlayerInputRelay>() : null;
             ClearVehicle();
         }
 
@@ -878,6 +1147,7 @@ namespace Tarsiege
 
             var health = _avatar.health;
             float hpFrac = health != null ? health.Fraction : 0f;
+            _lastHpFrac = hpFrac;
             _healthFill.style.width = Length.Percent(Mathf.Clamp01(hpFrac) * 100f);
             int hp = health != null ? Mathf.CeilToInt(health.Current) : 0;
             if (hp != _lastHp) { _lastHp = hp; _healthValue.text = hp.ToString(); }

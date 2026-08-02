@@ -1,0 +1,60 @@
+# fleet-versions.tsv — what is deployed where, and what each one can roll back to (R3).
+#
+# PROPOSED. Target path on adoption: Tools/release/fleet-versions.tsv
+#
+# TSV dialect identical to Tools/check-simulation-boundary.sh.
+#
+# ============================ EVERY ROW HERE IS AN EXAMPLE ============================
+#
+# There are no real deployments. There is no git remote, neither workflow has ever run,
+# and no server has ever been deployed anywhere. The rows below exist to fix the SHAPE of
+# the table and to give version-gate.sh and compat_matrix.py something to parse; their
+# hashes are structurally valid and refer to nothing.
+#
+# This is enforced, not merely announced. Every row carries `provenance`, and
+# version-gate.sh REFUSES A VERDICT while any consulted row says `example`. The pattern is
+# Tools/wire/synth.py's, which tags a synthesized pcap in two places and refuses to emit a
+# gate verdict from a fixture-tagged capture — with the same reasoning: an unlabelled
+# artifact is not evidence that it is real, it is evidence that nobody said.
+#
+# The first real deployment replaces these rows and sets provenance to `recorded`. Until
+# then the gate's honest answer is "cannot decide", and it returns exit 2, not exit 0.
+#
+# ---------------------------------------------------------------------------------
+# Columns
+# ---------------------------------------------------------------------------------
+#
+#   deployment            environment name. Deliberately not a hostname: §C8's "identity
+#                         is never a path, a name, or an incidental hash" has an analogue
+#                         here, in that a fleet keyed by hostname cannot survive a host
+#                         being replaced.
+#   role                  server · client. §C11's role table is about authority within a
+#                         match; this is about which artifact was shipped.
+#   build_id              the artifact's own identity, matching the `build_id` field
+#                         docs/DISCOVERY_PROTOCOL.md already carries in a heartbeat.
+#   protocol_version      SimulationProtocol.Version, ushort. Connection approval rejects
+#                         a mismatch outright (§C8).
+#   surface_fingerprint   Tools/check-simulation-boundary.sh --print-fingerprint. Covers
+#                         constants, protocol-visible enums, PlayerMovementState, the
+#                         SimulationConfig layout and the message schema.
+#   registry_fingerprint  Tools/wire/schema.py --print-fingerprint. Covers the bit-level
+#                         wire layout. Separate from the surface fingerprint because the
+#                         two tables are separately editable and a change to either is a
+#                         protocol change.
+#   content_hash          SimulationContentHash, 64 hex. §C8 freezes it at match start.
+#                         `not-recorded` until a build has emitted one — never a zero
+#                         hash, which would compare equal to another zero hash.
+#   artifact              where the built binary can still be fetched from. A rollback
+#                         target whose artifact is gone is not a rollback target.
+#   rollback_target       the build_id to fall back to, or `none` for the oldest recorded
+#                         deployment. compat_matrix.py --rollback checks the chain
+#                         terminates, that each hop's artifact exists, and that no hop
+#                         crosses a protocol version — a rollback that changes the
+#                         protocol is a fleet-wide outage, not a rollback.
+#   recorded_at           ISO-8601 UTC, matching Tools/evidence/manifest.py's format.
+#   provenance            recorded · example. See above.
+#   note                  free text; may not contain a tab.
+
+deployment	role	build_id	protocol_version	surface_fingerprint	registry_fingerprint	content_hash	artifact	rollback_target	recorded_at	provenance	note
+example-local	server	example-0000000-1	1	49f5818e60e2a26b	03117431fa2d15dd	not-recorded	file:///dev/null	none	2026-08-01T00:00:00Z	example	SHAPE ONLY. The two fingerprints are the REAL current values, read from Tools/check-simulation-boundary.sh --print-fingerprint and Tools/wire/schema.py --print-fingerprint against commit 32b2318, so that a fingerprint drift shows up as a diff here even before anything is deployed. Everything else is a placeholder: build_id names no build, the artifact URL resolves to nothing, and content_hash is the sentinel because no build has ever emitted one. provenance=example, so version-gate.sh refuses a verdict against this row.
+example-local	client	example-0000000-1	1	49f5818e60e2a26b	03117431fa2d15dd	not-recorded	file:///dev/null	none	2026-08-01T00:00:00Z	example	The client half of the same imaginary deployment. Present so compat_matrix.py has a client and a server to cross, and so the matrix's diagonal is exercised by something.

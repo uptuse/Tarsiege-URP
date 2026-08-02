@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "result": "collected",
+  "class": "counted",
+  "condition": "impaired-150",
+  "target_rtt_ms": 150,
+  "delay_ms": 75,
+  "jitter_ms": 15,
+  "loss_percent": 0,
+  "loss_interval": 0,
+  "repetition": 2,
+  "port": 8102
+}

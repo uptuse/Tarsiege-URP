@@ -1,0 +1,341 @@
+// PROPOSED — target path: Assets/Scripts/Simulation/DivergenceState0.cs
+// Owner: C6 Part B (new file). Not compiled from docs/; see ../README.proposed.md.
+//
+// The tick-0 handoff blob: the byte format only. No file IO, no clock, no UnityEngine —
+// Tarsiege.Simulation.asmdef declares noEngineReferences and references nothing, and this file
+// keeps it that way. Writing the blob to disk and waiting for it is infrastructure and lives
+// in Assets/Scripts/Networking/Evidence/DivergenceState0File.cs (infrastructure role in
+// Tools/boundary/boundary.json), because a §C5 side effect does not belong inside the
+// simulation boundary just because it is convenient.
+//
+// WHY A BLOB AT ALL. §4.2 calls identical initial state "the part that is usually wrong":
+//
+//     "Do not trust spawn to agree. Process A writes ComposedStateAdapterRegistry.CaptureAll()
+//      to state0.bin at tick 0 and blocks; process B RestoreAlls it before its first tick.
+//      Both then advance from a byte-identical aggregate. Without this, any measured
+//      divergence is contaminated by placement, and the harness measures the spawn allocator
+//      instead of the motor."
+//
+// WHAT THE FORMAT ADDS ON TOP OF CaptureAll(). CaptureAll returns byte[][] — payloads with no
+// identity. Restoring that into a registry with a different adapter set silently restores the
+// wrong component's bytes into the wrong component, and the resulting divergence looks like a
+// physics result. So each entry carries its ComponentTypeId and SchemaVersion, the ids must be
+// strictly ascending (Seal sorts by ComponentTypeId, so ascending order is a property both
+// processes must already share), and the whole payload region is hashed. A blob that does not
+// decode is a refusal; a blob that decodes proves both sides sealed the same adapter set in
+// the same order before a single tick ran.
+//
+// NOT A PROTOCOL. This never crosses a network and is not part of §C8's compatibility surface.
+// It is written and read by two processes from ONE build artifact, so FormatVersion exists to
+// make a stale file on disk fail loudly rather than to negotiate anything.
+
+using System;
+
+namespace Tarsiege.Simulation
+{
+    /// <summary>One decoded adapter entry: which component, which schema, and its bytes.</summary>
+    public readonly struct DivergenceState0Entry
+    {
+        public readonly ComponentTypeId ComponentType;
+        public readonly ushort SchemaVersion;
+        public readonly byte[] Payload;
+
+        public DivergenceState0Entry(ComponentTypeId componentType, ushort schemaVersion, byte[] payload)
+        {
+            ComponentType = componentType;
+            SchemaVersion = schemaVersion;
+            Payload = payload ?? throw new ArgumentNullException(nameof(payload));
+        }
+    }
+
+    /// <summary>The decoded blob. <see cref="Entries"/> is in ascending ComponentTypeId order.</summary>
+    public readonly struct DivergenceState0
+    {
+        public readonly ushort FormatVersion;
+        public readonly ushort ProtocolVersion;
+        public readonly ulong ExactStateHash;
+        public readonly DivergenceState0Entry[] Entries;
+
+        public DivergenceState0(ushort formatVersion, ushort protocolVersion, ulong exactStateHash,
+                                DivergenceState0Entry[] entries)
+        {
+            FormatVersion = formatVersion;
+            ProtocolVersion = protocolVersion;
+            ExactStateHash = exactStateHash;
+            Entries = entries ?? throw new ArgumentNullException(nameof(entries));
+        }
+    }
+
+    public static class DivergenceState0Codec
+    {
+        /// <summary>"TSD0" — Tarsiege State, Divergence, format 0.</summary>
+        public const uint Magic = 0x30445354;
+
+        public const ushort CurrentFormatVersion = 1;
+
+        const int HeaderBytes = 28;     // magic 4 + format 2 + protocol 2 + count 4 + exact 8 + payload 8
+        const int EntryHeaderBytes = 10;  // componentType 4 + schemaVersion 2 + length 4
+
+        /// <summary>A blob this large is a bug, not a capture. Bounded so a corrupt length cannot allocate the machine.</summary>
+        public const int MaxTotalBytes = 8 * 1024 * 1024;
+        public const int MaxEntries = 4096;
+
+        /// <summary>
+        /// Encodes one <c>CaptureAll()</c> result plus the identity of the adapters that produced
+        /// it. The caller supplies the ids and versions in registry order — after
+        /// <c>Seal()</c> that is ascending ComponentTypeId, which <see cref="TryDecode"/>
+        /// re-checks rather than trusts.
+        /// </summary>
+        public static byte[] Encode(
+            ComponentTypeId[] componentTypes,
+            ushort[] schemaVersions,
+            byte[][] payloads,
+            ulong exactStateHash,
+            ushort protocolVersion)
+        {
+            if (componentTypes == null) throw new ArgumentNullException(nameof(componentTypes));
+            if (schemaVersions == null) throw new ArgumentNullException(nameof(schemaVersions));
+            if (payloads == null) throw new ArgumentNullException(nameof(payloads));
+            if (componentTypes.Length != schemaVersions.Length || componentTypes.Length != payloads.Length)
+                throw new ArgumentException("componentTypes, schemaVersions and payloads must have equal length.");
+            if (componentTypes.Length > MaxEntries)
+                throw new ArgumentException($"{componentTypes.Length} adapters exceeds the {MaxEntries} cap.");
+
+            int total = HeaderBytes;
+            for (int i = 0; i < payloads.Length; i++)
+            {
+                if (payloads[i] == null) throw new ArgumentException($"adapter {i} captured null.");
+                if (i > 0 && componentTypes[i].Value <= componentTypes[i - 1].Value)
+                    throw new ArgumentException(
+                        "component type ids must be strictly ascending — Seal() sorts by ComponentTypeId, " +
+                        "so anything else means the registry was not sealed before capture.");
+                total += EntryHeaderBytes + payloads[i].Length;
+                if (total > MaxTotalBytes)
+                    throw new ArgumentException($"capture exceeds the {MaxTotalBytes} byte cap.");
+            }
+
+            var buffer = new byte[total];
+            int offset = 0;
+            WriteUInt32(buffer, ref offset, Magic);
+            WriteUInt16(buffer, ref offset, CurrentFormatVersion);
+            WriteUInt16(buffer, ref offset, protocolVersion);
+            WriteUInt32(buffer, ref offset, (uint)componentTypes.Length);
+            WriteUInt64(buffer, ref offset, exactStateHash);
+            int payloadHashOffset = offset;
+            WriteUInt64(buffer, ref offset, 0UL);        // filled in below, over everything after it
+
+            for (int i = 0; i < payloads.Length; i++)
+            {
+                WriteUInt32(buffer, ref offset, componentTypes[i].Value);
+                WriteUInt16(buffer, ref offset, schemaVersions[i]);
+                WriteUInt32(buffer, ref offset, (uint)payloads[i].Length);
+                Buffer.BlockCopy(payloads[i], 0, buffer, offset, payloads[i].Length);
+                offset += payloads[i].Length;
+            }
+
+            ulong payloadHash = Fnv1a(buffer, HeaderBytes, buffer.Length - HeaderBytes);
+            int rewrite = payloadHashOffset;
+            WriteUInt64(buffer, ref rewrite, payloadHash);
+            return buffer;
+        }
+
+        /// <summary>
+        /// Decodes, or explains why not. Never throws on bad input: the reason is written into
+        /// the process trace, and a harness that crashed on a malformed blob would report as a
+        /// determinism failure something that is actually a stale file on disk — §4.2 failure
+        /// mode (b), where "the measurement reads as a determinism failure" for a setup error.
+        /// </summary>
+        public static bool TryDecode(ReadOnlySpan<byte> bytes, out DivergenceState0 state, out string error)
+        {
+            state = default;
+            error = null;
+
+            if (bytes.Length < HeaderBytes) { error = $"blob is {bytes.Length} bytes, shorter than the {HeaderBytes}-byte header"; return false; }
+            if (bytes.Length > MaxTotalBytes) { error = $"blob is {bytes.Length} bytes, above the {MaxTotalBytes} byte cap"; return false; }
+
+            int offset = 0;
+            uint magic = ReadUInt32(bytes, ref offset);
+            if (magic != Magic) { error = $"bad magic 0x{magic:X8}; this is not a state0 blob"; return false; }
+
+            ushort formatVersion = ReadUInt16(bytes, ref offset);
+            if (formatVersion != CurrentFormatVersion)
+            {
+                error = $"format version {formatVersion}, this build writes {CurrentFormatVersion} — " +
+                        "the blob is left over from another build";
+                return false;
+            }
+
+            ushort protocolVersion = ReadUInt16(bytes, ref offset);
+            uint count = ReadUInt32(bytes, ref offset);
+            if (count > MaxEntries) { error = $"{count} entries, above the {MaxEntries} cap"; return false; }
+
+            ulong exactStateHash = ReadUInt64(bytes, ref offset);
+            ulong declaredPayloadHash = ReadUInt64(bytes, ref offset);
+
+            ulong actualPayloadHash = Fnv1a(bytes, HeaderBytes, bytes.Length - HeaderBytes);
+            if (actualPayloadHash != declaredPayloadHash)
+            {
+                error = $"payload hash mismatch (declared 0x{declaredPayloadHash:X16}, computed 0x{actualPayloadHash:X16}) " +
+                        "— the blob was truncated, edited, or read while it was still being written";
+                return false;
+            }
+
+            var entries = new DivergenceState0Entry[count];
+            uint previousId = 0;
+            for (int i = 0; i < count; i++)
+            {
+                if (bytes.Length - offset < EntryHeaderBytes)
+                {
+                    error = $"entry {i} header runs past the end of the blob";
+                    return false;
+                }
+                uint componentType = ReadUInt32(bytes, ref offset);
+                ushort schemaVersion = ReadUInt16(bytes, ref offset);
+                uint length = ReadUInt32(bytes, ref offset);
+
+                if (componentType == 0) { error = $"entry {i} has component type id 0, which is reserved"; return false; }
+                if (i > 0 && componentType <= previousId)
+                {
+                    error = $"entry {i} has component type id {componentType} after {previousId} — " +
+                            "ids must be strictly ascending, so the writing registry was not sealed";
+                    return false;
+                }
+                if (schemaVersion == 0) { error = $"entry {i} has schema version 0, which is reserved"; return false; }
+                if (length > bytes.Length - offset)
+                {
+                    error = $"entry {i} declares {length} bytes with only {bytes.Length - offset} left";
+                    return false;
+                }
+
+                var payload = new byte[length];
+                bytes.Slice(offset, (int)length).CopyTo(payload);
+                offset += (int)length;
+                entries[i] = new DivergenceState0Entry(new ComponentTypeId(componentType), schemaVersion, payload);
+                previousId = componentType;
+            }
+
+            if (offset != bytes.Length)
+            {
+                error = $"{bytes.Length - offset} trailing byte(s) after the last entry";
+                return false;
+            }
+
+            state = new DivergenceState0(formatVersion, protocolVersion, exactStateHash, entries);
+            return true;
+        }
+
+        /// <summary>
+        /// Checks a decoded blob against the registry that is about to restore it. The adapter
+        /// SET and ORDER must match exactly — restoring N payloads into a registry with a
+        /// different Nth adapter puts one component's bytes into another and produces a
+        /// divergence that looks like physics.
+        /// </summary>
+        public static bool Matches(
+            in DivergenceState0 state,
+            ComponentTypeId[] componentTypes,
+            ushort[] schemaVersions,
+            out string error)
+        {
+            error = null;
+            if (componentTypes == null) throw new ArgumentNullException(nameof(componentTypes));
+            if (schemaVersions == null) throw new ArgumentNullException(nameof(schemaVersions));
+
+            if (state.Entries.Length != componentTypes.Length)
+            {
+                error = $"blob holds {state.Entries.Length} adapter(s), this registry has {componentTypes.Length}";
+                return false;
+            }
+            for (int i = 0; i < componentTypes.Length; i++)
+            {
+                if (state.Entries[i].ComponentType.Value != componentTypes[i].Value)
+                {
+                    error = $"adapter {i} is component {componentTypes[i].Value} here and " +
+                            $"{state.Entries[i].ComponentType.Value} in the blob";
+                    return false;
+                }
+                if (state.Entries[i].SchemaVersion != schemaVersions[i])
+                {
+                    error = $"component {componentTypes[i].Value} is schema {schemaVersions[i]} here and " +
+                            $"{state.Entries[i].SchemaVersion} in the blob";
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>The payloads, in registry order, ready for <c>RestoreAll</c>.</summary>
+        public static byte[][] Payloads(in DivergenceState0 state)
+        {
+            var payloads = new byte[state.Entries.Length][];
+            for (int i = 0; i < state.Entries.Length; i++) payloads[i] = state.Entries[i].Payload;
+            return payloads;
+        }
+
+        // ---------------------------------------------------------------- primitives
+        //
+        // Little-endian by hand rather than BitConverter: BitConverter.IsLittleEndian is a
+        // property of the machine, and a blob that only decodes on the architecture that wrote
+        // it is a blob that fails the first time the harness runs on one platform and analyses
+        // on another.
+
+        static void WriteUInt16(byte[] buffer, ref int offset, ushort value)
+        {
+            buffer[offset++] = (byte)value;
+            buffer[offset++] = (byte)(value >> 8);
+        }
+
+        static void WriteUInt32(byte[] buffer, ref int offset, uint value)
+        {
+            buffer[offset++] = (byte)value;
+            buffer[offset++] = (byte)(value >> 8);
+            buffer[offset++] = (byte)(value >> 16);
+            buffer[offset++] = (byte)(value >> 24);
+        }
+
+        static void WriteUInt64(byte[] buffer, ref int offset, ulong value)
+        {
+            WriteUInt32(buffer, ref offset, (uint)value);
+            WriteUInt32(buffer, ref offset, (uint)(value >> 32));
+        }
+
+        static ushort ReadUInt16(ReadOnlySpan<byte> bytes, ref int offset)
+        {
+            ushort value = (ushort)(bytes[offset] | (bytes[offset + 1] << 8));
+            offset += 2;
+            return value;
+        }
+
+        static uint ReadUInt32(ReadOnlySpan<byte> bytes, ref int offset)
+        {
+            uint value = (uint)(bytes[offset] | (bytes[offset + 1] << 8) |
+                                (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24));
+            offset += 4;
+            return value;
+        }
+
+        static ulong ReadUInt64(ReadOnlySpan<byte> bytes, ref int offset)
+        {
+            ulong low = ReadUInt32(bytes, ref offset);
+            ulong high = ReadUInt32(bytes, ref offset);
+            return low | (high << 32);
+        }
+
+        /// <summary>FNV-1a, the same construction StateHashBuilder uses. Integrity, not security.</summary>
+        static ulong Fnv1a(ReadOnlySpan<byte> bytes, int start, int length)
+        {
+            ulong hash = 14695981039346656037UL;
+            for (int i = start; i < start + length; i++)
+            {
+                unchecked
+                {
+                    hash ^= bytes[i];
+                    hash *= 1099511628211UL;
+                }
+            }
+            return hash;
+        }
+
+        static ulong Fnv1a(byte[] bytes, int start, int length) =>
+            Fnv1a((ReadOnlySpan<byte>)bytes, start, length);
+    }
+}

@@ -1,0 +1,172 @@
+# Phase D-3 — owner prediction, reconciliation and correction · **candidate source**
+
+**Written:** 2026-08-01, against commit `32b2318` (working tree dirty).
+**Status:** proposal only. **Nothing in this directory is compiled, imported, or referenced by the
+project.** No file under `Assets/`, `Tools/`, `Artifacts/`, `.github/` or any existing document was
+modified to produce it.
+
+**Authority chain, unchanged:** invariants → [`../MULTIPLAYER_DESIGN.md`](../MULTIPLAYER_DESIGN.md)
+by `§C` anchor · decomposition → [`../MULTIPLAYER_B2_D_EXECUTION_MAP.md`](../MULTIPLAYER_B2_D_EXECUTION_MAP.md)
+§3 D-3 · frozen evidence → [`../MULTIPLAYER_B1_RESULT.md`](../MULTIPLAYER_B1_RESULT.md). This directory
+states **no invariant of its own**. Where it disagrees with `MULTIPLAYER_DESIGN.md`, this directory is
+wrong. Where it *extends* the execution map, every extension is listed in
+[`INTEGRATION.md`](INTEGRATION.md) §7 as a decision needing the bundle owner's sign-off — never
+absorbed silently.
+
+**It records no measurement.** Every threshold below is a value to be supplied or a bound to be met.
+The only observations cited are quoted from `MULTIPLAYER_B1_RESULT.md`.
+
+---
+
+## What this is
+
+D-3's *pure* half: the history, reconciliation, correction and event-gating structures that need no
+`UnityEngine`, no PhysX, no `NetworkManager` and no clock. They target
+`Assets/Scripts/Simulation/**`, whose asmdef carries `noEngineReferences: true`, so "pure" here is
+compiler-enforced rather than aspirational.
+
+The split exists for the same reason B2-2's does: everything here is deterministic and independently
+checkable. If the reconciliation rule is wrong, it is wrong in a file that can be unit-tested in
+EditMode without a scene, a physics step or a socket.
+
+| File | Target path | Purpose |
+|---|---|---|
+| `PredicateQuantizer.cs.proposed` | `Assets/Scripts/Simulation/PredicateQuantizer.cs` | Rounding that agrees bit-for-bit with `StateHashBuilder.AppendQuantized` and with B2-2's grid |
+| `OwnerPredictionTuning.cs.proposed` | `Assets/Scripts/Simulation/OwnerPredictionTuning.cs` | Every tunable in one validated record; **the attachment quantum is required and unset** |
+| `OwnerPredictionHistory.cs.proposed` | `Assets/Scripts/Simulation/OwnerPredictionHistory.cs` | 128-tick command + predicted-state rings (§C2), fixed allocation |
+| `OwnerCorrection.cs.proposed` | `Assets/Scripts/Simulation/OwnerCorrection.cs` | The §C16 correction payload and its codec |
+| `CorrectionPolicy.cs.proposed` | `Assets/Scripts/Simulation/CorrectionPolicy.cs` | Typed divergence → `None` / `SoftBlend` / `HardSnap`, with a coded reason |
+| `ReconciliationPlan.cs.proposed` | `Assets/Scripts/Simulation/ReconciliationPlan.cs` | Decision + history → restore tick and replay range, 16-tick bounded |
+| `ReplayEventGate.cs.proposed` | `Assets/Scripts/Simulation/ReplayEventGate.cs` | §C5 layer × execution-mode emission rules |
+| `RemoteSnapshotBuffer.cs.proposed` | `Assets/Scripts/Simulation/RemoteSnapshotBuffer.cs` | §C16 remote interpolation buffer — **no owning bundle yet, see below** |
+
+Test candidates are under [`tests/`](tests). Seven are EditMode and need no scene; one is PlayMode
+and drives the real `PlayerMotor`.
+
+---
+
+## What this deliberately is **not**
+
+- **Not `OwnerPredictionController`.** The map puts it at
+  `Assets/Scripts/Networking/Players/OwnerPredictionController.cs`, and it is unavoidably engine- and
+  NGO-coupled: it owns `PlayerMotor`, `NetworkBehaviour` lifetime, and the §C3 stage hook. It is
+  specified method-by-method in [`INTEGRATION.md`](INTEGRATION.md) §3 instead of being half-written
+  here.
+- **Not the protocol lane action.** No `.tsv` was touched. The exact appends are written out in
+  [`INTEGRATION.md`](INTEGRATION.md) §5 as text to apply, with the reason each one moves the A2-006
+  surface fingerprint.
+- **Not the D-3 matrix harness.** `Tools/d3-prediction-matrix.sh`, `analyze-d3.py` and
+  `docs/MULTIPLAYER_D3_PREREGISTRATION.md` are D-3 deliverables that must be authored under the
+  preregistration discipline `Tools/b1-latency-matrix.sh` already enforces — manifest first, output
+  directory absent or empty, hashes recorded before run 1. Writing them here would produce an
+  unpreregistered harness, which is worse than none.
+- **Not a chosen attachment quantum.** See below.
+
+---
+
+## The attachment quantum is parameterized, and the gate is named
+
+D-3's primary attachment mitigation is quantizing the *inputs* to the discrete branch — `gapNow`,
+`gapAhead` and `excess` at `PlayerMotor.cs:780-782` and `:806-813`. The magnitude of that quantum is
+the one number D-3 cannot start without, and it is **not chosen here.**
+
+**The gate that supplies it:**
+
+| | |
+|---|---|
+| Bundle | **B2-2 — attachment sensitivity grid** (execution map §3, B2-2) |
+| Deciding test | `Tarsiege.Tests.AttachmentQuantizationGridTests.RecommendedQuantum_IsBelowTheHardCorrectionThreshold` |
+| Tape-validity precondition | `Tarsiege.Tests.AttachmentQuantizationGridTests.TapeExercisesEveryAttachmentTransition` — must pass **first**, or every sweep row is a false green |
+| Artifact | `Artifacts/multiplayer-b2-attachment-<date>/grid.json` |
+| Field consumed | `recommendation.quantum`, with `recommendation.survives_epsilon` and `recommendation.residual_flips_per_ski_minute` |
+| Off-ramp | B2-2 Done 4: if no `q` reaches zero flips at ε = 1e-3, the grid's output is an off-ramp trigger and D-3 takes the fallback instead |
+
+`OwnerPredictionTuning` encodes that dependency structurally rather than in a comment:
+`AttachmentMitigation.AwaitingGridEvidence` is the value you get if you construct the tuning without
+deciding, and `Validate()` rejects it with `prediction.attachment_mitigation_unset`. A build that
+reaches a live match with an undecided mitigation fails at construction, not at 150 ms on a ski line.
+
+Both B2-2 outcomes are representable, and neither is preferred here:
+
+- `PredicateQuantization` — the primary path. Requires a positive `AttachmentQuantumMetres`, whose
+  provenance is the grid artifact above.
+- `ServerConfirmedTransitions` — the fallback the map names ("server-confirmed transitions with a
+  local grace window"). Requires a positive `AttachmentDisagreementGraceTicks` and forbids a quantum.
+
+---
+
+## Standing constraints these files are written against
+
+Each is asserted by at least one test candidate; [`INTEGRATION.md`](INTEGRATION.md) §6 is the
+constraint → test map.
+
+1. **The server is authoritative.** Nothing here lets a client's predicted state become anyone's
+   truth. `OwnerCorrection` flows server → owner only; there is no reverse path and no type that
+   carries predicted state onto the wire (§C15.2, §C15.7).
+2. **Host is never evidence.** No file here reads a host role, and the PlayMode candidate is written
+   to run against pure structures so it cannot accidentally certify a host topology. The role gate
+   itself is D-11's `ListenHostNeverPredicts`, and §7 of the integration notes records the exact
+   coupling: once `OwnerPredictionController` exists, a host that predicts double-simulates on top of
+   its own authority.
+3. **128-tick command history, 16-tick maximum rollback.** Read from
+   `SimulationProtocol.CommandHistoryTicks` and `SimulationProtocol.MaxRollbackTicks`. Neither value
+   is re-declared anywhere in this directory — a second declaration is exactly how two numbers that
+   must agree stop agreeing.
+4. **Hard-snap rules are explicit, ordered and budgeted.** `CorrectionPolicy` evaluates a documented
+   first-match ladder; a snap can never hide inside a blend (execution map §4 R2); and the 2.0 m hard
+   threshold is the frozen B1 allowance, cited rather than re-derived.
+5. **Typed diagnostics, never a bare `false`.** Every rejection, correction and suppression returns a
+   `SimDiagnosticCode` from D-0's registry (§C13, ground rule G3). Three codes D-0's current draft
+   does not contain are identified in [`INTEGRATION.md`](INTEGRATION.md) §7 with the append they need.
+6. **Replay re-runs simulation and emits nothing else** (§C5). `ReplayEventGate` is the single place
+   that rule is written down, and it is deliberately disjoint from D-4's `CommittedEventLedger`:
+   the gate decides *by mode*, the ledger deduplicates *by key*. Overlapping them would give two
+   authorities for one decision.
+
+---
+
+## Dependency contract
+
+These files reference three types they do not own. If a bundle lands with a different shape, the
+mismatch is here, not there.
+
+| Type | Owner | Surface consumed |
+|---|---|---|
+| `SimDiagnosticCode` | **D-0** (lane slot 1) | the members listed in `INTEGRATION.md` §4, plus three appends |
+| `PlayerCommand` | **D-1** (lane slot 2) | `Tick` (`uint`) and `Sequence` (`ushort`) only |
+| `PlayerCommandCodec.ByteSize` | **D-1** | the constant, for the history ring's stride |
+| `SequenceMath.IsNewer` | **D-1** | 16-bit wrap comparison, for the acknowledged-sequence check |
+| B2-2 `recommendation.quantum` | **B2-2** | one float, via `OwnerPredictionTuning` |
+
+`PredicateQuantizer` additionally must agree bit-for-bit with two things that already exist:
+`StateHashBuilder.AppendQuantized` (`SimulationState.cs:97-109`) and B2-2's
+`AttachmentPredicateGrid.QuantizeToStep`. `tests/PredicateQuantizerTests.cs.proposed` asserts both
+directions; a disagreement means the quantum measured by the grid is not the quantum the motor
+applies, which would make the grid's recommendation unusable without anyone noticing.
+
+---
+
+## Open defect found while writing these files
+
+`PlayerMovementState.SimulationTick` is a **per-process motor counter**
+(`PlayerMotor._simulationTickCount`, incremented in `Tick`), not a network tick — and it is inside
+both `AppendExact` and `AppendDiagnostic`. Two peers that spawned on different frames therefore
+produce different `DiagnosticStateDigest` values for identical physical state, permanently. That is
+harmless for §C10 contract 1 (same-process capture/restore, which is what it was built for) and fatal
+for any client↔server digest comparison, which is contract 3 — D-3's own territory.
+
+It is why `CorrectionPolicy` compares **typed fields** and never a digest. Full write-up and the two
+candidate resolutions are in [`INTEGRATION.md`](INTEGRATION.md) §7.1.
+
+---
+
+## How to consume this directory
+
+1. Read [`INTEGRATION.md`](INTEGRATION.md) end to end. §7 lists nine decisions that must be made
+   before any file here is copied; four of them change what the code should say.
+2. Land B2-2 and read `recommendation.quantum` out of its artifact.
+3. Copy `*.cs.proposed` to the target paths in the table above, dropping the `.proposed` suffix and
+   the `// PROPOSED` header block.
+4. Take protocol lane slot 3 (§5 of the execution map) and apply `INTEGRATION.md` §5 as one change.
+5. Run both §C9 gates and the G6 MCP template. Neither gate covers `Assets/Tests/**`, so the test
+   candidates can land first and independently.

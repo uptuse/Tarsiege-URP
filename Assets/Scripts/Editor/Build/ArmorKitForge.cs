@@ -31,7 +31,7 @@ namespace Tarsiege.EditorBuild
         // spine_03, head, clavicle_l/r, thigh_r and so on — and the character-space
         // offsets were measured against the Terraformer's ~1.87 m identity pose. Both
         // need redoing as part of that redesign; the flag alone is not enough.
-        internal const bool Enabled = false;
+        internal static readonly bool Enabled = false;
 
         const string MeshDir = "Assets/Meshes/";
         const string MatDir = "Assets/Materials/";

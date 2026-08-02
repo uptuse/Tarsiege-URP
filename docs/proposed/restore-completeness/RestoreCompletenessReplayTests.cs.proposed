@@ -1,0 +1,617 @@
+// PROPOSED — target path: Assets/Tests/PlayMode/RestoreCompletenessReplayTests.cs
+// Owner: C3. Not compiled; see README.proposed.md.
+//
+// §C10 contract 1, test T2 (restore-then-replay) plus the negative control that decides
+// _smoothedNormal's §C6 class. PlayMode because GroundProbe issues static Physics.SphereCast /
+// Physics.Raycast against the default physics scene (GroundProbe.cs:65,98,111) and
+// CharacterController.Move needs live PhysX.
+//
+// WHY THIS CANNOT PASS BY SYMMETRIC OMISSION
+//
+// A capture-derived hash is blind to a field the capture set never knew about: the field is
+// missing from both sides of the comparison and cancels out. So every tick is observed through
+// TWO INDEPENDENT CHANNELS —
+//
+//   * the registry channel  — ComposedStateAdapterRegistry.ExactStateHash(), derived from the
+//                             capture set, and therefore blind exactly where the capture set is;
+//   * the direct channel    — PlayerMotor / GroundProbe public properties read straight off the
+//                             live components, which no capture set can narrow.
+//
+// A field that is missing from the capture set diverges in the direct channel while the
+// registry channel stays quiet, and CrossChannelBlindness below turns that disagreement into a
+// named failure. Omitting a field from capture, codec, hash AND restore therefore cannot buy
+// silence — the omission has to be made in the observation, which is not derived from any of
+// them.
+//
+// Two further vacuity traps are closed explicitly: the run is asserted to actually ski and
+// actually ground, and the recursive value is asserted to be mid-transient at the capture tick.
+// A course that free-falls the whole way produces two matching sweeps of nothing.
+
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.TestTools;
+using Tarsiege.Simulation;
+
+namespace Tarsiege.Tests
+{
+    public sealed class RestoreCompletenessReplayTests
+    {
+        const float Dt = 1f / 120f;          // PlayerMotor.tickRate default
+        const float RampAngle = 22f;
+        const float DropHeight = 2f;         // enough airtime for _smoothedNormal to reach up
+        const int SettleTicks = 4;           // ticks grounded before capture — mid-transient
+        const int ReplayTicks = 240;         // §4.1 T2: "N - K = 240 ticks (4 s)"
+        const int MaxSearchTicks = 600;      // fail loudly rather than hang if landing never comes
+
+        /// <summary>Minimum lag between the smoothed and the raw normal at the capture tick.</summary>
+        const float MinTransientDegrees = 1f;
+
+        /// <summary>
+        /// The 2 x 120 Hz golden-course tolerance already used by
+        /// FixedStepEquivalenceTests, reused so the two numbers stay comparable.
+        /// </summary>
+        const float PositionResidualTolerance = 0.02f;
+
+        /// <summary>
+        /// A valid unit normal, far from anything the ramp produces. Poisoning with a NON-unit
+        /// vector would also work, but it would leave the slerp compounding a bogus magnitude
+        /// and the negative control would then be measuring arithmetic nonsense rather than a
+        /// missing restore.
+        /// </summary>
+        static readonly Vector3 ProbePoisonNormal = new Vector3(0.6f, -0.8f, 0f);
+
+        /// <summary>
+        /// THE RECORDED CLASSIFICATION EVIDENCE. False means: nothing inside the simulation
+        /// reads GroundProbe.VisualNormal, so corrupting it moves the presentation channel and
+        /// nothing else. As of this bundle the only reader is
+        /// PlayerAnimationDriver.UpdateLeanTargets (PlayerAnimationDriver.cs:298), which writes
+        /// bone local rotations and never the root.
+        ///
+        /// SmoothedNormalOmission_MovesOnlyThePresentationChannel measures it and fails if
+        /// reality disagrees. Flipping this constant to true is a §C8 decision, not a tidy-up:
+        /// see README §5.
+        /// </summary>
+        const bool PhysicsReadsSmoothedNormal = false;
+
+        GameObject _ramp;
+        GameObject _avatar;
+        PlayerMotor _motor;
+        GroundProbe _probe;
+        EnergyPool _energy;
+        Vector3 _originalGravity;
+
+        // ── observation ────────────────────────────────────────────────────────────────
+
+        readonly struct TickSample
+        {
+            public readonly ulong RegistryHash;     // capture-derived channel
+            public readonly Vector3 Position;       // direct channel from here down
+            public readonly Vector3 Velocity;
+            public readonly Vector3 VisualNormal;
+            public readonly Vector3 PhysicsNormal;
+            public readonly bool Attached;
+            public readonly bool Skiing;
+            public readonly bool Grounded;
+
+            public TickSample(PlayerMotor motor, GroundProbe probe,
+                              ComposedStateAdapterRegistry registry)
+            {
+                RegistryHash = registry.ExactStateHash();
+                Position = motor.transform.position;
+                Velocity = motor.Velocity;
+                VisualNormal = probe.VisualNormal;
+                PhysicsNormal = probe.Normal;
+                Attached = motor.Attached;
+                Skiing = motor.Skiing;
+                Grounded = probe.Grounded;
+            }
+        }
+
+        struct Comparison
+        {
+            public int FirstRegistryDivergence;      // -1 when the channel never disagrees
+            public int FirstPhysicsDivergence;
+            public int FirstPresentationDivergence;
+            public int AttachmentFlips;
+            public float MaxPositionResidual;
+            public float MaxVelocityResidual;
+            public float MaxNormalResidualDegrees;
+        }
+
+        static Comparison Compare(IReadOnlyList<TickSample> a, IReadOnlyList<TickSample> b)
+        {
+            var c = new Comparison
+            {
+                FirstRegistryDivergence = -1,
+                FirstPhysicsDivergence = -1,
+                FirstPresentationDivergence = -1
+            };
+
+            int n = Mathf.Min(a.Count, b.Count);
+            for (int i = 0; i < n; i++)
+            {
+                if (a[i].RegistryHash != b[i].RegistryHash && c.FirstRegistryDivergence < 0)
+                    c.FirstRegistryDivergence = i;
+
+                // Vector3.Equals is componentwise float equality; Vector3.operator!= is NOT —
+                // it compares squared distance against 1e-10 and would silently absorb exactly
+                // the sub-ULP difference an incomplete restore produces on the first tick.
+                // Bit-exact detection, with the tolerance applied to the published residual
+                // instead.
+                bool physicsDiffers = !a[i].Position.Equals(b[i].Position) ||
+                                      !a[i].Velocity.Equals(b[i].Velocity) ||
+                                      !a[i].PhysicsNormal.Equals(b[i].PhysicsNormal) ||
+                                      a[i].Attached != b[i].Attached ||
+                                      a[i].Skiing != b[i].Skiing ||
+                                      a[i].Grounded != b[i].Grounded;
+                if (physicsDiffers && c.FirstPhysicsDivergence < 0)
+                    c.FirstPhysicsDivergence = i;
+
+                if (!a[i].VisualNormal.Equals(b[i].VisualNormal) &&
+                    c.FirstPresentationDivergence < 0)
+                    c.FirstPresentationDivergence = i;
+
+                if (a[i].Attached != b[i].Attached) c.AttachmentFlips++;
+
+                c.MaxPositionResidual = Mathf.Max(c.MaxPositionResidual,
+                    Vector3.Distance(a[i].Position, b[i].Position));
+                c.MaxVelocityResidual = Mathf.Max(c.MaxVelocityResidual,
+                    Vector3.Distance(a[i].Velocity, b[i].Velocity));
+                c.MaxNormalResidualDegrees = Mathf.Max(c.MaxNormalResidualDegrees,
+                    Vector3.Angle(a[i].VisualNormal, b[i].VisualNormal));
+            }
+
+            return c;
+        }
+
+        static void Publish(string label, Comparison c)
+        {
+            TestContext.WriteLine(
+                $"[{label}] firstRegistryDivergence={c.FirstRegistryDivergence} " +
+                $"firstPhysicsDivergence={c.FirstPhysicsDivergence} " +
+                $"firstPresentationDivergence={c.FirstPresentationDivergence} " +
+                $"attachmentFlips={c.AttachmentFlips} " +
+                $"maxPositionResidual={c.MaxPositionResidual:F6} m " +
+                $"maxVelocityResidual={c.MaxVelocityResidual:F6} m/s " +
+                $"maxNormalResidual={c.MaxNormalResidualDegrees:F4} deg");
+        }
+
+        // ── fixture ────────────────────────────────────────────────────────────────────
+
+        static float SurfaceY(float z) =>
+            (0.5f - Mathf.Sin(RampAngle * Mathf.Deg2Rad) * z) /
+            Mathf.Cos(RampAngle * Mathf.Deg2Rad);
+
+        static Vector3 StartPosition()
+        {
+            const float z = -300f;
+            return new Vector3(0f, SurfaceY(z) + DropHeight, z);
+        }
+
+        /// <summary>
+        /// Pure function of the ABSOLUTE tick index, so run 1 and run 2 are fed byte-identical
+        /// commands without threading a recorded buffer between them.
+        ///
+        /// spaceHeld is never set. EnergyPool is ComponentTypeId 3 and has no adapter in this
+        /// bundle, so a jet burst would drain a pool the restore cannot put back and the replay
+        /// would diverge for a reason that has nothing to do with the probe. The energy assert
+        /// in RunSegment stops that omission from silently becoming wrong. See README R3.
+        /// </summary>
+        static void ApplyCourseInput(PlayerMotor motor, int tick)
+        {
+            int leg = (tick / 60) % 4;
+            motor.moveInput = leg == 2 ? new Vector2(0.7f, 0.7f)
+                            : leg == 3 ? new Vector2(-0.7f, 0.7f)
+                            : new Vector2(0f, 1f);
+            motor.spaceHeld = false;
+            motor.skiHeld = true;
+        }
+
+        [SetUp]
+        public void SetUp()
+        {
+            _simPositionField = MotorField("_simPosition");
+            _prevSimPositionField = MotorField("_prevSimPosition");
+            _simInitializedField = MotorField("_simInitialized");
+
+            _originalGravity = Physics.gravity;
+            Physics.gravity = new Vector3(0f, -20f, 0f);
+
+            _ramp = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            _ramp.name = "RestoreCompletenessRamp";
+            _ramp.transform.localScale = new Vector3(160f, 1f, 900f);
+            _ramp.transform.rotation = Quaternion.Euler(RampAngle, 0f, 0f);
+            _ramp.layer = GameLayers.Terrain;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (_avatar != null) UnityEngine.Object.DestroyImmediate(_avatar);
+            if (_ramp != null) UnityEngine.Object.DestroyImmediate(_ramp);
+            _avatar = null;
+            _motor = null;
+            _probe = null;
+            _energy = null;
+            _ramp = null;
+            Physics.gravity = _originalGravity;
+        }
+
+        void BuildAvatar()
+        {
+            ArmorDefinition armor =
+                Resources.Load<ArmorDefinition>(TarsiegePaths.ArmorDir + "Light");
+            Assert.IsNotNull(armor, "real Light armor asset is required — run ForgeGameAssets");
+
+            _avatar = new GameObject("RestoreCompletenessAvatar") { layer = GameLayers.Player };
+            _avatar.transform.position = StartPosition();
+            _avatar.AddComponent<CharacterController>();
+            _probe = _avatar.AddComponent<GroundProbe>();
+            _energy = _avatar.AddComponent<EnergyPool>();
+            _motor = _avatar.AddComponent<PlayerMotor>();
+            _motor.ApplyArmor(armor);
+            _energy.SetFull();                       // capacity changed after Awake
+
+            // Drive Tick directly; Update's accumulator is not under test here and would add a
+            // second, frame-timed tick source on top of the loop below.
+            _motor.enabled = false;
+            _motor.enableRenderInterpolation = false;
+        }
+
+        // ── the tick-boundary shim, and why it exists ──────────────────────────────────
+        //
+        // README finding R6. PlayerMotor.CaptureSimulationState reads `_simInitialized ?
+        // _simPosition : transform.position` (PlayerMotor.cs:271-272), but NOTHING inside
+        // Tick() maintains `_simPosition` — Update() does, either side of its accumulator loop
+        // (PlayerMotor.cs:410, :422). Drive Tick() directly, as §C1's SimulationHost will and
+        // as every existing PlayMode motor test already does, and the captured position freezes
+        // at whatever the last Teleport/Restore wrote while the body keeps moving.
+        //
+        // That is a restore-completeness defect in its own right and it belongs to C1, which
+        // owns the drive-mode entry points. Until C1 moves the bookkeeping into Tick(), this
+        // shim stands in for the host so the registry channel tracks position and the A3
+        // cross-check below is meaningful. It is a test-side emulation of production behaviour,
+        // which is a thing to be suspicious of — hence R6 rather than a silent workaround.
+
+        // Resolved in SetUp, not in a static initializer: a failing assert inside a type
+        // initializer surfaces as TypeInitializationException on every test in the class, which
+        // buries the one sentence that says what actually broke.
+        FieldInfo _simPositionField;
+        FieldInfo _prevSimPositionField;
+        FieldInfo _simInitializedField;
+
+        static FieldInfo MotorField(string name)
+        {
+            FieldInfo field = typeof(PlayerMotor).GetField(
+                name, BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(field, Is.Not.Null,
+                $"PlayerMotor.{name} is gone. Re-derive how capture selects its position " +
+                "source (README R6) before trusting this fixture.");
+            return field;
+        }
+
+        void TickOnce(int absoluteTick)
+        {
+            ApplyCourseInput(_motor, absoluteTick);
+            _prevSimPositionField.SetValue(_motor, _motor.transform.position);
+            _motor.Tick(Dt);
+            _simPositionField.SetValue(_motor, _motor.transform.position);
+            _simInitializedField.SetValue(_motor, true);
+        }
+
+        /// <summary>
+        /// Ticks forward until the probe has reported grounded for <see cref="SettleTicks"/>
+        /// consecutive ticks, and returns that absolute tick index. Discovering the capture
+        /// point rather than hardcoding it means a movement-tuning change moves the capture
+        /// point with it instead of quietly relocating it into free fall.
+        /// </summary>
+        int TickToCapturePoint()
+        {
+            int groundedRun = 0;
+            for (int tick = 0; tick < MaxSearchTicks; tick++)
+            {
+                TickOnce(tick);
+                groundedRun = _probe.Grounded ? groundedRun + 1 : 0;
+                if (groundedRun >= SettleTicks) return tick + 1;
+            }
+
+            Assert.Fail($"never grounded for {SettleTicks} consecutive ticks within " +
+                        $"{MaxSearchTicks}; the course is not landing on the ramp and every " +
+                        "measurement below would be free-fall against free-fall");
+            return -1;
+        }
+
+        List<TickSample> RunSegment(int firstTick, int tickCount,
+                                    ComposedStateAdapterRegistry registry)
+        {
+            float energyBefore = _energy.Value;
+            var trace = new List<TickSample>(tickCount);
+            for (int i = 0; i < tickCount; i++)
+            {
+                TickOnce(firstTick + i);
+                trace.Add(new TickSample(_motor, _probe, registry));
+            }
+
+            Assert.That(_energy.Value, Is.EqualTo(energyBefore),
+                "the course moved EnergyPool.Value, which no adapter in this bundle captures. " +
+                "Either restore the jet leg only after ComponentTypeId 3 lands, or the replay " +
+                "below is measuring the energy pool rather than the probe.");
+            return trace;
+        }
+
+        void PoisonEverySimStateField()
+        {
+            // Restore has to actively overwrite state, not merely agree with what the live
+            // component happens to be holding. Without this the replay can pass on a field that
+            // restore never touched, because run 1 left the object close enough to the captured
+            // value for the difference to hide inside the tolerance.
+            //
+            // This poisons through the production restore path, so by construction it can only
+            // reach fields the codecs already cover — it cannot catch a field missing from a
+            // codec. That is deliberate division of labour, not an oversight: catching a
+            // classified-but-uncaptured field is T3's job, and T3 poisons by reflection over
+            // the components' own [SimField] attributes precisely so its reach is NOT bounded
+            // by the codec (RestoreCompletenessTests.PoisonedSimStateFields_AreAllRestored).
+            // What T2 adds is the recursive/temporal dimension T3 cannot see.
+            _motor.RestoreSimulationState(new PlayerMovementState
+            {
+                Position = new SimVec3(-7f, -7f, -7f),
+                PreviousPosition = new SimVec3(-7f, -7f, -7f),
+                Velocity = new SimVec3(-77.5f, -77.5f, -77.5f),
+                Acceleration = new SimVec3(-77.5f, -77.5f, -77.5f),
+                SimulationTick = 777777L,
+                DiveRamp = 1f,
+                GroundExemptTimer = 7.5f,
+                SkiExitTimer = 7.5f,
+                ReattachTimer = 7.5f,
+                LastLandingQuality = 1f,
+                WasGrounded = false,
+                Skiing = false,
+                Jetting = true,
+                Diving = true,
+                Attached = false
+            });
+
+            _probe.RestoreSimulationState(new GroundProbeState
+            {
+                SmoothedNormal = new SimVec3(
+                    ProbePoisonNormal.x, ProbePoisonNormal.y, ProbePoisonNormal.z)
+            });
+        }
+
+        void RestoreAndSync(ComposedStateAdapterRegistry registry, byte[][] captured)
+        {
+            registry.RestoreAll(captured);
+
+            // ProjectSettings/DynamicsManager.asset has m_AutoSyncTransforms: 0. Restore writes
+            // transform.position (PlayerMotor.cs:304) and the next Tick immediately spherecasts
+            // from it, so the physics scene has to be told. See README finding R5 — the
+            // production restore path does not do this for itself.
+            Physics.SyncTransforms();
+        }
+
+        void AssertRunIsNotVacuous(IReadOnlyList<TickSample> trace, string label)
+        {
+            int skiTicks = 0;
+            int groundedTicks = 0;
+            float maxNormalTravel = 0f;
+            for (int i = 0; i < trace.Count; i++)
+            {
+                if (trace[i].Skiing) skiTicks++;
+                if (trace[i].Grounded) groundedTicks++;
+                maxNormalTravel = Mathf.Max(maxNormalTravel,
+                    Vector3.Angle(trace[i].VisualNormal, Vector3.up));
+            }
+
+            TestContext.WriteLine(
+                $"[{label}] ticks={trace.Count} skiing={skiTicks} grounded={groundedTicks} " +
+                $"maxSmoothedNormalFromUp={maxNormalTravel:F3} deg");
+
+            Assert.That(skiTicks, Is.GreaterThan(0),
+                "the run never entered the ski state; two identical free-falls match trivially");
+            Assert.That(groundedTicks, Is.GreaterThan(0),
+                "the run was never grounded, so GroundProbe's spatial sampler never ran");
+            Assert.That(maxNormalTravel, Is.GreaterThan(MinTransientDegrees),
+                "the smoothed normal never left Vector3.up, so the recursive value under test " +
+                "held its field initializer for the whole run and any restore of it would be " +
+                "indistinguishable from no restore at all");
+        }
+
+        // ── T2: restore then replay ────────────────────────────────────────────────────
+
+        [UnityTest]
+        public IEnumerator RestoreThenReplay_ReproducesBothChannels()
+        {
+            yield return null;                       // let the ramp collider register
+            BuildAvatar();
+            yield return null;
+
+            ComposedStateAdapterRegistry registry = AvatarStateAdapterSet.Build(_avatar);
+
+            int captureTick = TickToCapturePoint();
+            float transient = Vector3.Angle(_probe.VisualNormal, _probe.Normal);
+            TestContext.WriteLine(
+                $"captureTick={captureTick} smoothedVsRawNormal={transient:F3} deg");
+            Assert.That(transient, Is.GreaterThan(MinTransientDegrees),
+                "the smoothed normal has already converged onto the raw normal at the capture " +
+                "point, so it carries no history and this test would pass whether or not it is " +
+                "captured. Reduce SettleTicks or raise DropHeight.");
+
+            Assert.That(registry.ValidateAll().IsValid, Is.True,
+                registry.ValidateAll().Code);
+            byte[][] captured = registry.CaptureAll();
+
+            List<TickSample> first = RunSegment(captureTick, ReplayTicks, registry);
+            AssertRunIsNotVacuous(first, "run1");
+
+            PoisonEverySimStateField();
+            RestoreAndSync(registry, captured);
+
+            List<TickSample> second = RunSegment(captureTick, ReplayTicks, registry);
+            Comparison c = Compare(first, second);
+            Publish("restore-replay", c);
+
+            // A1 — the G6 gate. The probe's recursive normal must replay exactly. It is the
+            // only field in this registry that a restore can silently drop, because it is the
+            // only one that is neither re-derived by Probe() nor already in the motor's codec.
+            Assert.That(c.FirstPresentationDivergence, Is.EqualTo(-1),
+                $"GroundProbe.VisualNormal diverged at replay tick " +
+                $"{c.FirstPresentationDivergence} (max {c.MaxNormalResidualDegrees:F4} deg). " +
+                "The recursive smoothed normal was not restored — this is G6.");
+
+            // A2 — the branch gate. Attachment is the discrete predicate the whole design
+            // worries about; a single flip is a bifurcation, not drift.
+            Assert.That(c.AttachmentFlips, Is.Zero,
+                $"attachment disagreed on {c.AttachmentFlips} of {ReplayTicks} replayed ticks");
+
+            // A3 — the anti-symmetric-omission cross-check. If the direct channel moved and the
+            // registry channel did not, the hash is built from a field set that does not cover
+            // what actually changed, which is precisely the blindness §4.1 says T1 has.
+            if (c.FirstPhysicsDivergence >= 0 || c.FirstPresentationDivergence >= 0)
+                Assert.That(c.FirstRegistryDivergence, Is.Not.EqualTo(-1),
+                    "observed state diverged but ExactStateHash never did. The composed hash " +
+                    "cannot see the field that moved, so it is not a completeness proof. Add " +
+                    "the missing component to AvatarStateAdapterSet, or the missing field to " +
+                    "its record.");
+
+            // The declared §C10 limitation, measured rather than asserted away: PlayerMotor
+            // toggles CharacterController.enabled to move the transform (PlayerMotor.cs:302-305)
+            // and PhysX rebuilds internal state that no capture addresses.
+            Assert.That(c.MaxPositionResidual, Is.LessThanOrEqualTo(PositionResidualTolerance),
+                $"restore/replay position residual {c.MaxPositionResidual:F6} m over " +
+                $"{ReplayTicks} ticks exceeds the published envelope. Report the number; do " +
+                "not raise the tolerance without saying what changed.");
+        }
+
+        // ── the other half of the classification: proving the derived fields ARE derived ──
+
+        /// <summary>
+        /// <c>_normal</c>, <c>Grounded</c>, <c>GroundAngle</c> and <c>GroundCollider</c> are
+        /// classified <c>DerivedCache</c>, which is a claim that <c>Probe()</c> rewrites all
+        /// four unconditionally before anyone reads them. Nothing captures or restores them on
+        /// the strength of that claim, so the claim is load-bearing and is checked here rather
+        /// than left as a comment — the same standard §C3 sets for <c>_smoothedNormal</c>.
+        ///
+        /// If this fails, one of those four survived a probe and is really SimState.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator Probe_RewritesEveryDerivedOutput()
+        {
+            yield return null;
+            BuildAvatar();
+            yield return null;
+
+            TickToCapturePoint();                    // get onto the ramp, grounded and settled
+            _probe.Probe(Dt);
+
+            Vector3 expectedNormal = _probe.Normal;
+            bool expectedGrounded = _probe.Grounded;
+            float expectedAngle = _probe.GroundAngle;
+            Collider expectedCollider = _probe.GroundCollider;
+            Assert.That(expectedGrounded, Is.True,
+                "not grounded at the capture point, so GroundCollider would be null either " +
+                "way and this test could not tell a rewrite from a coincidence");
+
+            ProbeField("_normal").SetValue(_probe, new Vector3(0.6f, -0.8f, 0f));
+            BackingField(typeof(GroundProbe), "Grounded").SetValue(_probe, !expectedGrounded);
+            BackingField(typeof(GroundProbe), "GroundAngle").SetValue(_probe, -1f);
+            BackingField(typeof(GroundProbe), "GroundCollider").SetValue(_probe, null);
+
+            _probe.Probe(Dt);                        // same transform, same casts
+
+            Assert.That(_probe.Normal, Is.EqualTo(expectedNormal), "GroundProbe._normal");
+            Assert.That(_probe.Grounded, Is.EqualTo(expectedGrounded), "GroundProbe.Grounded");
+            Assert.That(_probe.GroundAngle, Is.EqualTo(expectedAngle), "GroundProbe.GroundAngle");
+            Assert.That(_probe.GroundCollider, Is.SameAs(expectedCollider),
+                "GroundProbe.GroundCollider");
+        }
+
+        static FieldInfo ProbeField(string name)
+        {
+            FieldInfo field = typeof(GroundProbe).GetField(
+                name, BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(field, Is.Not.Null, $"GroundProbe.{name} no longer exists");
+            return field;
+        }
+
+        static FieldInfo BackingField(Type owner, string propertyName)
+        {
+            FieldInfo field = owner.GetField(
+                $"<{propertyName}>k__BackingField",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(field, Is.Not.Null,
+                $"{owner.Name}.{propertyName} has no auto-property backing field; if it grew a " +
+                "hand-written body, poison the real field instead");
+            return field;
+        }
+
+        // ── the negative control: proof the gate above has teeth, and the §C6 decision ──
+
+        /// <summary>
+        /// Runs the same replay with GroundProbe deliberately left OUT of the registry, and
+        /// asserts the presentation channel diverges. If it did not, A1 above would be passing
+        /// vacuously — the classic way a completeness test rots into a no-op.
+        ///
+        /// It also answers §C3's "decide with a test, not a comment": whether the physics
+        /// channel moves when the smoothed normal is corrupted is the operational definition of
+        /// whether the field is Presentation or SimState.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator SmoothedNormalOmission_MovesOnlyThePresentationChannel()
+        {
+            yield return null;
+            BuildAvatar();
+            yield return null;
+
+            // Registry WITHOUT the probe adapter — the omission under test.
+            var motorOnly = new ComposedStateAdapterRegistry();
+            motorOnly.Register(new PlayerMotorStateAdapter(_motor));
+            motorOnly.Seal();
+
+            // A full registry, used only to observe. Observation must not be narrowed by the
+            // omission, or the experiment silently measures itself.
+            ComposedStateAdapterRegistry observer = AvatarStateAdapterSet.Build(_avatar);
+
+            int captureTick = TickToCapturePoint();
+            byte[][] captured = motorOnly.CaptureAll();
+
+            List<TickSample> first = RunSegment(captureTick, ReplayTicks, observer);
+            AssertRunIsNotVacuous(first, "negative-control-run1");
+
+            PoisonEverySimStateField();
+            RestoreAndSync(motorOnly, captured);
+
+            List<TickSample> second = RunSegment(captureTick, ReplayTicks, observer);
+            Comparison c = Compare(first, second);
+            Publish("probe-adapter-omitted", c);
+
+            Assert.That(c.FirstPresentationDivergence, Is.Not.EqualTo(-1),
+                "omitting the GroundProbe adapter produced an identical presentation channel. " +
+                "Either PlayerMotor.RestoreSimulationState is still calling _probe.ResetNormal " +
+                "— which makes both runs reset to Vector3.up and hides the omission behind " +
+                "symmetric behaviour — or VisualNormal is no longer observed here. Until this " +
+                "assertion can fail, RestoreThenReplay_ReproducesBothChannels proves nothing.");
+
+            bool physicsMoved = c.FirstPhysicsDivergence >= 0;
+            TestContext.WriteLine(
+                $"classification evidence: corrupting _smoothedNormal moved the physics " +
+                $"channel = {physicsMoved} (recorded expectation: {PhysicsReadsSmoothedNormal})");
+
+            Assert.That(physicsMoved, Is.EqualTo(PhysicsReadsSmoothedNormal),
+                physicsMoved
+                    ? "something inside the simulation now reads GroundProbe.VisualNormal, so " +
+                      "_smoothedNormal is SimState in fact as well as in name. Set " +
+                      "PhysicsReadsSmoothedNormal = true and read README §5 first: a physics " +
+                      "read pulls GroundProbe.normalSmoothing into SimulationContentHash and " +
+                      "puts the smoothed normal on the wire, which is a §C8 content-version " +
+                      "change and not a test edit."
+                    : "no simulation path reads GroundProbe.VisualNormal any more. " +
+                      "_smoothedNormal may be reclassified Presentation — with the §C8 " +
+                      "consequences in README §5 — and PhysicsReadsSmoothedNormal set to false.");
+        }
+    }
+}

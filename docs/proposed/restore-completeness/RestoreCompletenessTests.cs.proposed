@@ -1,0 +1,438 @@
+// PROPOSED — target path: Assets/Tests/EditMode/RestoreCompletenessTests.cs
+// Owner: C3. Not compiled; see README.proposed.md.
+//
+// §C10 contract 1, tests T1 / T3 / T4. T2 (restore-then-replay) needs a live PhysX scene and
+// lives in Assets/Tests/PlayMode/RestoreCompletenessReplayTests.cs.
+//
+// Deliberately Awake-independent. Unity does not run Awake on components added in Edit Mode
+// unless they are [ExecuteAlways], so nothing here may rely on PlayerMotor.Awake having wired
+// _controller/_probe. Every field this file touches is written by reflection, and the two
+// production entry points it exercises — Capture() and Restore() — are null-safe on the
+// controller (PlayerMotor.cs:302-305 already guards it).
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using NUnit.Framework;
+using UnityEngine;
+using Tarsiege.Simulation;
+
+namespace Tarsiege.Tests
+{
+    public sealed class RestoreCompletenessTests
+    {
+        const BindingFlags DeclaredInstance =
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic |
+            BindingFlags.DeclaredOnly;
+
+        /// <summary>
+        /// Unclassified instance fields on <see cref="PlayerMotor"/>, as a TWO-SIDED ratchet.
+        ///
+        /// PlayerMotor.cs is owned by C1-then-C2 (§1.3 file table), so this bundle may not add
+        /// its ~50 tuning-field [SimField] attributes. Until it does, an exact count is the
+        /// enforcement: too many is a regression, too few means the constant is stale and must
+        /// be lowered in the same PR that classified the fields. Both directions fail, so the
+        /// number can never drift silently.
+        ///
+        /// CONFIRM ON FIRST RUN. Counted by hand from PlayerMotor.cs:144-205: 54 public fields,
+        /// 25 private fields (readonly _collisionNormals is excluded by IsInitOnly below), three
+        /// auto-property backing fields (ExternalInput, LastLandingQuality, Acceleration) and
+        /// one field-like event (ArmorChanged). NearCastUp/NearCastDown are const and excluded
+        /// by IsLiteral. The test prints the real list either way.
+        /// </summary>
+        const int PlayerMotorUnclassifiedBaseline = 83;
+
+        /// <summary>Sentinels from §4.1 T3, verbatim.</summary>
+        const float FloatPoison = -77777.5f;
+        static readonly Vector3 VectorPoison = new Vector3(-7f, -7f, -7f);
+
+        /// <summary>Unit — GroundProbeState.Validate rejects anything else.</summary>
+        static readonly Vector3 SeedNormal = new Vector3(0.6f, 0.8f, 0f);
+
+        /// <summary>
+        /// PlayerMotor's SimState field set, declared rather than reflected, because the file is
+        /// not this bundle's to attribute. Every name is asserted to resolve, so a rename fails
+        /// loudly instead of quietly shrinking the poison set — which is the exact way a poison
+        /// test degrades into passing by finding nothing.
+        ///
+        /// Cross-check against PlayerMotor.CaptureSimulationState (PlayerMotor.cs:269-291): this
+        /// list is that method's read set, and nothing else.
+        /// </summary>
+        static readonly string[] MotorSimStateFields =
+        {
+            "_velocity",
+            "_wasGrounded",
+            "_skiing",
+            "_jetting",
+            "_diving",
+            "_diveRamp",
+            "_groundExemptTimer",
+            "_skiExitTimer",
+            "_attached",
+            "_reattachTimer",
+            "_simPosition",
+            "_prevSimPosition",
+            "_simulationTickCount",
+            "<LastLandingQuality>k__BackingField",
+            "<Acceleration>k__BackingField"
+        };
+
+        /// <summary>
+        /// Mutable motor fields NOT captured, each with the reason it is safe. This list is not
+        /// decoration: the classification sweep below subtracts it, so an entry added without a
+        /// reason is visible in review, and an entry that stops being true breaks T2.
+        /// </summary>
+        static readonly (string Field, string Reason)[] MotorAcceptedOmissions =
+        {
+            ("_accumulator",
+             "sub-tick remainder. Restore forces 0; capture is defined to happen on a tick " +
+             "boundary. Owned by C1 — see README finding R2."),
+            ("_appliedStepOffset",
+             "DerivedCache memo of _controller.stepOffset, rewritten before Move every tick " +
+             "(PlayerMotor.cs:678-685). Restore forces NaN, which forces that rewrite."),
+            ("_walkableCos",
+             "DerivedCache, recomputed at PlayerMotor.cs:441 before any reader."),
+            ("_collisionNormalCount",
+             "TickScratch, zeroed at PlayerMotor.cs:690 every tick."),
+            ("_simInitialized",
+             "lifecycle latch; restore forces true."),
+            ("_discardDeltaThroughFrame",
+             "frame-indexed activation latch keyed to Time.frameCount, not a sim quantity; " +
+             "restore forces -1.")
+        };
+
+        GameObject _avatar;
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (_avatar != null) UnityEngine.Object.DestroyImmediate(_avatar);
+            _avatar = null;
+        }
+
+        // ── T1: the new codec round-trips its own bytes ────────────────────────────────
+
+        [Test]
+        public void GroundProbeStateCodec_RoundTripsCanonicalBytes()
+        {
+            var state = new GroundProbeState
+            {
+                SmoothedNormal = new SimVec3(SeedNormal.x, SeedNormal.y, SeedNormal.z)
+            };
+
+            byte[] encoded = GroundProbeStateCodec.Serialize(state);
+            GroundProbeState decoded = GroundProbeStateCodec.Deserialize(encoded);
+
+            Assert.That(encoded.Length, Is.EqualTo(GroundProbeStateCodec.ByteSize));
+            Assert.That(decoded.Validate().IsValid, Is.True, decoded.Validate().Code);
+
+            var expected = new StateHashBuilder();
+            var actual = new StateHashBuilder();
+            state.AppendExact(ref expected);
+            decoded.AppendExact(ref actual);
+            Assert.That(actual.Value, Is.EqualTo(expected.Value));
+        }
+
+        // ── the classification decision, made mechanically ─────────────────────────────
+
+        /// <summary>
+        /// §C3's adapter table: "_smoothedNormal is SimState **or** reclassified Presentation
+        /// with physics proven never to read it. Decide with a test, not a comment."
+        ///
+        /// This is half the decision — the declaration. The other half is the negative control
+        /// in RestoreCompletenessReplayTests, which measures whether physics actually reads it.
+        /// Both must agree, and each names the other, so neither can be flipped alone.
+        /// </summary>
+        [Test]
+        public void GroundProbe_SmoothedNormal_IsClassifiedSimState()
+        {
+            FieldInfo field = typeof(GroundProbe).GetField(
+                "_smoothedNormal", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(field, Is.Not.Null,
+                "GroundProbe._smoothedNormal no longer exists under that name. It is the G6 " +
+                "field; if it was renamed, update this test, GroundProbeState and the replay " +
+                "negative control together.");
+
+            var attribute = (SimFieldAttribute)field
+                .GetCustomAttributes(typeof(SimFieldAttribute), true)
+                .FirstOrDefault();
+            Assert.That(attribute, Is.Not.Null,
+                "GroundProbe._smoothedNormal carries no §C6 classification.");
+            Assert.That(attribute.Classification, Is.EqualTo(SimFieldClass.SimState),
+                "GroundProbe._smoothedNormal is temporally recursive (GroundProbe.cs:82) and " +
+                "cannot be recomputed from SimState, so DerivedCache is wrong. Presentation is " +
+                "only admissible with the replay negative control flipped to match — see " +
+                "RestoreCompletenessReplayTests.PhysicsReadsSmoothedNormal and README §4.");
+        }
+
+        // ── T3: poison-and-restore. The test that names the field. ─────────────────────
+
+        [Test]
+        public void PoisonedSimStateFields_AreAllRestored()
+        {
+            BuildAvatar();
+            ComposedStateAdapterRegistry registry = AvatarStateAdapterSet.Build(_avatar);
+
+            var targets = new List<(object Owner, FieldInfo Field)>();
+            targets.AddRange(MotorFields(MotorSimStateFields)
+                .Select(f => ((object)_avatar.GetComponent<PlayerMotor>(), f)));
+            targets.AddRange(ProbeSimStateFields()
+                .Select(f => ((object)_avatar.GetComponent<GroundProbe>(), f)));
+
+            // §4.1 failure mode (a): a BindingFlags mistake makes this test pass by finding
+            // nothing. Assert the set before touching it — separately per component, because a
+            // healthy motor set would otherwise mask an empty probe set.
+            Assert.That(MotorSimStateFields.Length, Is.GreaterThan(0));
+            Assert.That(ProbeSimStateFields().Count(), Is.GreaterThan(0),
+                "no GroundProbe field is classified SimState, so the probe contributes nothing " +
+                "to poison. Either the C2 attribute hunk was not applied, or BindingFlags are " +
+                "missing the private fields.");
+            Assert.That(targets.Select(t => t.Field.Name), Has.Member("_smoothedNormal"),
+                "the probe's recursive normal is not in the poison set, so this test cannot " +
+                "catch G6 — which is the only reason it exists");
+
+            // Seed a state that is distinctive on every field, so neither the field initializer
+            // nor the poison can be mistaken for a successful restore.
+            for (int i = 0; i < targets.Count; i++)
+                targets[i].Field.SetValue(targets[i].Owner, Seed(targets[i].Field, i));
+
+            StateValidationResult seeded = registry.ValidateAll();
+            Assert.That(seeded.IsValid, Is.True,
+                $"the seeded state does not validate ({seeded.Code}). Add a Seed() override " +
+                "for the field that broke it — a seed outside a record's valid range makes " +
+                "Restore throw instead of proving anything.");
+
+            byte[][] captured = registry.CaptureAll();
+            var expected = new Dictionary<FieldInfo, object>(targets.Count);
+            foreach ((object owner, FieldInfo field) in targets)
+                expected[field] = field.GetValue(owner);
+
+            foreach ((object owner, FieldInfo field) in targets)
+                field.SetValue(owner, Poison(field, field.GetValue(owner)));
+
+            // Poison must actually differ, or "restored" is indistinguishable from "untouched".
+            foreach ((object owner, FieldInfo field) in targets)
+                Assert.That(field.GetValue(owner), Is.Not.EqualTo(expected[field]),
+                    $"{Describe(field)} poison equals its seed; this field would pass " +
+                    "whether or not it is restored");
+
+            registry.RestoreAll(captured);
+
+            var unrestored = new List<string>();
+            foreach ((object owner, FieldInfo field) in targets)
+                if (!Equals(field.GetValue(owner), expected[field]))
+                    unrestored.Add($"{Describe(field)} was not restored " +
+                                   $"(expected {expected[field]}, found {field.GetValue(owner)})");
+
+            Assert.That(unrestored, Is.Empty, string.Join("\n", unrestored));
+        }
+
+        // ── T4: classification sweep, ratcheted where this bundle cannot attribute ─────
+
+        [Test]
+        public void GroundProbe_ClassifiesEveryMutableField()
+        {
+            var unclassified = typeof(GroundProbe)
+                .GetFields(DeclaredInstance)
+                .Where(f => !f.IsLiteral && !f.IsInitOnly)
+                .Where(f => f.GetCustomAttributes(typeof(SimFieldAttribute), true).Length == 0)
+                .Select(f => $"GroundProbe.{Readable(f.Name)}")
+                .ToArray();
+
+            Assert.That(unclassified, Is.Empty,
+                "unclassified §C6 fields:\n" + string.Join("\n", unclassified));
+        }
+
+        [Test]
+        public void PlayerMotor_UnclassifiedFieldCount_MatchesTheRatchet()
+        {
+            string[] unclassified = typeof(PlayerMotor)
+                .GetFields(DeclaredInstance)
+                .Where(f => !f.IsLiteral && !f.IsInitOnly)
+                .Where(f => f.GetCustomAttributes(typeof(SimFieldAttribute), true).Length == 0)
+                .Select(f => $"PlayerMotor.{Readable(f.Name)}")
+                .OrderBy(name => name, StringComparer.Ordinal)
+                .ToArray();
+
+            TestContext.WriteLine($"PlayerMotor unclassified fields: {unclassified.Length}");
+            foreach (string name in unclassified) TestContext.WriteLine("  " + name);
+
+            Assert.That(unclassified.Length, Is.EqualTo(PlayerMotorUnclassifiedBaseline),
+                unclassified.Length > PlayerMotorUnclassifiedBaseline
+                    ? $"PlayerMotor gained unclassified fields ({unclassified.Length} vs " +
+                      $"{PlayerMotorUnclassifiedBaseline}). Classify them, or raise the ratchet " +
+                      "with a reason in the PR."
+                    : $"PlayerMotor now has {unclassified.Length} unclassified fields, below " +
+                      $"the ratchet of {PlayerMotorUnclassifiedBaseline}. Lower the constant in " +
+                      "this PR — a stale ratchet stops catching regressions.");
+        }
+
+        [Test]
+        public void MotorOmissionList_ResolvesAndDoesNotOverlapTheCaptureSet()
+        {
+            foreach ((string field, string reason) in MotorAcceptedOmissions)
+            {
+                Assert.That(MotorField(field), Is.Not.Null,
+                    $"PlayerMotor.{field} is on the accepted-omission list but no longer " +
+                    "exists. A stale omission hides a real gap.");
+                Assert.That(reason, Is.Not.Empty);
+                Assert.That(MotorSimStateFields, Has.No.Member(field),
+                    $"PlayerMotor.{field} is both captured and excused.");
+            }
+        }
+
+        // ── §C6 schema and default-construction behaviour ──────────────────────────────
+
+        [Test]
+        public void GroundProbeState_DefaultIsRejected_AndIdentityIsValid()
+        {
+            // §C6 requires default-construction behaviour to be DEFINED. For a unit-vector
+            // record the defined answer is "rejected": default(GroundProbeState) is the zero
+            // vector, which Probe() can never produce. GroundProbeState.Identity is the
+            // spawn/teleport value. See README §5 for the deviation from §4.1's test name.
+            StateValidationResult zero = default(GroundProbeState).Validate();
+            Assert.That(zero.IsValid, Is.False);
+            Assert.That(zero.Code, Is.EqualTo("groundprobe.normal_not_unit"));
+
+            Assert.That(GroundProbeState.Identity.Validate().IsValid, Is.True);
+        }
+
+        [Test]
+        public void GroundProbeStateCodec_RejectsPayloadsOfTheWrongLength()
+        {
+            // The captured payload carries no schema version — the version rides on the adapter
+            // and is mixed into the composed hash (SimulationState.cs:164,178), never into the
+            // bytes. Length is therefore the ONLY structural guard on a restore, which is
+            // README finding R4.
+            Assert.Throws<ArgumentException>(() =>
+                GroundProbeStateCodec.Deserialize(new byte[GroundProbeStateCodec.ByteSize - 1]));
+            Assert.Throws<ArgumentException>(() =>
+                GroundProbeStateCodec.Deserialize(new byte[GroundProbeStateCodec.ByteSize + 1]));
+        }
+
+        [Test]
+        public void AvatarRegistry_SealsExactlyTheDeclaredAdapters()
+        {
+            BuildAvatar();
+            ComposedStateAdapterRegistry registry = AvatarStateAdapterSet.Build(_avatar);
+
+            Assert.That(registry.IsSealed, Is.True);
+            Assert.That(registry.Count, Is.EqualTo(AvatarStateAdapterSet.ExpectedAdapterCount));
+            Assert.That(PlayerMotorStateAdapter.StableComponentType.Value, Is.EqualTo(1u));
+            Assert.That(GroundProbeStateAdapter.StableComponentType.Value, Is.EqualTo(2u));
+            Assert.That(GroundProbeState.CurrentSchemaVersion, Is.Not.Zero,
+                "schema version zero is reserved (SimulationState.cs:140)");
+        }
+
+        // ── helpers ────────────────────────────────────────────────────────────────────
+
+        void BuildAvatar()
+        {
+            _avatar = new GameObject("RestoreCompletenessAvatar") { layer = GameLayers.Player };
+            _avatar.AddComponent<CharacterController>();
+            _avatar.AddComponent<GroundProbe>();
+            PlayerMotor motor = _avatar.AddComponent<PlayerMotor>();
+
+            // CaptureSimulationState reads `_simInitialized ? _simPosition : transform.position`
+            // (PlayerMotor.cs:271-272). Edit Mode does not run Awake and nothing here ticks, so
+            // the latch is false and capture would silently substitute the transform for the
+            // seeded field — a poison test that reports a false pass on _simPosition. Force it.
+            FieldInfo initialized = MotorField("_simInitialized");
+            Assert.That(initialized, Is.Not.Null,
+                "PlayerMotor._simInitialized is gone; re-derive how capture selects its " +
+                "position source before trusting this fixture.");
+            initialized.SetValue(motor, true);
+        }
+
+        static FieldInfo MotorField(string name) => typeof(PlayerMotor).GetField(
+            name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+
+        static IEnumerable<FieldInfo> MotorFields(IEnumerable<string> names)
+        {
+            foreach (string name in names)
+            {
+                FieldInfo field = MotorField(name);
+                Assert.That(field, Is.Not.Null,
+                    $"PlayerMotor.{name} no longer exists. The poison set is declared rather " +
+                    "than reflected because this bundle does not own PlayerMotor.cs; a rename " +
+                    "must fail here rather than silently shrink the set.");
+                yield return field;
+            }
+        }
+
+        /// <summary>
+        /// The probe's poison set comes from the component's own [SimField] attributes — NOT
+        /// from GroundProbeState and NOT from the codec. That asymmetry is the whole point: a
+        /// field classified SimState but missing from the codec is poisoned, is not restored,
+        /// and is named. Deriving the set from the record instead would omit it from both sides
+        /// and cancel out.
+        /// </summary>
+        static IEnumerable<FieldInfo> ProbeSimStateFields() =>
+            typeof(GroundProbe)
+                .GetFields(DeclaredInstance)
+                .Where(f => !f.IsLiteral && !f.IsInitOnly)
+                .Where(f => f.GetCustomAttributes(typeof(SimFieldAttribute), true)
+                             .Cast<SimFieldAttribute>()
+                             .Any(a => a.Classification == SimFieldClass.SimState))
+                .OrderBy(f => f.Name, StringComparer.Ordinal);
+
+        static object Seed(FieldInfo field, int index)
+        {
+            // Any Vector3 on GroundProbe is a surface normal and must be unit, or the record
+            // rejects it. Keyed on the declaring type rather than the field name so a rename
+            // cannot silently drop the override.
+            if (field.DeclaringType == typeof(GroundProbe) && field.FieldType == typeof(Vector3))
+                return SeedNormal;
+
+            Type type = field.FieldType;
+            // 0.0625..0.5 — inside every [0,1] range the records validate (DiveRamp,
+            // LastLandingQuality) and distinct from both 0 and the poison.
+            if (type == typeof(float)) return 0.0625f * ((index % 8) + 1);
+            if (type == typeof(double)) return 0.0625d * ((index % 8) + 1);
+            if (type == typeof(bool)) return true;
+            if (type == typeof(long)) return 1000L + index;      // SimulationTick must be >= 0
+            if (type == typeof(int)) return 1000 + index;
+            if (type == typeof(Vector3)) return new Vector3(1f + index, 2f + index, 3f + index);
+            if (type == typeof(Vector2)) return new Vector2(1f + index, 2f + index);
+            if (type == typeof(SimVec3)) return new SimVec3(1f + index, 2f + index, 3f + index);
+
+            throw new NotSupportedException(
+                $"No seed for {Describe(field)} of type {type.Name}. Add one — silently " +
+                "skipping a field is how a completeness test stops being one.");
+        }
+
+        static object Poison(FieldInfo field, object current)
+        {
+            Type type = field.FieldType;
+            if (type == typeof(float)) return FloatPoison;
+            if (type == typeof(double)) return (double)FloatPoison;
+            if (type == typeof(bool)) return !(bool)current;
+            if (type == typeof(long)) return long.MinValue + 1L;
+            if (type == typeof(int)) return int.MinValue + 1;
+            if (type == typeof(Vector3)) return VectorPoison;
+            if (type == typeof(Vector2)) return new Vector2(-7f, -7f);
+            if (type == typeof(SimVec3)) return new SimVec3(-7f, -7f, -7f);
+
+            throw new NotSupportedException(
+                $"No poison for {Describe(field)} of type {type.Name}. Add one — an unhandled " +
+                "type must fail loudly, never be skipped.");
+        }
+
+        static string Describe(FieldInfo field) =>
+            $"{field.DeclaringType.Name}.{Readable(field.Name)}";
+
+        /// <summary>
+        /// Auto-property backing fields reflect as &lt;Name&gt;k__BackingField. §C10 wants a
+        /// failure to name the field a human can find, so unwrap it.
+        /// </summary>
+        static string Readable(string fieldName)
+        {
+            int open = fieldName.IndexOf('<');
+            int close = fieldName.IndexOf('>');
+            return open == 0 && close > 1
+                ? fieldName.Substring(1, close - 1)
+                : fieldName;
+        }
+    }
+}

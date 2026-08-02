@@ -1,0 +1,241 @@
+// PROPOSED — target path: Assets/Scripts/Runtime/Movement/AvatarStateAdapterSet.cs
+// Owner: C3 (named in the §C3 file table). Not compiled; see ../README.md.
+//
+// SUPERSEDES docs/proposed/restore-completeness/AvatarStateAdapterSet.cs.proposed, which registers
+// PlayerMotor + GroundProbe (ExpectedAdapterCount = 2). This one registers the six adapters that
+// cover the avatar's REAL current mutable gameplay state and deliberately leaves GroundProbe out
+// until its poison test rules. ../README.md §6 carries the reconciliation and the exact diff that
+// lands GroundProbe if the test says it is SimState.
+
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using Tarsiege.Simulation;
+
+namespace Tarsiege
+{
+    /// <summary>
+    /// Builds and seals the one <see cref="ComposedStateAdapterRegistry"/> for an avatar, and
+    /// carries the two things the registry itself cannot report: the component instances behind the
+    /// adapters (so the §4.1 T3/T4 reflection tests have something to reflect over) and a
+    /// fingerprint of the capture LAYOUT.
+    ///
+    /// **Why the layout fingerprint is not optional.** `ComposedStateAdapterRegistry.RestoreAll`
+    /// validates one thing: `captured.Count == _adapters.Count` (SimulationState.cs:197-198). Two
+    /// registries with the same number of adapters — an avatar and a turret, or this build and one
+    /// with GroundProbe added and PackController removed — restore each other's bytes without a
+    /// word. Every payload then either throws a length error deep inside a codec or, where the
+    /// lengths coincide, restores silently wrong. <see cref="LayoutFingerprint"/> is the check that
+    /// `RestoreAll` does not do, and §4.2's cross-process harness writes `CaptureAll()` to
+    /// `state0.bin` for another process to `RestoreAll` — so a layout that travels without a
+    /// fingerprint is a divergence report about nothing.
+    ///
+    /// **Registration order is irrelevant; the SET is not.** `Seal` sorts by `ComponentTypeId`
+    /// (SimulationState.cs:152), which is §C6's "fixed, generated order". What no existing
+    /// mechanism catches is an adapter that was written and never registered — §C3 failure mode (c)
+    /// — until C6's analyzer lands. <see cref="ExpectedAdapterCount"/> is that catch, and it is a
+    /// throw rather than a warning because an avatar that captures five of six components produces
+    /// a restore that looks like it worked.
+    /// </summary>
+    public sealed class AvatarStateAdapterSet
+    {
+        /// <summary>
+        /// Adapters this build registers: PlayerMotor (1), EnergyPool (3), Health (4),
+        /// WeaponController (5), AmmoInventory (6), PackController (7).
+        ///
+        /// §C3's table lists seven rows. This is six. The missing row is GroundProbe (2), and its
+        /// absence is a decision, not an omission — see <see cref="GroundProbeComponentType"/>.
+        /// Raising this constant is part of each later adapter's own diff, and a missing raise
+        /// fails <c>RestoreCompletenessTests</c> rather than shipping.
+        /// </summary>
+        public const int ExpectedAdapterCount = 6;
+
+        /// <summary>
+        /// **Reserved, deliberately unregistered.** §C3 says of GroundProbe: "`_smoothedNormal` is
+        /// currently consumed only by `PlayerAnimationDriver` and should be `Presentation` if the
+        /// poison replay confirms that live fact. Decide with a test, not a comment."
+        ///
+        /// So this build does not decide. `GroundProbe`'s other fields (`_normal`, `Grounded`,
+        /// `GroundAngle`, `GroundCollider`) are rewritten unconditionally by `Probe()`
+        /// (GroundProbe.cs:69-83) before any consumer reads them, which makes them `DerivedCache`
+        /// by inspection. `_smoothedNormal` is the one field where inspection is not enough:
+        /// `Slerp(_smoothedNormal, _normal, …)` is temporally recursive, so IF anything in the
+        /// simulation reads it, it is uncapturable SimState.
+        ///
+        /// The verdict comes from `GroundProbeSmoothedNormalPoisonTests` (PlayMode). Until it
+        /// returns, GroundProbe gets §C6 classification attributes and no adapter, no codec, and no
+        /// slot in this set. ID 2 stays reserved so that adding it later cannot collide, and so the
+        /// gap in the ID sequence is a question with a named owner rather than a typo.
+        /// </summary>
+        public static readonly ComponentTypeId GroundProbeComponentType = new ComponentTypeId(2);
+
+        readonly IComponentStateAdapter[] _adapters;
+        readonly Component[] _components;
+
+        /// <summary>The sealed registry. This is what a rollback captures and restores.</summary>
+        public ComposedStateAdapterRegistry Registry { get; }
+
+        /// <summary>
+        /// Digest over (adapter count, then each ComponentTypeId and SchemaVersion in sealed order).
+        /// Two peers or two processes may only exchange captures when these are equal.
+        /// </summary>
+        public ulong LayoutFingerprint { get; }
+
+        public IReadOnlyList<IComponentStateAdapter> Adapters => _adapters;
+
+        /// <summary>
+        /// The component instances behind the adapters, in sealed order. §4.1's T3 poisons their
+        /// `SimState` fields and T4 sweeps them for classification; neither can reach them through
+        /// <see cref="ComposedStateAdapterRegistry"/>, which exposes only a count.
+        /// </summary>
+        public IReadOnlyList<Component> CapturedComponents => _components;
+
+        AvatarStateAdapterSet(
+            ComposedStateAdapterRegistry registry,
+            IComponentStateAdapter[] adapters,
+            Component[] components)
+        {
+            Registry = registry;
+            _adapters = adapters;
+            _components = components;
+            LayoutFingerprint = ComputeLayoutFingerprint(adapters);
+        }
+
+        /// <summary>
+        /// Convenience overload matching the shape used by the earlier restore-completeness
+        /// proposal, for call sites that only want the registry.
+        /// </summary>
+        public static ComposedStateAdapterRegistry BuildRegistry(GameObject avatar) =>
+            Build(avatar).Registry;
+
+        public static AvatarStateAdapterSet Build(GameObject avatar)
+        {
+            if (avatar == null) throw new ArgumentNullException(nameof(avatar));
+
+            // A malformed ID table produces captures whose slots do not mean what the next build
+            // thinks they mean. Cheap to check, and this is the one place every avatar passes.
+            AmmoTypeIds.ValidateTable();
+            PackTypeIds.ValidateTable();
+
+            PlayerMotor motor = Require<PlayerMotor>(avatar);
+            EnergyPool energy = Require<EnergyPool>(avatar);
+            Health health = Require<Health>(avatar);
+            WeaponController weapons = Require<WeaponController>(avatar);
+            AmmoInventory ammo = Require<AmmoInventory>(avatar);
+            PackController packs = Require<PackController>(avatar);
+
+            // Registration order is irrelevant (Seal sorts). Written in ComponentTypeId order
+            // anyway, because a reader comparing this against the §C3 table should not have to.
+            var adapters = new IComponentStateAdapter[]
+            {
+                new PlayerMotorStateAdapter(motor),          // 1
+                new EnergyPoolStateAdapter(energy),          // 3
+                new HealthStateAdapter(health),              // 4
+                new WeaponControllerStateAdapter(weapons),   // 5
+                new AmmoInventoryStateAdapter(ammo),         // 6
+                new PackControllerStateAdapter(packs)        // 7
+            };
+
+            var components = new Component[]
+            {
+                motor, energy, health, weapons, ammo, packs
+            };
+
+            var registry = new ComposedStateAdapterRegistry();
+            for (int i = 0; i < adapters.Length; i++)
+                registry.Register(adapters[i]);
+            registry.Seal();
+
+            if (registry.Count != ExpectedAdapterCount)
+                throw new InvalidOperationException(
+                    $"AvatarStateAdapterSet sealed {registry.Count} adapters, expected " +
+                    $"{ExpectedAdapterCount}. An adapter was added without raising " +
+                    $"{nameof(ExpectedAdapterCount)}, or one failed to register.");
+
+            if (registry.Count != adapters.Length)
+                throw new InvalidOperationException(
+                    $"AvatarStateAdapterSet built {adapters.Length} adapters but sealed " +
+                    $"{registry.Count}; a duplicate ComponentTypeId was swallowed.");
+
+            // ID 2 is reserved, not free. If a later adapter claims it for something other than
+            // GroundProbe, every capture taken before that day silently changes meaning.
+            for (int i = 0; i < adapters.Length; i++)
+                if (adapters[i].ComponentType.Equals(GroundProbeComponentType))
+                    throw new InvalidOperationException(
+                        $"ComponentTypeId {GroundProbeComponentType.Value} is reserved for " +
+                        $"GroundProbe pending GroundProbeSmoothedNormalPoisonTests, but " +
+                        $"{adapters[i].GetType().Name} claimed it.");
+
+            var set = new AvatarStateAdapterSet(registry, adapters, components);
+
+            StateValidationResult validation = registry.ValidateAll();
+            if (!validation.IsValid)
+                throw new InvalidOperationException(
+                    $"Avatar '{avatar.name}' state failed validation at build: {validation.Code}");
+
+            return set;
+        }
+
+        /// <summary>
+        /// Throws unless <paramref name="other"/> describes the same capture layout. Call this
+        /// before any <c>RestoreAll</c> whose bytes did not come from this same set instance —
+        /// across a process boundary (§4.2's `state0.bin`), across a reconnect, or out of a file.
+        /// </summary>
+        public void RequireCompatibleLayout(ulong other)
+        {
+            if (other != LayoutFingerprint)
+                throw new InvalidOperationException(
+                    $"Avatar capture layout mismatch: this build is 0x{LayoutFingerprint:x16}, the " +
+                    $"capture is 0x{other:x16}. {DescribeLayout()}");
+        }
+
+        /// <summary>Human-readable layout, for the failure above and for divergence reports.</summary>
+        public string DescribeLayout()
+        {
+            var text = new System.Text.StringBuilder();
+            text.Append("layout: ");
+            for (int i = 0; i < _adapters.Length; i++)
+            {
+                if (i > 0) text.Append(", ");
+                text.Append(_components[i].GetType().Name)
+                    .Append('#')
+                    .Append(_adapters[i].ComponentType.Value)
+                    .Append("/v")
+                    .Append(_adapters[i].SchemaVersion);
+            }
+            return text.ToString();
+        }
+
+        /// <summary>
+        /// Built from the sealed order, so it is the fingerprint of what `CaptureAll` will emit —
+        /// not of what `Build` happened to construct.
+        /// </summary>
+        static ulong ComputeLayoutFingerprint(IComponentStateAdapter[] adapters)
+        {
+            var ordered = new IComponentStateAdapter[adapters.Length];
+            Array.Copy(adapters, ordered, adapters.Length);
+            Array.Sort(ordered, (left, right) =>
+                left.ComponentType.CompareTo(right.ComponentType));
+
+            var builder = new StateHashBuilder();
+            builder.AppendUInt16(SimulationProtocol.Version);
+            builder.AppendUInt32((uint)ordered.Length);
+            for (int i = 0; i < ordered.Length; i++)
+            {
+                builder.AppendUInt32(ordered[i].ComponentType.Value);
+                builder.AppendUInt16(ordered[i].SchemaVersion);
+            }
+            return builder.Value;
+        }
+
+        static T Require<T>(GameObject avatar) where T : Component
+        {
+            T component = avatar.GetComponent<T>();
+            if (component == null)
+                throw new InvalidOperationException(
+                    $"Avatar '{avatar.name}' has no {typeof(T).Name}; it cannot own a state " +
+                    "adapter set.");
+            return component;
+        }
+    }
+}

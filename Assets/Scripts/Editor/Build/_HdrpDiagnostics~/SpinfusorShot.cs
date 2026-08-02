@@ -144,8 +144,7 @@ namespace Tarsiege.EditorBuild
 
         static void PinExposure(float ev)
         {
-            foreach (var v in UnityEngine.Object.FindObjectsByType<Volume>(FindObjectsInactive.Include,
-                         FindObjectsSortMode.None))
+            foreach (var v in UnityEngine.Object.FindObjectsByType<Volume>(FindObjectsInactive.Include))
             {
                 if (v.profile == null) continue;
                 UrpExposure.Pin(v.profile, ev);

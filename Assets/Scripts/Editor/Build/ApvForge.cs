@@ -77,7 +77,7 @@ namespace Tarsiege.EditorBuild
                 // Reflection probes bake (they are the interiors' specular fill); mode is
                 // asserted here because an earlier experiment saved the scene with Custom.
                 foreach (ReflectionProbe rp in UnityEngine.Object.FindObjectsByType<ReflectionProbe>(
-                             FindObjectsInactive.Include, FindObjectsSortMode.None))
+                             FindObjectsInactive.Include))
                     rp.mode = UnityEngine.Rendering.ReflectionProbeMode.Baked;
 
                 // The bake runs under a BLACKED-OUT sky. Why each piece is the way it is:
@@ -129,7 +129,7 @@ namespace Tarsiege.EditorBuild
         {
             int mixed = 0;
             foreach (Light light in UnityEngine.Object.FindObjectsByType<Light>(
-                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+                         FindObjectsInactive.Include))
             {
                 bool isSun = light.type == LightType.Directional && light.name == "Sun";
                 // Punctual scene lights are the forged interior/exterior fixture lights.
@@ -152,7 +152,7 @@ namespace Tarsiege.EditorBuild
             var bounds = ProbeVolumeBoundsXZ();
             int flagged = 0;
             foreach (MeshRenderer mr in UnityEngine.Object.FindObjectsByType<MeshRenderer>(
-                         FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+                         FindObjectsInactive.Exclude))
             {
                 // EVERY static renderer receives via probes: any ReceiveGI.Lightmaps
                 // renderer would get a lightmap baked for it, and the whole point is a

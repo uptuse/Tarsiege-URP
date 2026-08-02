@@ -1,0 +1,9 @@
+# Fixture A2 config. Only the two keys the wire registry reads from it: the sizing
+# model lives here, not in the wire config, so a second copy of a ceiling cannot exist.
+#
+# Format: key <TAB> value
+
+key	value
+
+rpc_framing_allowance_bytes	8
+message_max_size_ceiling_bytes	1200

@@ -70,8 +70,23 @@ namespace Tarsiege
                 Screen.SetResolution(_benchmarkWidth, _benchmarkHeight, FullScreenMode.Windowed);
             }
             _samples = new float[Mathf.Max(60, sampleCount)];
-            QualitySettings.vSyncCount = 0;
-            Application.targetFrameRate = _benchmarkMode ? -1 : 120;
+            // The perf HUD is a dev instrument. In player builds it stays off unless
+            // explicitly summoned; the editor keeps the authored default.
+            if (!Application.isEditor && !_benchmarkMode && !HasCommandLineFlag("-perfhud"))
+                showHud = false;
+            if (_benchmarkMode)
+            {
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = -1;
+            }
+            else
+            {
+                // Display choices belong to the player; mirror DisplayApplier rather
+                // than fighting it with a hardcoded 120.
+                var s = SettingsStore.Current;
+                QualitySettings.vSyncCount = s.vsync ? 1 : 0;
+                Application.targetFrameRate = s.fpsCap <= 0 ? -1 : s.fpsCap;
+            }
             Application.runInBackground = true;
             double hz = Screen.currentResolution.refreshRateRatio.value;
             if (hz > 1d) _vblankMs = (float)(1000d / hz);

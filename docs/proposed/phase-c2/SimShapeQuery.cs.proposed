@@ -1,0 +1,170 @@
+// PROPOSED — target path: Assets/Scripts/Simulation/SimShapeQuery.cs
+// Owner: C2 (new file). Not compiled; see README.proposed.md.
+//
+// WHY THIS FILE EXISTS AT ALL — read this before reviewing the rest.
+//
+// ISimWorldQuery (SimulationCapabilities.cs, shipped by A2) offers exactly one method:
+//
+//     int Raycast(in SimRaycastQuery query, SimQueryHit[] results);
+//
+// C2's mandate is "every Physics.* call reachable from a tick goes through
+// ISimWorldQuery". Five of the six call sites C2 owns are raycasts and fit that method
+// exactly. The sixth — GroundProbe.cs:65, the primary grounding probe — is a
+// Physics.SphereCast, and there is no shape-cast on the interface. It is also the one
+// site whose consumer needs the raw hit DISTANCE (`hit.distance <= probeDistance`
+// decides Grounded), and SimQueryHit carries only QuantizedDistance.
+//
+// So C2 cannot route its own owned call sites without extending the query surface. Two
+// ways to do that:
+//
+//   A. Edit SimulationCapabilities.cs: add SphereCast to ISimWorldQuery and a Distance
+//      field to SimQueryHit. Smallest conceptual surface, one interface. But
+//      SimulationCapabilities.cs is an A2 contract file that MULTIPLAYER_C_EXECUTION_MAP.md
+//      §1.3 assigns to no bundle, every capability implementation in the tree would gain
+//      an unimplemented member (NullSimCapabilities, which C1 owns), and widening
+//      SimQueryHit changes a struct C3/C4/C5 also build against.
+//
+//   B. (this file) Additive: a derived interface in a new C2-owned file. ISimWorldQuery
+//      is untouched, so C1's NullWorldQuery keeps compiling unchanged and no other
+//      bundle's file moves. An implementation that can shape-cast declares it by
+//      implementing ISimShapeQuery; a consumer that needs one asks for it ONCE at bind
+//      time via RequireShapeCasts, so a missing capability is a named failure at
+//      composition rather than a cast in a per-tick hot path.
+//
+// B is what this file proposes, and the argument for it is ownership and blast radius,
+// not elegance. A is the better long-term shape. README.proposed.md
+// "Open question 1" states the trade-off and what a reviewer choosing A would delete.
+
+using System;
+
+namespace Tarsiege.Simulation
+{
+    /// <summary>
+    /// A swept-sphere query. The engine-facing twin of <see cref="SimRaycastQuery"/>,
+    /// with the same validation discipline: every value that could make the cast
+    /// meaningless is rejected at construction, where the stack trace still names the
+    /// caller, rather than inside PhysX.
+    ///
+    /// <para><b>Direction is not normalized</b>, here or in the adapter. Unity scales the
+    /// effective cast length by the direction's magnitude, so normalizing would silently
+    /// change the reach of any caller that passed a non-unit vector. Every C2 call site
+    /// passes <c>Vector3.down</c>, so this is a no-op today — and stating it is what keeps
+    /// it a no-op tomorrow.</para>
+    /// </summary>
+    public readonly struct SimSphereCastQuery
+    {
+        public readonly SimVec3 Origin;
+        public readonly SimVec3 Direction;
+        public readonly float Radius;
+        public readonly float MaxDistance;
+        public readonly uint LayerMask;
+        public readonly ushort ResultLimit;
+
+        public SimSphereCastQuery(
+            SimVec3 origin,
+            SimVec3 direction,
+            float radius,
+            float maxDistance,
+            uint layerMask,
+            ushort resultLimit)
+        {
+            if (radius <= 0f || float.IsNaN(radius) || float.IsInfinity(radius))
+                throw new ArgumentOutOfRangeException(nameof(radius));
+            if (maxDistance < 0f || float.IsNaN(maxDistance) || float.IsInfinity(maxDistance))
+                throw new ArgumentOutOfRangeException(nameof(maxDistance));
+            if (resultLimit == 0)
+                throw new ArgumentOutOfRangeException(nameof(resultLimit));
+
+            Origin = origin;
+            Direction = direction;
+            Radius = radius;
+            MaxDistance = maxDistance;
+            LayerMask = layerMask;
+            ResultLimit = resultLimit;
+        }
+    }
+
+    /// <summary>
+    /// A <see cref="SimQueryHit"/> plus the raw sweep distance.
+    ///
+    /// <para><b>Composition, not a parallel struct.</b> The identity, class, quantized
+    /// distance, point and normal are the same fields with the same meanings, so they are
+    /// the same type — which is what lets <c>SimQueryOrdering</c> compare a shape hit and
+    /// a ray hit with one comparator instead of two that can drift apart.</para>
+    ///
+    /// <para><b>Why Distance is here and not on SimQueryHit.</b> Raw float distance is
+    /// deliberately absent from the ray path: exposing it invites gameplay to compare
+    /// floats and reintroduce exactly the cross-process ordering instability §C6 removes.
+    /// The sphere path needs it for one reason — <c>GroundProbe.Grounded</c> is
+    /// <c>hit.distance &lt;= probeDistance</c>, a threshold test against a tuning value,
+    /// not an ordering. Quantizing that comparison would move the grounding boundary by up
+    /// to half a quantum, and C2 is a refactor that is required not to change behaviour.
+    /// Ordering still uses <see cref="SimQueryHit.QuantizedDistance"/>; only the threshold
+    /// uses this.</para>
+    /// </summary>
+    public readonly struct SimShapeQueryHit
+    {
+        public readonly SimQueryHit Hit;
+        public readonly float Distance;
+
+        public SimShapeQueryHit(in SimQueryHit hit, float distance)
+        {
+            if (float.IsNaN(distance) || float.IsInfinity(distance))
+                throw new ArgumentOutOfRangeException(nameof(distance));
+
+            Hit = hit;
+            Distance = distance;
+        }
+
+        public StableColliderId ColliderId => Hit.ColliderId;
+        public EntityId EntityId => Hit.EntityId;
+        public SimColliderClass ColliderClass => Hit.ColliderClass;
+        public uint QuantizedDistance => Hit.QuantizedDistance;
+        public SimVec3 Point => Hit.Point;
+        public SimVec3 Normal => Hit.Normal;
+    }
+
+    /// <summary>
+    /// A world query that can also sweep a sphere.
+    ///
+    /// <para>Derived from <see cref="ISimWorldQuery"/> rather than standing alone so that
+    /// one object satisfies <c>SimContext.World</c> and this at the same time: §C4 says the
+    /// context is the only capability channel, and a second parallel channel would be a
+    /// way around it.</para>
+    ///
+    /// <para>Same result contract as <see cref="ISimWorldQuery.Raycast"/>: ordered by
+    /// quantized distance then <see cref="StableColliderId"/>, never negative, and a
+    /// return equal to the effective limit signals deterministic overflow.</para>
+    /// </summary>
+    public interface ISimShapeQuery : ISimWorldQuery
+    {
+        int SphereCast(in SimSphereCastQuery query, SimShapeQueryHit[] results);
+    }
+
+    /// <summary>
+    /// Capability narrowing, done once.
+    ///
+    /// <para>The alternative — <c>(context.World as ISimShapeQuery)?.SphereCast(...)</c>
+    /// at each call site — puts a type check in a per-tick path and, worse, gives a null
+    /// result a plausible-looking meaning ("no hits"). A probe that silently reports
+    /// not-grounded because a capability is missing is the kind of failure that reads as a
+    /// physics bug for a week.</para>
+    ///
+    /// <para>So consumers bind once, at composition, and a world query that cannot shape
+    /// cast fails there with a message that names both types.</para>
+    /// </summary>
+    public static class SimWorldQueryCapability
+    {
+        public static ISimShapeQuery RequireShapeCasts(ISimWorldQuery world)
+        {
+            if (world == null) throw new ArgumentNullException(nameof(world));
+
+            if (world is ISimShapeQuery shapeQuery) return shapeQuery;
+
+            throw new InvalidOperationException(
+                $"The bound world query {world.GetType().Name} does not implement " +
+                $"{nameof(ISimShapeQuery)}. Grounding needs a swept-sphere cast; bind an " +
+                "implementation that provides one, or bind a fixed test double that does.");
+        }
+    }
+}

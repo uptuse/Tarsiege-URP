@@ -1,0 +1,21 @@
+{"addr": "127.0.0.1", "ev": "session_start", "listen": false, "port": 8102, "protocol_version": 1, "role": "Client", "role_effective": "Client", "role_requested": "Client", "sim_delay_ms": 75, "sim_jitter_ms": 15, "sim_loss_interval": 0, "sim_loss_percent": 0, "t": 0.0, "trace_schema": 1}
+{"cid": 2, "ev": "client_connected", "t": 0.4}
+{"client_index": 2, "ev": "b1_client_ready", "scenario": "b1", "t": 0.5}
+{"client_index": 2, "ev": "b1_run_start", "scenario": "b1", "start_server_time": 5.0, "t": 1.0}
+{"elapsed": 0.0, "ev": "b1_task_start", "t": 5.0, "task": "course"}
+{"elapsed": 25.0, "ev": "b1_task_end", "t": 30.0, "task": "course"}
+{"elapsed": 25.0, "ev": "b1_task_start", "t": 30.0, "task": "combat"}
+{"client_index": 2, "ev": "command_sent", "fire": true, "move_x": 0.0, "move_y": 0.0, "phase": 2, "seq": 1000, "ski": false, "space": false, "t": 31.0, "x": 8.0, "y": 0.0, "z": 0.0}
+{"damage": 11.0, "ev": "hit_confirmed", "seq": 1000, "t": 31.202}
+{"client_index": 2, "ev": "command_sent", "fire": true, "move_x": 0.0, "move_y": 0.0, "phase": 2, "seq": 1001, "ski": false, "space": false, "t": 32.0, "x": 8.0, "y": 0.0, "z": 0.0}
+{"damage": 11.0, "ev": "hit_confirmed", "seq": 1001, "t": 32.204}
+{"client_index": 2, "ev": "command_sent", "fire": true, "move_x": 0.0, "move_y": 0.0, "phase": 2, "seq": 1002, "ski": false, "space": false, "t": 33.0, "x": 8.0, "y": 0.0, "z": 0.0}
+{"damage": 11.0, "ev": "hit_confirmed", "seq": 1002, "t": 33.206}
+{"client_index": 2, "ev": "command_sent", "fire": true, "move_x": 0.0, "move_y": 0.0, "phase": 2, "seq": 1003, "ski": false, "space": false, "t": 34.0, "x": 8.0, "y": 0.0, "z": 0.0}
+{"damage": 11.0, "ev": "hit_confirmed", "seq": 1003, "t": 34.208}
+{"client_index": 2, "ev": "command_sent", "fire": true, "move_x": 0.0, "move_y": 0.0, "phase": 2, "seq": 1004, "ski": false, "space": false, "t": 35.0, "x": 8.0, "y": 0.0, "z": 0.0}
+{"damage": 11.0, "ev": "hit_confirmed", "seq": 1004, "t": 35.21}
+{"elapsed": 50.0, "ev": "b1_task_end", "t": 55.0, "task": "combat"}
+{"client_index": 2, "elapsed": 50.2, "ev": "b1_run_complete", "t": 55.2}
+{"cid": 2, "ev": "client_disconnected", "reason": "[Disconnect Event][Client-1][ClosedByRemote] fixture.", "t": 55.3}
+{"ev": "session_end", "reason": "client_completed", "t": 55.4}

@@ -14,6 +14,18 @@ namespace Tarsiege
         static readonly Dictionary<GameObject, Stack<GameObject>> Pools =
             new Dictionary<GameObject, Stack<GameObject>>();
 
+        /// <summary>
+        /// Drops the pooled instances from the previous play session.
+        ///
+        /// <see cref="Rent"/> already tolerates a stack of destroyed objects — it pops
+        /// until it finds a live one — so this is not a correctness fix for Rent. It is a
+        /// leak fix: with domain reload disabled the dictionary is keyed by prefab
+        /// references from the previous session and grows a dead stack per prefab per
+        /// session, and nothing ever removes them.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() => Pools.Clear();
+
         public static GameObject Rent(GameObject prefab, Vector3 position, Quaternion rotation)
         {
             if (prefab == null) return null;
@@ -64,6 +76,18 @@ namespace Tarsiege
     public class PoolRunner : MonoBehaviour
     {
         static PoolRunner _instance;
+
+        /// <summary>
+        /// The runner is <c>DontDestroyOnLoad</c>, so it outlives scene changes by design —
+        /// but not a play session. With domain reload disabled the static reference would
+        /// survive into the next session pointing at a destroyed GameObject, and every
+        /// <see cref="ObjectPool.ReturnAfter"/> would then start a coroutine on a corpse.
+        /// Nulling it makes the next access rebuild the runner, which is what the lazy
+        /// getter is already written to do.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() => _instance = null;
+
         public static PoolRunner Instance
         {
             get

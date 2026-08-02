@@ -1,0 +1,24 @@
+# network-prefabs.tsv — A2-003. §C9: the build fails when "a network-relevant prefab
+# has no entity policy (§C11) or stable ID". §C11: "'Local-only' is an explicit
+# classification, not the absence of networking. An unclassified gameplay prefab
+# fails CI and the headless build."
+#
+# Assets/DefaultNetworkPrefabs.asset is the authority for WHICH prefabs are network
+# relevant — it is the list Netcode itself spawns from. This file is the authority for
+# what each of them declares. The gate resolves every GUID in that list through the
+# .meta files and fails if a listed prefab has no row here, if a row points at a
+# prefab that no longer exists, or if any policy cell is empty.
+#
+# Every policy value is validated against the enums in
+# Assets/Scripts/Simulation/EntityPolicy.cs, so this table cannot drift away from the
+# code that has to honour it. stable_id is a StableContentId: a positive integer, and
+# unique across this file and content-manifest.tsv together (A2-004). §C8: "Identity
+# is never a path, a name, or an incidental prefab hash."
+#
+# Format: prefab_path <TAB> stable_id <TAB> authority <TAB> simulation <TAB>
+#         replication <TAB> persistence <TAB> visibility <TAB> lifecycle <TAB>
+#         relevance <TAB> note
+
+prefab_path	stable_id	authority	simulation	replication	persistence	visibility	lifecycle	relevance	note
+
+Assets/Resources/Prefabs/Player/Player.prefab	7001	Server	ServerOnly	StateSnapshots	MatchScoped	Public	ServerSpawned	Always	simulation=ServerOnly records what ships today: NetworkPlayerOwnership submits input to the server and the server simulates, with no client prediction. docs/MULTIPLAYER_B1_PREREGISTRATION.md is the assessment of whether that stays; a move to OwnerPredicted is a policy change and belongs in this diff. relevance=Always follows §C12 degrade-never-cull.

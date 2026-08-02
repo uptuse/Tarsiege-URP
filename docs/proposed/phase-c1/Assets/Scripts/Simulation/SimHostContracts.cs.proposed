@@ -1,0 +1,127 @@
+using System;
+
+namespace Tarsiege.Simulation
+{
+    /// <summary>
+    /// The one wall-clock seam. The host asks how much real time has passed since the last
+    /// poll and owns everything downstream of that answer.
+    ///
+    /// It is an interface for two reasons, and only the second is about testing. §C4
+    /// forbids simulation reading <c>Time</c>; the engine-side assembly that hosts the
+    /// tick is forbidden it too (A2-009), so the read has to happen in the composition
+    /// layer and arrive here as a number. And an injected clock is what lets the overrun
+    /// proof advance the host by two seconds in one call instead of trying to stall a real
+    /// frame — a test that cannot inject the stall cannot assert that no tick was dropped.
+    /// </summary>
+    public interface ISimFrameClock
+    {
+        /// <summary>Real seconds elapsed since the previous poll. Never negative.</summary>
+        double ElapsedSeconds { get; }
+    }
+
+    /// <summary>
+    /// One body the movement stages advance. §C15.1 is the reason this is an interface
+    /// over the existing integrator rather than a reimplementation of it: prediction and
+    /// authority must call the same locomotion code, so the adapter's whole job is to
+    /// forward to it.
+    ///
+    /// <see cref="BeginTick"/> and <see cref="EndTick"/> bracket ONE authoritative tick,
+    /// not one substep. The render-interpolation pair an implementation keeps has to span
+    /// the same interval the host's residual accumulator is measured against, or the alpha
+    /// it is interpolated with can exceed 1.
+    /// </summary>
+    public interface ISimMovementActor
+    {
+        EntityId Entity { get; }
+
+        /// <summary>False when the body must not advance this tick (unauthorised, seated, disabled).</summary>
+        bool IsActive { get; }
+
+        void BeginTick();
+        void AdvanceSubstep(float deltaSeconds);
+        void EndTick();
+    }
+
+    /// <summary>
+    /// The set of bodies to advance, in a stable order. Implementations MUST keep the set
+    /// ordered by ascending <see cref="ISimMovementActor.Entity"/>: §C6 forbids resting on
+    /// an incidental order, and registration order is incidental.
+    ///
+    /// Indexed rather than <c>IEnumerable</c> so the tick allocates no enumerator (§C15.5).
+    /// </summary>
+    public interface ISimMovementActorSet
+    {
+        int Count { get; }
+        ISimMovementActor Actor(int index);
+    }
+
+    /// <summary>
+    /// Advances every registered body by one movement substep.
+    ///
+    /// Two instances are registered — one at <see cref="SimStage.MovementSubstep1"/>, one
+    /// at <see cref="SimStage.MovementSubstep2"/> — so §C2's two substeps per tick are the
+    /// §C3 stage list doing its job, not a loop hidden inside one stage. The pipeline runs
+    /// ONCE per authoritative tick; the substep count is the number of substep stages that
+    /// have a system registered, which is what makes a later system able to declare that
+    /// it runs between them.
+    ///
+    /// The substep at stage 1 opens the tick bracket and the substep at stage 2 closes it,
+    /// so no separate begin/end system is needed and the bracket cannot be left open by a
+    /// stage that failed to register.
+    /// </summary>
+    public sealed class SimMovementSubstepSystem : ISimSystem
+    {
+        [SimField(SimFieldClass.SimConfig)]
+        readonly ISimMovementActorSet _actors;
+
+        [SimField(SimFieldClass.SimConfig)]
+        readonly uint _stableSystemId;
+
+        [SimField(SimFieldClass.SimConfig)]
+        readonly SimStage _stage;
+
+        public uint StableSystemId => _stableSystemId;
+        public SimStage Stage => _stage;
+        public short OrderWithinStage => 0;
+
+        public SimMovementSubstepSystem(
+            uint stableSystemId,
+            SimStage stage,
+            ISimMovementActorSet actors)
+        {
+            if (stableSystemId == 0)
+                throw new ArgumentOutOfRangeException(nameof(stableSystemId));
+            if (stage != SimStage.MovementSubstep1 && stage != SimStage.MovementSubstep2)
+                throw new ArgumentOutOfRangeException(
+                    nameof(stage), "Movement substeps run at the two movement stages only.");
+
+            _stableSystemId = stableSystemId;
+            _stage = stage;
+            _actors = actors ?? throw new ArgumentNullException(nameof(actors));
+        }
+
+        public void Tick(in SimContext context)
+        {
+            // Bound to a local on purpose. The rg boundary gate matches `Time` followed by
+            // a dot against comment-stripped source, so reading the substep length off the
+            // context inline would read as a wall-clock access to a rule that cannot see
+            // types. The local is also the cheaper read.
+            SimTime clock = context.Time;
+            float deltaSeconds = (float)clock.SubstepSeconds;
+
+            bool opensTick = _stage == SimStage.MovementSubstep1;
+            bool closesTick = _stage == SimStage.MovementSubstep2;
+
+            int count = _actors.Count;
+            for (int i = 0; i < count; i++)
+            {
+                ISimMovementActor actor = _actors.Actor(i);
+                if (actor == null || !actor.IsActive) continue;
+
+                if (opensTick) actor.BeginTick();
+                actor.AdvanceSubstep(deltaSeconds);
+                if (closesTick) actor.EndTick();
+            }
+        }
+    }
+}

@@ -1,0 +1,271 @@
+// PROPOSED — target path: Assets/Scripts/Simulation/SimQueryOrdering.cs
+// Owner: C2 (new file, named in MULTIPLAYER_C_EXECUTION_MAP.md §2/C2 "Files — new").
+// Not compiled; see README.proposed.md.
+//
+// §C6, verbatim: "Results are ordered by quantized distance, then stable
+// entity/collider role ID. Never sort by Unity instance ID — it is not a cross-process
+// identity."
+//
+// This file is the whole of that sentence, and nothing else. It has no engine types, so
+// it compiles into Tarsiege.Simulation (noEngineReferences: true) and is unit-testable
+// in EditMode without a PhysicsScene, a GameObject, or a play-mode domain reload.
+//
+// Deliberately NOT in this file: anything that knows what a Collider is. The mapping
+// from a PhysX hit to (StableColliderId, EntityId, SimColliderClass) is
+// SimColliderRegistry's job, in Tarsiege.Simulation.Unity. Ordering does not need to
+// know how identity was obtained, and keeping it ignorant is what lets the ordering
+// tests run with hand-built hits and no engine at all.
+
+using System;
+
+namespace Tarsiege.Simulation
+{
+    /// <summary>
+    /// The canonical §C6 result order, and the quantization it is built on.
+    ///
+    /// <para><b>Why quantize at all.</b> Sorting by raw float distance is not a total
+    /// order across processes: two surfaces that are geometrically coincident produce
+    /// distances that differ in the last mantissa bit or two, and which one compares
+    /// smaller is a property of the PhysX build, not of the world. Quantizing collapses
+    /// that noise into a tie, and the tie is then broken by an identity both processes
+    /// agree on. The quantum is therefore not a rounding convenience — it is the width
+    /// of the band inside which the collider ID, not the float, decides.</para>
+    ///
+    /// <para><b>Why the quantum is configuration, not a constant here.</b> It is a
+    /// per-match value on <see cref="SimulationConfig"/> so §C8 freezes and hashes it:
+    /// two peers running different quanta can order the same two hits differently, which
+    /// is exactly the class of mismatch the content hash exists to reject at connection
+    /// approval rather than discover as correction spam. See README.proposed.md
+    /// "A2-006 and the protocol fingerprint" for why it is a field and not a
+    /// <c>const</c>.</para>
+    /// </summary>
+    public static class SimQueryOrdering
+    {
+        /// <summary>
+        /// The ID a hit carries when its collider is not in the registry.
+        ///
+        /// <para>§C6 requires "behaviour for tied hits and for colliders with no stable
+        /// simulation identity" to be specified, and MULTIPLAYER_C_EXECUTION_MAP.md §2/C2
+        /// requires an unregistered collider to be "a hard, named diagnostic, never a
+        /// silent skip". Those two together force this value to exist: the hit must stay
+        /// in the result set (not skipped), but it has no cross-process identity to sort
+        /// by, so it needs a reserved one.</para>
+        ///
+        /// <para><b>It sorts last within its distance band</b>, because it is the maximum
+        /// <see cref="StableColliderId"/>. That is deliberate: a registered collider is
+        /// never displaced by an unregistered one at the same quantized distance, so the
+        /// nearest-registered-hit answer that gameplay actually consumes stays stable even
+        /// while the registry has a hole in it.</para>
+        ///
+        /// <para><b>Two unregistered hits in the same band are not orderable at all.</b>
+        /// They compare equal, and <see cref="Sort(SimQueryHit[], int)"/> is stable, so
+        /// they retain PhysX's delivery order — reproducible within a process, and
+        /// nothing more. That is the honest state of the world when identity is missing,
+        /// and it is why the diagnostic is an error rather than a warning.
+        /// <c>SimColliderRegistry</c> refuses to hand this value out at authoring time so
+        /// a real collider can never collide with the sentinel.</para>
+        /// </summary>
+        public static StableColliderId UnregisteredCollider => new StableColliderId(uint.MaxValue);
+
+        /// <summary>
+        /// 1 mm. Sized against what the two neighbouring failure modes actually are.
+        ///
+        /// <para>Too coarse and genuinely distinct surfaces tie, which promotes the ID
+        /// tie-break from a tie-break to the primary sort — MULTIPLAYER_C_EXECUTION_MAP.md
+        /// §2/C2 failure mode (a), and the reason
+        /// <c>SimQueryOrderingTests.QuantizedDistancesThatDifferByOneDoNotTie</c> exists.
+        /// Too fine and float noise survives quantization, which is the ordering
+        /// instability this whole mechanism is here to remove.</para>
+        ///
+        /// <para>1 mm is roughly four orders of magnitude above single-precision distance
+        /// noise at the ranges these queries run at (a 400 m dive probe resolves to ~30 µm),
+        /// and roughly two orders below the smallest geometric separation any Tarsiege
+        /// surface has. It is a starting value, not a measured one; it is configuration
+        /// precisely so it can be moved without touching this file.</para>
+        /// </summary>
+        public static ushort DefaultDistanceQuantumMillimetres => 1;
+
+        /// <summary>
+        /// Metres to quantized units. Monotone non-decreasing: if <c>a &lt;= b</c> then
+        /// <c>Quantize(a) &lt;= Quantize(b)</c>. Round-half-away-from-zero over a
+        /// non-negative domain gives that for free, and monotonicity is the property the
+        /// comparator depends on — a non-monotone quantizer would reorder hits that are
+        /// genuinely, unambiguously at different distances.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// The quantum is zero, or the distance is negative, NaN or infinite. These are
+        /// caller bugs, not runtime conditions: PhysX hit distances are finite and
+        /// non-negative, and the engine adapter validates each hit before it gets here so
+        /// that a pathological one becomes a counted, named diagnostic instead of an
+        /// exception thrown out of the middle of a tick.
+        /// </exception>
+        public static uint QuantizeDistance(float distanceMetres, ushort quantumMillimetres)
+        {
+            if (quantumMillimetres == 0)
+                throw new ArgumentOutOfRangeException(
+                    nameof(quantumMillimetres),
+                    "A zero distance quantum makes every hit tie; §C6 needs a band, not a point.");
+            if (float.IsNaN(distanceMetres) || float.IsInfinity(distanceMetres))
+                throw new ArgumentOutOfRangeException(
+                    nameof(distanceMetres), "A query hit distance must be finite.");
+            if (distanceMetres < 0f)
+                throw new ArgumentOutOfRangeException(
+                    nameof(distanceMetres), "A query hit distance must be non-negative.");
+
+            // Double throughout: every operation here is correctly rounded by IEEE-754, so
+            // the result is a function of the inputs and not of the JIT's register width.
+            // The same reasoning is why StateHashBuilder.AppendQuantized uses double.
+            double scaled = distanceMetres * 1000.0 / quantumMillimetres;
+            double rounded = Math.Floor(scaled + 0.5);
+
+            // Saturation, stated rather than wrapped. At the default quantum this is
+            // 4 295 km, so nothing in a Tarsiege scene reaches it; if a future quantum
+            // made it reachable, two hits beyond the ceiling would tie and fall through to
+            // the ID tie-break, which is still a defined order.
+            if (rounded >= uint.MaxValue) return uint.MaxValue;
+            return (uint)rounded;
+        }
+
+        /// <summary>
+        /// The comparator, in one place: quantized distance ascending, then
+        /// <see cref="StableColliderId"/> ascending. Everything else in this file is a
+        /// sort or a copy built on top of it.
+        /// </summary>
+        public static int Compare(
+            uint leftQuantizedDistance,
+            StableColliderId leftCollider,
+            uint rightQuantizedDistance,
+            StableColliderId rightCollider)
+        {
+            if (leftQuantizedDistance != rightQuantizedDistance)
+                return leftQuantizedDistance < rightQuantizedDistance ? -1 : 1;
+            return leftCollider.CompareTo(rightCollider);
+        }
+
+        public static int Compare(in SimQueryHit left, in SimQueryHit right) =>
+            Compare(left.QuantizedDistance, left.ColliderId, right.QuantizedDistance, right.ColliderId);
+
+        public static int Compare(in SimShapeQueryHit left, in SimShapeQueryHit right) =>
+            Compare(left.Hit, right.Hit);
+
+        /// <summary>
+        /// Insertion sort, and the choice is load-bearing.
+        ///
+        /// <para><see cref="Array.Sort{T}(T[], int, int, System.Collections.Generic.IComparer{T})"/>
+        /// is introsort: <b>not stable</b>, and its behaviour on equal elements depends on
+        /// the partition pivot, which depends on the array length. Two unregistered hits
+        /// (<see cref="UnregisteredCollider"/>) in one distance band compare equal, so an
+        /// unstable sort would give them an order that changes with how many other hits
+        /// happened to be in the buffer. Insertion sort keeps them in delivery order, which
+        /// is at least reproducible within a process — the difference between a degraded
+        /// result and a random one.</para>
+        ///
+        /// <para>It also allocates nothing, needs no comparer object, and is faster than
+        /// introsort at the counts these queries actually return (a ground probe sees one
+        /// to three hits; the dive probe sees one).</para>
+        /// </summary>
+        public static void Sort(SimQueryHit[] hits, int count)
+        {
+            if (hits == null) throw new ArgumentNullException(nameof(hits));
+            if (count < 0 || count > hits.Length)
+                throw new ArgumentOutOfRangeException(nameof(count));
+
+            for (int i = 1; i < count; i++)
+            {
+                SimQueryHit key = hits[i];
+                int j = i - 1;
+                // Strictly greater-than, never >=: that is what makes it stable.
+                while (j >= 0 && Compare(hits[j], key) > 0)
+                {
+                    hits[j + 1] = hits[j];
+                    j--;
+                }
+                hits[j + 1] = key;
+            }
+        }
+
+        /// <summary>Same sort, over shape-cast hits. See <see cref="Sort(SimQueryHit[], int)"/>.</summary>
+        public static void Sort(SimShapeQueryHit[] hits, int count)
+        {
+            if (hits == null) throw new ArgumentNullException(nameof(hits));
+            if (count < 0 || count > hits.Length)
+                throw new ArgumentOutOfRangeException(nameof(count));
+
+            for (int i = 1; i < count; i++)
+            {
+                SimShapeQueryHit key = hits[i];
+                int j = i - 1;
+                while (j >= 0 && Compare(hits[j], key) > 0)
+                {
+                    hits[j + 1] = hits[j];
+                    j--;
+                }
+                hits[j + 1] = key;
+            }
+        }
+
+        /// <summary>
+        /// Order the full candidate set, then take the closest prefix.
+        ///
+        /// <para><b>Sort-then-truncate, never truncate-then-sort.</b>
+        /// MULTIPLAYER_C_EXECUTION_MAP.md §2/C2 failure mode (c): "RaycastAll overflow
+        /// silently truncates the nearest hits if the buffer fills before sorting — the
+        /// implementation must select-then-sort, not sort-a-truncated-set." A PhysX
+        /// non-alloc call fills its buffer in delivery order, which is not distance order,
+        /// so a buffer that fills has dropped an arbitrary subset — possibly including the
+        /// nearest hit. That is why the engine adapter casts into a scratch buffer sized
+        /// well above any plausible result limit, orders <i>all</i> of it here, and only
+        /// then truncates to what the caller asked for.</para>
+        ///
+        /// <para>The scratch buffer itself can still saturate. That is a different and
+        /// worse condition, it cannot be fixed by ordering, and the adapter reports it
+        /// under its own counter rather than folding it into ordinary overflow.</para>
+        /// </summary>
+        /// <param name="scratch">Candidate hits, in PhysX delivery order. Sorted in place.</param>
+        /// <param name="scratchCount">How many entries of <paramref name="scratch"/> are live.</param>
+        /// <param name="results">Caller-supplied destination.</param>
+        /// <param name="resultLimit">The query's declared limit. The effective limit is the
+        /// smaller of this and <c>results.Length</c>, so neither the query nor the buffer
+        /// can be silently over-run by the other.</param>
+        /// <param name="overflowed">True when candidates were dropped by truncation.</param>
+        /// <returns>How many entries of <paramref name="results"/> were written.</returns>
+        public static int SelectOrdered(
+            SimQueryHit[] scratch,
+            int scratchCount,
+            SimQueryHit[] results,
+            ushort resultLimit,
+            out bool overflowed)
+        {
+            if (results == null) throw new ArgumentNullException(nameof(results));
+
+            Sort(scratch, scratchCount);
+
+            int limit = results.Length < resultLimit ? results.Length : resultLimit;
+            int written = scratchCount < limit ? scratchCount : limit;
+            for (int i = 0; i < written; i++) results[i] = scratch[i];
+
+            overflowed = scratchCount > written;
+            return written;
+        }
+
+        /// <summary>Same selection, over shape-cast hits. See <see cref="SelectOrdered(SimQueryHit[], int, SimQueryHit[], ushort, out bool)"/>.</summary>
+        public static int SelectOrdered(
+            SimShapeQueryHit[] scratch,
+            int scratchCount,
+            SimShapeQueryHit[] results,
+            ushort resultLimit,
+            out bool overflowed)
+        {
+            if (results == null) throw new ArgumentNullException(nameof(results));
+
+            Sort(scratch, scratchCount);
+
+            int limit = results.Length < resultLimit ? results.Length : resultLimit;
+            int written = scratchCount < limit ? scratchCount : limit;
+            for (int i = 0; i < written; i++) results[i] = scratch[i];
+
+            overflowed = scratchCount > written;
+            return written;
+        }
+    }
+}

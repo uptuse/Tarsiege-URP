@@ -1,0 +1,4 @@
+# PLANTED (code A2-002): the container table is header-only. With no patterns every
+# readonly field looks immutable and A2-002 quietly stops covering half its ground.
+
+id	pattern	what

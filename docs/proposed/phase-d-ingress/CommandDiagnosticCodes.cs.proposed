@@ -1,0 +1,216 @@
+// ---------------------------------------------------------------------------------------
+// PROPOSED CANDIDATE — not compiled, not run, not applied.
+//
+// Target path when applied: MERGED INTO Assets/Scripts/Simulation/SimulationDiagnosticCodes.cs
+// Bundle: D-1 / D-2 (docs/MULTIPLAYER_B2_D_EXECUTION_MAP.md). Owner of the enum: D-0.
+//
+// READ THIS BEFORE COPYING THE FILE. It declares TWO different things with two different
+// owners, and applying it as one file would create a duplicate type:
+//
+//   1. `SimDiagnosticCode` — D-0 OWNS THIS. The block below reproduces only the nine
+//      command members at D-0's assigned numbers, plus one appended member D-0's list
+//      does not contain. Merge these into D-0's single enum declaration. Do NOT create a
+//      second enum, and do NOT renumber: D-0 states the values are protocol-visible and
+//      append-only, following the precedent set at SimulationPipeline.cs:6.
+//
+//   2. `CommandReasonCodes` — a NEW type this bundle needs and D-0 does not declare: the
+//      map from the enum to the canonical wire/trace STRING registered in
+//      Tools/boundary/a2/reason-codes.tsv. Without it, D-1 has two independent
+//      vocabularies for the same rejection and nothing holds them together.
+//
+// Nothing under Assets/, Tools/, .github/ or Artifacts/ was modified to produce this file.
+// ---------------------------------------------------------------------------------------
+//
+// WHY THE STRING MAP EXISTS AT ALL, AND WHY IT IS NOT COSMETIC
+//
+// Two registries already govern this vocabulary and neither one is the C# enum:
+//
+//   Tools/boundary/a2/reason-codes.tsv   the §C13 registry. `code` is "the string that
+//                                        goes on the wire and into the trace, so it is
+//                                        permanent in the way a stable content ID is
+//                                        permanent: a code is retired, never reused."
+//   Tools/boundary/a2/trace-events.tsv   `command_rejected` declares carries_reason
+//                                        `reason`, and Tools/evidence/registry.py
+//                                        check_closure() fails BOTH directions.
+//
+// So the enum is the in-process handle and the string is the protocol identity. D-0's
+// member names and the registered codes DO NOT AGREE TODAY, and that disagreement is a
+// real defect rather than a naming preference:
+//
+//   D-0 member                registered code today        status in reason-codes.tsv
+//   ----------------------    -------------------------    --------------------------
+//   CommandSenderMismatch     sender_mismatch              emitted
+//   CommandNonFinite          non_finite                   emitted
+//   CommandRangeInvalid       range                        emitted
+//   CommandDuplicate          command_duplicate            planned
+//   CommandStale              command_stale                planned
+//   CommandFuture             command_future               planned
+//   CommandRateExcessive      command_rate_excessive       planned
+//   CommandMissing            command_missing              planned
+//   CommandByteLimit          -- NOT REGISTERED --         --
+//   (needed, see below)       -- NOT REGISTERED --         --  command_queue_overflow
+//
+// The first three are `emitted` today by NetworkPlayerOwnership.cs:214/224/231. Renaming
+// an emitted code to match a C# member is precisely the "reused code" the registry
+// forbids: every archived B1 trace already carries `sender_mismatch`, and an analyzer
+// that stops recognising it silently reclassifies history. So the recommendation is the
+// direction that costs nothing: THE REGISTERED STRING WINS, the enum member keeps D-0's
+// name, and this table is what makes the pairing checkable instead of remembered.
+//
+// RETIREMENT, WHICH MUST HAPPEN IN THIS BUNDLE AND NOT LATER. reason-codes.tsv says of
+// `duplicate_or_out_of_order`: "CONFLATES §C13's `duplicate` and `stale` … command_duplicate
+// and command_stale below are the successors; this code is retired in the same change that
+// splits it, never before." D-1 IS that change. Leaving it `emitted` after this bundle
+// lands means the registry describes a code nothing writes; retiring it before means a
+// window where a real rejection has no name.
+
+using System;
+
+namespace Tarsiege.Simulation
+{
+    // =====================================================================================
+    // PART 1 — MERGE TARGET. These members belong in D-0's `SimDiagnosticCode` enum, at
+    // these numbers. This is not a second declaration; it is the subset D-1/D-2 consume.
+    // =====================================================================================
+    //
+    //  public enum SimDiagnosticCode : ushort
+    //  {
+    //      None = 0,                        // see note below — D-0's list starts at 1
+    //
+    //      CommandMissing         = 1,
+    //      CommandDuplicate       = 2,
+    //      CommandStale           = 3,
+    //      CommandFuture          = 4,
+    //      CommandRateExcessive   = 5,
+    //      CommandByteLimit       = 6,
+    //      CommandRangeInvalid    = 7,
+    //      CommandSenderMismatch  = 8,
+    //      CommandNonFinite       = 9,
+    //
+    //      ... D-0's members 10–26 unchanged ...
+    //
+    //      CommandQueueOverflow   = 27,     // APPENDED. See "the missing 27th code" below.
+    //  }
+    //
+    // TWO THINGS D-0's LIST DOES NOT ACCOUNT FOR, both surfaced by writing D-1 against it:
+    //
+    // (a) THE MISSING 27th CODE. D-1's own file list says `PlayerCommandQueue` is a
+    //     "bounded ring; overflow drops the OLDEST and counts it under a code" — and no
+    //     code in D-0's 26 means "the ingress queue overflowed". Reusing CommandRateExcessive
+    //     would be wrong in the way §C13 exists to prevent: a rate rejection is a client
+    //     that sent too much, a queue overflow is a SERVER that fell behind draining, and
+    //     they have opposite remediations. Appended at 27 rather than inserted, because
+    //     D-0 declares the numbering append-only.
+    //
+    // (b) `None = 0` IS NOT OPTIONAL, and D-0's test `DiagnosticCodes_AreUniqueAndNonZero`
+    //     as written would reject it. `CommandValidationResult` must be able to say
+    //     "accepted, no code" without inventing a sentinel, and `default(SimDiagnosticCode)`
+    //     is 0 whether or not a member claims it — an unnamed 0 does not make 0
+    //     unreachable, it only makes it unnamed. Recommend D-0's test become
+    //     `DiagnosticCodes_AreUnique_AndOnlyNoneIsZero`. Flagged for D-0's owner; this
+    //     bundle cannot change D-0's test.
+    //
+    // (c) `CommandNonFinite` IS UNREACHABLE FROM THE WIRE under this bundle's packet, and
+    //     that is a feature, not a reason to delete the member. PlayerCommand carries
+    //     quantized integers only (see PlayerCommand.cs.proposed) — there is no bit pattern
+    //     of an sbyte/ushort/short that is NaN or infinity, so the code cannot fire on a
+    //     decoded packet. It stays because the DEQUANTIZED float path (yaw/pitch handed to
+    //     PlayerMotor) and any future float-bearing command can still produce one, and a
+    //     registered code that is currently unreachable is cheaper than a retrofit. The
+    //     honest consequence for the D-1 fuzz gate: "every rejection is coded" must NOT be
+    //     read as "every code is reachable from the fuzzer". See PlayerCommandFuzzTests.
+
+    /// <summary>
+    /// The bridge between <c>SimDiagnosticCode</c> (in-process handle, D-0) and the
+    /// canonical reason string (protocol identity, <c>Tools/boundary/a2/reason-codes.tsv</c>).
+    ///
+    /// Kept as an explicit switch rather than a dictionary or an attribute for three
+    /// reasons, all of them §C-contract reasons rather than taste:
+    ///
+    /// * §C9 forbids dictionary ENUMERATION ORDER from reaching a hash, and a static
+    ///   dictionary here would be the obvious thing to enumerate when building the
+    ///   registry-closure test. A switch has no order to leak.
+    /// * A switch over an enum with no default arm is the one construct the C# compiler
+    ///   will warn about when a member is added — which is exactly the moment a new code
+    ///   needs a registered string. The dictionary version fails at runtime, in a test,
+    ///   later.
+    /// * It allocates nothing and can be called from the transport callback, where §C16
+    ///   permits validate/parse/enqueue and nothing that could pause.
+    /// </summary>
+    public static class CommandReasonCodes
+    {
+        // The strings below are COPIED FROM the registry, not authored here. Changing one
+        // is a registry change first (retire + successor), a code change second.
+
+        public const string SenderMismatch = "sender_mismatch";           // emitted today
+        public const string NonFinite = "non_finite";                     // emitted today
+        public const string Range = "range";                              // emitted today
+        public const string Missing = "command_missing";                  // planned today
+        public const string Duplicate = "command_duplicate";              // planned today
+        public const string Stale = "command_stale";                      // planned today
+        public const string Future = "command_future";                    // planned today
+        public const string RateExcessive = "command_rate_excessive";     // planned today
+
+        /// <summary>NOT YET REGISTERED. Needs a reason-codes.tsv row before D-1 lands.</summary>
+        public const string ByteLimit = "command_byte_limit";
+
+        /// <summary>NOT YET REGISTERED. Needs a reason-codes.tsv row before D-1 lands.</summary>
+        public const string QueueOverflow = "command_queue_overflow";
+
+        /// <summary>
+        /// Retired by this bundle. Present as a constant ONLY so the retirement test can
+        /// name it without a magic string; nothing may emit it after D-1.
+        /// </summary>
+        public const string RetiredDuplicateOrOutOfOrder = "duplicate_or_out_of_order";
+
+        /// <summary>
+        /// The canonical registered string for a command-category code.
+        /// Throws for a non-command code: a caller asking for the wire name of
+        /// <c>BaselineMissing</c> here has a bug that a fallback string would hide.
+        /// </summary>
+        public static string ToRegisteredCode(SimDiagnosticCode code)
+        {
+            switch (code)
+            {
+                case SimDiagnosticCode.CommandMissing: return Missing;
+                case SimDiagnosticCode.CommandDuplicate: return Duplicate;
+                case SimDiagnosticCode.CommandStale: return Stale;
+                case SimDiagnosticCode.CommandFuture: return Future;
+                case SimDiagnosticCode.CommandRateExcessive: return RateExcessive;
+                case SimDiagnosticCode.CommandByteLimit: return ByteLimit;
+                case SimDiagnosticCode.CommandRangeInvalid: return Range;
+                case SimDiagnosticCode.CommandSenderMismatch: return SenderMismatch;
+                case SimDiagnosticCode.CommandNonFinite: return NonFinite;
+                case SimDiagnosticCode.CommandQueueOverflow: return QueueOverflow;
+                default:
+                    throw new ArgumentOutOfRangeException(
+                        nameof(code), code, "Not a §C13 command-category diagnostic code.");
+            }
+        }
+
+        /// <summary>
+        /// True when <paramref name="code"/> is one this bundle may emit from the ingress
+        /// path. Used by the registry-closure test, and by the queue's own assertion that
+        /// it never records a code belonging to another category.
+        /// </summary>
+        public static bool IsCommandCategory(SimDiagnosticCode code)
+        {
+            switch (code)
+            {
+                case SimDiagnosticCode.CommandMissing:
+                case SimDiagnosticCode.CommandDuplicate:
+                case SimDiagnosticCode.CommandStale:
+                case SimDiagnosticCode.CommandFuture:
+                case SimDiagnosticCode.CommandRateExcessive:
+                case SimDiagnosticCode.CommandByteLimit:
+                case SimDiagnosticCode.CommandRangeInvalid:
+                case SimDiagnosticCode.CommandSenderMismatch:
+                case SimDiagnosticCode.CommandNonFinite:
+                case SimDiagnosticCode.CommandQueueOverflow:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+    }
+}

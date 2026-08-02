@@ -1,0 +1,313 @@
+using System;
+
+namespace Tarsiege.Simulation
+{
+    /// <summary>
+    /// One already-validated, already-parsed client input intent.
+    ///
+    /// §C15.2: a command carries input, never displacement and never a hit result. Every
+    /// field here is an intent the tick converts into motion; nothing here is an outcome.
+    ///
+    /// The transport callback that builds one has ALREADY run its acceptance checks. This
+    /// type deliberately holds no rejection reason, no arrival timestamp and no acceptance
+    /// window: §C16 assigns future/stale windows, rate limits and byte limits to the phase
+    /// that builds reconciliation, and inventing them here would make the queue an
+    /// undeclared second validator that disagrees with the first.
+    /// </summary>
+    public readonly struct SimPlayerCommand
+    {
+        public readonly EntityId Entity;
+        public readonly uint Sequence;
+        public readonly float MoveX;
+        public readonly float MoveY;
+        public readonly float YawDegrees;
+        public readonly float PitchDegrees;
+        public readonly bool SpaceHeld;
+        public readonly bool SkiHeld;
+        public readonly bool FireHeld;
+
+        public SimPlayerCommand(
+            EntityId entity,
+            uint sequence,
+            float moveX,
+            float moveY,
+            float yawDegrees,
+            float pitchDegrees,
+            bool spaceHeld,
+            bool skiHeld,
+            bool fireHeld)
+        {
+            Entity = entity;
+            Sequence = sequence;
+            MoveX = moveX;
+            MoveY = moveY;
+            YawDegrees = yawDegrees;
+            PitchDegrees = pitchDegrees;
+            SpaceHeld = spaceHeld;
+            SkiHeld = skiHeld;
+            FireHeld = fireHeld;
+        }
+    }
+
+    /// <summary>
+    /// What the queue did with one enqueue attempt. §C13 wants every rejection to carry a
+    /// machine-readable reason; these are the three the queue itself can produce, and they
+    /// describe queue mechanics only — acceptance policy belongs to the caller.
+    /// </summary>
+    public readonly struct SimCommandEnqueueResult
+    {
+        public readonly bool Accepted;
+        public readonly bool DroppedOldest;
+        public readonly string Code;
+
+        public SimCommandEnqueueResult(bool accepted, bool droppedOldest, string code)
+        {
+            Accepted = accepted;
+            DroppedOldest = droppedOldest;
+            Code = code ?? string.Empty;
+        }
+    }
+
+    /// <summary>
+    /// Applies a drained command to whatever holds the entity's input intent. The
+    /// implementation lives outside this assembly because the avatar is a Unity object;
+    /// the simulation only knows that something consumes a <see cref="SimPlayerCommand"/>.
+    /// </summary>
+    public interface ISimCommandApplier
+    {
+        void ApplyCommand(in SimPlayerCommand command);
+    }
+
+    /// <summary>
+    /// The §C16 ingress landing site: a bounded ring a transport callback may write to,
+    /// drained by the simulation at <see cref="SimStage.AcceptAndValidateCommands"/>.
+    ///
+    /// **Bounded.** Capacity is fixed at construction and every buffer it needs is
+    /// allocated there, so neither enqueue nor drain allocates (§C15.5). When the ring is
+    /// full the OLDEST entry is discarded and counted — never the newest, and never
+    /// silently: <see cref="DroppedOldestCount"/> is published as a diagnostic counter by
+    /// the host on the tick that observes it.
+    ///
+    /// **Idempotent within the pending window.** A sequence that is not newer than one
+    /// already held for the same entity is discarded. The predicate is the same wrap
+    /// comparison the transport callback already applies, restated rather than shared so
+    /// that neither copy can be changed without the other failing
+    /// <c>SimCommandQueueTests.WrapComparisonMatchesTheTransportPredicate</c>. CROSS-TICK
+    /// duplicate rejection stays where it already is, in the transport callback, against
+    /// its own last-accepted sequence — this queue holds no state across a drain, so it
+    /// could not do that job without inventing acceptance state that §C16 assigns to the
+    /// reconciliation phase.
+    ///
+    /// **Newest wins.** A drain applies at most one command per entity: the newest one
+    /// held. That is what the transport path did before the queue existed (each arrival
+    /// overwrote the last), so the observable input is unchanged; what changes is that the
+    /// write now happens at a named pipeline stage instead of on the transport thread.
+    ///
+    /// **Canonical order.** Commands are applied in ascending <see cref="EntityId"/>, not
+    /// in arrival order (§C6: never an incidental ordering).
+    /// </summary>
+    public sealed class SimCommandQueue
+    {
+        public static readonly string CodeAccepted = string.Empty;
+        public static readonly string CodeDuplicateOrOutOfOrder = "command.duplicate_or_out_of_order";
+        public static readonly string CodeCapacityOverflow = "command.capacity_overflow";
+        public static readonly string CodeReservedEntity = "command.reserved_entity";
+
+        // TickScratch, not SimState: the ring is emptied by every drain, so nothing in it
+        // survives a tick boundary. When §C16 command history and acceptance windows land,
+        // that state is captured state and gets an IComponentStateAdapter of its own; this
+        // classification is the honest one for what the type holds TODAY.
+        [SimField(SimFieldClass.TickScratch)]
+        readonly SimPlayerCommand[] _ring;
+
+        [SimField(SimFieldClass.TickScratch)]
+        readonly SimPlayerCommand[] _pending;
+
+        [SimField(SimFieldClass.TickScratch)]
+        int _head;
+
+        [SimField(SimFieldClass.TickScratch)]
+        int _count;
+
+        [SimField(SimFieldClass.TickScratch)]
+        long _droppedOldest;
+
+        [SimField(SimFieldClass.TickScratch)]
+        long _duplicates;
+
+        [SimField(SimFieldClass.TickScratch)]
+        long _applied;
+
+        public int Capacity => _ring.Length;
+        public int Count => _count;
+        public long DroppedOldestCount => _droppedOldest;
+        public long DuplicateCount => _duplicates;
+        public long AppliedCount => _applied;
+
+        public SimCommandQueue(int capacity)
+        {
+            if (capacity < 1)
+                throw new ArgumentOutOfRangeException(
+                    nameof(capacity), "A command queue with no capacity accepts nothing.");
+
+            _ring = new SimPlayerCommand[capacity];
+            _pending = new SimPlayerCommand[capacity];
+        }
+
+        /// <summary>
+        /// Enqueues one parsed command. Safe to call from a transport callback: it
+        /// validates nothing about the game, mutates no simulation state, and returns
+        /// rather than throwing on every path a peer can reach.
+        /// </summary>
+        public SimCommandEnqueueResult TryEnqueue(in SimPlayerCommand command)
+        {
+            if (command.Entity.Value == 0UL)
+                return new SimCommandEnqueueResult(false, false, CodeReservedEntity);
+
+            for (int i = 0; i < _count; i++)
+            {
+                int index = Index(i);
+                if (_ring[index].Entity.Value != command.Entity.Value) continue;
+                if (IsSequenceNewer(command.Sequence, _ring[index].Sequence)) continue;
+
+                _duplicates++;
+                return new SimCommandEnqueueResult(false, false, CodeDuplicateOrOutOfOrder);
+            }
+
+            bool droppedOldest = false;
+            if (_count == _ring.Length)
+            {
+                _head = _head + 1 == _ring.Length ? 0 : _head + 1;
+                _count--;
+                _droppedOldest++;
+                droppedOldest = true;
+            }
+
+            _ring[Index(_count)] = command;
+            _count++;
+            return new SimCommandEnqueueResult(
+                true, droppedOldest, droppedOldest ? CodeCapacityOverflow : CodeAccepted);
+        }
+
+        /// <summary>
+        /// Applies the newest held command per entity, in ascending entity order, and
+        /// empties the ring. Returns how many entities were applied to.
+        /// </summary>
+        public int Drain(ISimCommandApplier applier)
+        {
+            if (applier == null) throw new ArgumentNullException(nameof(applier));
+
+            int pending = 0;
+            for (int i = 0; i < _count; i++)
+            {
+                SimPlayerCommand command = _ring[Index(i)];
+                int slot = -1;
+                for (int j = 0; j < pending; j++)
+                {
+                    if (_pending[j].Entity.Value != command.Entity.Value) continue;
+                    slot = j;
+                    break;
+                }
+
+                // Enqueue admits a command only when it is strictly newer than every
+                // command already held for that entity, so a later ring position is
+                // always the newer one and this overwrite is "newest wins".
+                if (slot < 0)
+                {
+                    _pending[pending] = command;
+                    pending++;
+                }
+                else
+                {
+                    _pending[slot] = command;
+                }
+            }
+
+            _head = 0;
+            _count = 0;
+
+            // Insertion sort: the pending set is bounded by capacity and is nearly always
+            // one or two entries, and the order has to be defined rather than fast.
+            for (int i = 1; i < pending; i++)
+            {
+                SimPlayerCommand key = _pending[i];
+                int j = i - 1;
+                while (j >= 0 && _pending[j].Entity.Value > key.Entity.Value)
+                {
+                    _pending[j + 1] = _pending[j];
+                    j--;
+                }
+                _pending[j + 1] = key;
+            }
+
+            for (int i = 0; i < pending; i++) applier.ApplyCommand(_pending[i]);
+
+            _applied += pending;
+            return pending;
+        }
+
+        /// <summary>
+        /// Drops everything pending without applying it. §C5's frontier reset: on
+        /// reconnect or a hard snap, queued intent from before the baseline is not intent
+        /// about the world the peer is now in.
+        /// </summary>
+        public void Clear()
+        {
+            _head = 0;
+            _count = 0;
+        }
+
+        /// <summary>
+        /// Wrap-safe "is this sequence newer". Byte-for-byte the predicate the transport
+        /// callback already uses; §C16's defined wrap-comparison rules are otherwise
+        /// untouched by this bundle.
+        /// </summary>
+        public static bool IsSequenceNewer(uint candidate, uint baseline) =>
+            unchecked((int)(candidate - baseline)) > 0;
+
+        int Index(int offset)
+        {
+            int index = _head + offset;
+            return index >= _ring.Length ? index - _ring.Length : index;
+        }
+    }
+
+    /// <summary>
+    /// Drains the ingress queue at <see cref="SimStage.AcceptAndValidateCommands"/> — the
+    /// §C3 stage §C16 names as the moment simulation consumes transport data.
+    ///
+    /// It publishes no counters itself: the queue's counters are read by the host, which
+    /// is where the metric IDs live. A system that both drains and reports would make the
+    /// drain untestable without a diagnostics double.
+    /// </summary>
+    public sealed class SimCommandIngestSystem : ISimSystem
+    {
+        [SimField(SimFieldClass.SimConfig)]
+        readonly SimCommandQueue _queue;
+
+        [SimField(SimFieldClass.SimConfig)]
+        readonly ISimCommandApplier _applier;
+
+        [SimField(SimFieldClass.SimConfig)]
+        readonly uint _stableSystemId;
+
+        public uint StableSystemId => _stableSystemId;
+        public SimStage Stage => SimStage.AcceptAndValidateCommands;
+        public short OrderWithinStage => 0;
+
+        public SimCommandIngestSystem(
+            uint stableSystemId,
+            SimCommandQueue queue,
+            ISimCommandApplier applier)
+        {
+            if (stableSystemId == 0)
+                throw new ArgumentOutOfRangeException(nameof(stableSystemId));
+
+            _stableSystemId = stableSystemId;
+            _queue = queue ?? throw new ArgumentNullException(nameof(queue));
+            _applier = applier ?? throw new ArgumentNullException(nameof(applier));
+        }
+
+        public void Tick(in SimContext context) => _queue.Drain(_applier);
+    }
+}

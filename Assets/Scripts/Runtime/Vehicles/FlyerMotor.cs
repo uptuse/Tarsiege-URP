@@ -96,6 +96,7 @@ namespace Tarsiege
             if (_rb == null || def == null) return;
             float dt = Time.fixedDeltaTime;
             if (dt <= 0f) return;
+            _energy?.AdvanceUnmanaged(dt);
 
             Vector2 move = moveInput;
             float lift = liftInput;

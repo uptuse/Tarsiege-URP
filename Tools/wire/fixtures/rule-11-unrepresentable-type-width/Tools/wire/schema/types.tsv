@@ -1,0 +1,15 @@
+# Fixture registry. Miniature by design; not a copy of Tools/wire/schema.
+# It declares the same SHAPES the rules read, which is what the rules parse.
+#
+# Format: type <TAB> codec <TAB> bits_struct <TAB> bits_rpc_param <TAB> note
+
+type	codec	bits_struct	bits_rpc_param	note
+
+bool	bit	1	8	one bit in a struct, one byte as an RPC parameter
+byte	u8	8	8	unsigned 8-bit
+ushort	u16	16	16	unsigned 16-bit, little-endian
+uint	u32	32	32	unsigned 32-bit, little-endian
+float	f32	32	32	IEEE-754 binary32, little-endian
+Angle16	u16	16	16	fixture-only: a quantized angle. Sixteen bits, so the two-column codec-sizes view can represent it.
+Nibble4	bit	4	8	four bits: the codec-sizes view has no column for this
+RpcParams	none	0	0	declared in a signature, never serialized

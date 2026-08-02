@@ -1,0 +1,320 @@
+#!/usr/bin/env bash
+#
+# PROPOSED — target: rule A2-010 inside Tools/check-simulation-boundary.sh.
+# Owner: C6 Part A. See ../PATCH_NOTES.proposed.md hunks 5–8 for the fold-in.
+#
+# a2-010-predicted-loop.sh — predicted-loop debt is zero.
+#
+#   A2-010  every file in predicted-loop.tsv has no entry in baseline.json
+#
+# WHY THIS SHIPS AS A STANDALONE SCRIPT FIRST. A2-010 belongs inside
+# Tools/check-simulation-boundary.sh, next to A2-001…A2-008, and that is where it lands. But
+# a proposal that exists only as a diff against a 1573-line script cannot be RUN, and an
+# unrun gate is exactly what this rule exists to prevent. So the rule body is written here as
+# a working script with the same conventions — same emit/unable helpers, same --format set,
+# same exit codes, same --self-test discipline — and PATCH_NOTES.proposed.md shows the four
+# hunks that move it in. Until then this is executable:
+#
+#     docs/proposed/phase-c6/a2/a2-010-predicted-loop.sh.proposed --self-test
+#     docs/proposed/phase-c6/a2/a2-010-predicted-loop.sh.proposed
+#
+# FAIL-CLOSED, the same way the host script is. A rule that cannot run is not a rule that
+# passed. A missing table, a malformed header, a wrong column count, a missing or unparseable
+# baseline.json, or a listed file that is not in the tree — each is reported under A2-010 with
+# a RULE COULD NOT RUN marker and exits 2. The last of those is the one that matters most: a
+# rename is the cheapest possible way to defeat this table, because a file the rule cannot
+# find has no debt and looks exactly like a file that was cleaned up.
+#
+# Exit codes:  0  the rule ran and passed
+#              1  the rule ran; findings
+#              2  the rule could not run
+#
+# Usage:
+#   a2-010-predicted-loop.sh [options]
+#     --root DIR       analyse this tree instead of the repository (fixtures)
+#     --format text|tsv|github
+#     --self-test      build fixture trees and assert the rule fires exactly where it should
+#     --list-rules     one line per rule
+#
+# Portability: bash 3.2 (macOS system bash), POSIX awk. No jq, no python, no bash-4
+# associative arrays, no GNU-only flags. §C6 requires this rule read baseline.json "with awk,
+# per the script's no-jq/bash-3.2 portability contract"; the reader is lib/json-baseline.awk.
+
+set -eu
+
+SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+SELF="$SELF_DIR/$(basename "$0")"
+
+# When folded into Tools/check-simulation-boundary.sh this is "$SELF_DIR/boundary/a2/lib".
+LIB_DIR="${A2_LIB_DIR:-$SELF_DIR}"
+JSON_AWK="$LIB_DIR/json-baseline.awk.proposed"
+[ -f "$JSON_AWK" ] || JSON_AWK="$LIB_DIR/json-baseline.awk"
+
+ROOT="$(cd "$SELF_DIR/../../../.." && pwd)"
+FORMAT="text"
+MODE="check"
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --root)       ROOT="$(cd "$2" && pwd)"; shift 2 ;;
+        --format)     FORMAT="$2"; shift 2 ;;
+        --self-test)  MODE="selftest"; shift ;;
+        --list-rules) MODE="rules"; shift ;;
+        -h|--help)    sed -n '3,45p' "$SELF" | sed 's/^#\{0,1\} \{0,1\}//'; exit 0 ;;
+        *) printf 'a2-010: unknown argument: %s\n' "$1" >&2; exit 2 ;;
+    esac
+done
+
+case "$FORMAT" in
+    text|tsv|github) ;;
+    *) printf 'a2-010: unknown --format: %s\n' "$FORMAT" >&2; exit 2 ;;
+esac
+
+rule_title() { echo "Predicted-loop debt is not zero"; }
+
+if [ "$MODE" = "rules" ]; then
+    printf 'A2-010  %s\n' "$(rule_title)"
+    exit 0
+fi
+
+[ -f "$JSON_AWK" ] || { printf 'a2-010: missing parser %s\n' "$JSON_AWK" >&2; exit 2; }
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/a2-010.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT INT TERM
+
+FINDINGS="$WORK/findings.tsv"
+UNABLE="$WORK/unable.txt"
+: > "$FINDINGS"
+: > "$UNABLE"
+
+emit()   { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "${3:-0}" "$4" >> "$FINDINGS"; }
+unable() { emit "$1" "$2" 0 "RULE COULD NOT RUN: $3"; printf '%s\n' "$1" >> "$UNABLE"; }
+rel()    { printf '%s' "${1#$ROOT/}"; }
+
+tsv_data() { awk 'BEGIN { h = 0 } /^#/ { next } /^[ \t]*$/ { next } { if (!h) { h = 1; next } print }' "$1"; }
+tsv_head() { awk '/^#/ { next } /^[ \t]*$/ { next } { print; exit }' "$1"; }
+
+require_tsv() {
+    _code="$1"; _path="$2"; _hdr="$3"; _cols="$4"
+    if [ ! -f "$_path" ]; then
+        unable "$_code" "$(rel "$_path")" "required inventory is missing"
+        return 1
+    fi
+    _got="$(tsv_head "$_path")"
+    if [ "$_got" != "$_hdr" ]; then
+        unable "$_code" "$(rel "$_path")" \
+            "header mismatch; expected [$(printf '%s' "$_hdr" | tr '\t' '|')] got [$(printf '%s' "$_got" | tr '\t' '|')]"
+        return 1
+    fi
+    _bad="$(tsv_data "$_path" | awk -F'\t' -v want="$_cols" 'NF != want { printf "%d(%d cols) ", NR, NF }')"
+    if [ -n "$_bad" ]; then
+        unable "$_code" "$(rel "$_path")" "rows with the wrong column count: $_bad"
+        return 1
+    fi
+    return 0
+}
+
+# ------------------------------------------------------------- A2-010  predicted loop
+
+check_predicted_loop() {
+    _tbl="$ROOT/Tools/boundary/a2/predicted-loop.tsv"
+    _base="$ROOT/Tools/boundary/baseline.json"
+
+    require_tsv A2-010 "$_tbl" "$(printf 'file\tbundle\tdebt_at_c6_authoring')" 3 || return 0
+
+    tsv_data "$_tbl" > "$WORK/loop.tsv"
+    if [ ! -s "$WORK/loop.tsv" ]; then
+        # An empty table passes every check it can be given. That is not a clean tree, it is
+        # a rule with no subject, and §5.2's whole point is that the 16 files are named.
+        unable A2-010 "$(rel "$_tbl")" \
+            "the table lists no files — a rule with no subject reports OK forever"
+        return 0
+    fi
+
+    if [ ! -f "$_base" ]; then
+        # baseline.json absent means the ratchet has no recorded debt, which reads as "zero
+        # debt everywhere". It is far more likely to mean the file was not checked out.
+        unable A2-010 "$(rel "$_base")" \
+            "the boundary baseline is missing; 'no recorded debt' cannot be distinguished from 'no baseline'"
+        return 0
+    fi
+
+    if ! awk -f "$JSON_AWK" "$_base" > "$WORK/counts.tsv" 2>"$WORK/awk.err"; then
+        unable A2-010 "$(rel "$_base")" "the baseline reader failed: $(head -1 "$WORK/awk.err")"
+        return 0
+    fi
+    if grep -q '^ERROR' "$WORK/counts.tsv"; then
+        unable A2-010 "$(rel "$_base")" \
+            "the baseline could not be parsed: $(awk -F'\t' '$1 == "ERROR" { print $2; exit }' "$WORK/counts.tsv")"
+        return 0
+    fi
+
+    # A file listed here that is not in the tree has no debt because it cannot be found. That
+    # is indistinguishable from a clean file in the output and is the cheapest way to defeat
+    # the table, so it is a refusal.
+    _missing=""
+    while IFS="$(printf '\t')" read -r f bundle recorded; do
+        [ -n "$f" ] || continue
+        [ -f "$ROOT/$f" ] || _missing="$_missing $f"
+        case "$recorded" in
+            ''|*[!0-9]*) unable A2-010 "$(rel "$_tbl")" \
+                "debt_at_c6_authoring for $f is '$recorded', which is not a count" ;;
+        esac
+    done < "$WORK/loop.tsv"
+    if [ -n "$_missing" ]; then
+        unable A2-010 "$(rel "$_tbl")" \
+            "listed file(s) not present in the tree — renamed or deleted, so their debt is invisible rather than zero:$_missing"
+        return 0
+    fi
+    if grep -q '^A2-010$' "$UNABLE" 2>/dev/null; then return 0; fi
+
+    # The rule. Zero, not "at or below": these files are the predicted loop, and §7's done
+    # criterion 2 is that every one of them has no entry at all.
+    _total=0
+    _dirty=0
+    while IFS="$(printf '\t')" read -r f bundle recorded; do
+        [ -n "$f" ] || continue
+        _sum="$(awk -F'\t' -v want="$f" '$1 == "COUNT" && $2 == want { n += $4 } END { print n + 0 }' "$WORK/counts.tsv")"
+        [ "$_sum" -eq 0 ] && continue
+        _by="$(awk -F'\t' -v want="$f" '$1 == "COUNT" && $2 == want { printf "%s%s=%s", (n++ ? " " : ""), $3, $4 } END { print "" }' "$WORK/counts.tsv")"
+        emit A2-010 "$f" 0 \
+            "predicted-loop file still holds $_sum recorded finding(s) in baseline.json [$_by] — owned by bundle $bundle, was $recorded when predicted-loop.tsv was written (§5.2: C-core must reach zero)"
+        _total=$((_total + _sum))
+        _dirty=$((_dirty + 1))
+    done < "$WORK/loop.tsv"
+
+    _listed="$(awk 'END { print NR }' "$WORK/loop.tsv")"
+    _was="$(awk -F'\t' '{ n += $3 } END { print n + 0 }' "$WORK/loop.tsv")"
+    A2_010_BURNDOWN="$_dirty/$_listed file(s) still in debt · $_total finding(s) remaining of $_was recorded at authoring"
+}
+
+# --------------------------------------------------------------------------- self-test
+
+# Fixtures are generated rather than stored: the rule's inputs are two small files, and a
+# generator keeps this script self-contained and runnable straight out of docs/proposed. When
+# A2-010 folds into Tools/check-simulation-boundary.sh these become overlay directories under
+# Tools/boundary/a2/fixtures/, matching every other rule's fixtures — PATCH_NOTES hunk 8.
+make_fixture() {  # DIR  BASELINE_BODY  TABLE_BODY  FILES...
+    _dir="$1"; _basebody="$2"; _tablebody="$3"; shift 3
+    mkdir -p "$_dir/Tools/boundary/a2"
+    printf 'file\tbundle\tdebt_at_c6_authoring\n%s' "$_tablebody" > "$_dir/Tools/boundary/a2/predicted-loop.tsv"
+    if [ "$_basebody" != "NONE" ]; then printf '%s' "$_basebody" > "$_dir/Tools/boundary/baseline.json"; fi
+    for _f in "$@"; do mkdir -p "$_dir/$(dirname "$_f")"; : > "$_dir/$_f"; done
+}
+
+CLEAN_BASELINE='{
+  "recordedAt": "2026-08-01T23:22:48.5907740Z",
+  "recordedFrom": "Tools/boundary/boundary.json",
+  "files": {
+    "Assets/Scripts/Runtime/Sandbox/Harness.cs": { "SIM001": 3 }
+  }
+}
+'
+DIRTY_BASELINE='{
+  "recordedAt": "2026-08-01T23:22:48.5907740Z",
+  "recordedFrom": "Tools/boundary/boundary.json",
+  "files": {
+    "Assets/Scripts/Runtime/Movement/PlayerMotor.cs": { "SIM001": 3, "SIM005": 1 },
+    "Assets/Scripts/Runtime/Sandbox/Harness.cs": { "SIM001": 3 }
+  }
+}
+'
+ONE_ROW="$(printf 'Assets/Scripts/Runtime/Movement/PlayerMotor.cs\tC1+C2\t4\n')"
+
+run_self_test() {
+    _fail=0
+    _cases=0
+
+    _case() {  # label  expect-codes-or-"none"  expect-rc  dir
+        _cases=$((_cases + 1))
+        _rc=0
+        _out="$("$SELF" --root "$4" --format tsv 2>&1)" || _rc=$?
+        _got="$(printf '%s\n' "$_out" | awk -F'\t' '$1 ~ /^A2-010$/ { print $1 }' | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
+        [ -n "$_got" ] || _got="none"
+        _marked=0
+        printf '%s\n' "$_out" | grep -q 'RULE COULD NOT RUN' && _marked=1
+        _wantmarked=0
+        [ "$3" = "2" ] && _wantmarked=1
+
+        if [ "$_got" = "$2" ] && [ "$_rc" = "$3" ] && [ "$_marked" = "$_wantmarked" ]; then
+            printf '  PASS  %-38s fired [%s] exit %s\n' "$1" "$_got" "$_rc"
+        else
+            _fail=$((_fail + 1))
+            printf '  FAIL  %-38s expected [%s] exit %s marked %s; got [%s] exit %s marked %s\n' \
+                "$1" "$2" "$3" "$_wantmarked" "$_got" "$_rc" "$_marked"
+            printf '%s\n' "$_out" | sed 's/^/          /' | head -6
+        fi
+    }
+
+    printf '\nA2-010 self-test\n\n'
+    printf '  Each case is a miniature tree: one predicted-loop table, one baseline, and the\n'
+    printf '  files the table names. A case passes only on the exact code, the exact exit\n'
+    printf '  status, and whether the finding is marked RULE COULD NOT RUN — an ordinary\n'
+    printf '  finding and a refusal carry the same code, and rounding one to the other is the\n'
+    printf '  failure this rule was written to make impossible.\n\n'
+
+    _t="$(mktemp -d "${TMPDIR:-/tmp}/a2-010-fix.XXXXXX")"
+
+    make_fixture "$_t/clean" "$CLEAN_BASELINE" "$ONE_ROW" Assets/Scripts/Runtime/Movement/PlayerMotor.cs
+    _case "clean (C-core at zero)" "none" 0 "$_t/clean"
+
+    make_fixture "$_t/dirty" "$DIRTY_BASELINE" "$ONE_ROW" Assets/Scripts/Runtime/Movement/PlayerMotor.cs
+    _case "debt remains on a listed file" "A2-010" 1 "$_t/dirty"
+
+    make_fixture "$_t/renamed" "$CLEAN_BASELINE" "$ONE_ROW"
+    _case "listed file not in the tree" "A2-010" 2 "$_t/renamed"
+
+    make_fixture "$_t/nobase" "NONE" "$ONE_ROW" Assets/Scripts/Runtime/Movement/PlayerMotor.cs
+    _case "baseline.json missing" "A2-010" 2 "$_t/nobase"
+
+    make_fixture "$_t/empty" "$CLEAN_BASELINE" "" Assets/Scripts/Runtime/Movement/PlayerMotor.cs
+    _case "table lists no files" "A2-010" 2 "$_t/empty"
+
+    make_fixture "$_t/truncated" "${CLEAN_BASELINE%%files*}" "$ONE_ROW" Assets/Scripts/Runtime/Movement/PlayerMotor.cs
+    _case "baseline.json truncated" "A2-010" 2 "$_t/truncated"
+
+    make_fixture "$_t/badcol" "$CLEAN_BASELINE" "$(printf 'Assets/Scripts/Runtime/Movement/PlayerMotor.cs\tC1+C2\n')" \
+        Assets/Scripts/Runtime/Movement/PlayerMotor.cs
+    _case "table row missing a column" "A2-010" 2 "$_t/badcol"
+
+    rm -rf "$_t"
+    printf '\n  %s cases, %s failed\n\n' "$_cases" "$_fail"
+    [ "$_fail" -eq 0 ] || exit 1
+    exit 0
+}
+
+if [ "$MODE" = "selftest" ]; then run_self_test; fi
+
+# ------------------------------------------------------------------------------ driver
+
+A2_010_BURNDOWN=""
+check_predicted_loop
+
+case "$FORMAT" in
+    tsv)
+        cat "$FINDINGS"
+        ;;
+    github)
+        while IFS="$(printf '\t')" read -r code file line msg; do
+            [ -n "$code" ] || continue
+            printf '::error file=%s,line=%s,title=%s %s::%s\n' "$file" "$line" "$code" "$(rule_title)" "$msg"
+        done < "$FINDINGS"
+        ;;
+    text)
+        if [ -s "$FINDINGS" ]; then
+            printf '\nA2-010  %s\n\n' "$(rule_title)"
+            while IFS="$(printf '\t')" read -r code file line msg; do
+                [ -n "$code" ] || continue
+                printf '  %s  %s\n      %s\n' "$code" "$file" "$msg"
+            done < "$FINDINGS"
+            printf '\n'
+        else
+            printf '\nA2-010  OK — every predicted-loop file is at zero.\n\n'
+        fi
+        [ -n "$A2_010_BURNDOWN" ] && printf '  %s\n\n' "$A2_010_BURNDOWN"
+        ;;
+esac
+
+if [ -s "$UNABLE" ]; then exit 2; fi
+if [ -s "$FINDINGS" ]; then exit 1; fi
+exit 0

@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Tarsiege §C9 simulation-boundary gate.
+#
+# Runs a Roslyn static analysis of Assets/Scripts without starting the Unity Editor,
+# without a Unity licence and without a NuGet feed. Locates a .NET SDK in this order:
+#
+#   1. $DOTNET — explicit override
+#   2. a `dotnet` already on PATH
+#   3. the SDK bundled inside the Unity editor named by ProjectSettings/ProjectVersion.txt
+#
+# (3) is the interesting one: Unity ships a complete .NET 8 SDK, so a machine with only
+# Unity installed can still build and run this gate. Reading those files is not the same
+# as driving the Editor — nothing here launches Unity or takes a licence seat.
+#
+# Usage:  Tools/boundary/boundary <check|report|baseline|explain> [options]
+# See Tools/boundary/README.md.
+
+set -euo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+HERE="$REPO/Tools/boundary"
+
+die() { printf 'boundary: %s\n' "$*" >&2; exit 2; }
+
+# ---------------------------------------------------------------- locate the SDK
+
+unity_editor_root() {
+  local version_file="$REPO/ProjectSettings/ProjectVersion.txt" version
+  [ -f "$version_file" ] || return 1
+  version="$(awk '/^m_EditorVersion:/ { print $2; exit }' "$version_file")"
+  [ -n "$version" ] || return 1
+
+  local candidate
+  for candidate in \
+    "${UNITY_HUB_EDITORS:-/Applications/Unity/Hub/Editor}/$version/Unity.app/Contents" \
+    "${UNITY_HUB_EDITORS:-/Applications/Unity/Hub/Editor}/$version/Editor/Data" \
+    "$HOME/Unity/Hub/Editor/$version/Editor/Data"
+  do
+    [ -d "$candidate" ] && { printf '%s' "$candidate"; return 0; }
+  done
+  return 1
+}
+
+UNITY_ROOT="$(unity_editor_root || true)"
+
+if [ -n "${DOTNET:-}" ]; then
+  :
+elif command -v dotnet >/dev/null 2>&1; then
+  DOTNET="$(command -v dotnet)"
+elif [ -n "$UNITY_ROOT" ] && [ -x "$UNITY_ROOT/Resources/Scripting/DotNetSdk/dotnet" ]; then
+  DOTNET="$UNITY_ROOT/Resources/Scripting/DotNetSdk/dotnet"
+else
+  die "no .NET SDK found. Install .NET 8, or set DOTNET=/path/to/dotnet."
+fi
+
+# Loose Roslyn assemblies shipped inside whichever SDK we resolved. Empty => PackageReference.
+ROSLYN_DIR=""
+SDK_ROOT="$(dirname "$DOTNET")"
+for candidate in "$SDK_ROOT"/sdk/*/Roslyn/bincore; do
+  [ -f "$candidate/Microsoft.CodeAnalysis.CSharp.dll" ] && ROSLYN_DIR="$candidate"
+done
+
+export DOTNET_CLI_TELEMETRY_OPTOUT=1
+export DOTNET_NOLOGO=1
+export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
+
+# ---------------------------------------------------------------- build (cached)
+
+BIN="$HERE/artifacts/bin/Tarsiege.Boundary.dll"
+NEWEST_SOURCE="$(find "$HERE/src" "$HERE/Tarsiege.Boundary.csproj" -type f -newer "$BIN" 2>/dev/null | head -1 || true)"
+
+if [ ! -f "$BIN" ] || [ -n "$NEWEST_SOURCE" ]; then
+  build_log="$HERE/artifacts/build.log"
+  mkdir -p "$HERE/artifacts"
+  printf 'boundary: building analyzer...\n' >&2
+  if ! "$DOTNET" build "$HERE/Tarsiege.Boundary.csproj" \
+        --nologo -v quiet \
+        -p:RoslynDir="$ROSLYN_DIR" \
+        -p:OutputPath="$HERE/artifacts/bin/" \
+        -p:BaseIntermediateOutputPath="$HERE/artifacts/obj/" \
+        >"$build_log" 2>&1; then
+    cat "$build_log" >&2
+    die "analyzer build failed (log: $build_log)"
+  fi
+fi
+
+# ---------------------------------------------------------------- run
+
+exec "$DOTNET" "$BIN" --repo "$REPO" ${UNITY_ROOT:+--unity-root "$UNITY_ROOT"} "$@"

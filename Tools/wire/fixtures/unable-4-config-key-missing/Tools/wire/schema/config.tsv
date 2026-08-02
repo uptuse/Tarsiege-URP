@@ -1,0 +1,13 @@
+# Fixture registry configuration. Same keys as Tools/wire/schema/config.tsv.
+#
+# Format: key <TAB> value
+
+key	value
+
+registry_dir	Tools/wire/schema
+a2_codec_sizes	Tools/boundary/a2/codec-sizes.tsv
+a2_protocol_messages	Tools/boundary/a2/protocol-messages.tsv
+a2_protocol_history	Tools/boundary/a2/protocol-history.tsv
+a2_golden_vectors	Tools/boundary/a2/golden/protocol-vectors.tsv
+frame_magic	0x5457
+frame_flag_synthetic	0x01

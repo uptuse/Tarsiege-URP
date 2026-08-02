@@ -1,0 +1,5 @@
+# Fixture evidence baseline. One allowlisted warning shape, bounded at 4.
+
+severity	max_count	pattern	note
+
+warning	4	warning CS0618:	obsolete API in fixture sources

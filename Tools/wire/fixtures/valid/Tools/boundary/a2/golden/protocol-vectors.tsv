@@ -1,0 +1,13 @@
+# Fixture golden vectors. Both shapes: a serialization vector reproduced from the
+# registry's declarations, and a ProtocolMessageSchema row whose hex is the derived
+# fingerprint of the signature in the inputs column.
+#
+# fx-state: tick 7 -> 07000000; yaw 12.34 degrees at 0.01 -> code 1234 -> d204;
+# flagA set, flagB clear -> 01. Seven bytes = the declared size.
+#
+# Format: id <TAB> type <TAB> hex <TAB> inputs
+
+id	type	hex	inputs
+
+fx-state	FixtureState	07000000d20401	tick 7; yaw 12.34; flagA set; flagB clear.
+Fixture.PingRpc	ProtocolMessageSchema	fcd6fd75993daef2	rpc|Fixture.PingRpc|sendto=Server|delivery=Unreliable|params=uint;RpcParams

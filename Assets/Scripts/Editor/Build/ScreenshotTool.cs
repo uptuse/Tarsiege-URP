@@ -373,7 +373,7 @@ namespace Tarsiege.EditorBuild
         static Transform FindNear(string objectName, Vector2 nearXz, float maxDist)
         {
             foreach (var t in UnityEngine.Object.FindObjectsByType<Transform>(
-                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+                         FindObjectsInactive.Include))
             {
                 if (t.name != objectName) continue;
                 Vector2 xz = new Vector2(t.position.x, t.position.z);
@@ -515,6 +515,11 @@ namespace Tarsiege.EditorBuild
             {
                 tr.emitting = false;
                 tr.Clear();
+            }
+            foreach (var ribbon in player.GetComponentsInChildren<RibbonTrail>(true))
+            {
+                ribbon.SetEmitting(false, true);
+                ribbon.ClearRibbon();
             }
             foreach (var ps in player.GetComponentsInChildren<ParticleSystem>(true))
                 ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -708,7 +713,7 @@ namespace Tarsiege.EditorBuild
                 {
                     SkyDirector sky = SkyDirector.Instance;
                     if (sky == null)
-                        sky = UnityEngine.Object.FindFirstObjectByType<SkyDirector>(
+                        sky = UnityEngine.Object.FindAnyObjectByType<SkyDirector>(
                             FindObjectsInactive.Include);
                     if (sky == null) return false;
 
@@ -738,12 +743,12 @@ namespace Tarsiege.EditorBuild
                 // arbitrary order and can land on the moon or the fill light, in which case
                 // posing it changes the frame not at all.
                 SkyDirector sky = _sky ?? SkyDirector.Instance ??
-                                  UnityEngine.Object.FindFirstObjectByType<SkyDirector>(
+                                  UnityEngine.Object.FindAnyObjectByType<SkyDirector>(
                                       FindObjectsInactive.Include);
                 Light sun = sky != null ? sky.sunLight : null;
                 if (sun == null)
                 {
-                    foreach (Light light in UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None))
+                    foreach (Light light in UnityEngine.Object.FindObjectsByType<Light>())
                     {
                         if (light.type != LightType.Directional) continue;
                         sun = light;

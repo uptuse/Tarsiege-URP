@@ -1,0 +1,39 @@
+# registry-history.tsv — E1-008. Append-only.
+#
+# §E1: "a quantization step change without a protocol bump fails." This file is what
+# makes that structural instead of advisory, and it is the same shape as
+# Tools/boundary/a2/protocol-history.tsv for the same reasons.
+#
+# One row per protocol version, in increasing order, recording the fingerprint of the
+# whole registry — types, quantization rules, messages, fields, and the declared frame
+# layout — that the version shipped with. schema.py recomputes it and requires it to
+# equal the LAST row, and requires the version to equal the current
+# SimulationProtocol.Version recorded in protocol-history.tsv. So:
+#
+#   halve a quantization step, leave the version alone  -> the pair is not the last row,
+#                                                          and no edit to this file can
+#                                                          make it one without a higher
+#                                                          version
+#   reorder two fields                                  -> same
+#   bump the version, change nothing                    -> reported: a version with an
+#                                                          identical registry
+#   bump here, not in protocol-history.tsv              -> reported: the two histories
+#                                                          disagree about the current
+#                                                          protocol version
+#
+# registry_fingerprint is the first 16 hex digits of SHA-256 over the canonical registry
+# rendering. Print it with:
+#
+#   Tools/wire/schema.py --print-fingerprint    # the value
+#   Tools/wire/schema.py --print-registry       # the exact text it is taken over
+#
+# The rendering is the DATA of every registry table, tab-joined, sorted by table and by
+# key. Comments, column order in the file, and row order in the file are excluded on
+# purpose: a fingerprint that moved when somebody fixed a typo in a note column would be
+# bumped without being read, which is how a baseline becomes a ritual.
+#
+# Format: protocol_version <TAB> registry_fingerprint <TAB> note
+
+protocol_version	registry_fingerprint	note
+
+1	069b0ed95c996ff6	Initial record, phase N1 (E1). The registry as first written: 19 types, 12 quantization rules — all identity, because nothing on the wire is quantized yet — and seven declared layouts. Three of them are the wire messages protocol-messages.tsv already declared at this version, and their derived fingerprints equal the ones frozen in golden/protocol-vectors.tsv, so this row records no protocol change. PlayerMovementState's 613 declared bits round to PlayerMovementStateCodec.ByteSize = 77 and reproduce both golden vectors byte-for-byte. SimulationConfig is a signature-only layout: its SimulationConfigLayout golden fingerprint c7ba221535d2a906 is reproduced from the declared field list, and no byte order is claimed for it. TarsiegeFrameHeader and TarsiegeMessageRecord are declared by this lane and emitted by nothing; see docs/WIRE_SCHEMA.md.

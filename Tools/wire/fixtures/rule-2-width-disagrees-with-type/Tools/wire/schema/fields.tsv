@@ -1,0 +1,13 @@
+# Fixture registry.
+#
+# Format: message <TAB> order <TAB> field <TAB> type <TAB> bits <TAB> quantization
+#         <TAB> classification <TAB> wire <TAB> note
+
+message	order	field	type	bits	quantization	classification	wire	note
+
+Fixture.PingRpc	1	sequence	uint	32	raw_u32	-	1	the command sequence.
+Fixture.PingRpc	2	rpcParams	RpcParams	0	unserialized	-	0	in the signature and the fingerprint, never on the wire.
+FixtureState	1	tick	uint	16	raw_u32	-	1	offset 0.
+FixtureState	2	yaw	Angle16	16	angle_q16	-	1	offset 4, quantized at 0.01 degrees.
+FixtureState	3	flagA	bool	1	bool_bit	-	1	offset 6, bit 0.
+FixtureState	4	flagB	bool	1	bool_bit	-	1	offset 6, bit 1. Two bits round to one byte.

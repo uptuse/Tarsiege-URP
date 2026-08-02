@@ -1,0 +1,10 @@
+{
+  "name": "BenchTest", "code": "BNCH", "weapon_id": "Spinfusor",
+  "viewmodel_id": "bench_test", "target_length_m": 0.95,
+  "base": { "donor": "sci-fi-sniper-rifle", "parts": ["SNPR-P02"], "category": "Metal" },
+  "parts": [
+    { "donor": "sci-fi-sniper-rifle", "part": "SNPR-P07", "pos": [0,0,0], "rot": [0,0,0], "scale": 1, "category": "Metal" },
+    { "donor": "sci-fi-space-station-rotor-nexus", "part": "ROTR-P01", "pos": [0,0.02,0.34], "rot": [0,0,0], "scale": 0.55, "category": "Accent" },
+    { "donor": "buster-drone", "part": "BSTR-P03", "pos": [0,0.08,0.02], "rot": [0,0,0], "scale": 0.35, "category": "Glow" }
+  ]
+}

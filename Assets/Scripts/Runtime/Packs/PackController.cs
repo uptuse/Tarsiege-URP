@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using Tarsiege.Simulation;
+
 
 namespace Tarsiege
 {
@@ -11,25 +13,48 @@ namespace Tarsiege
     /// </summary>
     public class PackController : MonoBehaviour
     {
+        [field: SimField(SimFieldClass.DerivedCache)]
         public PackDefinition Current { get; private set; }
+        [field: SimField(SimFieldClass.SimState)]
         public bool IsActive { get; private set; }
+        [field: SimField(SimFieldClass.Presentation)]
         public event Action<PackDefinition, bool> PackChanged;
 
+        [SimField(SimFieldClass.DerivedCache)]
         EnergyPool _energy;
+        [SimField(SimFieldClass.DerivedCache)]
         Health _health;
+        [SimField(SimFieldClass.DerivedCache)]
         AmmoInventory _ammo;
+        [SimField(SimFieldClass.DerivedCache)]
         PlayerMotor _motor;
+        [SimField(SimFieldClass.DerivedCache)]
         CloakState _cloak;
+        [SimField(SimFieldClass.DerivedCache)]
+        TargetableEntity _targetable;
+        [SimField(SimFieldClass.DerivedCache)]
         JammerField _jammer;
 
+        [SimField(SimFieldClass.SimState)]
         float _energyCapBonus;
+        [SimField(SimFieldClass.SimState)]
+        uint _equippedPackId;
+
+        [SimField(SimFieldClass.SimState)]
+        ulong _cloakBreakUntilTick;
+
+        [SimField(SimFieldClass.SimState)]
         bool _shieldInstalled;
+        [SimField(SimFieldClass.SimState)]
         readonly List<GameObject> _deployed = new List<GameObject>();
+        [SimField(SimFieldClass.SimState)]
         GameObject _satchel;
 
         const float SatchelDamage = 400f;
         const float SatchelRadius = 12f;
         const float SatchelImpulse = 4000f;
+
+        const float CloakBreakSeconds = 2f;
 
         void Awake()
         {
@@ -37,25 +62,39 @@ namespace Tarsiege
             _health = GetComponent<Health>();
             _ammo = GetComponent<AmmoInventory>();
             _motor = GetComponent<PlayerMotor>();
+            _targetable = GetComponent<TargetableEntity>();
         }
 
         Team MyTeam => _health != null ? _health.team : Team.Alpha;
 
-        bool IdHas(PackDefinition def, string token)
+bool HasBehaviour(PackDefinition def, PackBehaviour required)
         {
-            if (def == null) return false;
-            return (!string.IsNullOrEmpty(def.packId) &&
-                    def.packId.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0) ||
-                   (!string.IsNullOrEmpty(def.displayName) &&
-                    def.displayName.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0) ||
-                   (!string.IsNullOrEmpty(def.deployPrefabName) &&
-                    def.deployPrefabName.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0);
+            if (def == null || required == PackBehaviour.None) return false;
+            uint raw = StablePackId(def);
+            if (raw == PackTypeIds.None) return false;
+
+            PackBehaviour behaviour =
+                PackTypeIds.BehaviourOf(new StableContentId(raw));
+            return (behaviour & required) != 0;
         }
+
+static uint StablePackId(PackDefinition def)
+        {
+            if (def == null) return PackTypeIds.None;
+            if (!PackTypeIds.TryFromLegacyPackId(
+                    def.packId, out StableContentId id))
+                throw new InvalidOperationException(
+                    $"Pack '{def.name}' has no registered StableContentId.");
+            return id.Value;
+        }
+
 
         public void Equip(PackDefinition def)
         {
+            uint stableId = StablePackId(def);
             Unequip();
             Current = def;
+            _equippedPackId = stableId;
             if (def != null && def.passiveEffect != PassiveEffect.None)
                 ApplyPassive(def);
             PackChanged?.Invoke(Current, IsActive);
@@ -64,6 +103,8 @@ namespace Tarsiege
         void Unequip()
         {
             IsActive = false;
+            _cloakBreakUntilTick = 0;
+            ApplySimulationTargetability();
             if (_cloak != null) _cloak.enabled = false;
             if (_jammer != null) _jammer.gameObject.SetActive(false);
 
@@ -87,6 +128,7 @@ namespace Tarsiege
 
             if (_ammo != null) _ammo.capMultiplier = 1f;
             Current = null;
+            _equippedPackId = PackTypeIds.None;
         }
 
         void ApplyPassive(PackDefinition def)
@@ -146,7 +188,7 @@ namespace Tarsiege
                     break;
 
                 case PackKind.Deployable:
-                    if (IdHas(Current, "Satchel"))
+                    if (HasBehaviour(Current, PackBehaviour.Satchel))
                     {
                         if (_satchel == null) Deploy(Current, true);
                         else DetonateSatchel();
@@ -164,7 +206,7 @@ namespace Tarsiege
         {
             IsActive = on;
 
-            if (IdHas(Current, "Cloak"))
+            if (HasBehaviour(Current, PackBehaviour.Cloak))
             {
                 if (_cloak == null)
                 {
@@ -174,7 +216,7 @@ namespace Tarsiege
                 _cloak.enabled = on;
             }
 
-            if (IdHas(Current, "Jammer"))
+            if (HasBehaviour(Current, PackBehaviour.Jammer))
             {
                 if (_jammer == null)
                 {
@@ -191,14 +233,17 @@ namespace Tarsiege
                 _jammer.gameObject.SetActive(on);
             }
 
+            ApplySimulationTargetability();
+
             PackChanged?.Invoke(Current, IsActive);
         }
 
-        void Update()
+        public void StepPack(in SimTime time)
         {
+            RefreshSimulationTargetability(time.Tick);
+
             if (!IsActive || Current == null || Current.kind != PackKind.ActiveToggle) return;
-            float dt = Time.deltaTime;
-            if (dt <= 0f) return;
+            float dt = (float)time.TickSeconds;
 
             float fraction = 1f;
             if (Current.energyDrainPerSecond > 0f)
@@ -209,16 +254,132 @@ namespace Tarsiege
 
             if (fraction <= 0.001f)
             {
-                SetActiveState(false); // auto-off at empty
+                SetActiveState(false);
                 return;
             }
 
-            if (IdHas(Current, "Repair") && _health != null)
+            if (HasBehaviour(Current, PackBehaviour.Repair) && _health != null)
             {
                 float healRate = Current.param1 > 0f ? Current.param1 : 12f;
                 _health.Repair(healRate * fraction * dt);
             }
         }
+
+        /// <summary>
+        /// Commits the authoritative two-second cloak break at the weapon tick boundary.
+        /// Presentation timestamps never participate in this state.
+        /// </summary>
+        public void NotifyWeaponFired(in SimTime time)
+        {
+            uint duration = SimDuration.TicksFromSeconds(CloakBreakSeconds, time.TickRate);
+            _cloakBreakUntilTick = SimDuration.Deadline(time.Tick, duration).Value;
+            ApplySimulationTargetability();
+        }
+
+        void RefreshSimulationTargetability(SimTick tick)
+        {
+            if (_cloakBreakUntilTick != 0 &&
+                SimDuration.HasExpired(tick, new SimTick(_cloakBreakUntilTick)))
+                _cloakBreakUntilTick = 0;
+            ApplySimulationTargetability();
+        }
+
+        void ApplySimulationTargetability()
+        {
+            if (_targetable == null)
+                _targetable = GetComponent<TargetableEntity>();
+            if (_targetable == null) return;
+
+            bool broken = _cloakBreakUntilTick != 0;
+            bool cloaked = IsActive &&
+                HasBehaviour(Current, PackBehaviour.Cloak) &&
+                !broken;
+            _targetable.SetSimulationTargetability(cloaked, broken);
+        }
+
+static PackDefinition ResolvePackDefinition(uint rawId)
+        {
+            if (rawId == PackTypeIds.None) return null;
+
+            PackDefinition match = null;
+            PackDefinition[] definitions =
+                Resources.LoadAll<PackDefinition>(TarsiegePaths.PackDir);
+            for (int i = 0; i < definitions.Length; i++)
+            {
+                PackDefinition candidate = definitions[i];
+                if (StablePackId(candidate) != rawId) continue;
+                if (match != null)
+                    throw new InvalidOperationException(
+                        $"Duplicate pack StableContentId {rawId}.");
+                match = candidate;
+            }
+
+            if (match == null)
+                throw new InvalidOperationException(
+                    $"Pack StableContentId {rawId} is absent from frozen content.");
+            return match;
+        }
+
+        public PackControllerState CaptureSimulationState()
+        {
+            RequireNoLiveDeployables("capture");
+            return new PackControllerState
+            {
+                EquippedPack = _equippedPackId,
+                IsActive = IsActive,
+                EnergyCapBonus = _energyCapBonus,
+                ShieldInstalled = _shieldInstalled,
+                CloakBreakUntilTick = _cloakBreakUntilTick,
+                TableVersion = PackTypeIds.TableVersion
+            };
+        }
+
+
+public void RestoreSimulationState(in PackControllerState state)
+        {
+            RequireNoLiveDeployables("restore");
+            StateValidationResult validation = state.Validate();
+            if (!validation.IsValid)
+                throw new ArgumentException(
+                    $"Invalid pack state: {validation.Code}", nameof(state));
+
+            PackDefinition definition =
+                ResolvePackDefinition(state.EquippedPack);
+            Current = definition;
+            _equippedPackId = state.EquippedPack;
+            IsActive = state.IsActive;
+            _energyCapBonus = state.EnergyCapBonus;
+            _shieldInstalled = state.ShieldInstalled;
+            _cloakBreakUntilTick = state.CloakBreakUntilTick;
+
+            if (_health != null)
+                _health.damageModifier =
+                    _shieldInstalled ? ShieldModifier : null;
+
+            PackBehaviour behaviour = definition == null
+                ? PackBehaviour.None
+                : PackTypeIds.BehaviourOf(
+                    new StableContentId(state.EquippedPack));
+
+            if (_cloak == null)
+                _cloak = GetComponent<CloakState>();
+            if (_cloak != null)
+                _cloak.enabled =
+                    IsActive &&
+                    (behaviour & PackBehaviour.Cloak) != 0;
+
+            ApplySimulationTargetability();
+
+            if (_jammer == null)
+                _jammer = GetComponentInChildren<JammerField>(true);
+            if (_jammer != null)
+                _jammer.gameObject.SetActive(
+                    IsActive &&
+                    (behaviour & PackBehaviour.Jammer) != 0);
+        }
+
+
+
 
         // --- Deployables ---
 
@@ -284,5 +445,20 @@ namespace Tarsiege
             Destroy(_satchel);
             _satchel = null;
         }
-    }
+
+
+void RequireNoLiveDeployables(string operation)
+        {
+            if (_satchel != null)
+                throw new InvalidOperationException(
+                    $"Pack {operation} requires C4 lifecycle identity for the live satchel.");
+
+            for (int i = 0; i < _deployed.Count; i++)
+            {
+                if (_deployed[i] != null)
+                    throw new InvalidOperationException(
+                        $"Pack {operation} requires C4 lifecycle identity for deployed entity {i}.");
+            }
+        }
+}
 }

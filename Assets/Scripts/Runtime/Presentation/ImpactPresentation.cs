@@ -43,6 +43,15 @@ namespace Tarsiege
         const string ProfilePath = "Data/Presentation/SurfaceResponses";
         static SurfaceResponseProfile _profile;
 
+        /// <summary>
+        /// Domain reload is disabled. The cached profile is a Resources asset rather than a
+        /// scene object, so this is not a dangling-reference fix — it is a reload fix: an
+        /// edit to the surface response profile between play sessions would otherwise not
+        /// take effect until the Editor was restarted.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() => _profile = null;
+
         public static SurfaceKind Classify(Collider collider)
         {
             if (collider == null) return SurfaceKind.Default;

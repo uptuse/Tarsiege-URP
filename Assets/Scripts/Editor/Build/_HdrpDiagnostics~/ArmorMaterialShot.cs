@@ -95,7 +95,7 @@ namespace Tarsiege.EditorBuild
             camera.transform.position = centre + new Vector3(7f, 4.2f, -13f);
             camera.transform.LookAt(centre + new Vector3(0f, 1.25f, 0f));
 
-            SkyDirector sky = UnityEngine.Object.FindFirstObjectByType<SkyDirector>(
+            SkyDirector sky = UnityEngine.Object.FindAnyObjectByType<SkyDirector>(
                 FindObjectsInactive.Include);
             float oldTime = sky != null ? sky.TimeOfDay01 : 0f;
             float oldStorm = sky != null ? sky.StormWeight01 : 0f;

@@ -1,0 +1,1133 @@
+// ---------------------------------------------------------------------------------------
+// PROPOSED CANDIDATE — not compiled, not run.
+//
+// Target path when applied: Assets/Scripts/Runtime/Presentation/StructureShatter.cs
+// (the file is ALREADY at that path in the working tree, so audit §5.1's `mv` is done;
+//  this candidate is §5.2 through §5.9 only.)
+//
+// Assembly: Tarsiege.Runtime. Namespace unchanged (Tarsiege). No asmdef change, no new
+// type outside this file, no static state, no networking reference.
+//
+// Nothing under Assets/ was modified to produce this file.
+// ---------------------------------------------------------------------------------------
+
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Tarsiege
+{
+    /// <summary>
+    /// Progressive part-shedding for multi-part structures: the generator loses its outer
+    /// plating first, then rings, then rotators, as its Health falls — and pulls every piece
+    /// back when it is repaired.
+    ///
+    /// This is PRESENTATION ONLY, and — unlike the first draft of this component — it now
+    /// ENFORCES that rather than inheriting it from how the art happened to be imported.
+    /// A detached piece has every collider in its subtree disabled before it leaves the
+    /// hierarchy (§5.2), so it can never become an undeclared dynamic collider in the shared
+    /// world; it carries no network identity, no prediction key and no authoritative twin.
+    /// It listens to Health.Changed, which the server already drives, and derives everything
+    /// else from the health fraction. No RPCs, no NetworkVariables, no ownership rules.
+    ///
+    /// STATE and CUE are separated (§5.4). "Which pieces are off" is a pure function of the
+    /// health fraction and is applied unconditionally, including on a late joiner and on
+    /// every re-enable. The launch impulse, the debris flight and the flight home are a
+    /// §C5 layer-2b cue: played at most once, at the moment the threshold is actually
+    /// crossed, and never replayed. That is why enabling this component on a generator that
+    /// has been at 20% health for ten minutes shows a gutted generator instead of suddenly
+    /// flinging its plating across the base.
+    ///
+    /// The detach impulses are seeded per part index rather than random, so every client
+    /// launches a given piece along the same initial vector. Be precise about what that
+    /// buys: only tick zero matches. Everything after it is per-client PhysX integration at
+    /// a per-client frame rate, which §C10 explicitly declines to promise. The reason no
+    /// sync traffic is needed is that debris is cosmetic and nobody compares it — not that
+    /// the trajectories agree. Seeding still earns its keep, because two players watching
+    /// the same generator should see it fail the same way at the moment it fails.
+    ///
+    /// Part ORDER is the artist's naming when stages are authored. The Sci-Fi Shield
+    /// Generator ships parts called ShieldPlates / MetalRings / OuterRotator / …, so
+    /// shedding can be authored to read as structural failure — armour first, core last —
+    /// instead of the arbitrary order a bounding-box heuristic would pick. When nothing is
+    /// authored, <see cref="AutoStage"/> derives an order from prefab-space geometry under a
+    /// total ordering, so two machines cannot disagree about it.
+    ///
+    /// Debris has a bounded lifetime (§5.3). Past <see cref="debrisSeconds"/> a piece stops
+    /// being a physics body and returns to the hierarchy hidden, which is also the state a
+    /// late joiner computes. Nothing this component generates — Rigidbody, MeshFilter,
+    /// MeshRenderer, baked Mesh — outlives the piece that needed it.
+    /// </summary>
+    [DisallowMultipleComponent]
+    public class StructureShatter : MonoBehaviour
+    {
+        [System.Serializable]
+        public class Stage
+        {
+            [Tooltip("Substring matched against child object names, e.g. 'ShieldPlates'.")]
+            public string partName = "";
+
+            [Tooltip("Health fraction at or below which this part detaches. 1 = first to go.")]
+            [Range(0f, 1f)] public float detachAt = 0.8f;
+
+            [Tooltip("Metres/second the piece leaves at. Scaled by the shortfall past the threshold.")]
+            public float launchSpeed = 3.5f;
+        }
+
+        [Tooltip("Leave EMPTY to derive stages automatically from the geometry. Only author " +
+                 "this by hand when a structure deserves a specific failure story.")]
+        public List<Stage> stages = new List<Stage>();
+
+        [Header("Automatic staging")]
+        [Tooltip("Fraction of parts that stay permanently attached (the structural core). " +
+                 "There must always be something left to shoot at and repair from.")]
+        [Range(0f, 0.9f)] public float keepCoreFraction = 0.25f;
+
+        [Tooltip("Health fraction at which the first (outermost) part sheds.")]
+        [Range(0.1f, 1f)] public float firstDetachAt = 0.9f;
+
+        [Tooltip("Health fraction at which the last sheddable part goes.")]
+        [Range(0f, 0.9f)] public float lastDetachAt = 0.08f;
+
+        [Tooltip("Seconds a detached piece takes to fly home on repair.")]
+        public float reassembleSeconds = 0.7f;
+
+        [Tooltip("Seconds a detached piece is visible as debris before it is reclaimed. " +
+                 "Bounds the physics cost and guarantees nothing outlives the structure. " +
+                 "Zero or less disables the timer, which leaves debris live until repair.")]
+        public float debrisSeconds = 6f;
+
+        [Tooltip("Health to bind to. Empty = search this object and its parents.")]
+        public Health health;
+
+        // ------------------------------------------------------------------ runtime state
+
+        sealed class Piece
+        {
+            public Stage stage;
+            public Transform tf;
+            public Transform parent;
+            public Vector3 localPos;
+            public Quaternion localRot;
+
+            /// <summary>
+            /// Captured so the piece can be put back exactly. Reparenting with
+            /// worldPositionStays:true rewrites localScale to preserve world scale, which
+            /// does not round-trip through a rotation under a non-uniformly scaled parent.
+            /// </summary>
+            public Vector3 localScale;
+
+            /// <summary>The debris body this component owns. Never found by GetComponent.</summary>
+            public Rigidbody body;
+
+            public bool detached;
+            public bool unparented;      // true only while the piece is out in the world
+            public float returnT;        // >0 while flying home
+            public float debrisT;        // seconds spent as a live body
+            public Vector3 returnFromPos;
+            public Quaternion returnFromRot;
+
+            /// <summary>Set while a rigged piece is flying as baked static geometry.</summary>
+            public SkinnedMeshRenderer bakedFrom;
+            public bool bakedFromWasEnabled;
+            public MeshFilter bakedFilter;
+            public MeshRenderer bakedRenderer;
+            public Mesh bakedMesh;
+
+            /// <summary>
+            /// Components this piece owned that have been handed to Destroy but not yet
+            /// reaped by the engine. They still occupy their single slot on the GameObject
+            /// for the rest of the frame, so a same-frame re-detach must not try to add a
+            /// replacement — see <see cref="HasPendingReap"/>.
+            /// </summary>
+            public Rigidbody doomedBody;
+            public MeshFilter doomedFilter;
+            public MeshRenderer doomedRenderer;
+
+            // §5.2 — every collider in the piece's subtree, and the state to put back.
+            public Collider[] colliders;
+            public bool[] colliderWasEnabled;
+            public bool collidersSuppressed;
+
+            // §5.3/§5.4 — hiding a piece must preserve authored visibility, not force it on.
+            public Renderer[] renderers;
+            public bool[] rendererWasEnabled;
+            public bool renderersHidden;
+        }
+
+        readonly List<Piece> _pieces = new List<Piece>();
+        bool _bound;
+
+        /// <summary>
+        /// How this component releases something it created itself: a Rigidbody, the
+        /// MeshFilter/MeshRenderer pair used to fly a rigged part, the baked Mesh, or an
+        /// orphaned debris GameObject at teardown.
+        ///
+        /// A seam for the same reason <see cref="MatchWorldReset.Despawn"/> is one:
+        /// <c>Object.Destroy</c> is play-mode only, so an EditMode fixture must be able to
+        /// substitute <c>DestroyImmediate</c> — and a test that wants to reproduce the
+        /// deferred-destroy window can substitute a no-op instead.
+        ///
+        /// INSTANCE-scoped, not static, on purpose. A static seam would be the first
+        /// mutable static this component has ever had, and §C14's "reconnect and scene
+        /// teardown leave no static state behind" is currently answerable with "there are
+        /// no statics" rather than with a reset hook. Keeping it per-instance keeps that
+        /// answer true and gives StaticResetTests nothing new to allowlist.
+        /// </summary>
+        internal System.Action<Object> destroyer;
+
+        void Release(Object target)
+        {
+            if (target == null) return;
+            if (destroyer != null) destroyer(target);
+            else Destroy(target);
+        }
+
+        /// <summary>
+        /// Drops references to components the engine has now reaped.
+        ///
+        /// NOT a tautology, despite reading like one. <c>== null</c> here is
+        /// UnityEngine.Object's overloaded comparison, which reports a destroyed component as
+        /// null while the managed wrapper is still alive — so each line converts "destroyed"
+        /// into an actual null and lets the wrapper go.
+        ///
+        /// Written against the concrete types rather than through a generic helper on
+        /// purpose: for a type PARAMETER the compiler emits a plain reference comparison
+        /// instead of the overload, which would never observe the reap at all and would
+        /// leave <see cref="HasPendingReap"/> latched true forever — no piece would ever
+        /// detach again.
+        /// </summary>
+        static void ClearReaped(Piece p)
+        {
+            if (p.doomedBody == null) p.doomedBody = null;
+            if (p.doomedFilter == null) p.doomedFilter = null;
+            if (p.doomedRenderer == null) p.doomedRenderer = null;
+        }
+
+        static bool HasPendingReap(Piece p) =>
+            p.doomedBody != null || p.doomedFilter != null || p.doomedRenderer != null;
+
+        // ------------------------------------------------------------------------- role
+
+        /// <summary>
+        /// §C11: a dedicated server does not own presentation. Runtime must not reference
+        /// NGO (§C1), so the role comes from the <see cref="SessionControl"/> seam the
+        /// networking assembly installs — the same shape <c>IMatchAuthority</c> uses.
+        ///
+        /// Both halves are needed. The compile-time guard covers a UNITY_SERVER player;
+        /// the runtime check covers Tools/b1-latency-matrix.sh, which launches the ORDINARY
+        /// player binary with <c>-role=server</c>. In that harness NetworkSessionController
+        /// resolves LaunchRole.Server and calls StartServer, whose CanStart raises
+        /// StateChanged synchronously, so NetworkSessionBridge has published
+        /// SessionRoleKind.Server before the first frame's Update.
+        ///
+        /// Host is deliberately NOT excluded: a listen server has a local player and does
+        /// own presentation.
+        ///
+        /// This gates only the CUE, never the state, so a role that resolves late degrades
+        /// correctly — a server still classifies pieces as shed, it just never bakes a
+        /// mesh, never adds a body, and never integrates one.
+        /// </summary>
+        static bool OwnsPresentation
+        {
+            get
+            {
+#if UNITY_SERVER
+                return false;
+#else
+                return SessionControl.Role != SessionRoleKind.Server;
+#endif
+            }
+        }
+
+        // -------------------------------------------------------------------- lifecycle
+
+        void Awake()
+        {
+            if (health == null) health = GetComponentInParent<Health>();
+            Collect();
+        }
+
+        void OnEnable()
+        {
+            if (health == null || _bound) return;
+            health.Changed += OnHealthChanged;
+            _bound = true;
+
+            // Seed from the current value WITHOUT cues (§5.4). Enabling mid-match must not
+            // present a pristine structure that is actually at 20% health, and must not
+            // re-launch plating that came off ten minutes ago.
+            Evaluate(health.Current, health.maxHealth, playCues: false);
+        }
+
+        void OnDisable()
+        {
+            if (_bound && health != null)
+            {
+                health.Changed -= OnHealthChanged;
+                _bound = false;
+            }
+
+            // A disabled component gets no Update, so a live body would fall forever and a
+            // half-finished flight home would hang outside the hierarchy, both with nothing
+            // left to reclaim them. Settling here bounds that window to zero. Classification
+            // is untouched, so re-enabling seeds straight back to the same picture without a
+            // second launch.
+            for (int i = 0; i < _pieces.Count; i++)
+            {
+                Piece p = _pieces[i];
+                if (p.tf == null) continue;
+
+                if (p.detached)
+                {
+                    if (p.body != null || p.unparented) ReclaimDebris(p);
+                }
+                else if (p.unparented || p.returnT > 0f)
+                {
+                    DestroyBody(p);
+                    RestoreSkinning(p);
+                    FinishReturn(p);   // snap home: the lerp cannot continue while disabled
+                }
+            }
+        }
+
+        /// <summary>
+        /// §C14 item 8. A piece reclaimed by the debris timer is a child again and dies with
+        /// the structure, which is how the orphan path is closed structurally. A piece still
+        /// in flight when the killing blow lands is not — Health raises Changed BEFORE it
+        /// destroys the GameObject (Health.cs:87 then :97), so the final damage event can
+        /// detach a piece microseconds before this component ceases to exist. Take those
+        /// with us rather than leaving a rigidbody falling through the map forever with no
+        /// owner and no Health for MatchWorldReset to find.
+        /// </summary>
+        void OnDestroy()
+        {
+            for (int i = 0; i < _pieces.Count; i++)
+            {
+                Piece p = _pieces[i];
+
+                if (p.bakedMesh != null)
+                {
+                    Release(p.bakedMesh);
+                    p.bakedMesh = null;
+                }
+
+                // `unparented` rather than a parent comparison: during teardown the parent
+                // may already be fake-null, and null == null would read as "already home".
+                if (!p.unparented || p.tf == null) continue;
+                Release(p.tf.gameObject);
+            }
+            _pieces.Clear();
+        }
+
+        // ----------------------------------------------------------------- authoring
+
+        /// <summary>
+        /// Derive a shed order from geometry when none is authored, so ANY multi-part
+        /// structure — turret, sensor mast, station — gets damage and repair by dropping this
+        /// component on, with no per-asset setup.
+        ///
+        /// Order is outermost-and-smallest first. Distance from the structure centre carries
+        /// most of the weight because that is what reads as armour coming off; renderer size
+        /// breaks ties so a big central drum is not flung away before the greebles bolted to
+        /// it. The largest, most central <see cref="keepCoreFraction"/> never sheds, which
+        /// guarantees a silhouette survives at 0 health — the disabled-repairable pattern
+        /// Health already documents depends on the object still being there.
+        ///
+        /// §5.7 — the score must not depend on the pose. The first draft read
+        /// <c>Renderer.bounds</c>, a WORLD-space AABB: it folds in the structure's own yaw,
+        /// it inflates and shrinks as a part rotates, and on a structure imported with
+        /// importAnimation:true the pose at Awake can differ between machines. Every input
+        /// here is prefab data instead — <c>localBounds</c> is mesh-space and never
+        /// animated, and expressing it relative to <c>transform</c> removes the structure's
+        /// own world pose. A rotation cannot change the result, because rotating a vector
+        /// does not change its magnitude.
+        ///
+        /// §5.7 — and the sort must be a TOTAL order. List.Sort is an unstable introsort, so
+        /// near-ties are otherwise resolved by whatever the partition happened to do. Score,
+        /// then ordinal name, then hierarchy index; the last key is unique, so no two
+        /// elements can compare equal and the order is fully determined.
+        /// </summary>
+        void AutoStage()
+        {
+            var rends = GetComponentsInChildren<Renderer>(true);
+            if (rends.Length < 2) return;
+
+            int n = rends.Length;
+            var centre = new Vector3[n];
+            var radius = new float[n];
+
+            var acc = new Bounds();
+            bool accInit = false;
+
+            for (int i = 0; i < n; i++)
+            {
+                Renderer r = rends[i];
+                if (r == null)
+                {
+                    radius[i] = -1f;
+                    continue;
+                }
+
+                Bounds local = r.localBounds;
+                centre[i] = transform.InverseTransformPoint(r.transform.TransformPoint(local.center));
+                radius[i] = transform.InverseTransformVector(
+                    r.transform.TransformVector(local.extents)).magnitude;
+
+                var b = new Bounds(centre[i], Vector3.one * (radius[i] * 2f));
+                if (!accInit) { acc = b; accInit = true; }
+                else acc.Encapsulate(b);
+            }
+            if (!accInit) return;
+
+            Vector3 origin = acc.center;
+            float span = Mathf.Max(acc.extents.magnitude, 1e-4f);
+
+            var scored = new List<Scored>(n);
+            for (int i = 0; i < n; i++)
+            {
+                Renderer r = rends[i];
+                if (r == null || radius[i] < 0f || r.transform == transform) continue;
+
+                float dist = Vector3.Distance(centre[i], origin) / span;   // 0..~1
+                float bulk = radius[i] / span;                             // 0..~1
+                // High score sheds first: far out and small.
+                scored.Add(new Scored(dist - bulk * 0.75f, i, r));
+            }
+            if (scored.Count == 0) return;
+
+            scored.Sort(CompareScored);
+
+            // Clamp, not Max: with two parts, RoundToInt(2 * 0.75) is 2 under Unity's
+            // round-half-to-even, so the structure would shed EVERYTHING — including on
+            // Generator.prefab, which has exactly two child renderers (Core, Trim). The
+            // upper bound is what makes the "a silhouette always survives" comment above a
+            // guarantee rather than a hope.
+            int shed = Mathf.Clamp(Mathf.RoundToInt(scored.Count * (1f - keepCoreFraction)),
+                                   1, Mathf.Max(1, scored.Count - 1));
+
+            stages = new List<Stage>(shed);
+            for (int i = 0; i < shed; i++)
+            {
+                float t = shed == 1 ? 0f : i / (float)(shed - 1);
+                stages.Add(new Stage
+                {
+                    // Exact object name, so Collect's Contains match cannot pull in siblings
+                    // that merely share a prefix.
+                    partName = scored[i].Renderer.gameObject.name,
+                    detachAt = Mathf.Lerp(firstDetachAt, lastDetachAt, t),
+                    launchSpeed = Mathf.Lerp(4.5f, 2f, t),
+                });
+            }
+
+#if UNITY_EDITOR
+            // §5.9 / §C9: authoring diagnostics belong in the editor, not in the shipping
+            // console. One line per structure per session is exactly the kind of text that
+            // turns a count-bounded warning baseline into noise nobody reads.
+            Debug.Log("[StructureShatter] " + name + ": auto-staged " + stages.Count +
+                      " of " + scored.Count + " parts.", this);
+#endif
+        }
+
+        readonly struct Scored
+        {
+            public readonly float Score;
+
+            /// <summary>
+            /// Index in the GetComponentsInChildren walk — a depth-first traversal of the
+            /// prefab hierarchy, so it is unique and identical on every machine. This is the
+            /// key that makes the comparison a total order.
+            /// </summary>
+            public readonly int Order;
+
+            public readonly Renderer Renderer;
+
+            public Scored(float score, int order, Renderer renderer)
+            {
+                Score = score;
+                Order = order;
+                Renderer = renderer;
+            }
+        }
+
+        /// <summary>
+        /// Ordinal, not culture-aware: string.CompareTo is culture-sensitive and is exactly
+        /// the platform-dependent comparison §C7 rules out for anything reproducible.
+        /// </summary>
+        static int CompareScored(Scored a, Scored b)
+        {
+            int byScore = b.Score.CompareTo(a.Score);
+            if (byScore != 0) return byScore;
+
+            int byName = string.CompareOrdinal(a.Renderer.gameObject.name,
+                                               b.Renderer.gameObject.name);
+            if (byName != 0) return byName;
+
+            return a.Order.CompareTo(b.Order);
+        }
+
+        /// <summary>
+        /// (Re)builds the piece table from <see cref="stages"/>. Internal rather than private
+        /// so a fixture can author stages after AddComponent has already run Awake, and so
+        /// the same call can be reused if a structure is ever re-authored at runtime.
+        ///
+        /// Any piece currently off is brought fully home first — dropping the table while a
+        /// rigidbody is in flight would orphan it in exactly the way §4.2 describes.
+        /// </summary>
+        internal void Collect()
+        {
+            for (int i = 0; i < _pieces.Count; i++)
+            {
+                Piece p = _pieces[i];
+                if (p.tf != null) ApplyAttachedState(p);
+            }
+            _pieces.Clear();
+
+            if (stages == null || stages.Count == 0) AutoStage();
+            if (stages == null) return;
+
+            var children = GetComponentsInChildren<Transform>(true);
+            var claimed = new HashSet<Transform>();
+
+            foreach (Stage s in stages)
+            {
+                if (s == null || string.IsNullOrEmpty(s.partName)) continue;
+
+                for (int i = 0; i < children.Length; i++)
+                {
+                    Transform t = children[i];
+                    if (t == null || t == transform || !t.name.Contains(s.partName)) continue;
+
+                    // One transform, one Piece. Two stages whose partName substrings overlap
+                    // would otherwise produce two Pieces sharing a Transform, and the second
+                    // would detach an already-detached object and lose its home pose. First
+                    // stage wins, which is also the earliest threshold.
+                    if (!claimed.Add(t)) continue;
+
+                    var colliders = t.GetComponentsInChildren<Collider>(true);
+                    var renderers = t.GetComponentsInChildren<Renderer>(true);
+
+                    _pieces.Add(new Piece
+                    {
+                        stage = s,
+                        tf = t,
+                        parent = t.parent,
+                        localPos = t.localPosition,
+                        localRot = t.localRotation,
+                        localScale = t.localScale,
+                        colliders = colliders,
+                        colliderWasEnabled = new bool[colliders.Length],
+                        renderers = renderers,
+                        rendererWasEnabled = new bool[renderers.Length],
+                    });
+                }
+            }
+
+#if UNITY_EDITOR
+            // §5.9 / §C9: editor-only. In practice this can only fire for HAND-AUTHORED
+            // stages, because auto-derived stages are written from the object names
+            // themselves and so cannot fail to match — that is a property of AutoStage, not
+            // a guard here.
+            string problem = DescribeAuthoringProblem();
+            if (problem != null) Debug.LogWarning("[StructureShatter] " + name + ": " + problem, this);
+#endif
+        }
+
+        /// <summary>
+        /// Authoring validation as a value rather than as console text, so the smoke gate can
+        /// fail loudly on a structure whose part names stopped matching instead of the
+        /// runtime console whispering once per instance.
+        ///
+        /// Returns null when the component is wired correctly. Intended caller: SmokeRunner,
+        /// which already walks the scene and collects Failures. Wiring that call is a change
+        /// to SmokeRunner and is deliberately NOT part of this candidate.
+        /// </summary>
+        public string DescribeAuthoringProblem()
+        {
+            if (stages == null || stages.Count == 0)
+                return "no stages, and none could be derived — the structure has fewer than " +
+                       "two renderers, so there is nothing to shed.";
+
+            if (_pieces.Count == 0)
+                return "no child matched any stage partName. Nothing will ever shed — check " +
+                       "the imported part names against the authored stages.";
+
+            return null;
+        }
+
+        // -------------------------------------------------------------------------- drive
+
+        void OnHealthChanged(float current, float max) => Evaluate(current, max, playCues: true);
+
+        /// <summary>
+        /// Applies the §C5 layer-1 consequence (which pieces are off) ALWAYS, and the §C5
+        /// layer-2b cue (the launch, the debris, the flight home) only when this peer owns
+        /// presentation and is seeing the transition happen for the first time.
+        ///
+        /// This one predicate serves four requirements at once, which is why it is worth a
+        /// dedicated seam rather than an inline flag: late-join correctness (§4.3), server
+        /// inertness (§4.7, via <see cref="OwnsPresentation"/>), replay suppression when
+        /// Phase C supplies <c>!context.IsReplay</c> here instead of a bare <c>true</c>
+        /// (§5.10), and the §C5 layer boundary made legible in code rather than in a comment.
+        ///
+        /// Idempotent, and derived from a fraction rather than from an event, so duplicated
+        /// or reordered notifications are inert (§C14 item 11).
+        /// </summary>
+        internal void Evaluate(float current, float max, bool playCues)
+        {
+            float f = max > 0f ? Mathf.Clamp01(current / max) : 0f;
+            bool cues = playCues && OwnsPresentation;
+
+            for (int i = 0; i < _pieces.Count; i++)
+            {
+                Piece p = _pieces[i];
+                if (p.tf == null) continue;
+
+                bool shouldBeOff = f <= p.stage.detachAt;
+                if (shouldBeOff == p.detached) continue;
+
+                if (shouldBeOff)
+                {
+                    if (cues) Detach(p, i, p.stage.detachAt - f);
+                    else ApplyDetachedState(p);
+                }
+                else
+                {
+                    if (cues) BeginReturn(p);
+                    else ApplyAttachedState(p);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The state half of "detached", with no cue: the piece is classified off and hidden
+        /// where it stands. No SetParent, no BakeMesh, no Rigidbody, no impulse.
+        ///
+        /// Colliders are suppressed here as well as in <see cref="Detach"/>, deliberately.
+        /// The alternative — cue peers disable the plate's collider, seeded peers leave it
+        /// enabled — is a collision footprint that differs between machines at the same
+        /// health fraction, which is a worse failure than either uniform answer. Because the
+        /// predicate is a pure function of authoritative health, doing it everywhere keeps
+        /// every peer, including the server, in agreement.
+        /// </summary>
+        void ApplyDetachedState(Piece p)
+        {
+            p.detached = true;
+            p.returnT = 0f;
+            p.debrisT = 0f;
+
+            // If the piece has no body it must not be left sitting outside the hierarchy:
+            // that is an orphan waiting for the structure to die. The only way to reach here
+            // while unparented is the same-frame pending-reap path in Detach, and bringing
+            // it home is exactly what that path wants.
+            if (p.body == null) ReturnHome(p);
+
+            SuppressColliders(p);
+            HideRenderers(p);
+        }
+
+        /// <summary>
+        /// The exact inverse, and the full no-cue restore: it must also cope with a piece
+        /// that is mid-flight when the component is re-enabled at full health.
+        /// </summary>
+        void ApplyAttachedState(Piece p)
+        {
+            p.detached = false;
+            p.returnT = 0f;
+            p.debrisT = 0f;
+            DestroyBody(p);
+            RestoreSkinning(p);
+            ReturnHome(p);
+            RestoreColliders(p);
+            ShowRenderers(p);
+        }
+
+        void Detach(Piece p, int index, float overshoot)
+        {
+            ClearReaped(p);
+
+            // A Destroy issued earlier this frame has not been reaped, so the corpse still
+            // holds the piece's single Rigidbody / MeshFilter / MeshRenderer slot and a
+            // replacement would be rejected. Classify the piece off without a cue rather
+            // than unparent it with no body and no way home — that is precisely the
+            // "frozen in mid-air forever" path §4.4 describes.
+            if (HasPendingReap(p))
+            {
+                ApplyDetachedState(p);
+                return;
+            }
+
+            p.detached = true;
+            p.returnT = 0f;
+            p.debrisT = 0f;
+
+            ShowRenderers(p);          // a cue must be visible; also restores authored state
+            FreezeSkinning(p);
+
+            // §5.2 — BEFORE the piece leaves the hierarchy. A detached plate that kept a
+            // live collider would be a dynamic blocker in the shared default scene: it
+            // stops shots (GameLayers.ProjectileHitMask includes BaseObject), stops the
+            // player capsule, and is an undeclared §C6 dynamic collider class that owner
+            // prediction and server authority would disagree about. This is a no-op against
+            // today's assets and a permanent guarantee afterwards.
+            SuppressColliders(p);
+
+            p.tf.SetParent(null, true);
+            p.unparented = true;
+
+            // §5.5 — p.body is the ONLY reference this component will ever adopt. The first
+            // draft used GetComponent<Rigidbody>(), which happily returns a body a Destroy
+            // has already been issued against; setting isKinematic on that corpse and
+            // storing it is what produced the frozen-in-mid-air piece.
+            Rigidbody rb = p.body;
+            if (rb == null) rb = p.tf.gameObject.AddComponent<Rigidbody>();
+            if (rb == null)
+            {
+                // Defensive: the pending-reap guard above should make this unreachable.
+                // Undo the bake and put the piece back rather than leave it loose, inert and
+                // carrying a MeshFilter/MeshRenderer pair nothing will ever clean up.
+                // ApplyDetachedState reparents it, because p.body is null here.
+                RestoreSkinning(p);
+                ApplyDetachedState(p);
+                return;
+            }
+
+            rb.isKinematic = false;
+            rb.useGravity = true;
+            rb.detectCollisions = true;
+            p.body = rb;
+
+            // Deterministic direction: outward from the structure centre, jittered by a hash
+            // of the part index so pieces do not all fly along the same vector, but every
+            // machine computes the same jitter at tick zero.
+            Vector3 outward = p.tf.position - transform.position;
+            if (outward.sqrMagnitude < 1e-4f) outward = Vector3.up;
+            outward.Normalize();
+
+            float h = Hash01(index);
+            var jitter = new Vector3(h - 0.5f, Hash01(index * 7 + 3) * 0.6f, Hash01(index * 13 + 5) - 0.5f);
+            Vector3 dir = (outward + jitter * 0.7f).normalized;
+
+            float speed = p.stage.launchSpeed * (0.6f + Mathf.Clamp01(overshoot * 3f));
+            rb.linearVelocity = dir * speed;
+            rb.angularVelocity = new Vector3(h - 0.5f, Hash01(index * 3 + 1) - 0.5f,
+                                             Hash01(index * 11 + 2) - 0.5f) * 6f;
+        }
+
+        /// <summary>
+        /// Ends the debris CUE without changing the piece's STATE. The piece stays classified
+        /// detached — a pure function of health fraction — but stops being a physics body and
+        /// stops being an orphan: it returns to the hierarchy, hidden. Repair then re-shows
+        /// it instead of flying it home, which is also exactly what a late joiner sees (§5.4).
+        ///
+        /// Everything this component generated for the flight is released here rather than
+        /// only on repair: the body, the MeshFilter/MeshRenderer pair, and the baked Mesh —
+        /// which previously leaked for the entire lifetime of any piece that was never
+        /// repaired.
+        /// </summary>
+        void ReclaimDebris(Piece p)
+        {
+            DestroyBody(p);
+            RestoreSkinning(p);
+            ReturnHome(p);
+            HideRenderers(p);
+            p.debrisT = 0f;
+            p.returnT = 0f;
+            // Colliders stay suppressed: the piece is still classified detached.
+        }
+
+        void BeginReturn(Piece p)
+        {
+            p.detached = false;
+            p.debrisT = 0f;
+
+            bool wasInFlight = p.unparented;
+
+            DestroyBody(p);
+            RestoreSkinning(p);
+            ShowRenderers(p);
+
+            if (!wasInFlight)
+            {
+                // Already reclaimed (or never launched): the piece is home and hidden, so
+                // un-hiding IS the repair cue. Flying it home from where it already is would
+                // be a zero-length lerp with a visible one-frame snap.
+                FinishReturn(p);
+                return;
+            }
+
+            // Colliders stay suppressed for the whole flight and come back in FinishReturn.
+            // Restoring them here would put a live collider on an object that is still
+            // metres from where it belongs, kinematically sweeping through the world for up
+            // to reassembleSeconds — a smaller version of the §4.1 problem, not a fix for it.
+
+            p.returnFromPos = p.tf.position;
+            p.returnFromRot = p.tf.rotation;
+            p.returnT = 0.0001f;
+        }
+
+        void Update()
+        {
+            // §5.8. Nothing was ever launched on a peer that does not own presentation, so
+            // there is nothing to advance — and the eight-structures-by-twenty-parts case is
+            // ~160 rigidbodies this must not integrate against a ≤8 ms p95 server frame.
+            if (!OwnsPresentation) return;
+            StepReassembly(Time.deltaTime);
+        }
+
+        /// <summary>
+        /// Advances the return lerp and the debris timer by <paramref name="deltaTime"/>.
+        /// Public and dt-taking for the same reason PlayerMotor.Tick is: the caller supplies
+        /// the clock, so an EditMode test can drive it exactly and the wall-clock read stays
+        /// in the one-line adapter above.
+        ///
+        /// Time.deltaTime does not need removing — boundary.json says so directly:
+        /// "presentation — reads state and draws it, owns nothing; wall-clock and effects
+        /// are fine".
+        /// </summary>
+        public void StepReassembly(float deltaTime)
+        {
+            for (int i = 0; i < _pieces.Count; i++)
+            {
+                Piece p = _pieces[i];
+                if (p.tf == null) continue;
+                ClearReaped(p);
+
+                if (p.detached && p.body != null && debrisSeconds > 0f)
+                {
+                    p.debrisT += deltaTime;
+                    if (p.debrisT >= debrisSeconds)
+                    {
+                        ReclaimDebris(p);
+                        continue;
+                    }
+                }
+
+                if (p.returnT <= 0f) continue;
+
+                // Guard inside the loop, not as an early return at the top: a structure whose
+                // reassembleSeconds was zeroed mid-flight would otherwise strand every piece
+                // that was already on its way home.
+                if (reassembleSeconds <= 0f)
+                {
+                    FinishReturn(p);
+                    continue;
+                }
+
+                p.returnT += deltaTime / reassembleSeconds;
+                float t = Mathf.Clamp01(p.returnT);
+                float e = t * t * (3f - 2f * t);   // smoothstep: eases in AND out
+
+                // Target is recomputed every frame from the parent, so a structure that is
+                // itself moving or rotating still reassembles correctly.
+                Vector3 target = p.parent != null
+                    ? p.parent.TransformPoint(p.localPos) : p.localPos;
+                Quaternion targetRot = p.parent != null
+                    ? p.parent.rotation * p.localRot : p.localRot;
+
+                p.tf.position = Vector3.Lerp(p.returnFromPos, target, e);
+                p.tf.rotation = Quaternion.Slerp(p.returnFromRot, targetRot, e);
+
+                if (t >= 1f) FinishReturn(p);
+            }
+        }
+
+        /// <summary>
+        /// The piece is home. This — not <see cref="BeginReturn"/> — is where colliders come
+        /// back, so the invariant is the strong one: a piece that is not at its authored
+        /// place never has a live collider.
+        /// </summary>
+        void FinishReturn(Piece p)
+        {
+            ReturnHome(p);
+            RestoreColliders(p);
+            p.returnT = 0f;
+        }
+
+        // ------------------------------------------------------------------- primitives
+
+        /// <summary>
+        /// Puts the piece back under its authored parent at its authored local pose.
+        /// SetParent with worldPositionStays:false, then an explicit local transform: the
+        /// worldPositionStays:true form rewrites localScale to preserve world scale, which
+        /// does not round-trip through a rotation under a non-uniformly scaled parent.
+        /// </summary>
+        void ReturnHome(Piece p)
+        {
+            if (p.tf == null) return;
+
+            if (p.parent != null && p.tf.parent != p.parent) p.tf.SetParent(p.parent, false);
+            p.tf.localPosition = p.localPos;
+            p.tf.localRotation = p.localRot;
+            p.tf.localScale = p.localScale;
+            p.unparented = false;
+        }
+
+        /// <summary>
+        /// Nulls the reference BEFORE issuing the Destroy, so a same-frame Detach cannot
+        /// adopt the doomed instance, and records the corpse so the same Detach does not try
+        /// to add a replacement into the slot it still occupies. Between them these close the
+        /// §4.4 path where a piece ends up detached, bodiless, colliderless and frozen in
+        /// mid-air forever — invisible to the reassembly loop and to any future BeginReturn.
+        ///
+        /// Kinematic first, then destroy: a live body for one more physics step would fight
+        /// the lerp and make the piece stutter on its way home.
+        /// </summary>
+        void DestroyBody(Piece p)
+        {
+            if (p.body == null)
+            {
+                p.body = null;   // collapse a fake-null the engine has already reaped
+                return;
+            }
+
+            Rigidbody doomed = p.body;
+            p.body = null;
+
+            doomed.isKinematic = true;
+            doomed.detectCollisions = false;
+
+            p.doomedBody = doomed;
+            Release(doomed);
+        }
+
+        /// <summary>
+        /// A SkinnedMeshRenderer is posed by its bone hierarchy, not its own transform, so
+        /// reparenting one to the world leaves it visually pinned to the rig — it detaches
+        /// and does not move. That matters here because the turrets are rigged (the rocket +
+        /// MG turret carries 104 bones), and "everything is destructible" has to include them.
+        ///
+        /// Baking the current pose into a static mesh converts the piece into something the
+        /// physics detach path can actually move. The bake happens once, at the moment of
+        /// detachment, so animated structures cost nothing until they start losing parts.
+        /// </summary>
+        void FreezeSkinning(Piece p)
+        {
+            if (p.bakedFrom != null) return;                        // already baked
+
+            var smr = p.tf.GetComponent<SkinnedMeshRenderer>();
+            if (smr == null || smr.sharedMesh == null) return;
+
+            // The piece already renders static geometry of its own, so the MeshFilter and
+            // MeshRenderer slots are taken and AddComponent would be rejected. Detaching
+            // without a bake is a degraded cue, not a broken one.
+            if (p.tf.TryGetComponent<MeshFilter>(out _)) return;
+            if (p.tf.TryGetComponent<MeshRenderer>(out _)) return;
+
+            var baked = new Mesh { name = smr.name + "_baked" };
+            smr.BakeMesh(baked, true);
+
+            var mf = p.tf.gameObject.AddComponent<MeshFilter>();
+            mf.sharedMesh = baked;
+            var mr = p.tf.gameObject.AddComponent<MeshRenderer>();
+            mr.sharedMaterials = smr.sharedMaterials;
+
+            p.bakedFrom = smr;
+            p.bakedFromWasEnabled = smr.enabled;   // restore what was authored, not `true`
+            p.bakedFilter = mf;
+            p.bakedRenderer = mr;
+            p.bakedMesh = baked;
+            smr.enabled = false;
+        }
+
+        /// <summary>
+        /// Undo FreezeSkinning so a repaired piece animates with the rig again, and free the
+        /// generated mesh. Works from the references FreezeSkinning stored rather than from
+        /// GetComponent, so it can never destroy an authored MeshFilter that happened to
+        /// share the object.
+        /// </summary>
+        void RestoreSkinning(Piece p)
+        {
+            if (p.bakedRenderer != null)
+            {
+                // Disable before Destroy: Destroy is deferred to end of frame, so an enabled
+                // MeshRenderer would draw the stale baked pose on top of the restored rig for
+                // the rest of the frame.
+                p.bakedRenderer.enabled = false;
+                p.doomedRenderer = p.bakedRenderer;
+                Release(p.bakedRenderer);
+            }
+            p.bakedRenderer = null;
+
+            if (p.bakedFilter != null)
+            {
+                p.doomedFilter = p.bakedFilter;
+                Release(p.bakedFilter);
+            }
+            p.bakedFilter = null;
+
+            if (p.bakedMesh != null) Release(p.bakedMesh);
+            p.bakedMesh = null;
+
+            if (p.bakedFrom != null) p.bakedFrom.enabled = p.bakedFromWasEnabled;
+            p.bakedFrom = null;
+        }
+
+        /// <summary>
+        /// §5.2 — GetComponentsInChildren, not GetComponents: a piece's own descendants
+        /// travel with it, so the whole subtree has to be neutralised, and the whole subtree
+        /// has to be put back exactly as it was. Idempotent in both directions; the guard
+        /// flag is what stops a second call recording "disabled" as the authored state.
+        /// </summary>
+        static void SuppressColliders(Piece p)
+        {
+            if (p.collidersSuppressed || p.colliders == null) return;
+
+            for (int i = 0; i < p.colliders.Length; i++)
+            {
+                Collider c = p.colliders[i];
+                if (c == null) continue;
+                p.colliderWasEnabled[i] = c.enabled;
+                c.enabled = false;
+            }
+            p.collidersSuppressed = true;
+        }
+
+        static void RestoreColliders(Piece p)
+        {
+            if (!p.collidersSuppressed || p.colliders == null) return;
+
+            for (int i = 0; i < p.colliders.Length; i++)
+            {
+                Collider c = p.colliders[i];
+                if (c == null) continue;
+                c.enabled = p.colliderWasEnabled[i];
+            }
+            p.collidersSuppressed = false;
+        }
+
+        /// <summary>
+        /// Hides a piece by disabling its renderers, remembering each one's PRIOR state. A
+        /// piece with an authored-off renderer — an LOD variant, a damage decal, an emissive
+        /// shell — must not come back visible just because it was shed and repaired once.
+        /// </summary>
+        static void HideRenderers(Piece p)
+        {
+            if (p.renderersHidden || p.renderers == null) return;
+
+            for (int i = 0; i < p.renderers.Length; i++)
+            {
+                Renderer r = p.renderers[i];
+                if (r == null) continue;
+                p.rendererWasEnabled[i] = r.enabled;
+                r.enabled = false;
+            }
+            p.renderersHidden = true;
+        }
+
+        static void ShowRenderers(Piece p)
+        {
+            if (!p.renderersHidden || p.renderers == null) return;
+
+            for (int i = 0; i < p.renderers.Length; i++)
+            {
+                Renderer r = p.renderers[i];
+                if (r == null) continue;
+                r.enabled = p.rendererWasEnabled[i];
+            }
+            p.renderersHidden = false;
+        }
+
+        /// <summary>
+        /// Deterministic 0..1 from an int. Same on every machine, unlike Random — no
+        /// UnityEngine.Random, no System.Random, no GetHashCode, no string hashing, so it
+        /// satisfies §C7's algorithm clause. Internal so a test can pin it against a golden
+        /// vector: §C7 treats the algorithm as part of the protocol, and a silent change to
+        /// the constants would change every client's debris at once with no other symptom.
+        /// </summary>
+        internal static float Hash01(int n)
+        {
+            unchecked
+            {
+                uint x = (uint)n * 2654435761u;
+                x ^= x >> 15;
+                x *= 2246822519u;
+                x ^= x >> 13;
+                return (x & 0xFFFFFF) / (float)0x1000000;
+            }
+        }
+
+        /// <summary>
+        /// The Sci-Fi Shield Generator's shed order, using the artist's own part names.
+        /// Armour sheds early and cheap; the rotators only go once the thing is nearly dead;
+        /// Frame and PowerCable never detach, so there is always a silhouette to shoot at
+        /// and to repair back from.
+        /// </summary>
+        public void ApplyShieldGeneratorDefaults()
+        {
+            stages = new List<Stage>
+            {
+                new Stage { partName = "ShieldPlates",       detachAt = 0.85f, launchSpeed = 4.5f },
+                new Stage { partName = "MetalRods",          detachAt = 0.70f, launchSpeed = 3.5f },
+                new Stage { partName = "SmallPressureTanks", detachAt = 0.58f, launchSpeed = 4.0f },
+                new Stage { partName = "MetalRings",         detachAt = 0.46f, launchSpeed = 3.0f },
+                new Stage { partName = "LargePressureTanks", detachAt = 0.34f, launchSpeed = 3.8f },
+                new Stage { partName = "SpringCoil",         detachAt = 0.24f, launchSpeed = 2.5f },
+                new Stage { partName = "OuterRotator",       detachAt = 0.15f, launchSpeed = 2.2f },
+                new Stage { partName = "InnerRotator",       detachAt = 0.07f, launchSpeed = 2.0f },
+            };
+        }
+
+        // ------------------------------------------------------------------- test seam
+
+        /// <summary>
+        /// Read-only view of one piece's bookkeeping.
+        ///
+        /// A seam rather than reflection into <c>_pieces</c>: the properties that actually
+        /// need pinning — "classified off but never launched", "the baked mesh was freed",
+        /// "this is flying rather than reclaimed" — are not observable from the scene graph
+        /// alone, and a test that reaches into private fields by name breaks on every rename
+        /// without ever noticing a behaviour change. Readonly, so a test cannot corrupt the
+        /// state it is inspecting.
+        /// </summary>
+        internal readonly struct PieceView
+        {
+            public readonly Transform Transform;
+            public readonly string PartName;
+
+            /// <summary>The §C6 DerivedCache: a pure function of the health fraction.</summary>
+            public readonly bool Detached;
+
+            /// <summary>True only while a live debris Rigidbody exists for this piece.</summary>
+            public readonly bool HasDebrisBody;
+
+            public readonly bool HasBakedMesh;
+
+            /// <summary>True while the piece is out of the hierarchy.</summary>
+            public readonly bool Unparented;
+
+            /// <summary>True while the piece is lerping home.</summary>
+            public readonly bool Returning;
+
+            public readonly float DebrisElapsed;
+
+            public PieceView(Transform transform, string partName, bool detached,
+                             bool hasDebrisBody, bool hasBakedMesh, bool unparented,
+                             bool returning, float debrisElapsed)
+            {
+                Transform = transform;
+                PartName = partName;
+                Detached = detached;
+                HasDebrisBody = hasDebrisBody;
+                HasBakedMesh = hasBakedMesh;
+                Unparented = unparented;
+                Returning = returning;
+                DebrisElapsed = debrisElapsed;
+            }
+        }
+
+        internal int PieceCount => _pieces.Count;
+
+        internal PieceView ViewOf(int index)
+        {
+            Piece p = _pieces[index];
+            return new PieceView(p.tf,
+                                 p.stage != null ? p.stage.partName : "",
+                                 p.detached,
+                                 p.body != null,
+                                 p.bakedMesh != null,
+                                 p.unparented,
+                                 p.returnT > 0f,
+                                 p.debrisT);
+        }
+    }
+}

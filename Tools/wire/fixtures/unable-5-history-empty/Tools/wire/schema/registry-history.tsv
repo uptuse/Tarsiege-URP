@@ -1,0 +1,5 @@
+# Fixture registry history.
+#
+# Format: protocol_version <TAB> registry_fingerprint <TAB> note
+
+protocol_version	registry_fingerprint	note

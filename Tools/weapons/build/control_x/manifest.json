@@ -1,0 +1,190 @@
+{
+  "model_id": "control_x",
+  "archetype": "control",
+  "family": "control",
+  "variant": "Control",
+  "take": "x",
+  "take_label": "Control",
+  "seed": 1,
+  "weapon_id": null,
+  "viewmodel_id": null,
+  "empties_unity": {
+    "MuzzleVisual": [
+      -0.0,
+      0.10000000149011612,
+      0.7200000286102295
+    ],
+    "Foregrip": [
+      -0.0,
+      0.03999999910593033,
+      0.3199999928474426
+    ]
+  },
+  "envelope": {
+    "blender_min": [
+      -0.054999999701976776,
+      -0.22999998927116394,
+      0.020000003278255463
+    ],
+    "blender_max": [
+      0.054999999701976776,
+      0.6899999976158142,
+      0.1850000023841858
+    ],
+    "blender_size": [
+      0.10999999940395355,
+      0.9199999868869781,
+      0.16499999910593033
+    ],
+    "unity_size": [
+      0.10999999940395355,
+      0.16499999910593033,
+      0.9199999868869781
+    ]
+  },
+  "tiers": {
+    "primary": 24,
+    "secondary": 0,
+    "tertiary": 0
+  },
+  "asymmetric_features": 0,
+  "features": {
+    "recv": 1,
+    "shroud": 1,
+    "pad": 1,
+    "barrel": 1,
+    "vent": 8,
+    "bolt": 12
+  },
+  "spacing_sets": [],
+  "lods": {
+    "LOD0": 4240,
+    "LOD1": 1774,
+    "LOD2": 588
+  },
+  "categories": {
+    "Paint": 108,
+    "Secondary": 108,
+    "Accent": 864,
+    "Metal": 3052,
+    "Polymer": 108
+  },
+  "meshes": [
+    "Control_Paint_LOD0",
+    "Control_Secondary_LOD0",
+    "Control_Accent_LOD0",
+    "Control_Metal_LOD0",
+    "Control_Polymer_LOD0",
+    "Control_Paint_LOD1",
+    "Control_Secondary_LOD1",
+    "Control_Accent_LOD1",
+    "Control_Metal_LOD1",
+    "Control_Polymer_LOD1",
+    "Control_Paint_LOD2",
+    "Control_Secondary_LOD2",
+    "Control_Accent_LOD2",
+    "Control_Metal_LOD2",
+    "Control_Polymer_LOD2"
+  ],
+  "lod_screen_heights": [
+    0.42,
+    0.16,
+    0.035
+  ],
+  "lod_budgets": [
+    90000,
+    35000,
+    12000
+  ],
+  "bevel_audit": {
+    "per_mesh": {
+      "Control_Accent_LOD0": {
+        "hard_edges": 544,
+        "right_angle_edges": 0,
+        "right_angle_ratio": 0.0,
+        "unbeveled_hard_edges": 0,
+        "mean_hard_angle_deg": 41.85795530658007
+      },
+      "Control_Metal_LOD0": {
+        "hard_edges": 652,
+        "right_angle_edges": 0,
+        "right_angle_ratio": 0.0,
+        "unbeveled_hard_edges": 0,
+        "mean_hard_angle_deg": 43.78727509096092
+      },
+      "Control_Paint_LOD0": {
+        "hard_edges": 36,
+        "right_angle_edges": 0,
+        "right_angle_ratio": 0.0,
+        "unbeveled_hard_edges": 0,
+        "mean_hard_angle_deg": 46.3045947044682
+      },
+      "Control_Polymer_LOD0": {
+        "hard_edges": 36,
+        "right_angle_edges": 0,
+        "right_angle_ratio": 0.0,
+        "unbeveled_hard_edges": 0,
+        "mean_hard_angle_deg": 46.30373969759334
+      },
+      "Control_Secondary_LOD0": {
+        "hard_edges": 36,
+        "right_angle_edges": 0,
+        "right_angle_ratio": 0.0,
+        "unbeveled_hard_edges": 0,
+        "mean_hard_angle_deg": 46.303707443922264
+      }
+    },
+    "aggregate": {
+      "hard_edges": 1304,
+      "right_angle_edges": 0,
+      "unbeveled_hard_edges": 0,
+      "right_angle_ratio": 0.0,
+      "axis_aligned_face_ratio": 0.8561022811526818,
+      "mirror_asymmetry": 3.960810154450108e-09,
+      "sampled_faces": 2012
+    }
+  },
+  "bevel_classes": {
+    "Paint": {
+      "structural": 4,
+      "panel": 8,
+      "detail": 0,
+      "soft": 0,
+      "boundary": 0
+    },
+    "Secondary": {
+      "structural": 4,
+      "panel": 8,
+      "detail": 0,
+      "soft": 0,
+      "boundary": 0
+    },
+    "Accent": {
+      "structural": 32,
+      "panel": 32,
+      "detail": 32,
+      "soft": 0,
+      "boundary": 0
+    },
+    "Metal": {
+      "structural": 32,
+      "panel": 362,
+      "detail": 0,
+      "soft": 86,
+      "boundary": 0
+    },
+    "Polymer": {
+      "structural": 4,
+      "panel": 8,
+      "detail": 0,
+      "soft": 0,
+      "boundary": 0
+    }
+  },
+  "requirements": {
+    "tier2_min": 12,
+    "tier3_min": 60,
+    "asymmetric_min": 3,
+    "cables": 1
+  }
+}

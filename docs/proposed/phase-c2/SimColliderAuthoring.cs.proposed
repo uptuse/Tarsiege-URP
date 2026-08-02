@@ -1,0 +1,117 @@
+// PROPOSED — target path: Assets/Scripts/SimulationUnity/SimColliderAuthoring.cs
+// Owner: C2 (new file, named in MULTIPLAYER_C_EXECUTION_MAP.md §2/C2 "Files — new").
+// Assembly: Tarsiege.Simulation.Unity (created by C1). Not compiled; see README.proposed.md.
+//
+// NAMESPACE NOTE — `Tarsiege.SimulationUnity`, not `Tarsiege.Simulation.Unity`.
+// The latter reads better and is wrong: inside `namespace Tarsiege.Simulation.Unity`, C#
+// resolves the identifier `Unity` to the enclosing namespace first, so `Unity.Netcode`,
+// `Unity.Mathematics` and friends stop resolving from anywhere in the assembly and every
+// such reference needs `global::`. C1 owns the asmdef and therefore the final call; this
+// is the reason to expect from it.
+
+using System;
+using Tarsiege.Simulation;
+using UnityEngine;
+
+namespace Tarsiege.SimulationUnity
+{
+    /// <summary>
+    /// Carries a collider's cross-process identity into the scene.
+    ///
+    /// <para>§C8: "Identity is never a path, a name, or an incidental prefab hash. Stable
+    /// IDs are explicit and registered." This component is the "explicit" half — the ID is
+    /// authored and serialized, never derived from a transform path, a GUID, or
+    /// <c>GetInstanceID</c>, none of which agree across two processes.</para>
+    ///
+    /// <para><b>Why the ID is authored and not generated.</b> A generator would have to be
+    /// deterministic across scene edits, prefab instantiation, and additive loads, and
+    /// nothing that satisfies those is also stable when someone reorders a hierarchy. An
+    /// authored integer is stable by construction, and the cost — a duplicate is possible —
+    /// is paid by <c>SimColliderRegistry</c> rejecting it by name at registration, which is
+    /// a cost that surfaces immediately rather than as a divergence three phases later.</para>
+    ///
+    /// <para><b>One component, possibly several colliders.</b> A base turret is one
+    /// simulation entity with a hull collider and a barrel collider; splitting them into two
+    /// authored IDs would be honest but doubles the authoring surface for no gameplay
+    /// distinction. <see cref="includeChildColliders"/> lets one component claim a subtree.
+    /// Every collider it claims resolves to the same <see cref="StableColliderId"/>, so two
+    /// hits on one entity tie under §C6 ordering — which is correct, they are the same
+    /// thing — and the ordering is then decided by quantized distance alone.</para>
+    /// </summary>
+    [DisallowMultipleComponent]
+    public sealed class SimColliderAuthoring : MonoBehaviour
+    {
+        [SerializeField]
+        [Tooltip("Cross-process collider identity (§C8). Must be nonzero and unique in the " +
+                 "scene. uint.MaxValue is reserved for the unregistered-collider sentinel.")]
+        uint stableColliderId;
+
+        [SerializeField]
+        [Tooltip("§C6 prediction policy class. StaticLevel is hash-matched and predictable; " +
+                 "everything else declares how prediction may treat it.")]
+        SimColliderClass colliderClass = SimColliderClass.StaticLevel;
+
+        [SerializeField]
+        [Tooltip("Owning simulation entity, or 0 for static level geometry that has no entity.")]
+        ulong owningEntityId;
+
+        [SerializeField]
+        [Tooltip("Claim colliders on child objects too. Use for one entity built from several " +
+                 "colliders; leave off when children are separately identified.")]
+        bool includeChildColliders = true;
+
+        public uint StableColliderIdValue => stableColliderId;
+        public SimColliderClass ColliderClass => colliderClass;
+        public ulong OwningEntityIdValue => owningEntityId;
+        public bool IncludeChildColliders => includeChildColliders;
+
+        /// <summary>
+        /// Turn the serialized values into a binding, or say exactly why not.
+        ///
+        /// <para>Returns a rejection string rather than throwing: the registry calls this
+        /// while sweeping a scene, and one mis-authored prop should produce one named error
+        /// naming that prop, not an exception that aborts the sweep and leaves every
+        /// collider after it unregistered.</para>
+        /// </summary>
+        public bool TryResolve(out SimColliderBinding binding, out string rejection)
+        {
+            binding = default;
+
+            if (stableColliderId == 0)
+            {
+                rejection = "stableColliderId is 0, which StableColliderId reserves. " +
+                            "§C8: identity is explicit and registered — author a nonzero ID.";
+                return false;
+            }
+
+            if (stableColliderId == uint.MaxValue)
+            {
+                rejection = $"stableColliderId is {uint.MaxValue}, which is reserved for " +
+                            "SimQueryOrdering.UnregisteredCollider. A real collider carrying " +
+                            "it would be indistinguishable from a registry miss.";
+                return false;
+            }
+
+            if (!Enum.IsDefined(typeof(SimColliderClass), colliderClass))
+            {
+                rejection = $"colliderClass is {(byte)colliderClass}, which is not a " +
+                            "SimColliderClass value. §C6 requires each dynamic collider class " +
+                            "to declare a prediction policy.";
+                return false;
+            }
+
+            // EntityId's constructor rejects 0 ("Entity ID zero is reserved"), and static
+            // level geometry genuinely has no owning entity. default(EntityId) is the
+            // representation of that: Value == 0, reachable without tripping the guard,
+            // and already the meaning the guard implies.
+            EntityId entity = owningEntityId == 0UL
+                ? default
+                : new EntityId(owningEntityId);
+
+            binding = new SimColliderBinding(
+                new StableColliderId(stableColliderId), entity, colliderClass);
+            rejection = null;
+            return true;
+        }
+    }
+}

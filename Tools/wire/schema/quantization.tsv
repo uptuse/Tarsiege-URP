@@ -1,0 +1,46 @@
+# quantization.tsv — how a field's value becomes the bits on the wire.
+#
+# §E1: "every field has a bit width AND a quantization rule". A width alone says how
+# much space a number occupies; it does not say what the number means, and two builds
+# that disagree about the step of a quantized angle produce corrections nobody can
+# explain. Every row in fields.tsv names a rule here.
+#
+# WHAT IS AND IS NOT HERE TODAY. Every rule below is an IDENTITY rule: the value is
+# written as its own bit pattern and read back exactly. That is not an oversight, it is
+# what the code currently does. §C16 says a PlayerCommand carries "quantized input",
+# and NetworkPlayerOwnership.SubmitInputRpc today sends moveX, moveY, yaw and pitch as
+# raw float32. Declaring a fixed_point rule for them here would describe a protocol
+# that does not exist. The registry records what is on the wire; closing the gap with
+# §C16 is Phase D's change, and it is a protocol version bump when it lands.
+#
+# The fixed_point machinery is implemented and tested (see fixtures/valid), so the
+# first quantized field costs a row here rather than a new validator.
+#
+#   kind        identity     the value's own bit pattern; step and range are the type's
+#               fixed_point  round((value - min) / step) into an unsigned integer
+#   bits        must equal the declared bits of every field that names the rule
+#   min max     the representable closed interval; `-` for identity
+#   step        the quantum; `-` for identity. For fixed_point the validator requires
+#               ceil(log2((max - min) / step + 1)) <= bits, so a step that cannot fit
+#               its range is a finding rather than a silent truncation at runtime.
+#
+# A CHANGED STEP IS A PROTOCOL CHANGE. Every column below feeds the registry
+# fingerprint in registry-history.tsv, so narrowing a range or halving a step without a
+# SimulationProtocol.Version bump fails E1-008. This is the rule §E1 names explicitly.
+#
+# Format: rule <TAB> kind <TAB> bits <TAB> min <TAB> max <TAB> step <TAB> note
+
+rule	kind	bits	min	max	step	note
+
+raw_f32	identity	32	-	-	-	IEEE-754 binary32 bit pattern, little-endian. Exact for every value binary32 can hold, including NaN and the infinities; SubmitInputRpc rejects non-finite input at the server rather than at the codec.
+raw_f64	identity	64	-	-	-	IEEE-754 binary64 bit pattern, little-endian.
+raw_f32x3	identity	96	-	-	-	Three raw_f32 in X, Y, Z order. The SimVec3 layout PlayerMovementStateCodec writes.
+raw_u8	identity	8	-	-	-	Unsigned 8-bit.
+raw_u16	identity	16	-	-	-	Unsigned 16-bit, little-endian.
+raw_u32	identity	32	-	-	-	Unsigned 32-bit, little-endian. Command sequence numbers use this; §C16 wrap comparison is a consumer rule, not an encoding one.
+raw_i64	identity	64	-	-	-	Signed 64-bit two's complement, little-endian.
+raw_u64	identity	64	-	-	-	Unsigned 64-bit, little-endian.
+bool_bit	identity	1	-	-	-	One bit inside a struct_packed flag byte, LSB-first in field declaration order.
+bool_byte	identity	8	-	-	-	One whole byte per Netcode RPC parameter: 0 or 1.
+raw_u64x4	identity	256	-	-	-	Four raw_u64. The ContentHash256 layout; declared for completeness — nothing serializes it, see messages.tsv SimulationConfig.
+unserialized	identity	0	-	-	-	Declared in the message signature and never written. RpcParams only.

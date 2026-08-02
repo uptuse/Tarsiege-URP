@@ -1,0 +1,16 @@
+# Fixture registry. angle_q16 is the row the real registry does not have yet: a
+# fixed_point rule, so the range/step/width arithmetic in E1-003 is exercised by a
+# passing tree rather than only by the overlays that break it.
+#
+# Format: rule <TAB> kind <TAB> bits <TAB> min <TAB> max <TAB> step <TAB> note
+
+rule	kind	bits	min	max	step	note
+
+raw_u8	identity	8	-	-	-	unsigned 8-bit
+raw_u16	identity	16	-	-	-	unsigned 16-bit, little-endian
+raw_u32	identity	32	-	-	-	unsigned 32-bit, little-endian
+raw_f32	identity	32	-	-	-	IEEE-754 binary32
+bool_bit	identity	1	-	-	-	one bit in a packed run
+bool_byte	identity	8	-	-	-	one byte per RPC parameter
+unserialized	identity	0	-	-	-	never written
+angle_q16	fixed_point	16	0.0	360.0	0.01	36001 levels over the full turn need 16 bits; 15 would not reach.

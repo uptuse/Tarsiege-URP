@@ -25,6 +25,10 @@ namespace Tarsiege
         bool _modalOpen;
         bool _hudVisible = true;
 
+        /// <summary>Last frame's "something outranks me" snapshot, matching every other
+        /// Esc consumer so exactly one surface reacts per press.</summary>
+        bool _blockedLastFrame;
+
         public bool AnyModalOpen => _modalOpen;
 
         /// <summary>The always-on HUD; features push minimap RT / alerts / pips through this.</summary>
@@ -105,15 +109,27 @@ namespace Tarsiege
             var avatar = ResolveAvatar();
             _hud.Update(avatar);
             if (_modalOpen && avatar == null) CloseAll();
+
+            _blockedLastFrame = MenuLayer.Above(MenuLayerId.RouterModal);
         }
 
         PlayerAvatar ResolveAvatar()
         {
-            if (_avatar == null)
+            // LocalPlayerContext is the ownership-aware binding — set by RespawnManager
+            // offline and by NetworkPlayerOwnership in a session. The registry fallback is
+            // for legacy scenes only and must NEVER win in a session: RegistryOf holds
+            // every avatar including remote ones, so the HUD would bind to another player.
+            var local = LocalPlayerContext.Avatar;
+            if (local != null)
+            {
+                _avatar = local;
+            }
+            else if (_avatar == null && !MatchAuthority.IsNetworked)
             {
                 var items = RegistryOf<PlayerAvatar>.Items;
                 _avatar = items.Count > 0 ? items[0] : null;
             }
+
             if (_avatar != null && !ReferenceEquals(_avatar.relay, _boundRelay))
                 BindRelay(_avatar.relay);
             return _avatar;
@@ -135,10 +151,11 @@ namespace Tarsiege
 
         void OnMenuToggled()
         {
-            // Esc precedence: a UIRouter modal closes first. When nothing is open here,
-            // SettingsScreen closes itself if up, and otherwise PauseScreen takes the
-            // key. Each of those guards on last frame's state, so exactly one surface
-            // reacts per press regardless of handler order on the shared event.
+            // Guards on LAST FRAME's state, like every other consumer. Reading
+            // MenuLayer.Above() live here would make behaviour depend on delegate order:
+            // a higher screen that cleared its bit earlier in the same broadcast would let
+            // this one close underneath it, so one Esc would dismiss two surfaces.
+            if (_blockedLastFrame) return;
             if (_modalOpen) CloseAll();
         }
 
@@ -182,18 +199,18 @@ namespace Tarsiege
 
         void SetModalOpen(bool open)
         {
-            bool was = _modalOpen;
             _modalOpen = open;
             if (_modalLayer != null)
                 _modalLayer.style.display = open ? DisplayStyle.Flex : DisplayStyle.None;
 
-            UnityEngine.Cursor.lockState = open ? CursorLockMode.None : CursorLockMode.Locked;
-            UnityEngine.Cursor.visible = open;
+            MenuLayer.Set(MenuLayerId.RouterModal, open);
 
-            // Disable gameplay input while any modal is up; only re-enable on a real close
-            // transition so spurious CloseAll() calls can't stomp other systems.
-            if (_avatar != null && _avatar.relay != null && (open || was))
-                _avatar.relay.SetGameplayEnabled(!open);
+            // Capture is derived from the whole stack. The old code re-enabled gameplay
+            // input only on a real close transition, guarding against a spurious
+            // CloseAll() stomping other systems; ApplyCapture() reads every open layer,
+            // so a close that leaves something else up simply keeps input disabled and
+            // the guard is no longer needed.
+            MenuLayer.ApplyCapture();
         }
     }
 }

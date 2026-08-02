@@ -1,0 +1,116 @@
+# trace-events.tsv — §C13, and durability risk 8 in docs/MULTIPLAYER_E_G_EXECUTION_MAP.md.
+#
+# Every event a Tarsiege NDJSON trace may contain, and — the reason this file exists —
+# a schema version PER EVENT.
+#
+# `TarsiegeProtocol.TraceSchemaVersion = 1` covers every event at once. Phases E, F and
+# G add many event types, and a single global integer leaves only two bad options: bump
+# it for every additive event and invalidate every prior trace, or never bump it and let
+# an event's shape change under a version that says it did not. This table is the
+# per-event authority. The C# constant stays as the schema-1 compatibility marker that
+# `Tools/analyze-b1.py` already checks on `session_start`; it is not the mechanism.
+#
+# Rules, all enforced by Tools/evidence/registry.py and fail-closed:
+#
+#   event            unique, [a-z][a-z0-9_]*.
+#   schema_version   a positive integer, versioned independently per event. Adding a
+#                    field to an event's required set is a bump for THAT event and
+#                    nothing else. An analyzer reads this column, never the constant.
+#   emitter          server / client / both — which process may write it. A client
+#                    writing a server-only event is a harness defect, not a variation.
+#   carries_reason   exactly one of three shapes, and the third is the point:
+#                      -              the event has no reason field.
+#                      <field>        that field holds a code registered in
+#                                     reason-codes.tsv. Cross-checked both ways.
+#                      opaque:<field> the field is reason-SHAPED but deliberately not a
+#                                     registered code — a transport string this project
+#                                     does not author. Without this value, a rule that
+#                                     polices fields named `reason` either fails on a
+#                                     string nobody controls or hard-codes an exception
+#                                     in shell. Here the exception is a reviewed cell.
+#                    The named field must appear in required_fields.
+#   required_fields  comma-separated, the fields that must be present on EVERY instance.
+#                    Derived by intersecting the field sets actually observed across all
+#                    27 runs of Artifacts/multiplayer-b1-final-20260801-r7, so this
+#                    column starts as a record of what the tree emits rather than a wish
+#                    about it. `ev` and `t` are listed explicitly: analyze-b1.py requires
+#                    both (`ev` as the discriminator, `t` for its monotonicity check), so
+#                    an event lacking either is malformed, not merely sparse.
+#   status           emitted / planned / retired. `planned` registers an event before the
+#                    diagnostic that writes it exists — the cheap half of E3, and the
+#                    whole reason to build the registry before the nine F waves rather
+#                    than after them. A `retired` event appearing in a trace fails.
+#   note             why the event exists, in one line.
+#
+# Format: event <TAB> schema_version <TAB> emitter <TAB> carries_reason <TAB>
+#         required_fields <TAB> status <TAB> note
+
+event	schema_version	emitter	carries_reason	required_fields	status	note
+
+# --- session and process lifecycle (Networking/Bootstrap/NetworkTraceRecorder.cs)
+
+session_start	1	both	-	addr,ev,listen,port,protocol_version,role,role_effective,role_requested,sim_delay_ms,sim_jitter_ms,sim_loss_interval,sim_loss_percent,t,trace_schema	emitted	First line of every trace. Carries trace_schema and protocol_version, which analyze-b1.py refuses to proceed without, and the four sim_* impairment values the B1 invalid-run rule matches against run.json.
+session_state	1	both	-	ev,role,state,t	emitted	NetworkSessionController state transitions. `state` is a state name, not a reason code.
+session_end	1	both	reason	ev,reason,t	emitted	Last line. Absence is a truncated trace and analyze-b1.py treats it as one.
+server_started	1	server	-	ev,t	emitted	The dedicated server began listening.
+expected_clients_configured	1	server	-	count,ev,t	emitted	How many remote clients the scenario barrier will wait for.
+client_connected	1	both	-	cid,ev,t	emitted	Connection established, from both sides.
+client_disconnected	1	both	opaque:reason	cid,ev,reason,t	emitted	`reason` is Netcode's transport disconnect string, e.g. "[Disconnect Event][Client-2][TransportClientId-…][ClosedByRemote] …". This project does not author it, so it is declared opaque rather than registered. The B1 analyzer already substring-matches MaxConnectionAttempts inside it; that is a match against a foreign format and is why the value is opaque, not why it should be exempt from having a declared shape.
+client_scenario_completed	1	server	-	cid,completed,ev,expected,t	emitted	Server-side view of a client finishing its scenario tasks.
+
+# --- timebase and health (§C2)
+
+tick	1	both	-	ev,n,sample,t,t_local,t_server	emitted	Fixed-step sample. t_server is the network clock, t_local the process clock; their divergence is the cadence measurement.
+tick_overrun	1	server	-	backlog_ticks,ev,reporter_instance_id,reporter_name,t	emitted	§C2: a metric, never absorbed. Carries no reason code today — the backlog depth IS the diagnostic. E8's shed-then-abort path emits server_overrun_action instead, and that one is coded.
+net_metric	1	both	-	cid,ev,n,rtt_ms,t	emitted	Transport RTT sample. The observed-RTT percentile in the B1 result comes from these.
+
+# --- §C16 command lifecycle
+
+command_sent	1	client	-	client_index,ev,fire,move_x,move_y,phase,seq,ski,space,t,x,y,z	emitted	Client-side record of a submitted command. §C15.2: input only. The x/y/z here are the client's own observed position for diagnosis and are never read as authority.
+command_accepted	1	server	-	cid,client_index,ev,fire,move_x,move_y,phase,seq,ski,space,t,x,y,z	emitted	The server admitted a command. One per tick per client, per §C16 ingress discipline.
+command_rejected	1	server	reason	cid,ev,reason,seq,t	emitted	The server refused a command. Every value of `reason` is a registered code — this is the one place §C13's command category is already real.
+command_timeout	1	server	-	age_ms,cid,ev,seq,t	emitted	No command arrived within the window; the server zeroed external input. age_ms is the gap. A candidate for a command_missing code once §C13's command split lands.
+hit_confirmed	1	client	-	damage,ev,seq,t	emitted	§C5 layer-3 committed effect delivered back to the firing client, keyed by the command sequence that caused it.
+
+# --- §C11 / §C13 diagnostics that do not exist yet
+#
+# Registered before the code, deliberately. E3: "Building the registry before there are
+# diagnostics to register is an hour; retrofitting it across nine migration waves is
+# not." Each of these is the event that carries one §C13 category's reason codes.
+
+state_hash_mismatch	1	both	reason	component,ev,expected,observed,reason,t,tick	planned	§C6 three-hash comparison failing, reported BY COMPONENT. §C13's first named reason; a whole-aggregate mismatch is not diagnosable.
+correction_applied	1	client	reason	blend,ev,magnitude,reason,t,tick	planned	Owner reconciliation moved predicted state. `blend` distinguishes a soft correction from a hard snap, which the plan budgets separately (<2/sec and <1 per 10 player-minutes).
+predicted_artifact_resolved	1	client	reason	artifact,ev,reason,t,tick	planned	A predicted spawn merged with its authoritative twin, or was cancelled. §C5's predicted-artifact path.
+committed_event_suppressed	1	both	reason	ev,event_id,reason,t	planned	A committed effect arrived twice and the second was dropped. §C16 duplicate suppression, made visible.
+connection_approval_rejected	1	server	reason	cid,ev,reason,t	planned	§C8 content-hash or protocol-version refusal at approval. G2 adds identity rejections against the same event.
+relevance_transition	1	server	reason	cid,entity,ev,from_tier,reason,t,to_tier	planned	§C12 tier change. E7's gate requires every transition to carry a registered code and the rate to sit under a preregistered ceiling; both read this event.
+server_overrun_action	1	server	reason	budget_ms,ev,reason,t	planned	§C2's terminal path, which E8 implements: shed non-gameplay work, then refuse admission, then abort. The ORDER is the gate, so each step is its own code on one event.
+bandwidth_sample	1	server	reason	bytes,ev,entity_type,message_type,reason,serialize_us,t	planned	§C13's "bytes and serialization time by message and entity type". E2 attributes captures against this; a row here without a bandwidth-budget.tsv allocation is the §C11 failure this lane exists to prevent.
+
+# --- B1 evidence harness (Networking/Evidence/B1ScenarioCoordinator.cs)
+#
+# These belong to one frozen experiment. E4 retires B1ScenarioCoordinator into the load
+# driver rather than leaving it beside one (the boundary hazard the E→G map names), at
+# which point these rows go to `retired` in the same change — not silently deleted, so a
+# replay of the archived matrix still resolves every event it contains.
+
+b1_client_ready	1	client	-	client_index,ev,scenario,t	emitted	Client armed and waiting on the server barrier.
+b1_run_start	1	client	-	client_index,ev,scenario,start_server_time,t	emitted	Client began the scenario at the replicated epoch.
+b1_run_complete	1	client	-	client_index,elapsed,ev,t	emitted	Client finished both tasks. Exactly one per client, per the integrity check.
+b1_task_start	1	client	-	elapsed,ev,t,task	emitted	Course or combat task opened.
+b1_task_end	1	client	-	elapsed,ev,t,task	emitted	Course or combat task closed. One start and one end per task, per the integrity check.
+b1_scenario_armed	1	server	-	cid,client_index,ev,start_server_time,t	emitted	Server armed a client against the replicated scenario epoch.
+b1_server_barrier_released	1	server	-	connected_clients,ev,expected_clients,start_server_time,t	emitted	All expected clients present; the matrix's measurement window opens here.
+b1_server_phase	1	server	-	cid,client_index,ev,phase,t	emitted	Authoritative phase transition. Exactly one each of 1, 2, 3 per client, monotonic.
+b1_phase_regression_rejected	1	server	-	candidate_phase,cid,client_index,committed_phase,ev,t	emitted	A client claimed an earlier phase than the committed one. Presence of this event fails scenario integrity outright.
+b1_player_collisions_disabled	1	server	-	collider_pairs,ev,t	emitted	Cross-player collider pairs ignored, so player collision cannot contaminate the course sample. Zero pairs fails integrity.
+b1_course_setup	1	server	-	cid,client_index,ev,t,x,y,yaw,z	emitted	Fixed course spawn pose. The origin the forward-progress projection is measured from.
+b1_combat_setup	1	server	-	aim_override,cid,client_index,ev,spread_degrees,t,target,target_x,target_y,target_z,weapon,x,y,z	emitted	Fixed combat setup. spread_degrees must be 0 and aim_override true, so authored random bloom cannot masquerade as network loss.
+b1_authoritative_sample	1	server	-	attached,cid,client_index,ev,phase,scenario_elapsed,seq,server_time,speed,t,tick,vx,vy,vz,x,y,z	emitted	Per-tick authoritative pose. scenario_elapsed is what samples are indexed by — never list ordinal — and speed is what the discontinuity allowance is computed against.
+b1_client_observation	1	client	-	client_index,ev,phase,seq,server_time,t,x,y,z	emitted	Client-side view of its own avatar, for comparison against the authoritative sample.
+b1_shot_window_start	1	client	-	client_index,elapsed,ev,t,window	emitted	One of the 20 scheduled fire windows opened.
+b1_shot_window_end	1	client	-	client_index,elapsed,ev,t	emitted	Fire window closed.
+b1_shot_fired	1	server	-	cid,client_index,ev,seq,t,weapon	emitted	The server actually fired a round for an accepted command. The denominator of the hit ratio.
+b1_target_hit	1	server	-	cid,client_index,damage,ev,hits,seq,t	emitted	Server-side hit on the stationary target. Its `seq` must match a b1_shot_fired seq or integrity fails.
+b1_external_damage_ignored	1	server	-	damage,ev,t	emitted	Damage from outside the scenario, discarded so it cannot enter the combat measurement.
+b1_setup_failed	1	server	reason	cid,client_index,ev,reason,t	emitted	Scenario setup could not complete. Every value of `reason` is a registered harness code, and any occurrence fails the run.

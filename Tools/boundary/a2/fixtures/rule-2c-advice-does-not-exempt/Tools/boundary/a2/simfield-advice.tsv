@@ -1,0 +1,9 @@
+# PLANTED VIOLATION (A2-002): the same unclassified field as rule-2b, plus the row that
+# WOULD have exempted it while this file was a ratchet named simfield-baseline.tsv.
+#
+# This fixture is the regression test for un-grandfathering. If A2-002 stays silent
+# here, the rename was cosmetic and the eight fields it used to wave through are still
+# being waved through under a new heading.
+
+file	owner	field	suggested_class	note
+Assets/Scripts/Simulation/Pending.cs	PendingCorrections	_corrections	SimState	advice only; this row must not suppress the finding

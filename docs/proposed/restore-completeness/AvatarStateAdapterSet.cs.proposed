@@ -1,0 +1,62 @@
+// PROPOSED — target path: Assets/Scripts/Runtime/Movement/AvatarStateAdapterSet.cs
+// Owner: C3 (new file, named in the §C3 file table). Not compiled; see README.proposed.md.
+
+using System;
+using UnityEngine;
+using Tarsiege.Simulation;
+
+namespace Tarsiege
+{
+    /// <summary>
+    /// Builds and seals the one <see cref="ComposedStateAdapterRegistry"/> for an avatar.
+    ///
+    /// Registration order is irrelevant — <c>Seal</c> sorts by <c>ComponentTypeId</c>, which is
+    /// §C6's "fixed, generated order" guarantee. What is NOT irrelevant is the count: §C3's
+    /// failure mode (c) is "an adapter is written but never registered", which nothing catches
+    /// until C6's analyzer lands. <see cref="ExpectedAdapterCount"/> is that catch in the
+    /// meantime, and it is deliberately a hard failure rather than a warning — an avatar that
+    /// captures six of seven components produces a restore that looks like it worked.
+    ///
+    /// Restore order is ascending ComponentTypeId, so PlayerMotor (1) restores before
+    /// GroundProbe (2). Nothing may depend on that: see the PlayerMotor hunk in
+    /// PATCH_NOTES.proposed.md for why <c>RestoreSimulationState</c> must stop reaching into
+    /// the probe.
+    /// </summary>
+    public static class AvatarStateAdapterSet
+    {
+        /// <summary>
+        /// Adapters this build registers. §C3's mandate is 7 (motor, probe, energy, health,
+        /// weapons, ammo, packs); this correction lands the first two, so raising the constant
+        /// is part of each later adapter's diff and a missing raise fails the build's tests.
+        /// </summary>
+        public const int ExpectedAdapterCount = 2;
+
+        public static ComposedStateAdapterRegistry Build(GameObject avatar)
+        {
+            if (avatar == null) throw new ArgumentNullException(nameof(avatar));
+
+            var registry = new ComposedStateAdapterRegistry();
+
+            PlayerMotor motor = avatar.GetComponent<PlayerMotor>();
+            if (motor == null) throw new InvalidOperationException(Missing(avatar, nameof(PlayerMotor)));
+            registry.Register(new PlayerMotorStateAdapter(motor));
+
+            GroundProbe probe = avatar.GetComponent<GroundProbe>();
+            if (probe == null) throw new InvalidOperationException(Missing(avatar, nameof(GroundProbe)));
+            registry.Register(new GroundProbeStateAdapter(probe));
+
+            registry.Seal();
+
+            if (registry.Count != ExpectedAdapterCount)
+                throw new InvalidOperationException(
+                    $"AvatarStateAdapterSet sealed {registry.Count} adapters, expected " +
+                    $"{ExpectedAdapterCount}. An adapter was added without raising " +
+                    $"{nameof(ExpectedAdapterCount)}, or one failed to register.");
+
+            return registry;
+        }
+
+        static string Missing(GameObject avatar, string component) =>
+            $"Avatar '{avatar.name}' has no {component}; it cannot own a state adapter set.";
+    }
+}

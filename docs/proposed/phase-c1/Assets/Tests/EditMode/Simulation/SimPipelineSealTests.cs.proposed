@@ -1,0 +1,215 @@
+using System;
+using System.Collections.Generic;
+using NUnit.Framework;
+using Tarsiege.Simulation;
+using Tarsiege.SimulationUnity;
+using UnityEngine;
+
+namespace Tarsiege.Tests.Simulation
+{
+    /// <summary>
+    /// The schedule is fixed before the first tick, and the accumulator never deletes time.
+    ///
+    /// Both are §C2/§C3 durability items rather than features: a late <c>Register</c>
+    /// reorders the schedule between sessions with no proximate cause, and an accumulator
+    /// that clears itself under load desynchronises every client while looking healthy.
+    /// </summary>
+    public sealed class SimPipelineSealTests
+    {
+        sealed class CountingSystem : ISimSystem
+        {
+            readonly List<uint> _log;
+
+            public uint StableSystemId { get; }
+            public SimStage Stage { get; }
+            public short OrderWithinStage => 0;
+            public int TickCount { get; private set; }
+
+            public CountingSystem(uint id, SimStage stage, List<uint> log = null)
+            {
+                StableSystemId = id;
+                Stage = stage;
+                _log = log;
+            }
+
+            public void Tick(in SimContext context)
+            {
+                Assert.That(context.Stage, Is.EqualTo(Stage),
+                    "the pipeline handed a system a context staged for someone else");
+                TickCount++;
+                _log?.Add(StableSystemId);
+            }
+        }
+
+        sealed class FixedClock : ISimFrameClock
+        {
+            public double ElapsedSeconds { get; set; }
+        }
+
+        GameObject _hostObject;
+        SimulationHost _host;
+        CountingSimDiagnostics _diagnostics;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _hostObject = new GameObject("SimulationHostUnderTest");
+            _host = _hostObject.AddComponent<SimulationHost>();
+            _diagnostics = new CountingSimDiagnostics();
+
+            _host.Bind(
+                SimContextFactory.CreateDefault(1UL, _diagnostics),
+                new SimCommandQueue(8),
+                new FixedClock());
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (_hostObject != null) UnityEngine.Object.DestroyImmediate(_hostObject);
+            _hostObject = null;
+            _host = null;
+        }
+
+        [Test]
+        public void ProductionPipelineIsSealedBeforeFirstTick()
+        {
+            _host.Register(new CountingSystem(2, SimStage.MovementSubstep2));
+            _host.Register(new CountingSystem(1, SimStage.MovementSubstep1));
+            _host.Register(new CountingSystem(10, SimStage.AcceptAndValidateCommands));
+
+            Assert.That(_host.IsSealed, Is.False, "the schedule sealed before anything asked it to");
+            Assert.That(_host.SystemCount, Is.EqualTo(3));
+
+            Assert.That(_host.Advance(SimulationHost.TickSeconds), Is.EqualTo(1));
+
+            Assert.That(_host.IsSealed, Is.True,
+                "the first tick ran against an unsealed schedule");
+            Assert.That(
+                Assert.Throws<InvalidOperationException>(
+                    () => _host.Register(new CountingSystem(11, SimStage.BuildSnapshots))),
+                Is.Not.Null);
+            Assert.That(_host.SystemCount, Is.EqualTo(3));
+        }
+
+        [Test]
+        public void SealedScheduleRunsInStageOrder_NotRegistrationOrder()
+        {
+            var log = new List<uint>();
+            _host.Register(new CountingSystem(2, SimStage.MovementSubstep2, log));
+            _host.Register(new CountingSystem(10, SimStage.AcceptAndValidateCommands, log));
+            _host.Register(new CountingSystem(1, SimStage.MovementSubstep1, log));
+
+            _host.Advance(SimulationHost.TickSeconds);
+
+            Assert.That(log, Is.EqualTo(new uint[] { 10, 1, 2 }),
+                "§C3 gameplay order is the stage list, not component or registration order");
+        }
+
+        [Test]
+        public void BindingAfterTheFirstTickIsRefused()
+        {
+            _host.Advance(SimulationHost.TickSeconds);
+
+            Assert.Throws<InvalidOperationException>(() => _host.Bind(
+                SimContextFactory.CreateDefault(2UL, _diagnostics),
+                new SimCommandQueue(4),
+                new FixedClock()));
+        }
+
+        [Test]
+        public void OnePipelinePassPerAuthoritativeTick_NotOnePerSubstep()
+        {
+            var accept = new CountingSystem(10, SimStage.AcceptAndValidateCommands);
+            var substep1 = new CountingSystem(1, SimStage.MovementSubstep1);
+            var substep2 = new CountingSystem(2, SimStage.MovementSubstep2);
+            _host.Register(accept);
+            _host.Register(substep1);
+            _host.Register(substep2);
+
+            Assert.That(_host.Advance(SimulationHost.TickSeconds * 4d), Is.EqualTo(4));
+
+            // The two substeps are two STAGES of one tick. Running the pipeline twice per
+            // tick would accept commands twice and consume a pressed edge twice, which §C2
+            // forbids in the same sentence that asks for two substeps.
+            Assert.That(accept.TickCount, Is.EqualTo(4),
+                "command acceptance ran more than once per authoritative tick");
+            Assert.That(substep1.TickCount, Is.EqualTo(4));
+            Assert.That(substep2.TickCount, Is.EqualTo(4));
+            Assert.That(_host.CompletedTickCount, Is.EqualTo(4L));
+            Assert.That(_host.CurrentTick.Value, Is.EqualTo(4UL));
+        }
+
+        [Test]
+        public void PartialTicksAccumulate_AndAreNeverRunEarly()
+        {
+            var system = new CountingSystem(1, SimStage.MovementSubstep1);
+            _host.Register(system);
+
+            double third = SimulationHost.TickSeconds / 3d;
+            Assert.That(_host.Advance(third), Is.Zero);
+            Assert.That(_host.Advance(third), Is.Zero);
+            Assert.That(system.TickCount, Is.Zero, "a fractional tick was simulated");
+
+            Assert.That(_host.Advance(third), Is.EqualTo(1));
+            Assert.That(system.TickCount, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void CatchUpCeilingBoundsWorkPerCall_ButNeverDiscardsATick()
+        {
+            var system = new CountingSystem(1, SimStage.MovementSubstep1);
+            _host.Register(system);
+            _host.MaxCatchUpTicks = 8;
+
+            const int owed = 120; // two seconds at 60 Hz
+            int ran = _host.Advance(SimulationHost.TickSeconds * owed);
+
+            Assert.That(ran, Is.EqualTo(8), "the catch-up ceiling did not bound the pass");
+            Assert.That(_diagnostics.Total(SimMetrics.TickOverrunBacklogTicks), Is.GreaterThan(0L),
+                "§C2: overrun is a first-class metric, not something absorbed silently");
+            Assert.That(_host.PendingSeconds, Is.GreaterThan(0d));
+
+            // The ticks were late, not lost. Draining with zero elapsed time proves the
+            // accumulator kept every one of them.
+            int guard = 0;
+            while (_host.PendingSeconds >= SimulationHost.TickSeconds && guard++ < 100)
+                _host.Advance(0d);
+
+            Assert.That(system.TickCount, Is.EqualTo(owed),
+                "a logical tick was dropped by the catch-up ceiling");
+            Assert.That(_host.CompletedTickCount, Is.EqualTo((long)owed));
+        }
+
+        [Test]
+        public void UnboundHostDoesNothingRatherThanTickingAgainstNothing()
+        {
+            var bare = new GameObject("UnboundHost");
+            try
+            {
+                var host = bare.AddComponent<SimulationHost>();
+                Assert.That(host.IsBound, Is.False);
+                Assert.That(host.Advance(1d), Is.Zero);
+                Assert.That(host.IsSealed, Is.False);
+                Assert.That(host.CompletedTickCount, Is.Zero);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(bare);
+            }
+        }
+
+        [Test]
+        public void InterpolationAlphaStaysInRange_EvenAfterAnOverrun()
+        {
+            _host.Register(new CountingSystem(1, SimStage.MovementSubstep1));
+            _host.MaxCatchUpTicks = 1;
+
+            _host.Advance(SimulationHost.TickSeconds * 10d);
+
+            Assert.That(_host.PendingSeconds, Is.GreaterThan(SimulationHost.TickSeconds));
+            Assert.That(_host.InterpolationAlpha, Is.InRange(0f, 1f),
+                "a backlog larger than a tick extrapolated a body past the next boundary");
+        }
+    }
+}

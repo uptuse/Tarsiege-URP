@@ -9,8 +9,8 @@ namespace Tarsiege
     /// The parked pose is authored by PrefabForge. During thrust each vane gimbals
     /// toward the requested exhaust vector with a small per-corner differential, so
     /// strafes, forward acceleration and braking remain readable from third person.
-    /// World-space particles and trails deliberately stop emitting without clearing:
-    /// the team-coloured smoke is allowed to hang in the air and decay naturally.
+    /// World-space particles and custom ribbons deliberately stop emitting without
+    /// clearing: the team-coloured exhaust hangs in the air and advects naturally.
     /// </summary>
     [DefaultExecutionOrder(150)]
     [DisallowMultipleComponent]
@@ -22,10 +22,17 @@ namespace Tarsiege
         [SerializeField] Transform[] podPivots = new Transform[4];
         [SerializeField] ParticleSystem[] smokeParticles = new ParticleSystem[4];
         [SerializeField] ParticleSystem[] heatParticles = new ParticleSystem[4];
-        [SerializeField] TrailRenderer[] smokeRibbons = new TrailRenderer[4];
-        [SerializeField] TrailRenderer[] heatRibbons = new TrailRenderer[4];
+        [SerializeField] ParticleSystem[] groundWashParticles = new ParticleSystem[4];
+        [SerializeField] RibbonTrail[] ribbons = new RibbonTrail[4];
+        [SerializeField] RibbonTrail[] wingtipVortices = new RibbonTrail[4];
         [SerializeField] Renderer[] teamPaint = new Renderer[0];
         [SerializeField] Renderer[] teamAccents = new Renderer[4];
+        [SerializeField] Renderer[] nozzleGlows = new Renderer[0];
+        [SerializeField] ArtDirectionProfile artDirection;
+        [SerializeField] Transform[] actuatorAnchors = new Transform[0];
+        [SerializeField] Transform[] actuatorAttaches = new Transform[0];
+        [SerializeField] Transform[] actuatorBarrels = new Transform[0];
+        [SerializeField] Transform[] actuatorPistons = new Transform[0];
 
         [Header("Armor fit")]
         [SerializeField, Range(0.5f, 0.9f)] float shoulderBladeHeight = 0.74f;
@@ -38,9 +45,12 @@ namespace Tarsiege
         [SerializeField] JetpackMotionState motionState;
 
         [Header("Beauty smoke")]
-        [SerializeField, Min(0.1f)] float smokeLifetime = 4.2f;
+        [SerializeField, Min(0.1f)] float smokeLifetime = 5f;
         [SerializeField, Range(0.05f, 1f)] float smokeOpacity = 0.72f;
         [SerializeField, Min(0f)] float smokeRate = 42f;
+
+        [Header("Ribbon performance")]
+        [SerializeField, Min(10f)] float maxRibbonDistance = 90f;
 
         PlayerMotor _motor;
         PlayerAvatar _avatar;
@@ -57,7 +67,11 @@ namespace Tarsiege
         float _motionCharacter;
         Team _appliedTeam = (Team)(-1);
         MaterialPropertyBlock _propertyBlock;
+        Camera _viewCamera;
         JetpackPoleSolver _solver;
+        int[] _nozzleGlowPodIndices;
+        Color _accentHdr = new Color(0.04f, 0.75f, 1f, 1f);
+        Color _displayAccent = new Color(0.04f, 0.75f, 1f, 1f);
 
         public int PodCount => podPivots != null ? podPivots.Length : 0;
         public float SmokeLifetime => smokeLifetime;
@@ -67,6 +81,13 @@ namespace Tarsiege
         public string ArmorTier => _armorTier;
         public Transform JetpackRoot => jetpackRoot;
         public int PaintedPanelCount => teamPaint != null ? teamPaint.Length : 0;
+        public int ActuatorCount => actuatorAnchors != null ? actuatorAnchors.Length : 0;
+        public int GroundWashCount => groundWashParticles != null
+            ? groundWashParticles.Length : 0;
+        public int WingtipVortexCount => wingtipVortices != null
+            ? wingtipVortices.Length : 0;
+        public int NozzleGlowCount => nozzleGlows != null ? nozzleGlows.Length : 0;
+        public float MaxRibbonDistance => maxRibbonDistance;
 
         /// <summary>Immediate refresh hook for team swaps and loadout previews.</summary>
         public void RefreshTeamMaterials()
@@ -81,24 +102,39 @@ namespace Tarsiege
             Transform[] pivots,
             ParticleSystem[] smoke,
             ParticleSystem[] heat,
-            TrailRenderer[] ribbons,
-            TrailRenderer[] cores,
+            ParticleSystem[] groundWash,
+            RibbonTrail[] ribbonTrails,
+            RibbonTrail[] vortices,
             Renderer[] paint,
             Renderer[] accents,
+            Renderer[] glowRenderers,
             JetpackMotionState state,
-            JetpackPostureSet postures)
+            JetpackPostureSet postures,
+            ArtDirectionProfile profile,
+            Transform[] anchors,
+            Transform[] attaches,
+            Transform[] barrels,
+            Transform[] pistons)
         {
             jetpackRoot = root;
             podPivots = pivots;
             smokeParticles = smoke;
             heatParticles = heat;
-            smokeRibbons = ribbons;
-            heatRibbons = cores;
+            groundWashParticles = groundWash;
+            ribbons = ribbonTrails;
+            wingtipVortices = vortices;
             teamPaint = paint;
             teamAccents = accents;
+            nozzleGlows = glowRenderers;
             motionState = state;
             postureSet = postures;
+            artDirection = profile;
+            actuatorAnchors = anchors;
+            actuatorAttaches = attaches;
+            actuatorBarrels = barrels;
+            actuatorPistons = pistons;
             CacheRestPose();
+            CacheGroundEffectBindings();
         }
 
         void Awake()
@@ -106,7 +142,11 @@ namespace Tarsiege
             _motor = GetComponent<PlayerMotor>();
             _avatar = GetComponent<PlayerAvatar>();
             _propertyBlock = new MaterialPropertyBlock();
+            if (artDirection == null)
+                artDirection = Resources.Load<ArtDirectionProfile>(
+                    "Data/Presentation/ArtDirection");
             CacheRestPose();
+            CacheGroundEffectBindings();
             EnsureSolver();
         }
 
@@ -160,7 +200,13 @@ namespace Tarsiege
                 postureSet = Resources.Load<JetpackPostureSet>(
                     "Data/Presentation/JetpackPostures");
             if (motionState != null)
-                motionState.Configure(jetpackRoot);
+            {
+                Transform[] nozzles = new Transform[4];
+                for (int i = 0; i < nozzles.Length; i++)
+                    nozzles[i] = ribbons != null && i < ribbons.Length &&
+                        ribbons[i] != null ? ribbons[i].transform.parent : null;
+                motionState.Configure(jetpackRoot, nozzles);
+            }
             if (jetpackRoot == null || podPivots == null ||
                 postureSet == null)
                 return;
@@ -169,6 +215,9 @@ namespace Tarsiege
                 _solver = new JetpackPoleSolver();
             _solver.Configure(
                 jetpackRoot, podPivots, postureSet, _dormantPositions);
+            _solver.ConfigureActuators(
+                actuatorAnchors, actuatorAttaches,
+                actuatorBarrels, actuatorPistons);
         }
 
 
@@ -201,6 +250,8 @@ namespace Tarsiege
             SetArmorModelVisibility();
             ApplyProfileGeometry();
             BindUpperBackMount();
+            if (_solver != null && jetpackRoot != null)
+                _solver.SetRootRestRotation(jetpackRoot.localRotation);
         }
 
         void ResolveUpperBackBones()
@@ -332,6 +383,7 @@ namespace Tarsiege
             bool thrusting = _motor.Jetting;
             bool airBraking = !thrusting && _motor.Diving;
             SetEmission(thrusting || airBraking, false);
+            DriveGroundEffect(thrusting || _motor.Skiing || airBraking);
         }
 
         static Transform FindDeep(Transform root, string name)
@@ -349,8 +401,153 @@ namespace Tarsiege
 
             DriveParticles(smokeParticles, emitting, clear, smokeRate * intensity);
             DriveParticles(heatParticles, emitting, clear, 52f * intensity);
-            DriveTrails(smokeRibbons, emitting);
-            DriveTrails(heatRibbons, emitting);
+            if (ribbons == null) return;
+            float speed01 = motionState != null ? motionState.Current.speed01 : 0f;
+            Vector3 velocity = _motor != null ? _motor.Velocity : Vector3.zero;
+            Vector3 exhaustDirection = FlatDirectionTowardCamera();
+            bool ribbonsInRange = RibbonsInRange();
+            bool ribbonEmission = ribbonsInRange &&
+                (emitting || (_motor != null && _motor.Skiing));
+            foreach (RibbonTrail ribbon in ribbons)
+            {
+                if (ribbon == null) continue;
+                Transform emitter = ribbon.transform.parent;
+                if (emitter != null)
+                    emitter.rotation = Quaternion.LookRotation(
+                        exhaustDirection, Vector3.up);
+                ribbon.SetMotion(speed01, velocity, exhaustDirection);
+                ribbon.SetEmitting(ribbonEmission, clear || !ribbonsInRange);
+            }
+
+            if (wingtipVortices == null) return;
+            bool vortexEmission = motionState != null &&
+                motionState.Current.posture == JetpackPosture.Ski &&
+                speed01 >= 0.72f && ribbonsInRange;
+            foreach (RibbonTrail vortex in wingtipVortices)
+            {
+                if (vortex == null) continue;
+                vortex.SetMotion(speed01, velocity, exhaustDirection);
+                vortex.SetEmitting(vortexEmission, clear);
+            }
+        }
+
+        bool RibbonsInRange()
+        {
+            if (_viewCamera == null) _viewCamera = Camera.main;
+            if (_viewCamera == null) return true;
+            return (_viewCamera.transform.position - transform.position).sqrMagnitude <=
+                maxRibbonDistance * maxRibbonDistance;
+        }
+
+        void CacheGroundEffectBindings()
+        {
+            int count = nozzleGlows != null ? nozzleGlows.Length : 0;
+            _nozzleGlowPodIndices = new int[count];
+            for (int glowIndex = 0; glowIndex < count; glowIndex++)
+            {
+                _nozzleGlowPodIndices[glowIndex] = -1;
+                Renderer glow = nozzleGlows[glowIndex];
+                if (glow == null || podPivots == null) continue;
+                for (int pod = 0; pod < podPivots.Length; pod++)
+                {
+                    if (podPivots[pod] != null &&
+                        glow.transform.IsChildOf(podPivots[pod]))
+                    {
+                        _nozzleGlowPodIndices[glowIndex] = pod;
+                        break;
+                    }
+                }
+            }
+        }
+
+        void DriveGroundEffect(bool active)
+        {
+            if (motionState == null) return;
+            JetpackMotionState.Snapshot motion = motionState.Current;
+            float[] proximity = motion.nozzleGroundProx;
+            if (proximity == null || proximity.Length < 4) return;
+
+            if (ribbons != null)
+                for (int i = 0; i < ribbons.Length; i++)
+                    if (ribbons[i] != null)
+                        ribbons[i].SetGroundEffect(i < proximity.Length
+                            ? proximity[i] : 0f);
+
+            if (groundWashParticles != null)
+            {
+                for (int i = 0; i < groundWashParticles.Length; i++)
+                {
+                    ParticleSystem wash = groundWashParticles[i];
+                    if (wash == null) continue;
+                    float ground = i < proximity.Length ? proximity[i] : 0f;
+                    bool hit = motion.nozzleGroundHits != null &&
+                        i < motion.nozzleGroundHits.Length &&
+                        motion.nozzleGroundHits[i];
+                    if (hit && motion.nozzleGroundPoints != null &&
+                        motion.nozzleGroundNormals != null)
+                    {
+                        Vector3 normal = motion.nozzleGroundNormals[i].normalized;
+                        wash.transform.position = motion.nozzleGroundPoints[i] +
+                            normal * 0.025f;
+                        Vector3 up = Mathf.Abs(Vector3.Dot(normal, Vector3.forward)) > 0.95f
+                            ? Vector3.right : Vector3.forward;
+                        wash.transform.rotation = Quaternion.LookRotation(normal, up);
+                    }
+
+                    var emission = wash.emission;
+                    emission.rateOverTime = active && hit
+                        ? 72f * ground * ground * Mathf.Lerp(0.55f, 1.25f, motion.speed01)
+                        : 0f;
+                    if (active && hit && ground > 0.02f)
+                    {
+                        if (!wash.isPlaying) wash.Play(false);
+                    }
+                    else if (wash.isPlaying)
+                        wash.Stop(false, ParticleSystemStopBehavior.StopEmitting);
+                }
+            }
+
+            if (nozzleGlows == null || _nozzleGlowPodIndices == null) return;
+            float carve01 = motion.posture == JetpackPosture.Ski
+                ? Mathf.Clamp(motion.carve / 40f, -1f, 1f)
+                : 0f;
+            for (int i = 0; i < nozzleGlows.Length; i++)
+            {
+                Renderer glow = nozzleGlows[i];
+                int pod = i < _nozzleGlowPodIndices.Length
+                    ? _nozzleGlowPodIndices[i] : -1;
+                if (glow == null || pod < 0 || pod >= proximity.Length) continue;
+                float multiplier = GroundGlowMultiplier(
+                    proximity[pod], carve01, pod);
+                glow.GetPropertyBlock(_propertyBlock);
+                _propertyBlock.SetColor("_BaseColor", _displayAccent);
+                _propertyBlock.SetColor("_EmissionColor", _accentHdr * multiplier);
+                glow.SetPropertyBlock(_propertyBlock);
+            }
+        }
+
+        public static float GroundGlowMultiplier(
+            float proximity, float normalizedCarve, int podIndex)
+        {
+            float side = podIndex == 0 || podIndex == 2 ? -1f : 1f;
+            float inboard = Mathf.Max(0f,
+                side * Mathf.Clamp(normalizedCarve, -1f, 1f));
+            return 3.5f + Mathf.Clamp01(proximity) * 5f + inboard * 1.8f;
+        }
+
+        Vector3 FlatDirectionTowardCamera()
+        {
+            if (_viewCamera == null) _viewCamera = Camera.main;
+            Vector3 towardCamera = _viewCamera != null
+                ? _viewCamera.transform.position - transform.position
+                : -transform.forward;
+            towardCamera.y = 0f;
+            if (towardCamera.sqrMagnitude < 0.0001f)
+            {
+                towardCamera = -transform.forward;
+                towardCamera.y = 0f;
+            }
+            return towardCamera.normalized;
         }
 
         static void DriveParticles(
@@ -375,31 +572,25 @@ namespace Tarsiege
             }
         }
 
-        static void DriveTrails(TrailRenderer[] trails, bool emitting)
-        {
-            if (trails == null) return;
-            foreach (TrailRenderer trail in trails)
-                if (trail != null) trail.emitting = emitting;
-        }
-
         void ApplyTeamColor(bool force)
         {
             Team team = _avatar != null ? _avatar.team : Team.Alpha;
             if (!force && team == _appliedTeam) return;
             _appliedTeam = team;
 
-            Color paint = team == Team.Alpha
-                ? new Color(0.075f, 0.32f, 0.90f)
-                : team == Team.Beta
-                    ? new Color(0.76f, 0.055f, 0.035f)
-                    : new Color(0.82f, 0.86f, 0.90f);
-            Color accent = team == Team.Alpha
-                ? new Color(0.08f, 0.48f, 1f)
-                : team == Team.Beta
-                    ? new Color(1f, 0.08f, 0.035f)
-                    : Color.white;
-            Color hot = Color.Lerp(accent, Color.white, 0.46f);
-            Color smoke = Color.Lerp(accent, Color.white, 0.20f);
+            Color paint = artDirection != null
+                ? artDirection.ArmorPrimary(team)
+                : TeamUtil.BodyPaintColor(team);
+            Color accent = team == Team.Neutral
+                ? TeamUtil.AccentColor(team)
+                : artDirection != null
+                    ? artDirection.TeamAccent(team)
+                    : TeamUtil.AccentColor(team);
+            Color displayAccent = NormalizeHdrColor(accent);
+            _accentHdr = accent;
+            _displayAccent = displayAccent;
+            Color hot = Color.Lerp(displayAccent, Color.white, 0.46f);
+            Color smoke = Color.Lerp(displayAccent, Color.white, 0.20f);
 
             if (teamPaint != null)
             {
@@ -419,7 +610,7 @@ namespace Tarsiege
                 {
                     if (renderer == null) continue;
                     renderer.GetPropertyBlock(_propertyBlock);
-                    _propertyBlock.SetColor("_BaseColor", accent);
+                    _propertyBlock.SetColor("_BaseColor", displayAccent);
                     _propertyBlock.SetColor("_EmissionColor", accent * 3.5f);
                     renderer.SetPropertyBlock(_propertyBlock);
                 }
@@ -427,8 +618,13 @@ namespace Tarsiege
 
             TintParticles(smokeParticles, smoke, smokeOpacity, smokeLifetime);
             TintParticles(heatParticles, hot, 1f, 0f);
-            TintSmokeTrails(smokeRibbons, smoke, smokeOpacity * 0.50f, smokeLifetime);
-            TintHeatTrails(heatRibbons, hot);
+            TintParticles(groundWashParticles, displayAccent, 0.58f, 0f);
+            if (ribbons != null)
+                foreach (RibbonTrail ribbon in ribbons)
+                    if (ribbon != null) ribbon.SetTeamColor(accent);
+            if (wingtipVortices != null)
+                foreach (RibbonTrail vortex in wingtipVortices)
+                    if (vortex != null) vortex.SetTeamColor(accent);
         }
 
         static void TintParticles(
@@ -451,39 +647,6 @@ namespace Tarsiege
                 overLife.color = new ParticleSystem.MinMaxGradient(
                     TeamSmokeGradient(color, opacity));
             }
-        }
-
-        static void TintSmokeTrails(
-            TrailRenderer[] trails, Color color, float opacity, float lifetime)
-        {
-            if (trails == null) return;
-            foreach (TrailRenderer trail in trails)
-            {
-                if (trail == null) continue;
-                trail.time = lifetime;
-                trail.colorGradient = TeamSmokeGradient(color, opacity);
-            }
-        }
-
-        static void TintHeatTrails(TrailRenderer[] trails, Color color)
-        {
-            if (trails == null) return;
-            Gradient gradient = new Gradient();
-            gradient.SetKeys(
-                new[]
-                {
-                    new GradientColorKey(Color.white, 0f),
-                    new GradientColorKey(color, 0.18f),
-                    new GradientColorKey(color, 1f),
-                },
-                new[]
-                {
-                    new GradientAlphaKey(0.96f, 0f),
-                    new GradientAlphaKey(0.58f, 0.4f),
-                    new GradientAlphaKey(0f, 1f),
-                });
-            foreach (TrailRenderer trail in trails)
-                if (trail != null) trail.colorGradient = gradient;
         }
 
         static Gradient TeamSmokeGradient(Color color, float opacity)
@@ -509,6 +672,14 @@ namespace Tarsiege
         static Color WithAlpha(Color color, float alpha)
         {
             color.a = alpha;
+            return color;
+        }
+
+        static Color NormalizeHdrColor(Color color)
+        {
+            float max = Mathf.Max(color.r, Mathf.Max(color.g, color.b));
+            if (max > 1f) color /= max;
+            color.a = 1f;
             return color;
         }
     }

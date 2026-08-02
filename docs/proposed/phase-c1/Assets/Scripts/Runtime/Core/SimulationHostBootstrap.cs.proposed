@@ -1,0 +1,244 @@
+using System.Collections.Generic;
+using Tarsiege.Simulation;
+using Tarsiege.SimulationUnity;
+using UnityEngine;
+
+namespace Tarsiege
+{
+    /// <summary>
+    /// The one wall-clock read in the tick path.
+    ///
+    /// It is deliberately in the composition layer, not in the host: §C4 forbids
+    /// simulation reading <c>Time</c>, and the A2-009 rule this bundle adds forbids it in
+    /// <c>Tarsiege.Simulation.Unity</c> as well. Keeping the read here means the two
+    /// assemblies inside the boundary stay clock-free by construction rather than by
+    /// convention, and there is exactly one line to look at when asking what drives the
+    /// simulation.
+    ///
+    /// <c>deltaTime</c>, not <c>unscaledDeltaTime</c>: it is what
+    /// <c>PlayerMotor.Update</c> accumulated before this bundle, so pausing, slow motion
+    /// and <c>Time.captureDeltaTime</c> behave exactly as they did.
+    /// </summary>
+    public sealed class UnityFrameClock : ISimFrameClock
+    {
+        public double ElapsedSeconds => Time.deltaTime;
+    }
+
+    /// <summary>
+    /// Bridges <see cref="ISimDiagnostics"/> to the process-wide counters presentation and
+    /// tests already read.
+    ///
+    /// Overrun is forwarded to <c>SimulationDiagnostics</c> rather than duplicated,
+    /// because that type is already the answer to "did anything drop a tick" — a second
+    /// overrun counter would mean two numbers that disagree and no rule for which one the
+    /// gate reads.
+    /// </summary>
+    public sealed class RuntimeSimDiagnostics : ISimDiagnostics
+    {
+        readonly Dictionary<ushort, long> _counters = new Dictionary<ushort, long>();
+        readonly string _reporterName;
+        readonly int _reporterInstanceId;
+
+        public long TraceCount { get; private set; }
+
+        public RuntimeSimDiagnostics(string reporterName, int reporterInstanceId)
+        {
+            _reporterName = reporterName ?? "";
+            _reporterInstanceId = reporterInstanceId;
+        }
+
+        public void Counter(ushort metricId, long delta)
+        {
+            _counters.TryGetValue(metricId, out long current);
+            _counters[metricId] = current + delta;
+
+            if (metricId == SimMetrics.TickOverrunBacklogTicks && delta > 0L)
+                SimulationDiagnostics.ReportTickOverrun(
+                    (int)delta, _reporterInstanceId, _reporterName);
+        }
+
+        public void Trace(ushort traceId, EntityId entity, long value) => TraceCount++;
+
+        public long Total(ushort metricId)
+        {
+            _counters.TryGetValue(metricId, out long current);
+            return current;
+        }
+    }
+
+    /// <summary>
+    /// Wires the simulation host: builds the capabilities, registers the §C3 systems,
+    /// seals the schedule, and drives one tick pass per frame.
+    ///
+    /// §C1 makes <c>Tarsiege.Runtime</c> the only layer allowed to wire the others, which
+    /// is why this component — not the host — knows about avatars, motors and the wall
+    /// clock. The host knows about a pipeline and a number of seconds.
+    ///
+    /// It drives the host explicitly instead of letting the host's own <c>Update</c> run.
+    /// Unity does not order two components' <c>Update</c> callbacks, and "sync the roster,
+    /// then tick, then interpolate" has to happen in that order every frame.
+    ///
+    /// <b>Reverting this bundle is a checkbox.</b> Clear <c>driveLocalAvatars</c> and no
+    /// motor is registered, so every motor keeps its own accumulator and the pre-C1 path
+    /// runs unchanged. That is intentional: a movement change that can only be undone by a
+    /// revert is a change nobody can bisect.
+    /// </summary>
+    [DisallowMultipleComponent]
+    [RequireComponent(typeof(SimulationHost))]
+    [AddComponentMenu("Tarsiege/Simulation Host Bootstrap")]
+    public sealed class SimulationHostBootstrap : MonoBehaviour
+    {
+        /// <summary>§C3 stable system IDs. Append-only; never renumber a shipped one.</summary>
+        public const uint MovementSubstep1SystemId = 1;
+        public const uint MovementSubstep2SystemId = 2;
+        public const uint CommandIngestSystemId = 10;
+
+        /// <summary>
+        /// Commands one server tick may hold across every client. At 60 Hz send and 60 Hz
+        /// tick a client contributes one, so this is headroom for a frame that ran long,
+        /// not an acceptance window — §C16 assigns windows and rate limits to the phase
+        /// that builds reconciliation.
+        /// </summary>
+        public const int DefaultCommandQueueCapacity = 32;
+
+        /// <summary>
+        /// Where locally assigned entity IDs start. High enough that it cannot collide with
+        /// a Netcode <c>NetworkObjectId</c>, which counts up from 1. A local ID is stable
+        /// for a session and is NOT a cross-process identity; C4's lifecycle service owns
+        /// real ones.
+        /// </summary>
+        public const ulong LocalEntityIdBase = 1UL << 48;
+
+        [Tooltip("Drive every registered PlayerAvatar's motor from the host. Clear to " +
+                 "restore the pre-C1 per-motor accumulator exactly.")]
+        [SerializeField] bool driveLocalAvatars = true;
+
+        [SerializeField] int commandQueueCapacity = DefaultCommandQueueCapacity;
+
+        static SimulationHostBootstrap s_Instance;
+
+        SimulationHost _host;
+        SimCommandQueue _commands;
+        PlayerAvatarCommandApplier _applier;
+        PlayerMotorActorSet _actors;
+        RuntimeSimDiagnostics _diagnostics;
+        UnityFrameClock _clock;
+        ulong _nextLocalEntityId = LocalEntityIdBase;
+
+        /// <summary>
+        /// The process's ingress point, for the transport layer.
+        ///
+        /// A static because the transport callback that needs it has no scene reference and
+        /// runs before any composition it could be handed. It is composition state, not
+        /// simulation state — §C4 forbids the TICK reading global singletons, and nothing
+        /// inside the tick reads this. C4's lifecycle service is where the wiring becomes
+        /// session-scoped.
+        /// </summary>
+        public static SimulationHostBootstrap Instance => s_Instance;
+
+        public SimulationHost Host => _host;
+        public SimCommandQueue Commands => _commands;
+        public PlayerAvatarCommandApplier Applier => _applier;
+        public PlayerMotorActorSet Actors => _actors;
+        public RuntimeSimDiagnostics Diagnostics => _diagnostics;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() => s_Instance = null;
+
+        void Awake()
+        {
+            s_Instance = this;
+
+            _host = GetComponent<SimulationHost>();
+            _clock = new UnityFrameClock();
+            _diagnostics = new RuntimeSimDiagnostics(name, GetInstanceID());
+            _commands = new SimCommandQueue(Mathf.Max(1, commandQueueCapacity));
+            _applier = new PlayerAvatarCommandApplier();
+            _actors = new PlayerMotorActorSet();
+
+            SimContextFactory contexts =
+                SimContextFactory.CreateDefault(_host.MatchSeed, _diagnostics);
+
+            _host.Bind(contexts, _commands, _clock, _actors);
+            _host.AdvanceInUpdate = false;
+
+            _host.Register(new SimCommandIngestSystem(CommandIngestSystemId, _commands, _applier));
+            _host.Register(new SimMovementSubstepSystem(
+                MovementSubstep1SystemId, SimStage.MovementSubstep1, _actors));
+            _host.Register(new SimMovementSubstepSystem(
+                MovementSubstep2SystemId, SimStage.MovementSubstep2, _actors));
+        }
+
+        void OnDestroy()
+        {
+            _actors?.Clear();
+            if (s_Instance == this) s_Instance = null;
+        }
+
+        void Update()
+        {
+            if (_host == null) return;
+
+            if (driveLocalAvatars) AdoptRegisteredAvatars();
+            _actors.Prune();
+
+            _host.Advance(_clock.ElapsedSeconds);
+            _actors.ApplyRenderAlpha(_host.InterpolationAlpha);
+        }
+
+        /// <summary>
+        /// Binds a networked avatar to its authoritative entity ID. Called by the transport
+        /// layer on spawn, so the ID the server routes commands to is the ID the host
+        /// advances.
+        /// </summary>
+        public bool RegisterAvatar(EntityId entity, PlayerAvatar avatar)
+        {
+            if (avatar == null || _applier == null) return false;
+
+            bool routed = _applier.Register(entity, avatar);
+            bool driven = avatar.motor != null && _actors.Add(entity, avatar.motor);
+            return routed || driven;
+        }
+
+        public bool UnregisterAvatar(PlayerAvatar avatar)
+        {
+            if (avatar == null || _applier == null) return false;
+
+            bool routed = _applier.Unregister(avatar);
+            bool driven = avatar.motor != null && _actors.Remove(avatar.motor);
+            return routed || driven;
+        }
+
+        /// <summary>
+        /// Adopts avatars that nobody registered — the offline sandbox, where there is no
+        /// transport to assign an entity ID. Adds only; a body that goes away is dropped by
+        /// <c>Prune</c> when it is destroyed, and one that is merely disabled reports
+        /// <c>IsActive == false</c> and is skipped, which is what the motor's own
+        /// <c>enabled</c> flag meant before this bundle.
+        ///
+        /// A process with a launch role adopts nothing: there, authority decides which
+        /// bodies simulate, and it says so by calling <see cref="RegisterAvatar"/>. That is
+        /// the same boundary <c>PlayerMotor.Awake</c> already draws when it disables itself
+        /// under a launch role, and drawing it in one more place keeps the B1 evidence runs
+        /// measuring what they measured before this bundle.
+        /// </summary>
+        void AdoptRegisteredAvatars()
+        {
+            if (Networking.LaunchConfigProvider.Current.Role != Networking.LaunchRole.None) return;
+
+            List<PlayerAvatar> avatars = RegistryOf<PlayerAvatar>.Items;
+            for (int i = 0; i < avatars.Count; i++)
+            {
+                PlayerAvatar avatar = avatars[i];
+                if (avatar == null || avatar.motor == null) continue;
+                if (_actors.Contains(avatar.motor)) continue;
+
+                var entity = new EntityId(_nextLocalEntityId);
+                if (!_actors.Add(entity, avatar.motor)) continue;
+
+                _nextLocalEntityId++;
+                _applier.Register(entity, avatar);
+            }
+        }
+    }
+}

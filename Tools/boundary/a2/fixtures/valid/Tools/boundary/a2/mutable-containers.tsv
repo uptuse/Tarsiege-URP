@@ -1,0 +1,36 @@
+# mutable-containers.tsv — A2-002. Types whose contents are mutable even when the
+# field holding them is `readonly`.
+#
+# `readonly` in C# pins the BINDING, not the object. `readonly List<T> _x` is a field
+# that can never point at a different list and a list whose contents change on every
+# tick. §C6 classifies simulation STATE, so that field carries exactly as much state as
+# `List<T> _x` does, and the gate used to skip it because of a keyword that says
+# nothing about the state.
+#
+# So: a field is classifiable mutable state when it is neither `const` nor `readonly`,
+# OR when it is `readonly` and its type matches a row below. An immutable holder
+# (ReadOnlyMemory, ImmutableArray, IReadOnlyList, string) matches nothing here and is
+# still exempt — which is why this is an explicit allowlist of mutable containers
+# rather than "any generic type".
+#
+# Patterns are POSIX extended regular expressions matched against the declared type
+# text as the scanner recorded it. Each is checked for compilability before use; one
+# that does not compile is a rule that could not run, not a rule that passed.
+#
+# The leading (^|[^A-Za-z0-9_]) is load-bearing. Without it `Dictionary<` also matches
+# `ReadOnlyDictionary<`, and the gate would fire on precisely the immutable wrapper
+# somebody reached for to make the field safe.
+#
+# Format: id <TAB> pattern <TAB> what
+
+id	pattern	what
+
+array	\[[ \t]*,*[ \t]*\]$	array — readonly pins the reference, never the elements
+list	(^|[^A-Za-z0-9_])(List|IList|LinkedList|SortedList|Collection|ObservableCollection)[ \t]*<	list
+dictionary	(^|[^A-Za-z0-9_])(Dictionary|IDictionary|SortedDictionary|ConcurrentDictionary)[ \t]*<	dictionary
+set	(^|[^A-Za-z0-9_])(HashSet|ISet|SortedSet)[ \t]*<	set
+queue	(^|[^A-Za-z0-9_])(Queue|Stack|ConcurrentQueue|ConcurrentStack|ConcurrentBag)[ \t]*<	queue or stack
+collection	(^|[^A-Za-z0-9_])ICollection[ \t]*<	mutable collection interface
+buffer	(^|[^A-Za-z0-9_])(Memory|ArraySegment)[ \t]*<	mutable buffer view
+builder	(^|[^A-Za-z0-9_])StringBuilder([^A-Za-z0-9_]|$)	mutable text buffer
+untyped	(^|[^A-Za-z0-9_])(ArrayList|Hashtable)([^A-Za-z0-9_]|$)	untyped mutable collection

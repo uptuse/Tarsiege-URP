@@ -1,0 +1,204 @@
+using System.Reflection;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace Tarsiege.Tests
+{
+    public sealed class RibbonTrailTests
+    {
+        const BindingFlags PrivateInstance =
+            BindingFlags.Instance | BindingFlags.NonPublic;
+
+        [Test]
+        public void ValueNoiseIsDeterministicAndAnalyticDerivativeMatchesFiniteDifference()
+        {
+            Vector3 p = new Vector3(1.234f, -5.678f, 9.1011f);
+            NoiseUtil.Sample sample = NoiseUtil.ValueWithDerivative(p, 42u);
+            Assert.AreEqual(sample.value, NoiseUtil.Value3D(p, 42u));
+            Assert.AreNotEqual(sample.value, NoiseUtil.Value3D(p, 43u));
+
+            const float epsilon = 0.001f;
+            Vector3 finite = new Vector3(
+                (NoiseUtil.Value3D(p + Vector3.right * epsilon, 42u) -
+                 NoiseUtil.Value3D(p - Vector3.right * epsilon, 42u)) / (2f * epsilon),
+                (NoiseUtil.Value3D(p + Vector3.up * epsilon, 42u) -
+                 NoiseUtil.Value3D(p - Vector3.up * epsilon, 42u)) / (2f * epsilon),
+                (NoiseUtil.Value3D(p + Vector3.forward * epsilon, 42u) -
+                 NoiseUtil.Value3D(p - Vector3.forward * epsilon, 42u)) / (2f * epsilon));
+            Assert.That(Vector3.Distance(sample.derivative, finite), Is.LessThan(0.003f));
+        }
+
+        [Test]
+        public void CurlFieldIsNumericallyDivergenceFree()
+        {
+            Vector3 p = new Vector3(3.14f, 2.72f, -1.41f);
+            const float epsilon = 0.002f;
+            float divergence =
+                (NoiseUtil.CurlNoise(p + Vector3.right * epsilon, 9u).x -
+                 NoiseUtil.CurlNoise(p - Vector3.right * epsilon, 9u).x +
+                 NoiseUtil.CurlNoise(p + Vector3.up * epsilon, 9u).y -
+                 NoiseUtil.CurlNoise(p - Vector3.up * epsilon, 9u).y +
+                 NoiseUtil.CurlNoise(p + Vector3.forward * epsilon, 9u).z -
+                 NoiseUtil.CurlNoise(p - Vector3.forward * epsilon, 9u).z) /
+                (2f * epsilon);
+            Assert.That(Mathf.Abs(divergence), Is.LessThan(0.02f));
+        }
+
+        [Test]
+        public void CoreAndEnvelopeShareCentersAndRecolorLiveWithSpeed()
+        {
+            var root = new GameObject("RibbonTest");
+            try
+            {
+                root.transform.position = new Vector3(3f, 2f, -4f);
+                root.transform.rotation = Quaternion.Euler(17f, 38f, -11f);
+                root.transform.localScale = new Vector3(0.8f, 1.2f, 0.9f);
+                var envelopeFilter = root.AddComponent<MeshFilter>();
+                var envelopeRenderer = root.AddComponent<MeshRenderer>();
+                var coreObject = new GameObject("Core");
+                coreObject.transform.SetParent(root.transform, false);
+                var coreFilter = coreObject.AddComponent<MeshFilter>();
+                var coreRenderer = coreObject.AddComponent<MeshRenderer>();
+                var ribbon = root.AddComponent<RibbonTrail>();
+                ribbon.Configure(
+                    envelopeFilter, envelopeRenderer, coreFilter, coreRenderer);
+
+                Invoke(ribbon, "EnsureMeshes");
+                ribbon.SetTeamColor(new Color(0.05f, 4.5f, 6f));
+                ribbon.SetMotion(0f, Vector3.zero);
+                Vector3[] points =
+                {
+                    root.transform.TransformPoint(new Vector3(0f, 0f, 0f)),
+                    root.transform.TransformPoint(new Vector3(0f, 0f, 0.5f)),
+                    root.transform.TransformPoint(new Vector3(0.2f, 0.1f, 1f)),
+                };
+                Invoke(ribbon, "Append", points[0], 0f);
+                Invoke(ribbon, "Append", points[1], 1f);
+                Invoke(ribbon, "Append", points[2], 2f);
+                Invoke(ribbon, "BuildMeshes", 2f);
+
+                Vector3[] envelope = ribbon.EnvelopeMesh.vertices;
+                Vector3[] core = ribbon.CoreMesh.vertices;
+                int renderedPointCount =
+                    (points.Length - 1) * ribbon.CurveSubdivisions + 1;
+                Assert.AreEqual(renderedPointCount * 2, envelope.Length);
+                Assert.AreEqual(envelope.Length, core.Length);
+                for (int i = 0; i < envelope.Length; i += 2)
+                {
+                    Vector3 envelopeCenter =
+                        (envelope[i] + envelope[i + 1]) * 0.5f;
+                    Vector3 coreCenter = (core[i] + core[i + 1]) * 0.5f;
+                    Assert.That(Vector3.Distance(envelopeCenter, coreCenter),
+                        Is.LessThan(0.00001f));
+                }
+                for (int pointIndex = 0; pointIndex < points.Length; pointIndex++)
+                {
+                    int vertex = pointIndex == points.Length - 1
+                        ? envelope.Length - 2
+                        : pointIndex * ribbon.CurveSubdivisions * 2;
+                    Vector3 center =
+                        (envelope[vertex] + envelope[vertex + 1]) * 0.5f;
+                    Assert.That(Vector3.Distance(
+                        root.transform.TransformPoint(center), points[pointIndex]),
+                        Is.LessThan(0.0001f),
+                        "World-space point was transformed by the emitter twice.");
+                }
+
+                float maxCornerAngle = 0f;
+                Vector3 previousDirection = Vector3.zero;
+                for (int i = 2; i < envelope.Length; i += 2)
+                {
+                    Vector3 previousCenter =
+                        (envelope[i - 2] + envelope[i - 1]) * 0.5f;
+                    Vector3 center = (envelope[i] + envelope[i + 1]) * 0.5f;
+                    Vector3 direction = (center - previousCenter).normalized;
+                    if (previousDirection.sqrMagnitude > 0f)
+                        maxCornerAngle = Mathf.Max(maxCornerAngle,
+                            Vector3.Angle(previousDirection, direction));
+                    previousDirection = direction;
+                }
+                Assert.That(maxCornerAngle, Is.LessThan(8f),
+                    "Rendered ribbon contains a visible polyline corner.");
+
+                Color[] lowSpeed = ribbon.EnvelopeMesh.colors;
+                Assert.That(ColorDistance(lowSpeed[0], lowSpeed[lowSpeed.Length - 2]),
+                    Is.LessThan(0.001f));
+                ribbon.SetMotion(1f, Vector3.zero);
+                Invoke(ribbon, "BuildMeshes", 2.25f);
+                Color[] highSpeed = ribbon.EnvelopeMesh.colors;
+                Assert.That(ColorDistance(highSpeed[0], highSpeed[1]), Is.GreaterThan(0.01f));
+                Assert.That(ColorDistance(
+                    highSpeed[0], highSpeed[highSpeed.Length - 2]), Is.GreaterThan(0.05f));
+                Assert.Greater(ribbon.EnvelopeMesh.bounds.size.magnitude, 0.9f);
+
+                // Expiring the oldest point shrinks every vertex channel and the
+                // retained triangle buffer coherently (Unity validates this order).
+                Invoke(ribbon, "RetireExpired", 5.5f);
+                Invoke(ribbon, "BuildMeshes", 5.5f);
+                int remainingVertexCount = (ribbon.CurveSubdivisions + 1) * 2;
+                Assert.AreEqual(remainingVertexCount, ribbon.EnvelopeMesh.vertexCount);
+                Assert.AreEqual(remainingVertexCount, ribbon.CoreMesh.vertexCount);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void EmitsAlongFlatRearwardHeadingWithWiderLayersAndNoUpwardBias()
+        {
+            var root = new GameObject("RibbonHeadingTest");
+            try
+            {
+                root.transform.rotation = Quaternion.Euler(23f, -41f, 17f);
+                var envelopeFilter = root.AddComponent<MeshFilter>();
+                var envelopeRenderer = root.AddComponent<MeshRenderer>();
+                var coreObject = new GameObject("Core");
+                coreObject.transform.SetParent(root.transform, false);
+                var coreFilter = coreObject.AddComponent<MeshFilter>();
+                var coreRenderer = coreObject.AddComponent<MeshRenderer>();
+                var ribbon = root.AddComponent<RibbonTrail>();
+                ribbon.Configure(
+                    envelopeFilter, envelopeRenderer, coreFilter, coreRenderer);
+
+                Vector3 inheritedVelocity = new Vector3(2f, -3f, 5f);
+                Vector3 flatRearward = new Vector3(-0.6f, 0f, -0.8f);
+                ribbon.SetMotion(0.5f, inheritedVelocity, flatRearward);
+                Invoke(ribbon, "EnsureMeshes");
+                Invoke(ribbon, "Append", root.transform.position, 0f);
+
+                var points = (RibbonTrail.Point[])typeof(RibbonTrail)
+                    .GetField("_points", PrivateInstance).GetValue(ribbon);
+                Vector3 nozzleRelativeVelocity = points[0].emitVelocity;
+                Assert.That(nozzleRelativeVelocity.magnitude,
+                    Is.EqualTo(ribbon.ExhaustSpeed).Within(0.0001f));
+                Assert.That(Vector3.Angle(
+                    flatRearward, nozzleRelativeVelocity),
+                    Is.EqualTo(0f).Within(0.001f));
+                Assert.That(nozzleRelativeVelocity.y, Is.EqualTo(0f).Within(0.0001f));
+                Assert.That(ribbon.Buoyancy, Is.EqualTo(0f).Within(0.0001f));
+                Assert.That(ribbon.EnvelopeWidth, Is.EqualTo(0.51f).Within(0.0001f));
+                Assert.That(ribbon.CoreWidth, Is.EqualTo(0.0825f).Within(0.0001f));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        static void Invoke(object target, string method, params object[] arguments)
+        {
+            MethodInfo info = target.GetType().GetMethod(method, PrivateInstance);
+            Assert.IsNotNull(info, "Missing test target method " + method);
+            info.Invoke(target, arguments);
+        }
+
+        static float ColorDistance(Color a, Color b)
+        {
+            Vector3 av = new Vector3(a.r, a.g, a.b);
+            Vector3 bv = new Vector3(b.r, b.g, b.b);
+            return Vector3.Distance(av, bv);
+        }
+    }
+}

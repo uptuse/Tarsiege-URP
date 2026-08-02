@@ -28,18 +28,130 @@ namespace Tarsiege.EditorBuild
             _uvMode = uvMode;
         }
 
-        public Mesh Build(string name)
+        public Mesh Build(string name, float smoothingAngleDeg = 180f)
         {
             var mesh = new Mesh { name = name };
-            if (_v.Count > 65000)
+            if (_v.Count > 65000 ||
+                (smoothingAngleDeg < 179.999f && _t.Count > 65000))
                 mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
-            mesh.SetVertices(_v);
-            mesh.SetUVs(0, _uv);
-            mesh.SetTriangles(_t, 0);
-            mesh.RecalculateNormals();
+            if (smoothingAngleDeg >= 179.999f)
+            {
+                mesh.SetVertices(_v);
+                mesh.SetUVs(0, _uv);
+                mesh.SetTriangles(_t, 0);
+                mesh.RecalculateNormals();
+            }
+            else
+            {
+                BuildWithSmoothingAngle(mesh, smoothingAngleDeg);
+            }
             mesh.RecalculateTangents();
             mesh.RecalculateBounds();
             return mesh;
+        }
+
+        readonly struct PositionKey : System.IEquatable<PositionKey>
+        {
+            const float Quantize = 100000f;
+            readonly int _x;
+            readonly int _y;
+            readonly int _z;
+
+            public PositionKey(Vector3 value)
+            {
+                _x = Mathf.RoundToInt(value.x * Quantize);
+                _y = Mathf.RoundToInt(value.y * Quantize);
+                _z = Mathf.RoundToInt(value.z * Quantize);
+            }
+
+            public bool Equals(PositionKey other) =>
+                _x == other._x && _y == other._y && _z == other._z;
+            public override bool Equals(object obj) =>
+                obj is PositionKey other && Equals(other);
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int hash = _x;
+                    hash = hash * 397 ^ _y;
+                    return hash * 397 ^ _z;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Builds one vertex per triangle corner, then welds only the normal field
+        /// across coincident positions whose incident faces fall inside the supplied
+        /// angle. Geometry and UV seams remain untouched, while sharp loft stations
+        /// gain the split normals needed for a stable machined highlight line.
+        /// </summary>
+        void BuildWithSmoothingAngle(Mesh mesh, float smoothingAngleDeg)
+        {
+            int faceCount = _t.Count / 3;
+            var faceNormals = new Vector3[faceCount];
+            var faceAreaNormals = new Vector3[faceCount];
+            var incidentFaces = new Dictionary<PositionKey, List<int>>();
+
+            for (int face = 0; face < faceCount; face++)
+            {
+                int tri = face * 3;
+                Vector3 a = _v[_t[tri]];
+                Vector3 b = _v[_t[tri + 1]];
+                Vector3 c = _v[_t[tri + 2]];
+                Vector3 areaNormal = Vector3.Cross(b - a, c - a);
+                faceAreaNormals[face] = areaNormal;
+                faceNormals[face] = areaNormal.sqrMagnitude > 0.0000000001f
+                    ? areaNormal.normalized
+                    : Vector3.up;
+
+                for (int corner = 0; corner < 3; corner++)
+                {
+                    var key = new PositionKey(_v[_t[tri + corner]]);
+                    if (!incidentFaces.TryGetValue(key, out List<int> faces))
+                    {
+                        faces = new List<int>(6);
+                        incidentFaces.Add(key, faces);
+                    }
+                    if (faces.Count == 0 || faces[faces.Count - 1] != face)
+                        faces.Add(face);
+                }
+            }
+
+            float minDot = Mathf.Cos(
+                Mathf.Clamp(smoothingAngleDeg, 0f, 180f) * Mathf.Deg2Rad);
+            var vertices = new List<Vector3>(_t.Count);
+            var uvs = new List<Vector2>(_t.Count);
+            var normals = new List<Vector3>(_t.Count);
+            var triangles = new int[_t.Count];
+
+            for (int corner = 0; corner < _t.Count; corner++)
+            {
+                int source = _t[corner];
+                int face = corner / 3;
+                Vector3 position = _v[source];
+                Vector3 normal = Vector3.zero;
+                List<int> neighbours = incidentFaces[new PositionKey(position)];
+                for (int i = 0; i < neighbours.Count; i++)
+                {
+                    int neighbour = neighbours[i];
+                    if (Vector3.Dot(faceNormals[face], faceNormals[neighbour]) >= minDot)
+                        normal += faceAreaNormals[neighbour];
+                }
+                if (normal.sqrMagnitude < 0.0000000001f)
+                    normal = faceNormals[face];
+                else
+                    normal.Normalize();
+
+                vertices.Add(position);
+                uvs.Add(source < _uv.Count ? _uv[source] : Vector2.zero);
+                normals.Add(normal);
+                triangles[corner] = corner;
+            }
+
+            mesh.SetVertices(vertices);
+            mesh.SetUVs(0, uvs);
+            mesh.SetNormals(normals);
+            mesh.SetTriangles(triangles, 0);
         }
 
         // ------------------------------------------------------------ primitives
@@ -235,6 +347,50 @@ namespace Tarsiege.EditorBuild
         public void Lathe(Matrix4x4 m, Vector2[] profile, int segments) =>
             ArcLathe(m, profile, segments, 0f, 360f);
 
+        /// <summary>Controlled low-sided dome around local Y, optionally flat-capped at the equator.</summary>
+        public void Hemisphere(Matrix4x4 m, float radius, int segments = 12,
+                               int rings = 3, bool upper = true, bool capped = true)
+        {
+            rings = Mathf.Max(2, rings);
+            var profile = new Vector2[rings + 1 + (capped ? 1 : 0)];
+            float sign = upper ? 1f : -1f;
+            for (int i = 0; i <= rings; i++)
+            {
+                float angle = i / (float)rings * Mathf.PI * 0.5f;
+                profile[i] = new Vector2(
+                    Mathf.Sin(angle) * radius,
+                    Mathf.Cos(angle) * radius * sign);
+            }
+            if (capped) profile[profile.Length - 1] = Vector2.zero;
+            Lathe(m, profile, Mathf.Max(6, segments));
+        }
+
+        /// <summary>Low-sided capsule around local Y with a controlled lathed profile.</summary>
+        public void Capsule(Matrix4x4 m, float radius, float cylinderHeight,
+                            int segments = 12, int domeRings = 3)
+        {
+            domeRings = Mathf.Max(2, domeRings);
+            float half = Mathf.Max(0f, cylinderHeight) * 0.5f;
+            var profile = new Vector2[domeRings * 2 + 2];
+            int cursor = 0;
+            for (int i = 0; i <= domeRings; i++)
+            {
+                float angle = -Mathf.PI * 0.5f +
+                              i / (float)domeRings * Mathf.PI * 0.5f;
+                profile[cursor++] = new Vector2(
+                    Mathf.Cos(angle) * radius,
+                    -half + Mathf.Sin(angle) * radius);
+            }
+            for (int i = 0; i <= domeRings; i++)
+            {
+                float angle = i / (float)domeRings * Mathf.PI * 0.5f;
+                profile[cursor++] = new Vector2(
+                    Mathf.Cos(angle) * radius,
+                    half + Mathf.Sin(angle) * radius);
+            }
+            Lathe(m, profile, Mathf.Max(6, segments));
+        }
+
         /// <summary>
         /// Partial surface of revolution: Lathe restricted to
         /// [startDeg, startDeg + sweepDeg]. Open ends are left uncapped — the
@@ -424,6 +580,83 @@ namespace Tarsiege.EditorBuild
                     scaleX?[0] ?? 1f, scaleY?[0] ?? 1f, rollDeg?[0] ?? 0f, start: true);
             LoftCap(spine[n - 1], right[n - 1], up[n - 1], profile,
                     scaleX?[n - 1] ?? 1f, scaleY?[n - 1] ?? 1f, rollDeg?[n - 1] ?? 0f, start: false);
+        }
+
+        /// <summary>
+        /// Loft with a compact rolled termination at each end. Two extra stations
+        /// per end ease the section from a proportionally inset cap back to the full
+        /// profile, producing a narrow specular bevel without changing the middle
+        /// silhouette or requiring a bespoke profile.
+        /// </summary>
+        public void LoftRolledEnds(
+            Vector3[] spine,
+            Vector2[] profile,
+            float chamfer,
+            float[] scaleX = null,
+            float[] scaleY = null,
+            float[] rollDeg = null,
+            bool capEnds = true)
+        {
+            if (spine == null || spine.Length < 2 || profile == null ||
+                profile.Length < 3 || chamfer <= 0f)
+            {
+                Loft(spine, profile, scaleX, scaleY, rollDeg, capEnds);
+                return;
+            }
+
+            int n = spine.Length;
+            float startLength = (spine[1] - spine[0]).magnitude;
+            float endLength = (spine[n - 1] - spine[n - 2]).magnitude;
+            float rolled = Mathf.Min(chamfer,
+                Mathf.Min(startLength, endLength) * 0.28f);
+            Vector3 startDirection = (spine[1] - spine[0]).normalized;
+            Vector3 endDirection = (spine[n - 1] - spine[n - 2]).normalized;
+
+            var rolledSpine = new Vector3[n + 4];
+            rolledSpine[0] = spine[0];
+            rolledSpine[1] = spine[0] + startDirection * (rolled * 0.38f);
+            rolledSpine[2] = spine[0] + startDirection * rolled;
+            for (int i = 1; i < n - 1; i++)
+                rolledSpine[i + 2] = spine[i];
+            rolledSpine[n + 1] = spine[n - 1] - endDirection * rolled;
+            rolledSpine[n + 2] = spine[n - 1] - endDirection * (rolled * 0.38f);
+            rolledSpine[n + 3] = spine[n - 1];
+
+            float profileRadius = 0f;
+            for (int i = 0; i < profile.Length; i++)
+                profileRadius = Mathf.Max(profileRadius, profile[i].magnitude);
+            float insetScale = profileRadius > 0.0001f
+                ? Mathf.Clamp(1f - chamfer / profileRadius, 0.58f, 0.94f)
+                : 0.82f;
+
+            var sx = new float[n + 4];
+            var sy = new float[n + 4];
+            var roll = new float[n + 4];
+            float Source(float[] values, int index) => values != null ? values[index] : 1f;
+            float SourceRoll(int index) => rollDeg != null ? rollDeg[index] : 0f;
+
+            sx[0] = Source(scaleX, 0) * insetScale;
+            sy[0] = Source(scaleY, 0) * insetScale;
+            sx[1] = Source(scaleX, 0) * Mathf.Lerp(insetScale, 1f, 0.56f);
+            sy[1] = Source(scaleY, 0) * Mathf.Lerp(insetScale, 1f, 0.56f);
+            sx[2] = Source(scaleX, 0);
+            sy[2] = Source(scaleY, 0);
+            roll[0] = roll[1] = roll[2] = SourceRoll(0);
+            for (int i = 1; i < n - 1; i++)
+            {
+                sx[i + 2] = Source(scaleX, i);
+                sy[i + 2] = Source(scaleY, i);
+                roll[i + 2] = SourceRoll(i);
+            }
+            sx[n + 1] = Source(scaleX, n - 1);
+            sy[n + 1] = Source(scaleY, n - 1);
+            sx[n + 2] = Source(scaleX, n - 1) * Mathf.Lerp(insetScale, 1f, 0.56f);
+            sy[n + 2] = Source(scaleY, n - 1) * Mathf.Lerp(insetScale, 1f, 0.56f);
+            sx[n + 3] = Source(scaleX, n - 1) * insetScale;
+            sy[n + 3] = Source(scaleY, n - 1) * insetScale;
+            roll[n + 1] = roll[n + 2] = roll[n + 3] = SourceRoll(n - 1);
+
+            Loft(rolledSpine, profile, sx, sy, roll, capEnds);
         }
 
         void LoftCap(Vector3 center, Vector3 right, Vector3 up, Vector2[] profile,

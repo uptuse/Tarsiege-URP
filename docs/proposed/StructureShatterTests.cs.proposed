@@ -1,0 +1,1018 @@
+// ---------------------------------------------------------------------------------------
+// PROPOSED CANDIDATE — not compiled, not run.
+//
+// Target path when applied: Assets/Tests/EditMode/StructureShatterTests.cs
+// Assembly: Tarsiege.Tests.EditMode (already references Tarsiege.Runtime and nunit, and
+// Assets/Scripts/Runtime/AssemblyInfo.cs already grants it InternalsVisibleTo) — so no
+// asmdef change and no AssemblyInfo change is required.
+//
+// EditMode rather than PlayMode on purpose. Every property below is a property of the
+// component's decision-making, not of PhysX: the clock is supplied by the caller through
+// StructureShatter.StepReassembly(dt), and destruction is routed through the instance
+// `destroyer` seam, so nothing here depends on a frame boundary or on a physics step.
+// That is what makes the suite deterministic. The audit's four PlayMode tests (§7) are
+// NOT included — see the notes at the foot of this file for what they still cover.
+//
+// Nothing under Assets/ was modified to produce this file.
+// ---------------------------------------------------------------------------------------
+
+using System.Collections.Generic;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace Tarsiege.Tests
+{
+    /// <summary>
+    /// Pins the durability properties from docs/MULTIPLAYER_STRUCTURE_SHATTER_AUDIT.md §5.2
+    /// through §5.9. Each test is named for the property it holds rather than the method it
+    /// calls, and carries the audit finding it regresses against.
+    ///
+    /// The component under test claims to be presentation-only. The point of most of what
+    /// follows is that the claim is now ENFORCED by the component rather than supplied by
+    /// how the art happened to be imported — so the fixtures deliberately give pieces the
+    /// colliders, child subtrees and rigs that today's assets do not have.
+    /// </summary>
+    public class StructureShatterTests
+    {
+        readonly List<GameObject> _created = new List<GameObject>();
+        readonly List<Mesh> _meshes = new List<Mesh>();
+        readonly List<StructureShatter> _shatters = new List<StructureShatter>();
+
+        /// <summary>Everything the component asked to have released, in order.</summary>
+        readonly List<Object> _released = new List<Object>();
+
+        /// <summary>Set by the deferred-destroy fixture; nothing in it is ever destroyed.</summary>
+        readonly List<Object> _deferred = new List<Object>();
+
+        [SetUp]
+        public void SetUp()
+        {
+            RegistryOf<Health>.Items.Clear();
+            _released.Clear();
+            _deferred.Clear();
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            // A stub role must never outlive the test that installed it, even though
+            // SessionControl.ResetStatics would also clear it on the next play session.
+            SessionControl.Reset();
+
+            // Bring every piece home before teardown so the component releases the meshes
+            // and bodies it generated through the seam that is still installed. Without
+            // this, a test that ends mid-detach leaks a baked Mesh for the whole session.
+            foreach (StructureShatter s in _shatters)
+                if (s != null) s.Evaluate(1f, 1f, playCues: false);
+            _shatters.Clear();
+
+            foreach (GameObject go in _created)
+                if (go != null) Object.DestroyImmediate(go);
+            _created.Clear();
+
+            foreach (Mesh m in _meshes)
+                if (m != null) Object.DestroyImmediate(m);
+            _meshes.Clear();
+
+            foreach (Object o in _deferred)
+                if (o != null) Object.DestroyImmediate(o);
+            _deferred.Clear();
+
+            RegistryOf<Health>.Items.Clear();
+        }
+
+        // ─── fixture construction ──────────────────────────────────────────────────────
+
+        GameObject NewRoot(string name)
+        {
+            var go = new GameObject(name);
+            _created.Add(go);
+            return go;
+        }
+
+        /// <summary>
+        /// A part built from the primitive cube, so <c>Renderer.localBounds</c> is real mesh
+        /// data (a unit cube) rather than something this fixture asserted into place. Size
+        /// and offset come from the transform, which is exactly the shape AutoStage has to
+        /// score correctly.
+        /// </summary>
+        GameObject MakePart(Transform parent, string name, Vector3 localPos, float scale,
+                            bool withCollider = false)
+        {
+            var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            go.name = name;
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+            go.transform.localRotation = Quaternion.identity;
+            go.transform.localScale = Vector3.one * scale;
+
+            var collider = go.GetComponent<Collider>();
+            if (!withCollider && collider != null) Object.DestroyImmediate(collider);
+
+            _created.Add(go);
+            return go;
+        }
+
+        /// <summary>
+        /// A rigged part: one bone, one quad, a valid bindpose. Enough for BakeMesh to have
+        /// something real to do, which is the whole reason FreezeSkinning exists — the
+        /// rocket/MG turret carries 104 bones and a SkinnedMeshRenderer reparented to the
+        /// world stays visually pinned to its rig.
+        ///
+        /// The bone is NOT named after the part: Collect matches on a name SUBSTRING, so a
+        /// bone called "Rigged_Bone" under a stage called "Rigged" would be claimed as a
+        /// second piece of the same stage.
+        /// </summary>
+        GameObject MakeRiggedPart(Transform parent, string name, Vector3 localPos)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+            _created.Add(go);
+
+            var bone = new GameObject("Jnt").transform;
+            bone.SetParent(go.transform, false);
+
+            var mesh = new Mesh { name = name + "_src" };
+            mesh.vertices = new[]
+            {
+                new Vector3(-0.5f, -0.5f, 0f), new Vector3(0.5f, -0.5f, 0f),
+                new Vector3(0.5f, 0.5f, 0f), new Vector3(-0.5f, 0.5f, 0f)
+            };
+            mesh.triangles = new[] { 0, 1, 2, 0, 2, 3 };
+            mesh.RecalculateNormals();
+
+            var weights = new BoneWeight[4];
+            for (int i = 0; i < weights.Length; i++)
+            {
+                weights[i].boneIndex0 = 0;
+                weights[i].weight0 = 1f;
+            }
+            mesh.boneWeights = weights;
+            mesh.bindposes = new[] { bone.worldToLocalMatrix * go.transform.localToWorldMatrix };
+            _meshes.Add(mesh);
+
+            var smr = go.AddComponent<SkinnedMeshRenderer>();
+            smr.sharedMesh = mesh;
+            smr.bones = new[] { bone };
+            smr.rootBone = bone;
+            smr.localBounds = new Bounds(Vector3.zero, Vector3.one);
+
+            return go;
+        }
+
+        /// <summary>
+        /// Attaches the component and installs the destroy seam BEFORE anything can call it.
+        ///
+        /// Collect() is called explicitly rather than left to Awake so the fixture does not
+        /// depend on whether the editor invoked the Unity callback — the tests that DO mean
+        /// to exercise Awake/OnEnable say so in their names.
+        /// </summary>
+        StructureShatter Attach(GameObject root, IEnumerable<StructureShatter.Stage> stages = null,
+                                System.Action<Object> destroyer = null)
+        {
+            if (destroyer == null) destroyer = ReleaseImmediate;
+
+            var s = root.AddComponent<StructureShatter>();
+            s.destroyer = destroyer;
+
+            s.stages = stages != null
+                ? new List<StructureShatter.Stage>(stages)
+                : new List<StructureShatter.Stage>();
+
+            s.Collect();
+            _shatters.Add(s);
+            return s;
+        }
+
+        void ReleaseImmediate(Object target)
+        {
+            _released.Add(target);
+            if (target != null) Object.DestroyImmediate(target);
+        }
+
+        static StructureShatter.Stage StageFor(string partName, float detachAt,
+                                               float launchSpeed = 3f) =>
+            new StructureShatter.Stage
+            {
+                partName = partName,
+                detachAt = detachAt,
+                launchSpeed = launchSpeed
+            };
+
+        StructureShatter.PieceView ViewFor(StructureShatter s, string partName)
+        {
+            for (int i = 0; i < s.PieceCount; i++)
+            {
+                StructureShatter.PieceView v = s.ViewOf(i);
+                if (v.Transform != null && v.Transform.name == partName) return v;
+            }
+
+            Assert.Fail("no piece named '" + partName + "' — the fixture and the stage " +
+                        "partName have drifted apart, so nothing below is testing anything.");
+            return default;
+        }
+
+        static List<string> StageNames(StructureShatter s)
+        {
+            var names = new List<string>();
+            foreach (StructureShatter.Stage stage in s.stages) names.Add(stage.partName);
+            return names;
+        }
+
+        // ═══ §5.6 — AutoStage always keeps a core (finding 4.5) ════════════════════════
+
+        /// <summary>
+        /// The regression test for the shipped bug. With keepCoreFraction 0.25 and two
+        /// parts, Mathf.RoundToInt(2 * 0.75) is 2 under round-half-to-even, so the old
+        /// Mathf.Max(1, …) shed EVERYTHING — and Generator.prefab has exactly two child
+        /// renderers (Core, Trim), so the shipped generator would have gone fully invisible
+        /// at low health while its root BoxCollider kept it shootable.
+        /// </summary>
+        [TestCase(2)]
+        [TestCase(3)]
+        [TestCase(5)]
+        [TestCase(20)]
+        public void AutoStage_KeepsACore_AtEveryPartCount(int partCount)
+        {
+            GameObject root = NewRoot("Structure" + partCount);
+            for (int i = 0; i < partCount; i++)
+                MakePart(root.transform, "Part" + i.ToString("D2"),
+                         new Vector3(i * 1.5f, 0f, 0f), 1f - i * 0.01f);
+
+            StructureShatter s = Attach(root);
+
+            Assert.GreaterOrEqual(s.stages.Count, 1,
+                "a structure with " + partCount + " parts shed nothing at all");
+            Assert.LessOrEqual(s.stages.Count, partCount - 1,
+                "a structure with " + partCount + " parts shed all of them — the documented " +
+                "guarantee is that a silhouette survives at 0 health, because the " +
+                "disabled-repairable pattern depends on the object still being there");
+        }
+
+        [Test]
+        public void AutoStage_ShedsOutermostAndSmallestFirst()
+        {
+            GameObject root = NewRoot("Structure");
+            MakePart(root.transform, "Drum", Vector3.zero, 4f);          // big, central
+            MakePart(root.transform, "Greeble", new Vector3(6f, 0f, 0f), 0.4f);  // small, far
+            MakePart(root.transform, "Strut", new Vector3(2.5f, 0f, 0f), 1f);    // mid
+
+            StructureShatter s = Attach(root);
+            List<string> order = StageNames(s);
+
+            Assert.AreEqual("Greeble", order[0],
+                "the far, small part must shed first — that is what reads as armour coming off");
+            CollectionAssert.DoesNotContain(order, "Drum",
+                "the big central drum must be the core that never sheds");
+        }
+
+        // ═══ §5.7 — the derived order is machine-independent (finding 4.6) ═════════════
+
+        /// <summary>
+        /// The first draft scored from <c>Renderer.bounds</c>, a WORLD-space AABB. Two
+        /// clients whose structure sits at a different yaw scored the same geometry
+        /// differently, so part X detached at 0.46 on one and 0.34 on the other.
+        /// </summary>
+        [Test]
+        public void AutoStage_OrderIsIndependentOfStructurePose()
+        {
+            List<string> Build(Quaternion rootRotation, Vector3 rootPosition, float rootScale)
+            {
+                GameObject root = NewRoot("Structure");
+                root.transform.SetPositionAndRotation(rootPosition, rootRotation);
+                root.transform.localScale = Vector3.one * rootScale;
+
+                MakePart(root.transform, "Hub", Vector3.zero, 3f);
+                MakePart(root.transform, "Fin", new Vector3(4f, 0.5f, 0f), 0.6f);
+                MakePart(root.transform, "Ring", new Vector3(0f, 2.2f, 0f), 1.4f);
+                MakePart(root.transform, "Vent", new Vector3(-3.5f, 0f, 1f), 0.5f);
+
+                return StageNames(Attach(root));
+            }
+
+            List<string> identity = Build(Quaternion.identity, Vector3.zero, 1f);
+            // Scale 2 rather than an arbitrary factor: a power of two round-trips exactly
+            // through TransformVector/InverseTransformVector, so a failure here is a real
+            // pose dependence rather than float noise.
+            List<string> posed = Build(Quaternion.Euler(37f, 214f, -61f),
+                                       new Vector3(120f, -8f, 900f), 2f);
+
+            CollectionAssert.AreEqual(identity, posed,
+                "the shed order changed with the structure's world pose, so two clients " +
+                "would disagree about which plate comes off at which health fraction");
+        }
+
+        /// <summary>
+        /// BaseStructureForge imports with importAnimation:true, so a rotator can be at a
+        /// different angle on every machine by the time anything reads it. Rotating a part
+        /// must not reorder anything: localBounds is mesh data, and rotating a vector does
+        /// not change its magnitude.
+        /// </summary>
+        [Test]
+        public void AutoStage_OrderIsIndependentOfAnimatedChildPose()
+        {
+            List<string> Build(Quaternion rotatorPose)
+            {
+                GameObject root = NewRoot("Structure");
+                MakePart(root.transform, "Hub", Vector3.zero, 3f);
+                MakePart(root.transform, "Fin", new Vector3(4f, 0.5f, 0f), 0.6f);
+                GameObject rotator = MakePart(root.transform, "Ring", new Vector3(0f, 2.2f, 0f), 1.4f);
+                rotator.transform.localRotation = rotatorPose;
+                MakePart(root.transform, "Vent", new Vector3(-3.5f, 0f, 1f), 0.5f);
+
+                return StageNames(Attach(root));
+            }
+
+            CollectionAssert.AreEqual(Build(Quaternion.identity),
+                                      Build(Quaternion.Euler(0f, 47f, 13f)),
+                "an animated part's current angle changed the derived shed order");
+        }
+
+        /// <summary>
+        /// List.Sort is an unstable introsort, so exact ties were previously resolved by
+        /// whatever the partition happened to do. Ordinal name then hierarchy index gives a
+        /// unique final key, which makes the comparison a total order — the ordering cannot
+        /// depend on the input permutation.
+        /// </summary>
+        [Test]
+        public void AutoStage_TiedPartsGetATotalOrder()
+        {
+            List<string> Build(bool reverseSiblingOrder)
+            {
+                GameObject root = NewRoot("Structure");
+                var offsets = new[]
+                {
+                    new Vector3(3f, 0f, 0f), new Vector3(-3f, 0f, 0f),
+                    new Vector3(0f, 3f, 0f), new Vector3(0f, -3f, 0f)
+                };
+                var names = new[] { "Bravo", "Alpha", "Delta", "Charlie" };
+
+                for (int i = 0; i < names.Length; i++)
+                {
+                    int k = reverseSiblingOrder ? names.Length - 1 - i : i;
+                    // Identical size at identical radius: every score ties exactly.
+                    MakePart(root.transform, names[k], offsets[k], 1f);
+                }
+                MakePart(root.transform, "Core", Vector3.zero, 4f);
+
+                return StageNames(Attach(root));
+            }
+
+            List<string> forward = Build(false);
+            CollectionAssert.AreEqual(forward, Build(true),
+                "tied parts sorted differently when the hierarchy order changed");
+
+            // And the tie is broken by ORDINAL name, not by culture-aware CompareTo.
+            CollectionAssert.IsOrdered(forward, System.StringComparer.Ordinal);
+        }
+
+        // ═══ §C7 — the hash is part of the protocol ════════════════════════════════════
+
+        /// <summary>
+        /// Pinned as the exact 24-bit numerators the hash produces, not as printed floats:
+        /// the result is <c>(x &amp; 0xFFFFFF) / 2^24</c>, which is exactly representable,
+        /// so this is a bit-for-bit assertion rather than a tolerance.
+        ///
+        /// §C7 treats the algorithm as part of the protocol. A silent change to either
+        /// constant would change every client's debris at once with no other symptom.
+        /// </summary>
+        [Test]
+        public void Hash01_MatchesGoldenVector()
+        {
+            int[] golden =
+            {
+                0, 1284130, 16387116, 16121221, 14966048, 16110514, 15247759, 12072063
+            };
+
+            for (int i = 0; i < golden.Length; i++)
+                Assert.AreEqual(golden[i] / (float)0x1000000, StructureShatter.Hash01(i),
+                    "Hash01(" + i + ") drifted — every client's debris changed with it");
+        }
+
+        // ═══ §5.4 — the seed applies state, never a cue (finding 4.3) ══════════════════
+
+        /// <summary>
+        /// A late joiner arriving at a generator that has been at 20% health for ten minutes
+        /// must see a gutted generator, not watch it fling its plating across the base.
+        /// </summary>
+        [Test]
+        public void Seed_AtLowHealth_ClassifiesWithoutCue()
+        {
+            GameObject root = NewRoot("Structure");
+            GameObject plate = MakePart(root.transform, "Plate", new Vector3(3f, 0f, 0f), 0.5f);
+            GameObject rigged = MakeRiggedPart(root.transform, "Rigged", new Vector3(-3f, 0f, 0f));
+
+            StructureShatter s = Attach(root, new[]
+            {
+                StageFor("Plate", 0.8f), StageFor("Rigged", 0.8f)
+            });
+
+            s.Evaluate(20f, 100f, playCues: false);
+
+            foreach (GameObject go in new[] { plate, rigged })
+            {
+                StructureShatter.PieceView v = ViewFor(s, go.name);
+                Assert.IsTrue(v.Detached, go.name + " was not classified off");
+                Assert.IsFalse(v.Unparented, go.name + " left the hierarchy during a seed");
+                Assert.IsFalse(v.HasDebrisBody, go.name + " was launched during a seed");
+                Assert.IsFalse(v.HasBakedMesh, go.name + " was baked during a seed");
+
+                Assert.AreEqual(0, go.GetComponents<Rigidbody>().Length,
+                    go.name + " gained a Rigidbody from a seed — a seed is not a cue");
+                Assert.AreSame(root.transform, go.transform.parent);
+                Assert.IsFalse(go.GetComponent<Renderer>().enabled,
+                    go.name + " is classified off but still visible");
+            }
+        }
+
+        /// <summary>
+        /// The same property through the real Unity callback, because OnEnable is where the
+        /// bug actually lived: it called OnHealthChanged, which went down the full Detach
+        /// path on every already-shed piece.
+        /// </summary>
+        [Test]
+        public void OnEnable_SeedsFromLiveHealth_WithoutCue()
+        {
+            GameObject root = NewRoot("Structure");
+            GameObject plate = MakePart(root.transform, "Plate", new Vector3(3f, 0f, 0f), 0.5f);
+            MakePart(root.transform, "Core", Vector3.zero, 3f);
+
+            var health = root.AddComponent<Health>();
+            health.maxHealth = 100f;
+            health.category = HealthCategory.BaseObject;
+            health.destroyOnDeath = false;
+            health.SetHealth(20f);
+
+            // Awake binds health and collects; OnEnable subscribes and seeds.
+            var s = root.AddComponent<StructureShatter>();
+            s.destroyer = ReleaseImmediate;
+            _shatters.Add(s);
+
+            Assert.AreEqual(0, plate.GetComponents<Rigidbody>().Length,
+                "enabling on a structure that was already at 20% health replayed the launch");
+            Assert.IsTrue(ViewFor(s, "Plate").Detached);
+            Assert.AreSame(root.transform, plate.transform.parent);
+
+            // And a subsequent repair still puts it back — the seed did not break the cue.
+            health.Repair(health.maxHealth);
+
+            StructureShatter.PieceView after = ViewFor(s, "Plate");
+            Assert.IsFalse(after.Detached);
+            Assert.IsFalse(after.Returning,
+                "a piece that never left should be re-shown, not flown home from where it is");
+            Assert.IsTrue(plate.GetComponent<Renderer>().enabled);
+        }
+
+        /// <summary>
+        /// Hiding a piece must remember what it found, not force everything back on. A part
+        /// with an authored-off renderer — an LOD variant, a damage decal, an emissive shell
+        /// — would otherwise come back visible the first time it was shed and repaired.
+        /// </summary>
+        [Test]
+        public void Hiding_PreservesAuthoredRendererVisibility()
+        {
+            GameObject root = NewRoot("Structure");
+            GameObject plate = MakePart(root.transform, "Plate", new Vector3(3f, 0f, 0f), 0.5f);
+            GameObject decal = MakePart(plate.transform, "Scorch", Vector3.up * 0.6f, 0.3f);
+            decal.GetComponent<Renderer>().enabled = false;   // authored off
+            MakePart(root.transform, "Core", Vector3.zero, 3f);
+
+            StructureShatter s = Attach(root, new[] { StageFor("Plate", 0.8f) });
+
+            s.Evaluate(20f, 100f, playCues: false);
+            Assert.IsFalse(plate.GetComponent<Renderer>().enabled);
+            Assert.IsFalse(decal.GetComponent<Renderer>().enabled);
+
+            s.Evaluate(100f, 100f, playCues: false);
+            Assert.IsTrue(plate.GetComponent<Renderer>().enabled,
+                "the piece's own renderer was authored on and must come back on");
+            Assert.IsFalse(decal.GetComponent<Renderer>().enabled,
+                "a renderer that was authored OFF came back on after a shed/repair cycle");
+        }
+
+        // ═══ §5.2 — the presentation claim is enforced (finding 4.1) ═══════════════════
+
+        /// <summary>
+        /// The invariant today's assets supply by luck. The moment anyone adds per-part
+        /// colliders — the obvious next step for a destructible structure — the identical
+        /// code turns a shed plate into a dynamic collider in the shared default scene: it
+        /// blocks shots (ProjectileHitMask includes BaseObject), blocks the player capsule,
+        /// and is an undeclared §C6 dynamic collider class.
+        ///
+        /// The subtree matters as much as the piece: a piece's descendants travel with it.
+        /// </summary>
+        [Test]
+        public void Detach_SuppressesCollidersInTheWholeSubtree_AndRepairRestoresThem()
+        {
+            GameObject root = NewRoot("Structure");
+            GameObject plate = MakePart(root.transform, "Plate", new Vector3(3f, 0f, 0f), 0.5f,
+                                        withCollider: true);
+            GameObject bracket = MakePart(plate.transform, "Clamp", Vector3.up * 0.6f, 0.3f,
+                                          withCollider: true);
+            bracket.GetComponent<Collider>().enabled = false;   // authored off
+            MakePart(root.transform, "Core", Vector3.zero, 3f);
+
+            StructureShatter s = Attach(root, new[] { StageFor("Plate", 0.8f) });
+
+            s.Evaluate(20f, 100f, playCues: true);
+
+            Assert.IsTrue(ViewFor(s, "Plate").Unparented, "the fixture did not actually detach");
+            Assert.IsFalse(plate.GetComponent<Collider>().enabled,
+                "a detached piece kept a live collider in the shared scene");
+            Assert.IsFalse(bracket.GetComponent<Collider>().enabled,
+                "a collider on a DESCENDANT of the detached piece stayed live");
+
+            s.Evaluate(100f, 100f, playCues: true);
+
+            // Mid-flight the piece is still metres from where it belongs, so it must still
+            // be collision-free: restoring on BeginReturn would sweep a live collider
+            // through the world for up to reassembleSeconds.
+            s.StepReassembly(s.reassembleSeconds * 0.5f);
+            Assert.IsFalse(plate.GetComponent<Collider>().enabled,
+                "a piece that is not yet home already had its collider back");
+
+            s.StepReassembly(s.reassembleSeconds);
+
+            Assert.IsTrue(plate.GetComponent<Collider>().enabled,
+                "the piece's collider was authored on and must come back on");
+            Assert.IsFalse(bracket.GetComponent<Collider>().enabled,
+                "a collider that was authored OFF was switched on by the restore");
+        }
+
+        /// <summary>
+        /// The state path suppresses colliders too, deliberately. If cue peers disabled the
+        /// plate's collider and seeded peers left it enabled, the two would disagree about
+        /// whether a shot passes through at the same health fraction — a worse failure than
+        /// either uniform answer.
+        /// </summary>
+        [Test]
+        public void SeededDetachedState_SuppressesCollidersToo()
+        {
+            GameObject root = NewRoot("Structure");
+            GameObject plate = MakePart(root.transform, "Plate", new Vector3(3f, 0f, 0f), 0.5f,
+                                        withCollider: true);
+            MakePart(root.transform, "Core", Vector3.zero, 3f);
+
+            StructureShatter s = Attach(root, new[] { StageFor("Plate", 0.8f) });
+
+            s.Evaluate(20f, 100f, playCues: false);
+
+            Assert.IsFalse(plate.GetComponent<Collider>().enabled,
+                "a piece classified off on a late joiner still blocks shots that a peer " +
+                "which saw the cue lets through");
+        }
+
+        // ═══ §5.5 — no duplicate components, no frozen pieces (finding 4.4) ════════════
+
+        [Test]
+        public void Detach_UnparentsAndAddsExactlyOneBody()
+        {
+            GameObject root = NewRoot("Structure");
+            GameObject plate = MakePart(root.transform, "Plate", new Vector3(3f, 0f, 0f), 0.5f);
+            MakePart(root.transform, "Core", Vector3.zero, 3f);
+
+            StructureShatter s = Attach(root, new[] { StageFor("Plate", 0.8f, 4f) });
+            s.Evaluate(20f, 100f, playCues: true);
+
+            // `== null`, not Assert.IsNull: every Unity reference comparison in this file
+            // goes through UnityEngine.Object's overload for consistency.
+            Assert.IsTrue(plate.transform.parent == null, "the cue did not unparent the piece");
+            Assert.AreEqual(1, plate.GetComponents<Rigidbody>().Length);
+            Assert.IsTrue(ViewFor(s, "Plate").HasDebrisBody);
+        }
+
+        /// <summary>
+        /// Object.Destroy is deferred to end of frame, so the doomed Rigidbody is still
+        /// attached and still non-null for the rest of the frame. The first draft found it
+        /// again through GetComponent, set isKinematic=false on it and stored it — and when
+        /// the engine reaped it the piece was left detached, bodiless, colliderless and
+        /// frozen in mid-air forever, invisible to the reassembly loop and to any future
+        /// BeginReturn.
+        ///
+        /// The destroy seam here NEVER destroys anything, which is exactly what that window
+        /// looks like from inside the component.
+        /// </summary>
+        [Test]
+        public void SameFrameBodyDestroy_IsNotReAdopted_AndLeavesNoFrozenPiece()
+        {
+            GameObject root = NewRoot("Structure");
+            GameObject plate = MakePart(root.transform, "Plate", new Vector3(3f, 0f, 0f), 0.5f);
+            MakePart(root.transform, "Core", Vector3.zero, 3f);
+
+            StructureShatter s = Attach(root, new[] { StageFor("Plate", 0.8f) },
+                                        destroyer: o => _deferred.Add(o));
+
+            s.Evaluate(20f, 100f, playCues: true);    // detach: one body
+            s.Evaluate(100f, 100f, playCues: true);   // repair: Destroy issued, not reaped
+            s.Evaluate(20f, 100f, playCues: true);    // and the threshold is crossed again
+
+            CollectionAssert.IsNotEmpty(_deferred, "the repair never issued a Destroy at all");
+
+            Assert.AreEqual(1, plate.GetComponents<Rigidbody>().Length,
+                "a second Rigidbody was added while the first was still awaiting reap");
+
+            StructureShatter.PieceView v = ViewFor(s, "Plate");
+            Assert.IsTrue(v.Detached, "the piece lost its classification");
+            Assert.IsFalse(v.HasDebrisBody,
+                "the component adopted a Rigidbody it had already asked Unity to destroy");
+            Assert.IsFalse(v.Unparented,
+                "the piece was pushed out of the hierarchy with no body and no way home — " +
+                "this is the frozen-in-mid-air path");
+            Assert.AreSame(root.transform, plate.transform.parent);
+        }
+
+        /// <summary>
+        /// Under Phase D reconciliation a corrected health value crosses a threshold in both
+        /// directions within a few ticks. Every crossing costs a BakeMesh, an AddComponent
+        /// per generated component and a matching Destroy, so anything that accumulates
+        /// accumulates fast.
+        /// </summary>
+        [Test]
+        public void ThresholdOscillation_LeavesNoDuplicateComponents()
+        {
+            GameObject root = NewRoot("Structure");
+            GameObject rigged = MakeRiggedPart(root.transform, "Rigged", new Vector3(3f, 0f, 0f));
+            GameObject plate = MakePart(root.transform, "Plate", new Vector3(-3f, 0f, 0f), 0.5f);
+            MakePart(root.transform, "Core", Vector3.zero, 3f);
+
+            StructureShatter s = Attach(root, new[]
+            {
+                StageFor("Rigged", 0.5f), StageFor("Plate", 0.5f)
+            });
+
+            for (int i = 0; i < 20; i++)
+            {
+                s.Evaluate(i % 2 == 0 ? 10f : 90f, 100f, playCues: true);
+                s.StepReassembly(1f / 60f);
+
+                foreach (GameObject go in new[] { rigged, plate })
+                {
+                    Assert.LessOrEqual(go.GetComponents<Rigidbody>().Length, 1,
+                        go.name + " accumulated a Rigidbody at crossing " + i);
+                    Assert.LessOrEqual(go.GetComponents<MeshFilter>().Length, 1,
+                        go.name + " accumulated a MeshFilter at crossing " + i);
+                    Assert.LessOrEqual(go.GetComponents<MeshRenderer>().Length, 1,
+                        go.name + " accumulated a MeshRenderer at crossing " + i);
+                }
+            }
+
+            // Settle at full health and confirm nothing generated survives.
+            s.Evaluate(100f, 100f, playCues: true);
+            s.StepReassembly(s.reassembleSeconds * 2f);
+
+            Assert.AreEqual(0, rigged.GetComponents<Rigidbody>().Length);
+            Assert.AreEqual(0, rigged.GetComponents<MeshFilter>().Length);
+            Assert.AreEqual(0, rigged.GetComponents<MeshRenderer>().Length);
+            Assert.IsFalse(ViewFor(s, "Rigged").HasBakedMesh);
+        }
+
+        // ═══ §5.3 — debris has a bounded lifetime (finding 4.2) ════════════════════════
+
+        /// <summary>
+        /// Shed parts carry no colliders, so the detached Rigidbody had gravity and nothing
+        /// to hit: it accelerated indefinitely, never slept, and was never destroyed. Every
+        /// shed part was a permanent physics body, and its baked Mesh went with it — the old
+        /// RestoreSkinning was the only thing that freed one, and it only ran on repair.
+        /// </summary>
+        [Test]
+        public void DebrisTimer_ReclaimsPiece_AndFreesGeneratedResources()
+        {
+            GameObject root = NewRoot("Structure");
+            GameObject rigged = MakeRiggedPart(root.transform, "Rigged", new Vector3(3f, 0f, 0f));
+            MakePart(root.transform, "Core", Vector3.zero, 3f);
+
+            StructureShatter s = Attach(root, new[] { StageFor("Rigged", 0.8f) });
+            s.debrisSeconds = 4f;
+
+            s.Evaluate(20f, 100f, playCues: true);
+
+            StructureShatter.PieceView flying = ViewFor(s, "Rigged");
+            Assert.IsTrue(flying.HasDebrisBody);
+            Assert.IsTrue(flying.HasBakedMesh, "a rigged piece must be baked to fly at all");
+            Assert.IsTrue(flying.Unparented);
+
+            // Just short of the deadline: still debris.
+            s.StepReassembly(3.9f);
+            Assert.IsTrue(ViewFor(s, "Rigged").HasDebrisBody,
+                "the piece was reclaimed before debrisSeconds elapsed");
+
+            s.StepReassembly(0.2f);
+
+            StructureShatter.PieceView reclaimed = ViewFor(s, "Rigged");
+            Assert.IsTrue(reclaimed.Detached,
+                "reclaiming ends the CUE; the piece is still classified off");
+            Assert.IsFalse(reclaimed.HasDebrisBody, "the debris body outlived debrisSeconds");
+            Assert.IsFalse(reclaimed.HasBakedMesh, "the baked Mesh was never freed");
+            Assert.IsFalse(reclaimed.Unparented,
+                "the piece must be a child again so the structure's own death takes it");
+
+            Assert.AreSame(root.transform, rigged.transform.parent);
+            Assert.AreEqual(0, rigged.GetComponents<Rigidbody>().Length);
+            Assert.AreEqual(0, rigged.GetComponents<MeshFilter>().Length);
+            Assert.IsFalse(rigged.GetComponent<SkinnedMeshRenderer>().enabled,
+                "a reclaimed piece is hidden, not visible in place");
+
+            // HasBakedMesh going false only proves the REFERENCE was dropped, which is what
+            // a leak looks like too. This proves the Mesh was actually handed back.
+            bool freedAMesh = false;
+            foreach (Object o in _released) freedAMesh |= o is Mesh;
+            Assert.IsTrue(freedAMesh,
+                "the baked Mesh reference was cleared but the Mesh itself was never " +
+                "released — that is a leak dressed up as a reclaim");
+        }
+
+        [Test]
+        public void ReclaimedPiece_RepairsWithoutFlight()
+        {
+            GameObject root = NewRoot("Structure");
+            GameObject plate = MakePart(root.transform, "Plate", new Vector3(3f, 0f, 0f), 0.5f);
+            MakePart(root.transform, "Core", Vector3.zero, 3f);
+
+            StructureShatter s = Attach(root, new[] { StageFor("Plate", 0.8f) });
+            s.debrisSeconds = 2f;
+
+            s.Evaluate(20f, 100f, playCues: true);
+            s.StepReassembly(2.5f);                    // reclaimed: home and hidden
+            s.Evaluate(100f, 100f, playCues: true);    // repair
+
+            StructureShatter.PieceView v = ViewFor(s, "Plate");
+            Assert.IsFalse(v.Detached);
+            Assert.IsFalse(v.Returning,
+                "a reclaimed piece is already home; re-showing it is the repair, not a lerp");
+            Assert.IsTrue(plate.GetComponent<Renderer>().enabled);
+            Assert.AreEqual(0f, Vector3.Distance(plate.transform.localPosition,
+                                                 new Vector3(3f, 0f, 0f)), 1e-4f);
+        }
+
+        [Test]
+        public void Reassembly_RestoresAuthoredLocalPose()
+        {
+            GameObject root = NewRoot("Structure");
+            GameObject plate = MakePart(root.transform, "Plate", new Vector3(3f, 1f, -2f), 0.5f);
+            plate.transform.localRotation = Quaternion.Euler(11f, 42f, -7f);
+            MakePart(root.transform, "Core", Vector3.zero, 3f);
+
+            Vector3 pos = plate.transform.localPosition;
+            Quaternion rot = plate.transform.localRotation;
+            Vector3 scale = plate.transform.localScale;
+
+            StructureShatter s = Attach(root, new[] { StageFor("Plate", 0.8f) });
+
+            s.Evaluate(20f, 100f, playCues: true);
+            s.Evaluate(100f, 100f, playCues: true);
+
+            Assert.IsTrue(ViewFor(s, "Plate").Returning, "the repair did not start a flight home");
+
+            s.StepReassembly(s.reassembleSeconds * 0.5f);
+            Assert.IsTrue(ViewFor(s, "Plate").Returning, "the flight home finished too early");
+
+            s.StepReassembly(s.reassembleSeconds);
+
+            Assert.IsFalse(ViewFor(s, "Plate").Returning);
+            Assert.AreSame(root.transform, plate.transform.parent);
+            Assert.AreEqual(0f, Vector3.Distance(pos, plate.transform.localPosition), 1e-4f);
+            Assert.AreEqual(0f, Quaternion.Angle(rot, plate.transform.localRotation), 1e-2f);
+            Assert.AreEqual(0f, Vector3.Distance(scale, plate.transform.localScale), 1e-4f,
+                "localScale did not round-trip — reparenting with worldPositionStays:true " +
+                "rewrites it to preserve world scale");
+        }
+
+        /// <summary>
+        /// The 4.2 regression test. Health raises Changed BEFORE it destroys the GameObject
+        /// (Health.cs:87 then :97), so on a destroyOnDeath structure the final damage event
+        /// detaches the remaining pieces — unparenting them to scene root — and the structure
+        /// is then destroyed, taking this component and its piece table with it. The debris
+        /// had no owner, no lifetime and no path back, and MatchWorldReset could not reclaim
+        /// it either: it iterates RegistryOf&lt;Health&gt; and debris has no Health.
+        /// </summary>
+        [Test]
+        public void StructureTeardown_LeavesNoOrphanDebris()
+        {
+            GameObject root = NewRoot("Structure");
+            GameObject plate = MakePart(root.transform, "Plate", new Vector3(3f, 0f, 0f), 0.5f);
+            MakePart(root.transform, "Core", Vector3.zero, 3f);
+
+            StructureShatter s = Attach(root, new[] { StageFor("Plate", 0.8f) });
+            s.Evaluate(20f, 100f, playCues: true);
+
+            Assert.IsTrue(plate.transform.parent == null, "the fixture did not actually detach");
+
+            _shatters.Remove(s);
+            Object.DestroyImmediate(root);
+
+            Assert.IsTrue(plate == null,
+                "a piece that was in flight when the structure died survived it as an " +
+                "ownerless rigidbody with no lifetime and no path back");
+        }
+
+        // ═══ §5.8 — inert where presentation is not owned (finding 4.7) ════════════════
+
+        /// <summary>
+        /// §C14's local-only clause: "stripped or provably inert on the dedicated server."
+        /// Tools/b1-latency-matrix.sh launches the ORDINARY player binary with -role=server,
+        /// so a compile-time UNITY_SERVER guard alone would not cover the harness the B1
+        /// evidence is collected on — hence the runtime SessionControl check this installs.
+        ///
+        /// Inert means no BakeMesh and no Rigidbody. It does NOT mean blind: the server must
+        /// still classify pieces, or its collision footprint would differ from every client's.
+        /// </summary>
+        [Test]
+        public void DedicatedServerRole_ClassifiesButPlaysNoCue()
+        {
+            GameObject root = NewRoot("Structure");
+            GameObject rigged = MakeRiggedPart(root.transform, "Rigged", new Vector3(3f, 0f, 0f));
+            GameObject plate = MakePart(root.transform, "Plate", new Vector3(-3f, 0f, 0f), 0.5f,
+                                        withCollider: true);
+            MakePart(root.transform, "Core", Vector3.zero, 3f);
+
+            StructureShatter s = Attach(root, new[]
+            {
+                StageFor("Rigged", 0.8f), StageFor("Plate", 0.8f)
+            });
+
+            SessionControl.Set(new StubSessionControl(SessionRoleKind.Server));
+            Assert.AreEqual(SessionRoleKind.Server, SessionControl.Role,
+                "the stub was not installed, so this test proves nothing");
+
+            s.Evaluate(20f, 100f, playCues: true);
+            s.StepReassembly(1f);
+
+            Assert.AreEqual(0, rigged.GetComponents<Rigidbody>().Length,
+                "the dedicated server added a debris rigidbody it will have to integrate");
+            Assert.AreEqual(0, plate.GetComponents<Rigidbody>().Length);
+            Assert.AreEqual(0, rigged.GetComponents<MeshFilter>().Length,
+                "the dedicated server ran BakeMesh at the moment combat is heaviest");
+
+            Assert.IsFalse(ViewFor(s, "Rigged").HasBakedMesh);
+            Assert.IsTrue(ViewFor(s, "Plate").Detached,
+                "the server must still classify pieces, or its collision footprint diverges " +
+                "from every client's at the same health fraction");
+            Assert.IsFalse(plate.GetComponent<Collider>().enabled);
+            Assert.IsFalse(ViewFor(s, "Plate").Unparented);
+        }
+
+        /// <summary>A host has a local player and DOES own presentation.</summary>
+        [Test]
+        public void HostRole_StillPlaysCues()
+        {
+            GameObject root = NewRoot("Structure");
+            GameObject plate = MakePart(root.transform, "Plate", new Vector3(3f, 0f, 0f), 0.5f);
+            MakePart(root.transform, "Core", Vector3.zero, 3f);
+
+            StructureShatter s = Attach(root, new[] { StageFor("Plate", 0.8f) });
+
+            SessionControl.Set(new StubSessionControl(SessionRoleKind.Host));
+            s.Evaluate(20f, 100f, playCues: true);
+
+            Assert.AreEqual(1, plate.GetComponents<Rigidbody>().Length,
+                "a listen server owns presentation and must still shed visibly");
+        }
+
+        // ═══ §5.9 — authoring diagnostics are a value, not console text ════════════════
+
+        [Test]
+        public void AuthoringProblem_IsReportedAsAValue()
+        {
+            GameObject root = NewRoot("Structure");
+            MakePart(root.transform, "Plate", new Vector3(3f, 0f, 0f), 0.5f);
+            MakePart(root.transform, "Core", Vector3.zero, 3f);
+
+            StructureShatter broken = Attach(root, new[] { StageFor("NoSuchPart", 0.8f) });
+
+            Assert.AreEqual(0, broken.PieceCount);
+            StringAssert.Contains("partName", broken.DescribeAuthoringProblem(),
+                "a structure whose part names stopped matching must be reportable to the " +
+                "smoke gate rather than whispering once per instance at runtime");
+        }
+
+        [Test]
+        public void CorrectlyAuthoredStructure_ReportsNoProblem()
+        {
+            GameObject root = NewRoot("Structure");
+            MakePart(root.transform, "Plate", new Vector3(3f, 0f, 0f), 0.5f);
+            MakePart(root.transform, "Core", Vector3.zero, 3f);
+
+            StructureShatter s = Attach(root);
+
+            Assert.Greater(s.PieceCount, 0);
+            Assert.IsNull(s.DescribeAuthoringProblem());
+        }
+
+        /// <summary>
+        /// Collect matches on a name SUBSTRING (finding 4.8, recorded rather than fixed).
+        /// Two stages whose substrings overlap must not both claim the same transform: the
+        /// second Piece would detach an already-detached object and overwrite its home pose.
+        /// </summary>
+        [Test]
+        public void OverlappingStageNames_ClaimEachTransformOnce()
+        {
+            GameObject root = NewRoot("Structure");
+            MakePart(root.transform, "RingOuter", new Vector3(3f, 0f, 0f), 0.5f);
+            MakePart(root.transform, "Core", Vector3.zero, 3f);
+
+            StructureShatter s = Attach(root, new[]
+            {
+                StageFor("Ring", 0.8f), StageFor("RingOuter", 0.4f)
+            });
+
+            Assert.AreEqual(1, s.PieceCount,
+                "one transform produced two Pieces, so the second would detach an " +
+                "already-detached object and lose its authored home pose");
+        }
+
+        // ═══ §5.4 — the rigged path survives a full cycle ══════════════════════════════
+
+        [Test]
+        public void RiggedPiece_BakesOnDetach_AndRestoresSkinningOnRepair()
+        {
+            GameObject root = NewRoot("Structure");
+            GameObject rigged = MakeRiggedPart(root.transform, "Rigged", new Vector3(3f, 0f, 0f));
+            MakePart(root.transform, "Core", Vector3.zero, 3f);
+
+            var smr = rigged.GetComponent<SkinnedMeshRenderer>();
+            StructureShatter s = Attach(root, new[] { StageFor("Rigged", 0.8f) });
+
+            s.Evaluate(20f, 100f, playCues: true);
+
+            Assert.AreEqual(1, rigged.GetComponents<MeshFilter>().Length,
+                "a rigged piece reparented to the world without a bake stays visually " +
+                "pinned to its rig — it detaches and does not move");
+            Assert.AreEqual(1, rigged.GetComponents<MeshRenderer>().Length);
+            Assert.IsFalse(smr.enabled, "the rig and the bake must not both draw");
+            Assert.IsTrue(ViewFor(s, "Rigged").HasBakedMesh);
+
+            s.Evaluate(100f, 100f, playCues: true);
+            s.StepReassembly(s.reassembleSeconds * 2f);
+
+            Assert.AreEqual(0, rigged.GetComponents<MeshFilter>().Length,
+                "the bake left residue behind after the piece flew home");
+            Assert.AreEqual(0, rigged.GetComponents<MeshRenderer>().Length);
+            Assert.IsTrue(smr.enabled, "the repaired piece must animate with the rig again");
+            Assert.IsFalse(ViewFor(s, "Rigged").HasBakedMesh);
+        }
+
+        // ─── stub ──────────────────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// Minimal ISessionControl whose only interesting member is Role. Installed with
+        /// SessionControl.Set and removed in TearDown — SessionControl.ResetStatics runs on
+        /// SubsystemRegistration and Set(null) restores NullSessionControl, so it could not
+        /// leak between play sessions either way, but restoring it explicitly matches the
+        /// convention MatchWorldReset._despawn already sets.
+        /// </summary>
+        sealed class StubSessionControl : ISessionControl
+        {
+            public StubSessionControl(SessionRoleKind role) => Role = role;
+
+            public SessionStatus Status => SessionStatus.Connected;
+            public SessionRoleKind Role { get; }
+            public string LastError => "";
+            public string Address => "127.0.0.1";
+            public ushort Port => 7979;
+            public string DefaultAddress => "127.0.0.1";
+            public ushort DefaultPort => 7979;
+            public bool IsSupported => true;
+
+            public event System.Action<SessionStatus, SessionRoleKind> StatusChanged
+            {
+                add { }
+                remove { }
+            }
+
+            public bool StartHost(ushort port) => false;
+            public bool StartClient(string address, ushort port) => false;
+            public void Shutdown() { }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// NOT COVERED HERE — the audit's §7 PlayMode table, and why each one still needs PlayMode.
+//
+// Assets/Tests/PlayMode/StructureShatterPlayModeTests.cs would hold these. They are omitted
+// from this candidate because it is limited to one test file, and because none of them is
+// deterministic in EditMode: each needs a real physics step or a real frame boundary.
+//
+//   DetachedPiece_FliesAndReturnsHome
+//       Needs PhysX to actually move the body between the launch and the repair. The
+//       EditMode Reassembly_RestoresAuthoredLocalPose above pins the lerp's endpoint but
+//       starts it from a piece that never moved.
+//
+//   StructureDeath_LeavesNoOrphanDebris
+//       StructureTeardown_LeavesNoOrphanDebris above covers the same invariant through
+//       DestroyImmediate. The PlayMode version is still worth having because it goes through
+//       Health.ApplyDamage -> Destroy(gameObject) and the real end-of-frame reap, which is
+//       the ordering that produced the bug.
+//
+//   Headless_PerformsNoPhysicsWorkOrBake
+//       DedicatedServerRole_ClassifiesButPlaysNoCue above proves the decision. Only PlayMode
+//       can prove the CONSEQUENCE — that Update does no work and no body is integrated —
+//       because Update does not run in EditMode.
+//
+//   SameFrameBodyDestroy under the REAL deferred Destroy
+//       SameFrameBodyDestroy_IsNotReAdopted_AndLeavesNoFrozenPiece above simulates the
+//       deferred-destroy window with a no-op seam, which is the strictest form of it. A
+//       PlayMode twin driving two Evaluate calls inside one frame would confirm that the
+//       real engine window behaves the way the seam models.
+// ---------------------------------------------------------------------------------------

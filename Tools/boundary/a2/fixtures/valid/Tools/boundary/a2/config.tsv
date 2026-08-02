@@ -1,0 +1,58 @@
+# config.tsv — where check-simulation-boundary.sh looks, and what it calls things.
+#
+# Every path is relative to the analysis root (the repo, or a fixture tree under
+# --root). Nothing here is optional: a missing key is a configuration error and the
+# gate exits non-zero rather than skipping the rule that needed it.
+#
+# Format: key <TAB> value. Lines starting with # and blank lines are ignored. The
+# first non-comment line must be the header below, exactly.
+
+key	value
+
+# --- A2-001 / A2-002: which code is inside the simulation boundary.
+#
+# Scope is the Tarsiege.Simulation assembly ONLY, at zero tolerance. Runtime/** and
+# Networking/** stay the territory of the Roslyn gate in Tools/boundary, which already
+# ratchets 144 pre-existing findings there. Duplicating that here would either
+# re-litigate its baseline or add a second, disagreeing count of the same debt.
+sim_root	Assets/Scripts/Simulation
+sim_asmdef	Assets/Scripts/Simulation/Tarsiege.Simulation.asmdef
+
+# --- A2-003: the Unity-side authority for "which prefabs are network-relevant".
+network_prefab_list	Assets/DefaultNetworkPrefabs.asset
+
+# The MonoBehaviour that carries the §C11 policy into the asset. A2-003 resolves this
+# script's GUID from its .meta, finds the serialized component inside every listed
+# prefab, and compares the eight values it actually ships against network-prefabs.tsv.
+entity_policy_authoring_script	Assets/Scripts/Networking/Policy/NetworkEntityPolicyAuthoring.cs
+entity_policy_id_field	stableContentId
+
+# --- A2-005: where content definitions and their instances live.
+content_script_root	Assets/Scripts/Runtime
+content_asset_root	Assets
+
+# Ceiling on manifest entries whose kind SimulationContentKind cannot name yet: two
+# vehicles and five turret barrels. A ratchet, not permission — adding an eighth fails
+# until SimulationContentKind grows the value, which is a §C8 content version change.
+unclassified_content_max	0
+
+# --- A2-004 / A2-007: code that may declare network messages.
+net_code_root	Assets/Scripts/Networking
+
+# --- A2-006: the protocol surface, named so the rule reads source rather than a copy.
+protocol_type	SimulationProtocol
+protocol_version_const	Version
+movement_state_type	PlayerMovementState
+movement_codec_type	PlayerMovementStateCodec
+movement_codec_size_const	ByteSize
+
+# --- A2-007: sizing model. A declared maximum must cover the parameters actually on
+# the wire plus a fixed framing allowance, and must still fit inside one datagram.
+rpc_framing_allowance_bytes	48
+message_max_size_ceiling_bytes	1200
+
+# --- A2-008: the evidence log, and how a line in it is classified. Absent log =
+# reported SKIPPED, never reported as a pass. See --require-evidence.
+evidence_log	Artifacts/evidence/console.log
+evidence_error_pattern	(error CS[0-9]+|Exception:|Unhandled Exception|\[Error\]|EXCEPTION)
+evidence_warning_pattern	(warning CS[0-9]+|\[Warning\]|\[Warn\]|WARNING:)

@@ -871,8 +871,11 @@ namespace Tarsiege.EditorBuild
             Prop("roof_vent", mats.hull, -30f, 26f, 20f, 15f, false);
             Prop("roof_vent", mats.hull, 18f, 26f, 8f, 200f, false);
             Prop("roof_vent", mats.hull, 12f, 14f, -24f, 80f, false);
-            Prop("antenna_mast", "M_Floor", -42f, 26f, 26f, 0f, false);
-            Prop("antenna_mast", "M_Floor", -40.2f, 26f, 27.2f, 40f, false);
+            // The two procedural antenna_mast props were removed in favour of the imported
+            // Repeater Radio Tower (BaseStructureForge), which occupies this corner of the
+            // roof. The sensor_mast dish is deliberately NOT touched — it carries the live
+            // PulseSensor `dish` transform reference (PrefabForge.cs:1621), so removing it
+            // would be a gameplay change rather than a visual one.
             Prop("tower_mast", "M_Floor", -42f, 26f, 22f, 0f, false, scale: 2.5f);
 
             // ---- v3 room props (all clear of the smoke traversal).

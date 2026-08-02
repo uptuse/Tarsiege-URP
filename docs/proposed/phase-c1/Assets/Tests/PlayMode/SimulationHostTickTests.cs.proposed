@@ -1,0 +1,321 @@
+using System.Collections;
+using System.Collections.Generic;
+using NUnit.Framework;
+using Tarsiege.Simulation;
+using Tarsiege.SimulationUnity;
+using UnityEngine;
+using UnityEngine.TestTools;
+
+namespace Tarsiege.Tests
+{
+    /// <summary>
+    /// The host tick, against a live PhysX scene.
+    ///
+    /// <see cref="HostDrivenGoldenCourseMatchesDirectTick"/> is the acceptance test for the
+    /// whole bundle. C1 moves the accumulator out of <c>PlayerMotor.Update</c> and into the
+    /// host; the claim is that this is a scheduling change and not a movement change, and
+    /// the only way to say that honestly is to run the same course both ways and compare.
+    /// The tolerances are copied from <c>FixedStepEquivalenceTests</c> deliberately — it is
+    /// the same claim about the same course, and C1 does not get to weaken it.
+    ///
+    /// The course itself is duplicated from that test rather than shared. C6 owns unifying
+    /// the three golden courses in the tree into <c>GoldenCourse.cs</c>; doing it here would
+    /// edit a test file this bundle does not own and change what the existing equivalence
+    /// test measures.
+    /// </summary>
+    public sealed class SimulationHostTickTests
+    {
+        const float SubstepDt = 1f / 120f;
+        const float RampAngle = 22f;
+        const int FrameCount = 480;
+
+        GameObject _ramp;
+        GameObject _hostObject;
+        GameObject _hostDrivenPlayer;
+        GameObject _directPlayer;
+
+        SimulationHost _host;
+        PlayerMotorActorSet _actors;
+        RuntimeSimDiagnostics _diagnostics;
+
+        static float SurfaceY(float z) =>
+            (0.5f - Mathf.Sin(RampAngle * Mathf.Deg2Rad) * z) / Mathf.Cos(RampAngle * Mathf.Deg2Rad);
+
+        static PlayerMotor BuildPlayer(string name, Vector3 position)
+        {
+            ArmorDefinition armor =
+                Resources.Load<ArmorDefinition>(TarsiegePaths.ArmorDir + "Light");
+            Assert.IsNotNull(armor, "real Light armor asset is required");
+
+            var go = new GameObject(name) { layer = GameLayers.Player };
+            go.transform.position = position;
+            go.AddComponent<CharacterController>();
+            go.AddComponent<GroundProbe>();
+            EnergyPool energy = go.AddComponent<EnergyPool>();
+            PlayerMotor motor = go.AddComponent<PlayerMotor>();
+            motor.ApplyArmor(armor);
+            energy.SetFull();
+            return motor;
+        }
+
+        /// <summary>
+        /// Every threshold in this course sits on an EVEN substep index, so the two substeps
+        /// of one authoritative tick always see identical input. That is what makes applying
+        /// input once per frame here equivalent to applying it per substep in the direct
+        /// run, and it is also §C2's held-input rule ("held values apply to both substeps")
+        /// being true of the fixture rather than assumed of it.
+        /// </summary>
+        static void ApplyCourseInput(PlayerMotor motor, int tick)
+        {
+            motor.moveInput = tick < 180
+                ? new Vector2(0f, 1f)
+                : tick < 300
+                    ? new Vector2(0.7f, 0.7f)
+                    : tick < 510
+                        ? new Vector2(0f, 1f)
+                        : new Vector2(-0.7f, 0.7f);
+            motor.spaceHeld = (tick >= 300 && tick < 360) ||
+                              (tick >= 780 && tick < 840);
+            motor.skiHeld = !(tick >= 300 && tick < 450);
+        }
+
+        SimulationHost BuildHost(bool advanceInUpdate)
+        {
+            _hostObject = new GameObject("SimulationHostUnderTest");
+            SimulationHost host = _hostObject.AddComponent<SimulationHost>();
+            _actors = new PlayerMotorActorSet();
+            _diagnostics = new RuntimeSimDiagnostics("SimulationHostUnderTest", 0);
+
+            host.Bind(
+                SimContextFactory.CreateDefault(1UL, _diagnostics),
+                new SimCommandQueue(8),
+                new UnityFrameClock(),
+                _actors);
+            host.AdvanceInUpdate = advanceInUpdate;
+
+            host.Register(new SimMovementSubstepSystem(1u, SimStage.MovementSubstep1, _actors));
+            host.Register(new SimMovementSubstepSystem(2u, SimStage.MovementSubstep2, _actors));
+            return host;
+        }
+
+        [SetUp]
+        public void SetUp()
+        {
+            Time.captureDeltaTime = 1f / 60f;
+            Physics.gravity = new Vector3(0f, -20f, 0f);
+
+            _ramp = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            _ramp.name = "SimulationHostGoldenRamp";
+            _ramp.transform.localScale = new Vector3(160f, 1f, 900f);
+            _ramp.transform.rotation = Quaternion.Euler(RampAngle, 0f, 0f);
+            _ramp.layer = GameLayers.Terrain;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            Time.captureDeltaTime = 0f;
+            _actors?.Clear();
+            if (_hostDrivenPlayer != null) Object.DestroyImmediate(_hostDrivenPlayer);
+            if (_directPlayer != null) Object.DestroyImmediate(_directPlayer);
+            if (_hostObject != null) Object.DestroyImmediate(_hostObject);
+            if (_ramp != null) Object.DestroyImmediate(_ramp);
+            _hostDrivenPlayer = null;
+            _directPlayer = null;
+            _hostObject = null;
+            _host = null;
+            _actors = null;
+        }
+
+        [Test]
+        public void SubstepLengthMatchesTheIntegratorTheProjectAlreadyShips()
+        {
+            // The host derives dt from SimulationProtocol; the motor shipped a 120 Hz
+            // tickRate field. If those two ever disagree the golden-course comparison below
+            // stops being a comparison and starts being a different simulation.
+            var time = new SimTime(
+                new SimTick(1),
+                SimulationProtocol.AuthoritativeTickRate,
+                SimulationProtocol.MovementSubsteps);
+
+            Assert.AreEqual(SubstepDt, (float)time.SubstepSeconds, 0f,
+                "the host's substep length is not the motor's shipped tick length");
+        }
+
+        [UnityTest]
+        public IEnumerator HostRunsExactlyTwoSubstepsPerAuthoritativeTick()
+        {
+            Vector3 start = new Vector3(0f, SurfaceY(-300f) + 1f, -300f);
+            PlayerMotor motor = BuildPlayer("HostDrivenMotor", start);
+            _hostDrivenPlayer = motor.gameObject;
+            motor.enableRenderInterpolation = false;
+
+            _host = BuildHost(advanceInUpdate: true);
+            Assert.IsTrue(_actors.Add(new EntityId(1), motor));
+            Assert.IsTrue(motor.DrivenExternally,
+                "registration did not hand the motor to the host");
+            Physics.SyncTransforms();
+
+            long ticksBefore = motor.SimulationTickCount;
+
+            for (int frame = 0; frame < 120; frame++)
+            {
+                ApplyCourseInput(motor, frame * 2);
+                yield return null;
+
+                // EXACT, never "at least". A motor that is both host-driven and still
+                // running its own accumulator produces four substeps a frame and would
+                // sail past a greater-than assertion while double-simulating.
+                Assert.AreEqual(
+                    ticksBefore + (frame + 1L) * 2L,
+                    motor.SimulationTickCount,
+                    "wrong substep count at frame " + frame);
+                Assert.AreEqual(frame + 1L, _host.CompletedTickCount,
+                    "the host ran a different number of authoritative ticks than frames");
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator HostDrivenGoldenCourseMatchesDirectTick()
+        {
+            const float startZ = -300f;
+            Vector3 start = new Vector3(0f, SurfaceY(startZ) + 1f, startZ);
+
+            var hostPositions = new List<Vector3>(FrameCount);
+            var hostVelocities = new List<Vector3>(FrameCount);
+            var hostAttachments = new List<bool>(FrameCount);
+
+            PlayerMotor hostMotor = BuildPlayer("HostDrivenMotor", start);
+            _hostDrivenPlayer = hostMotor.gameObject;
+            hostMotor.enableRenderInterpolation = false;
+
+            _host = BuildHost(advanceInUpdate: true);
+            _actors.Add(new EntityId(1), hostMotor);
+            Physics.SyncTransforms();
+
+            long overrunBefore = SimulationDiagnostics.TickOverrunObservations;
+
+            for (int frame = 0; frame < FrameCount; frame++)
+            {
+                ApplyCourseInput(hostMotor, frame * 2);
+                yield return null;
+
+                hostPositions.Add(hostMotor.SimulationPosition);
+                hostVelocities.Add(hostMotor.Velocity);
+                hostAttachments.Add(hostMotor.Attached);
+            }
+
+            Assert.AreEqual(FrameCount * 2L, hostMotor.SimulationTickCount);
+
+            _actors.Clear();
+            Object.DestroyImmediate(_hostDrivenPlayer);
+            _hostDrivenPlayer = null;
+            Physics.SyncTransforms();
+
+            PlayerMotor directMotor = BuildPlayer("DirectTickMotor", start);
+            _directPlayer = directMotor.gameObject;
+            directMotor.enabled = false;
+            Physics.SyncTransforms();
+
+            float maxPositionError = 0f;
+            float maxVelocityError = 0f;
+            int attachmentMismatchFrames = 0;
+
+            for (int frame = 0; frame < FrameCount; frame++)
+            {
+                int firstTick = frame * 2;
+                ApplyCourseInput(directMotor, firstTick);
+                directMotor.Tick(SubstepDt);
+                ApplyCourseInput(directMotor, firstTick + 1);
+                directMotor.Tick(SubstepDt);
+
+                maxPositionError = Mathf.Max(maxPositionError,
+                    Vector3.Distance(hostPositions[frame], directMotor.transform.position));
+                maxVelocityError = Mathf.Max(maxVelocityError,
+                    Vector3.Distance(hostVelocities[frame], directMotor.Velocity));
+                if (hostAttachments[frame] != directMotor.Attached) attachmentMismatchFrames++;
+            }
+
+            Assert.AreEqual(FrameCount * 2L, directMotor.SimulationTickCount);
+            Assert.LessOrEqual(maxPositionError, 0.02f,
+                "the host-driven golden course diverged in position from the direct tick");
+            Assert.LessOrEqual(maxVelocityError, 0.02f,
+                "the host-driven golden course diverged in velocity from the direct tick");
+            Assert.Zero(attachmentMismatchFrames,
+                "attachment threshold disagreed between host-driven and direct runs");
+            Assert.AreEqual(overrunBefore, SimulationDiagnostics.TickOverrunObservations,
+                "the host-driven golden course reported a tick overrun");
+        }
+
+        [UnityTest]
+        public IEnumerator OverrunIsReportedNeverAbsorbed()
+        {
+            Vector3 start = new Vector3(0f, SurfaceY(0f) + 1f, 0f);
+            PlayerMotor motor = BuildPlayer("OverrunMotor", start);
+            _hostDrivenPlayer = motor.gameObject;
+            motor.enableRenderInterpolation = false;
+
+            // Driven explicitly: a stall injected as a number is deterministic, and a stall
+            // injected by making a real frame take two seconds is not.
+            _host = BuildHost(advanceInUpdate: false);
+            _actors.Add(new EntityId(1), motor);
+            _host.MaxCatchUpTicks = 8;
+            Physics.SyncTransforms();
+            yield return null;
+
+            long overrunBefore = SimulationDiagnostics.TickOverrunObservations;
+            long ticksBefore = motor.SimulationTickCount;
+
+            const int owedTicks = 40;
+            int ran = _host.Advance(SimulationHost.TickSeconds * owedTicks);
+
+            Assert.AreEqual(8, ran, "the catch-up ceiling did not bound the pass");
+            Assert.Greater(SimulationDiagnostics.TickOverrunObservations, overrunBefore,
+                "§C2: overrun must be reported, and the Runtime diagnostics bridge is what reports it");
+            Assert.Greater(_diagnostics.Total(SimMetrics.TickOverrunBacklogTicks), 0L,
+                "the host reported no backlog through ISimDiagnostics");
+            Assert.Greater(_host.PendingSeconds, 0d, "accumulated time was discarded");
+
+            int guard = 0;
+            while (_host.PendingSeconds >= SimulationHost.TickSeconds && guard++ < 200)
+            {
+                _host.Advance(0d);
+                yield return null;
+            }
+
+            Assert.AreEqual(ticksBefore + owedTicks * 2L, motor.SimulationTickCount,
+                "a logical tick was silently dropped by the catch-up ceiling");
+            Assert.AreEqual((long)owedTicks, _host.CompletedTickCount);
+        }
+
+        [UnityTest]
+        public IEnumerator UnregisteringAMotorReturnsItToItsOwnAccumulator()
+        {
+            // The revert path. If this does not work, the bundle is not revertible by a
+            // flag and every regression it causes has to be bisected through a scene.
+            Vector3 start = new Vector3(0f, SurfaceY(0f) + 1f, 0f);
+            PlayerMotor motor = BuildPlayer("HandbackMotor", start);
+            _hostDrivenPlayer = motor.gameObject;
+            motor.enableRenderInterpolation = false;
+
+            _host = BuildHost(advanceInUpdate: true);
+            _actors.Add(new EntityId(1), motor);
+            Physics.SyncTransforms();
+
+            yield return null;
+            long hostDriven = motor.SimulationTickCount;
+            Assert.Greater(hostDriven, 0L);
+
+            Assert.IsTrue(_actors.Remove(motor));
+            Assert.IsFalse(motor.DrivenExternally);
+
+            long hostTicksBefore = _host.CompletedTickCount;
+            yield return null;
+
+            Assert.Greater(motor.SimulationTickCount, hostDriven,
+                "the motor stopped simulating after the host handed it back");
+            Assert.AreEqual(hostTicksBefore + 1L, _host.CompletedTickCount,
+                "the host stopped ticking once its roster emptied");
+        }
+    }
+}

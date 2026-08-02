@@ -1,0 +1,5 @@
+[Info] Tarsiege boot: server 60 Hz
+Assets/Demo/Foo.cs(12,9): warning CS0618: 'Object.FindObjectsByType<T>' is obsolete
+Assets/Demo/Foo.cs(13,9): warning CS0618: 'FindObjectsSortMode' is obsolete
+[Info] 3 clients connected
+[Info] Tarsiege shutdown clean

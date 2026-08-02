@@ -1,0 +1,749 @@
+// ---------------------------------------------------------------------------------------
+// PROPOSED CANDIDATE — not compiled, not run, not applied.
+//
+// Target paths when applied (this candidate is ONE file for review; split on apply):
+//   Assets/Scripts/Simulation/PlayerCommandValidator.cs   — D-1 (map:481)
+//   Assets/Scripts/Simulation/SimClockSync.cs             — D-2 (map:535)
+// Assembly: Tarsiege.Simulation.
+//
+// Nothing under Assets/, Tools/, .github/ or Artifacts/ was modified to produce this file.
+// ---------------------------------------------------------------------------------------
+//
+// WHAT IS DERIVED AND WHAT IS PROPOSED. §C2 says "every window, history, and budget derives
+// from this table", and most of the numbers below genuinely do. Some do not, and every one
+// of those is marked PROPOSED-UNMEASURED with what would settle it. That distinction is the
+// difference between a contract and a guess wearing a contract's clothes, and the B1
+// preregistration discipline in this repository says the guess has to say so out loud.
+//
+//   Derived from §C2 (docs/MULTIPLAYER_DESIGN.md:81-93):
+//     StaleTicks           = 12   "Max accepted rewind | 12 ticks (200 ms)"
+//     MaxRedundantCopies   = 4    "Command packet redundancy | current + previous 3"
+//     MaxCommandsPerSecond = 60   "Input sample + command send rate | 60 Hz"
+//     queue capacity       = 128  "Command history (client) | 128 ticks (2.13 s)"
+//
+//   PROPOSED-UNMEASURED (no §C2 row, no B1 observation):
+//     FutureTicks          = 8    a client legitimately runs ahead by its own send lead;
+//                                 nothing in §C2 or the B1 matrix bounds that lead. What
+//                                 would settle it: the observed distribution of
+//                                 (commandTick - serverTick) over the B1 latency matrix,
+//                                 which the archived traces DO NOT CONTAIN because commands
+//                                 carry no tick today. So it cannot be settled from existing
+//                                 evidence, and D-2 must produce it.
+//     BurstCommands        = 16   sized to absorb a 4-packet loss run (see CommandRateBudget).
+//     MaxBytesPerSecond    = 8192 ~2.5x the 3300 B/s steady-state payload. Arbitrary headroom.
+//     MaxHeldRepeatTicks   = 6    matches §C2's 100 ms remote interpolation delay in ticks,
+//                                 which is a RELATED number, not the same number. Borrowing
+//                                 it is a convenience, not a derivation.
+
+using System;
+
+namespace Tarsiege.Simulation
+{
+    /// <summary>
+    /// How far either side of the server's current tick a command may claim to belong.
+    ///
+    /// EXPRESSED IN TICKS, WHICH IS D-2's WHOLE POINT. The server's acceptance test today is
+    /// sequence ordering plus a 250 ms wall-clock timeout
+    /// (<c>NetworkPlayerOwnership.CommandTimeoutSeconds</c>, cs:28, evaluated against
+    /// <c>Time.realtimeSinceStartupAsDouble</c> at cs:158-160). A window in wall-clock
+    /// seconds is not merely imprecise here — it is circular, because the clock it measures
+    /// is the thing under test, and it is unavailable to the simulation assembly at all
+    /// (A2-001 forbids <c>Time.</c> inside Assets/Scripts/Simulation; see
+    /// Tools/boundary/a2/forbidden-apis.tsv, id TIME).
+    /// </summary>
+    public readonly struct CommandAcceptanceWindow
+    {
+        /// <summary>Ticks AHEAD of the server a command may claim. PROPOSED-UNMEASURED; see header.</summary>
+        public readonly byte FutureTicks;
+
+        /// <summary>Ticks BEHIND. Derived: §C2 "Max accepted rewind | 12 ticks (200 ms)".</summary>
+        public readonly byte StaleTicks;
+
+        public CommandAcceptanceWindow(byte futureTicks, byte staleTicks)
+        {
+            FutureTicks = futureTicks;
+            StaleTicks = staleTicks;
+        }
+
+        /// <summary>
+        /// §C2-derived where §C2 speaks, PROPOSED-UNMEASURED where it does not.
+        ///
+        /// StaleTicks is 12 and not 16: §C2 lists BOTH "Max rollback depth | 16" and "Max
+        /// accepted rewind | 12", and they are different quantities. Rollback depth is how
+        /// far the OWNER may replay its own prediction; accepted rewind is how far the SERVER
+        /// will reach back to apply someone's input. Taking the larger would let a command
+        /// land outside the window the rest of the design budgets for.
+        /// </summary>
+        public static CommandAcceptanceWindow Default => new CommandAcceptanceWindow(8, 12);
+
+        /// <summary>
+        /// Total span including the current tick. The dedup window must strictly exceed this
+        /// — see <c>PlayerCommandValidator.DedupWindowBits</c>, which is the invariant that
+        /// makes bounded dedup memory sound rather than merely small.
+        /// </summary>
+        public int SpanTicks => FutureTicks + StaleTicks + 1;
+    }
+
+    /// <summary>
+    /// Per-client ingress budget. §C16: "The server defines future and stale acceptance
+    /// windows, a per-client rate and byte limit, and a missing-command policy."
+    ///
+    /// LIVES ON <c>SimulationConfig</c>, NOT AS A CONST HERE — and D-1's stated reason for
+    /// that ("a public const there would move the A2-006 surface fingerprint and force a
+    /// version bump for a tuning value") IS TRUE, and is also the thing §6 open item 3
+    /// warns is possibly a hole. It is a hole. Measured, not argued: see
+    /// README.proposed.md, "What was measured". Read that before treating any placement
+    /// here as settled.
+    /// </summary>
+    public readonly struct CommandAcceptanceLimits
+    {
+        /// <summary>Derived: §C2 "Input sample + command send rate | 60 Hz".</summary>
+        public readonly ushort MaxCommandsPerSecond;
+
+        /// <summary>PROPOSED-UNMEASURED. Steady state is ~3300 B/s of payload at 60 Hz.</summary>
+        public readonly uint MaxBytesPerSecond;
+
+        /// <summary>
+        /// Derived: §C2 "Command packet redundancy | current + previous 3" = 4. May be set
+        /// LOWER than <c>PlayerCommandPacket.MaxCommands</c> to tighten the runtime rule
+        /// without a wire change; may never be set higher, because the wire has four slots.
+        /// </summary>
+        public readonly byte MaxRedundantCopies;
+
+        /// <summary>
+        /// §C16's bounded hold. PROPOSED-UNMEASURED; see header. Zero means "never hold",
+        /// which reduces <c>MissingCommandPolicy.HoldLastInput</c> to <c>ZeroInput</c>.
+        /// </summary>
+        public readonly byte MaxHeldRepeatTicks;
+
+        /// <summary>Commands the bucket may hold in reserve. PROPOSED-UNMEASURED.</summary>
+        public readonly ushort BurstCommands;
+
+        /// <summary>Bytes the bucket may hold in reserve. PROPOSED-UNMEASURED.</summary>
+        public readonly uint BurstBytes;
+
+        public CommandAcceptanceLimits(
+            ushort maxCommandsPerSecond, uint maxBytesPerSecond, byte maxRedundantCopies,
+            byte maxHeldRepeatTicks, ushort burstCommands, uint burstBytes)
+        {
+            if (maxCommandsPerSecond == 0) throw new ArgumentOutOfRangeException(nameof(maxCommandsPerSecond));
+            if (maxBytesPerSecond == 0) throw new ArgumentOutOfRangeException(nameof(maxBytesPerSecond));
+            if (maxRedundantCopies == 0 || maxRedundantCopies > PlayerCommandPacket.MaxCommands)
+                throw new ArgumentOutOfRangeException(nameof(maxRedundantCopies));
+            if (burstCommands == 0) throw new ArgumentOutOfRangeException(nameof(burstCommands));
+            if (burstBytes == 0) throw new ArgumentOutOfRangeException(nameof(burstBytes));
+
+            MaxCommandsPerSecond = maxCommandsPerSecond;
+            MaxBytesPerSecond = maxBytesPerSecond;
+            MaxRedundantCopies = maxRedundantCopies;
+            MaxHeldRepeatTicks = maxHeldRepeatTicks;
+            BurstCommands = burstCommands;
+            BurstBytes = burstBytes;
+        }
+
+        public static CommandAcceptanceLimits Default =>
+            new CommandAcceptanceLimits(
+                maxCommandsPerSecond: 60,
+                maxBytesPerSecond: 8192,
+                maxRedundantCopies: PlayerCommandPacket.MaxCommands,
+                maxHeldRepeatTicks: 6,
+                burstCommands: 16,
+                burstBytes: 4096);
+    }
+
+    /// <summary>
+    /// Wrap-safe tick-window test. Pure, static, no state — every caller passes the server
+    /// tick in, so the same command and the same server tick always give the same answer,
+    /// which is what makes the reason code reproducible from a trace.
+    /// </summary>
+    public static class TickWindow
+    {
+        /// <summary>
+        /// Classifies <paramref name="commandTick"/> against <paramref name="serverTick"/>.
+        /// Returns true and <c>SimDiagnosticCode.None</c> when inside the window.
+        ///
+        /// WRAP. Every comparison goes through <see cref="TickMath.Distance"/>, which is
+        /// unchecked uint subtraction reinterpreted as signed. The naive form,
+        /// <c>commandTick &gt; serverTick + window.FutureTicks</c>, inverts across the uint
+        /// boundary in the worst possible way: at serverTick = 0xFFFFFFFE every legitimate
+        /// command from the next 12 ticks reads as ~4.3 billion ticks stale and is rejected,
+        /// so a match that has been up for ~2.3 years disconnects every client at once
+        /// rather than degrading. Distance() has no boundary because the subtraction wraps
+        /// first and the sign is read second.
+        ///
+        /// BOUNDARIES ARE INCLUSIVE, EXACTLY ONCE. delta == +FutureTicks is accepted;
+        /// +FutureTicks+1 is CommandFuture. delta == -StaleTicks is accepted;
+        /// -StaleTicks-1 is CommandStale. delta == 0 is accepted by the single
+        /// fall-through, so the current tick cannot be double-counted by both arms — which
+        /// a pair of independent range tests would allow if either used a non-strict
+        /// comparison on the wrong side.
+        /// </summary>
+        public static bool IsWithin(
+            uint serverTick, uint commandTick, in CommandAcceptanceWindow window,
+            out SimDiagnosticCode code)
+        {
+            int delta = TickMath.Distance(commandTick, serverTick);
+
+            if (delta > window.FutureTicks)
+            {
+                code = SimDiagnosticCode.CommandFuture;
+                return false;
+            }
+
+            if (delta < -window.StaleTicks)
+            {
+                code = SimDiagnosticCode.CommandStale;
+                return false;
+            }
+
+            code = SimDiagnosticCode.None;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// What the simulation consumes on a tick with no command. §C16: "Held input may be
+    /// repeated for a missing command only under an explicit bounded rule."
+    /// Protocol-visible values; append-only.
+    /// </summary>
+    public enum MissingCommandPolicy : byte
+    {
+        /// <summary>
+        /// Repeat the last accepted command's LEVEL bits for at most
+        /// <c>MaxHeldRepeatTicks</c>, then fall to zero. Safe against §C16's "a re-sent edge
+        /// fires a second shot" only because <see cref="CommandButton"/> holds levels:
+        /// repeating a level yields <c>x &amp; ~x == 0</c> pressed edges through
+        /// <see cref="ButtonEdges.Pressed"/>. Nothing here has to remember the rule.
+        /// </summary>
+        HoldLastInput = 1,
+
+        /// <summary>Substitute a neutral command immediately. What the server does today
+        /// (NetworkPlayerOwnership.cs:163-165) after a 250 ms wall-clock timeout.</summary>
+        ZeroInput = 2
+    }
+
+    /// <summary>
+    /// Integer token bucket over ticks. Two buckets — commands and bytes — with the same
+    /// arithmetic and different units.
+    ///
+    /// NO FLOATS, AND THE REASON IS NOT PERFORMANCE. A float bucket accumulates
+    /// rate/tickRate per tick, and 60/60 is exact while 8192/60 is not; the residue makes
+    /// the exact tick at which a client trips its limit depend on accumulated rounding,
+    /// which is a §C10 determinism problem in the one subsystem whose output is a reason
+    /// code somebody will diff between two runs. Everything below is integer, so the
+    /// tripping tick is a function of the inputs alone.
+    ///
+    /// THE UNIT IS "credit", where one command costs <c>TickRate</c> credits and each tick
+    /// grants <c>RatePerSecond</c> credits. At 60 Hz and 60 commands/s that is 60 credits
+    /// granted per tick and 60 spent per command — one per tick, exactly, with no division
+    /// and no remainder anywhere.
+    /// </summary>
+    public struct CommandRateBudget
+    {
+        [SimField(SimFieldClass.SimConfig)] ushort _tickRate;
+        [SimField(SimFieldClass.SimConfig)] uint _ratePerSecond;
+        [SimField(SimFieldClass.SimConfig)] ulong _capacityCredits;
+
+        // Temporally recursive: this tick's balance depends on last tick's. §C6 SimState
+        // rather than TickScratch — a Shadow or Replay run that does not restore this
+        // reproduces a DIFFERENT sequence of rate rejections from the same packets, which
+        // would make the §C10 shadow-divergence comparison lie about the ingress path.
+        [SimField(SimFieldClass.SimState)] ulong _credits;
+
+        public CommandRateBudget(ushort tickRate, uint ratePerSecond, uint burst)
+        {
+            if (tickRate == 0) throw new ArgumentOutOfRangeException(nameof(tickRate));
+            if (ratePerSecond == 0) throw new ArgumentOutOfRangeException(nameof(ratePerSecond));
+            if (burst == 0) throw new ArgumentOutOfRangeException(nameof(burst));
+
+            _tickRate = tickRate;
+            _ratePerSecond = ratePerSecond;
+            _capacityCredits = (ulong)burst * tickRate;
+            _credits = _capacityCredits; // start full: a joining client is not pre-throttled
+        }
+
+        /// <summary>Cost of one unit (one command, or one byte) in credits.</summary>
+        public ulong UnitCost => _tickRate;
+
+        public ulong Credits => _credits;
+        public ulong CapacityCredits => _capacityCredits;
+
+        /// <summary>
+        /// Grant one tick of allowance. Clamped at capacity ON EVERY TICK, so an idle client
+        /// accumulates nothing beyond its burst and <c>_credits</c> cannot approach ulong
+        /// overflow no matter how long the match runs. Bounded memory in the arithmetic as
+        /// well as in the allocation.
+        /// </summary>
+        public void GrantTick()
+        {
+            ulong granted = _credits + _ratePerSecond;
+            _credits = granted > _capacityCredits || granted < _credits ? _capacityCredits : granted;
+        }
+
+        /// <summary>
+        /// Spend <paramref name="units"/> if affordable. Returns false and spends NOTHING
+        /// when it is not — a partial spend would let a client drain the bucket with
+        /// oversized packets it knows will be refused.
+        /// </summary>
+        public bool TrySpend(uint units)
+        {
+            if (units == 0) return true;
+
+            ulong cost = (ulong)units * _tickRate;
+            if (cost > _credits) return false;
+
+            _credits -= cost;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// The outcome of offering one command to the validator. A struct, not an exception and
+    /// not a bare bool: §C13 requires every rejection to carry a machine-readable reason,
+    /// and a bool-returning validator forces the caller to reconstruct the reason from a
+    /// second call.
+    /// </summary>
+    public readonly struct CommandValidationResult
+    {
+        public readonly bool Accepted;
+
+        /// <summary>
+        /// True when the command was recognised as one already seen. Separate from
+        /// <c>Accepted</c> because a duplicate is a CORRECT outcome of §C2's redundancy —
+        /// three of every four commands in a healthy stream are duplicates — and counting
+        /// them as failures would make a working client look broken. reason-codes.tsv agrees:
+        /// command_duplicate is severity `info`, command_stale is `warning`.
+        /// </summary>
+        public readonly bool WasDuplicate;
+
+        public readonly SimDiagnosticCode Code;
+
+        CommandValidationResult(bool accepted, bool wasDuplicate, SimDiagnosticCode code)
+        {
+            Accepted = accepted;
+            WasDuplicate = wasDuplicate;
+            Code = code;
+        }
+
+        public static CommandValidationResult Accept() =>
+            new CommandValidationResult(true, false, SimDiagnosticCode.None);
+
+        public static CommandValidationResult Duplicate() =>
+            new CommandValidationResult(false, true, SimDiagnosticCode.CommandDuplicate);
+
+        public static CommandValidationResult Reject(SimDiagnosticCode code) =>
+            new CommandValidationResult(false, false, code);
+    }
+
+    /// <summary>
+    /// Per-client command admission. One instance per connected client; the server owns the
+    /// map from client to validator, and nothing here knows what a client id is.
+    ///
+    /// TOTAL MEMORY: one ulong, one ushort, two bools, and two <see cref="CommandRateBudget"/>
+    /// structs. Fixed at construction, identical whether the client is idle or flooding, and
+    /// with no container in it at all — so "bounded memory" needs no eviction policy, no
+    /// high-water mark and no test to confirm it, because there is nothing that can grow.
+    ///
+    /// NOT A <c>Dictionary&lt;ushort, bool&gt;</c> OF SEEN SEQUENCES, which is the obvious
+    /// implementation and is an attack surface: entries are added by the sender, so bounding
+    /// it means an eviction rule, and an eviction rule under adversarial input is a second
+    /// protocol nobody specified. The 64-bit shift register below cannot be grown by anything
+    /// a client sends.
+    /// </summary>
+    public sealed class PlayerCommandValidator
+    {
+        /// <summary>
+        /// Sequences of dedup history, counting the newest. 64 because that is the width of
+        /// the ulong that holds it, and because of the invariant immediately below.
+        ///
+        /// THE INVARIANT THAT MAKES BOUNDED DEDUP SOUND:
+        ///
+        ///     DedupWindowBits (64)  >  CommandAcceptanceWindow.SpanTicks (8 + 12 + 1 = 21)
+        ///
+        /// The tick window is checked BEFORE dedup, so any command reaching the dedup step
+        /// is within 21 ticks of the server, and a client emitting at most one command per
+        /// tick (§C16) cannot have produced more than 21 distinct sequences in that span.
+        /// The shift register therefore never has to forget anything the window would still
+        /// accept. Asserted, not assumed: see
+        /// <c>DedupWindow_StrictlyContains_TheAcceptanceWindow</c> in
+        /// PlayerCommandValidatorTests.cs.proposed, which fails if anyone widens the window
+        /// past the register.
+        ///
+        /// Beyond 64 the register genuinely cannot distinguish "old" from "seen", and the
+        /// code below rejects rather than guesses. That path is unreachable while the
+        /// invariant holds, and it exists because "unreachable" is a claim about today's
+        /// constants.
+        /// </summary>
+        public const int DedupWindowBits = 64;
+
+        [SimField(SimFieldClass.SimConfig)] readonly CommandAcceptanceWindow _window;
+        [SimField(SimFieldClass.SimConfig)] readonly CommandAcceptanceLimits _limits;
+
+        // §C6 SimState, for the same §C10 reason as CommandRateBudget._credits: the ingress
+        // path's rejections must be reproducible in a Shadow or Replay run.
+        [SimField(SimFieldClass.SimState)] ushort _newestSequence;
+        [SimField(SimFieldClass.SimState)] bool _hasAny;
+
+        /// <summary>Bit i set = sequence (_newestSequence - i) has been accepted. Bit 0 is the newest.</summary>
+        [SimField(SimFieldClass.SimState)] ulong _receivedMask;
+
+        [SimField(SimFieldClass.SimState)] CommandRateBudget _commandBudget;
+        [SimField(SimFieldClass.SimState)] CommandRateBudget _byteBudget;
+
+        public PlayerCommandValidator(
+            ushort tickRate, in CommandAcceptanceWindow window, in CommandAcceptanceLimits limits)
+        {
+            if (tickRate == 0) throw new ArgumentOutOfRangeException(nameof(tickRate));
+            if (window.SpanTicks >= DedupWindowBits)
+                throw new ArgumentOutOfRangeException(
+                    nameof(window),
+                    $"The acceptance window spans {window.SpanTicks} ticks, which the " +
+                    $"{DedupWindowBits}-bit dedup register cannot cover.");
+
+            _window = window;
+            _limits = limits;
+            _commandBudget = new CommandRateBudget(tickRate, limits.MaxCommandsPerSecond, limits.BurstCommands);
+            _byteBudget = new CommandRateBudget(tickRate, limits.MaxBytesPerSecond, limits.BurstBytes);
+        }
+
+        public bool HasAcceptedAny => _hasAny;
+        public ushort NewestAcceptedSequence => _newestSequence;
+
+        /// <summary>
+        /// Called once per server tick, before any command for that tick is offered. Grants
+        /// both buckets. Idempotence is the CALLER's responsibility — calling it twice for
+        /// one tick doubles a client's allowance — so the drain site calls it exactly once
+        /// at <c>SimStage.AcceptAndValidateCommands</c> and the transport callback never
+        /// calls it at all.
+        /// </summary>
+        public void BeginTick()
+        {
+            _commandBudget.GrantTick();
+            _byteBudget.GrantTick();
+        }
+
+        /// <summary>
+        /// Charge a packet's bytes BEFORE parsing it. This is the denial-of-service edge:
+        /// the bytes were spent by the transport whether or not the payload turns out to be
+        /// well-formed, so a client that floods malformed packets must pay for them. A byte
+        /// budget charged only on successful parse is a budget an attacker never touches.
+        ///
+        /// Returns <c>CommandByteLimit</c> when the packet must be dropped whole.
+        /// </summary>
+        public SimDiagnosticCode ChargePacketBytes(uint byteCount)
+        {
+            return _byteBudget.TrySpend(byteCount)
+                ? SimDiagnosticCode.None
+                : SimDiagnosticCode.CommandByteLimit;
+        }
+
+        /// <summary>
+        /// Admit or refuse one command. Pure with respect to everything except this
+        /// validator's own counters — it reads no avatar, writes no simulation state, and
+        /// raises no event, which is what lets §C16's "callbacks only validate, parse, and
+        /// enqueue" be true of the call site.
+        ///
+        /// CHECK ORDER IS PART OF THE CONTRACT, and two of the four positions are load-bearing:
+        ///
+        ///   1. field range      — pure function of the command; cheapest, and independent of
+        ///                         every other check, so it is first and always reported first.
+        ///   2. tick window      — MUST precede dedup. It is what bounds the distance the
+        ///                         dedup register has to span (see DedupWindowBits). Reversing
+        ///                         these two makes the register's sufficiency unprovable.
+        ///   3. duplicate        — MUST precede the rate budget. Under §C2 redundancy, three
+        ///                         of every four commands in a HEALTHY stream are duplicates;
+        ///                         charging them would consume the budget at 4x the real
+        ///                         command rate and throttle a client that is doing exactly
+        ///                         what the protocol asks. Only NEW commands cost.
+        ///   4. rate budget      — last, so a client's allowance is spent only on work the
+        ///                         server actually queued.
+        /// </summary>
+        public CommandValidationResult Accept(in PlayerCommand command, uint serverTick)
+        {
+            SimDiagnosticCode fieldCode = command.ValidateFields();
+            if (fieldCode != SimDiagnosticCode.None)
+                return CommandValidationResult.Reject(fieldCode);
+
+            if (!TickWindow.IsWithin(serverTick, command.Tick, _window, out SimDiagnosticCode windowCode))
+                return CommandValidationResult.Reject(windowCode);
+
+            if (!TryMarkSequence(command.Sequence, out SimDiagnosticCode sequenceCode, out bool duplicate))
+                return duplicate
+                    ? CommandValidationResult.Duplicate()
+                    : CommandValidationResult.Reject(sequenceCode);
+
+            if (!_commandBudget.TrySpend(1))
+            {
+                // The sequence bit was already set above, so this command will read as a
+                // duplicate if the client resends it. That is the correct outcome and the
+                // alternative is worse: un-marking it would let a rate-limited client replay
+                // the same sequence indefinitely, each attempt costing the server a fresh
+                // window check. Rejected-but-remembered is what makes the rejection terminal.
+                return CommandValidationResult.Reject(SimDiagnosticCode.CommandRateExcessive);
+            }
+
+            return CommandValidationResult.Accept();
+        }
+
+        /// <summary>
+        /// Shift-register dedup. Returns false with <paramref name="duplicate"/> true when
+        /// the sequence has been seen, false with a code when it is beyond memory.
+        /// </summary>
+        bool TryMarkSequence(ushort sequence, out SimDiagnosticCode code, out bool duplicate)
+        {
+            code = SimDiagnosticCode.None;
+            duplicate = false;
+
+            if (!_hasAny)
+            {
+                _hasAny = true;
+                _newestSequence = sequence;
+                _receivedMask = 1UL;
+                return true;
+            }
+
+            int delta = SequenceMath.Distance(sequence, _newestSequence);
+
+            if (delta > 0)
+            {
+                // Newer. Slide the register up by delta and set the new bit 0. A shift of 64
+                // or more is undefined in C# (the count is masked to 6 bits for ulong, so
+                // `mask << 64` would be `mask << 0` — a silent no-op that would preserve
+                // 64 stale bits at wrong offsets), so the wide case is handled explicitly.
+                _receivedMask = delta >= DedupWindowBits ? 0UL : _receivedMask << delta;
+                _receivedMask |= 1UL;
+                _newestSequence = sequence;
+                return true;
+            }
+
+            if (delta == 0)
+            {
+                duplicate = true;
+                return false;
+            }
+
+            int age = -delta;
+            if (age >= DedupWindowBits)
+            {
+                // Beyond the register. We cannot prove this is not a duplicate, so we do not
+                // guess: it is coded stale and refused. Unreachable while the tick window is
+                // narrower than the register (see DedupWindowBits) — this is the arm that
+                // makes the bound explicit rather than incidental.
+                code = SimDiagnosticCode.CommandStale;
+                return false;
+            }
+
+            ulong bit = 1UL << age;
+            if ((_receivedMask & bit) != 0UL)
+            {
+                duplicate = true;
+                return false;
+            }
+
+            _receivedMask |= bit;
+            return true;
+        }
+    }
+
+    // =====================================================================================
+    // D-2 — clock sync. Target path on apply: Assets/Scripts/Simulation/SimClockSync.cs
+    // =====================================================================================
+
+    /// <summary>
+    /// Estimates which server tick the client should STAMP on the command it sends now, so
+    /// the command arrives at or just before the server reaches that tick.
+    ///
+    /// Replaces the wall-clock pacing at NetworkPlayerOwnership.cs:158 and :174
+    /// (<c>Time.realtimeSinceStartupAsDouble</c>, <c>_nextCommandSendAt</c>) — §6 open item
+    /// 4. Note the send CADENCE and the tick STAMP are different problems with the same
+    /// cause: the cadence moves to <c>NetworkTickSystem.Tick</c> in the Networking assembly
+    /// (D-2's stated file change), and the stamp is this type. Only the stamp can live here,
+    /// because A2-001 forbids <c>Time.</c> and <c>NetworkManager</c> inside the simulation
+    /// boundary.
+    ///
+    /// SLEW, NEVER JUMP. A jump to a newly observed offset re-stamps in-flight commands'
+    /// successors into a different window and produces a burst of CommandFuture or
+    /// CommandStale rejections that look exactly like packet loss in a trace. Bounded slew
+    /// converts a step in the estimate into a ramp the acceptance window absorbs, so the
+    /// only visible signal is the reported slew magnitude.
+    /// </summary>
+    public sealed class ClientTickEstimator
+    {
+        /// <summary>
+        /// Maximum estimate movement per update, in ticks. 1 is the smallest value that can
+        /// still converge, and converges at 60 ticks/s — a full 12-tick window's worth of
+        /// error is corrected in 200 ms. PROPOSED-UNMEASURED in the sense that no evidence
+        /// says 1 rather than 2; it is the conservative end and the cost of being wrong is
+        /// slower convergence rather than rejected commands.
+        /// </summary>
+        public const int MaxSlewTicksPerUpdate = 1;
+
+        [SimField(SimFieldClass.SimConfig)] readonly ushort _tickRate;
+
+        [SimField(SimFieldClass.SimState)] uint _estimate;
+        [SimField(SimFieldClass.SimState)] bool _seeded;
+        [SimField(SimFieldClass.SimState)] int _lastSlewTicks;
+
+        public ClientTickEstimator(ushort tickRate)
+        {
+            if (tickRate == 0) throw new ArgumentOutOfRangeException(nameof(tickRate));
+            _tickRate = tickRate;
+        }
+
+        /// <summary>Ticks the last update moved the estimate. Report through <c>ISimDiagnostics</c>.</summary>
+        public int LastSlewTicks => _lastSlewTicks;
+
+        public bool IsSeeded => _seeded;
+
+        /// <summary>
+        /// Folds one observation into the estimate and returns the tick to stamp.
+        ///
+        /// The target is <c>observedServerTick + ceil(rtt/2 in ticks) + 1</c>: half the
+        /// round trip is the one-way delay the command still has to travel, and the +1 is
+        /// the tick boundary it must not miss. CEILING rather than rounding, because
+        /// under-shooting produces a stale command (rejected, input lost) while
+        /// over-shooting produces a command that waits one tick in the queue (harmless).
+        /// The asymmetry of the two failures is the whole argument.
+        ///
+        /// A non-finite or negative <paramref name="rttSeconds"/> contributes ZERO lead
+        /// rather than throwing: this runs on the client, off a transport-supplied number,
+        /// and an exception here would take out the send path over a bad sample.
+        /// </summary>
+        public uint EstimateSendTick(uint observedServerTick, double rttSeconds)
+        {
+            int leadTicks = 0;
+            if (rttSeconds > 0d && !double.IsNaN(rttSeconds) && !double.IsInfinity(rttSeconds))
+            {
+                double halfTripTicks = rttSeconds * 0.5d * _tickRate;
+
+                // Clamp before casting: a transport reporting an absurd RTT must not be able
+                // to produce an int overflow in the cast, which is undefined-ish in C#
+                // (unchecked contexts yield an unspecified value for out-of-range doubles).
+                if (halfTripTicks > _tickRate) halfTripTicks = _tickRate; // cap the lead at 1 s
+                leadTicks = (int)Math.Ceiling(halfTripTicks);
+            }
+
+            uint target = unchecked(observedServerTick + (uint)leadTicks + 1u);
+
+            if (!_seeded)
+            {
+                // The first observation is a seed, not a slew. Slewing from an arbitrary
+                // initial value would take (target / MaxSlewTicksPerUpdate) updates to reach
+                // a usable estimate, during which every command is rejected.
+                _seeded = true;
+                _estimate = target;
+                _lastSlewTicks = 0;
+                return _estimate;
+            }
+
+            int error = TickMath.Distance(target, _estimate);
+            int step = error > MaxSlewTicksPerUpdate ? MaxSlewTicksPerUpdate
+                     : error < -MaxSlewTicksPerUpdate ? -MaxSlewTicksPerUpdate
+                     : error;
+
+            _estimate = unchecked((uint)((long)_estimate + step));
+            _lastSlewTicks = step;
+            return _estimate;
+        }
+
+        /// <summary>
+        /// Advances the estimate by one tick without an observation, for the ticks between
+        /// samples. Separate from <see cref="EstimateSendTick"/> so that "I observed the
+        /// server" and "time passed" cannot be confused — conflating them is how an
+        /// estimator drifts by exactly one tick per missing sample and never reports it.
+        /// </summary>
+        public uint AdvanceOneTick()
+        {
+            if (!_seeded) return 0u;
+            _estimate = unchecked(_estimate + 1u);
+            _lastSlewTicks = 0;
+            return _estimate;
+        }
+    }
+
+    /// <summary>
+    /// Resolves what the simulation consumes on a tick, given whatever the queue produced.
+    /// Pure and stateless except for the hold counter, so the §C16 "never synthesizes a
+    /// pressed edge" property can be tested without a session.
+    /// </summary>
+    public sealed class MissingCommandResolver
+    {
+        [SimField(SimFieldClass.SimConfig)] readonly MissingCommandPolicy _policy;
+        [SimField(SimFieldClass.SimConfig)] readonly byte _maxHeldRepeatTicks;
+
+        [SimField(SimFieldClass.SimState)] PlayerCommand _lastAccepted;
+        [SimField(SimFieldClass.SimState)] bool _hasLastAccepted;
+        [SimField(SimFieldClass.SimState)] byte _heldTicks;
+
+        public MissingCommandResolver(MissingCommandPolicy policy, byte maxHeldRepeatTicks)
+        {
+            if (!Enum.IsDefined(typeof(MissingCommandPolicy), policy))
+                throw new ArgumentOutOfRangeException(nameof(policy));
+
+            _policy = policy;
+            _maxHeldRepeatTicks = maxHeldRepeatTicks;
+        }
+
+        /// <summary>Consecutive ticks currently served from the held command.</summary>
+        public byte HeldTicks => _heldTicks;
+
+        /// <summary>A real command arrived. Resets the hold budget.</summary>
+        public PlayerCommand Observe(in PlayerCommand command)
+        {
+            _lastAccepted = command;
+            _hasLastAccepted = true;
+            _heldTicks = 0;
+            return command;
+        }
+
+        /// <summary>
+        /// No command for <paramref name="tick"/>. Returns what to simulate, and sets
+        /// <paramref name="code"/> to <c>CommandMissing</c> every time — the tick is missing
+        /// whether or not the policy papers over it, and a diagnostic that fired only when
+        /// the hold expired would under-report the condition by <c>MaxHeldRepeatTicks</c>.
+        ///
+        /// THE HELD COMMAND KEEPS ITS ORIGINAL SEQUENCE and takes the CURRENT tick. It is not
+        /// a new command and must never be offered to <see cref="PlayerCommandValidator"/> —
+        /// doing so would either mark a sequence the client never sent or read as a duplicate
+        /// and be refused. A synthesized fill is a simulation input, not an ingress event.
+        /// </summary>
+        public PlayerCommand ResolveMissing(uint tick, out SimDiagnosticCode code)
+        {
+            code = SimDiagnosticCode.CommandMissing;
+
+            bool canHold =
+                _policy == MissingCommandPolicy.HoldLastInput &&
+                _hasLastAccepted &&
+                _heldTicks < _maxHeldRepeatTicks;
+
+            if (!canHold)
+            {
+                // Neutral: zero movement, buttons released, ORIENTATION PRESERVED. Zeroing
+                // yaw would snap the avatar's facing to due north on a dropped packet, which
+                // is a far larger visible fault than the missing input itself. This matches
+                // what the server does today at NetworkPlayerOwnership.cs:163-165, which
+                // passes `transform.eulerAngles.y` rather than 0.
+                ushort heldYaw = _hasLastAccepted ? _lastAccepted.Yaw : (ushort)0;
+                short heldPitch = _hasLastAccepted ? _lastAccepted.Pitch : (short)0;
+                ushort heldSequence = _hasLastAccepted ? _lastAccepted.Sequence : (ushort)0;
+
+                return new PlayerCommand(
+                    tick, heldSequence, 0, 0, heldYaw, heldPitch, CommandButton.None);
+            }
+
+            _heldTicks++;
+
+            // Same LEVEL bits, so ButtonEdges.Pressed(held, previous) is necessarily zero.
+            // §C16's "pressed edges are never synthesized and never repeated" is discharged
+            // by the representation; there is no masking step here that could be omitted.
+            return new PlayerCommand(
+                tick,
+                _lastAccepted.Sequence,
+                _lastAccepted.MoveX,
+                _lastAccepted.MoveY,
+                _lastAccepted.Yaw,
+                _lastAccepted.Pitch,
+                _lastAccepted.Buttons);
+        }
+    }
+}

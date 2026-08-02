@@ -1,0 +1,74 @@
+# fields.tsv — every field of every message, in wire order, with a width and a rule.
+#
+# §E1's gate in one sentence: "every field has a bit width and a quantization rule; a
+# field added without a width fails". This is the file that makes that true. An empty
+# bits cell is a finding, not a zero — a zero-width field would balance the arithmetic
+# in E1-004 by consuming nothing, which is the exact edit the gate exists to catch.
+#
+# bits IS DECLARED AND CHECKED, not derived. types.tsv already knows how wide a `float`
+# is, so schema.py could compute this column — and then a wrong width would be
+# impossible to write down and equally impossible to catch. Declaring it means E1-002
+# compares two independent statements: what the field says it occupies, and what its
+# type occupies under the message's packing model. They must agree.
+#
+# order is the wire order, ascending, contiguous from 1 within each message. A gap or a
+# duplicate is a finding: "somewhere in the middle" is not a wire position.
+#
+# wire = 0 marks a parameter that appears in the message SIGNATURE but is never
+# serialized. RpcParams is the only one — Netcode fills it from the transport. It must
+# carry zero bits and the `unserialized` rule, and it still contributes to the schema
+# fingerprint, because the golden signature includes it.
+#
+# classification is the §C6 class the A2 surface signature carries for a config_layout
+# field, and `-` everywhere else. It exists because SimulationConfig's golden signature
+# is `index:classification:type:name` per field; hardcoding the `-` that is correct for
+# every field today would be a constant that goes silently wrong the first time a
+# config field is classified.
+#
+# Format: message <TAB> order <TAB> field <TAB> type <TAB> bits <TAB> quantization
+#         <TAB> classification <TAB> wire <TAB> note
+
+message	order	field	type	bits	quantization	classification	wire	note
+
+NetworkPlayerOwnership.SubmitInputRpc	1	sequence	uint	32	raw_u32	-	1	§C16 command sequence. Wrap comparison is IsSequenceNewer in NetworkPlayerOwnership; the encoding is a plain uint32.
+NetworkPlayerOwnership.SubmitInputRpc	2	moveX	float	32	raw_f32	-	1	§C16 says commands carry quantized input. This is raw float32 today; see quantization.tsv.
+NetworkPlayerOwnership.SubmitInputRpc	3	moveY	float	32	raw_f32	-	1	raw float32 today. Server clamps |moveX|,|moveY| <= 1 and the magnitude to 1.0001 on receipt.
+NetworkPlayerOwnership.SubmitInputRpc	4	space	bool	8	bool_byte	-	1	jump/jet intent. A whole byte because rpc_param packing bills bools individually.
+NetworkPlayerOwnership.SubmitInputRpc	5	ski	bool	8	bool_byte	-	1	ski intent.
+NetworkPlayerOwnership.SubmitInputRpc	6	fire	bool	8	bool_byte	-	1	fire intent. §C16: a pressed edge is never synthesized and never repeated.
+NetworkPlayerOwnership.SubmitInputRpc	7	yaw	float	32	raw_f32	-	1	degrees, raw float32 today.
+NetworkPlayerOwnership.SubmitInputRpc	8	pitch	float	32	raw_f32	-	1	degrees, raw float32 today. Server rejects outside [-89, 89].
+NetworkPlayerOwnership.SubmitInputRpc	9	scenarioPhase	byte	8	raw_u8	-	1	B1 harness field, not gameplay.
+NetworkPlayerOwnership.SubmitInputRpc	10	scenarioClientIndex	byte	8	raw_u8	-	1	B1 harness field, not gameplay.
+NetworkPlayerOwnership.SubmitInputRpc	11	rpcParams	RpcParams	0	unserialized	-	0	in the signature and the fingerprint; never on the wire.
+NetworkPlayerOwnership.HitConfirmedRpc	1	commandSequence	uint	32	raw_u32	-	1	the command this confirmation answers.
+NetworkPlayerOwnership.HitConfirmedRpc	2	damage	float	32	raw_f32	-	1	raw float32.
+NetworkPlayerOwnership._scenarioStartServerTime	1	value	double	64	raw_f64	-	1	the replicated value. NetworkVariable deltas are reliable and ordered.
+PlayerMovementState	1	Position	SimVec3	96	raw_f32x3	-	1	offset 0.
+PlayerMovementState	2	PreviousPosition	SimVec3	96	raw_f32x3	-	1	offset 12.
+PlayerMovementState	3	Velocity	SimVec3	96	raw_f32x3	-	1	offset 24.
+PlayerMovementState	4	Acceleration	SimVec3	96	raw_f32x3	-	1	offset 36.
+PlayerMovementState	5	SimulationTick	long	64	raw_i64	-	1	offset 48, signed 64-bit.
+PlayerMovementState	6	DiveRamp	float	32	raw_f32	-	1	offset 56.
+PlayerMovementState	7	GroundExemptTimer	float	32	raw_f32	-	1	offset 60.
+PlayerMovementState	8	SkiExitTimer	float	32	raw_f32	-	1	offset 64.
+PlayerMovementState	9	ReattachTimer	float	32	raw_f32	-	1	offset 68.
+PlayerMovementState	10	LastLandingQuality	float	32	raw_f32	-	1	offset 72.
+PlayerMovementState	11	WasGrounded	bool	1	bool_bit	-	1	offset 76, bit 0.
+PlayerMovementState	12	Skiing	bool	1	bool_bit	-	1	offset 76, bit 1.
+PlayerMovementState	13	Jetting	bool	1	bool_bit	-	1	offset 76, bit 2.
+PlayerMovementState	14	Diving	bool	1	bool_bit	-	1	offset 76, bit 3.
+PlayerMovementState	15	Attached	bool	1	bool_bit	-	1	offset 76, bit 4. Five bits round to one byte — the trailing bit run E1-009 requires.
+SimulationConfig	1	ProtocolVersion	ushort	16	raw_u16	-	1	SimulationProtocol.Version at match start.
+SimulationConfig	2	TickRate	ushort	16	raw_u16	-	1	authoritative ticks per second.
+SimulationConfig	3	MovementSubsteps	byte	8	raw_u8	-	1	§C3 movement substeps.
+SimulationConfig	4	MatchSeed	ulong	64	raw_u64	-	1	§C7 deterministic RNG seed.
+SimulationConfig	5	ContentHash	ContentHash256	256	raw_u64x4	-	1	§C8 SimulationContentHash. classification is `-`: SimulationConfig is a readonly struct, so no field carries a §C6 [SimField].
+TarsiegeFrameHeader	1	magic	ushort	16	raw_u16	-	1	0x5457. Detects a payload that is not a Tarsiege frame; it does not authenticate one.
+TarsiegeFrameHeader	2	protocol_version	byte	8	raw_u8	-	1	SimulationProtocol.Version of the sender. A frame whose version is not the registry's is decoded but never attributed.
+TarsiegeFrameHeader	3	flags	byte	8	raw_u8	-	1	bit 0 = synthetic. A frame with bit 0 set can never contribute to a gate verdict; see attribute.py.
+TarsiegeFrameHeader	4	frame_sequence	uint	32	raw_u32	-	1	per-direction frame counter. Two frames with the same sequence from the same peer are a retransmission and are counted as one, separately from the gross byte total.
+TarsiegeFrameHeader	5	message_count	ushort	16	raw_u16	-	1	number of records that follow.
+TarsiegeFrameHeader	6	frame_size	ushort	16	raw_u16	-	1	total frame bytes including this header. Checked against the datagram, not trusted.
+TarsiegeMessageRecord	1	message_id	ushort	16	raw_u16	-	1	must resolve to a numeric message_id in messages.tsv; an unknown value is a finding, never a skip.
+TarsiegeMessageRecord	2	payload_size	ushort	16	raw_u16	-	1	bytes of payload following this record header.

@@ -1,0 +1,113 @@
+using System;
+using System.Linq;
+using System.Reflection;
+using NUnit.Framework;
+using Tarsiege.Simulation;
+using Tarsiege.SimulationUnity;
+
+namespace Tarsiege.Tests.Simulation
+{
+    /// <summary>
+    /// §C1's assembly direction, asserted at runtime.
+    ///
+    /// The asmdef already makes this a compile error, so why test it? Because the compiler
+    /// only refuses the reference somebody wrote — it says nothing when somebody adds
+    /// <c>"Tarsiege.Runtime"</c> to the asmdef to make a build go green. That edit is one
+    /// line in a JSON file and is the single most likely way this boundary dies. This is
+    /// the runtime twin of <c>SimulationDurabilityTests.SimulationAssembly_HasNoUnityEngineDependency</c>,
+    /// which exists for the same reason one layer down.
+    /// </summary>
+    public sealed class SimulationUnityBoundaryTests
+    {
+        static string[] ReferencesOf(Type type) =>
+            type.Assembly.GetReferencedAssemblies().Select(assembly => assembly.Name).ToArray();
+
+        [Test]
+        public void AssemblyReferencesAreOneWay()
+        {
+            string[] references = ReferencesOf(typeof(SimulationHost));
+
+            Assert.That(references, Has.None.EqualTo("Tarsiege.Runtime"),
+                "Tarsiege.Simulation.Unity referenced the composition layer; §C1 points that edge the other way");
+            Assert.That(references, Has.None.EqualTo("Tarsiege.Networking"),
+                "Tarsiege.Simulation.Unity referenced transport; §C1 forbids it and dedicated-server " +
+                "stripping stops being compiler-enforced");
+            Assert.That(references, Has.Some.EqualTo("Tarsiege.Simulation"),
+                "the engine adapter no longer references the contracts it adapts");
+        }
+
+        [Test]
+        public void SimulationUnityDoesNotReferenceNetcodeOrPresentationPackages()
+        {
+            string[] references = ReferencesOf(typeof(SimulationHost));
+
+            foreach (string forbidden in new[]
+                     {
+                         "Unity.Netcode.Runtime",
+                         "Unity.Cinemachine",
+                         "Unity.InputSystem",
+                         "Unity.RenderPipelines.Universal.Runtime"
+                     })
+            {
+                Assert.That(references, Has.None.EqualTo(forbidden),
+                    $"Tarsiege.Simulation.Unity referenced {forbidden}");
+            }
+        }
+
+        [Test]
+        public void TheSimulationAssemblyStillCarriesNoEngineOrAdapterEdge()
+        {
+            // C1 adds files to Tarsiege.Simulation. This restates A2's isolation assertion
+            // against the post-C1 assembly, so an engine type reaching the pure layer fails
+            // here rather than in whichever bundle next tries to keep it pure.
+            string[] references = ReferencesOf(typeof(SimCommandQueue));
+
+            Assert.That(references, Has.None.StartsWith("UnityEngine"));
+            Assert.That(references, Has.None.EqualTo("Tarsiege.Runtime"));
+            Assert.That(references, Has.None.EqualTo("Tarsiege.Networking"));
+            Assert.That(references, Has.None.EqualTo("Tarsiege.Simulation.Unity"));
+            Assert.That(typeof(SimCommandQueue).Assembly.GetName().Name,
+                Is.EqualTo("Tarsiege.Simulation"),
+                "SimCommandQueue moved out of the assembly whose isolation is compiler-enforced");
+        }
+
+        [Test]
+        public void EveryCapabilityOnSimContextHasANullImplementationInThisAssembly()
+        {
+            // §C4 lists the capabilities simulation gets. C2 and C4 replace these with real
+            // ones; until then a missing null object is a NullReferenceException at tick 1,
+            // and SimContext's constructor rejects null anyway. This asserts the set stays
+            // complete as SimContext grows.
+            Assert.That(typeof(ISimWorldQuery).IsAssignableFrom(typeof(NullSimWorldQuery)), Is.True);
+            Assert.That(typeof(IEntityLifecycle).IsAssignableFrom(typeof(NullEntityLifecycle)), Is.True);
+            Assert.That(typeof(ISimMutationSink).IsAssignableFrom(typeof(NullSimMutationSink)), Is.True);
+            Assert.That(typeof(ISimEventSink).IsAssignableFrom(typeof(NullSimEventSink)), Is.True);
+            Assert.That(typeof(ISimDiagnostics).IsAssignableFrom(typeof(CountingSimDiagnostics)), Is.True);
+
+            FieldInfo[] capabilities = typeof(SimContext)
+                .GetFields(BindingFlags.Instance | BindingFlags.Public)
+                .Where(field => field.FieldType.IsInterface)
+                .ToArray();
+
+            Assert.That(capabilities.Length, Is.EqualTo(6),
+                "SimContext gained or lost a capability; §C4's list and the null objects " +
+                "that stand in for it have to move together");
+        }
+
+        [Test]
+        public void MetricIdsAreDistinct()
+        {
+            // Reusing a metric ID silently re-labels a recorded counter, and §C13 exists so
+            // that a correction can be traced to a cause.
+            ushort[] ids = typeof(SimMetrics)
+                .GetFields(BindingFlags.Static | BindingFlags.Public)
+                .Where(field => field.IsLiteral && field.FieldType == typeof(ushort))
+                .Select(field => (ushort)field.GetRawConstantValue())
+                .ToArray();
+
+            Assert.That(ids.Length, Is.GreaterThan(0));
+            Assert.That(ids.Distinct().Count(), Is.EqualTo(ids.Length), "duplicate metric ID");
+            Assert.That(ids, Has.None.Zero, "metric ID zero reads as 'unset'");
+        }
+    }
+}

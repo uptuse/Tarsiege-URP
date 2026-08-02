@@ -65,7 +65,7 @@ namespace Tarsiege
         static Light FindSun()
         {
             Light best = null;
-            foreach (var light in FindObjectsByType<Light>(FindObjectsSortMode.None))
+            foreach (var light in FindObjectsByType<Light>())
             {
                 if (light.type != LightType.Directional) continue;
                 if (best == null || light.intensity > best.intensity) best = light;

@@ -1,0 +1,124 @@
+{
+  "$comment": [
+    "Configuration for the §C9 simulation-boundary gate (docs/MULTIPLAYER_DESIGN.md).",
+    "",
+    "THE ROLE TABLE BELOW IS A PROPOSAL, NOT AN OBSERVATION. It was inferred from directory",
+    "names, because the codebase currently carries no classification attribute and one flat",
+    "`Tarsiege` namespace — which is precisely the state docs/STATUS.generated.md calls",
+    "'unclassified'. Review it before trusting a single number this gate prints. Moving a path",
+    "between roles changes which rules apply to it, so this file is an architectural document:",
+    "it is where 'what counts as simulation' finally gets written down.",
+    "",
+    "Roles:",
+    "  simulation     — advances authoritative game state; §C9 rules are errors here",
+    "  presentation   — reads state and draws it, owns nothing; wall-clock and effects are fine",
+    "  infrastructure — bootstrap, transport, persistence, plumbing; sits outside the sim",
+    "  harness        — sandbox and debug scaffolding; never ships in a match",
+    "  unclassified   — anything unmatched; reported by BND001, no other rule applies",
+    "",
+    "MATCHING IS FIRST-MATCH-WINS, in the order written below. Groups are therefore ordered",
+    "most-specific first: the presentation filename overrides have to be able to pull a",
+    "*VisualController out of the Movement directory without restating the whole directory."
+  ],
+
+  "roots": [
+    "Assets/Scripts/Runtime",
+    "Assets/Scripts/Networking"
+  ],
+
+  "roles": [
+    {
+      "role": "presentation",
+      "patterns": [
+        "**/*VisualController.cs",
+        "**/*Viewmodel*.cs",
+        "**/Camera*.cs",
+        "**/*AnimationDriver.cs",
+        "Assets/Scripts/Runtime/Presentation/**",
+        "Assets/Scripts/Runtime/UI/**",
+        "Assets/Scripts/Runtime/Core/FxAutoReturn.cs"
+      ]
+    },
+    {
+      "role": "infrastructure",
+      "patterns": [
+        "**/AssemblyInfo.cs",
+        "Assets/Scripts/Runtime/Net/**",
+        "Assets/Scripts/Networking/Bootstrap/**",
+        "Assets/Scripts/Networking/Evidence/**",
+        "Assets/Scripts/Runtime/Core/GameBootstrap.cs",
+        "Assets/Scripts/Runtime/Core/GameEvents.cs",
+        "Assets/Scripts/Runtime/Core/GameLayers.cs",
+        "Assets/Scripts/Runtime/Core/LocalPlayerContext.cs",
+        "Assets/Scripts/Runtime/Core/ObjectPool.cs",
+        "Assets/Scripts/Runtime/Core/Registry.cs",
+        "Assets/Scripts/Runtime/Core/TarsiegePaths.cs"
+      ]
+    },
+    {
+      "role": "harness",
+      "patterns": [
+        "Assets/Scripts/Runtime/Sandbox/**"
+      ]
+    },
+    {
+      "role": "simulation",
+      "patterns": [
+        "Assets/Scripts/Runtime/Movement/**",
+        "Assets/Scripts/Runtime/Weapons/**",
+        "Assets/Scripts/Runtime/Energy/**",
+        "Assets/Scripts/Runtime/Match/**",
+        "Assets/Scripts/Runtime/Packs/**",
+        "Assets/Scripts/Runtime/Simulation/**",
+        "Assets/Scripts/Runtime/Vehicles/**",
+        "Assets/Scripts/Runtime/AI/**",
+        "Assets/Scripts/Runtime/Base/**",
+        "Assets/Scripts/Runtime/World/**",
+        "Assets/Scripts/Runtime/Core/DamageInfo.cs",
+        "Assets/Scripts/Runtime/Core/DeterministicRng.cs",
+        "Assets/Scripts/Runtime/Core/Health.cs",
+        "Assets/Scripts/Runtime/Core/InteractionProbe.cs",
+        "Assets/Scripts/Runtime/Core/Loadout.cs",
+        "Assets/Scripts/Runtime/Core/MathsUtil.cs",
+        "Assets/Scripts/Runtime/Core/NoiseUtil.cs",
+        "Assets/Scripts/Runtime/Core/SpawnAllocator.cs",
+        "Assets/Scripts/Runtime/Core/SpawnPoint.cs",
+        "Assets/Scripts/Runtime/Core/SpawnPoints.cs",
+        "Assets/Scripts/Runtime/Core/TargetableEntity.cs",
+        "Assets/Scripts/Runtime/Core/Team.cs",
+        "Assets/Scripts/Networking/Match/**",
+        "Assets/Scripts/Networking/Players/**"
+      ]
+    }
+  ],
+
+  "$rules_comment": [
+    "Each rule names one §C9 clause. `appliesTo` lists the roles it is enforced in; an",
+    "occurrence outside those roles is not recorded at all. Severity `error` fails `check`",
+    "when it exceeds baseline; `warn` is reported but never fails the build."
+  ],
+
+  "rules": {
+    "SIM001": { "appliesTo": ["simulation"], "severity": "error" },
+    "SIM002": { "appliesTo": ["simulation"], "severity": "error" },
+    "SIM003": { "appliesTo": ["simulation"], "severity": "error" },
+    "SIM004": { "appliesTo": ["simulation"], "severity": "error" },
+    "SIM005": { "appliesTo": ["simulation"], "severity": "error" },
+    "SIM006": { "appliesTo": ["simulation"], "severity": "error" },
+    "SIM007": { "appliesTo": ["simulation"], "severity": "error" },
+    "BND001": { "appliesTo": ["unclassified"], "severity": "warn" }
+  },
+
+  "$exemptions_comment": [
+    "A permanent, reasoned carve-out — distinct from baseline.json, which is temporary debt.",
+    "`reason` is required and is printed in the report, so an exemption has to argue for itself."
+  ],
+
+  "exemptions": [
+    {
+      "file": "Assets/Scripts/Runtime/Simulation/SimulationRuntimeBridges.cs",
+      "rule": "SIM001",
+      "reason": "UnityFrameClock is the sole outer frame-time adapter injected by Runtime; no ISimSystem reads Unity Time."
+    }
+  ]
+}

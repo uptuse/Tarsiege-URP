@@ -1,0 +1,203 @@
+using System;
+using Tarsiege.Simulation;
+using UnityEngine;
+
+namespace Tarsiege.SimulationUnity
+{
+    /// <summary>
+    /// The one process-wide authoritative tick.
+    ///
+    /// Everything about this component is an answer to §C2 and §C3:
+    ///
+    /// * **One accumulator.** It runs at <see cref="SimulationProtocol.AuthoritativeTickRate"/>
+    ///   and it is the only accumulator in the process once bodies are registered. The
+    ///   motor keeps its own for the offline self-driven path, which is what makes this
+    ///   bundle revertible by a flag rather than by a revert.
+    /// * **One pipeline pass per tick, not one per substep.** §C3 makes
+    ///   <c>MovementSubstep1</c> and <c>MovementSubstep2</c> two named stages of one tick.
+    ///   Running the whole pipeline twice would also run command acceptance, weapons,
+    ///   damage and snapshot building twice, and would consume a pressed edge twice —
+    ///   which §C2 forbids in the same sentence that asks for two substeps.
+    /// * **Overrun is reported, never absorbed.** When catch-up hits its ceiling the
+    ///   residual accumulator is KEPT. The ticks are late, not lost: §C2 calls a server
+    ///   that silently drops a logical tick a desynchroniser, so the ceiling bounds work
+    ///   per frame and nothing else.
+    /// * **Sealed before the first tick.** The schedule is fixed the moment the tick
+    ///   starts, so a late <c>Register</c> throws instead of quietly reordering the
+    ///   schedule between sessions.
+    ///
+    /// It reads no clock of its own. §C4 forbids simulation reading <c>Time</c>, and the
+    /// gate on this assembly forbids it too, so real seconds arrive through
+    /// <see cref="ISimFrameClock"/> from the composition layer.
+    /// </summary>
+    [DisallowMultipleComponent]
+    [AddComponentMenu("Tarsiege/Simulation Host")]
+    public sealed class SimulationHost : MonoBehaviour
+    {
+        [Tooltip("Ticks this host will run in one Advance call before reporting overrun. " +
+                 "Bounds work per frame; it never discards accumulated time.")]
+        [SerializeField] int maxCatchUpTicks = 8;
+
+        [Tooltip("Advance from this component's own Update. A composition driver that needs " +
+                 "to order work around the tick clears this and calls Advance itself.")]
+        [SerializeField] bool advanceInUpdate = true;
+
+        [Tooltip("Per-match RNG seed (§C7). Replaced by the §C8 match freeze when it lands.")]
+        [SerializeField] ulong matchSeed = 1UL;
+
+        readonly SimPipeline _pipeline = new SimPipeline();
+
+        SimContextFactory _contexts;
+        SimCommandQueue _commands;
+        ISimFrameClock _clock;
+        ISimRenderInterpolator _interpolator;
+
+        double _accumulator;
+        SimTick _tick;
+        long _completedTicks;
+        long _publishedDrops;
+        long _publishedDuplicates;
+
+        public SimPipeline Pipeline => _pipeline;
+        public SimCommandQueue Commands => _commands;
+        public SimContextFactory Contexts => _contexts;
+        public bool IsBound => _contexts != null;
+        public int SystemCount => _pipeline.SystemCount;
+        public bool IsSealed => _pipeline.IsSealed;
+        public SimTick CurrentTick => _tick;
+        public long CompletedTickCount => _completedTicks;
+
+        /// <summary>Real seconds owed but not yet simulated. Never negative, never discarded.</summary>
+        public double PendingSeconds => _accumulator;
+
+        public int MaxCatchUpTicks
+        {
+            get => maxCatchUpTicks;
+            set => maxCatchUpTicks = Mathf.Max(1, value);
+        }
+
+        public bool AdvanceInUpdate
+        {
+            get => advanceInUpdate;
+            set => advanceInUpdate = value;
+        }
+
+        public ulong MatchSeed => matchSeed;
+
+        public static double TickSeconds => 1.0 / SimulationProtocol.AuthoritativeTickRate;
+
+        /// <summary>
+        /// Fraction of a tick already accumulated but not simulated, for render
+        /// interpolation. Clamped, because a frame that overran has more than a tick
+        /// pending and extrapolating a body past the next tick boundary is a guess, not an
+        /// interpolation.
+        /// </summary>
+        public float InterpolationAlpha => Mathf.Clamp01((float)(_accumulator / TickSeconds));
+
+        /// <summary>
+        /// Supplies the capabilities and the clock. Must happen before the first tick,
+        /// because binding after the schedule is sealed would swap the world out from
+        /// under a running simulation.
+        /// </summary>
+        public void Bind(
+            SimContextFactory contexts,
+            SimCommandQueue commands,
+            ISimFrameClock clock,
+            ISimRenderInterpolator interpolator = null)
+        {
+            if (_pipeline.IsSealed)
+                throw new InvalidOperationException(
+                    "Bind the simulation host before its first tick; the schedule is already sealed.");
+
+            _contexts = contexts ?? throw new ArgumentNullException(nameof(contexts));
+            _commands = commands ?? throw new ArgumentNullException(nameof(commands));
+            _clock = clock;
+            _interpolator = interpolator;
+        }
+
+        /// <summary>Registers a system. Throws once the first tick has sealed the schedule.</summary>
+        public void Register(ISimSystem system) => _pipeline.Register(system);
+
+        void Update()
+        {
+            if (!advanceInUpdate || _clock == null || _contexts == null) return;
+
+            Advance(_clock.ElapsedSeconds);
+            _interpolator?.ApplyRenderAlpha(InterpolationAlpha);
+        }
+
+        /// <summary>
+        /// Adds <paramref name="elapsedSeconds"/> of real time and runs every whole tick it
+        /// pays for, up to the catch-up ceiling. Returns the number of ticks run.
+        ///
+        /// Public and clock-free so a test can advance two seconds in one call and then
+        /// assert that all 120 ticks eventually ran.
+        /// </summary>
+        public int Advance(double elapsedSeconds)
+        {
+            if (_contexts == null) return 0;
+
+            if (!_pipeline.IsSealed) _pipeline.Seal();
+
+            if (elapsedSeconds > 0d && !double.IsNaN(elapsedSeconds) && !double.IsInfinity(elapsedSeconds))
+                _accumulator += elapsedSeconds;
+
+            double tickSeconds = TickSeconds;
+            int ceiling = Mathf.Max(1, maxCatchUpTicks);
+            int ran = 0;
+
+            while (_accumulator >= tickSeconds && ran < ceiling)
+            {
+                _tick = _tick.Next();
+                _pipeline.Tick(_contexts.Create(_tick));
+                _accumulator -= tickSeconds;
+                _completedTicks++;
+                ran++;
+            }
+
+            ISimDiagnostics diagnostics = _contexts.Diagnostics;
+            if (ran > 0) diagnostics.Counter(SimMetrics.TicksCompleted, ran);
+
+            // The accumulator is deliberately NOT cleared here. §C2: the ceiling is a
+            // per-frame work bound, not a licence to delete accumulated time.
+            if (_accumulator >= tickSeconds)
+            {
+                int backlog = (int)Math.Floor(_accumulator / tickSeconds);
+                diagnostics.Counter(SimMetrics.TickOverrunBacklogTicks, backlog);
+            }
+
+            PublishCommandCounters(diagnostics);
+            return ran;
+        }
+
+        /// <summary>
+        /// Drops pending intent and the residual accumulator. §C5's frontier reset: after a
+        /// reconnect or a hard snap, the seconds owed were owed to a session that ended.
+        /// The tick counter is not reset — it is the timeline, not a session counter.
+        /// </summary>
+        public void ResetPending()
+        {
+            _accumulator = 0d;
+            _commands?.Clear();
+        }
+
+        void PublishCommandCounters(ISimDiagnostics diagnostics)
+        {
+            if (_commands == null) return;
+
+            long drops = _commands.DroppedOldestCount;
+            if (drops != _publishedDrops)
+            {
+                diagnostics.Counter(SimMetrics.CommandsDroppedOldest, drops - _publishedDrops);
+                _publishedDrops = drops;
+            }
+
+            long duplicates = _commands.DuplicateCount;
+            if (duplicates != _publishedDuplicates)
+            {
+                diagnostics.Counter(SimMetrics.CommandsDuplicate, duplicates - _publishedDuplicates);
+                _publishedDuplicates = duplicates;
+            }
+        }
+    }
+}

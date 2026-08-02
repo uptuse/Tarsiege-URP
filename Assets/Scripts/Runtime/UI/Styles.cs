@@ -208,6 +208,9 @@ namespace Tarsiege
         public static Button Button(string text, Action onClick)
         {
             var b = new Button(onClick) { text = text };
+            // Every Styles button clicks through one chokepoint — the whole UI gains
+            // audio here, and UiSfx is null-safe when no source exists (tests, servers).
+            b.clicked += UiSfx.Click;
             b.userData = false; // selected flag
             NoMargin(b);
             b.style.marginTop = 3f;

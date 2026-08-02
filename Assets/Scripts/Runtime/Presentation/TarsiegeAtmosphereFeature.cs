@@ -129,8 +129,14 @@ namespace Tarsiege
 
         // ---------------------------------------------------------------- feature plumbing
 
-        public override void Create()
+public override void Create()
         {
+#if UNITY_SERVER
+            // Dedicated-server builds intentionally contain no shaders. Renderer features are
+            // still instantiated by URP during startup, so touching their shader references would
+            // create noisy false-positive warnings in an otherwise presentation-free server.
+            return;
+#else
             if (!Instances.Contains(this)) Instances.Add(this);
 
             if (heightFogShader == null) heightFogShader = Shader.Find("Tarsiege/HeightFog");
@@ -153,6 +159,7 @@ namespace Tarsiege
             // Both read scene depth; without this the depth texture may not be generated.
             _contactPass.ConfigureInput(ScriptableRenderPassInput.Depth);
             _fogPass.ConfigureInput(ScriptableRenderPassInput.Depth);
+#endif
         }
 
         static Material MakeMaterial(Shader shader, string name, ref Material existing)

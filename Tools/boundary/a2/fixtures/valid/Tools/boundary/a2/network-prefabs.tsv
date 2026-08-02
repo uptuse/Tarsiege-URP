@@ -1,0 +1,5 @@
+# Fixture network prefab inventory. One prefab, one complete §C11 policy.
+
+prefab_path	stable_id	authority	simulation	replication	persistence	visibility	lifecycle	relevance	note
+
+Assets/Resources/Prefabs/Demo/DemoAvatar.prefab	7001	Server	ServerOnly	StateSnapshots	MatchScoped	Public	ServerSpawned	Always	the fixture avatar

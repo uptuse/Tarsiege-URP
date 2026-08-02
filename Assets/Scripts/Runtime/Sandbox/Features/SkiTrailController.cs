@@ -29,12 +29,9 @@ namespace Tarsiege
             }
             if (_avatar == null) return;
 
+            // The cyan trail is part of the game's signature look and stays on from the
+            // first ski — a fresh demo player must see it. Gold remains the L5 reward.
             int level = Progression.Level(ProfileStore.Current.xp);
-            if (!Progression.IsUnlocked(UnlockId.SkiTrailCyan, level))
-            {
-                if (_trail != null) _trail.emitting = false;
-                return;
-            }
 
             if (_trail == null) _trail = ResolveTrail(_avatar);
             if (_trail == null) return;

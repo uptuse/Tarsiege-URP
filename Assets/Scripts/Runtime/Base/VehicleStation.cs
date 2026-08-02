@@ -50,6 +50,14 @@ namespace Tarsiege
                 UIRouter.Instance.OpenVehicleMenu(this, avatar);
         }
 
+        /// <summary>
+        /// Releases the station's claim on the vehicle it last summoned, without
+        /// destroying it. Used by the match world reset: after a restart the station must
+        /// be free to summon again, but the vehicle in the world is left for the reset to
+        /// decide about — this component does not own that policy.
+        /// </summary>
+        public void ForgetLiveVehicle() => _liveVehicle = null;
+
         /// <summary>Spawns the requested vehicle, replacing this station's previous one.</summary>
         public void SpawnVehicle(string vehicleId)
         {

@@ -1,0 +1,59 @@
+# PROPOSED — target path: Tools/boundary/a2/predicted-loop.tsv
+# Owner: C6 Part A (new inventory). Read by rule A2-010.
+#
+# The C-core partition of docs/MULTIPLAYER_C_EXECUTION_MAP.md §5.2 — the files the predicted
+# loop touches, which the plan says must reach zero simulation-boundary debt by the end of
+# Phase C.
+#
+# WHAT THIS FILE IS FOR. The plan's sentence is: "Clock migration covers only what the
+# predicted loop touches. Server-authoritative timers keep wall-clock until their Phase F
+# slot." A sentence cannot fail a build. A2-010 reads this table, reads
+# Tools/boundary/baseline.json, and fails if any file listed here still holds a recorded
+# finding. §5.2, verbatim: "Without it, 'C-core reaches zero' is a promise in a document."
+#
+# IT IS ALSO THE ANTI-RE-RECORD GUARD. §6 lists "baseline is re-recorded upward to make a
+# bundle green" as a durability failure — someone runs `boundary baseline --update` after
+# adding debt and the ratchet quietly accepts it. Re-recording cannot help any file in this
+# table, because A2-010 fails on a nonzero entry however that entry got there.
+#
+# EXPECT THIS RULE TO BE RED FOR MOST OF PHASE C. It lands with C6 and goes green when C5
+# finishes the migration; 59 findings across these 16 files is the starting state, and the
+# expected end state for the whole gate is 144 → 85. That red is the point of the mechanism
+# and must not be interpreted as a broken gate — see ../README.proposed.md
+# §"A2-010 is red on arrival, by design" before wiring it into a required CI check.
+#
+# COLUMNS
+#   file                     repository-relative path. Must exist; a listed file that is not
+#                            in the tree is a REFUSAL, not a pass. A rename would otherwise
+#                            zero a file's debt by making it invisible to the rule, which is
+#                            the cheapest possible way to defeat this table.
+#   bundle                   which bundle owns the migration (§5.2). Documentation: A2-010
+#                            does not gate on it.
+#   debt_at_c6_authoring     the count in baseline.json when this table was written, from
+#                            baseline.json recordedAt 2026-08-01T23:22:48Z (144 findings
+#                            total, 59 across these files). Documentation and burn-down
+#                            arithmetic only — the RULE is "zero", not "at or below this".
+#                            Gating on it would be a second, disagreeing ratchet next to
+#                            baseline.json, which is the mistake Tools/boundary/a2/config.tsv
+#                            warns about for A2-001/A2-002.
+#
+# Format: file <TAB> bundle <TAB> debt_at_c6_authoring. Lines starting with # and blank lines
+# are ignored. The first non-comment line must be the header below, exactly.
+
+file	bundle	debt_at_c6_authoring
+Assets/Scripts/Runtime/Weapons/Projectile.cs	C5	8
+Assets/Scripts/Runtime/Packs/PackController.cs	C3+C5	6
+Assets/Scripts/Runtime/Weapons/DeployableMine.cs	C5	6
+Assets/Scripts/Runtime/Weapons/HomingMissile.cs	C5	5
+Assets/Scripts/Runtime/Movement/PlayerMotor.cs	C1+C2	4
+Assets/Scripts/Runtime/Energy/EnergyPool.cs	C3	4
+Assets/Scripts/Runtime/Weapons/MissileLock.cs	C5	4
+Assets/Scripts/Runtime/Weapons/DeployableWeaponDef.cs	C5	4
+Assets/Scripts/Runtime/Core/Health.cs	C3+C5	3
+Assets/Scripts/Runtime/Weapons/WeaponController.cs	C3	3
+Assets/Scripts/Runtime/Weapons/Flare.cs	C5	3
+Assets/Scripts/Runtime/Movement/GroundProbe.cs	C2	2
+Assets/Scripts/Runtime/Weapons/HitscanWeaponDef.cs	C5	2
+Assets/Scripts/Runtime/Weapons/BeamWeaponDef.cs	C5	2
+Assets/Scripts/Runtime/Weapons/Explosion.cs	C5	2
+Assets/Scripts/Runtime/Packs/CloakState.cs	C3	1

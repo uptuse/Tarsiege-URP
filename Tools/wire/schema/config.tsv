@@ -1,0 +1,38 @@
+# config.tsv — where schema.py looks, and what it calls things.
+#
+# Every path is relative to the analysis root (the repository, or a fixture tree under
+# --root). Nothing here is optional: a missing key is a configuration error and the
+# tool exits 2 rather than skipping the rule that needed it. This mirrors
+# Tools/boundary/a2/config.tsv deliberately — one convention, two gates.
+#
+# Format: key <TAB> value. Lines starting with # and blank lines are ignored. The first
+# non-comment line must be the header below, exactly.
+
+key	value
+
+# --- the registry itself.
+registry_dir	Tools/wire/schema
+
+# --- A2 tables this lane READS and never writes.
+#
+# The E1 bundle says codec-sizes.tsv and protocol-messages.tsv "become generated views
+# of the registry, not independent tables". Until Codex wires that switchover, the view
+# is generated to stdout and asserted equal to the current table by test_schema.py, so
+# the registry is proven to be a faithful superset before anything is replaced.
+a2_codec_sizes	Tools/boundary/a2/codec-sizes.tsv
+a2_protocol_messages	Tools/boundary/a2/protocol-messages.tsv
+a2_protocol_history	Tools/boundary/a2/protocol-history.tsv
+a2_golden_vectors	Tools/boundary/a2/golden/protocol-vectors.tsv
+
+# The sizing model lives in the A2 config and is READ from there, not restated here. A
+# second copy of a ceiling is a second ceiling.
+a2_config	Tools/boundary/a2/config.tsv
+
+# --- the frame decode.py parses. The LAYOUT is in messages.tsv; these are the two
+# values that are not fields.
+#
+# 0x5457 is 'TW' little-endian. It distinguishes a Tarsiege frame from a datagram this
+# lane cannot decode. It is a discriminator and not a checksum, and it authenticates
+# nothing: attribute.py treats a magic match as "worth parsing", never as "trusted".
+frame_magic	0x5457
+frame_flag_synthetic	0x01

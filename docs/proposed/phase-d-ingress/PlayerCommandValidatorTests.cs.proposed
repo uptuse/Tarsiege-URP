@@ -1,0 +1,503 @@
+// ---------------------------------------------------------------------------------------
+// PROPOSED CANDIDATE — not compiled, not run, not applied.
+//
+// Target paths when applied (split on apply, mirroring the map's file list):
+//   Assets/Tests/EditMode/PlayerCommandValidatorTests.cs   — D-1 (map:484, :504)
+//   Assets/Tests/EditMode/SimClockSyncTests.cs             — D-2 (map:536, :554-561)
+// Assembly: Tarsiege.Tests.EditMode. Namespace Tarsiege.Tests.Simulation.
+//
+// Nothing under Assets/, Tools/, .github/ or Artifacts/ was modified to produce this file.
+// ---------------------------------------------------------------------------------------
+
+using NUnit.Framework;
+using Tarsiege.Simulation;
+
+namespace Tarsiege.Tests.Simulation
+{
+    public sealed class PlayerCommandValidatorTests
+    {
+        const ushort TickRate = SimulationProtocol.AuthoritativeTickRate;
+
+        // ------------------------------------------------------- the bounding invariant
+
+        [Test]
+        public void DedupWindow_StrictlyContains_TheAcceptanceWindow()
+        {
+            // THE test in this file. Bounded dedup memory is only SOUND because the tick
+            // window is checked first and is narrower than the shift register — otherwise
+            // "beyond memory" becomes reachable and the validator starts rejecting commands
+            // it should accept, or accepting duplicates it should refuse.
+            //
+            // Fails the moment anyone widens the window past 63 ticks, which is the whole
+            // point: the constraint is between two numbers that live in different files.
+            CommandAcceptanceWindow window = CommandAcceptanceWindow.Default;
+
+            Assert.That(window.SpanTicks,
+                        Is.LessThan(PlayerCommandValidator.DedupWindowBits),
+                        "the acceptance window must fit inside the dedup register, or "
+                        + "'beyond dedup memory' stops being unreachable");
+        }
+
+        [Test]
+        public void ConstructingWithAnOversizeWindowThrowsRatherThanDegrading()
+        {
+            // Fail-closed, matching the §C9 tooling convention: a configuration that would
+            // silently weaken dedup is refused at construction, not tolerated at runtime.
+            var oversize = new CommandAcceptanceWindow(futureTicks: 40, staleTicks: 40);
+
+            Assert.Throws<System.ArgumentOutOfRangeException>(
+                () => new PlayerCommandValidator(TickRate, oversize, CommandAcceptanceLimits.Default));
+        }
+
+        // ------------------------------------------------------------------ duplicates
+
+        [Test]
+        public void DuplicateSequence_IsDiscardedIdempotently()
+        {
+            PlayerCommandValidator validator = NewValidator();
+            validator.BeginTick();
+
+            PlayerCommand command = Command(tick: 1000u, sequence: 10);
+
+            CommandValidationResult first = validator.Accept(command, serverTick: 1000u);
+            Assert.That(first.Accepted, Is.True);
+            Assert.That(first.WasDuplicate, Is.False);
+
+            // Re-delivering ten more times changes nothing observable and always reports the
+            // same code. "Idempotent" is a claim about repetition, so the test repeats.
+            for (int i = 0; i < 10; i++)
+            {
+                CommandValidationResult again = validator.Accept(command, serverTick: 1000u);
+                Assert.That(again.Accepted, Is.False);
+                Assert.That(again.WasDuplicate, Is.True);
+                Assert.That(again.Code, Is.EqualTo(SimDiagnosticCode.CommandDuplicate));
+            }
+
+            Assert.That(validator.NewestAcceptedSequence, Is.EqualTo(10));
+        }
+
+        [Test]
+        public void RedundantPacket_AcceptsEachCommandExactlyOnce()
+        {
+            // D-1 Done item 4. Two overlapping packets: [13,12,11,10] then [14,13,12,11].
+            // Four new commands total, four accepted, three duplicates on the second packet.
+            PlayerCommandValidator validator = NewValidator();
+            validator.BeginTick();
+
+            int accepted = 0, duplicates = 0;
+
+            foreach (ushort sequence in new ushort[] { 10, 11, 12, 13 })
+                Offer(validator, sequence, ref accepted, ref duplicates);
+
+            Assert.That(accepted, Is.EqualTo(4));
+            Assert.That(duplicates, Is.EqualTo(0));
+
+            foreach (ushort sequence in new ushort[] { 11, 12, 13, 14 })
+                Offer(validator, sequence, ref accepted, ref duplicates);
+
+            Assert.That(accepted, Is.EqualTo(5), "only sequence 14 was new");
+            Assert.That(duplicates, Is.EqualTo(3));
+        }
+
+        [Test]
+        public void OutOfOrderArrivalWithinTheWindowIsAcceptedNotRejected()
+        {
+            // Delivery is unreliable and unordered (protocol-messages.tsv row 1: Unreliable),
+            // and §C16 says "transport ordering is never assumed". A command that arrives
+            // AFTER a newer one is late, not stale — the shift register accepts it by
+            // back-filling its bit. The old `IsSequenceNewer` gate at
+            // NetworkPlayerOwnership.cs:217 rejects it, which discards real input under
+            // ordinary reordering.
+            PlayerCommandValidator validator = NewValidator();
+            validator.BeginTick();
+
+            Assert.That(validator.Accept(Command(1000u, 20), 1000u).Accepted, Is.True);
+            Assert.That(validator.Accept(Command(999u, 19), 1000u).Accepted, Is.True,
+                        "19 arriving after 20 is reordering, not staleness");
+
+            // And it is now a duplicate, exactly once.
+            Assert.That(validator.Accept(Command(999u, 19), 1000u).WasDuplicate, Is.True);
+        }
+
+        [Test]
+        public void SequenceWrapDoesNotBreakDedup()
+        {
+            PlayerCommandValidator validator = NewValidator();
+            validator.BeginTick();
+
+            Assert.That(validator.Accept(Command(1000u, 65534), 1000u).Accepted, Is.True);
+            Assert.That(validator.Accept(Command(1001u, 65535), 1001u).Accepted, Is.True);
+            Assert.That(validator.Accept(Command(1002u, 0), 1002u).Accepted, Is.True);
+            Assert.That(validator.Accept(Command(1003u, 1), 1003u).Accepted, Is.True);
+
+            // Everything above is now a duplicate, across the boundary.
+            Assert.That(validator.Accept(Command(1000u, 65534), 1003u).WasDuplicate, Is.True);
+            Assert.That(validator.Accept(Command(1002u, 0), 1003u).WasDuplicate, Is.True);
+        }
+
+        // --------------------------------------------------------------------- windows
+
+        [Test]
+        public void FutureCommandBeyondWindow_IsRejectedAsCommandFuture()
+        {
+            CommandAcceptanceWindow window = CommandAcceptanceWindow.Default;
+            PlayerCommandValidator validator = NewValidator();
+            validator.BeginTick();
+
+            uint serverTick = 5000u;
+            uint edge = serverTick + window.FutureTicks;
+
+            Assert.That(validator.Accept(Command(edge, 1), serverTick).Accepted, Is.True,
+                        "the boundary tick is inside the window");
+            Assert.That(validator.Accept(Command(edge + 1u, 2), serverTick).Code,
+                        Is.EqualTo(SimDiagnosticCode.CommandFuture));
+        }
+
+        [Test]
+        public void StaleCommandBeyondWindow_IsRejectedAsCommandStale()
+        {
+            CommandAcceptanceWindow window = CommandAcceptanceWindow.Default;
+            PlayerCommandValidator validator = NewValidator();
+            validator.BeginTick();
+
+            uint serverTick = 5000u;
+            uint edge = serverTick - window.StaleTicks;
+
+            Assert.That(validator.Accept(Command(edge, 1), serverTick).Accepted, Is.True);
+            Assert.That(validator.Accept(Command(edge - 1u, 2), serverTick).Code,
+                        Is.EqualTo(SimDiagnosticCode.CommandStale));
+        }
+
+        [Test]
+        public void WindowBoundaries_AreInclusiveExactlyOnce()
+        {
+            // Sweeps the whole neighbourhood and asserts each delta gets exactly one
+            // classification. Catches the off-by-one in either direction AND the overlap
+            // where a delta could satisfy two arms.
+            CommandAcceptanceWindow window = CommandAcceptanceWindow.Default;
+            const uint serverTick = 100_000u;
+
+            for (int delta = -window.StaleTicks - 3; delta <= window.FutureTicks + 3; delta++)
+            {
+                uint commandTick = unchecked((uint)((long)serverTick + delta));
+                bool within = TickWindow.IsWithin(
+                    serverTick, commandTick, window, out SimDiagnosticCode code);
+
+                bool expected = delta <= window.FutureTicks && delta >= -window.StaleTicks;
+                Assert.That(within, Is.EqualTo(expected), $"delta {delta}");
+
+                if (within)
+                {
+                    Assert.That(code, Is.EqualTo(SimDiagnosticCode.None), $"delta {delta}");
+                }
+                else
+                {
+                    SimDiagnosticCode want = delta > 0
+                        ? SimDiagnosticCode.CommandFuture
+                        : SimDiagnosticCode.CommandStale;
+                    Assert.That(code, Is.EqualTo(want), $"delta {delta}");
+                }
+            }
+        }
+
+        [Test]
+        public void TickWrap_AcrossTheUIntBoundary_DoesNotInvertTheWindow()
+        {
+            // The failure this prevents is not subtle: with a naive comparison, a server at
+            // tick 0xFFFFFFFE rejects every command from the next 12 ticks as ~4.3 billion
+            // ticks stale, so every client is disconnected at once rather than degrading.
+            CommandAcceptanceWindow window = CommandAcceptanceWindow.Default;
+
+            for (int delta = -window.StaleTicks; delta <= window.FutureTicks; delta++)
+            {
+                foreach (uint serverTick in new[] { uint.MaxValue, uint.MaxValue - 3u, 0u, 2u })
+                {
+                    uint commandTick = unchecked((uint)((long)serverTick + delta));
+                    Assert.That(
+                        TickWindow.IsWithin(serverTick, commandTick, window, out SimDiagnosticCode code),
+                        Is.True,
+                        $"serverTick {serverTick} delta {delta} was rejected as {code}");
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------- rate + bytes
+
+        [Test]
+        public void RedundantDuplicatesDoNotConsumeTheRateBudget()
+        {
+            // The check-ORDER property. §C2 redundancy means three of every four commands in
+            // a HEALTHY stream are duplicates; charging them would exhaust a 60/s budget at
+            // 15 real commands/s and throttle a client for following the protocol.
+            PlayerCommandValidator validator = NewValidator();
+
+            uint tick = 1000u;
+            ushort sequence = 1;
+
+            for (int t = 0; t < 200; t++)
+            {
+                validator.BeginTick();
+
+                // One new command, three redundant copies of what came before.
+                Assert.That(validator.Accept(Command(tick, sequence), tick).Accepted, Is.True,
+                            $"new command at tick {tick} was refused");
+
+                for (int back = 1; back <= 3 && sequence - back >= 1; back++)
+                {
+                    CommandValidationResult copy = validator.Accept(
+                        Command(tick - (uint)back, (ushort)(sequence - back)), tick);
+                    Assert.That(copy.WasDuplicate, Is.True);
+                    Assert.That(copy.Code, Is.Not.EqualTo(SimDiagnosticCode.CommandRateExcessive));
+                }
+
+                tick++;
+                sequence++;
+            }
+        }
+
+        [Test]
+        public void RateLimitExceeded_YieldsCommandRateExcessive()
+        {
+            // A client sending genuinely NEW commands faster than one per tick trips the
+            // budget once the burst reserve is spent, and the rejection is terminal rather
+            // than retryable — see the "rejected-but-remembered" note in the validator.
+            PlayerCommandValidator validator = NewValidator();
+            validator.BeginTick();
+
+            const uint serverTick = 1000u;
+            bool tripped = false;
+
+            for (ushort sequence = 1; sequence < 400; sequence++)
+            {
+                CommandValidationResult result = validator.Accept(
+                    Command(serverTick, sequence), serverTick);
+
+                if (!result.Accepted && !result.WasDuplicate)
+                {
+                    Assert.That(result.Code, Is.EqualTo(SimDiagnosticCode.CommandRateExcessive));
+                    tripped = true;
+                    break;
+                }
+            }
+
+            Assert.That(tripped, Is.True,
+                        "an unbounded burst of new commands must eventually be rate-limited");
+        }
+
+        [Test]
+        public void ByteLimitExceeded_YieldsCommandByteLimit()
+        {
+            PlayerCommandValidator validator = NewValidator();
+            validator.BeginTick();
+
+            bool tripped = false;
+            for (int i = 0; i < 10_000; i++)
+            {
+                if (validator.ChargePacketBytes((uint)PlayerCommandPacketCodec.ByteSize)
+                    == SimDiagnosticCode.CommandByteLimit)
+                {
+                    tripped = true;
+                    break;
+                }
+            }
+
+            Assert.That(tripped, Is.True);
+
+            // And a refused charge spends NOTHING — otherwise oversized packets a client
+            // knows will be refused still drain the bucket.
+            SimDiagnosticCode again = validator.ChargePacketBytes(1u);
+            Assert.That(again, Is.EqualTo(SimDiagnosticCode.None),
+                        "a refused charge must not have consumed credit");
+        }
+
+        [Test]
+        public void IdleClientDoesNotAccumulateUnboundedCredit()
+        {
+            // Bounded arithmetic, not just bounded allocation. A bucket that accumulated for
+            // an hour would let a client emit an hour of traffic in one tick.
+            var budget = new CommandRateBudget(TickRate, ratePerSecond: 60, burst: 16);
+            for (int i = 0; i < 100_000; i++) budget.GrantTick();
+
+            Assert.That(budget.Credits, Is.EqualTo(budget.CapacityCredits));
+            Assert.That(budget.TrySpend(16), Is.True);
+            Assert.That(budget.TrySpend(1), Is.False, "the burst reserve is the whole ceiling");
+        }
+
+        // ---------------------------------------------------------- missing-command rule
+
+        [Test]
+        public void MissingCommand_RepeatsHeldInputWithinBound_ButNeverSynthesizesAPressedEdge()
+        {
+            // §C16's sharpest rule, and the one that fires a second shot when it is wrong.
+            var resolver = new MissingCommandResolver(MissingCommandPolicy.HoldLastInput, 6);
+
+            PlayerCommand held = resolver.Observe(
+                new PlayerCommand(1000u, 10, 60, -60, 12345, 500,
+                                  CommandButton.Jet | CommandButton.Fire));
+
+            PlayerCommand previous = held;
+
+            for (uint tick = 1001u; tick <= 1006u; tick++)
+            {
+                PlayerCommand filled = resolver.ResolveMissing(tick, out SimDiagnosticCode code);
+
+                Assert.That(code, Is.EqualTo(SimDiagnosticCode.CommandMissing),
+                            "every missing tick is reported, not only the one that ends the hold");
+                Assert.That(filled.Buttons, Is.EqualTo(held.Buttons), "levels are held");
+                Assert.That(filled.MoveX, Is.EqualTo(held.MoveX));
+                Assert.That(filled.Tick, Is.EqualTo(tick), "the fill takes the current tick");
+
+                // The rule, stated as arithmetic.
+                Assert.That(ButtonEdges.Pressed(filled.Buttons, previous.Buttons),
+                            Is.EqualTo(CommandButton.None),
+                            $"tick {tick} synthesized a pressed edge");
+
+                previous = filled;
+            }
+
+            // Bound reached: the 7th missing tick falls to neutral.
+            PlayerCommand zeroed = resolver.ResolveMissing(1007u, out _);
+            Assert.That(zeroed.Buttons, Is.EqualTo(CommandButton.None));
+            Assert.That(zeroed.MoveX, Is.EqualTo(0));
+            Assert.That(zeroed.MoveY, Is.EqualTo(0));
+
+            // Orientation survives the fall to neutral. Zeroing yaw would snap the avatar's
+            // facing on a dropped packet — a much larger visible fault than the lost input,
+            // and what NetworkPlayerOwnership.cs:163-165 already avoids.
+            Assert.That(zeroed.Yaw, Is.EqualTo(held.Yaw));
+            Assert.That(zeroed.Pitch, Is.EqualTo(held.Pitch));
+        }
+
+        [Test]
+        public void MissingCommand_HoldsInputForAtMostNTicks_ThenZeroes()
+        {
+            var resolver = new MissingCommandResolver(MissingCommandPolicy.HoldLastInput, 3);
+            resolver.Observe(new PlayerCommand(1u, 1, 100, 0, 0, 0, CommandButton.Ski));
+
+            for (uint tick = 2u; tick <= 4u; tick++)
+                Assert.That(resolver.ResolveMissing(tick, out _).MoveX, Is.EqualTo(100));
+
+            for (uint tick = 5u; tick <= 20u; tick++)
+                Assert.That(resolver.ResolveMissing(tick, out _).MoveX, Is.EqualTo(0),
+                            $"tick {tick} is past the hold bound");
+
+            // A real command resets the budget, so the next gap holds again.
+            resolver.Observe(new PlayerCommand(21u, 2, 100, 0, 0, 0, CommandButton.Ski));
+            Assert.That(resolver.ResolveMissing(22u, out _).MoveX, Is.EqualTo(100));
+        }
+
+        [Test]
+        public void ZeroInputPolicyNeverHolds()
+        {
+            var resolver = new MissingCommandResolver(MissingCommandPolicy.ZeroInput, 6);
+            resolver.Observe(new PlayerCommand(1u, 1, 100, 0, 0, 0, CommandButton.Fire));
+
+            PlayerCommand filled = resolver.ResolveMissing(2u, out SimDiagnosticCode code);
+            Assert.That(code, Is.EqualTo(SimDiagnosticCode.CommandMissing));
+            Assert.That(filled.MoveX, Is.EqualTo(0));
+            Assert.That(filled.Buttons, Is.EqualTo(CommandButton.None));
+        }
+
+        // ------------------------------------------------------------------ D-2 clock
+
+        [Test]
+        public void Estimator_SlewsWithinBound_AndNeverJumps()
+        {
+            var estimator = new ClientTickEstimator(TickRate);
+
+            uint seeded = estimator.EstimateSendTick(1000u, 0.100d);
+            Assert.That(estimator.IsSeeded, Is.True);
+            Assert.That(estimator.LastSlewTicks, Is.EqualTo(0), "the first sample seeds, not slews");
+
+            // A large step in the observation must NOT move the estimate by more than the
+            // slew bound. Without this, one bad RTT sample re-stamps the client's commands
+            // into a different window and produces a burst of rejections that reads exactly
+            // like packet loss.
+            uint previous = seeded;
+            for (int i = 0; i < 50; i++)
+            {
+                uint next = estimator.EstimateSendTick(2000u, 0.100d);
+                int step = TickMath.Distance(next, previous);
+
+                Assert.That(System.Math.Abs(step),
+                            Is.LessThanOrEqualTo(ClientTickEstimator.MaxSlewTicksPerUpdate),
+                            $"update {i} jumped {step} ticks");
+                previous = next;
+            }
+        }
+
+        [Test]
+        public void Estimator_ToleratesAHostileRttSample()
+        {
+            // rttSeconds comes from the transport. NaN, negative and absurd values must not
+            // throw and must not produce a wild stamp — an exception here takes out the send
+            // path over one bad sample.
+            var estimator = new ClientTickEstimator(TickRate);
+            estimator.EstimateSendTick(1000u, 0.05d);
+
+            foreach (double rtt in new[] { double.NaN, double.PositiveInfinity, -5d, 1e18d })
+            {
+                uint stamp = estimator.EstimateSendTick(1000u, rtt);
+                Assert.That(System.Math.Abs(TickMath.Distance(stamp, 1000u)),
+                            Is.LessThan(200), $"rtt {rtt} produced stamp {stamp}");
+            }
+        }
+
+        [Test]
+        public void ThirtyEightTickServerStall_ClassifiesEveryArrivingCommand()
+        {
+            // §4 R1, the impaired-150 regression: a 38-tick server stall, then the backlog
+            // arrives at once. The gate is NOT "everything is accepted" — most of it is
+            // legitimately outside a 12-tick stale window. The gate is that NOTHING is
+            // dropped WITHOUT A CODE, which is what makes the stall diagnosable instead of
+            // showing up as "netcode feels bad".
+            PlayerCommandValidator validator = NewValidator();
+
+            const uint stallStart = 10_000u;
+            const int stallTicks = 38;
+
+            validator.BeginTick();
+
+            int accepted = 0, stale = 0, other = 0;
+
+            for (int i = 0; i < stallTicks; i++)
+            {
+                uint commandTick = stallStart + (uint)i;
+                CommandValidationResult result = validator.Accept(
+                    Command(commandTick, (ushort)(i + 1)),
+                    serverTick: stallStart + stallTicks);
+
+                if (result.Accepted) accepted++;
+                else if (result.Code == SimDiagnosticCode.CommandStale) stale++;
+                else other++;
+
+                Assert.That(result.Accepted || result.Code != SimDiagnosticCode.None,
+                            $"command {i} was neither accepted nor coded");
+            }
+
+            Assert.That(accepted + stale + other, Is.EqualTo(stallTicks));
+            Assert.That(accepted, Is.GreaterThan(0), "the tail of the backlog is inside the window");
+            Assert.That(stale, Is.GreaterThan(0), "the head of a 38-tick backlog is outside a 12-tick window");
+        }
+
+        // ------------------------------------------------------------------ helpers
+
+        static PlayerCommandValidator NewValidator() =>
+            new PlayerCommandValidator(
+                TickRate, CommandAcceptanceWindow.Default, CommandAcceptanceLimits.Default);
+
+        static PlayerCommand Command(uint tick, ushort sequence) =>
+            new PlayerCommand(tick, sequence, 10, -20, 30000, 1000, CommandButton.Jet);
+
+        static void Offer(
+            PlayerCommandValidator validator, ushort sequence, ref int accepted, ref int duplicates)
+        {
+            CommandValidationResult result =
+                validator.Accept(Command(1000u + sequence, sequence), serverTick: 1000u + sequence);
+
+            if (result.Accepted) accepted++;
+            else if (result.WasDuplicate) duplicates++;
+            else Assert.Fail($"sequence {sequence} was rejected as {result.Code}");
+        }
+    }
+}

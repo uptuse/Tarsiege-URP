@@ -1,0 +1,34 @@
+# simfield-advice.tsv — A2-002. ADVICE ONLY. A row here exempts nothing.
+#
+# This file used to be simfield-baseline.tsv, and a row in it suppressed the finding for
+# that field. Eight fields were grandfathered on the argument that "failing on all eight
+# would make the gate un-adoptable". That argument was wrong twice over. §C6 says "an
+# unclassified mutable field in a simulation component fails the build", with no clause
+# about how many there are; and Tarsiege.Simulation is a NEW assembly with no shipped
+# history, so the eight were not inherited debt — they were written after the rule
+# existed. A ratchet that exempts everything predating it, in an assembly where
+# everything predates it, is a rule that has never once failed.
+#
+# So the gate does not read this file for permission. It reads it for the suggested
+# class, which it appends to the finding so the fix is a one-line edit rather than a
+# fresh judgement call. Every unclassified field is reported whether or not it is listed
+# here, and a row that no longer matches an unclassified field is itself reported, so
+# stale advice cannot pile up behind a green tick.
+#
+# EMPTY IS THE GOAL, AND IS WHERE IT STANDS. Un-grandfathering turned up eighteen
+# unclassified fields: the eight that had been baselined, plus ten `readonly` containers
+# — List, HashSet, Dictionary, SortedDictionary and two arrays — that the old rule read
+# as immutable because `readonly` pins the binding rather than the contents. All
+# eighteen now carry a [SimField(...)] attribute in Assets/Scripts/Simulation, so every
+# row that was here has been deleted. The mechanism stays: its shape is validated on
+# every run, and the next field that needs a suggested class gets a row.
+#
+# Two kinds of field qualify as classifiable state:
+#
+#   plain mutable        neither const nor readonly
+#   readonly container   `readonly` binds the reference; List/Dictionary/HashSet and
+#                        arrays keep mutating behind it. See mutable-containers.tsv.
+#
+# Format: file <TAB> owner <TAB> field <TAB> suggested_class <TAB> note
+
+file	owner	field	suggested_class	note

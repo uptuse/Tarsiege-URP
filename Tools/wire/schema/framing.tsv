@@ -1,0 +1,67 @@
+# framing.tsv — every layer of bytes in a capture, and whether this lane can prove it.
+#
+# THIS TABLE IS THE POINT OF THE LANE, not a footnote to it. §7.3 requires that "every
+# byte [is] attributed by E2 to an E1-declared message type, and the unattributed
+# residual [is] stated as a number, never as zero-by-omission". A residual is only
+# honest if the reason it exists is written down. This is where it is written down.
+#
+# status:
+#
+#   proven      the layout is a published standard or a constant this repository can
+#               cite, and decode.py parses it. Bytes are attributed to the named layer.
+#   declared    this lane defines the layout. It is not reverse-engineered from a
+#               capture, because nothing emits it yet — Phase D implements against it.
+#               §N1: "writing the schema before D designs the snapshot and correction
+#               messages means D implements against a declared format instead of the
+#               format being reverse-engineered from whatever D happened to write."
+#   unproven    the layout exists on a real wire and this lane cannot demonstrate it.
+#               Its bytes go to the unattributed bucket under the stated reason code.
+#               They are never estimated, never modelled, never subtracted.
+#
+# THE UNPROVEN ROWS ARE NOT LAZINESS. Netcode's own source, vendored at
+# Library/PackageCache/com.unity.netcode.gameobjects@60c1d83693e8, is readable, and
+# reading it is what establishes that a static decoder cannot do this job:
+#
+#   Runtime/Messaging/NetworkMessageManager.cs:648-649 writes both header fields with
+#   BytePacker.WriteValueBitPacked, so the per-message header is variable length, not a
+#   fixed 8 bytes. NetworkMessageHeader.cs says as much: MessageSize is "stored as a
+#   uint to avoid zig-zag encoding".
+#
+#   Runtime/Messaging/NetworkMessageManager.cs:207 assigns MessageType as
+#   m_MessageTypes[type] = m_HighMessageType++ — registration order. The struct's own
+#   doc comment states the consequence: "This value is deterministic only so long as the
+#   list of messages remains unchanged - if new messages are added or messages are
+#   removed, MessageType assignments may be calculated differently." A captured type
+#   number therefore cannot be mapped to a message NAME by any table this repository can
+#   write. It needs a type map emitted by the running process.
+#
+#   The batch header is memcpy-written (NetworkMessageManager.cs:867) and 16 bytes, but
+#   its offset inside the UDP payload depends on com.unity.transport 6.5.0's own
+#   protocol and pipeline headers, which nothing in this repository documents and this
+#   lane has not decoded.
+#
+# So: a real Netcode capture decodes to a stated residual with a stated reason. Guessing
+# any of the three would produce per-type bandwidth numbers that look authoritative and
+# are fiction — the §C11 failure mode of "an unattributed shared budget", dressed up.
+#
+# Format: layer <TAB> bytes <TAB> status <TAB> reason_code <TAB> evidence <TAB> note
+
+layer	bytes	status	reason_code	evidence	note
+
+pcap_file_header	24	proven	-	libpcap savefile format	Written once per file. magic, version 2.4, thiszone, sigfigs, snaplen, linktype.
+pcap_record_header	16	proven	-	libpcap savefile format	Per packet: ts_sec, ts_usec (or ns), caplen, origlen.
+ethernet	14	proven	-	IEEE 802.3	dst, src, ethertype. A VLAN tag adds 4 bytes and is counted as link overhead.
+linux_sll	16	proven	-	LINKTYPE_LINUX_SLL (113)	What `tcpdump -i any` writes with libpcap < 1.10. Tools/smoke-linux-server.sh:178 uses -i any.
+linux_sll2	20	proven	-	LINKTYPE_LINUX_SLL2 (276)	What `tcpdump -i any` writes with libpcap >= 1.10. The capture image is nicolaka/netshoot:latest, whose tcpdump version is not pinned, so BOTH are supported and the decoder reports which it saw.
+null_loopback	4	proven	-	LINKTYPE_NULL (0)	BSD loopback address family, host byte order.
+openbsd_loop	4	proven	-	LINKTYPE_LOOP (108)	As null_loopback, big-endian.
+raw_ip	0	proven	-	LINKTYPE_RAW (101/12)	No link header.
+ipv4	variable	proven	-	RFC 791	20 bytes plus options, from IHL. Options are counted as ip overhead. Fragments are reassembled by (src, dst, id, proto).
+ipv6	40	proven	-	RFC 8200	Base header only. A packet carrying an extension header is refused (exit 2), not skipped — a skipped packet is a byte total that quietly stops adding up.
+udp	8	proven	-	RFC 768	src, dst, length, checksum.
+tarsiege_frame_header	12	declared	-	Tools/wire/schema/messages.tsv	Declared by this lane. NO BUILD EMITS IT TODAY. Phase D implements against it; until then it appears only in synthesized fixtures.
+tarsiege_message_record	4	declared	-	Tools/wire/schema/messages.tsv	As above.
+netcode_batch_header	16	unproven	netcode-framing-unproven	NetworkBatchHeader.cs; NetworkMessageManager.cs:867	Size is known; offset within the UDP payload is not, because Unity Transport framing sits below it.
+netcode_message_header	variable	unproven	netcode-framing-unproven	NetworkMessageManager.cs:648-649	Bit-packed varints, 1-5 bytes per field. Length is data-dependent.
+netcode_message_type_map	0	unproven	netcode-type-map-absent	NetworkMessageManager.cs:207	Not bytes on the wire — the missing input. Without a runtime-emitted type map, a decoded MessageType integer has no name.
+unity_transport	variable	unproven	transport-framing-unproven	com.unity.transport 6.5.0	Protocol, reliable-pipeline and fragmentation-pipeline headers. Not decoded by this lane.

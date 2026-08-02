@@ -21,19 +21,47 @@ namespace Tarsiege
         // fully user-adjustable and existing settings files keep the player's choice.
         public int visualQuality = (int)VisualQualityTier.Showcase;
 
+        // Display. 0×0 resolution means "native" — resolved at apply time so a
+        // settings file moved between machines never pins a stale mode. vsync
+        // defaults off to preserve the game's historical low-latency behaviour.
+        public bool fullscreen = true;
+        public int resolutionWidth = 0;
+        public int resolutionHeight = 0;
+        public bool vsync = false;
+        public int fpsCap = 120;               // 0 = uncapped
+
+        // Input.
+        public bool invertY = false;
+        public float padLookSensitivity = 180f; // deg/sec at full stick, 60..360
+        public bool skiToggle = false;          // false = hold to ski (classic)
+
+        // First-boot auto-quality probe latch.
+        public bool autoQualityDone = false;
+
+        // Guided first-raid objective chain (DemoDirector); auto-skips once xp > 0.
+        public bool guidedIntro = true;
+
         // Match rules. Zero means "unlimited" on both; both unlimited is a legal
         // Endless match. In a network session these become server-owned and the
-        // setup screen requests rather than sets.
+        // setup screen requests rather than sets. Ten minutes is the demo default:
+        // a bounded raid with a real loss condition (existing settings files keep
+        // whatever the player chose).
         public int matchCapTarget = 3;
-        public float matchTimeLimitMinutes = 0f;
+        public float matchTimeLimitMinutes = 10f;
 
         public SettingsData Clone() => (SettingsData)MemberwiseClone();
 
-        /// <summary>Rules as the match core wants them (minutes -> seconds).</summary>
+        /// <summary>
+        /// Rules as the match core wants them (minutes -> seconds). Offline raids are
+        /// asymmetric — the player attacks, Beta holds — so clock expiry goes to the
+        /// defence: capture out before the timer or lose. A symmetric networked mode
+        /// builds its own rules and leaves the flag off.
+        /// </summary>
         public MatchRules ToMatchRules() => new MatchRules
         {
             capTarget = matchCapTarget,
-            timeLimitSeconds = matchTimeLimitMinutes * 60f
+            timeLimitSeconds = matchTimeLimitMinutes * 60f,
+            timeoutFavorsDefender = true
         }.Clamped();
 
         public void SetMatchRules(MatchRules rules)
@@ -52,6 +80,10 @@ namespace Tarsiege
             musicVolume = Mathf.Clamp01(musicVolume);
             todSpeed = Mathf.Clamp(todSpeed, 0f, 8f);
             visualQuality = Mathf.Clamp(visualQuality, 0, 2);
+            resolutionWidth = Mathf.Max(0, resolutionWidth);
+            resolutionHeight = Mathf.Max(0, resolutionHeight);
+            fpsCap = fpsCap <= 0 ? 0 : Mathf.Clamp(fpsCap, 30, 480);
+            padLookSensitivity = Mathf.Clamp(padLookSensitivity, 60f, 360f);
             matchCapTarget = Mathf.Clamp(matchCapTarget, 0, MatchRules.MaxCapTarget);
             matchTimeLimitMinutes = Mathf.Clamp(
                 matchTimeLimitMinutes, 0f, MatchRules.MaxTimeLimitSeconds / 60f);
@@ -75,6 +107,22 @@ namespace Tarsiege
             : OverridePath;
 
         public static event Action<SettingsData> Changed;
+
+        /// <summary>
+        /// Domain reload is disabled, so all three statics survive a play session.
+        /// <see cref="Changed"/> keeps last session's appliers (SoundMixer,
+        /// TimeOfDaySystem, CameraDirector, HUD) subscribed against destroyed objects;
+        /// <see cref="OverridePath"/> would silently redirect a real session's settings to
+        /// a test's temp file; and dropping the cache costs one JSON read and guarantees
+        /// the session starts from what is actually on disk.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            Changed = null;
+            OverridePath = null;
+            _current = null;
+        }
 
         public static SettingsData Current
         {

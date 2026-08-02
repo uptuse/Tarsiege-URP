@@ -20,7 +20,7 @@ namespace Tarsiege.EditorBuild
         {
             UnityEditor.SceneManagement.EditorSceneManager.OpenScene(
                 "Assets/Scenes/TarsiegeSandbox.unity");
-            var director = UnityEngine.Object.FindFirstObjectByType<SkyDirector>(
+            var director = UnityEngine.Object.FindAnyObjectByType<SkyDirector>(
                 FindObjectsInactive.Include);
 
             // Deterministic exposure pin: highest-priority global volume.
@@ -139,7 +139,7 @@ namespace Tarsiege.EditorBuild
         {
             UnityEditor.SceneManagement.EditorSceneManager.OpenScene(
                 "Assets/Scenes/TarsiegeSandbox.unity");
-            var director = UnityEngine.Object.FindFirstObjectByType<SkyDirector>(
+            var director = UnityEngine.Object.FindAnyObjectByType<SkyDirector>(
                 FindObjectsInactive.Include);
             var profile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(
                 "Assets/Settings/TarsiegeVolumeProfile.asset");
@@ -147,7 +147,7 @@ namespace Tarsiege.EditorBuild
             { Debug.Log("[SkyDiag] no ColorAdjustments in profile"); return; }
 
             foreach (var v in UnityEngine.Object.FindObjectsByType<Volume>(
-                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+                         FindObjectsInactive.Include))
             {
                 var p = v.sharedProfile;
                 string expInfo = "noExposure";
@@ -253,7 +253,7 @@ namespace Tarsiege.EditorBuild
         {
             UnityEditor.SceneManagement.EditorSceneManager.OpenScene(
                 "Assets/Scenes/TarsiegeSandbox.unity");
-            var director = UnityEngine.Object.FindFirstObjectByType<SkyDirector>(
+            var director = UnityEngine.Object.FindAnyObjectByType<SkyDirector>(
                 FindObjectsInactive.Include);
             var profile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(
                 "Assets/Settings/TarsiegeVolumeProfile.asset");
@@ -361,7 +361,7 @@ namespace Tarsiege.EditorBuild
         {
             UnityEditor.SceneManagement.EditorSceneManager.OpenScene(
                 "Assets/Scenes/TarsiegeSandbox.unity");
-            var director = UnityEngine.Object.FindFirstObjectByType<SkyDirector>(
+            var director = UnityEngine.Object.FindAnyObjectByType<SkyDirector>(
                 FindObjectsInactive.Include);
             Debug.Log("[SkyDiag] director=" + (director != null) +
                       " skyAnchor=" + (director != null && director.skyAnchor != null

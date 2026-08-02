@@ -1,0 +1,35 @@
+# forbidden-apis.tsv — A2-001. §C4: "Simulation never directly reads Time, Input,
+# UnityEngine.Random, global singletons, static GameEvents, or NetworkManager."
+# §C9 turns that into a build failure.
+#
+# Patterns are rg regexes (Rust regex syntax, no backreferences, no lookaround) and
+# are matched against source that strip-cs.awk has already blanked of comments and
+# literals. That is not a nicety: Assets/Scripts/Simulation/DeterministicRng.cs
+# mentions `UnityEngine.Random` and `UnityEngine` twice, in doc comments explaining
+# why the file must never reference them. A raw rg reports two violations in the one
+# file most careful about not having any.
+#
+# `id` is stable and quoted in failure output. `severity` is always error: this scope
+# is the new boundary assembly, which is clean today and has no debt to ratchet.
+#
+# Format: id <TAB> pattern <TAB> what <TAB> instead
+
+id	pattern	what	instead
+
+ENGINE	\bUnityEngine\b	a UnityEngine dependency	the simulation assembly is engine-free by construction (§C1); keep types in Tarsiege.Simulation
+NETCODE	\bUnity\.Netcode\b	a Netcode dependency	transport belongs outside the boundary; simulation consumes SimContext (§C4)
+BEHAVIOUR	\b(MonoBehaviour|ScriptableObject)\b	a Unity object base type	simulation state is plain data; presentation adapters own the components
+TIME	\bTime[ \t]*\.	wall-clock time	SimTime on SimContext supplies tick and dt (§C4)
+CLOCK	\b(DateTime|DateTimeOffset)[ \t]*\.[ \t]*(Now|UtcNow|Today)	a wall clock	SimTime; a real clock is not replayable
+STOPWATCH	\bStopwatch\b	a wall clock	SimTime; measurement belongs in ISimDiagnostics
+ENVTICK	\bEnvironment[ \t]*\.[ \t]*TickCount	a wall clock	SimTime
+INPUT	\b(Input|InputSystem|Keyboard|Mouse|Gamepad)[ \t]*\.	a live input device	the tick consumes a replayable command (§C4)
+RANDOM	(\bUnityEngine[ \t]*\.[ \t]*Random\b|\bSystem[ \t]*\.[ \t]*Random\b|\bnew[ \t]+Random[ \t]*\()	process-global randomness	DeterministicRng via IDeterministicRngStreams (§C7)
+SPAWN	\b(Instantiate|Destroy|DestroyImmediate)[ \t]*\(	direct lifetime control	IEntityLifecycle; lifetime is replicated (§C6, §C11)
+POOL	\bObjectPool[ \t]*\.	the global pool	IEntityLifecycle integrates pooling without changing network identity (§C6)
+EVENTS	\bGameEvents[ \t]*\.	the static event bus	ISimEventSink; a commit adapter translates confirmed events (§C5)
+NETMGR	\bNetworkManager\b	the network manager	SimContext.Authority and ExecutionMode (§C4)
+PHYSICS	\bPhysics2?D?[ \t]*\.	a direct world query	ISimWorldQuery, which defines ordering and overflow (§C6)
+THREAD	(\bThread[ \t]*\.|\bTask[ \t]*\.|\bParallel[ \t]*\.|\bSystem[ \t]*\.[ \t]*Threading\b)	concurrency	the tick is single-threaded and ordered (§C3)
+ASYNC	\basync[ \t]+	an async method	a tick completes within the tick; nothing awaits
+GUID	\bGuid[ \t]*\.[ \t]*NewGuid	a random identity	stable IDs are explicit and registered (§C8)

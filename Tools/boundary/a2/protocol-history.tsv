@@ -1,0 +1,83 @@
+# protocol-history.tsv — A2-006. Append-only.
+#
+# §C9: the build fails when "a protocol schema changes without a version bump and
+# golden-vector update". This file is what makes that structural instead of advisory.
+#
+# One row per protocol version, in increasing order, recording the surface fingerprint
+# and the golden-vector digest that version shipped with. The gate recomputes both
+# from source and requires them to equal the LAST row. In the ordinary post-baseline
+# transaction:
+#
+#   change the surface, leave the version alone  -> reported: bump, update goldens,
+#                                                   and append the resulting triple
+#   bump the version, leave the goldens alone    -> reported: goldens are byte
+#                                                   identical across a schema change
+#   change the goldens, leave the surface alone  -> reported: goldens are frozen unless
+#                                                   the schema moves
+#
+# A tree validator cannot tell that its last row was rewritten rather than appended.
+# The narrow pre-shipment restatement policy below therefore has two review-owned
+# predicates — unshipped status and no Assets change — that this snapshot cannot prove.
+#
+# surface_fingerprint is the first 16 hex digits of SHA-256 over the canonical surface:
+# every compile-time constant in Assets/Scripts/Simulation, every protocol-visible enum
+# member and its value, and PlayerMovementState's field layout in declaration order,
+# each with its §C6 classification. Print it with:
+#
+#   Tools/check-simulation-boundary.sh --print-surface       # the text
+#   Tools/check-simulation-boundary.sh --print-fingerprint   # the three values below
+#
+# ALSO covered: every network message. For each [Rpc] method and NetworkVariable the
+# code declares, the surface carries its message ID, its declared maximum size, and the
+# SHA-256 fingerprint of its canonical wire signature (kind, member, SendTo, delivery,
+# parameter types in order) — all read from Assets/Scripts/Networking, not from
+# protocol-messages.tsv. Adding a message, removing one, or changing its parameters,
+# its routing or its delivery therefore moves the fingerprint and needs a version bump,
+# and because the same fingerprints are golden rows in golden/protocol-vectors.tsv the
+# accompanying golden update is a real edit rather than a byte touched to keep the gate
+# quiet.
+#
+# ALSO covered, since the second restatement: the §C8 SimulationConfig layout. Every
+# INSTANCE field of that struct, in DECLARATION ORDER, with its normalised type, its
+# name and its §C6 classification where it carries one — read out of
+# Assets/Scripts/Simulation, canonicalised, and pinned a second time as the
+# SimulationConfigLayout golden row. §C8 freezes SimulationConfig at match start and
+# connection approval rejects a client whose hash differs, so adding, removing,
+# reordering, retyping or reclassifying one of its fields is a compatibility break; the
+# surface did not contain it, and docs/MULTIPLAYER_B2_D_EXECUTION_MAP.md §6.3 recorded
+# what that bought: "adding a §C8-relevant field to it moves no fingerprint and needs no
+# version bump. Several bundles here deliberately park tuning values there specifically
+# to stay lane-free." A field parked there is inside the §C8 hash whether or not the
+# gate can see it, so that was a hole and not a lane.
+#
+# RESTATE OR BUMP. Both changes so far were changes of DEFINITION, not of protocol: the
+# first row was recorded against a surface that excluded messages, and then against one
+# that excluded the config layout. Neither time did any protocol field move — the
+# fingerprint moved because the gate started looking at something that was always on the
+# wire. Both were restated at the same version rather than bumped, and the rule that
+# licensed it is narrow, because the version is the one thing a peer on the far end of a
+# socket can compare and it has to keep meaning "the bytes changed" rather than "our
+# gate improved". A restatement is permitted only when ALL THREE hold:
+#
+#   1. the version has never shipped, so no peer has ever negotiated the old fingerprint;
+#   2. nothing under Assets/ changed in the same commit, so the subject of the surface
+#      is provably identical and only the definition grew;
+#   3. what moved is the definition of the surface, not the surface's subject.
+#
+# The gate mechanically verifies that a restatement's source, goldens and last triple
+# agree; review verifies conditions 1 and 2. Anything else is a bump and an append. Once
+# version 1 ships, condition 1 can never be met again and this file is append-only in the
+# ordinary way. Bumping this definition-only correction instead would also
+# have taken the number docs/MULTIPLAYER_B2_D_EXECUTION_MAP.md §5 has reserved for D-0
+# and told every peer that a schema it can already speak is incompatible.
+#
+# The decision is a fixture, not just this paragraph:
+# Tools/boundary/a2/fixtures/rule-6m-simconfig-restated-at-same-version pins that a
+# restatement with its three coordinated edits is accepted, and
+# rule-6n-simconfig-bumped-goldens-frozen pins that a bump recording nothing is not.
+#
+# Format: protocol_version <TAB> surface_fingerprint <TAB> golden_sha256 <TAB> note
+
+protocol_version	surface_fingerprint	golden_sha256	note
+
+1	275a5cc1fbbd0077	23451cf385691f511b725b203fe4f62fcea6d33bebb1a43c3007a1541011f610	Initial record, phase A2. Restated twice, both at the same unshipped version, both because the surface DEFINITION grew and not the protocol: (1) 49f5818e60e2a26b, when the network-message schema joined the surface and the goldens grew ProtocolMessageSchema rows; (2) this row, when SimulationConfig's instance-field layout joined the surface and the goldens grew a SimulationConfigLayout row. No field of any protocol struct moved in either — SimulationConfig still carries the same five values in the same order, and nothing under Assets/ changed with this edit. SimulationProtocol.Version 1: 60 Hz authoritative tick, 2 movement substeps, 128-tick command history, 16-tick rollback window; DeterministicRng.AlgorithmVersion 1 (PCG-XSH-RR 64/32); manifest format 1; PlayerMovementState schema 1 at 77 bytes; SimulationConfig layout c7ba221535d2a906 (ProtocolVersion, TickRate, MovementSubsteps, MatchSeed, ContentHash).

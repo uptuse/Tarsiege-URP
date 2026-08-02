@@ -1,0 +1,5 @@
+# Fixture content manifest.
+
+stable_id	kind	schema_version	source_path
+
+2001	Weapon	1	Assets/Resources/Data/Weapons/DemoGun.asset

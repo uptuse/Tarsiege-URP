@@ -430,6 +430,49 @@ namespace Tarsiege.Tests
             Assert.That(d.IsEndless, Is.False);
         }
 
+        // ------------------------------------------------------------------ raid timeout
+
+        [Test]
+        public void RaidTimeout_DefenderHoldsTheWhistle()
+        {
+            var core = new MatchCore(new MatchRules
+                { capTarget = 3, timeLimitSeconds = 60f, timeoutFavorsDefender = true });
+            core.Begin();
+            Capture(core, Team.Alpha);   // partial progress does not save the raid
+
+            Advance(core, 61f);
+
+            Assert.That(core.State, Is.EqualTo(MatchState.Ended));
+            Assert.That(core.Outcome, Is.EqualTo(MatchOutcome.BetaWin),
+                "With the raid rule, surviving to the whistle IS the defence's win.");
+        }
+
+        [Test]
+        public void RaidTimeout_CaptureOutStillBeatsTheClock()
+        {
+            var core = new MatchCore(new MatchRules
+                { capTarget = 1, timeLimitSeconds = 60f, timeoutFavorsDefender = true });
+            core.Begin();
+
+            Capture(core, Team.Alpha);   // reaches the cap before expiry
+
+            Assert.That(core.State, Is.EqualTo(MatchState.Ended));
+            Assert.That(core.Outcome, Is.EqualTo(MatchOutcome.AlphaWin));
+        }
+
+        [Test]
+        public void SymmetricTimeout_MostCapturesStillWins()
+        {
+            var core = new MatchCore(Timed(60f, caps: 3));
+            core.Begin();
+            Capture(core, Team.Alpha);
+
+            Advance(core, 61f);
+
+            Assert.That(core.Outcome, Is.EqualTo(MatchOutcome.AlphaWin),
+                "Without the raid rule the old most-captures resolution must hold.");
+        }
+
         // ------------------------------------------------------------------ authority seam
 
         [Test]

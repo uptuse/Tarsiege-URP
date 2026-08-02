@@ -15,6 +15,22 @@ namespace Tarsiege
 
         public static int GlobalInstanceBudget { get; set; } = 192;
 
+        /// <summary>
+        /// Domain reload is disabled, so all four of these survive a play session. The
+        /// <see cref="Live"/> queue is the one that bites: it holds FX GameObjects from the
+        /// previous session, so the budget sweep spends its allowance retiring corpses
+        /// while live effects pop. <see cref="Cache"/> keeps stale prefab references and
+        /// <see cref="Warned"/> suppresses warnings the developer has not actually seen yet.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            Cache.Clear();
+            Warned.Clear();
+            Live.Clear();
+            GlobalInstanceBudget = 192;
+        }
+
         public static GameObject Spawn(string fxName, Vector3 pos, Quaternion rot, float life)
         {
             if (string.IsNullOrEmpty(fxName)) return null;

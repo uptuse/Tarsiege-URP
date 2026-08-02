@@ -1,0 +1,165 @@
+# release-gates.tsv — every Phase E/F/G release gate, and what class of evidence it can
+# ever produce.
+#
+# PROPOSED. Nothing reads this file yet. Target path on adoption:
+#   Tools/release/release-gates.tsv
+#
+# TSV dialect is byte-identical to Tools/check-simulation-boundary.sh and
+# Tools/evidence/registry.py: lines starting with '#' and blank lines are ignored, the
+# first surviving line is the header and must match exactly, and every data row must
+# have exactly the header's column count. Fields are tab-separated. A field is never
+# empty; use '-' for "not applicable" and a named sentinel otherwise.
+#
+# WHY THIS TABLE EXISTS.
+#
+# docs/MULTIPLAYER_E_G_EXECUTION_MAP.md §9 draws one line — "completable locally" versus
+# "needs live cloud authority" — and §9's closing rule is the important half: "every gate
+# that requires the right column is a RELEASE gate, recorded separately, and is never a
+# precondition for the engineering work below it." That rule cannot be enforced by a
+# document, because nothing reads a document. It is enforced here: a gate declares its
+# class, gate_ledger.py refuses a ledger whose classes and blockers are inconsistent, and
+# R9's audit refuses a ship verdict that rests on a class that cannot supply one.
+#
+# The map's two-way split is also too coarse in one specific, expensive way. It calls the
+# container smoke, the scale runs and the soak "local", and they are — on Linux. They are
+# not runnable on the macOS development host at all, because they need a Linux ELF player
+# and a Linux kernel. "Local" that silently means "local, on a machine you do not have"
+# is how a gate gets planned into a week that has no such machine in it. So local splits
+# three ways below, and the Linux-only prerequisite is named per gate in prereq.
+#
+# ---------------------------------------------------------------------------------
+# evidence_class — what kind of claim a passing run of this gate is allowed to support
+# ---------------------------------------------------------------------------------
+#
+#   local-provable   Runs to a verdict on an ordinary developer machine, this one
+#                    included, with no Unity, no player build, no container, no account
+#                    and no network egress. Python 3 stdlib, bash, rg, jq, git.
+#                    A gate in this class that has never been run is a choice, not a
+#                    blocker.
+#
+#   local-linux      Locally provable in the sense that it needs no account and no
+#                    provider — and NOT runnable on a macOS host, because it requires a
+#                    Linux ELF artifact, a Linux kernel, or both. prereq names which.
+#                    This class exists because conflating it with local-provable is the
+#                    single most common way a "local" gate turns out to need hardware
+#                    nobody scheduled.
+#
+#   local-unity      Needs the Editor or a player build. Blocked on the macOS runner and
+#                    a usable Unity licence (§10.2 of the execution map), independently
+#                    of whether it also needs Linux.
+#
+#   external         Cannot be produced locally at any effort: a real internet path, a
+#                    real account system, real money, real players, or a third party's
+#                    servers. Execution-map §9's right-hand column. A gate here is never
+#                    a precondition for engineering work, and its absence is never a
+#                    reason to defer a bundle.
+#
+#   not-evidence     Produces output that must never become a verdict. Synthetic pcaps,
+#                    fixture-tagged captures, host-mode runs, dry runs against stubs.
+#                    Tools/wire/synth.py already enforces the pcap case in code; this row
+#                    class generalises it, so that "we have a number" and "we have
+#                    evidence" stay different sentences.
+#
+# ---------------------------------------------------------------------------------
+# status — the ADOPTION state of the runner, and nothing else
+# ---------------------------------------------------------------------------------
+#
+#   ready       Adopted. The runner lives under Tools/ and is cited by a workflow.
+#   proposed    A .proposed candidate in docs/proposed/phase-efg-release/. Not adopted,
+#               so it may not be cited by a release however well it runs.
+#   reporting   Adopted, and deliberately not a verdict yet.
+#   retired     Superseded. Kept so a stale citation resolves to a row that says so.
+#
+# WHETHER A GATE CAN RUN IS A SEPARATE AXIS, and it lives in blocked_by. The first cut
+# of this table folded the two together and could not express the commonest row in it:
+# Tools/release/verify-server-elf.sh is a proposed candidate AND blocked on a server
+# build, both at once. Likewise Tools/evidence/scale_report.py is adopted and blocked.
+# A status column carrying two axes forces one of them to be a lie.
+#
+# prereq is the HOST OR ARTIFACT requirement that persists even after every blocker
+# clears — a Linux kernel, an ELF player, named reference hardware, a signing identity.
+# It is never a restatement of the blocker. A local-provable gate has none by definition,
+# and gate_ledger.py rule R1-005 enforces exactly that.
+#
+# blocked_by is a token, not prose, so R9 can group by it. Tokens in use:
+#   none · no-git-remote · no-macos-runner · no-linux-host · no-server-build
+#   E2-decoder-absent · E4-load-driver-absent · E5-orchestrator-absent
+#   E6-adr0005-proposed · E8-overrun-policy-absent · G5a-replay-format-absent
+#   provider:hosting · provider:identity · provider:anticheat · provider:signing
+#   provider:registry-tls · provider:observability · real-players
+#
+# ---------------------------------------------------------------------------------
+# verdict_source — what decides pass/fail. NOT what prints something.
+# ---------------------------------------------------------------------------------
+#   exit-code   the runner's exit status is the verdict (0 pass, 1 fail, 2 cannot-run)
+#   report      a named report field, e.g. report:verdict
+#   none        reporting only; this gate cannot fail a release today, and R9 counts it
+#               as an unfilled cell rather than a pass
+#
+# contract cites docs/MULTIPLAYER_DESIGN.md by §C anchor, per that document's own rule,
+# or a bundle ID from docs/MULTIPLAYER_E_G_EXECUTION_MAP.md. Never a phase number.
+
+gate_id	bundle	title	evidence_class	status	runner	verdict_source	blocked_by	prereq	contract	note
+strip.asmdef	R2	Networking assembly references no presentation assembly	local-provable	proposed	Tools/release/check-server-strip.sh --assemblies	exit-code	none	-	§C1	FAILS TODAY on the real tree, and that is the finding: Tarsiege.Networking.asmdef references Unity.Cinemachine and Tarsiege.Runtime, and Tarsiege.Runtime references URP, Input System, Cinemachine and Animation Rigging. §C1 says Networking must never reference presentation "or dedicated-server stripping stays a convention rather than compiler-enforced architecture". It is currently a convention. No Unity needed to prove it: the asmdef files are JSON.
+strip.symbols	R2	No presentation type is named inside the Networking assembly's sources	local-provable	proposed	Tools/release/check-server-strip.sh --symbols	exit-code	none	-	§C1	Also fails today: NetworkPlayerOwnership.cs manipulates CinemachineCamera, Camera and Renderer directly. Complements strip.asmdef because an asmdef edit alone would make the reference legal-looking while the call sites stayed.
+strip.localonly	R2	Every Local-only §C14 feature answers the five extra items	local-provable	proposed	Tools/release/check-server-strip.sh --local-only	exit-code	F1-dod-table-absent	-	§C14	§C14's five extra items include "is stripped or provably inert on the dedicated server". The table F1 owns does not exist yet, so this rule can be written and cannot yet run.
+strip.elf	R2	Server ELF contains no graphics or audio runtime dependency	local-linux	proposed	Tools/release/verify-server-elf.sh	exit-code	no-server-build	Linux ELF at Builds/Linux64/TarsiegeServer; readelf or llvm-readelf; ldd for the dynamic list. NOT runnable on macOS: no ldd, and otool reads Mach-O only.	§C1	The workflow's existing "Dependency audit" step already runs ldd on ubuntu-24.04 and prints the list; it asserts nothing. This turns the same output into a verdict against a declared deny list.
+strip.buildreport	R2	Server build report shows no URP or audio module linked	local-unity	proposed	Tools/release/parse-build-report.py	exit-code	no-macos-runner	Unity build log from a server build	§C1	Reads Builds/Logs/linux-server.log. Weakest of the four and listed anyway, because it is the only one that sees Unity's own stripping decision rather than its consequences.
+version.registry	R3	Wire registry fingerprint matches its declared protocol version	local-provable	ready	Tools/wire/schema.py	exit-code	none	-	E1	Already enforced by rule_history in Tools/wire/schema.py. Listed here so R3's gate composes an existing verdict instead of re-deriving one.
+version.surface	R3	Protocol surface fingerprint and goldens match the declared version	local-provable	ready	Tools/check-simulation-boundary.sh	exit-code	none	-	§C8, A2-006	Already enforced. Same reason as version.registry.
+version.fleet	R3	Candidate build's protocol version and content hash agree with the fleet	local-provable	proposed	Tools/release/version-gate.sh	exit-code	none	-	§C8	The G8 gate the execution map names: "refuses to deploy a build whose protocol version or content hash disagrees with the fleet". Provable against a declared fleet table with no deployment: the comparison is between two recorded values.
+version.rollback	R3	Every deployed version has a recorded, reachable rollback target	local-provable	proposed	Tools/release/compat_matrix.py --rollback	exit-code	none	-	§C8	A rollback target is only real if its artifact still exists and its content hash is still recorded. Both are table facts.
+version.compat	R3	The compatibility matrix has no undeclared cell	local-provable	proposed	Tools/release/compat_matrix.py	exit-code	none	-	§C8	Client x server across the recorded version set. §C8 makes a mismatch an explicit rejection; the matrix is where "explicit" is written down.
+version.contenthash	R3	Candidate content hash is reproducible from a clean tree	local-unity	proposed	Tools/release/version-gate.sh --recompute	exit-code	no-macos-runner	Unity batchmode to emit SimulationContentHash	§C8	The hash the fleet compares against must be reproducible, or a rejection is undiagnosable. Needs Unity because the manifest builder runs in the Editor.
+registry.contract	R4	Discovery daemon matches docs/DISCOVERY_PROTOCOL.md	local-provable	ready	python3 -m unittest discover -s Tools/services -t Tools/services -p 'test_*.py'	exit-code	none	-	G1	DocumentContractTests already reads every bound out of the document and compares it to the parser. Nothing to add; recorded so R9 can count it.
+registry.ttl	R4	Expired servers are invisible on read, not merely swept	local-provable	ready	python3 -m unittest discover -s Tools/services -t Tools/services -p 'test_*.py'	exit-code	none	-	G1	Already covered by TtlTests. A registry whose correctness depends on a sweeper lists dead servers for as long as the sweeper is wedged.
+registry.filter	R4	A server with a mismatched protocol or content hash is not listed	local-provable	ready	python3 -m unittest discover -s Tools/services -t Tools/services -p 'test_*.py'	exit-code	none	-	§C8, G1	Already covered. The §C8 rejection has to happen before the client dials, or every incompatible server is a failed connection instead of an absent row.
+registry.reachability	R4	A listed server is actually reachable from a client	external	proposed	-	none	provider:hosting	Real internet path; NAT and firewall between two networks	G1	The failure mode of the whole feature, and loopback never reproduces it. The service already refuses to imply otherwise: every listing carries reachability "unverified". There is no local version of this gate and no honest substitute.
+identity.token	R4	Token issue, validate, expire and revoke against a fake authority	local-provable	proposed	python3 -m unittest discover -s Tools/services -t Tools/services -p 'test_*.py'	exit-code	none	-	G2	Provider-independent by construction. A fake issuer proves the boundary and the state machine; it proves nothing about a provider's semantics, and identity.provider below is where that is recorded.
+identity.slot	R4	The simulation never sees an account	local-provable	proposed	python3 -m unittest discover -s Tools/services -t Tools/services -p 'test_*.py'	exit-code	none	-	§C14, G2	The invariant N3 exists to lock in. Identity resolves to an opaque per-match slot before SimContext exists; if it does not, account data reaches SimState, SimulationContentHash and replays, and §C14 item 4 stops having an answer. Testable now as a boundary property of the token module: the slot type carries no field derived from the account identifier.
+identity.approval	R4	Connection approval rejects a bad token with a registered reason code	local-provable	proposed	python3 -m unittest discover -s Tools/services -t Tools/services -p 'test_*.py'	exit-code	none	-	§C13, G2	The reason codes join the existing §C8 content-hash rejection. Registered means present in Tools/boundary/a2/reason-codes.tsv, which Tools/evidence/registry.py already validates for closure.
+identity.provider	R4	Real account issuance, revocation and ban propagation	external	proposed	-	none	provider:identity	A Steamworks partner account, an EOS dev account, or a UGS project	G2	Execution map §10.5: weeks to months for Steamworks, days for EOS or UGS. The provider-independent half above does not wait on it and must not be reported as if it covered it.
+bw.schema	R5	Every wire field has a declared width and quantization rule	local-provable	ready	Tools/wire/schema.py	exit-code	none	-	E1	Already enforced. The plan's stated hard precondition for every bandwidth gate.
+bw.decode	R5	A capture decodes to per-message-type byte totals	local-provable	proposed	Tools/wire/decode.py	exit-code	E2-decoder-absent	-	E2	Tools/wire/decode.py and attribute.py do not exist. Tools/wire/synth.py references attribute.py in its own header as the consumer of its provenance tags, so the lane is mid-flight. Until it lands, every bandwidth cell below is not-measured, and R9 must show it as such rather than as zero.
+bw.residual	R5	The unattributed residual is reported as a number	local-provable	proposed	Tools/wire/attribute.py	exit-code	E2-decoder-absent	-	E2	Tools/evidence/scale_report.py already takes the residual as an INPUT and refuses to compute it as total-minus-attributed, because that reports zero whenever the decoder is incomplete. The gate is that the input exists.
+bw.synthetic	R5	No verdict is emitted from a fixture-tagged capture	not-evidence	ready	Tools/wire/synth.py	exit-code	none	-	E2	Already enforced in code, twice over: a frame-header flag and a provenance sidecar, plus a refusal when no sidecar exists at all. Recorded in this class so the ledger names at least one gate whose whole job is to withhold a verdict.
+bw.capture.quiet	R5	Floor cost per client, quiet movement	local-linux	proposed	Tools/scale/run-scale.sh --capture quiet	report:bytes_per_s	no-server-build	Linux ELF server and client; container runtime for the capture sidecar	E2, §7.3	One of the six captures the plan names. Local in the map's sense, and not runnable on macOS.
+bw.capture.traversal	R5	Traversal peak per type at 64	local-linux	proposed	Tools/scale/run-scale.sh --capture traversal-64	report:bytes_per_s	E4-load-driver-absent	Linux host; 65 processes; the E4 load driver in a target build	E2, §7.3	Needs a synthetic command producer, which needs D. Nothing about the capture tooling waits on that; the number does.
+bw.capture.projectiles	R5	Worst-credible 200-projectile combat	local-linux	proposed	Tools/scale/run-scale.sh --capture projectiles-200	report:bytes_per_s	E4-load-driver-absent	Linux host; F2-B projectile migration	E2, §7.3	The case that refuted rev 3's arithmetic. Highest bandwidth risk in the game.
+bw.capture.latejoin	R5	Late join and relevance churn baseline burst	local-linux	proposed	Tools/scale/run-scale.sh --capture latejoin	report:bytes_per_s	E4-load-driver-absent	Linux host	§C16, §7.3	Baseline burst size and recovery bound. §C16 bounds full-baseline recovery so a pathological client cannot force unlimited server work; this is where the bound is measured.
+bw.capture.events	R5	Reliable event burst ordering and retransmission cost	local-linux	proposed	Tools/scale/run-scale.sh --capture events	report:bytes_per_s	E4-load-driver-absent	Linux host	§C16, §7.3	-
+bw.capture.loss	R5	Retransmission multiplier under the B1 loss conditions	local-linux	proposed	Tools/scale/run-scale.sh --capture loss	report:bytes_per_s	E4-load-driver-absent	Linux host; the B1 impairment matrix	§7.3	-
+scale.dryrun	R5	64-client dry run against a stub produces 65 conforming traces	not-evidence	proposed	Tools/scale/run-scale.sh --dry-run	exit-code	E5-orchestrator-absent	-	E5	The whole orchestrator is testable with no Unity artifact. Deliberately not-evidence: a stub that emits conforming NDJSON proves the harness and nothing about the game.
+scale.connect	R5	Every client connected; no partial run is reported	local-linux	proposed	Tools/scale/run-scale.sh	exit-code	E5-orchestrator-absent	Linux host	E5, §7.1	A B1 invalid-run rule that earned its keep. Any client that failed to connect invalidates the run rather than shrinking it.
+scale.serverframe	R5	Server frame <= 8 ms p95, <= 12 ms p99 at 64	local-linux	proposed	Tools/evidence/scale_report.py	report:verdict	E8-overrun-policy-absent	Linux host; reference hardware recorded per Tools/evidence/envelope.py	§C2, §7.1	Execution map §11.7 is explicit that this number is unsound before E8: B1 recorded 38-tick backlogs at TWO clients and §C2's shed-then-abort path is unimplemented. Blocked, not merely unmeasured.
+scale.overrun	R5	Zero tick overruns at 64	local-linux	proposed	Tools/evidence/scale_report.py	report:verdict	E8-overrun-policy-absent	Linux host	§C2, §7.1	§C2: overrun is a first-class metric that fails a gate, never something absorbed. The terminal path that would make zero achievable does not exist.
+scale.render	R5	Client render 63 remotes 1080p High <= 16.67 ms p95	local-unity	proposed	Tools/evidence/scale_report.py	report:verdict	no-macos-runner	Named reference hardware; a client build; NOT a co-tenanted host	§7.1	Execution map §4/E5: client CPU contention on one host is a confound for the render gate specifically. The topology table must record which host each client ran on so the report can refuse to state this percentile from a co-tenanted run.
+scale.corrections	R5	Soft corrections < 2/sec, hard snaps < 1 per 10 player-minutes	local-linux	proposed	Tools/evidence/scale_report.py	report:verdict	E4-load-driver-absent	Linux host; prediction from D	§7.1	-
+scale.impairment	R5	Impairment config matches the run manifest	local-linux	proposed	Tools/scale/run-scale.sh --verify-manifest	exit-code	E5-orchestrator-absent	Linux host	§7.1	Another B1 invalid-run rule. The trace's four sim_* fields are already in trace-events.tsv as required fields of session_start, so the comparison has both sides today.
+scale.realnetwork	R5	Real RTT, jitter, loss, reordering and route asymmetry	external	proposed	-	none	provider:hosting	Real internet path between real hosts	§9	The Multiplayer Tools simulator is a model. B1's impaired-150 failure was a local CPU artifact confounded with an impairment condition — the exact hazard this row exists to keep visible.
+sec.scope	R6	The security scope document lists what is and is not covered	local-provable	proposed	Tools/release/security_scope.py	exit-code	none	-	R6	A scope statement nobody can check is a scope statement that grows quietly. This one is a table and a lint.
+sec.bind	R6	No service binds a non-loopback interface	local-provable	ready	python3 -m unittest discover -s Tools/services -t Tools/services -p 'test_*.py'	exit-code	none	-	G1	Already enforced: the daemon refuses to bind anything but loopback rather than pretending it is deployable. Recorded because it is the one property that keeps the "not a deployment" label honest.
+sec.bounds	R6	Every request field is bounded before content is examined	local-provable	ready	python3 -m unittest discover -s Tools/services -t Tools/services -p 'test_*.py'	exit-code	none	-	§C16, G1	§C16's ingress discipline applied to the discovery endpoint. Already covered by the protocol parser tests.
+sec.unknownkeys	R6	An unknown request key is rejected, never ignored	local-provable	ready	python3 -m unittest discover -s Tools/services -t Tools/services -p 'test_*.py'	exit-code	none	-	§C8, G1	Already covered. This is how an owner_account field fails to appear in an advertisement two years from now.
+sec.artifacts	R6	No evidence artifact contains a token, key or account identifier	local-provable	proposed	Tools/release/artifact_hygiene.py	exit-code	none	-	§C14, G2	The identity.slot invariant, enforced where it actually leaks: traces, manifests, replays and pcaps are the surfaces that get attached to a bug report. Runs over any artifact directory today, including the archived B1 runs.
+sec.secrets	R6	No credential is committed to the tree	local-provable	proposed	Tools/release/artifact_hygiene.py --tree	exit-code	none	-	R6	Deliberately narrow: a pattern scan, not a security review. Its value is that it runs on every change, not that it is clever.
+sec.deps	R6	Third-party dependency and licence surface is recorded	local-provable	proposed	Tools/release/security_scope.py --deps	exit-code	none	-	R6	THIRD_PARTY.md and Packages/manifest.json are the two sources. A dependency added without a row fails.
+sec.anticheat	R6	Anti-cheat integration behaviour and false-positive rate	external	proposed	-	none	provider:anticheat	An EAC product agreement or a BattlEye contract	G9, ADR-0005	Kernel and driver level components behave differently on real player machines. The trusted-server community-admin option has no external blocker and is the correct default until distribution forces otherwise — that is a decision for the ADR, not a gate that can be faked here.
+sec.signing	R6	Client binaries are signed and notarized	external	proposed	-	none	provider:signing	Apple Developer ID plus notarization; a Windows signing certificate	§10.8	Only bites at release. Listed so it is not discovered in the week it blocks one.
+chaos.registry	R7	A registry outage degrades to direct connect without data loss	local-provable	proposed	Tools/release/run-chaos.sh --case registry-outage	exit-code	none	-	G1	ServerBookmarkStore is the honest fallback and stays. The gate is that the fallback is exercised, not that it exists.
+chaos.identity	R7	An identity issuer outage fails closed, never open	local-provable	proposed	Tools/release/run-chaos.sh --case identity-outage	exit-code	none	-	G2	Fail-open on an auth outage is the single most expensive default in this area. Provable against the fake issuer.
+chaos.clockskew	R7	Token expiry and TTL survive clock skew in both directions	local-provable	proposed	Tools/release/run-chaos.sh --case clock-skew	exit-code	none	-	G1, G2	Both services take an injected clock, so skew is a test parameter rather than a wait. ManualClock already exists in both packages.
+chaos.wrap	R7	Sequence and tick wrap are exercised, not waited for	local-linux	proposed	Tools/scale/soak-long.sh --compressed-counters	exit-code	no-server-build	Linux host; a compressed-counter build	§C16, G7	§C16 requires defined widths and wrap-comparison rules. A wrap that only occurs after hours is precisely what a short soak cannot find, so it is forced with a build rather than waited for.
+chaos.diskfull	R7	The artifact path filling does not corrupt a run	local-provable	proposed	Tools/release/run-chaos.sh --case disk-full	exit-code	none	-	§11.9	The repository's own .gitignore records the disk as ~97% full and 30+ B1 run directories already exist. This is a live condition, not a hypothetical.
+chaos.serverkill	R7	A server process killed mid-match leaves no half-written evidence	local-linux	proposed	Tools/release/run-chaos.sh --case server-kill	exit-code	no-server-build	Linux host; a server build	G4	Traces are NDJSON, so a truncated trace is a valid prefix; the gate is that the analyzer says truncated rather than reporting a shorter run as a complete one. analyze-b1.py already treats a missing session_end as truncation.
+chaos.overrun	R7	The §C2 terminal path sheds, refuses, then aborts, in that order	local-unity	proposed	Tools/release/run-chaos.sh --case overrun	exit-code	E8-overrun-policy-absent	A server build with the overrun policy implemented	§C2, E8	None of the shedding or aborting exists. SimulationDiagnostics.ReportTickOverrun counts and raises an event; nothing acts on it. The case is written and cannot run.
+ops.runbooks	R8	Every runbook step names a command that exists	local-provable	proposed	Tools/release/runbook_lint.py	exit-code	none	-	R8	The anti-rot rule for the runbooks. A runbook citing a flag that was renamed is worse than no runbook, because it is trusted at 3am.
+ops.gatecoverage	R8	Every runbook gate citation resolves to a row in this ledger	local-provable	proposed	Tools/release/runbook_lint.py --gates	exit-code	none	-	R8	Closes the loop between the prose and the table, the way Tools/evidence/registry.py closes reason codes against trace events.
+ops.retention	R8	A retention policy exists and is applied to the artifact tree	local-provable	proposed	Tools/release/artifact_hygiene.py --retention	exit-code	none	-	G4, §11.9	Execution map §6/G4: "A retention policy is not hygiene here, it is a capacity blocker."
+ci.enforced	R9	Every local-provable gate runs on every change	local-provable	proposed	.github/workflows/release-gates.yml	exit-code	no-git-remote	-	§11.3	No remote exists and neither existing workflow has ever run. Until that clears, every gate in this repository is advisory. It is the cheapest blocker in the execution map's §10 and the one that invalidates the most.
+ci.consoleevidence	R9	No build counts as evidence with a dirty console	local-unity	reporting	Tools/check-simulation-boundary.sh --evidence-log	none	no-macos-runner	A green CI build to calibrate evidence-baseline.tsv against	§C9, §11.2	Deliberately reporting-only today: the a2-evidence job carries continue-on-error against a baseline read off a developer's accumulated Logs/Editor.log. Every Phase E number rests on this unenforced prerequisite. verdict_source is none on purpose, so R9 counts it as unfilled rather than passed.
+audit.classes	R9	No gate claims evidence its class cannot supply	local-provable	proposed	Tools/release/phase_g_audit.py	exit-code	none	-	§9	The rule execution-map §9 states and no code enforced: a gate needing the right-hand column is a release gate, never a precondition for engineering work.
+audit.ship	R9	Ship verdict rests only on filled, in-class cells	local-provable	proposed	Tools/release/phase_g_audit.py --ship	exit-code	none	-	§9	Refuses a ship verdict while any required gate is blocked, reporting-only, or unfilled. Its correct answer today is a refusal, and that is the point of writing it now.
+audit.soak	R9	A multi-hour unattended soak passed	local-linux	proposed	Tools/scale/soak-long.sh	exit-code	no-server-build	Linux host; hours of wall clock; disk headroom per ops.retention	G7	Tools/soak-multiplayer.sh runs N short repeated sessions, which is a different thing. The plan is explicit: ten minutes is a smoke test, a multi-hour unattended soak gates shipping.
+audit.publicsoak	R9	Sustained public soak across real hardware and locales	external	proposed	-	none	real-players	Real players on hardware nobody here owns	§9	Hardware, driver and locale diversity finds what one machine cannot.
+audit.cost	R9	Cost per concurrent player-hour under join churn	external	proposed	Tools/release/cost_model.py	none	provider:hosting	Real provider pricing; a real autoscaling group	G10	The model is buildable now and wrong until a real host prices it. Egress pricing, instance ceilings and autoscaling behaviour are provider facts, not parameters, and a modelled number must never be reported in this row's place.

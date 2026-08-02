@@ -1,0 +1,47 @@
+{
+    "_comment": "Maps a ThirdPartyStaging/Weapons folder name to its Sketchfab model uid. Sketchfab download zips contain ONLY source/ and textures/ -- there is no license.txt -- so the grant has to be fetched from the API at triage time. The uid is the hex suffix of the model URL: sketchfab.com/3d-models/<slug>-<uid>. Add a row here whenever you stage a new download; WeaponImportForge falls back to license.txt parsing for anything not listed.",
+    "items": [
+        { "folder": "buster-drone", "uid": "294e79652f494130ad2ab00a13fdbafd" },
+        { "folder": "turbine-turbofan-engine-jet-engine", "uid": "74c6aceed86b4a41aaad3b93afc3e262" },
+        { "folder": "sci-fi-space-station-rotor-nexus", "uid": "bed59d60b4c24c528737e3a505e124c5" },
+        { "folder": "gearbox-propeller-turbine", "uid": "9c5f775f4c4b447496c9846ce7638b4b" },
+        { "folder": "cyberpunk-drone-concept-design", "uid": "09e7406fc76248a2866209025588dad0" },
+        { "folder": "sci-fi-camera-drone", "uid": "3dbf07385d1b471a96dce6de6cba97d6" },
+        { "folder": "s2wt-kamdo-industrial-divinities", "uid": "f503b70ac05e49a38c81100d71599a1b" },
+        { "folder": "mech-m-6k", "uid": "6eba9b1addb7411a85b0c86e41a39a2e" },
+        { "folder": "mech-drone", "uid": "8d06874aac5246c59edb4adbe3606e0e" },
+        { "folder": "heavy-vtol-gunship", "uid": "86d336e0fa6f40329de8cda4a71d8a17" },
+        { "folder": "xgs-1000-schnell-geist", "uid": "844ff0b32ff24cffb1c523fcd03f1edc" },
+        { "folder": "p-64-ferret", "uid": "e86d94a0712d4a5194d362c35a1d6a7a" },
+        { "folder": "heavy-assault-rifle", "uid": "1b91aca44b65417f957d9ec30ce8ee19" },
+        { "folder": "sci-fi-sniper-rifle", "uid": "2d1bef3aa9ae47c5aee26cc3f032ab31" },
+        { "folder": "jawbone-scifi-submachine-gun-game-model-study", "uid": "055812a749ec4bf38e96f53923b51024" },
+        { "folder": "scifi-futuristic-gun-weapon-3d-model", "uid": "8c46bb5f69ee4428a03d6279d4cb1aca" },
+        { "folder": "semi-sci-fi-assault-rifle-free", "uid": "56904ba019464beaa8c106f53769fda6" },
+
+        { "folder": "rocket-turret-and-machine-gun-turret-rig", "uid": "82910b32492b43bf88903bac11409cdd" },
+        { "folder": "sci-fi-turret-animated", "uid": "d855153c0e844a49b2ccf56c77f178b5" },
+        { "folder": "rocket-launcher-turret", "uid": "b75c291674f641b08e7834bbb1e1be8d" },
+        { "folder": "railgun-turret", "uid": "1b079166156d406d87ee710bbc6a0233" },
+        { "folder": "sci-fi-turret-redone", "uid": "8f93d980a30a4a7f8f795eb3be9ecd63" },
+        { "folder": "rocket-turret-free", "uid": "851d6d54020944608840951800085025" },
+
+        { "folder": "sci-fi-shield-generator", "uid": "e69f4eeaf4034cd2aee03b89396d1882" },
+        { "folder": "scifi-generator", "uid": "bf2e1a087adb4628a376ffbed17c41ff" },
+        { "folder": "scifi-reactor-core", "uid": "b3fe00d6b73841a0b6b3a288efc03668" },
+
+        { "folder": "sci-fi-modular-terminal-toolkit", "uid": "6f515945b5db4118a8a57c734145d8f1" },
+        { "folder": "scifi-kiosk", "uid": "835aac31a9114203b5cb04952f9a273b" },
+        { "folder": "hologram-console", "uid": "bfbbb481e98e4be38774b1d0204c192c" },
+        { "folder": "locker-equipment", "uid": "fae22ece4d764979aafd614ebe09956d" },
+
+        { "folder": "energy-station-street-assets-vol-03", "uid": "99058ed37c0f47eeb70aa07d62b4b1a8" },
+        { "folder": "tech-adaptika-small-booth-01-sample", "uid": "37477bd585b1491d914761555f2475d7" },
+
+        { "folder": "free-airlock-door", "uid": "58729c7672ae4e01a6103617c2f4f55e" },
+        { "folder": "sci-fi-door-gate-environment-asset", "uid": "3c039d82a2664cccb6a2d606c1efe940" },
+        { "folder": "free-props-for-a-sci-fi-environment", "uid": "d8eee53e0fa74660887420e5624fb9eb" },
+        { "folder": "sci-fi-machinery-pipes-modular-asset-pack", "uid": "0b8188107ef040149f2f71eb08e9ce16" },
+        { "folder": "sci-fi-crate-now-free", "uid": "8a8f77af0de14630b94d2cda49823a74" }
+    ]
+}

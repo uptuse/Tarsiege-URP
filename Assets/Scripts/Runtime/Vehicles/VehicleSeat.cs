@@ -119,7 +119,7 @@ namespace Tarsiege
             _relay.GrenadeThrown += OnBombRequested;
 
             _director = avatar.GetComponentInChildren<CameraDirector>(true);
-            if (_director == null) _director = FindFirstObjectByType<CameraDirector>();
+            if (_director == null) _director = FindAnyObjectByType<CameraDirector>();
             if (_director != null && seatCamera != null)
                 _director.EnterVehicleCamera(seatCamera);
 

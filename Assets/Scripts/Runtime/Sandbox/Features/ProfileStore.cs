@@ -39,6 +39,19 @@ namespace Tarsiege
             ? Path.Combine(Application.persistentDataPath, "profile.json")
             : OverridePath;
 
+        /// <summary>
+        /// Domain reload is disabled, so both statics survive a play session. The
+        /// dangerous one is <see cref="OverridePath"/>: left set, a real session writes the
+        /// player's XP and personal bests into a test's temp file. Dropping the cache costs
+        /// one JSON read.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            OverridePath = null;
+            _current = null;
+        }
+
         public static PlayerProfile Current
         {
             get

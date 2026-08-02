@@ -1,0 +1,130 @@
+# reason-codes.tsv — the §C13 registry.
+#
+# §C13: "Every correction and rejection carries a machine-readable reason: state-hash
+# mismatch BY COMPONENT; position/velocity/attachment threshold; command missing /
+# duplicate / stale / future / rate-excessive; content or protocol mismatch;
+# predicted-artifact merge or cancel timeout; event duplicate suppression; relevance
+# transition; server overrun; bytes and serialization time by message and entity type.
+# … Without component-level reasons, future features manifest only as 'netcode feels
+# bad.' Durability means making the first bad tick diagnosable."
+#
+# Nine kinds of reason, and until this file existed, exactly one of them (command
+# rejection) had names. This table registers all nine, most of them ahead of the
+# diagnostic that will emit them, which is the cheap half of E3: an hour now against a
+# retrofit across nine Phase F migration waves.
+#
+# Rules, all enforced by Tools/evidence/registry.py and fail-closed:
+#
+#   code         unique across the file, [a-z][a-z0-9_]*. This is the string that goes
+#                on the wire and into the trace, so it is permanent in the way a stable
+#                content ID is permanent: a code is retired, never reused.
+#   category     one of the nine §C13 categories, or one of two non-§C13 categories the
+#                harness legitimately emits:
+#                  state_hash correction command compatibility predicted_artifact
+#                  event_dedup relevance overrun bandwidth        ← §C13's nine
+#                  session harness                                ← process + evidence
+#                EVERY §C13 category must have at least one code. That check is the
+#                point of the file and it is a test, not a convention.
+#   emitted_by   the file or subsystem that writes it, so a code has an owner.
+#   severity     info / warning / failure — what an analyzer does when it sees one.
+#                `failure` means a run carrying this code cannot pass its gate.
+#   status       emitted  some code in the tree writes this today.
+#                planned  registered ahead of its diagnostic.
+#                retired  was emitted, must not be again; seeing it fails.
+#   trace_event  the trace-events.tsv event that carries this code. Closure is checked
+#                BOTH ways: a code naming an unregistered event fails, and an event
+#                declaring a registered reason field with no codes against it fails.
+#                An `emitted` code may not name a `planned` event.
+#   note         what the code means and, where it matters, what it does not mean.
+#
+# Format: code <TAB> category <TAB> emitted_by <TAB> severity <TAB> status <TAB>
+#         trace_event <TAB> note
+
+code	category	emitted_by	severity	status	trace_event	note
+
+# --- command (§C13) — the only category with names in the tree today.
+#
+# These seven are exactly what Networking/Players/NetworkPlayerOwnership.cs writes.
+# The registry starts from what is true, not from what would be tidy.
+
+sender_mismatch	command	Networking/Players/NetworkPlayerOwnership.cs	failure	emitted	command_rejected	A command arrived claiming an owner that is not the sender. §C15.7: authority is declared, never inferred, and this is the check that says so.
+duplicate_or_out_of_order	command	Networking/Players/NetworkPlayerOwnership.cs	info	emitted	command_rejected	Sequence number not greater than the last accepted one. CONFLATES §C13's `duplicate` and `stale`, which are different diagnoses — a duplicate is a delivery artifact, a stale command is a client clock or window problem. command_duplicate and command_stale below are the successors; this code is retired in the same change that splits it, never before.
+non_finite	command	Networking/Players/NetworkPlayerOwnership.cs	failure	emitted	command_rejected	A NaN or infinity in a command field. Counted as a range violation by the B1 gate, which tolerates zero.
+range	command	Networking/Players/NetworkPlayerOwnership.cs	failure	emitted	command_rejected	A command field outside its declared range. Zero tolerated: an out-of-range command that the server merely clamps is an unvalidated input path.
+scenario_metadata	command	Networking/Players/NetworkPlayerOwnership.cs	failure	emitted	command_rejected	Evidence-scenario metadata on a command that should not carry it.
+scenario_client_changed	command	Networking/Players/NetworkPlayerOwnership.cs	failure	emitted	command_rejected	A client's scenario index changed mid-run, so its samples cannot be attributed to one lane.
+scenario_phase_regression	command	Networking/Players/NetworkPlayerOwnership.cs	failure	emitted	command_rejected	A command claimed an earlier scenario phase than the committed one.
+command_missing	command	Networking/Players/NetworkPlayerOwnership.cs	warning	planned	command_rejected	§C16: no command for a tick that expected one. Today this surfaces only as the command_timeout event with an age; as a code it becomes countable per client per condition.
+command_duplicate	command	Networking/Players/NetworkPlayerOwnership.cs	info	planned	command_rejected	§C13's `duplicate`: the same sequence delivered more than once. Successor to duplicate_or_out_of_order.
+command_stale	command	Networking/Players/NetworkPlayerOwnership.cs	warning	planned	command_rejected	§C13's `stale`: a command older than the accepted window. Successor to duplicate_or_out_of_order. A stale command is a clock or window problem and reads nothing like a duplicate.
+command_future	command	Networking/Players/NetworkPlayerOwnership.cs	warning	planned	command_rejected	§C13's `future`: a command for a tick the server has not reached. §C16's command window bounds this on both sides.
+command_rate_excessive	command	Networking/Players/NetworkPlayerOwnership.cs	failure	planned	command_rejected	§C16: more than one command per tick from one client. E4's gate requires the load driver to hit the same rate limit as a human, so this code must exist before the driver does.
+
+# --- state_hash (§C13) — "by component", which is the whole requirement.
+
+state_hash_component_mismatch	state_hash	Simulation state hash (§C6)	failure	planned	state_hash_mismatch	A named component's hash disagrees between client and server at a tick. §C6 declares three hashes, not one, precisely so this code can name which. A code that could only say "the aggregate differs" would satisfy the letter of §C13 and none of its purpose.
+
+# --- correction (§C13) — position / velocity / attachment threshold.
+
+correction_position_threshold	correction	Owner reconciliation (Phase D)	info	planned	correction_applied	Predicted position diverged past the soft threshold and was blended. Counts against the plan's "< 2 soft corrections / sec".
+correction_velocity_threshold	correction	Owner reconciliation (Phase D)	info	planned	correction_applied	Predicted velocity diverged past its threshold.
+correction_attachment_threshold	correction	Owner reconciliation (Phase D)	warning	planned	correction_applied	An attachment (ski surface, vehicle seat, carried flag) disagreed. The plan's decision table treats attachment instability as its own trigger with its own responses, and player count is explicitly irrelevant to it — so it must be separable from position at the code level.
+correction_hard_snap	correction	Owner reconciliation (Phase D)	warning	planned	correction_applied	Divergence past the hard threshold; state was snapped, not blended. Counts against "< 1 hard snap per 10 player-minutes". Distinct from the soft codes because the budgets are distinct.
+
+# --- compatibility (§C13) — content or protocol mismatch.
+
+content_hash_mismatch	compatibility	Networking connection approval (§C8)	failure	planned	connection_approval_rejected	SimulationContentHash disagreed at approval. §C8: identity is never a path, a name, or an incidental prefab hash, so this rejection names the hash and not the file that differed.
+protocol_version_mismatch	compatibility	Networking connection approval (§C8)	failure	planned	connection_approval_rejected	SimulationProtocol.Version disagreed. G8's version gate refuses the build before a fleet ever sees this, but the runtime path must still exist and must still be named.
+
+# --- predicted_artifact (§C13) — merge or cancel timeout.
+
+predicted_artifact_merge_failed	predicted_artifact	Prediction (Phase D, §C5)	warning	planned	predicted_artifact_resolved	A predicted spawn could not be matched to its authoritative twin and was discarded.
+predicted_artifact_cancel_timeout	predicted_artifact	Prediction (Phase D, §C5)	warning	planned	predicted_artifact_resolved	A predicted artifact was neither confirmed nor cancelled inside its bounded window. §C5's confirmation frontier makes this a bounded wait, so exceeding it is diagnosable rather than merely slow.
+
+# --- event_dedup (§C13) — event duplicate suppression.
+
+event_duplicate_suppressed	event_dedup	Committed-effect delivery (§C5, §C16)	info	planned	committed_event_suppressed	A reliable committed event arrived more than once and the repeat was dropped. §C5 layer 3 fires exactly once, so the suppression is correct and its count is the health signal.
+
+# --- relevance (§C12/§C13) — relevance transition.
+
+relevance_promoted	relevance	Relevancy solver (E7)	info	planned	relevance_transition	An entity moved to a higher-rate tier. E7's gate bounds the transition rate per player per minute, so both directions are separately countable.
+relevance_demoted	relevance	Relevancy solver (E7)	info	planned	relevance_transition	An entity moved to a lower-rate tier. §C12 hybrid: an objective carrier is never demoted below the coarse tier, and that invariant is asserted against this code.
+relevance_evicted	relevance	Relevancy solver (E7)	warning	planned	relevance_transition	An entity left a client's received set entirely. Under degrade-never-cull this cannot happen; under the hybrid it may, and the visibility invariant is tested against exactly these.
+relevance_hysteresis_held	relevance	Relevancy solver (E7)	info	planned	relevance_transition	A transition was suppressed by hysteresis. Registered because "no popping" is proven by the suppressions as much as by the transitions.
+
+# --- overrun (§C2/§C13) — server overrun, and E8's ordered terminal path.
+#
+# The ORDER is the gate: shed, then refuse, then abort. Three codes on one event, so a
+# trace shows the sequence rather than a single "the server was busy".
+
+server_overrun_shed_nonessential	overrun	Runtime/Net/SimulationDiagnostics.cs (E8)	warning	planned	server_overrun_action	Step 1: telemetry batching and replay recording shed. §C2 shed order, and it never sheds a logical tick.
+server_overrun_refused_admission	overrun	Networking/Bootstrap/NetworkSessionController.cs (E8)	warning	planned	server_overrun_action	Step 2: stopped admitting players.
+server_overrun_match_aborted	overrun	Networking/Bootstrap/NetworkSessionController.cs (E8)	failure	planned	server_overrun_action	Step 3: after a bounded budget, the match aborted. §C2 requires this to be reached by a registered code rather than by a crash or a silent stall.
+
+# --- bandwidth (§C13) — bytes and serialization time by message and entity type.
+
+bandwidth_allocation_exceeded	bandwidth	Tools/evidence + E2 attribution	failure	planned	bandwidth_sample	A type consumed more than its bandwidth-budget.tsv allocation under load. This is the §C11 failure named explicitly — "later content cannot silently consume an unattributed shared budget" — and the code is what makes it loud instead of silent.
+bandwidth_unattributed_residual	bandwidth	Tools/evidence + E2 attribution	warning	planned	bandwidth_sample	Bytes that decoded but matched no declared message type. E2's rule is that the residual is reported and never absorbed, so it has a name of its own rather than being folded into a total.
+serialization_time_exceeded	bandwidth	Runtime/Net serialization (E2)	warning	planned	bandwidth_sample	Serialization CPU for one type passed its budget inside the 16.67 ms tick. The plan lists serialization CPU as a measured metric; without a code it is only ever a total.
+
+# --- session (not §C13) — process lifecycle. Registered because A2-010 will police
+# every value of every registered reason field, and these are values of one.
+
+client_completed	session	Networking/Bootstrap/NetworkTraceRecorder.cs	info	emitted	session_end	Every expected client connected and completed; the process exited 0. The archived B1 matrix ends all 27 runs this way.
+client_incomplete	session	Networking/Bootstrap/NetworkTraceRecorder.cs	failure	emitted	session_end	A client disconnected before completing. Exit code 6. §C9 evidence rule: this is a counted failure, never an invalid run.
+application_quit	session	Networking/Bootstrap/NetworkTraceRecorder.cs	info	emitted	session_end	The process was asked to quit and the trace was closed cleanly.
+component_disabled	session	Networking/Bootstrap/NetworkTraceRecorder.cs	info	emitted	session_end	The recorder was disabled; the trace ends deliberately rather than by truncation.
+
+# --- harness (not §C13) — B1 evidence-scenario setup failures.
+#
+# Every one of these fails the run outright. They are registered rather than left as
+# free strings because they are values of `b1_setup_failed.reason`, and an unregistered
+# value in a registered reason field is the exact state A2-010 exists to fail on.
+
+course_player_components	harness	Networking/Evidence/B1ScenarioCoordinator.cs	failure	emitted	b1_setup_failed	Course setup could not resolve the player's required components.
+course_terrain_missing	harness	Networking/Evidence/B1ScenarioCoordinator.cs	failure	emitted	b1_setup_failed	Course setup found no terrain under the fixed spawn pose.
+combat_target_missing	harness	Networking/Evidence/B1ScenarioCoordinator.cs	failure	emitted	b1_setup_failed	Combat setup could not place or find the stationary target.
+combat_player_components	harness	Networking/Evidence/B1ScenarioCoordinator.cs	failure	emitted	b1_setup_failed	Combat setup could not resolve the player's required components.
+combat_loadout_missing_chaingun	harness	Networking/Evidence/B1ScenarioCoordinator.cs	failure	emitted	b1_setup_failed	The fixed combat loadout did not contain the preregistered weapon.
+combat_weapon_selection_failed	harness	Networking/Evidence/B1ScenarioCoordinator.cs	failure	emitted	b1_setup_failed	The weapon could not be selected, so the fixed fire tape would have measured nothing.
+combat_terrain_missing	harness	Networking/Evidence/B1ScenarioCoordinator.cs	failure	emitted	b1_setup_failed	Combat setup found no terrain under the fixed combat pose.

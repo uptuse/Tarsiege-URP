@@ -14,7 +14,8 @@ namespace Tarsiege.EditorBuild
     /// so everything downstream must re-run after any upstream touch):
     ///   ConfigureProject → FetchCharacter → ForgeAudio → ForgeSky → ForgeMeshes →
     ///   ForgeMaterials → ForgeCharacter → ForgeGrass → ForgeTerrain → SetupUrp →
-    ///   ForgeGameAssets → ForgePrefabs → ForgeArchitecture → ForgeScene → RunSmoke.
+    ///   ForgeGameAssets → ForgeCredits → ForgeUiSkin → ForgePrefabs → ForgeArchitecture →
+    ///   ForgeScene → RunSmoke.
     /// (Screenshot runs after RunSmoke for visual verification.)
     /// </summary>
     public static class Pipeline
@@ -38,11 +39,44 @@ namespace Tarsiege.EditorBuild
         public static void ForgeSky() => Guard(SkyForge.Run);
         public static void ForgeMeshes() => Guard(MeshForge.Run);
         public static void ForgeGameAssets() => Guard(AssetForge.Run);
+        /// <summary>Third-party attribution → Resources asset + THIRD_PARTY.md. Cheap; run before any commit that adds a third-party source.</summary>
+        public static void ForgeCredits() => Guard(CreditsForge.Run);
+
+        /// <summary>Imported base structures (shield generator, relay tower) -> Resources prefabs.</summary>
+        public static void ForgeBaseStructures() => Guard(BaseStructureForge.Run);
+
+        // Triage first, credits second: WeaponImportForge writes the licence records that
+        // CreditsForge merges, so running them the other way round credits the previous batch.
+        public static void TriageWeapons() => Guard(() =>
+        {
+            WeaponImportForge.Run();
+            CreditsForge.Run();
+        });
+        /// <summary>Optional SunGraphica UI skin. Exits cleanly (with an actionable warning) when the source archive is absent.</summary>
+        public static void ForgeUiSkin() => Guard(UiSkinForge.Run);
         public static void ForgePrefabs() => Guard(PrefabForge.Run);
+
+        [MenuItem("Tarsiege/Pipeline/Forge Prefabs")]
+        public static void ForgePrefabsInEditor()
+        {
+            PrefabForge.Run();
+            AssetDatabase.SaveAssets();
+            Debug.Log("[Forge] Prefabs completed cleanly in the active Editor.");
+        }
         public static void ForgeArchitecture() => Guard(ArchitectureForge.Run);
         public static void ForgeCliffs() => Guard(CliffForge.Run);
         public static void ForgeAesthetics() => Guard(AestheticForge.Run);
         public static void ForgeScene() => Guard(SceneForge.Run);
+
+        /// <summary>
+        /// Adds missing spawn markers to the saved scene in place. ForgeScene rebuilds
+        /// from an empty scene, so this is the step to use when the scene carries work
+        /// that is not yet reproducible from the forge.
+        /// </summary>
+        public static void PatchSpawnPoints() => Guard(SceneForge.PatchSpawnPoints);
+
+        [MenuItem("Tarsiege/Pipeline/Patch Spawn Points")]
+        static void PatchSpawnPointsInEditor() => SceneForge.PatchSpawnPoints();
         // Needs a GPU: run WITHOUT -nographics. Runs after ForgeScene in the regen chain.
         public static void BakeApv() => Guard(ApvForge.Run);
         public static void CheckApv() => Guard(ApvForge.Check);

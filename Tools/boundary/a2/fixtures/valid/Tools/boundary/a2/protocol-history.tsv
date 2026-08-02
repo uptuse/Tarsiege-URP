@@ -1,0 +1,10 @@
+# Fixture protocol history — the same append-only contract as the real one.
+#
+# Restated at the same version when SimConfig.cs joined the fixture tree and the §C8
+# config layout joined the surface definition. Nothing the fixture calls a protocol
+# moved; the surface simply grew a section. rule-6m-simconfig-restated-at-same-version
+# is the overlay that pins what a restatement is allowed to look like.
+
+protocol_version	surface_fingerprint	golden_sha256	note
+
+1	7e573ea364d8a79f	4e6952067d7175cfff73656f25b7235fe61f641668f25e011c5fbf23c27f92f4	fixture baseline

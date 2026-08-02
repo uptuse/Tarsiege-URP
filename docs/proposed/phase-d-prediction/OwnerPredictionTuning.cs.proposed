@@ -1,0 +1,293 @@
+// PROPOSED — target path: Assets/Scripts/Simulation/OwnerPredictionTuning.cs
+// Owner: D-3 (new file, no existing owner). Not compiled; see README.proposed.md.
+//
+// LANE NOTE — this file moves the A2-006 surface fingerprint. It declares:
+//   enum AttachmentMitigation  (+3 members)
+//   const AttachmentMitigationSettings.CurrentSchemaVersion
+//   const AttachmentMitigationSettings.ContentPayloadBytes
+//   const CorrectionBudgets.FrozenHardCorrectionMetres
+//   const CorrectionBudgets.SoftCorrectionsPerSecondCeiling
+//   const CorrectionBudgets.HardSnapsPerTenPlayerMinutesCeiling
+// A2-006 hashes every compile-time constant in Assets/Scripts/Simulation INCLUDING ITS
+// VALUE, so each of these is a protocol-surface entry. D-3 holds lane slot 3, which pays
+// for them; INTEGRATION.md §5 lists them again alongside every other surface move so the
+// lane action is one reviewable set rather than six discoveries.
+
+using System;
+
+namespace Tarsiege.Simulation
+{
+    /// <summary>
+    /// Which attachment mitigation this match runs. Protocol-visible; append-only, never
+    /// renumbered — the same rule <c>SimStage</c> states at
+    /// <c>SimulationPipeline.cs:6</c>.
+    ///
+    /// This is protocol-visible rather than local because it selects which branch the
+    /// *simulation* takes. Two peers running different members do not disagree about
+    /// presentation; they disagree about whether the avatar is on the ground.
+    /// </summary>
+    public enum AttachmentMitigation : byte
+    {
+        /// <summary>
+        /// No decision has been made. This is what you get by constructing the settings
+        /// without supplying B2-2's answer, and <see cref="AttachmentMitigationSettings.Validate"/>
+        /// rejects it.
+        ///
+        /// It is a real enum member rather than a zero sentinel on purpose. Zero is
+        /// reserved across this assembly (<c>EntityId</c>, <c>ComponentTypeId</c> and
+        /// <c>StableContentId</c> all throw on it), and a default-constructed settings
+        /// struct must fail *validation* with a named reason rather than fail
+        /// *construction* with an exception — a config error should be reportable through
+        /// the same coded path as every other rejection (§C13, ground rule G3).
+        /// </summary>
+        AwaitingGridEvidence = 1,
+
+        /// <summary>
+        /// The primary mitigation: quantize the predicate inputs so both peers land on the
+        /// same side of the discrete comparison. Requires a positive
+        /// <see cref="AttachmentMitigationSettings.QuantumMetres"/>, sourced from B2-2's
+        /// <c>grid.json</c> → <c>recommendation.quantum</c>.
+        /// </summary>
+        PredicateQuantization = 2,
+
+        /// <summary>
+        /// The fallback the execution map names for B2-2's off-ramp: "server-confirmed
+        /// transitions with a local grace window". The owner may predict an attachment
+        /// change, but a disagreement is tolerated for a bounded number of ticks before it
+        /// is corrected, on the theory that a transient predicate flip re-converges without
+        /// intervention. Requires a positive
+        /// <see cref="AttachmentMitigationSettings.DisagreementGraceTicks"/> and forbids a
+        /// quantum — running both would make the measured effect unattributable to either.
+        /// </summary>
+        ServerConfirmedTransitions = 3
+    }
+
+    /// <summary>
+    /// The attachment half of D-3's configuration: the part that is §C8 content, because it
+    /// changes what the simulation computes.
+    ///
+    /// WHY THIS IS A SEPARATE TYPE FROM <see cref="CorrectionThresholds"/>. The §C8 boundary
+    /// runs straight through D-3's tuning and it is easy to put it in the wrong place:
+    ///
+    ///   * These fields select a simulation branch. A client whose quantum differs from the
+    ///     server's takes different branches from the same inputs, which is precisely the
+    ///     incompatibility §C8's handshake exists to refuse. They must be inside
+    ///     <c>SimulationContentHash</c>.
+    ///   * <see cref="CorrectionThresholds"/> decide when a client accepts its own
+    ///     prediction. They change nobody else's state and two peers may legitimately run
+    ///     different values. They must NOT be inside the content hash, or every tuning
+    ///     experiment becomes a compatibility break.
+    ///
+    /// Expressing that as two types rather than one commented struct means the mistake is
+    /// visible in the call that builds the content entry, where a reviewer will see it.
+    ///
+    /// KNOWN HOLE, RECORDED. Execution map §6 open item 3: A2-006's surface does not cover
+    /// <c>SimulationConfig</c>, so a §C8-relevant value parked on a config object moves no
+    /// fingerprint and needs no version bump. <see cref="WriteCanonicalContentPayload"/> is
+    /// the answer for this particular value — folding it into the content manifest makes
+    /// the handshake, not the fingerprint, the thing that catches a mismatch, and D-9's
+    /// <c>MismatchedContentHash_IsRejectedWithContentHashMismatch</c> is the test that
+    /// proves it. That closes the hole here without pretending to close it generally.
+    /// </summary>
+    public readonly struct AttachmentMitigationSettings
+    {
+        public const ushort CurrentSchemaVersion = 1;
+
+        /// <summary>
+        /// Canonical §C8 payload size: schema version (2) + mitigation (1) + quantum (4) +
+        /// grace ticks (1). Declared so <c>ContentManifestForge</c> and the manifest test
+        /// size the buffer from one place.
+        /// </summary>
+        public const int ContentPayloadBytes = 8;
+
+        public readonly AttachmentMitigation Mitigation;
+
+        /// <summary>
+        /// Metres. Zero means "not applicable to this mitigation", never "off by default" —
+        /// <see cref="Validate"/> is what decides whether zero is legal, based on
+        /// <see cref="Mitigation"/>.
+        ///
+        /// **No value is chosen anywhere in this proposal.** It comes from B2-2's
+        /// <c>Artifacts/multiplayer-b2-attachment-&lt;date&gt;/grid.json</c>, field
+        /// <c>recommendation.quantum</c>, produced by
+        /// <c>AttachmentQuantizationGridTests.RecommendedQuantum_IsBelowTheHardCorrectionThreshold</c>
+        /// after <c>TapeExercisesEveryAttachmentTransition</c> has gated the tape. A quantum
+        /// picked without that artifact is a guess about a bifurcation, and the execution
+        /// map's hazard note for D-3 says what happens next: it is a gameplay-visible change
+        /// to ski feel, and if the golden course moves, the quantum is too coarse.
+        /// </summary>
+        public readonly float QuantumMetres;
+
+        /// <summary>
+        /// Ticks (§C2: 60 Hz). How long an owner/server attachment disagreement is tolerated
+        /// before it forces a correction, under
+        /// <see cref="AttachmentMitigation.ServerConfirmedTransitions"/>.
+        ///
+        /// Bounded by <see cref="SimulationProtocol.MaxRollbackTicks"/> and validated
+        /// against it: a grace window longer than the rollback window is unrecoverable by
+        /// construction, because by the time the grace expires the state needed to replay is
+        /// already outside the window and the only remaining correction is a hard snap. A
+        /// mitigation whose success path ends in the failure it was chosen to avoid is not a
+        /// mitigation.
+        /// </summary>
+        public readonly byte DisagreementGraceTicks;
+
+        public AttachmentMitigationSettings(
+            AttachmentMitigation mitigation,
+            float quantumMetres,
+            byte disagreementGraceTicks)
+        {
+            Mitigation = mitigation;
+            QuantumMetres = quantumMetres;
+            DisagreementGraceTicks = disagreementGraceTicks;
+        }
+
+        /// <summary>
+        /// The value a match gets before B2-2 has answered. Present so tests and forges have
+        /// something explicit to construct; it fails <see cref="Validate"/> by design.
+        /// </summary>
+        public static AttachmentMitigationSettings Undecided =>
+            new AttachmentMitigationSettings(AttachmentMitigation.AwaitingGridEvidence, 0f, 0);
+
+        public StateValidationResult Validate()
+        {
+            switch (Mitigation)
+            {
+                case AttachmentMitigation.AwaitingGridEvidence:
+                    // Named separately from every other rejection because the fix is not a
+                    // code change: it is running B2-2 and reading its artifact.
+                    return StateValidationResult.Invalid("prediction.attachment_mitigation_unset");
+
+                case AttachmentMitigation.PredicateQuantization:
+                    if (!PredicateQuantizer.IsUsableQuantum(QuantumMetres))
+                        return StateValidationResult.Invalid("prediction.attachment_quantum_invalid");
+                    // A quantum at or above the hard-correction threshold would place the
+                    // rounding error of the mitigation above the error it exists to prevent.
+                    if (QuantumMetres >= CorrectionBudgets.FrozenHardCorrectionMetres)
+                        return StateValidationResult.Invalid("prediction.attachment_quantum_exceeds_hard_threshold");
+                    if (DisagreementGraceTicks != 0)
+                        return StateValidationResult.Invalid("prediction.attachment_grace_not_applicable");
+                    return StateValidationResult.Valid;
+
+                case AttachmentMitigation.ServerConfirmedTransitions:
+                    if (DisagreementGraceTicks == 0)
+                        return StateValidationResult.Invalid("prediction.attachment_grace_unset");
+                    if (DisagreementGraceTicks > SimulationProtocol.MaxRollbackTicks)
+                        return StateValidationResult.Invalid("prediction.attachment_grace_exceeds_rollback");
+                    if (QuantumMetres != 0f)
+                        return StateValidationResult.Invalid("prediction.attachment_quantum_not_applicable");
+                    return StateValidationResult.Valid;
+
+                default:
+                    return StateValidationResult.Invalid("prediction.attachment_mitigation_undefined");
+            }
+        }
+
+        /// <summary>
+        /// Writes the canonical §C8 payload — little-endian, fixed width, no padding — for a
+        /// <c>SimulationContentEntry</c> of kind <c>MovementTuning</c>.
+        ///
+        /// The float goes out as its IEEE-754 bit pattern rather than as text, matching
+        /// <c>PlayerMovementStateCodec</c>. A decimal rendering would make 0.01 and
+        /// 0.009999999776 the same content, and they are not the same branch.
+        /// </summary>
+        /// <returns>Bytes written; always <see cref="ContentPayloadBytes"/>.</returns>
+        public int WriteCanonicalContentPayload(Span<byte> destination)
+        {
+            if (destination.Length < ContentPayloadBytes)
+                throw new ArgumentException(
+                    $"Attachment mitigation payload needs {ContentPayloadBytes} bytes.",
+                    nameof(destination));
+
+            int offset = 0;
+            destination[offset++] = (byte)CurrentSchemaVersion;
+            destination[offset++] = (byte)(CurrentSchemaVersion >> 8);
+            destination[offset++] = (byte)Mitigation;
+            destination[offset++] = DisagreementGraceTicks;
+
+            uint bits = unchecked((uint)BitConverter.SingleToInt32Bits(QuantumMetres));
+            destination[offset++] = (byte)bits;
+            destination[offset++] = (byte)(bits >> 8);
+            destination[offset++] = (byte)(bits >> 16);
+            destination[offset++] = (byte)(bits >> 24);
+
+            return offset;
+        }
+    }
+
+    /// <summary>
+    /// The budgets D-3 is judged against, in one place so the tests and the matrix analyzer
+    /// cite the same numbers.
+    ///
+    /// These are quoted, not chosen. Each carries where it came from, because a threshold
+    /// whose provenance is lost gets widened the first time it fails.
+    /// </summary>
+    public static class CorrectionBudgets
+    {
+        /// <summary>
+        /// Metres. The frozen allowance for maximum unexpected authoritative discontinuity,
+        /// from <c>docs/MULTIPLAYER_B1_PREREGISTRATION.md</c> and quoted in
+        /// <c>docs/MULTIPLAYER_B1_RESULT.md</c>: <c>impaired-150</c> failed at 4.432 m and
+        /// 5.851 m against it. B2-2's grid carries the same value as
+        /// <c>HardCorrectionMetres</c>.
+        ///
+        /// It is the ceiling on the hard threshold, not the hard threshold itself —
+        /// <see cref="CorrectionThresholds.HardPositionMetres"/> may be set lower and is
+        /// validated against this.
+        /// </summary>
+        public const float FrozenHardCorrectionMetres = 2.0f;
+
+        /// <summary>
+        /// Execution map D-3 Done 3: "soft corrections &lt; 2/s". A rate, not a magnitude —
+        /// it constrains the D-3 matrix report, never a runtime branch.
+        /// </summary>
+        public const float SoftCorrectionsPerSecondCeiling = 2.0f;
+
+        /// <summary>
+        /// Execution map D-3 Done 3: "hard snaps &lt; 1 per 10 player-minutes". Also a rate.
+        ///
+        /// This is the budget that makes attachment instability visible: under
+        /// <see cref="AttachmentMitigation.PredicateQuantization"/> an attachment
+        /// disagreement is a hard snap, so a mitigation that does not work spends this
+        /// budget instead of quietly smearing the bifurcation into a blend.
+        /// </summary>
+        public const float HardSnapsPerTenPlayerMinutesCeiling = 1.0f;
+    }
+
+    /// <summary>
+    /// Everything D-3 needs to configure, composed from the §C8 half and the local half.
+    ///
+    /// Carried on the match's <c>SimulationConfig</c> rather than as compile-time constants,
+    /// for the reason D-2 states about its own windows: a <c>public const</c> in
+    /// <c>Assets/Scripts/Simulation</c> puts the *value* into the A2-006 surface, so tuning
+    /// it later would force a protocol version bump. The attachment half compensates for
+    /// that invisibility by entering the content hash instead
+    /// (<see cref="AttachmentMitigationSettings.WriteCanonicalContentPayload"/>); the local
+    /// half does not need to, and must not.
+    /// </summary>
+    public readonly struct OwnerPredictionTuning
+    {
+        public readonly AttachmentMitigationSettings Attachment;
+        public readonly CorrectionThresholds Corrections;
+
+        public OwnerPredictionTuning(
+            in AttachmentMitigationSettings attachment,
+            in CorrectionThresholds corrections)
+        {
+            Attachment = attachment;
+            Corrections = corrections;
+        }
+
+        /// <summary>
+        /// Validates both halves and returns the first failure. Called once when the match
+        /// config is built, never per tick: a per-tick validation of immutable configuration
+        /// is a cost with no possible finding.
+        /// </summary>
+        public StateValidationResult Validate()
+        {
+            StateValidationResult attachment = Attachment.Validate();
+            if (!attachment.IsValid) return attachment;
+            return Corrections.Validate();
+        }
+    }
+}

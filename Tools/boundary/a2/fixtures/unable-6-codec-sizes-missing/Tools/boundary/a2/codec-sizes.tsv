@@ -1,0 +1,6 @@
+# PLANTED (code A2-007): the size table's header is wrong, so no type has a declared
+# wire size. A2-006's movement-state arithmetic and A2-007's payload arithmetic both
+# rest on it, and a surface printed with the sizing model missing is a surface printed
+# by a run that could not check itself.
+
+kind	bytes	bitpacked	note

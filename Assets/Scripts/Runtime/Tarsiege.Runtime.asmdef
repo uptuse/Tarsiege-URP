@@ -2,6 +2,8 @@
     "name": "Tarsiege.Runtime",
     "rootNamespace": "Tarsiege",
     "references": [
+        "Tarsiege.Simulation",
+        "Tarsiege.Simulation.Unity",
         "Unity.InputSystem",
         "Unity.Cinemachine",
         "Unity.RenderPipelines.Universal.Runtime",

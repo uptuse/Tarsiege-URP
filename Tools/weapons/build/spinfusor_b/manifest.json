@@ -1,0 +1,371 @@
+{
+  "model_id": "spinfusor_b",
+  "archetype": "spinfusor",
+  "family": "ring_launcher",
+  "variant": "SpinfusorBraced",
+  "take": "b",
+  "take_label": "Braced",
+  "seed": 1,
+  "weapon_id": "Spinfusor",
+  "viewmodel_id": "weapon_spinfusor",
+  "empties_unity": {
+    "MuzzleVisual": [
+      -0.0,
+      0.13600000739097595,
+      0.7620000243186951
+    ],
+    "DiscPivot": [
+      -0.0,
+      0.16599999368190765,
+      0.1080000028014183
+    ],
+    "Foregrip": [
+      -0.0,
+      0.03999999910593033,
+      0.3199999928474426
+    ]
+  },
+  "envelope": {
+    "blender_min": [
+      -0.13251999020576477,
+      -0.3869999945163727,
+      -0.11800000071525574
+    ],
+    "blender_max": [
+      0.13251999020576477,
+      0.8079999685287476,
+      0.22453999519348145
+    ],
+    "blender_size": [
+      0.26503998041152954,
+      1.1949999630451202,
+      0.3425399959087372
+    ],
+    "unity_size": [
+      0.26503998041152954,
+      0.3425399959087372,
+      1.1949999630451202
+    ]
+  },
+  "tiers": {
+    "primary": 7,
+    "secondary": 30,
+    "tertiary": 88
+  },
+  "asymmetric_features": 10,
+  "features": {
+    "lower_body": 1,
+    "prow": 2,
+    "upper_deck": 1,
+    "vent_slot": 22,
+    "channel_wall": 2,
+    "wall_segment": 14,
+    "collar": 1,
+    "collar_flange": 1,
+    "grip": 1,
+    "finger_groove": 3,
+    "trigger_guard": 1,
+    "trigger": 1,
+    "recoil_pad": 1,
+    "rear_housing": 1,
+    "butt_block": 1,
+    "recess_panel": 2,
+    "display_body": 1,
+    "display_screen": 1,
+    "deck_rib": 6,
+    "bracket": 2,
+    "butt_step": 2,
+    "end_cap": 1,
+    "disc": 1,
+    "disc_hub": 1,
+    "disc_glow": 1,
+    "disc_vane": 7,
+    "disc_seat": 1,
+    "drive_roller": 2,
+    "breech_face": 1,
+    "disc_retainer": 1,
+    "panel_line": 7,
+    "fastener_slotted_bolt": 10,
+    "rail": 1,
+    "sight_block": 1,
+    "selector": 1,
+    "selector_lever": 1,
+    "data_plate": 1,
+    "sling_lug": 1,
+    "sling_loop": 1,
+    "cable": 1,
+    "cable_clip": 2,
+    "weld_bead": 1,
+    "greeble_lug": 4,
+    "greeble_plate": 2,
+    "greeble_clamp": 3,
+    "greeble_pin": 3,
+    "greeble_boss": 2
+  },
+  "spacing_sets": [
+    [
+      0.0,
+      0.009768815113567352,
+      0.037323357769561735,
+      0.08175420249495004,
+      0.1426
+    ],
+    [
+      0.0,
+      0.05252,
+      0.07002666666666665,
+      0.08753333333333332,
+      0.10504
+    ],
+    [
+      0.0,
+      0.007926980417474711,
+      0.03396359474398268,
+      0.07955269286723879,
+      0.1455189374999068,
+      0.23245974995156127,
+      0.3408479999999999
+    ],
+    [
+      0.0,
+      0.056807999999999984,
+      0.11361599999999997,
+      0.22723199999999993,
+      0.2840399999999999
+    ]
+  ],
+  "lods": {
+    "LOD0": 32414,
+    "LOD1": 13603,
+    "LOD2": 4528
+  },
+  "categories": {
+    "Paint": 4826,
+    "Secondary": 2428,
+    "Accent": 3332,
+    "Metal": 12760,
+    "Polymer": 4276,
+    "Glow": 252,
+    "DiscPaint": 796,
+    "DiscMetal": 1824,
+    "DiscGlow": 1920
+  },
+  "meshes": [
+    "SpinfusorBraced_Paint_LOD0",
+    "SpinfusorBraced_Secondary_LOD0",
+    "SpinfusorBraced_Accent_LOD0",
+    "SpinfusorBraced_Metal_LOD0",
+    "SpinfusorBraced_Polymer_LOD0",
+    "SpinfusorBraced_Glow_LOD0",
+    "SpinfusorBraced_DiscPaint_LOD0",
+    "SpinfusorBraced_DiscMetal_LOD0",
+    "SpinfusorBraced_DiscGlow_LOD0",
+    "SpinfusorBraced_Paint_LOD1",
+    "SpinfusorBraced_Secondary_LOD1",
+    "SpinfusorBraced_Accent_LOD1",
+    "SpinfusorBraced_Metal_LOD1",
+    "SpinfusorBraced_Polymer_LOD1",
+    "SpinfusorBraced_Glow_LOD1",
+    "SpinfusorBraced_DiscPaint_LOD1",
+    "SpinfusorBraced_DiscMetal_LOD1",
+    "SpinfusorBraced_DiscGlow_LOD1",
+    "SpinfusorBraced_Paint_LOD2",
+    "SpinfusorBraced_Secondary_LOD2",
+    "SpinfusorBraced_Accent_LOD2",
+    "SpinfusorBraced_Metal_LOD2",
+    "SpinfusorBraced_Polymer_LOD2",
+    "SpinfusorBraced_Glow_LOD2",
+    "SpinfusorBraced_DiscPaint_LOD2",
+    "SpinfusorBraced_DiscMetal_LOD2",
+    "SpinfusorBraced_DiscGlow_LOD2"
+  ],
+  "lod_screen_heights": [
+    0.42,
+    0.16,
+    0.035
+  ],
+  "lod_budgets": [
+    90000,
+    35000,
+    12000
+  ],
+  "bevel_audit": {
+    "per_mesh": {
+      "SpinfusorBraced_Accent_LOD0": {
+        "hard_edges": 746,
+        "right_angle_edges": 0,
+        "right_angle_ratio": 0.0,
+        "unbeveled_hard_edges": 0,
+        "mean_hard_angle_deg": 45.515517827749655
+      },
+      "SpinfusorBraced_DiscGlow_LOD0": {
+        "hard_edges": 0,
+        "right_angle_edges": 0,
+        "right_angle_ratio": 0.0,
+        "unbeveled_hard_edges": 0,
+        "mean_hard_angle_deg": 0.0
+      },
+      "SpinfusorBraced_DiscMetal_LOD0": {
+        "hard_edges": 442,
+        "right_angle_edges": 0,
+        "right_angle_ratio": 0.0,
+        "unbeveled_hard_edges": 0,
+        "mean_hard_angle_deg": 46.735760757005885
+      },
+      "SpinfusorBraced_DiscPaint_LOD0": {
+        "hard_edges": 80,
+        "right_angle_edges": 0,
+        "right_angle_ratio": 0.0,
+        "unbeveled_hard_edges": 0,
+        "mean_hard_angle_deg": 34.344006440350775
+      },
+      "SpinfusorBraced_Glow_LOD0": {
+        "hard_edges": 68,
+        "right_angle_edges": 4,
+        "right_angle_ratio": 0.058823529411764705,
+        "unbeveled_hard_edges": 4,
+        "mean_hard_angle_deg": 52.0212375430823
+      },
+      "SpinfusorBraced_Metal_LOD0": {
+        "hard_edges": 2206,
+        "right_angle_edges": 0,
+        "right_angle_ratio": 0.0,
+        "unbeveled_hard_edges": 0,
+        "mean_hard_angle_deg": 43.83012537682231
+      },
+      "SpinfusorBraced_Paint_LOD0": {
+        "hard_edges": 1111,
+        "right_angle_edges": 1,
+        "right_angle_ratio": 0.0009000900090009,
+        "unbeveled_hard_edges": 1,
+        "mean_hard_angle_deg": 45.71825007595459
+      },
+      "SpinfusorBraced_Polymer_LOD0": {
+        "hard_edges": 594,
+        "right_angle_edges": 4,
+        "right_angle_ratio": 0.006734006734006734,
+        "unbeveled_hard_edges": 4,
+        "mean_hard_angle_deg": 51.554802058839506
+      },
+      "SpinfusorBraced_Secondary_LOD0": {
+        "hard_edges": 511,
+        "right_angle_edges": 0,
+        "right_angle_ratio": 0.0,
+        "unbeveled_hard_edges": 0,
+        "mean_hard_angle_deg": 45.834940859032315
+      }
+    },
+    "aggregate": {
+      "hard_edges": 5758,
+      "right_angle_edges": 9,
+      "unbeveled_hard_edges": 9,
+      "right_angle_ratio": 0.0015630427231677665,
+      "axis_aligned_face_ratio": 0.3351130855924581,
+      "mirror_asymmetry": 0.007595741567475373,
+      "sampled_faces": 5040
+    }
+  },
+  "bevel_classes": {
+    "Paint": {
+      "structural": 124,
+      "panel": 339,
+      "detail": 112,
+      "soft": 423,
+      "boundary": 4
+    },
+    "Secondary": {
+      "structural": 69,
+      "panel": 139,
+      "detail": 86,
+      "soft": 306,
+      "boundary": 0
+    },
+    "Accent": {
+      "structural": 172,
+      "panel": 172,
+      "detail": 28,
+      "soft": 12,
+      "boundary": 0
+    },
+    "Metal": {
+      "structural": 510,
+      "panel": 899,
+      "detail": 266,
+      "soft": 653,
+      "boundary": 0
+    },
+    "Polymer": {
+      "structural": 220,
+      "panel": 251,
+      "detail": 103,
+      "soft": 331,
+      "boundary": 0
+    },
+    "Glow": {
+      "structural": 0,
+      "panel": 12,
+      "detail": 12,
+      "soft": 0,
+      "boundary": 0
+    },
+    "DiscPaint": {
+      "structural": 0,
+      "panel": 80,
+      "detail": 0,
+      "soft": 360,
+      "boundary": 0
+    },
+    "DiscMetal": {
+      "structural": 84,
+      "panel": 132,
+      "detail": 0,
+      "soft": 24,
+      "boundary": 0
+    },
+    "DiscGlow": {
+      "structural": 0,
+      "panel": 320,
+      "detail": 0,
+      "soft": 320,
+      "boundary": 0
+    }
+  },
+  "requirements": {
+    "tier2_min": 12,
+    "tier3_min": 60,
+    "asymmetric_min": 3,
+    "cables": 1
+  },
+  "textures": [
+    "SpinfusorBraced_Accent_basecolor.png",
+    "SpinfusorBraced_Accent_mask.png",
+    "SpinfusorBraced_Accent_normal.png",
+    "SpinfusorBraced_DiscGlow_basecolor.png",
+    "SpinfusorBraced_DiscGlow_emissive.png",
+    "SpinfusorBraced_DiscGlow_mask.png",
+    "SpinfusorBraced_DiscGlow_normal.png",
+    "SpinfusorBraced_DiscMetal_basecolor.png",
+    "SpinfusorBraced_DiscMetal_mask.png",
+    "SpinfusorBraced_DiscMetal_normal.png",
+    "SpinfusorBraced_DiscPaint_basecolor.png",
+    "SpinfusorBraced_DiscPaint_mask.png",
+    "SpinfusorBraced_DiscPaint_normal.png",
+    "SpinfusorBraced_Glow_basecolor.png",
+    "SpinfusorBraced_Glow_emissive.png",
+    "SpinfusorBraced_Glow_mask.png",
+    "SpinfusorBraced_Glow_normal.png",
+    "SpinfusorBraced_Metal_basecolor.png",
+    "SpinfusorBraced_Metal_mask.png",
+    "SpinfusorBraced_Metal_normal.png",
+    "SpinfusorBraced_Paint_basecolor.png",
+    "SpinfusorBraced_Paint_mask.png",
+    "SpinfusorBraced_Paint_normal.png",
+    "SpinfusorBraced_Polymer_basecolor.png",
+    "SpinfusorBraced_Polymer_mask.png",
+    "SpinfusorBraced_Polymer_normal.png",
+    "SpinfusorBraced_Secondary_basecolor.png",
+    "SpinfusorBraced_Secondary_mask.png",
+    "SpinfusorBraced_Secondary_normal.png"
+  ],
+  "texture_dir": "Tools/weapons/build/spinfusor_b/textures"
+}

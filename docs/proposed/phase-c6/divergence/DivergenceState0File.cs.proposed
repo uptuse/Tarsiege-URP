@@ -1,0 +1,157 @@
+// PROPOSED — target path: Assets/Scripts/Networking/Evidence/DivergenceState0File.cs
+// Owner: C6 Part B (new file, joins B1ScenarioCoordinator.cs / B1ScenarioTimeline.cs).
+// Not compiled from docs/; see ../README.proposed.md.
+//
+// The IO half of the tick-0 handoff. The byte format is
+// Assets/Scripts/Simulation/DivergenceState0.cs and knows nothing about files; this knows
+// nothing about state.
+//
+// WHY THE SPLIT. Tarsiege.Simulation.asmdef sets noEngineReferences and references nothing, and
+// §C5 puts "write a file" firmly outside the simulation. Putting File.WriteAllBytes next to
+// CaptureAll would be the smallest possible version of exactly the mistake the boundary
+// exists to prevent, and it would do it in the harness that measures whether the boundary
+// works. Evidence/ is the infrastructure role in Tools/boundary/boundary.json.
+//
+// THE TWO THINGS THIS FILE HAS TO GET RIGHT
+//
+//   A partial read is indistinguishable from divergence. Process B polling a path that
+//   process A is still writing gets a prefix, RestoreAll gets nonsense, and the harness
+//   reports a first-differing-tick of 0. So the write is to a sibling temp path followed by a
+//   rename, which is atomic on POSIX within one filesystem: B either sees no file or sees the
+//   whole file. The payload hash in the blob is the second line of defence — see §4.2 failure
+//   mode (b), "the harness's two processes drift on something trivial … and the measurement
+//   reads as a determinism failure".
+//
+//   Waiting forever is a hung CI job with no diagnosis. Every wait is bounded and the timeout
+//   message says which side never arrived.
+
+using System;
+using System.IO;
+using System.Security.Cryptography;
+using System.Threading;
+
+namespace Tarsiege.Networking
+{
+    /// <summary>
+    /// Writes and waits for <c>state0.bin</c>, the byte-identical initial aggregate both
+    /// divergence processes start from.
+    /// </summary>
+    public static class DivergenceState0File
+    {
+        /// <summary>Written beside the blob by the reader, so the writer can block until the reader has it.</summary>
+        public const string LoadedMarkerSuffix = ".loaded";
+
+        const int PollMilliseconds = 20;
+
+        /// <summary>
+        /// Writes <paramref name="blob"/> to <paramref name="path"/> atomically.
+        /// </summary>
+        /// <exception cref="IOException">
+        /// The destination already exists. A fresh run owns its output directory; a pre-existing
+        /// state0.bin is a stale blob from an earlier run, and silently overwriting it would
+        /// hide the case where the runner was pointed at the wrong directory.
+        /// </exception>
+        public static void Write(string path, byte[] blob)
+        {
+            if (string.IsNullOrEmpty(path)) throw new ArgumentException("path is empty", nameof(path));
+            if (blob == null) throw new ArgumentNullException(nameof(blob));
+            if (File.Exists(path))
+                throw new IOException($"{path} already exists; a divergence run must own its output directory");
+
+            string directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+
+            // Same directory, therefore same filesystem, therefore the rename is atomic.
+            string temporary = path + ".partial";
+            if (File.Exists(temporary)) File.Delete(temporary);
+
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(blob, 0, blob.Length);
+                stream.Flush(flushToDisk: true);
+            }
+
+            File.Move(temporary, path);
+        }
+
+        /// <summary>
+        /// Blocks until <paramref name="path"/> appears and can be read whole, then returns its
+        /// bytes. Returns null on timeout; the caller records the timeout in its trace and exits
+        /// non-zero rather than proceeding from its own spawn state, which would silently turn
+        /// the run into a measurement of the spawn allocator.
+        /// </summary>
+        public static byte[] WaitAndRead(string path, TimeSpan timeout)
+        {
+            if (string.IsNullOrEmpty(path)) throw new ArgumentException("path is empty", nameof(path));
+
+            var deadline = DateTime.UtcNow + timeout;
+            while (DateTime.UtcNow < deadline)
+            {
+                if (File.Exists(path))
+                {
+                    try { return File.ReadAllBytes(path); }
+                    catch (IOException) { /* mid-rename on a filesystem that permits it; poll again */ }
+                }
+                Thread.Sleep(PollMilliseconds);
+            }
+            return null;
+        }
+
+        /// <summary>Announces that the blob has been read, so the writer may stop blocking.</summary>
+        public static void MarkLoaded(string path)
+        {
+            using var stream = new FileStream(path + LoadedMarkerSuffix, FileMode.Create, FileAccess.Write, FileShare.None);
+            stream.Flush(flushToDisk: true);
+        }
+
+        /// <summary>
+        /// Blocks until the reader has taken the blob, or the timeout expires. Returns whether
+        /// the marker appeared.
+        /// </summary>
+        /// <remarks>
+        /// §4.2 says process A "writes … at tick 0 and blocks". Correctness does not strictly
+        /// need it — the comparison is indexed by tick, not by wall-clock, and the rename
+        /// already guarantees B starts from A's tick-0 aggregate rather than its own spawn. It
+        /// is kept because it makes the failure LOUD: without it, a B that never started leaves
+        /// A running happily to completion and the run produces one trace, one report, and no
+        /// obvious reason the second column is empty.
+        /// </remarks>
+        public static bool WaitForLoaded(string path, TimeSpan timeout)
+        {
+            var deadline = DateTime.UtcNow + timeout;
+            string marker = path + LoadedMarkerSuffix;
+            while (DateTime.UtcNow < deadline)
+            {
+                if (File.Exists(marker)) return true;
+                Thread.Sleep(PollMilliseconds);
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Lowercase hex SHA-256 of the blob, for the <c>div_state0_written</c> and
+        /// <c>div_state0_loaded</c> trace events.
+        /// </summary>
+        /// <remarks>
+        /// The analyzer compares the two and refuses the run if they differ. That check is what
+        /// turns "both processes started from the same state" from an assumption stated in a
+        /// design document into a fact recorded in the evidence — and it is cheap, because the
+        /// alternative is a divergence envelope nobody can defend.
+        /// </remarks>
+        public static string Sha256Hex(byte[] blob)
+        {
+            if (blob == null) throw new ArgumentNullException(nameof(blob));
+            using var sha = SHA256.Create();
+            byte[] digest = sha.ComputeHash(blob);
+
+            const string hex = "0123456789abcdef";
+            var chars = new char[digest.Length * 2];
+            for (int i = 0; i < digest.Length; i++)
+            {
+                chars[i * 2] = hex[digest[i] >> 4];
+                chars[i * 2 + 1] = hex[digest[i] & 0xF];
+            }
+            return new string(chars);
+        }
+    }
+}

@@ -37,6 +37,19 @@ namespace Tarsiege
         public static Vector3? PaintedPoint { get; private set; }
         public static event Action<Vector3?> PaintedPointChanged;
 
+        /// <summary>
+        /// Domain reload is disabled. A painted point left set from the previous play
+        /// session makes the next one open with a laser designation nobody is holding —
+        /// mortar turrets and the HUD both read this — and the event keeps last session's
+        /// subscribers.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            PaintedPoint = null;
+            PaintedPointChanged = null;
+        }
+
         static void SetPainted(Vector3? point)
         {
             PaintedPoint = point;

@@ -28,6 +28,14 @@ namespace Tarsiege
         /// <summary>Fired every 0.5 s at the entity being locked (HUD + vehicles subscribe).</summary>
         public static event Action<TargetableEntity> LockWarning;
 
+        /// <summary>
+        /// Domain reload is disabled, so subscribers from the previous play session stay
+        /// wired. For a lock warning that means last session's HUD and vehicle cockpits
+        /// keep receiving alarms — into destroyed objects.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() => LockWarning = null;
+
         TargetableEntity _target;
         float _warnAt;
 

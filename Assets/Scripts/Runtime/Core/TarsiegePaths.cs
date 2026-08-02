@@ -24,5 +24,14 @@ namespace Tarsiege
 
         // UI
         public const string PanelSettings = "UI/TarsiegePanelSettings";
+
+        // Optional SunGraphica skin. Absent art is a supported look, not an error —
+        // SkinLibrary degrades to the procedural Styles palette. See THIRD_PARTY.md.
+        public const string UiSkinDir = "UI/Skin/";
+        public const string UiSkinManifest = "UI/Skin/SkinManifest";
+
+        // Third-party attribution shipped into the build. Required: the working-tree
+        // licence files live under gitignored directories and vanish on a clean clone.
+        public const string CreditsManifest = "Data/Credits/Credits";
     }
 }

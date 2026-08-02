@@ -74,14 +74,16 @@ namespace Tarsiege
                 Close();
                 return;
             }
-            if (PhotoMode.Active) return;
-            if (UIRouter.Instance != null && UIRouter.Instance.AnyModalOpen) return;
-            if (SettingsScreen.Instance != null && SettingsScreen.Instance.IsOpen) return;
+            if (MenuLayer.Above(MenuLayerId.CommandMap)) return;
             Open();
         }
 
         void OnMenuToggled()
         {
+            // Must respect precedence, not close unconditionally: Tuning outranks this
+            // screen and can sit above it, and without this guard a single Esc would
+            // dismiss both surfaces at once.
+            if (MenuLayer.Above(MenuLayerId.CommandMap)) return;
             if (IsOpen) Close();
         }
 
@@ -89,6 +91,7 @@ namespace Tarsiege
         {
             if (IsOpen || MinimapSystem.Instance == null) return;
             IsOpen = true;
+            MenuLayer.Set(MenuLayerId.CommandMap, true);
             MinimapSystem.Instance.SetOverviewActive(true);
             BuildUi();
             SetInputCaptured(true);
@@ -108,18 +111,16 @@ namespace Tarsiege
                 _iconLayer = null;
                 _icons.Clear();
             }
+            MenuLayer.Set(MenuLayerId.CommandMap, false);
             SetInputCaptured(false);
         }
 
-        void SetInputCaptured(bool captured)
-        {
-            UnityEngine.Cursor.lockState = captured ? CursorLockMode.None : CursorLockMode.Locked;
-            UnityEngine.Cursor.visible = captured;
-            var avatar = RegistryOf<PlayerAvatar>.Items.Count > 0
-                ? RegistryOf<PlayerAvatar>.Items[0] : null;
-            if (avatar != null && avatar.relay != null)
-                avatar.relay.SetGameplayEnabled(!captured);
-        }
+        /// <summary>
+        /// Capture is derived from the whole MenuLayer stack, not from this screen alone
+        /// — closing one surface must not re-lock the cursor while another is still up.
+        /// The parameter is now redundant and kept only so call sites read unchanged.
+        /// </summary>
+        void SetInputCaptured(bool captured) => MenuLayer.ApplyCapture();
 
         void BuildUi()
         {

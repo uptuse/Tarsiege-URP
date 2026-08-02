@@ -37,6 +37,15 @@ namespace Tarsiege
         [SerializeField] float blendDistance = 1.5f;
 
         static readonly List<InteriorAmbientZone> Zones = new List<InteriorAmbientZone>();
+
+        /// <summary>
+        /// Domain reload is disabled, so this list carries the previous play session's
+        /// zones — destroyed MonoBehaviours — into the next one. The rebuild path below
+        /// only runs when the list is *empty*, so a list full of corpses never triggers it
+        /// and the interior ambience resolves against a scene that no longer exists.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() => Zones.Clear();
         Collider[] _colliders;
 
         public float AmbientMultiplier => ambientMultiplier;
@@ -67,7 +76,7 @@ namespace Tarsiege
             {
                 InteriorAmbientZone[] found =
 #if UNITY_2023_1_OR_NEWER
-                    Object.FindObjectsByType<InteriorAmbientZone>(FindObjectsSortMode.None);
+                    Object.FindObjectsByType<InteriorAmbientZone>();
 #else
                     Object.FindObjectsOfType<InteriorAmbientZone>();
 #endif

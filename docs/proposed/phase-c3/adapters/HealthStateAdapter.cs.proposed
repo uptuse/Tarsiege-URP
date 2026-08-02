@@ -1,0 +1,52 @@
+// PROPOSED — target path: Assets/Scripts/Runtime/Core/HealthStateAdapter.cs
+// Owner: C3, ComponentTypeId 4. Not compiled; see ../README.md.
+//
+// Requires: Health.CaptureSimulationState() and .RestoreSimulationState(in HealthState) — the
+// attributes-plus-capture-surface hunk in ../PATCH_NOTES.md §2.
+//
+// The restore does NOT go through the existing public `SetHealth` (Health.cs:127-131), even though
+// it exists and clamps correctly. `SetHealth` raises `Changed`, and a rollback restore that raises
+// `Changed` fires the HUD, the damage flash and every other subscriber once per replayed tick —
+// §C5's "Mutation notifications … must be suppressible" is exactly this, and the restore path is
+// where it first bites. tests/RestoreCompletenessTests.cs.proposed asserts zero notifications
+// across a full RestoreAll.
+
+using System;
+using Tarsiege.Simulation;
+
+namespace Tarsiege
+{
+    public sealed class HealthStateAdapter : IComponentStateAdapter
+    {
+        public static readonly ComponentTypeId StableComponentType = new ComponentTypeId(4);
+
+        readonly Health _health;
+
+        public ComponentTypeId ComponentType => StableComponentType;
+        public ushort SchemaVersion => HealthState.CurrentSchemaVersion;
+
+        public HealthStateAdapter(Health health) =>
+            _health = health != null ? health : throw new ArgumentNullException(nameof(health));
+
+        public byte[] Capture() =>
+            HealthStateCodec.Serialize(_health.CaptureSimulationState());
+
+        public void Restore(ReadOnlySpan<byte> state) =>
+            _health.RestoreSimulationState(HealthStateCodec.Deserialize(state));
+
+        public void AppendExactState(ref StateHashBuilder builder)
+        {
+            HealthState state = _health.CaptureSimulationState();
+            state.AppendExact(ref builder);
+        }
+
+        public void AppendDiagnosticState(ref StateHashBuilder builder)
+        {
+            HealthState state = _health.CaptureSimulationState();
+            state.AppendDiagnostic(ref builder);
+        }
+
+        public StateValidationResult Validate() =>
+            _health.CaptureSimulationState().Validate();
+    }
+}

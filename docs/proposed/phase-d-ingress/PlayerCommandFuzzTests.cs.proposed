@@ -1,0 +1,433 @@
+// ---------------------------------------------------------------------------------------
+// PROPOSED CANDIDATE — not compiled, not run, not applied.
+//
+// Target path when applied: Assets/Tests/EditMode/PlayerCommandFuzzTests.cs
+// Bundle: D-1 (docs/MULTIPLAYER_B2_D_EXECUTION_MAP.md:485, :505, Done item 2).
+// Assembly: Tarsiege.Tests.EditMode. Namespace Tarsiege.Tests.Simulation.
+//
+// Nothing under Assets/, Tools/, .github/ or Artifacts/ was modified to produce this file.
+// ---------------------------------------------------------------------------------------
+//
+// WHAT THIS SUITE CAN AND CANNOT CLAIM, stated before the code so it cannot be read as more
+// than it is. D-1 Done item 2 is: "Fuzzer: 100 000 malformed payloads, zero exceptions,
+// zero invalid acceptances, every rejection coded."
+//
+//   PROVEN by the tests below:
+//     * no input of any length throws
+//     * no accepted command carries an out-of-range field
+//     * every rejection carries a non-None command-category code
+//     * the same seed produces the same verdicts (so a failure is reproducible)
+//     * no allocation grows with the number of payloads
+//
+//   NOT PROVEN, and not claimable from a green run:
+//     * that every registered code is REACHABLE. It is not: `CommandNonFinite` cannot fire
+//       on a decoded packet at all, because no bit pattern of the integer fields is NaN.
+//       See CommandDiagnosticCodes.cs.proposed, note (c). A coverage assertion over the
+//       full code set would fail, and weakening it to "the codes we expect" would make it
+//       a restatement of the implementation rather than a check on it. So the coverage
+//       assertion below names the reachable set EXPLICITLY, and adding a code to that set
+//       is a deliberate edit.
+//     * that 100 000 uniform-random payloads are a meaningful sample of the input space.
+//       They are not, on their own: a uniform 55-byte string has ~0% chance of a valid
+//       Count byte, so almost every payload dies at check 2 and the deeper checks are never
+//       reached. That is why the structured generator below exists alongside the uniform
+//       one, and why the test asserts a minimum acceptance rate — a fuzz run where nothing
+//       is ever accepted has tested the first branch 100 000 times.
+//
+// §C7: DeterministicRng, never System.Random. Not a style rule —
+// Tools/boundary/a2/forbidden-apis.tsv id RANDOM makes `System.Random` a build failure
+// inside the simulation boundary, and a fuzzer whose corpus cannot be reproduced from a
+// seed reports failures nobody can act on.
+
+using System;
+using System.Collections.Generic;
+using NUnit.Framework;
+using Tarsiege.Simulation;
+
+namespace Tarsiege.Tests.Simulation
+{
+    public sealed class PlayerCommandFuzzTests
+    {
+        const int PayloadCount = 100_000;
+        const ulong FuzzMatchSeed = 0x5EEDC0FFEE123456UL;
+        const ushort TickRate = SimulationProtocol.AuthoritativeTickRate;
+
+        /// <summary>
+        /// The codes a decoded packet can actually produce. Deliberately explicit; see the
+        /// header on why a "covers every code" assertion would be wrong here.
+        /// </summary>
+        static readonly SimDiagnosticCode[] ReachableFromAPayload =
+        {
+            SimDiagnosticCode.CommandByteLimit,
+            SimDiagnosticCode.CommandRangeInvalid,
+            SimDiagnosticCode.CommandDuplicate,
+            SimDiagnosticCode.CommandStale,
+            SimDiagnosticCode.CommandFuture,
+            SimDiagnosticCode.CommandRateExcessive
+        };
+
+        // -------------------------------------------------------------------- the gate
+
+        [Test]
+        public void RandomPayloads_NeverThrow_AndAlwaysYieldACode()
+        {
+            var rng = DeterministicRng.ForStream(FuzzMatchSeed, RngStream.WorldEvents);
+            var seen = new HashSet<SimDiagnosticCode>();
+            var bytes = new byte[PlayerCommandPacketCodec.ByteSize];
+
+            PlayerCommandValidator validator = NewValidator();
+            validator.BeginTick();
+
+            int accepted = 0;
+            int rejected = 0;
+            uint serverTick = 50_000u;
+
+            for (int i = 0; i < PayloadCount; i++)
+            {
+                // Half uniform noise, half structured-but-hostile. The mix is the point: see
+                // the header note on why uniform noise alone tests one branch 100 000 times.
+                if ((i & 1) == 0) FillUniform(ref rng, bytes);
+                else FillStructured(ref rng, bytes);
+
+                // Every 64 payloads, advance the server tick and re-grant budget, so the
+                // window and rate paths are exercised rather than frozen at one tick.
+                if ((i & 63) == 0)
+                {
+                    serverTick = unchecked(serverTick + 1u);
+                    validator.BeginTick();
+                }
+
+                bool structurallyValid = PlayerCommandPacketCodec.TryDeserialize(
+                    bytes, out PlayerCommandPacket packet, out SimDiagnosticCode structuralCode);
+
+                if (!structurallyValid)
+                {
+                    rejected++;
+                    AssertCoded(structuralCode, bytes);
+                    seen.Add(structuralCode);
+                    continue;
+                }
+
+                Assert.That(structuralCode, Is.EqualTo(SimDiagnosticCode.None));
+
+                for (int slot = packet.Count - 1; slot >= 0; slot--)
+                {
+                    PlayerCommand command = packet[slot];
+                    CommandValidationResult result = validator.Accept(command, serverTick);
+
+                    if (result.Accepted)
+                    {
+                        accepted++;
+
+                        // THE INVARIANT THAT MATTERS MOST. An accepted command must be inside
+                        // every declared range — a validator that accepts and then clamps is
+                        // an unvalidated input path wearing a validation label, which
+                        // reason-codes.tsv already calls out under the `range` code:
+                        // "an out-of-range command that the server merely clamps is an
+                        //  unvalidated input path".
+                        Assert.That(command.ValidateFields(), Is.EqualTo(SimDiagnosticCode.None),
+                                    $"accepted an out-of-range command: {command}");
+                        Assert.That(Math.Abs(command.MoveXUnit), Is.LessThanOrEqualTo(1f));
+                        Assert.That(Math.Abs(command.MoveYUnit), Is.LessThanOrEqualTo(1f));
+                        Assert.That(command.PitchDegrees, Is.InRange(-89f, 89f));
+                        Assert.That(command.YawDegrees, Is.InRange(0f, 360f));
+                        Assert.That((byte)command.Buttons & ~(byte)CommandButton.DefinedMask,
+                                    Is.Zero);
+                    }
+                    else
+                    {
+                        rejected++;
+                        AssertCoded(result.Code, bytes);
+                        seen.Add(result.Code);
+                    }
+                }
+            }
+
+            Assert.That(accepted + rejected, Is.GreaterThanOrEqualTo(PayloadCount));
+
+            // A fuzz run that never accepts anything has proven that check 1 rejects noise,
+            // and nothing else. This is the assertion that makes the other assertions mean
+            // something.
+            Assert.That(accepted, Is.GreaterThan(PayloadCount / 100),
+                        "fewer than 1% of payloads were accepted — the generator is not "
+                        + "reaching past the structural checks, so the deep paths are untested");
+
+            // Every REACHABLE code was in fact reached. Named explicitly; see the header.
+            foreach (SimDiagnosticCode code in ReachableFromAPayload)
+                Assert.That(seen, Contains.Item(code), $"the fuzzer never produced {code}");
+        }
+
+        [Test]
+        public void ArbitraryLengthPayloads_NeverThrow()
+        {
+            // Length is attacker-controlled at the transport layer even though this build's
+            // serializer reads a fixed count. 0 and 1 are the classic parser killers.
+            var rng = DeterministicRng.ForStream(FuzzMatchSeed, RngStream.WorldEvents, 1UL);
+
+            for (int length = 0; length <= PlayerCommandPacketCodec.ByteSize * 2; length++)
+            {
+                var bytes = new byte[length];
+                for (int b = 0; b < length; b++) bytes[b] = (byte)rng.NextUInt(256u);
+
+                Assert.DoesNotThrow(() =>
+                {
+                    bool ok = PlayerCommandPacketCodec.TryDeserialize(
+                        bytes, out _, out SimDiagnosticCode code);
+
+                    if (length != PlayerCommandPacketCodec.ByteSize)
+                    {
+                        Assert.That(ok, Is.False);
+                        Assert.That(code, Is.EqualTo(SimDiagnosticCode.CommandByteLimit));
+                    }
+                }, $"length {length} threw");
+            }
+        }
+
+        // ------------------------------------------------------------------ properties
+
+        [Test]
+        public void EveryThirteenByteStringDecodesWithoutThrowing()
+        {
+            // The decoder is TOTAL over its length. This is what makes the split between
+            // Deserialize (total) and ValidateFields (partial) worth having: a decoder that
+            // threw on bad input would be a denial-of-service primitive costing the attacker
+            // one malformed packet.
+            var rng = DeterministicRng.ForStream(FuzzMatchSeed, RngStream.WorldEvents, 2UL);
+            var bytes = new byte[PlayerCommandCodec.ByteSize];
+
+            for (int i = 0; i < 20_000; i++)
+            {
+                FillUniform(ref rng, bytes);
+                Assert.DoesNotThrow(() => PlayerCommandCodec.Deserialize(bytes));
+            }
+        }
+
+        [Test]
+        public void SerializeDeserializeIsIdentityOnEveryValidCommand()
+        {
+            // Round-trip property over structured random commands. A codec that loses a bit
+            // in one field would still pass a handful of hand-written round trips.
+            var rng = DeterministicRng.ForStream(FuzzMatchSeed, RngStream.WorldEvents, 3UL);
+            var bytes = new byte[PlayerCommandCodec.ByteSize];
+
+            for (int i = 0; i < 20_000; i++)
+            {
+                var original = new PlayerCommand(
+                    rng.NextUInt(),
+                    (ushort)rng.NextUInt(65536u),
+                    (sbyte)rng.NextInt(-127, 128),
+                    (sbyte)rng.NextInt(-127, 128),
+                    (ushort)rng.NextUInt(65536u),
+                    (short)rng.NextInt(-PlayerCommand.MaxPitchUnits, PlayerCommand.MaxPitchUnits + 1),
+                    (CommandButton)rng.NextUInt(8u));
+
+                PlayerCommandCodec.Serialize(original, bytes);
+                Assert.That(PlayerCommandCodec.Deserialize(bytes), Is.EqualTo(original));
+            }
+        }
+
+        [Test]
+        public void ReplayingAnAcceptedPayloadChangesNothing()
+        {
+            // D-1 Done item 3: "Duplicate and stale replay are idempotent: re-delivering an
+            // accepted command changes no state." Asserted as a property over a random
+            // corpus rather than on one hand-picked command.
+            var rng = DeterministicRng.ForStream(FuzzMatchSeed, RngStream.WorldEvents, 4UL);
+            PlayerCommandValidator validator = NewValidator();
+            validator.BeginTick();
+
+            const uint serverTick = 7_000u;
+            var acceptedCommands = new List<PlayerCommand>();
+
+            for (ushort sequence = 1; sequence <= 200; sequence++)
+            {
+                var command = new PlayerCommand(
+                    serverTick, sequence,
+                    (sbyte)rng.NextInt(-90, 91), (sbyte)rng.NextInt(-90, 91),
+                    (ushort)rng.NextUInt(65536u), 0, CommandButton.None);
+
+                if (validator.Accept(command, serverTick).Accepted)
+                    acceptedCommands.Add(command);
+            }
+
+            Assert.That(acceptedCommands, Is.Not.Empty);
+
+            ushort newestBefore = validator.NewestAcceptedSequence;
+
+            foreach (PlayerCommand command in acceptedCommands)
+            {
+                for (int replay = 0; replay < 3; replay++)
+                {
+                    CommandValidationResult result = validator.Accept(command, serverTick);
+                    Assert.That(result.Accepted, Is.False);
+                    Assert.That(result.WasDuplicate, Is.True);
+                    Assert.That(result.Code, Is.EqualTo(SimDiagnosticCode.CommandDuplicate));
+                }
+            }
+
+            Assert.That(validator.NewestAcceptedSequence, Is.EqualTo(newestBefore),
+                        "replay moved the validator's observable state");
+        }
+
+        [Test]
+        public void TheSameSeedProducesTheSameVerdicts()
+        {
+            // Without this, a fuzz failure is an anecdote. §C7's whole argument for a named,
+            // versioned generator is that a reported failure can be re-run.
+            string first = RunVerdictDigest();
+            string second = RunVerdictDigest();
+            Assert.That(second, Is.EqualTo(first));
+
+            static string RunVerdictDigest()
+            {
+                var rng = DeterministicRng.ForStream(FuzzMatchSeed, RngStream.WorldEvents, 5UL);
+                var bytes = new byte[PlayerCommandPacketCodec.ByteSize];
+                var builder = new StateHashBuilder();
+
+                for (int i = 0; i < 5_000; i++)
+                {
+                    FillStructured(ref rng, bytes);
+                    PlayerCommandPacketCodec.TryDeserialize(bytes, out _, out SimDiagnosticCode code);
+                    builder.AppendUInt16((ushort)code);
+                }
+
+                return builder.Value.ToString("x16");
+            }
+        }
+
+        [Test]
+        public void ValidatorMemoryDoesNotGrowWithTraffic()
+        {
+            // "Bounded memory" as an assertion rather than a comment. The validator holds a
+            // ulong, a ushort and two budget structs; nothing a client sends can enlarge it.
+            // Measured as allocation delta, because the alternative — reasoning about fields
+            // — is what a Dictionary-based implementation would also pass.
+            PlayerCommandValidator validator = NewValidator();
+            validator.BeginTick();
+
+            // Warm up so first-call JIT does not read as allocation.
+            for (int i = 0; i < 1_000; i++)
+                validator.Accept(new PlayerCommand(1000u, (ushort)i, 0, 0, 0, 0, CommandButton.None), 1000u);
+
+            long before = GC.GetTotalMemory(true);
+
+            uint serverTick = 1000u;
+            for (int i = 0; i < 100_000; i++)
+            {
+                if ((i & 15) == 0) { serverTick++; validator.BeginTick(); }
+                validator.Accept(
+                    new PlayerCommand(serverTick, (ushort)i, 0, 0, 0, 0, CommandButton.None),
+                    serverTick);
+            }
+
+            long after = GC.GetTotalMemory(true);
+
+            // A few KB of test-harness noise is tolerated; anything proportional to 100 000
+            // commands is not. A per-sequence dictionary entry would be ~50 bytes each = 5 MB.
+            Assert.That(after - before, Is.LessThan(64 * 1024),
+                        $"validator grew by {after - before} bytes over 100 000 commands");
+        }
+
+        // ------------------------------------------------------------------ generators
+
+        static void AssertCoded(SimDiagnosticCode code, byte[] payload)
+        {
+            Assert.That(code, Is.Not.EqualTo(SimDiagnosticCode.None),
+                        $"a rejection carried no code. payload: {BitConverter.ToString(payload)}");
+            Assert.That(CommandReasonCodes.IsCommandCategory(code), Is.True,
+                        $"{code} is not a §C13 command-category code");
+
+            // And it maps to a registered string. A code with no registered name cannot
+            // appear in a trace, which is the state A2-010 exists to fail on.
+            Assert.That(CommandReasonCodes.ToRegisteredCode(code), Is.Not.Empty);
+        }
+
+        /// <summary>Uniform noise. Exercises the structural rejections and little else.</summary>
+        static void FillUniform(ref DeterministicRng rng, byte[] bytes)
+        {
+            for (int i = 0; i < bytes.Length; i++) bytes[i] = (byte)rng.NextUInt(256u);
+        }
+
+        /// <summary>
+        /// Hostile-but-plausible. A valid Count, then fields drawn from the boundary values
+        /// an attacker would actually try: the sbyte sentinel, out-of-band pitch, undefined
+        /// button bits, sequence-wrap neighbourhoods, and ticks just outside each window
+        /// edge. This is the generator that reaches the deep checks.
+        /// </summary>
+        static void FillStructured(ref DeterministicRng rng, byte[] bytes)
+        {
+            Array.Clear(bytes, 0, bytes.Length);
+
+            int count = (int)rng.NextUInt(5u); // deliberately includes the invalid 0
+            bytes[0] = (byte)count;
+            bytes[1] = (byte)rng.NextUInt(5u);   // scenario phase, incl. out-of-range
+            bytes[2] = (byte)rng.NextUInt(4u);   // scenario client index
+
+            uint baseTick = 50_000u + rng.NextUInt(40u) - 20u;
+            ushort baseSequence = (ushort)rng.NextUInt(65536u);
+
+            for (int slot = 0; slot < count && slot < PlayerCommandPacket.MaxCommands; slot++)
+            {
+                int offset = 3 + slot * PlayerCommandCodec.ByteSize;
+
+                uint tick = unchecked(baseTick - (uint)slot);
+                ushort sequence = unchecked((ushort)(baseSequence - slot));
+
+                // Occasionally corrupt the ordering, so the strict-decrease check is exercised.
+                if (rng.NextUInt(8u) == 0) sequence = unchecked((ushort)(baseSequence + slot));
+
+                sbyte moveX = PickMove(ref rng);
+                sbyte moveY = PickMove(ref rng);
+                var yaw = (ushort)rng.NextUInt(65536u);
+                short pitch = PickPitch(ref rng);
+                byte buttons = (byte)rng.NextUInt(rng.NextUInt(4u) == 0 ? 256u : 8u);
+
+                bytes[offset + 0] = (byte)tick;
+                bytes[offset + 1] = (byte)(tick >> 8);
+                bytes[offset + 2] = (byte)(tick >> 16);
+                bytes[offset + 3] = (byte)(tick >> 24);
+                bytes[offset + 4] = (byte)sequence;
+                bytes[offset + 5] = (byte)(sequence >> 8);
+                bytes[offset + 6] = unchecked((byte)moveX);
+                bytes[offset + 7] = unchecked((byte)moveY);
+                bytes[offset + 8] = (byte)yaw;
+                bytes[offset + 9] = (byte)(yaw >> 8);
+                bytes[offset + 10] = unchecked((byte)pitch);
+                bytes[offset + 11] = unchecked((byte)((ushort)pitch >> 8));
+                bytes[offset + 12] = buttons;
+            }
+
+            // Occasionally smuggle a bit into a spare slot, exercising the zero-fill rule.
+            if (count < PlayerCommandPacket.MaxCommands && rng.NextUInt(16u) == 0)
+                bytes[3 + count * PlayerCommandCodec.ByteSize] = (byte)rng.NextUInt(256u);
+        }
+
+        static sbyte PickMove(ref DeterministicRng rng)
+        {
+            switch (rng.NextUInt(8u))
+            {
+                case 0: return sbyte.MinValue;                    // the rejected sentinel
+                case 1: return 127;
+                case 2: return -127;
+                default: return (sbyte)rng.NextInt(-127, 128);
+            }
+        }
+
+        static short PickPitch(ref DeterministicRng rng)
+        {
+            switch (rng.NextUInt(8u))
+            {
+                case 0: return short.MinValue;
+                case 1: return short.MaxValue;
+                case 2: return PlayerCommand.MaxPitchUnits;
+                case 3: return (short)(PlayerCommand.MaxPitchUnits + 1);
+                case 4: return (short)(-PlayerCommand.MaxPitchUnits - 1);
+                default: return (short)rng.NextInt(-PlayerCommand.MaxPitchUnits, PlayerCommand.MaxPitchUnits + 1);
+            }
+        }
+
+        static PlayerCommandValidator NewValidator() =>
+            new PlayerCommandValidator(
+                TickRate, CommandAcceptanceWindow.Default, CommandAcceptanceLimits.Default);
+    }
+}

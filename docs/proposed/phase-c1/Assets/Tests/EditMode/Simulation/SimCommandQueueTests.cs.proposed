@@ -1,0 +1,276 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using NUnit.Framework;
+using Tarsiege.Networking;
+using Tarsiege.Simulation;
+using Tarsiege.SimulationUnity;
+
+namespace Tarsiege.Tests.Simulation
+{
+    /// <summary>
+    /// §C16 ingress discipline, at the queue.
+    ///
+    /// The load-bearing test in this file is
+    /// <see cref="Enqueue_AppliesNothing_UntilTheDrainStageRuns"/>. Everything else here
+    /// describes the queue's bounds; that one describes the invariant the queue exists for
+    /// — a transport callback validates, parses and enqueues, and simulation consumes at a
+    /// named §C3 stage.
+    /// </summary>
+    public sealed class SimCommandQueueTests
+    {
+        sealed class RecordingApplier : ISimCommandApplier
+        {
+            public readonly List<SimPlayerCommand> Applied = new List<SimPlayerCommand>();
+
+            public void ApplyCommand(in SimPlayerCommand command) => Applied.Add(command);
+        }
+
+        static SimPlayerCommand Command(ulong entity, uint sequence, float moveX = 0f) =>
+            new SimPlayerCommand(
+                new EntityId(entity), sequence, moveX, 1f, 90f, 10f, false, true, false);
+
+        static SimContext Context(SimStage stage)
+        {
+            var config = new SimulationConfig(
+                SimulationProtocol.Version,
+                SimulationProtocol.AuthoritativeTickRate,
+                SimulationProtocol.MovementSubsteps,
+                7UL,
+                default);
+
+            return new SimContext(
+                new SimTime(new SimTick(1), config.TickRate, config.MovementSubsteps),
+                stage,
+                SimulationAuthority.Server,
+                SimulationExecutionMode.Live,
+                new DeterministicRngStreams(config.MatchSeed),
+                new NullSimWorldQuery(),
+                new NullEntityLifecycle(),
+                new NullSimMutationSink(),
+                new NullSimEventSink(),
+                config,
+                new CountingSimDiagnostics());
+        }
+
+        [Test]
+        public void Enqueue_AppliesNothing_UntilTheDrainStageRuns()
+        {
+            var queue = new SimCommandQueue(4);
+            var applier = new RecordingApplier();
+
+            Assert.That(queue.TryEnqueue(Command(1, 1)).Accepted, Is.True);
+            Assert.That(queue.TryEnqueue(Command(1, 2)).Accepted, Is.True);
+
+            Assert.That(applier.Applied, Is.Empty,
+                "enqueue applied a command; §C16 forbids a transport callback writing live state");
+            Assert.That(queue.Count, Is.EqualTo(2));
+
+            Assert.That(queue.Drain(applier), Is.EqualTo(1));
+            Assert.That(applier.Applied.Count, Is.EqualTo(1));
+            Assert.That(applier.Applied[0].Sequence, Is.EqualTo(2u));
+        }
+
+        [Test]
+        public void Capacity_IsBounded_AndTheOldestIsDroppedWithACount()
+        {
+            var queue = new SimCommandQueue(2);
+            var applier = new RecordingApplier();
+
+            queue.TryEnqueue(Command(1, 1));
+            queue.TryEnqueue(Command(2, 1));
+            SimCommandEnqueueResult overflow = queue.TryEnqueue(Command(3, 1));
+
+            Assert.That(queue.Capacity, Is.EqualTo(2));
+            Assert.That(queue.Count, Is.EqualTo(2), "the ring grew past its capacity");
+            Assert.That(overflow.Accepted, Is.True, "the newest command was dropped instead of the oldest");
+            Assert.That(overflow.DroppedOldest, Is.True);
+            Assert.That(overflow.Code, Is.EqualTo(SimCommandQueue.CodeCapacityOverflow));
+            Assert.That(queue.DroppedOldestCount, Is.EqualTo(1L),
+                "a drop that is not counted is a drop that happened silently");
+
+            queue.Drain(applier);
+            Assert.That(applier.Applied.Count, Is.EqualTo(2));
+            Assert.That(applier.Applied[0].Entity.Value, Is.EqualTo(2UL));
+            Assert.That(applier.Applied[1].Entity.Value, Is.EqualTo(3UL));
+        }
+
+        [Test]
+        public void DuplicateOrOutOfOrderSequence_IsDiscardedIdempotently()
+        {
+            var queue = new SimCommandQueue(8);
+            var applier = new RecordingApplier();
+
+            Assert.That(queue.TryEnqueue(Command(1, 5)).Accepted, Is.True);
+
+            SimCommandEnqueueResult duplicate = queue.TryEnqueue(Command(1, 5));
+            SimCommandEnqueueResult stale = queue.TryEnqueue(Command(1, 4));
+
+            Assert.That(duplicate.Accepted, Is.False);
+            Assert.That(duplicate.Code, Is.EqualTo(SimCommandQueue.CodeDuplicateOrOutOfOrder));
+            Assert.That(stale.Accepted, Is.False);
+            Assert.That(queue.DuplicateCount, Is.EqualTo(2L));
+            Assert.That(queue.Count, Is.EqualTo(1),
+                "a discarded duplicate still consumed a slot");
+
+            // Idempotent means the SAME end state, not merely a rejected return value.
+            queue.Drain(applier);
+            Assert.That(applier.Applied.Count, Is.EqualTo(1));
+            Assert.That(applier.Applied[0].Sequence, Is.EqualTo(5u));
+        }
+
+        [Test]
+        public void Drain_AppliesTheNewestCommandPerEntity_InAscendingEntityOrder()
+        {
+            var queue = new SimCommandQueue(8);
+            var applier = new RecordingApplier();
+
+            // Interleaved, and deliberately not in entity order on the wire.
+            queue.TryEnqueue(Command(7, 1, 0.1f));
+            queue.TryEnqueue(Command(3, 1, 0.2f));
+            queue.TryEnqueue(Command(7, 2, 0.3f));
+            queue.TryEnqueue(Command(3, 2, 0.4f));
+            queue.TryEnqueue(Command(3, 3, 0.5f));
+
+            Assert.That(queue.Drain(applier), Is.EqualTo(2));
+            Assert.That(applier.Applied.Count, Is.EqualTo(2));
+
+            Assert.That(applier.Applied[0].Entity.Value, Is.EqualTo(3UL),
+                "commands were applied in arrival order, not ascending entity order (§C6)");
+            Assert.That(applier.Applied[0].Sequence, Is.EqualTo(3u));
+            Assert.That(applier.Applied[1].Entity.Value, Is.EqualTo(7UL));
+            Assert.That(applier.Applied[1].Sequence, Is.EqualTo(2u));
+        }
+
+        [Test]
+        public void Drain_EmptiesTheQueue_SoASecondDrainAppliesNothing()
+        {
+            var queue = new SimCommandQueue(4);
+            var applier = new RecordingApplier();
+
+            queue.TryEnqueue(Command(1, 1));
+            queue.Drain(applier);
+
+            Assert.That(queue.Count, Is.Zero);
+            Assert.That(queue.Drain(applier), Is.Zero);
+            Assert.That(applier.Applied.Count, Is.EqualTo(1),
+                "a second drain replayed a command the simulation had already consumed");
+        }
+
+        [Test]
+        public void Clear_DropsPendingIntentWithoutApplyingIt()
+        {
+            var queue = new SimCommandQueue(4);
+            var applier = new RecordingApplier();
+
+            queue.TryEnqueue(Command(1, 1));
+            queue.Clear();
+
+            Assert.That(queue.Count, Is.Zero);
+            Assert.That(queue.Drain(applier), Is.Zero);
+            Assert.That(applier.Applied, Is.Empty);
+        }
+
+        [Test]
+        public void ReservedEntityZero_IsRejectedRatherThanQueued()
+        {
+            var queue = new SimCommandQueue(4);
+
+            // default(SimPlayerCommand) carries EntityId.Value == 0, which the EntityId
+            // constructor reserves. A default-constructed struct bypasses that
+            // constructor, so the queue is the only thing standing between a
+            // zero-initialised command and the tick.
+            SimCommandEnqueueResult result = queue.TryEnqueue(default(SimPlayerCommand));
+
+            Assert.That(result.Accepted, Is.False);
+            Assert.That(result.Code, Is.EqualTo(SimCommandQueue.CodeReservedEntity));
+            Assert.That(queue.Count, Is.Zero);
+        }
+
+        [Test]
+        public void WrapComparison_MatchesTheTransportPredicateExactly()
+        {
+            // The queue restates the transport's wrap comparison rather than sharing it,
+            // because §C16's wrap rules are not this bundle's to move. Restating is only
+            // safe while the two agree, so this test is the thing that keeps them agreeing.
+            MethodInfo transport = typeof(NetworkPlayerOwnership).GetMethod(
+                "IsSequenceNewer",
+                BindingFlags.NonPublic | BindingFlags.Static);
+
+            Assert.That(transport, Is.Not.Null,
+                "NetworkPlayerOwnership.IsSequenceNewer was renamed or removed; the queue's " +
+                "copy of the wrap comparison is now unguarded");
+
+            var cases = new (uint Candidate, uint Baseline)[]
+            {
+                (1u, 0u),
+                (0u, 0u),
+                (5u, 5u),
+                (4u, 5u),
+                (uint.MaxValue, 0u),
+                (0u, uint.MaxValue),
+                (1u, uint.MaxValue),
+                (uint.MaxValue - 1u, uint.MaxValue),
+                (0x80000000u, 0u)
+            };
+
+            foreach ((uint candidate, uint baseline) in cases)
+            {
+                bool expected = (bool)transport.Invoke(null, new object[] { candidate, baseline });
+                Assert.That(
+                    SimCommandQueue.IsSequenceNewer(candidate, baseline),
+                    Is.EqualTo(expected),
+                    $"wrap comparison forked at candidate={candidate} baseline={baseline}");
+            }
+        }
+
+        [Test]
+        public void IngestSystem_DeclaresTheAcceptCommandsStage_AndDrainsThere()
+        {
+            var queue = new SimCommandQueue(4);
+            var applier = new RecordingApplier();
+            var system = new SimCommandIngestSystem(10u, queue, applier);
+
+            Assert.That(system.Stage, Is.EqualTo(SimStage.AcceptAndValidateCommands),
+                "§C16 names the stage at which simulation consumes transport data");
+            Assert.That(system.StableSystemId, Is.EqualTo(10u));
+
+            queue.TryEnqueue(Command(1, 1));
+            system.Tick(Context(SimStage.AcceptAndValidateCommands));
+
+            Assert.That(applier.Applied.Count, Is.EqualTo(1));
+            Assert.That(queue.Count, Is.Zero);
+        }
+
+        [Test]
+        public void Construction_RejectsAQueueThatCannotHoldACommand()
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() => new SimCommandQueue(0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new SimCommandQueue(-1));
+            Assert.Throws<ArgumentNullException>(() => new SimCommandQueue(1).Drain(null));
+            Assert.Throws<ArgumentNullException>(
+                () => new SimCommandIngestSystem(1u, new SimCommandQueue(1), null));
+            Assert.Throws<ArgumentOutOfRangeException>(
+                () => new SimCommandIngestSystem(0u, new SimCommandQueue(1), new RecordingApplier()));
+        }
+
+        [Test]
+        public void MutableQueueFields_DeclareTheirClassification()
+        {
+            // The rg gate enforces this on the whole simulation assembly; this is the
+            // runtime twin, so a field added without a classification fails in the test
+            // runner as well as in CI.
+            FieldInfo[] fields = typeof(SimCommandQueue).GetFields(
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+
+            foreach (FieldInfo field in fields)
+            {
+                if (field.IsLiteral) continue;
+                Assert.That(
+                    field.GetCustomAttributes(typeof(SimFieldAttribute), true),
+                    Is.Not.Empty,
+                    $"SimCommandQueue.{field.Name} has no §C6 field classification.");
+            }
+        }
+    }
+}

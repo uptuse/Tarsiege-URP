@@ -1,0 +1,3 @@
+# The §C8 config layout must have a golden row of its own: nothing in a movement
+# vector and nothing in a message signature moves when SimulationConfig does.
+A2-006

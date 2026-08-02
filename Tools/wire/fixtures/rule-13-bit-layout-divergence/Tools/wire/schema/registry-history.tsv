@@ -1,0 +1,5 @@
+# This overlay deliberately pins the changed registry identity so the fixture proves
+# E1-009 itself, rather than merely tripping the independent drift rule E1-008.
+protocol_version	registry_fingerprint	note
+
+1	ea2f994c09d010ae	fixture registry including SplitRun

@@ -66,8 +66,19 @@ namespace Tarsiege
             CloudsEnabled = volumetricClouds;
             int quality = Mathf.Clamp(unityQualityLevel, 0, QualitySettings.names.Length - 1);
             QualitySettings.SetQualityLevel(quality, true);
-            Application.targetFrameRate = targetFrameRate;
-            QualitySettings.vSyncCount = 0;
+            // vsync and the cap belong to the player (DisplayApplier), not the tier —
+            // a quality switch must not silently undo a display choice. The authored
+            // targetFrameRate remains the fallback for headless/benchmark contexts
+            // where DisplayApplier is deliberately inert.
+            if (Application.isBatchMode)
+            {
+                Application.targetFrameRate = targetFrameRate;
+                QualitySettings.vSyncCount = 0;
+            }
+            else
+            {
+                DisplayApplier.Apply(SettingsStore.Current);
+            }
             QualitySettings.shadowDistance = shadowDistance;
             QualitySettings.shadowCascades = shadowCascades;
             QualitySettings.lodBias = lodBias;
@@ -95,11 +106,11 @@ namespace Tarsiege
                 }
 
             foreach (var camera in FindObjectsByType<Camera>(
-                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+                         FindObjectsInactive.Include))
                 camera.farClipPlane = cameraFarClip;
 
             foreach (var probe in FindObjectsByType<ReflectionProbe>(
-                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+                         FindObjectsInactive.Include))
                 if (probe.mode == ReflectionProbeMode.Realtime)
                     probe.enabled = highQualityReflections;
 

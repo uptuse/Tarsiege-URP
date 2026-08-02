@@ -1,0 +1,7 @@
+# Overlay: add a fixed-size layout whose separated bit runs make the two size
+# models disagree. E1-009 must refuse it.
+message_id	name	kind	packing	sendto	delivery	max_size_bytes	declared_size_bytes	version_added	note
+
+1	Fixture.PingRpc	rpc	rpc_param	Server	Unreliable	64	-	1	one uint on the wire plus the transport-filled RpcParams.
+-	FixtureState	state_codec	struct_packed	-	-	-	7	1	four bytes of tick, two of quantized angle, and a trailing bit run of two flags rounding to one byte.
+-	SplitRun	state_codec	struct_packed	-	-	-	3	1	separated bit runs fixture

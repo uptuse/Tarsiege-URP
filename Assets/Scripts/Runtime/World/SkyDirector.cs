@@ -594,7 +594,7 @@ namespace Tarsiege
             if (_reflectionProbes == null)
             {
                 _reflectionProbes = FindObjectsByType<ReflectionProbe>(
-                    FindObjectsInactive.Include, FindObjectsSortMode.None);
+                    FindObjectsInactive.Include);
                 _reflectionProbeBaseIntensity = new float[_reflectionProbes.Length];
                 for (int i = 0; i < _reflectionProbes.Length; i++)
                     _reflectionProbeBaseIntensity[i] = _reflectionProbes[i].intensity;
@@ -609,8 +609,7 @@ namespace Tarsiege
             if (_apvOptions == null)
             {
                 VolumeProfile profile = null;
-                foreach (Volume v in FindObjectsByType<Volume>(FindObjectsInactive.Include,
-                                                               FindObjectsSortMode.None))
+                foreach (Volume v in FindObjectsByType<Volume>(FindObjectsInactive.Include))
                     if (v.isGlobal && v.priority <= 0f && v.sharedProfile != null)
                         { profile = v.sharedProfile; break; }
                 if (profile == null || !profile.TryGet(out _apvOptions)) return;

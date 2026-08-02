@@ -4,10 +4,8 @@ using UnityEngine;
 namespace Tarsiege
 {
     /// <summary>
-    /// Cloak visual + sensor state while the Cloak pack is active (component enabled by
-    /// PackController). Sets TargetableEntity.IsCloaked and fades cached material colors
-    /// to a low-alpha shimmer. Cloak breaks for 2 s after the avatar fires
-    /// (TargetableEntity.FiredRecently drives it).
+    /// Presentation-only cloak fade. PackController owns authoritative targetability on the
+    /// simulation tick; this component only follows TargetableEntity.IsCloaked and never writes it.
     /// </summary>
     public class CloakState : MonoBehaviour
     {
@@ -54,17 +52,14 @@ namespace Tarsiege
 
         void Update()
         {
-            bool broken = _targetable != null && _targetable.FiredRecently;
-            if (_targetable != null) _targetable.IsCloaked = !broken;
-
-            float target = broken ? 1f : cloakedAlpha;
+            bool cloaked = _targetable != null && _targetable.IsCloaked;
+            float target = cloaked ? cloakedAlpha : 1f;
             _alpha = Mathf.Lerp(_alpha, target, MathsUtil.ExpDamp(fadeSpeed, Time.deltaTime));
             ApplyAlpha(_alpha);
         }
 
         void OnDisable()
         {
-            if (_targetable != null) _targetable.IsCloaked = false;
             _alpha = 1f;
             ApplyAlpha(1f);
         }

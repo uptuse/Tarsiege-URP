@@ -1,0 +1,44 @@
+{
+  "$comment": [
+    "PLANTED: \"referenceRoots\" removed.",
+    "",
+    "Assets/Scripts/Simulation is no longer parsed into the compilation, so",
+    "Tarsiege.Simulation.IComponentStateAdapter does not resolve. SIM008 and SIM009 have no",
+    "weaker mode to fall back to — 'does this type implement IComponentStateAdapter' and 'is",
+    "this Register argument a concrete adapter' are symbol questions, and a name-based",
+    "approximation would pass on a renamed interface and fail on a using alias.",
+    "",
+    "This is the most dangerous configuration in the whole tool, because it looks like the",
+    "healthiest: the finding count DROPS to zero for both rules and every other rule keeps",
+    "working. It must therefore be exit 2 with a RULE COULD NOT RUN line, never a green tick",
+    "with two silent rules."
+  ],
+
+  "roots": [
+    "Assets/Scripts/Runtime"
+  ],
+
+  "roles": [
+    {
+      "role": "simulation",
+      "patterns": [
+        "Assets/Scripts/Runtime/**"
+      ]
+    }
+  ],
+
+  "rules": {
+    "SIM001": { "appliesTo": ["simulation"], "severity": "error" },
+    "SIM002": { "appliesTo": ["simulation"], "severity": "error" },
+    "SIM003": { "appliesTo": ["simulation"], "severity": "error" },
+    "SIM004": { "appliesTo": ["simulation"], "severity": "error" },
+    "SIM005": { "appliesTo": ["simulation"], "severity": "error" },
+    "SIM006": { "appliesTo": ["simulation"], "severity": "error" },
+    "SIM007": { "appliesTo": ["simulation"], "severity": "error" },
+    "SIM008": { "appliesTo": ["simulation"], "severity": "error", "ratchet": false },
+    "SIM009": { "appliesTo": ["simulation"], "severity": "error", "ratchet": false },
+    "BND001": { "appliesTo": ["unclassified"], "severity": "warn" }
+  },
+
+  "exemptions": []
+}

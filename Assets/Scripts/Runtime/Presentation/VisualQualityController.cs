@@ -18,6 +18,19 @@ namespace Tarsiege
         static bool _cliParsed;
         static VisualQualityTier? _cliTier;
 
+        /// <summary>
+        /// Domain reload is disabled, so the command-line tier is parsed once per Editor
+        /// launch rather than once per play session — and then pinned for every subsequent
+        /// session, which makes the quality tier stick to whatever the first run resolved.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            ActiveTierName = "?";
+            _cliParsed = false;
+            _cliTier = null;
+        }
+
         void Start()
         {
             if (Active == null) Apply(initialTier);

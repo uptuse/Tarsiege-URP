@@ -55,7 +55,7 @@ namespace Tarsiege
         [Tooltip("Chase-cam height above the player pivot (local +Y).")]
         public float chaseHeight = 1.85f;
         [Tooltip("Resting chase distance behind the player.")]
-        public float chaseDistance = 4.8f;
+        public float chaseDistance = 4.2f;
         public float chaseDistanceMin = 2.5f;
         public float chaseDistanceMax = 9f;
         [Tooltip("Metres of chase distance per scroll notch.")]
@@ -320,7 +320,7 @@ namespace Tarsiege
 
             var cam = Camera.main;
             var brain = cam != null ? cam.GetComponent<CinemachineBrain>() : null;
-            if (brain == null) brain = FindFirstObjectByType<CinemachineBrain>();
+            if (brain == null) brain = FindAnyObjectByType<CinemachineBrain>();
             if (brain == null) return;
 
             var settings = brain.CustomBlends;

@@ -103,7 +103,7 @@ namespace Tarsiege
 
         bool TryFindVignette()
         {
-            foreach (var volume in FindObjectsByType<Volume>(FindObjectsSortMode.None))
+            foreach (var volume in FindObjectsByType<Volume>())
             {
                 if (!volume.isGlobal || volume.profile == null) continue;
                 if (volume.profile.TryGet(out Vignette v))

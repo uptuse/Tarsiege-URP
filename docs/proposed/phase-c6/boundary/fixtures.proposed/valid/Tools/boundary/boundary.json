@@ -1,0 +1,46 @@
+{
+  "$comment": [
+    "Fixture configuration for Tools/boundary/selftest.sh. Not the repository's boundary.json.",
+    "",
+    "Two roots, and the distinction between them is the whole point of this fixture tree:",
+    "  roots           analysed AND reported — the finding set",
+    "  referenceRoots  parsed into the compilation for symbol resolution, never reported",
+    "",
+    "SIM008/SIM009 have to resolve Tarsiege.Simulation.IComponentStateAdapter to run at all.",
+    "Assets/Scripts/Simulation is owned by Tools/check-simulation-boundary.sh at zero tolerance",
+    "(A2-001, A2-002), so it is made resolvable and left unreported. See",
+    "docs/proposed/phase-c6/PATCH_NOTES.proposed.md hunk 3."
+  ],
+
+  "roots": [
+    "Assets/Scripts/Runtime"
+  ],
+
+  "referenceRoots": [
+    "Assets/Scripts/Simulation"
+  ],
+
+  "roles": [
+    {
+      "role": "simulation",
+      "patterns": [
+        "Assets/Scripts/Runtime/**"
+      ]
+    }
+  ],
+
+  "rules": {
+    "SIM001": { "appliesTo": ["simulation"], "severity": "error" },
+    "SIM002": { "appliesTo": ["simulation"], "severity": "error" },
+    "SIM003": { "appliesTo": ["simulation"], "severity": "error" },
+    "SIM004": { "appliesTo": ["simulation"], "severity": "error" },
+    "SIM005": { "appliesTo": ["simulation"], "severity": "error" },
+    "SIM006": { "appliesTo": ["simulation"], "severity": "error" },
+    "SIM007": { "appliesTo": ["simulation"], "severity": "error" },
+    "SIM008": { "appliesTo": ["simulation"], "severity": "error", "ratchet": false },
+    "SIM009": { "appliesTo": ["simulation"], "severity": "error", "ratchet": false },
+    "BND001": { "appliesTo": ["unclassified"], "severity": "warn" }
+  },
+
+  "exemptions": []
+}

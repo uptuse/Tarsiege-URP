@@ -1,0 +1,144 @@
+// PROPOSED — target path: Assets/Scripts/Simulation/GroundProbeState.cs
+// Owner: C3 (new file, no existing owner). Not compiled; see README.proposed.md.
+//
+// Mirrors PlayerMovementState + PlayerMovementStateCodec exactly. Per
+// MULTIPLAYER_C_EXECUTION_MAP.md §C3, that pair "is the template and must not be
+// re-invented", so the layout, the Validate/AppendExact/AppendDiagnostic split, the
+// little-endian bit-exact codec and the ByteSize guard are all copied deliberately
+// rather than improved on.
+
+using System;
+
+namespace Tarsiege.Simulation
+{
+    /// <summary>
+    /// The only temporally recursive value <c>GroundProbe</c> owns.
+    ///
+    /// <c>_normal</c>, <c>Grounded</c>, <c>GroundAngle</c> and <c>GroundCollider</c> are all
+    /// rewritten unconditionally by <c>Probe()</c> before any consumer reads them, so they are
+    /// §C6 <c>DerivedCache</c>. <c>_smoothedNormal</c> is not: it is
+    /// <c>Slerp(_smoothedNormal, _normal, ExpDamp(normalSmoothing, dt))</c>, so tick N's value
+    /// depends on tick N-1's and it cannot be recomputed from any other captured field. That
+    /// makes it capturable state — G6 in the execution map.
+    ///
+    /// It is a unit vector by construction (both Slerp operands are unit), so
+    /// <see cref="Validate"/> enforces unit length. That is not decoration: it is what stops a
+    /// corrupt or truncated restore from feeding a non-unit vector into the presentation slerp,
+    /// where it would compound instead of self-correcting.
+    /// </summary>
+    public struct GroundProbeState
+    {
+        public const ushort CurrentSchemaVersion = 1;
+
+        /// <summary>
+        /// How far the restored normal may stray from unit length. Slerp of two unit vectors is
+        /// unit to about 1e-7; 1e-3 is four orders of margin over float noise and still rejects
+        /// anything that could plausibly be garbage.
+        /// </summary>
+        public const float UnitLengthTolerance = 1e-3f;
+
+        /// <summary>Quantum for the §C6 DiagnosticStateDigest — 0.001 on a unit vector is ~0.06°.</summary>
+        public const float DiagnosticQuantum = 0.001f;
+
+        [SimField(SimFieldClass.SimState)] public SimVec3 SmoothedNormal;
+
+        /// <summary>
+        /// A default-constructed <c>GroundProbeState</c> has a zero normal and is therefore
+        /// INVALID by design — §C6 requires default-construction behaviour to be defined, and
+        /// "defined" here means "rejected", because <c>Vector3.zero</c> is not a normal and
+        /// silently accepting it would restore a probe into a state <c>Probe()</c> can never
+        /// produce. Use <see cref="Identity"/> for the spawn/teleport value.
+        /// </summary>
+        public static GroundProbeState Identity =>
+            new GroundProbeState { SmoothedNormal = new SimVec3(0f, 1f, 0f) };
+
+        public StateValidationResult Validate()
+        {
+            if (!Finite(SmoothedNormal.X) || !Finite(SmoothedNormal.Y) || !Finite(SmoothedNormal.Z))
+                return StateValidationResult.Invalid("groundprobe.non_finite_normal");
+
+            double lengthSquared = (double)SmoothedNormal.X * SmoothedNormal.X +
+                                   (double)SmoothedNormal.Y * SmoothedNormal.Y +
+                                   (double)SmoothedNormal.Z * SmoothedNormal.Z;
+            double length = Math.Sqrt(lengthSquared);
+            if (Math.Abs(length - 1.0) > UnitLengthTolerance)
+                return StateValidationResult.Invalid("groundprobe.normal_not_unit");
+
+            return StateValidationResult.Valid;
+        }
+
+        public void AppendExact(ref StateHashBuilder builder)
+        {
+            builder.AppendSingle(SmoothedNormal.X);
+            builder.AppendSingle(SmoothedNormal.Y);
+            builder.AppendSingle(SmoothedNormal.Z);
+        }
+
+        public void AppendDiagnostic(ref StateHashBuilder builder)
+        {
+            builder.AppendQuantized(SmoothedNormal.X, DiagnosticQuantum);
+            builder.AppendQuantized(SmoothedNormal.Y, DiagnosticQuantum);
+            builder.AppendQuantized(SmoothedNormal.Z, DiagnosticQuantum);
+        }
+
+        static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
+    }
+
+    public static class GroundProbeStateCodec
+    {
+        public const int ByteSize = 12;
+
+        public static byte[] Serialize(in GroundProbeState state)
+        {
+            var bytes = new byte[ByteSize];
+            int offset = 0;
+            WriteSingle(bytes, ref offset, state.SmoothedNormal.X);
+            WriteSingle(bytes, ref offset, state.SmoothedNormal.Y);
+            WriteSingle(bytes, ref offset, state.SmoothedNormal.Z);
+            if (offset != ByteSize)
+                throw new InvalidOperationException(
+                    $"Ground probe codec wrote {offset}, expected {ByteSize} bytes.");
+            return bytes;
+        }
+
+        public static GroundProbeState Deserialize(ReadOnlySpan<byte> bytes)
+        {
+            if (bytes.Length != ByteSize)
+                throw new ArgumentException(
+                    $"Ground probe state must contain {ByteSize} bytes.", nameof(bytes));
+
+            int offset = 0;
+            return new GroundProbeState
+            {
+                SmoothedNormal = new SimVec3(
+                    ReadSingle(bytes, ref offset),
+                    ReadSingle(bytes, ref offset),
+                    ReadSingle(bytes, ref offset))
+            };
+        }
+
+        static void WriteSingle(byte[] bytes, ref int offset, float value) =>
+            WriteInt32(bytes, ref offset, BitConverter.SingleToInt32Bits(value));
+
+        static float ReadSingle(ReadOnlySpan<byte> bytes, ref int offset) =>
+            BitConverter.Int32BitsToSingle(ReadInt32(bytes, ref offset));
+
+        static void WriteInt32(byte[] bytes, ref int offset, int value)
+        {
+            uint raw = unchecked((uint)value);
+            bytes[offset++] = (byte)raw;
+            bytes[offset++] = (byte)(raw >> 8);
+            bytes[offset++] = (byte)(raw >> 16);
+            bytes[offset++] = (byte)(raw >> 24);
+        }
+
+        static int ReadInt32(ReadOnlySpan<byte> bytes, ref int offset)
+        {
+            uint value = (uint)(bytes[offset++] |
+                                bytes[offset++] << 8 |
+                                bytes[offset++] << 16 |
+                                bytes[offset++] << 24);
+            return unchecked((int)value);
+        }
+    }
+}

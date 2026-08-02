@@ -1,0 +1,83 @@
+// PROPOSED — target path: Assets/Scripts/SimulationUnity/SimQueryMetrics.cs
+// Owner: C2 (new file). Assembly: Tarsiege.Simulation.Unity.
+// Not compiled; see README.proposed.md.
+
+using Tarsiege.Simulation;
+
+namespace Tarsiege.SimulationUnity
+{
+    /// <summary>
+    /// Metric IDs for <see cref="ISimDiagnostics"/> counters raised by the world query.
+    ///
+    /// <para><b>Why these constants live in Tarsiege.Simulation.Unity and not in
+    /// Tarsiege.Simulation.</b> A2-006 builds the protocol fingerprint from every
+    /// compile-time constant under Assets/Scripts/Simulation
+    /// (Tools/check-simulation-boundary.sh:1111). A diagnostic counter ID is not protocol —
+    /// nothing on the far end of a socket reads it, and adding one should not force a
+    /// SimulationProtocol.Version bump and a golden-vector regeneration. Declaring them
+    /// here keeps the fingerprint measuring wire compatibility instead of telemetry
+    /// churn.</para>
+    ///
+    /// <para>The 0x0200 block is claimed for world queries. Nothing in the tree allocates
+    /// metric IDs yet, so this is the first claim rather than a negotiated one; a future
+    /// registry of blocks belongs with C6's diagnostics work (§C13), which is where the
+    /// second claimant will appear.</para>
+    ///
+    /// <para><b>Every one of these is a counter, and none of them is a failure by
+    /// itself.</b> Overflow is a declared, defined behaviour under §C6, not an error: the
+    /// value of counting it is that "this query overflows every tick" and "this query has
+    /// never overflowed" are different facts, and without a counter they look identical
+    /// from outside.</para>
+    /// </summary>
+    public static class SimQueryMetrics
+    {
+        /// <summary>A raycast returned fewer hits than PhysX found, because the effective limit truncated the ordered set.</summary>
+        public const ushort RaycastOverflow = 0x0201;
+
+        /// <summary>A sphere cast returned fewer hits than PhysX found, for the same reason.</summary>
+        public const ushort SphereCastOverflow = 0x0202;
+
+        /// <summary>
+        /// The adapter's own scratch buffer filled, so PhysX dropped candidates BEFORE
+        /// ordering could see them.
+        ///
+        /// <para>This is strictly worse than <see cref="RaycastOverflow"/> and is counted
+        /// separately for that reason. Ordinary overflow drops the farthest hits, which is
+        /// defined and harmless. Scratch saturation drops an arbitrary subset in PhysX
+        /// delivery order, which can include the nearest hit — the exact failure
+        /// MULTIPLAYER_C_EXECUTION_MAP.md §2/C2 failure mode (c) describes. A nonzero value
+        /// here means the scratch capacity is too small for the scene, not that the caller
+        /// asked for too few results.</para>
+        /// </summary>
+        public const ushort ScratchSaturated = 0x0203;
+
+        /// <summary>
+        /// A hit resolved to a collider with no <c>SimColliderAuthoring</c> registration.
+        ///
+        /// <para>Counted on every occurrence. The accompanying named log is emitted once
+        /// per collider so a probe hitting the same unregistered terrain 120 times a second
+        /// does not bury the console — but the count is not rate limited, because "one
+        /// unregistered collider" and "one unregistered collider hit 40 000 times" are
+        /// different problems.</para>
+        /// </summary>
+        public const ushort UnregisteredCollider = 0x0204;
+
+        /// <summary>
+        /// PhysX reported a hit whose distance was negative, NaN or infinite, so it could
+        /// not be quantized and was dropped.
+        ///
+        /// <para>Should be permanently zero. It exists because the alternative to counting
+        /// it is throwing out of the middle of a tick, and because a silent drop in a
+        /// codebase whose whole thesis is "never a silent skip" would be a lie in the one
+        /// place it matters.</para>
+        /// </summary>
+        public const ushort NonFiniteHitDistance = 0x0205;
+
+        /// <summary>
+        /// A sphere-cast hit was dropped as an initial overlap — see
+        /// <c>UnityPhysicsWorldQuery.dropInitialOverlaps</c> for why this exists and why it
+        /// defaults to on.
+        /// </summary>
+        public const ushort InitialOverlapDropped = 0x0206;
+    }
+}

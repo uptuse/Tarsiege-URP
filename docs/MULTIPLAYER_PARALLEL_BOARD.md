@@ -1,0 +1,131 @@
+# Multiplayer Parallel Integration Board
+
+**Coordinator and merge authority:** root Codex  
+**Current worker model:** paused; all controlled workers are complete  
+**Rule:** proposals and isolated tool roots may be parallel; `Assets/**`, scenes, prefabs, asmdefs,
+protocol versions, and shared gates are integrated serially after review.
+
+This board records ownership so parallel work cannot become accidental concurrent editing. A worker
+result is evidence only after the coordinator reruns its tests and, for Unity work, imports through
+Unity MCP, waits for compilation, checks the console, and runs the relevant EditMode/PlayMode gates.
+
+## Paused integration state — updated 2026-08-02
+
+The 16 Claude/Opus proposal processes were stopped at the user's request. A later twelve-Sol wave was
+also closed after the user asked to conserve credits. Completed isolated outputs were reviewed and
+integrated; interrupted output is still neither complete nor accepted. New work defaults to a
+lower-cost model, with frontier Sol reserved for genuinely high-risk architecture or Unity failures.
+
+There is no active Codex implementation lane and no subagent. Both controlled workers were rechecked
+on 2026-08-02: they are complete and no worker is consuming credits. C2 and C3 are complete in the
+dirty shared worktree. A C4 foundation is present and passes 12/12 focused EditMode tests, but remains
+unbound and fails the boundary gate with one A2-001 finding, twelve A2-002 findings, and the expected
+two A2-006 freeze findings. None of this Unity implementation is committed because the same worktree
+contains extensive pre-existing user work. Resume serially from
+`docs/MULTIPLAYER_IMPLEMENTATION_HANDOFF_2026-08-01.md`. Any outside worker must use an isolated
+worktree and avoid all protected C1-C4 paths listed there.
+
+Claude/Fable desktop sessions have also been observed using the primary worktree and shared Unity
+Editor. They are external to Codex's agent pool and are not an active integration lane. Give them
+`docs/FABLE_SAFE_WORK_PROMPT.md`; they must use an isolated worktree and must not use the Unity MCP
+instance `Tarsiege-URP@47449e40`.
+
+### Accepted in this wave
+
+- C1: independently reproduced 12/12 EditMode and 3/3 PlayMode passes through Unity MCP, including
+  the 480-frame host-vs-direct golden course. Shipping-scene binding remains blocked on the complete
+  canonical manifest; no partial hash was accepted.
+- C2: cleaned and integrated deterministic query ordering, fail-closed stable collider registration,
+  explicit initial-overlap policy, server/predictor collider-class filtering, source/output overflow
+  separation, and GroundProbe/PlayerMotor query migration. Final focused Unity evidence is 5/5 query
+  ordering, 2/2 registry, 2/2 adapter, and 1/1 shared-scene PlayMode; C1 regressions remain 12/12 and
+  3/3. The Unity console was empty after the final run.
+- C3 accepted slice: seven sealed avatar state adapters, deterministic energy/health/ammo/weapon/pack
+  state, stable ammo/pack/weapon IDs, an EntityId-sorted gameplay system, GroundProbe poison-restore
+  coverage, complete field classification, ID-only ammo in the weapon tick, a fail-closed deployable
+  restore boundary, aggregate poison/restore/replay coverage, and a captured tick-owned cloak break
+  with presentation-only fading. C3 durability is complete. C4 must now supply deployable lifecycle identity;
+  broader MissileLock/projectile migration remains C5 work.
+- C4 checkpoint only: existing-key event routing, committed-event dedup/order, tick-scope guarding,
+  idempotent lifecycle, predicted-artifact registry, commit adapter, and local-cue policy pass 12/12
+  focused tests. Production session injection, lifecycle backend/handlers, pumps, deployable migration,
+  PlayMode evidence, and boundary closure remain open; this is not accepted phase completion.
+- Release tooling: independently reproduced 71/71 tests. Thirteen server-strip violations remain;
+  the ratchet is not stripping evidence.
+- Replay/observability cores: replay 22/22, observability 33/33, and the full services suite 242 tests
+  with one unrelated skip. These are local cores, not production-provider or live-fidelity evidence.
+- Scale/soak tooling: 15/15 owned tests. Fixture runs remain explicitly non-evidentiary.
+- C2/C3/C4, StructureShatter, B2, server-strip, and canonical-manifest proposal packages were
+  imported as review material. A proposal is not a Unity-integrated phase.
+
+## Historical Opus proposal wave
+
+| Lane | Session | Exclusive output | Purpose | Integration dependency |
+|---:|---:|---|---|---|
+| 1 | 84635 | `Tools/wire/**`, `docs/WIRE_SCHEMA.md` | Wire schema, decoder, attribution | A2 protocol surface review |
+| 2 | 48563 | `Tools/evidence/**`, three new A2 registries, `docs/EVIDENCE_ENVELOPE.md` | Evidence envelope and scale reporting | Registry review; CI wiring later |
+| 3 | 3751 | `Tools/services/{registry,identity}/**`, discovery/identity docs | Provider-independent discovery and identity cores | G integration |
+| 4 | 39712 | `docs/proposed/StructureShatter*` | Presentation durability candidate/tests | A2 closure; Unity import |
+| 5 | 83338 | A2-006 gate files and `MULTIPLAYER_A2_LINT.md` | `SimulationConfig` compatibility fingerprint | A2 closure |
+| 6 | 42903 | `docs/proposed/phase-c1/**` | Host, command queue, production context | A2; serial first C bundle |
+| 7 | 80298 | `docs/proposed/b2-attachment/**` | Attachment sensitivity grid | C1 test seams; blocks D-3 number |
+| 8 | 17062 | `docs/proposed/restore-completeness/**` | Poison/replay restore candidate | Live review says visual normal is presentation; test must prove otherwise |
+| 9 | 97155 | `docs/proposed/phase-c2/**` | Stable collider registry and world-query adapter | C1 |
+| 10 | 96705 | `docs/proposed/phase-c3/**` | Avatar component adapters/aggregate | C1; schema review |
+| 11 | 10372 | `docs/proposed/phase-c4/**` | Lifecycle, committed events, cue policy | C1; protocol review |
+| 12 | 91074 | `docs/proposed/phase-c5/**` | Death/projectile deterministic migration | C3 + C4 |
+| 13 | 78377 | `docs/proposed/phase-c6/**` | Analyzer graduation and divergence harness | C3 + C5 |
+| 14 | 84446 | `docs/proposed/phase-d-ingress/**` | Command validation/abuse resistance | C1 + A2 config fingerprint |
+| 15 | 1125 | `docs/proposed/phase-d-prediction/**` | History, prediction, correction, interpolation | B2-2 + C aggregate |
+| 16 | 3182 | `docs/proposed/phase-efg-release/**` | Scale/security/operations/release gates | E-G prerequisites |
+
+## Coordinator findings workers must not override
+
+- `Tarsiege.Simulation.Unity` may reference Simulation only. Runtime composition may reference it;
+  a `PlayerMotorSystem` inside Simulation.Unity would reverse the permitted dependency.
+- One 60 Hz host tick runs `SimPipeline.Tick` once. Movement substeps are two distinct scheduled
+  systems; running the whole pipeline twice would duplicate every stage.
+- `GroundProbe._smoothedNormal`/`VisualNormal` is presentation-only in current live code. No protocol
+  expansion is accepted without a poison restore-then-replay test proving gameplay divergence.
+- A dedicated-server presentation component is inert only if it makes no renderer, hierarchy,
+  collider, body, mesh, subscription, or per-frame mutation. Merely suppressing launch cues is not
+  inertness.
+- A configurable debris lifetime must fail closed to a bounded value. `<= 0` may not mean “unbounded.”
+- C1 composition must fail closed: authority has no `Server` default; live simulation cannot start
+  with an all-zero content hash; missing lifecycle/command/world capabilities may not report success
+  while dropping work. Null capabilities are test scaffolding or explicit rejection paths, not a
+  plausible production configuration.
+- C1 host/queue state must be classified honestly. Pending ingress persists between ticks and is not
+  `TickScratch`; cumulative diagnostic counters are not scratch either. An unbound or zero-system
+  host must fail loudly, invalid elapsed time must be rejected, and a pipeline exception must latch a
+  fatal state rather than incrementing the tick and trying the partially-mutated tick again.
+- C2 may not turn missing stable collider identity into a plausible query result. A sentinel that
+  sorts last still lets gameplay ignore a physically nearer unknown collider and is cross-process
+  order-dependent when two unknowns tie. Scene registration must prevent this; a runtime occurrence
+  is a named fatal/query failure. Shape-hit distance must reject negatives, and no default-constructed
+  config may silently substitute an unmeasured query quantum.
+- No worker chooses an attachment quantum before the B2-2 artifact supports it.
+- The interrupted B2-2 proposal remains test-only and deliberately produces one of five typed
+  decisions, including `instrument_inadequate_replica_fidelity`; it contains no measured quantum.
+  Its stale claim that Unity MCP targets another project is false for the live environment — the
+  connected instance is `Tarsiege-URP@47449e40`. Integrate it only after C1, run it in Unity, and
+  accept a quantum only from the emitted artifact after the transition and fidelity gates pass.
+- No local/transcoded run is promoted to native Linux performance evidence.
+- The staged R1 release ledger is independently green (35/35 tests; 63 gates parsed), but R2 is a
+  ratchet rather than proof of stripping: `--no-baseline` reports 13 current dedicated-server
+  violations. All are in `Tarsiege.Networking`: a Cinemachine reference, camera/audio/renderer
+  ownership code in `NetworkPlayerOwnership`, and transitive URP/InputSystem/AnimationRigging through
+  Runtime. Phase G cannot call server stripping complete until those 13 reach zero; accepting their
+  baseline only prevents regression.
+
+## Acceptance queue
+
+1. Close C4 boundary findings, required session-capability injection, production lifecycle/event
+   wiring, pumps, PlayMode coverage, and deployable migration through one Unity-writer lane.
+2. Canonical manifest closure: permanent collider IDs, content coverage, generated golden, common
+   runtime binding, and mismatch rejection. This also closes C1's shipping-scene composition gate.
+3. Freeze the C2/C3/C4 simulation surface, then consciously bump the protocol and regenerate A2-006
+   goldens/history. Do not bless the current fingerprint early.
+4. `StructureShatter` hardening through Unity MCP and focused tests.
+5. C5 then C6; B2/D prediction only after the aggregate and experiment gates.
+6. E/F/G runtime integration, real native/scale evidence, server-strip zero, and final adversarial audit.

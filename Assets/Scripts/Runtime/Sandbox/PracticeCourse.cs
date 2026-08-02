@@ -22,6 +22,19 @@ namespace Tarsiege
         public static event Action<float> CourseFinished;
         public static event Action CourseStarted;
 
+        /// <summary>
+        /// Domain reload is disabled, so these keep the previous play session's HUD, ghost
+        /// recorder and progression hooks subscribed. A run in session two would post its
+        /// split times to session one's dead listeners as well as its own.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            GateReached = null;
+            CourseFinished = null;
+            CourseStarted = null;
+        }
+
         int _nextGate;
         bool _running;
         float _startTime;

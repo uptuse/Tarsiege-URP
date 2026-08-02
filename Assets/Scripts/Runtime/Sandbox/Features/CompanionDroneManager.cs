@@ -50,7 +50,7 @@ namespace Tarsiege
                 var current = RegistryOf<PlayerAvatar>.Items.Count > 0
                     ? RegistryOf<PlayerAvatar>.Items[0] : null;
                 if (current != null)
-                    _drone.Initialize(current, FindFirstObjectByType<PingSystem>());
+                    _drone.Initialize(current, FindAnyObjectByType<PingSystem>());
             }
 
             // Detect death (Health destroyOnDeath destroys the body).
@@ -97,7 +97,7 @@ namespace Tarsiege
 
             _drone = body.GetComponent<CompanionDrone>();
             if (_drone == null) _drone = body.AddComponent<CompanionDrone>();
-            _drone.Initialize(avatar, FindFirstObjectByType<PingSystem>());
+            _drone.Initialize(avatar, FindAnyObjectByType<PingSystem>());
             _summoned = true;
 
             ApplyDroneSkin(body);

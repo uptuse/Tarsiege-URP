@@ -1,0 +1,340 @@
+// PROPOSED — target path: Assets/Tests/EditMode/SimQueryOrderingTests.cs
+// Owner: C2 (new file). Assembly: Tarsiege.Tests.EditMode.
+// NOT RUN — see README.proposed.md "What has and has not been verified".
+//
+// These are the §C6 ordering tests, and they are deliberately engine-free: every one of
+// them builds SimQueryHit values by hand. No GameObject, no PhysicsScene, no domain
+// reload. That is not a performance choice — it is what makes them able to plant a
+// scenario PhysX will not produce on demand, such as two hits at exactly equal quantized
+// distance, or a nearest hit delivered last.
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using NUnit.Framework;
+using Tarsiege.Simulation;
+using UnityEngine;
+
+namespace Tarsiege.Tests.Simulation
+{
+    public sealed class SimQueryOrderingTests
+    {
+        const ushort Millimetre = 1;
+
+        static SimQueryHit Hit(uint colliderId, uint quantizedDistance) =>
+            new SimQueryHit(
+                new StableColliderId(colliderId),
+                default,
+                SimColliderClass.StaticLevel,
+                quantizedDistance,
+                new SimVec3(0f, 0f, 0f),
+                new SimVec3(0f, 1f, 0f));
+
+        static uint[] Ids(SimQueryHit[] hits, int count)
+        {
+            var ids = new uint[count];
+            for (int i = 0; i < count; i++) ids[i] = hits[i].ColliderId.Value;
+            return ids;
+        }
+
+        // ------------------------------------------------------------------ ordering
+
+        /// <summary>
+        /// §C6's tie-break, planted in both insertion orders.
+        ///
+        /// One direction passing proves nothing: a comparator that ignored the ID entirely
+        /// would still leave an already-sorted array alone. Both directions producing the
+        /// same output is the actual claim.
+        /// </summary>
+        [Test]
+        public void TiedDistancesBreakOnStableColliderId()
+        {
+            var ascending = new[] { Hit(7, 1000), Hit(19, 1000), Hit(42, 1000) };
+            var descending = new[] { Hit(42, 1000), Hit(19, 1000), Hit(7, 1000) };
+
+            SimQueryOrdering.Sort(ascending, ascending.Length);
+            SimQueryOrdering.Sort(descending, descending.Length);
+
+            Assert.That(Ids(ascending, 3), Is.EqualTo(new uint[] { 7, 19, 42 }));
+            Assert.That(Ids(descending, 3), Is.EqualTo(new uint[] { 7, 19, 42 }),
+                "the tie-break must not depend on the order PhysX delivered the hits in");
+        }
+
+        /// <summary>
+        /// MULTIPLAYER_C_EXECUTION_MAP.md §2/C2 failure mode (a), directly: "the ordering
+        /// test must include a case where quantized distances legitimately differ by one".
+        ///
+        /// The hit with the LARGER collider ID is placed at the SMALLER distance, so a
+        /// comparator that had promoted the ID to the primary key would order them
+        /// backwards. Distance must win whenever distance differs at all.
+        /// </summary>
+        [Test]
+        public void QuantizedDistancesThatDifferByOneDoNotTie()
+        {
+            var hits = new[] { Hit(1, 1001), Hit(999, 1000) };
+
+            SimQueryOrdering.Sort(hits, hits.Length);
+
+            Assert.That(Ids(hits, 2), Is.EqualTo(new uint[] { 999, 1 }),
+                "one quantized unit of separation is real separation; the ID is a tie-break, not a key");
+        }
+
+        /// <summary>
+        /// Two unregistered hits in one band cannot be ordered — they carry the same
+        /// reserved ID — so the sort must at least be stable and leave them in delivery
+        /// order. An unstable sort would make the result depend on how many other hits
+        /// happened to be in the buffer, which is the difference between a degraded answer
+        /// and a random one.
+        /// </summary>
+        [Test]
+        public void UnorderableUnregisteredHitsKeepDeliveryOrder()
+        {
+            uint unregistered = SimQueryOrdering.UnregisteredCollider.Value;
+
+            // Distinguishable only by their normals, because their IDs are identical.
+            var first = new SimQueryHit(
+                new StableColliderId(unregistered), default, SimColliderClass.StaticLevel,
+                500, new SimVec3(0f, 0f, 0f), new SimVec3(1f, 0f, 0f));
+            var second = new SimQueryHit(
+                new StableColliderId(unregistered), default, SimColliderClass.StaticLevel,
+                500, new SimVec3(0f, 0f, 0f), new SimVec3(0f, 0f, 1f));
+
+            var hits = new[] { first, second, Hit(3, 100) };
+            SimQueryOrdering.Sort(hits, hits.Length);
+
+            Assert.That(hits[0].ColliderId.Value, Is.EqualTo(3u), "the registered nearer hit sorts first");
+            Assert.That(hits[1].Normal.X, Is.EqualTo(1f), "delivery order preserved among equals");
+            Assert.That(hits[2].Normal.Z, Is.EqualTo(1f), "delivery order preserved among equals");
+        }
+
+        /// <summary>
+        /// The sentinel sorts last within its band, so a registry hole never displaces a
+        /// registered collider from the nearest-hit slot that gameplay actually reads.
+        /// </summary>
+        [Test]
+        public void UnregisteredSentinelSortsLastWithinItsBand()
+        {
+            var hits = new[]
+            {
+                Hit(SimQueryOrdering.UnregisteredCollider.Value, 250),
+                Hit(4, 250)
+            };
+
+            SimQueryOrdering.Sort(hits, hits.Length);
+
+            Assert.That(hits[0].ColliderId.Value, Is.EqualTo(4u));
+            Assert.That(hits[1].ColliderId.Value, Is.EqualTo(SimQueryOrdering.UnregisteredCollider.Value));
+        }
+
+        // ------------------------------------------------------------------ overflow
+
+        /// <summary>
+        /// Overflow returns the closest hits, in order, and says that it truncated.
+        /// </summary>
+        [Test]
+        public void OverflowIsDeterministicAndReported()
+        {
+            var scratch = new[] { Hit(1, 400), Hit(2, 100), Hit(3, 300), Hit(4, 200) };
+            var results = new SimQueryHit[2];
+
+            int written = SimQueryOrdering.SelectOrdered(
+                scratch, scratch.Length, results, resultLimit: 2, overflowed: out bool overflowed);
+
+            Assert.That(written, Is.EqualTo(2));
+            Assert.That(overflowed, Is.True);
+            Assert.That(Ids(results, 2), Is.EqualTo(new uint[] { 2, 4 }), "closest first");
+        }
+
+        /// <summary>
+        /// MULTIPLAYER_C_EXECUTION_MAP.md §2/C2 failure mode (c), planted: "RaycastAll
+        /// overflow silently truncates the nearest hits if the buffer fills before sorting
+        /// — the implementation must select-then-sort, not sort-a-truncated-set."
+        ///
+        /// The nearest hit is placed LAST in delivery order and the result buffer holds
+        /// one. An implementation that truncated before ordering would return collider 1 at
+        /// distance 900. Returning collider 9 at distance 10 is the whole point of the
+        /// mechanism.
+        /// </summary>
+        [Test]
+        public void NearestHitSurvivesOverflowWhenDeliveredLast()
+        {
+            var scratch = new[] { Hit(1, 900), Hit(2, 800), Hit(3, 700), Hit(9, 10) };
+            var results = new SimQueryHit[1];
+
+            int written = SimQueryOrdering.SelectOrdered(
+                scratch, scratch.Length, results, resultLimit: 1, overflowed: out bool overflowed);
+
+            Assert.That(written, Is.EqualTo(1));
+            Assert.That(overflowed, Is.True);
+            Assert.That(results[0].ColliderId.Value, Is.EqualTo(9u),
+                "ordering must happen over the full candidate set, before truncation");
+        }
+
+        /// <summary>
+        /// The query's declared limit and the caller's buffer are two independent bounds,
+        /// and the smaller one wins. Neither can over-run the other.
+        /// </summary>
+        [Test]
+        public void EffectiveLimitIsTheSmallerOfBufferAndDeclaredLimit()
+        {
+            var scratch = new[] { Hit(1, 100), Hit(2, 200), Hit(3, 300) };
+
+            var roomyBuffer = new SimQueryHit[8];
+            int byDeclaredLimit = SimQueryOrdering.SelectOrdered(
+                scratch, scratch.Length, roomyBuffer, resultLimit: 2, overflowed: out _);
+            Assert.That(byDeclaredLimit, Is.EqualTo(2), "the declared limit binds when the buffer is roomy");
+
+            var tightBuffer = new SimQueryHit[1];
+            int byBuffer = SimQueryOrdering.SelectOrdered(
+                scratch, scratch.Length, tightBuffer, resultLimit: 8, overflowed: out _);
+            Assert.That(byBuffer, Is.EqualTo(1), "the buffer binds when the declared limit is roomy");
+        }
+
+        /// <summary>
+        /// A result set that exactly fills the buffer with nothing left over is not
+        /// overflow. The ISimWorldQuery contract says "a result equal to capacity signals
+        /// deterministic overflow", which conflates the two for a caller reading only the
+        /// return value — the counter is the precise signal, so it must not fire here.
+        /// </summary>
+        [Test]
+        public void ExactFitIsNotReportedAsOverflow()
+        {
+            var scratch = new[] { Hit(1, 100), Hit(2, 200) };
+            var results = new SimQueryHit[2];
+
+            int written = SimQueryOrdering.SelectOrdered(
+                scratch, scratch.Length, results, resultLimit: 2, overflowed: out bool overflowed);
+
+            Assert.That(written, Is.EqualTo(2));
+            Assert.That(overflowed, Is.False);
+        }
+
+        // -------------------------------------------------------------- quantization
+
+        /// <summary>
+        /// Monotonicity is the property the comparator rests on: quantizing must never
+        /// reorder two hits that are unambiguously at different distances. Swept over a
+        /// range that crosses many quantum boundaries, because a rounding mistake shows up
+        /// at the boundary and nowhere else.
+        /// </summary>
+        [Test]
+        public void QuantizeDistanceIsMonotone()
+        {
+            uint previous = 0;
+            for (int i = 0; i <= 20000; i++)
+            {
+                float metres = i * 0.0001f;   // 0 → 2 m in tenth-millimetre steps
+                uint quantized = SimQueryOrdering.QuantizeDistance(metres, Millimetre);
+                Assert.That(quantized, Is.GreaterThanOrEqualTo(previous),
+                    $"quantization went backwards at {metres} m");
+                previous = quantized;
+            }
+        }
+
+        /// <summary>
+        /// Sub-quantum separation ties — that is the mechanism, not a defect. Without this
+        /// the ID tie-break would never engage and float noise would keep deciding order.
+        /// </summary>
+        [Test]
+        public void SubQuantumSeparationTies()
+        {
+            uint a = SimQueryOrdering.QuantizeDistance(1.0000f, Millimetre);
+            uint b = SimQueryOrdering.QuantizeDistance(1.0002f, Millimetre);
+            Assert.That(a, Is.EqualTo(b), "0.2 mm apart at a 1 mm quantum is one band");
+
+            uint c = SimQueryOrdering.QuantizeDistance(1.0010f, Millimetre);
+            Assert.That(c, Is.GreaterThan(a), "1.0 mm apart at a 1 mm quantum is two bands");
+        }
+
+        [Test]
+        public void QuantizeDistanceRejectsValuesItCannotOrder()
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(
+                () => SimQueryOrdering.QuantizeDistance(float.NaN, Millimetre));
+            Assert.Throws<ArgumentOutOfRangeException>(
+                () => SimQueryOrdering.QuantizeDistance(float.PositiveInfinity, Millimetre));
+            Assert.Throws<ArgumentOutOfRangeException>(
+                () => SimQueryOrdering.QuantizeDistance(-0.5f, Millimetre));
+            Assert.Throws<ArgumentOutOfRangeException>(
+                () => SimQueryOrdering.QuantizeDistance(1f, 0));
+        }
+
+        /// <summary>
+        /// A default-constructed SimulationConfig — every EditMode fixture, and any code
+        /// path before a match is configured — must quantize exactly as the shipping
+        /// default does, or fixtures quietly run under a second set of ordering rules.
+        /// </summary>
+        [Test]
+        public void DefaultConfigFallsBackToTheDeclaredQuantum()
+        {
+            SimulationConfig unconfigured = default;
+
+            Assert.That(unconfigured.DistanceQuantumMillimetres, Is.EqualTo(0),
+                "a struct default bypasses the constructor; that is the case being covered");
+            Assert.That(unconfigured.EffectiveDistanceQuantumMillimetres,
+                Is.EqualTo(SimQueryOrdering.DefaultDistanceQuantumMillimetres));
+        }
+
+        [Test]
+        public void ConfiguredQuantumIsCarriedAndZeroIsRejected()
+        {
+            var config = new SimulationConfig(
+                SimulationProtocol.Version,
+                SimulationProtocol.AuthoritativeTickRate,
+                SimulationProtocol.MovementSubsteps,
+                matchSeed: 99UL,
+                contentHash: default,
+                distanceQuantumMillimetres: 5);
+
+            Assert.That(config.EffectiveDistanceQuantumMillimetres, Is.EqualTo(5));
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => new SimulationConfig(
+                SimulationProtocol.Version,
+                SimulationProtocol.AuthoritativeTickRate,
+                SimulationProtocol.MovementSubsteps,
+                matchSeed: 99UL,
+                contentHash: default,
+                distanceQuantumMillimetres: 0));
+        }
+
+        // ------------------------------------------------------ the instance-ID ban
+
+        /// <summary>
+        /// §C6: "Never sort by Unity instance ID — it is not a cross-process identity."
+        ///
+        /// <para>A source scan rather than a behavioural test, because the failure this
+        /// guards against is a future edit, not current behaviour. Reflection cannot see
+        /// it: <c>GetInstanceID</c> leaves no trace in a type's public surface, and by the
+        /// time it changes an ordering the symptom is a divergence measured three phases
+        /// later.</para>
+        ///
+        /// <para><b>The vacuity guard is the important half.</b> A scan that finds no files
+        /// reports success identically to a scan that finds clean files — the exact
+        /// false-green MULTIPLAYER_C_EXECUTION_MAP.md §3.2 warns about for test filters
+        /// ("a filter that matches nothing returns 0 failed"). So the file count is
+        /// asserted before the content is.</para>
+        /// </summary>
+        [Test]
+        public void NeverSortsByInstanceId()
+        {
+            string root = Path.Combine(Application.dataPath, "Scripts", "SimulationUnity");
+            Assert.That(Directory.Exists(root), Is.True,
+                $"{root} does not exist; this test would otherwise pass by scanning nothing");
+
+            string[] sources = Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories);
+            Assert.That(sources.Length, Is.GreaterThanOrEqualTo(4),
+                "expected at least SimColliderAuthoring, SimColliderRegistry, " +
+                "UnityPhysicsWorldQuery and SimQueryMetrics; a short list means the scan " +
+                "is pointed at the wrong place");
+
+            var offenders = new List<string>();
+            for (int i = 0; i < sources.Length; i++)
+                if (File.ReadAllText(sources[i]).Contains("GetInstanceID"))
+                    offenders.Add(Path.GetFileName(sources[i]));
+
+            Assert.That(offenders, Is.Empty,
+                "§C6: an instance ID is not a cross-process identity, so it may not reach " +
+                "the ordering path — found in: " + string.Join(", ", offenders));
+        }
+    }
+}

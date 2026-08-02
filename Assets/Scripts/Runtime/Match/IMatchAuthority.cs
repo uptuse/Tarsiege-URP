@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 namespace Tarsiege
@@ -40,8 +41,24 @@ namespace Tarsiege
     {
         static IMatchAuthority _current = new LocalMatchAuthority();
 
+        /// <summary>
+        /// Raised whenever the authority is swapped. RespawnManager listens so it can
+        /// retire the offline avatar the moment a session takes over — script execution
+        /// order between GameBootstrap.Start and the session object's Start is undefined,
+        /// and the player can also press HOST mid-session, so reacting to the transition
+        /// covers every ordering instead of one.
+        /// </summary>
+        public static event Action<IMatchAuthority> Changed;
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        static void ResetStatics() => Reset();
+        static void ResetStatics()
+        {
+            // Drop subscribers before restoring the default. With domain reload disabled
+            // the delegate survives into the next play session and would fire into dead
+            // objects. Same contract as LocalPlayerContext.Reset().
+            Changed = null;
+            _current = new LocalMatchAuthority();
+        }
 
         public static IMatchAuthority Current => _current;
 
@@ -49,9 +66,19 @@ namespace Tarsiege
         public static bool IsNetworked => _current.IsNetworked;
 
         /// <summary>Null restores the offline default rather than leaving a hole.</summary>
-        public static void Set(IMatchAuthority authority) =>
-            _current = authority ?? new LocalMatchAuthority();
+        public static void Set(IMatchAuthority authority)
+        {
+            var next = authority ?? new LocalMatchAuthority();
+            if (ReferenceEquals(next, _current)) return;
+            _current = next;
+            Changed?.Invoke(_current);
+        }
 
-        public static void Reset() => _current = new LocalMatchAuthority();
+        /// <summary>
+        /// Restore the offline default. Always allocates and therefore always fires
+        /// Changed: a session shutdown must be observable, or RespawnManager never
+        /// learns it may spawn locally again.
+        /// </summary>
+        public static void Reset() => Set(new LocalMatchAuthority());
     }
 }

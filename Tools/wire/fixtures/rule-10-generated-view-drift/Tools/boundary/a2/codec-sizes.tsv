@@ -1,0 +1,13 @@
+# Fixture A2 codec-sizes table. E1-010 asserts the registry generates exactly this.
+#
+# Format: type <TAB> bytes <TAB> bitpacked <TAB> note
+
+type	bytes	bitpacked	note
+
+bool	0	1	one bit in a struct, one byte as an RPC parameter
+byte	1	0	unsigned 8-bit
+ushort	2	0	unsigned 16-bit, little-endian
+uint	2	0	unsigned 32-bit, little-endian
+float	4	0	IEEE-754 binary32, little-endian
+Angle16	2	0	fixture-only: a quantized angle. Sixteen bits, so the two-column codec-sizes view can represent it.
+RpcParams	0	0	declared in a signature, never serialized

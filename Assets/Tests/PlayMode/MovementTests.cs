@@ -1,4 +1,5 @@
 using System.Collections;
+using System.IO;
 using NUnit.Framework;
 using Tarsiege;
 using UnityEngine;
@@ -89,17 +90,23 @@ namespace Tarsiege.Tests
             _motor.skiHeld = true; // LeftShift = ski
             float lastSpeed = 0f;
             int decreases = 0;
+            int detaches = 0;
             for (int frame = 0; frame < 240; frame++) // 4 s at 60 Hz
             {
                 yield return null;
                 float speed = _motor.Speed;
                 if (frame > 30 && speed < lastSpeed - 0.5f) decreases++;
+                if (frame > 30 && !_motor.Attached) detaches++;
                 lastSpeed = speed;
             }
 
             Assert.Greater(lastSpeed, 30f, "skiing 4 s down a 30° slope should reach ~10 m/s² gain");
             Assert.Less(lastSpeed, 55f, "ski gain should stay in the physical envelope");
-            Assert.LessOrEqual(decreases, 6, "speed should climb monotonically while skiing downhill");
+            // A dead-flat ramp has no curvature to launch off, so the surface constraint
+            // must hold for the entire run and speed must climb strictly. The old tolerance
+            // here was six drops — that slack WAS the ski chatter, written into the gate.
+            Assert.Zero(detaches, "the ski constraint must not detach on a dead-flat ramp");
+            Assert.Zero(decreases, "speed should climb monotonically while skiing downhill");
         }
 
         [UnityTest]
@@ -256,6 +263,129 @@ namespace Tarsiege.Tests
 
             float hSpeed = MathsUtil.Horizontal(_motor.Velocity).magnitude;
             Assert.Greater(hSpeed, 39.2f, "air should not bleed horizontal momentum (<2% loss)");
+        }
+
+        [UnityTest]
+        public IEnumerator JetpackPhaseFour_AllFourSkiInputsStayGroundCoupledAndFinite()
+        {
+            BuildRamp(0f);
+            var prefab = Resources.Load<GameObject>("Prefabs/Player/Player");
+            Assert.IsNotNull(prefab, "forged Player prefab missing");
+            _player = Object.Instantiate(prefab, new Vector3(0f, 1.5f, 0f),
+                Quaternion.identity);
+            _motor = _player.GetComponent<PlayerMotor>();
+            _energy = _player.GetComponent<EnergyPool>();
+            var relay = _player.GetComponent<PlayerInputRelay>();
+            // PlayerMotor intentionally reads the relay even while that component is
+            // disabled, so remove it to give this deterministic test direct input.
+            if (relay != null) Object.Destroy(relay);
+            var motion = _player.GetComponent<JetpackMotionState>();
+            var controller = _player.GetComponent<JetpackVisualController>();
+            var cameraMode = _player.GetComponent<CameraModeController>();
+            Assert.IsNotNull(motion);
+            Assert.IsNotNull(controller);
+            Assert.IsNotNull(cameraMode);
+
+            for (int i = 0; i < 45; i++) yield return null;
+            Assert.IsTrue(_motor.Grounded);
+            cameraMode.SetMode(true);
+            _motor.skiHeld = true;
+
+            Vector2[] inputs =
+            {
+                Vector2.up, Vector2.right, Vector2.down, Vector2.left
+            };
+            foreach (Vector2 input in inputs)
+            {
+                for (int frame = 0; frame < 42; frame++)
+                {
+                    _motor.moveInput = input;
+                    _motor.skiHeld = true;
+                    yield return null;
+                }
+
+                Assert.AreEqual(JetpackPosture.Ski, motion.Current.posture,
+                    "Ski posture dropped for input " + input);
+                int emittingMainRibbons = 0;
+                foreach (RibbonTrail ribbon in controller.JetpackRoot
+                             .GetComponentsInChildren<RibbonTrail>(true))
+                    if (!ribbon.VortexMode && ribbon.Emitting &&
+                        ribbon.LivePointCount > 0)
+                        emittingMainRibbons++;
+                Assert.AreEqual(4, emittingMainRibbons,
+                    "All four long ribbons must remain live while skiing.");
+                Assert.IsNotNull(motion.Current.nozzleGroundProx);
+                Assert.AreEqual(4, motion.Current.nozzleGroundProx.Length);
+                Assert.Greater(Mathf.Max(
+                        Mathf.Max(motion.Current.nozzleGroundProx[0],
+                            motion.Current.nozzleGroundProx[1]),
+                        Mathf.Max(motion.Current.nozzleGroundProx[2],
+                            motion.Current.nozzleGroundProx[3])),
+                    0f, "No nozzle saw the ground for input " + input);
+
+                Transform root = controller.JetpackRoot;
+                Assert.IsTrue(IsFinite(root.localRotation));
+                foreach (string corner in new[] { "UL", "UR", "LL", "LR" })
+                {
+                    Transform pivot = FindDeep(root, "JetPivot_" + corner);
+                    Assert.IsNotNull(pivot);
+                    Assert.IsTrue(IsFinite(pivot.localPosition));
+                    Assert.IsTrue(IsFinite(pivot.localRotation));
+                }
+
+                if (input == Vector2.right)
+                    CaptureJetpack(_player.transform,
+                        "phase4_right_carve.png");
+                else if (input == Vector2.left)
+                    CaptureJetpack(_player.transform,
+                        "phase4_left_carve.png");
+            }
+        }
+
+        static void CaptureJetpack(Transform player, string fileName)
+        {
+            string folder = Path.Combine(Application.dataPath,
+                "Screenshots", "JetpackPhase4");
+            Directory.CreateDirectory(folder);
+            var cameraGo = new GameObject("Phase4CaptureCamera");
+            var camera = cameraGo.AddComponent<Camera>();
+            var target = new RenderTexture(1280, 720, 24,
+                RenderTextureFormat.ARGB32);
+            var image = new Texture2D(1280, 720, TextureFormat.RGB24, false);
+            camera.clearFlags = CameraClearFlags.Skybox;
+            camera.fieldOfView = 42f;
+            camera.transform.position = player.TransformPoint(
+                new Vector3(0f, 1.95f, -4.2f));
+            camera.transform.LookAt(player.TransformPoint(
+                new Vector3(0f, 1.35f, 0f)), Vector3.up);
+            camera.targetTexture = target;
+            camera.Render();
+            RenderTexture previous = RenderTexture.active;
+            RenderTexture.active = target;
+            image.ReadPixels(new Rect(0f, 0f, 1280f, 720f), 0, 0, false);
+            image.Apply(false, false);
+            File.WriteAllBytes(Path.Combine(folder, fileName), image.EncodeToPNG());
+            RenderTexture.active = previous;
+            camera.targetTexture = null;
+            target.Release();
+            Object.DestroyImmediate(image);
+            Object.DestroyImmediate(target);
+            Object.DestroyImmediate(cameraGo);
+        }
+
+        static bool IsFinite(Vector3 value) =>
+            float.IsFinite(value.x) && float.IsFinite(value.y) &&
+            float.IsFinite(value.z);
+
+        static bool IsFinite(Quaternion value) =>
+            float.IsFinite(value.x) && float.IsFinite(value.y) &&
+            float.IsFinite(value.z) && float.IsFinite(value.w);
+
+        static Transform FindDeep(Transform root, string name)
+        {
+            foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
+                if (child.name == name) return child;
+            return null;
         }
     }
 }

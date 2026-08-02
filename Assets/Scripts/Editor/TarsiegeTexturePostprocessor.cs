@@ -32,6 +32,48 @@ namespace Tarsiege.EditorBuild
         {
             string path = assetPath.Replace('\\', '/');
 
+            // Derived SunGraphica UI art. Governed separately from every /Textures/ rule
+            // below because UI is drawn roughly 1:1 on a screen-aligned quad rather than
+            // sampled across a surface, so the surface-shading assumptions do not apply.
+            //
+            // Mips OFF for two independent reasons, and the second is the one that bites:
+            // UI Toolkit's dynamic atlas EXCLUDES mipmapped textures, so leaving mips on
+            // silently costs one extra draw call per skinned element. Crispness is the
+            // lesser reason.
+            //
+            // Bilinear, not Point: this is smooth vector-derived outline art scaled by the
+            // panel's reference-resolution match, so it lands on non-integer scales where
+            // Point aliases visibly. Point is for pixel art; this is not pixel art.
+            //
+            // Uncompressed under 256²: one-pixel outline strokes on alpha are the
+            // pathological case for BC block compression and ring visibly on every icon.
+            // The threshold exists so the larger frames still compress.
+            if (path.StartsWith("Assets/Resources/UI/Skin/"))
+            {
+                importer.textureType = TextureImporterType.Default;
+                importer.sRGBTexture = true;
+                importer.alphaSource = TextureImporterAlphaSource.FromInput;
+                importer.alphaIsTransparency = true;   // else the halo bleeds black under bilinear
+                importer.mipmapEnabled = false;
+                importer.filterMode = UnityEngine.FilterMode.Bilinear;
+                importer.wrapMode = UnityEngine.TextureWrapMode.Clamp;   // Repeat destroys 9-slice edges
+                importer.npotScale = TextureImporterNPOTScale.None;      // a rescale would move slice borders
+                importer.anisoLevel = 0;                                 // screen-aligned; aniso is waste
+
+                // Keyed off the forge's naming rather than the source dimensions: the
+                // width/height accessor on TextureImporter is internal, and a rule that
+                // reads the file would run before the file is imported. UiSkinForge names
+                // every icon "icon_*", and icons are the small-alpha-detail case that must
+                // stay uncompressed; frames, buttons and bars are large and compress fine.
+                bool icon = path.Contains("/icon_");
+                importer.maxTextureSize = icon ? 256 : 1024;
+                importer.textureCompression = icon
+                    ? TextureImporterCompression.Uncompressed
+                    : TextureImporterCompression.CompressedHQ;
+                importer.compressionQuality = 100;
+                return true;
+            }
+
             // The FaxLab robot pack authors its own import settings correctly and the
             // suffix rules below would get several of them WRONG — "_paintmask" does
             // not contain the substring "_mask", so Paintmask/Wearmask/Metallic/

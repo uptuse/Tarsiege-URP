@@ -1,0 +1,12 @@
+# PLANTED VIOLATION (A2-007): SubmitDemoRpc declares max_size_bytes 0.
+#
+# A2-006 fires too, and correctly: the declared maximum is part of the protocol
+# surface, exactly as ProtocolMessageRegistry.GoldenSchemaDigest() folds
+# MaximumSizeBytes into the digest a session negotiates on. Everything else in this
+# file matches the valid tree, so those two codes are the whole consequence of the
+# single planted edit.
+
+message_id	member	max_size_bytes	delivery	schema_fingerprint	note
+
+1	DemoOwnership.SubmitDemoRpc	0	Unreliable	fb0a87c48ea92ad4	fixture client command
+2	DemoOwnership.AckDemoRpc	64	Reliable	b860e9f226cb8ab1	fixture server acknowledgement

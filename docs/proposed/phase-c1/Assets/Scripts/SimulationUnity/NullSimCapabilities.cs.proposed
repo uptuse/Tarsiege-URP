@@ -1,0 +1,114 @@
+using System;
+using System.Collections.Generic;
+using Tarsiege.Simulation;
+
+namespace Tarsiege.SimulationUnity
+{
+    /// <summary>
+    /// A world query that finds nothing. C2 replaces it with <c>UnityPhysicsWorldQuery</c>.
+    ///
+    /// Returning zero is honest here and dangerous later, so it counts: a system that
+    /// silently depends on world queries will show a query count of zero rather than a
+    /// plausible-looking wrong answer.
+    /// </summary>
+    public sealed class NullSimWorldQuery : ISimWorldQuery
+    {
+        public long QueryCount { get; private set; }
+
+        public int Raycast(in SimRaycastQuery query, SimQueryHit[] results)
+        {
+            if (results == null) throw new ArgumentNullException(nameof(results));
+            QueryCount++;
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// Applies every lifecycle request and never reports a duplicate. C4 replaces it with
+    /// <c>EntityLifecycleService</c>, which is where idempotence actually gets built.
+    /// </summary>
+    public sealed class NullEntityLifecycle : IEntityLifecycle
+    {
+        public long RequestCount { get; private set; }
+
+        public EntityLifecycleResult Apply(in EntityLifecycleRequest request)
+        {
+            RequestCount++;
+            return new EntityLifecycleResult(true, false, request.Entity, string.Empty);
+        }
+    }
+
+    /// <summary>Counts mutation notifications. C3's adapters give this a real consumer.</summary>
+    public sealed class NullSimMutationSink : ISimMutationSink
+    {
+        public long MutationCount { get; private set; }
+
+        public void ComponentMutated(EntityId entity, ComponentTypeId component) => MutationCount++;
+    }
+
+    /// <summary>
+    /// Drops events. C4's <c>CommittedEventLog</c> replaces it.
+    ///
+    /// It deliberately does NOT buffer: a buffer nothing drains is a leak, and a leak in
+    /// the null object is the kind of thing that gets found in a soak test months later.
+    /// </summary>
+    public sealed class NullSimEventSink : ISimEventSink
+    {
+        public long EventCount { get; private set; }
+
+        public void Emit(in SimulationEvent simulationEvent) => EventCount++;
+    }
+
+    /// <summary>
+    /// Accumulates counters in memory. Used by tests and by any process with no Runtime
+    /// diagnostics bridge bound; the shipping host binds a bridge that forwards overrun to
+    /// <c>SimulationDiagnostics</c>.
+    /// </summary>
+    public sealed class CountingSimDiagnostics : ISimDiagnostics
+    {
+        readonly Dictionary<ushort, long> _counters = new Dictionary<ushort, long>();
+
+        public long TraceCount { get; private set; }
+
+        public void Counter(ushort metricId, long delta)
+        {
+            _counters.TryGetValue(metricId, out long current);
+            _counters[metricId] = current + delta;
+        }
+
+        public void Trace(ushort traceId, EntityId entity, long value) => TraceCount++;
+
+        public long Total(ushort metricId)
+        {
+            _counters.TryGetValue(metricId, out long current);
+            return current;
+        }
+
+        public void Reset()
+        {
+            _counters.Clear();
+            TraceCount = 0;
+        }
+    }
+
+    /// <summary>
+    /// Accepts commands and drops them. Bound when no avatar applier exists yet, so the
+    /// ingest system is never constructed with a null applier and the queue is never left
+    /// filling up behind a drain that does not happen.
+    /// </summary>
+    public sealed class NullSimCommandApplier : ISimCommandApplier
+    {
+        public long AppliedCount { get; private set; }
+
+        public void ApplyCommand(in SimPlayerCommand command) => AppliedCount++;
+    }
+
+    /// <summary>An actor set with no actors. The host ticks; nothing moves.</summary>
+    public sealed class EmptySimMovementActorSet : ISimMovementActorSet
+    {
+        public int Count => 0;
+
+        public ISimMovementActor Actor(int index) =>
+            throw new ArgumentOutOfRangeException(nameof(index));
+    }
+}

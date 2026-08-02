@@ -37,7 +37,7 @@ namespace Tarsiege
             _nextCheck = Time.unscaledTime + 0.5f;
 
             var controllers = FindObjectsByType<ViewmodelController>(
-                FindObjectsInactive.Include, FindObjectsSortMode.None);
+                FindObjectsInactive.Include);
             foreach (var vmc in controllers)
                 Ensure(vmc);
         }

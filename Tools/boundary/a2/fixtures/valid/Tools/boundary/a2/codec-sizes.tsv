@@ -1,0 +1,40 @@
+# codec-sizes.tsv — the wire size of a type, in bytes.
+#
+# Used by two rules, both arithmetic rather than opinion:
+#
+#   A2-006  the packed size of PlayerMovementState's fields must equal
+#           PlayerMovementStateCodec.ByteSize and the length of the golden vectors.
+#           Adding a field without updating the codec fails.
+#   A2-007  an RPC's declared max_size_bytes must cover its declared parameters.
+#
+# An unknown type is an ERROR, not a zero. A gate that silently sized an unrecognised
+# parameter at nothing would pass exactly the change it exists to catch, so a new type
+# has to be given a size here before it can go on the wire.
+#
+# bitpacked=1 means the value contributes bits rather than bytes, and the two callers
+# round differently on purpose: PlayerMovementStateCodec.PackFlags packs five bools
+# into one shared byte, while a Netcode RPC parameter gets its own byte. A2-006 sums
+# the bits and rounds once; A2-007 bills one byte each.
+#
+# Format: type <TAB> bytes <TAB> bitpacked <TAB> note
+
+type	bytes	bitpacked	note
+
+bool	0	1	one bit; shared inside a struct, one byte as an RPC parameter
+byte	1	0	unsigned 8-bit
+sbyte	1	0	signed 8-bit
+short	2	0	signed 16-bit, little-endian
+ushort	2	0	unsigned 16-bit, little-endian
+char	2	0	UTF-16 code unit
+int	4	0	signed 32-bit, little-endian
+uint	4	0	unsigned 32-bit, little-endian
+float	4	0	IEEE-754 binary32 bit pattern, little-endian
+long	8	0	signed 64-bit, little-endian
+ulong	8	0	unsigned 64-bit, little-endian
+double	8	0	IEEE-754 binary64 bit pattern, little-endian
+SimVec3	12	0	three float32: X then Y then Z
+SimTick	8	0	one ulong
+EntityId	8	0	one ulong
+StableContentId	4	0	one uint
+ComponentTypeId	4	0	one uint
+RpcParams	0	0	Netcode fills this from the transport; it is never serialized

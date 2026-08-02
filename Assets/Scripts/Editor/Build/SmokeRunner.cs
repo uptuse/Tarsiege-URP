@@ -42,6 +42,7 @@ namespace Tarsiege.EditorBuild
             CheckTheme();
             CheckNewResources();
             CheckArmorKits();
+            CheckUiContent();
 
             if (Failures.Count > 0)
             {
@@ -66,12 +67,12 @@ namespace Tarsiege.EditorBuild
 
         static void CheckSceneObjects()
         {
-            var terrain = UnityEngine.Object.FindFirstObjectByType<Terrain>();
+            var terrain = UnityEngine.Object.FindAnyObjectByType<Terrain>();
             Check(terrain != null && terrain.terrainData != null, "Terrain present with TerrainData");
 
             int alphaGens = 0, betaGens = 0;
             foreach (var g in UnityEngine.Object.FindObjectsByType<Generator>(
-                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+                         FindObjectsInactive.Include))
             {
                 var h = g.GetComponent<Health>();
                 if (h == null) continue;
@@ -82,7 +83,7 @@ namespace Tarsiege.EditorBuild
             Check(betaGens >= 2, "≥2 Beta generators (found " + betaGens + ")");
 
             foreach (var t in UnityEngine.Object.FindObjectsByType<BaseTurret>(
-                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+                         FindObjectsInactive.Include))
             {
                 if (t.barrel == null || t.barrel.projectile == null)
                     Fail("Turret '" + t.name + "' barrel/projectile unwired");
@@ -91,19 +92,80 @@ namespace Tarsiege.EditorBuild
             }
             Ok("Turret wiring scanned");
 
-            Check(UnityEngine.Object.FindFirstObjectByType<RespawnManager>() != null,
+            Check(UnityEngine.Object.FindAnyObjectByType<RespawnManager>() != null,
                 "RespawnManager in scene");
-            Check(UnityEngine.Object.FindFirstObjectByType<UIRouter>() != null, "UIRouter in scene");
-            Check(UnityEngine.Object.FindObjectsByType<SpawnPoint>(
-                      FindObjectsInactive.Include, FindObjectsSortMode.None).Length >= 4,
-                "≥4 spawn points");
+            Check(UnityEngine.Object.FindAnyObjectByType<UIRouter>() != null, "UIRouter in scene");
+            Check(UnityEngine.Object.FindAnyObjectByType<MenuScreen>() != null, "MenuScreen in scene");
+            Check(UnityEngine.Object.FindAnyObjectByType<MultiplayerScreen>() != null,
+                "MultiplayerScreen in scene");
+            Check(UnityEngine.Object.FindAnyObjectByType<CreditsScreen>() != null,
+                "CreditsScreen in scene");
+            Check(UnityEngine.Object.FindAnyObjectByType<ControlsScreen>() != null,
+                "ControlsScreen in scene");
+            Check(UnityEngine.Object.FindAnyObjectByType<DeathCamController>() != null,
+                "DeathCamController in scene");
+            Check(UnityEngine.Object.FindAnyObjectByType<MenuCinematicController>() != null,
+                "MenuCinematicController in scene");
 
-            var course = UnityEngine.Object.FindFirstObjectByType<PracticeCourse>();
+            // Both teams must be spawnable, with unique authored ordinals per team —
+            // an all-Alpha scene was the regression the spawn workstream started from.
+            var spawns = UnityEngine.Object.FindObjectsByType<SpawnPoint>(
+                FindObjectsInactive.Include);
+            int alphaSpawns = 0, betaSpawns = 0;
+            var seenOrdinals = new System.Collections.Generic.HashSet<long>();
+            bool ordinalsUnique = true;
+            foreach (var sp in spawns)
+            {
+                if (sp.team == Team.Alpha) alphaSpawns++;
+                else if (sp.team == Team.Beta) betaSpawns++;
+                if (sp.ordinal != 0 &&
+                    !seenOrdinals.Add(((long)sp.team << 32) | (uint)sp.ordinal))
+                    ordinalsUnique = false;
+            }
+            Check(alphaSpawns >= 4, "≥4 Alpha spawn points (" + alphaSpawns + ")");
+            Check(betaSpawns >= 4, "≥4 Beta spawn points (" + betaSpawns + ")");
+            Check(ordinalsUnique, "spawn ordinals unique per team");
+
+            var course = UnityEngine.Object.FindAnyObjectByType<PracticeCourse>();
             Check(course != null && course.gates != null && course.gates.Length == 6,
                 "PracticeCourse with 6 gates");
         }
 
         // =================================================================== resources
+
+        /// <summary>
+        /// Attribution and skin. Credits are a hard failure — they carry the CC-BY notice
+        /// into the shipped build, and every licence file in the working tree is gitignored.
+        /// The skin is a warning only: absent art is a supported look, matching how the
+        /// character prefabs degrade when CharacterFetch has not run.
+        /// </summary>
+        static void CheckUiContent()
+        {
+            var credits = Resources.Load<CreditsManifest>(TarsiegePaths.CreditsManifest);
+            if (credits == null)
+            {
+                Fail("CreditsManifest at Resources/" + TarsiegePaths.CreditsManifest
+                     + " — run ForgeCredits");
+                return;
+            }
+            Ok("CreditsManifest with " + credits.entries.Length + " entries");
+
+            // A half-filled row ships a credits screen that lies about a licence.
+            foreach (var e in credits.entries)
+            {
+                if (string.IsNullOrEmpty(e.author)) Fail("Credits entry '" + e.id + "' has no author");
+                if (string.IsNullOrEmpty(e.license)) Fail("Credits entry '" + e.id + "' has no licence");
+                if (e.requiresAttribution && string.IsNullOrEmpty(e.attribution))
+                    Fail("Credits entry '" + e.id + "' requires attribution but carries none");
+            }
+
+            var skin = Resources.Load<UiSkinManifest>(TarsiegePaths.UiSkinManifest);
+            if (skin == null || !skin.available)
+                Debug.LogWarning("[Smoke] UI skin absent — procedural Styles fallback in effect "
+                                 + "(non-fatal). See THIRD_PARTY.md to install the SunGraphica source.");
+            else
+                Ok("UI skin manifest (" + skin.entries.Length + " entries)");
+        }
 
         static void CheckResources()
         {
@@ -183,6 +245,16 @@ namespace Tarsiege.EditorBuild
                 Check(player.GetComponent<PlayerMotor>() != null &&
                       player.GetComponent<CharacterController>() != null,
                     "Player motor + controller");
+
+                // SpawnAllocator sizes its clearance capsule from constants that mirror
+                // this controller. A duplicated constant that drifts is a §C8 content
+                // hazard, so it is asserted rather than commented.
+                var cc = player.GetComponent<CharacterController>();
+                Check(cc != null &&
+                      Mathf.Approximately(cc.radius, SpawnAllocator.BodyRadius) &&
+                      Mathf.Approximately(cc.height, SpawnAllocator.BodyHeight),
+                    $"SpawnAllocator capsule matches player controller "
+                    + $"(r={SpawnAllocator.BodyRadius}, h={SpawnAllocator.BodyHeight})");
             }
 
             // UI panel settings.
@@ -207,7 +279,7 @@ namespace Tarsiege.EditorBuild
         {
             int missing = 0;
             foreach (Transform transform in UnityEngine.Object.FindObjectsByType<Transform>(
-                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+                         FindObjectsInactive.Include))
             {
                 int count = GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(
                     transform.gameObject);
@@ -256,7 +328,7 @@ namespace Tarsiege.EditorBuild
                 "ForceField_Large prefab");
 
             var powered = UnityEngine.Object.FindObjectsByType<PoweredObject>(
-                FindObjectsInactive.Include, FindObjectsSortMode.None);
+                FindObjectsInactive.Include);
             var buildings = new List<PoweredObject>();
             PoweredObject alphaHall = null;
             foreach (var p in powered)
@@ -316,7 +388,7 @@ namespace Tarsiege.EditorBuild
             // Generators actually sit inside the generator hall (local AABB).
             int gensInside = 0;
             foreach (var g in UnityEngine.Object.FindObjectsByType<Generator>(
-                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+                         FindObjectsInactive.Include))
             {
                 Vector3 l = bt.InverseTransformPoint(g.transform.position);
                 if (Mathf.Abs(l.x) <= 20f && l.z >= 4f && l.z <= 31.6f) gensInside++;
@@ -340,7 +412,7 @@ namespace Tarsiege.EditorBuild
 
             // Scene-wide budget (see MaxSceneLights/MaxSceneShadowed above).
             var all = UnityEngine.Object.FindObjectsByType<Light>(
-                FindObjectsInactive.Include, FindObjectsSortMode.None);
+                FindObjectsInactive.Include);
             int allShadowed = 0;
             foreach (var l in all)
                 if (l.shadows != LightShadows.None) allShadowed++;

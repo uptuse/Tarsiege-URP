@@ -99,7 +99,7 @@ namespace Tarsiege
             // Fallback: Beta base ↔ mid-valley toward the Alpha base.
             Vector3 beta = Vector3.zero, alpha = Vector3.zero;
             bool haveBeta = false, haveAlpha = false;
-            foreach (var label in FindObjectsByType<BaseLabel>(FindObjectsSortMode.None))
+            foreach (var label in FindObjectsByType<BaseLabel>())
             {
                 if (label.team == Team.Beta) { beta = label.transform.position; haveBeta = true; }
                 if (label.team == Team.Alpha) { alpha = label.transform.position; haveAlpha = true; }

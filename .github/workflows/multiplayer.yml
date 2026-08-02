@@ -1,0 +1,238 @@
+name: Multiplayer gates
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "Assets/Scripts/Networking/**"
+      - "Assets/Scripts/Runtime/Net/**"
+      - "Assets/Scripts/Runtime/Movement/**"
+      - "Assets/Scripts/Simulation/**"
+      - "Assets/Tests/**"
+      # A2-003 reads the §C11 policy out of the prefab itself, so a prefab edit can
+      # break the gate without touching a line of code.
+      - "Assets/DefaultNetworkPrefabs.asset"
+      - "Assets/Resources/Prefabs/**"
+      - "Tools/*multiplayer*"
+      - "Tools/smoke-*"
+      - "Tools/check-simulation-boundary.sh"
+      - "Tools/boundary/a2/**"
+      - ".github/workflows/multiplayer.yml"
+      - "Packages/**"
+      - "ProjectSettings/**"
+  push:
+    branches: [main]
+
+concurrency:
+  group: multiplayer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The §C9 phase-A2 guardrails. No Unity, no licence, no self-hosted runner — it is a
+  # shell and rg pass over the tree, so it finishes in seconds on a hosted runner and
+  # can be a required check on every pull request, including ones the Unity job below
+  # is far too slow to gate.
+  #
+  # The self-test runs FIRST and is not optional. A lint that reports nothing looks
+  # exactly like a lint that has quietly stopped working, and the planted fixtures are
+  # the only thing separating the two. If the fixtures stop failing for their own
+  # reasons, the lint result that follows means nothing and the job stops here.
+  #
+  # The fixture set has two halves. The rule-* trees plant a violation and assert the
+  # EXACT set of codes it raises, so a rule that fires on the wrong tree fails just as
+  # loudly as one that stays silent. The unable-* trees break an INPUT — a missing
+  # script, a regex that will not compile, a table with no header — and assert exit 2
+  # plus the RULE COULD NOT RUN marker, because the failure mode this gate is most
+  # exposed to is not a wrong answer, it is a rule that stopped running and kept
+  # reporting OK.
+  a2-lint:
+    name: Simulation boundary lint (§C9 A2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ensure ripgrep
+        shell: bash
+        run: |
+          # Present on the standard runner image; installed here so the job does not
+          # silently depend on the image's contents. The gate refuses to fall back to
+          # grep, so a missing rg is a hard failure rather than a weaker check.
+          command -v rg >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep; }
+          rg --version | head -1
+
+      - name: Self-test (each planted fixture must fail for its own rule)
+        shell: bash
+        run: Tools/check-simulation-boundary.sh --self-test | tee a2-selftest.out
+
+      - name: Lint
+        id: lint
+        shell: bash
+        run: |
+          # --format github emits ::error annotations, so findings land on the diff.
+          # Exit 1 = findings; exit 2 = a rule could not run, which is also a failure:
+          # a rule that cannot run has not passed.
+          Tools/check-simulation-boundary.sh --format github | tee a2-lint.out
+
+      - name: Summarise
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo '### Simulation boundary — §C9 phase A2'
+            echo '```'
+            cat a2-selftest.out 2>/dev/null || echo "self-test did not run"
+            sed '/^::/d' a2-lint.out 2>/dev/null || echo "lint did not run"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload lint output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a2-boundary-lint
+          path: |
+            a2-selftest.out
+            a2-lint.out
+          if-no-files-found: warn
+
+  build:
+    name: Test and build Linux players
+    runs-on: [self-hosted, macOS]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Resolve Unity editor
+        shell: bash
+        run: |
+          version="$(awk '/^m_EditorVersion:/ { print $2; exit }' ProjectSettings/ProjectVersion.txt)"
+          editor="/Applications/Unity/Hub/Editor/$version/Unity.app/Contents/MacOS/Unity"
+          test -x "$editor"
+          echo "UNITY_EDITOR=$editor" >> "$GITHUB_ENV"
+
+      - name: Networking EditMode tests
+        shell: bash
+        run: |
+          mkdir -p Artifacts/ci
+          "$UNITY_EDITOR" -batchmode -nographics -quit -projectPath "$PWD" \
+            -runTests -testPlatform EditMode -testFilter Tarsiege.Tests.Networking \
+            -testResults Artifacts/ci/editmode.xml -logFile Artifacts/ci/editmode.log
+
+      - name: Build Linux server and client
+        shell: bash
+        run: |
+          Tools/build-multiplayer.sh server
+          Tools/build-multiplayer.sh linux-client
+          tar -czf Artifacts/ci/linux-players.tgz Builds/Linux64 Builds/Linux64Client
+
+      - name: Upload Linux players
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-players
+          path: Artifacts/ci/linux-players.tgz
+          if-no-files-found: error
+
+      - name: Upload build evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: multiplayer-build-evidence
+          path: |
+            Artifacts/ci/editmode.xml
+            Artifacts/ci/editmode.log
+            Builds/Logs/*.log
+          if-no-files-found: warn
+
+  smoke:
+    name: Native Linux smoke and short soak
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-players
+          path: Artifacts/ci
+
+      - name: Restore executable artifacts
+        shell: bash
+        run: tar -xzf Artifacts/ci/linux-players.tgz
+
+      - name: Dependency audit
+        shell: bash
+        run: |
+          file Builds/Linux64/TarsiegeServer Builds/Linux64Client/TarsiegeClient
+          ldd Builds/Linux64/TarsiegeServer
+          ldd Builds/Linux64Client/TarsiegeClient
+
+      - name: Linux smoke with packet capture
+        shell: bash
+        run: Tools/smoke-linux-server.sh --seconds 10 --pcap --out Artifacts/ci/smoke
+
+      - name: Short repeated-session soak
+        shell: bash
+        run: Tools/soak-multiplayer.sh --iterations 3 --seconds 30 --out Artifacts/ci/soak
+
+      - name: Upload runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: multiplayer-runtime-evidence
+          path: |
+            Artifacts/ci/smoke
+            Artifacts/ci/soak
+          if-no-files-found: warn
+
+  # §C9's console prerequisite: "No build counts as evidence unless console, build,
+  # test, and artifact prerequisites pass … zero unexpected errors or exceptions, plus
+  # an allowlisted and count-bounded warning baseline."
+  #
+  # REPORTING ONLY, DELIBERATELY. continue-on-error is set because
+  # Tools/boundary/a2/evidence-baseline.tsv is uncalibrated: its counts were read off a
+  # developer's accumulated Logs/Editor.log, not off a clean CI build, and they say so
+  # in the file. Gating on numbers nobody has measured would train people to raise them,
+  # which is the failure mode §C9 warns about — "train people to clear the console
+  # before measuring, which defeats the gate."
+  #
+  # This job exists to produce the measurement. Read the counts it prints, set
+  # evidence-baseline.tsv from a green build, then DELETE the continue-on-error line
+  # below and add --require-evidence. Nothing else needs to change.
+  a2-evidence:
+    name: Console evidence baseline (§C9, reporting only)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: multiplayer-build-evidence
+          path: Artifacts/ci
+
+      - name: Ensure ripgrep
+        shell: bash
+        run: command -v rg >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep; }
+
+      - name: Check the editor log against the allowlist and count baseline
+        shell: bash
+        run: |
+          Tools/check-simulation-boundary.sh \
+            --evidence-log Artifacts/ci/editmode.log | tee a2-evidence.out
+
+      - name: Summarise
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo '### Console evidence baseline (§C9) — reporting only'
+            echo '```'
+            cat a2-evidence.out 2>/dev/null || echo "check did not run"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

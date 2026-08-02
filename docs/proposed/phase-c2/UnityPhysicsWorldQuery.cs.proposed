@@ -1,0 +1,239 @@
+// PROPOSED — target path: Assets/Scripts/SimulationUnity/UnityPhysicsWorldQuery.cs
+// Owner: C2 (new file, named in MULTIPLAYER_C_EXECUTION_MAP.md §2/C2 "Files — new").
+// Assembly: Tarsiege.Simulation.Unity. Not compiled; see README.proposed.md.
+//
+// A2-009 (the C1 lint rule for this assembly) allows Physics.* and CharacterController
+// here — that is what the assembly is for — and forbids Time.*, Input, UnityEngine.Random,
+// GameEvents, NetworkManager, Instantiate and Destroy. This file uses none of the
+// forbidden set. It also contains no occurrence of the string "GetInstanceID", which
+// SimQueryOrderingTests.NeverSortsByInstanceId asserts over the whole assembly.
+
+using System;
+using Tarsiege.Simulation;
+using UnityEngine;
+
+namespace Tarsiege.SimulationUnity
+{
+    /// <summary>
+    /// <c>Vector3</c> ↔ <see cref="SimVec3"/>, in the one assembly allowed to know both.
+    ///
+    /// <para>Its own type rather than helpers hanging off the PhysX adapter: the callers
+    /// are <c>GroundProbe</c> and <c>PlayerMotor</c>, and making them reach through
+    /// <c>UnityPhysicsWorldQuery</c> for a field copy would read as a dependency on the
+    /// adapter that is not one.</para>
+    ///
+    /// <para>Both directions are field-for-field with no normalization, rounding or
+    /// validation. A conversion that quietly fixed up its input would make the value that
+    /// went in and the value that came out different in a way no call site could see.</para>
+    /// </summary>
+    public static class SimVectors
+    {
+        public static Vector3 ToUnity(in SimVec3 v) => new Vector3(v.X, v.Y, v.Z);
+        public static SimVec3 ToSim(in Vector3 v) => new SimVec3(v.x, v.y, v.z);
+    }
+
+    /// <summary>
+    /// <see cref="ISimShapeQuery"/> over PhysX.
+    ///
+    /// <para>The entire job is: cast, resolve identity through
+    /// <see cref="SimColliderRegistry"/>, order by §C6's rule, and truncate deterministically.
+    /// The interesting parts are all in what it refuses to do.</para>
+    ///
+    /// <para><b>Sort-then-truncate.</b> The cast goes into a scratch buffer sized well above
+    /// any caller's result limit, the whole scratch is ordered, and only then is the closest
+    /// prefix copied out. Casting straight into the caller's buffer would let PhysX fill it
+    /// in delivery order and drop an arbitrary subset — possibly including the nearest hit —
+    /// before anything could order it. MULTIPLAYER_C_EXECUTION_MAP.md §2/C2 failure mode (c).</para>
+    ///
+    /// <para><b>No allocation per query.</b> Both scratch buffers are allocated once, at
+    /// construction. §C15.5 requires a tick to run with bounded allocation, and a ground
+    /// probe runs five casts per avatar per substep — 1 200 casts per second per player at
+    /// 60 Hz × 2 substeps.</para>
+    ///
+    /// <para><b>Not thread-safe, deliberately.</b> The scratch buffers are instance state.
+    /// The §C3 pipeline is single-threaded by construction, and making this safe for
+    /// concurrent use would mean either locking on a per-tick hot path or allocating per
+    /// call. Each avatar that wants its own isolation constructs its own instance; the
+    /// registry is what they share.</para>
+    /// </summary>
+    public sealed class UnityPhysicsWorldQuery : ISimShapeQuery
+    {
+        /// <summary>
+        /// Scratch capacity, and why it is this large.
+        ///
+        /// <para>It bounds how many candidates ordering gets to see. Sized for the worst
+        /// realistic case rather than the typical one: a 400 m dive probe down a base-heavy
+        /// slope crosses far more colliders than a 0.65 m ground probe, and the cost of
+        /// being wrong is <see cref="SimQueryMetrics.ScratchSaturated"/> — PhysX silently
+        /// dropping candidates before ordering. 256 <c>RaycastHit</c> structs is a few
+        /// kilobytes allocated once per query object, which is not a budget worth
+        /// defending against that.</para>
+        /// </summary>
+        public const int DefaultScratchCapacity = 256;
+
+        readonly SimColliderRegistry _registry;
+        readonly ISimDiagnostics _diagnostics;
+        readonly ushort _distanceQuantumMillimetres;
+        readonly bool _dropInitialOverlaps;
+
+        readonly RaycastHit[] _physxScratch;
+        readonly SimQueryHit[] _rayScratch;
+        readonly SimShapeQueryHit[] _shapeScratch;
+
+        /// <param name="registry">Identity source. Sealed before the first tick.</param>
+        /// <param name="diagnostics">Counter sink. Required — §C4 lists diagnostics as a capability, not an option.</param>
+        /// <param name="config">Supplies the §C8-frozen distance quantum.</param>
+        /// <param name="scratchCapacity">See <see cref="DefaultScratchCapacity"/>.</param>
+        /// <param name="dropInitialOverlaps">See the remarks on <see cref="SphereCast"/>.</param>
+        public UnityPhysicsWorldQuery(
+            SimColliderRegistry registry,
+            ISimDiagnostics diagnostics,
+            in SimulationConfig config,
+            int scratchCapacity = DefaultScratchCapacity,
+            bool dropInitialOverlaps = true)
+        {
+            if (scratchCapacity <= 0) throw new ArgumentOutOfRangeException(nameof(scratchCapacity));
+
+            _registry = registry ?? throw new ArgumentNullException(nameof(registry));
+            _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
+            _distanceQuantumMillimetres = config.EffectiveDistanceQuantumMillimetres;
+            _dropInitialOverlaps = dropInitialOverlaps;
+
+            _physxScratch = new RaycastHit[scratchCapacity];
+            _rayScratch = new SimQueryHit[scratchCapacity];
+            _shapeScratch = new SimShapeQueryHit[scratchCapacity];
+        }
+
+        /// <summary>The quantum this instance was frozen with. Read by tests; never mutated.</summary>
+        public ushort DistanceQuantumMillimetres => _distanceQuantumMillimetres;
+
+        public int Raycast(in SimRaycastQuery query, SimQueryHit[] results)
+        {
+            if (results == null) throw new ArgumentNullException(nameof(results));
+
+            int found = Physics.RaycastNonAlloc(
+                SimVectors.ToUnity(query.Origin),
+                SimVectors.ToUnity(query.Direction),
+                _physxScratch,
+                query.MaxDistance,
+                unchecked((int)query.LayerMask),
+                QueryTriggerInteraction.Ignore);
+
+            ReportScratchSaturation(found);
+
+            int candidates = 0;
+            for (int i = 0; i < found; i++)
+            {
+                if (!TryBuildHit(_physxScratch[i], out SimQueryHit hit)) continue;
+                _rayScratch[candidates++] = hit;
+            }
+
+            int written = SimQueryOrdering.SelectOrdered(
+                _rayScratch, candidates, results, query.ResultLimit, out bool overflowed);
+
+            if (overflowed) _diagnostics.Counter(SimQueryMetrics.RaycastOverflow, 1);
+            return written;
+        }
+
+        /// <summary>
+        /// Swept-sphere cast, ordered by the same §C6 rule as <see cref="Raycast"/>.
+        /// </summary>
+        /// <remarks>
+        /// <para><b>The initial-overlap difference, which is the single biggest parity risk
+        /// in C2.</b> <c>Physics.SphereCast</c> — the single-hit call
+        /// <c>GroundProbe.Probe</c> uses today — does not report geometry the sphere is
+        /// already touching at the start of the sweep. <c>Physics.SphereCastNonAlloc</c>
+        /// does, as a hit with <c>distance == 0</c> and a degenerate point and normal.
+        /// Routing the probe through the non-alloc call therefore changes what it sees the
+        /// moment the capsule's probe sphere clips a surface — which, on a slope, is
+        /// routinely.</para>
+        ///
+        /// <para>A zero-distance hit would sort first, and its normal is not a surface
+        /// normal, so it would then be handed to the ski projection as the plane to project
+        /// velocity onto. That is not a subtle divergence; it is the probe returning
+        /// garbage in exactly the situation it exists for.</para>
+        ///
+        /// <para>So <paramref name="dropInitialOverlaps"/> defaults to true and this adapter
+        /// reproduces <c>Physics.SphereCast</c>'s behaviour. It is not a silent skip: each
+        /// dropped hit increments <see cref="SimQueryMetrics.InitialOverlapDropped"/>. Set it
+        /// false for the literal "every hit PhysX reported" reading — useful for a test that
+        /// wants to see the overlaps, and wrong for grounding.</para>
+        /// </remarks>
+        public int SphereCast(in SimSphereCastQuery query, SimShapeQueryHit[] results)
+        {
+            if (results == null) throw new ArgumentNullException(nameof(results));
+
+            int found = Physics.SphereCastNonAlloc(
+                SimVectors.ToUnity(query.Origin),
+                query.Radius,
+                SimVectors.ToUnity(query.Direction),
+                _physxScratch,
+                query.MaxDistance,
+                unchecked((int)query.LayerMask),
+                QueryTriggerInteraction.Ignore);
+
+            ReportScratchSaturation(found);
+
+            int candidates = 0;
+            for (int i = 0; i < found; i++)
+            {
+                RaycastHit raw = _physxScratch[i];
+
+                if (_dropInitialOverlaps && raw.distance <= 0f)
+                {
+                    _diagnostics.Counter(SimQueryMetrics.InitialOverlapDropped, 1);
+                    continue;
+                }
+
+                if (!TryBuildHit(raw, out SimQueryHit hit)) continue;
+                _shapeScratch[candidates++] = new SimShapeQueryHit(hit, raw.distance);
+            }
+
+            int written = SimQueryOrdering.SelectOrdered(
+                _shapeScratch, candidates, results, query.ResultLimit, out bool overflowed);
+
+            if (overflowed) _diagnostics.Counter(SimQueryMetrics.SphereCastOverflow, 1);
+            return written;
+        }
+
+        /// <summary>
+        /// PhysX hit to <see cref="SimQueryHit"/>. False only for a distance that cannot be
+        /// quantized, which is counted rather than thrown: <see cref="SimQueryOrdering"/>
+        /// treats a non-finite distance as a caller bug, and the caller here is PhysX, so
+        /// the exception would surface as a crash mid-tick with no actionable owner.
+        /// <see cref="SimQueryMetrics.NonFiniteHitDistance"/> should stay permanently zero;
+        /// it exists so that if it ever does not, that is a fact rather than a mystery.
+        /// </summary>
+        bool TryBuildHit(in RaycastHit raw, out SimQueryHit hit)
+        {
+            float distance = raw.distance;
+            if (float.IsNaN(distance) || float.IsInfinity(distance) || distance < 0f)
+            {
+                _diagnostics.Counter(SimQueryMetrics.NonFiniteHitDistance, 1);
+                hit = default;
+                return false;
+            }
+
+            SimColliderBinding binding = _registry.ResolveOrUnregistered(raw.collider, _diagnostics);
+
+            hit = new SimQueryHit(
+                binding.ColliderId,
+                binding.Entity,
+                binding.ColliderClass,
+                SimQueryOrdering.QuantizeDistance(distance, _distanceQuantumMillimetres),
+                SimVectors.ToSim(raw.point),
+                SimVectors.ToSim(raw.normal));
+            return true;
+        }
+
+        void ReportScratchSaturation(int found)
+        {
+            // PhysX fills the buffer in delivery order and stops. A full buffer therefore
+            // means candidates were dropped BEFORE ordering could rank them, so the nearest
+            // hit may not be among the survivors. Distinct from ordinary overflow, which
+            // drops the farthest hits after ordering and is harmless by construction.
+            if (found >= _physxScratch.Length)
+                _diagnostics.Counter(SimQueryMetrics.ScratchSaturated, 1);
+        }
+    }
+}

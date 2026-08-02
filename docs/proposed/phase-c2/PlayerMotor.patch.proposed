@@ -1,0 +1,194 @@
+PROPOSED PATCH — target file: Assets/Scripts/Runtime/Movement/PlayerMotor.cs
+Owner: C2 for these sites only. MULTIPLAYER_C_EXECUTION_MAP.md §1.3:
+
+    "Runtime/Movement/PlayerMotor.cs | C1 then C2 | ... C1 owns drive-mode entry points
+     and two stage-specific system instances; C2 owns the three cast sites
+     (:727 :771 :947). No third bundle touches PlayerMotor.cs."
+
+Anchored hunks rather than a replacement file, because the file is 993 lines and C2 owns
+about thirty of them. Apply by matching the anchor text exactly. Not applied; see
+README.proposed.md.
+
+SCOPE, AND WHY IT IS SLIGHTLY WIDER THAN THREE LINES
+----------------------------------------------------
+The three cast sites are :727, :771 and :947. Routing them changes the type that flows
+out of each — `RaycastHit` becomes `SimQueryHit` — so the two private helpers that
+receive one, `BallisticClearsSurface` and `SnapToSurface`, change signature too. Both are
+private, both are reached only from the :727 site, and neither changes behaviour: every
+read is `hit.point.y`, which becomes `hit.Point.Y`.
+
+That is the whole diff. `Tick`, the ski model, the attachment latch, the collide-and-slide
+loop and every tuning value are untouched. FixedStepEquivalenceTests and
+AttachmentDeterminismTests must pass unmodified, and there is nothing here for them to
+notice.
+
+WHY NO NEW BINDING POINT
+------------------------
+`PlayerMotor` casts through `_probe.World`, the query GroundProbe already holds, instead
+of taking its own. One binding, one place for C1's host to assign, and no way for the
+motor and its probe to end up casting against different worlds inside one tick — which
+would be a genuinely nasty bug, because the detach test and the grounding probe are meant
+to "agree on what the ground is" (GroundProbe.SampleGroundAt's own doc comment).
+
+
+HUNK 1 of 5 — the result buffer
+-------------------------------
+ANCHOR (near the bottom of the class, immediately above OnControllerColliderHit):
+
+        readonly Vector3[] _collisionNormals = new Vector3[8];
+        int _collisionNormalCount;
+
+REPLACE WITH:
+
+        readonly Vector3[] _collisionNormals = new Vector3[8];
+        int _collisionNormalCount;
+
+        // One slot, allocated once: every cast below asks for the nearest hit only, and
+        // §C15.5 bounds tick allocation. Separate from GroundProbe's buffer on purpose —
+        // the motor's detach test and the probe's normal sampler both cast within one
+        // tick, so a shared buffer would alias.
+        readonly Tarsiege.Simulation.SimQueryHit[] _groundQueryResults =
+            new Tarsiege.Simulation.SimQueryHit[1];
+
+
+HUNK 2 of 5 — the :727 site, the attached-branch ground sample
+--------------------------------------------------------------
+ANCHOR (inside Tick, in the `else if (_attached)` branch):
+
+                bool haveGround = GroundProbe.SampleGroundAt(
+                    transform.position, NearCastUp, NearCastDown, out RaycastHit groundHit);
+
+REPLACE WITH:
+
+                bool haveGround = GroundProbe.SampleGroundAt(
+                    _probe.World, _groundQueryResults,
+                    transform.position, NearCastUp, NearCastDown,
+                    out Tarsiege.Simulation.SimQueryHit groundHit);
+
+The three lines of comment above this call ("One downward cast serves both the detach test
+and the snap — same origin, same direction, same tick...") stay exactly as they are. They
+are still true, and they are the reason the two helpers below take the hit rather than
+casting again.
+
+
+HUNK 3 of 5 — the :771 site, inside BallisticClearsSurface
+-----------------------------------------------------------
+ANCHOR (the method signature and the two statements that use the hit):
+
+        bool BallisticClearsSurface(RaycastHit nowHit)
+
+REPLACE WITH:
+
+        bool BallisticClearsSurface(in Tarsiege.Simulation.SimQueryHit nowHit)
+
+ANCHOR (inside the same method):
+
+            if (!GroundProbe.SampleGroundAt(predicted, aheadCastUp, aheadCastDown,
+                    out RaycastHit aheadHit))
+                return true; // nothing under the predicted path at all
+
+REPLACE WITH:
+
+            if (!GroundProbe.SampleGroundAt(_probe.World, _groundQueryResults,
+                    predicted, aheadCastUp, aheadCastDown,
+                    out Tarsiege.Simulation.SimQueryHit aheadHit))
+                return true; // nothing under the predicted path at all
+
+NOTE — the buffer is reused inside one call, and that is safe here for a reason worth
+stating rather than assuming: `nowHit` was copied out of `_groundQueryResults` by value at
+the :727 site (SimQueryHit is a readonly struct, and `out` assigns a copy) before this
+method casts into the same buffer. If either type ever becomes a class, this aliases.
+
+ANCHOR (the two gap computations at the end of the method):
+
+            float gapNow = here.y - nowHit.point.y;
+            float gapAhead = predicted.y - aheadHit.point.y;
+
+REPLACE WITH:
+
+            float gapNow = here.y - nowHit.Point.Y;
+            float gapAhead = predicted.y - aheadHit.Point.Y;
+
+The comment above them ("Compare GAPS, not absolute heights...") is unchanged.
+
+
+HUNK 4 of 5 — SnapToSurface takes the same hit type
+----------------------------------------------------
+ANCHOR:
+
+        void SnapToSurface(RaycastHit hit, Vector3 n)
+        {
+            float gap = transform.position.y - hit.point.y;
+
+REPLACE WITH:
+
+        void SnapToSurface(in Tarsiege.Simulation.SimQueryHit hit, Vector3 n)
+        {
+            float gap = transform.position.y - hit.Point.Y;
+
+`hit.point.y` is this method's only use of the hit — verified by reading the whole method
+(PlayerMotor.cs:792-816); the rest reads `_controller`, `n` and the two snap tunings. The
+call site `SnapToSurface(groundHit, n)` needs no edit: `in` binds to an lvalue implicitly.
+
+
+HUNK 5 of 5 — the :947 site, SampleDown
+----------------------------------------
+ANCHOR:
+
+        bool SampleDown(Vector3 point, out Vector3 hitNormal)
+        {
+            hitNormal = Vector3.up;
+            if (!Physics.Raycast(point + Vector3.up * diveProbeUp, Vector3.down,
+                    out RaycastHit hit, diveProbeUp + diveProbeDown,
+                    GameLayers.GroundMask, QueryTriggerInteraction.Ignore))
+                return false;
+            hitNormal = hit.normal;
+            return true;
+        }
+
+REPLACE WITH:
+
+        bool SampleDown(Vector3 point, out Vector3 hitNormal)
+        {
+            hitNormal = Vector3.up;
+
+            // Was a bare Physics.Raycast with the same origin, direction, range, mask and
+            // trigger mode. GroundProbe.SampleGroundAt is that call, and routing through it
+            // rather than through a second hand-rolled query keeps the dive probe agreeing
+            // with the grounding probe about what the ground is — which is what the
+            // "Uses the same mask as GroundProbe" comment on SampleDiveSlope was already
+            // relying on, informally.
+            if (!GroundProbe.SampleGroundAt(_probe.World, _groundQueryResults,
+                    point, diveProbeUp, diveProbeDown,
+                    out Tarsiege.Simulation.SimQueryHit hit))
+                return false;
+
+            hitNormal = new Vector3(hit.Normal.X, hit.Normal.Y, hit.Normal.Z);
+            return true;
+        }
+
+BEHAVIOURAL EQUIVALENCE OF HUNK 5, spelled out because it is the one hunk that is not a
+mechanical type swap:
+
+    old origin    point + Vector3.up * diveProbeUp
+    new origin    SampleGroundAt(point, up: diveProbeUp, ...) computes
+                  worldPos + Vector3.up * up  — the same expression
+
+    old range     diveProbeUp + diveProbeDown
+    new range     up + down = diveProbeUp + diveProbeDown
+
+    old mask      GameLayers.GroundMask          new  the same, widened to uint
+    old triggers  QueryTriggerInteraction.Ignore  new  the same, fixed in the adapter
+    old direction Vector3.down                    new  Vector3.down
+
+Identical, term by term.
+
+
+IMPORT NOTE
+-----------
+The hunks spell out `Tarsiege.Simulation.SimQueryHit` rather than adding
+`using Tarsiege.Simulation;` at the top of the file. Fully-qualified names are uglier and
+they keep the patch to five contiguous regions with no edit to the file header — which
+matters because C1 also edits this file (`DrivenExternally`, per §1.3) and the two bundles
+rebase against each other. Whoever lands second may collapse them into a using; whoever
+lands first should not, because a header edit is the one hunk guaranteed to conflict.

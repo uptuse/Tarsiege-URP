@@ -1,0 +1,61 @@
+# vectors.tsv — the machine-readable inputs behind golden/protocol-vectors.tsv.
+#
+# §E1's gate: "the registry reproduces golden/protocol-vectors.tsv byte-for-byte from
+# declarations alone. A hand-edited golden without a matching registry change fails."
+#
+# The golden file states its inputs in prose — "Position (1.5, -2.25, 3.75); …" — which
+# a human can check and a tool cannot. This file states the same inputs as data. E1-007
+# encodes each vector from messages.tsv + fields.tsv + types.tsv + quantization.tsv and
+# asserts the bytes equal the hex in the golden, which is READ AND NEVER WRITTEN by
+# this lane. So:
+#
+#   edit the golden hex             -> E1-007 fails; the registry still encodes the old
+#                                      bytes and nothing here can be edited to agree
+#                                      without changing a declared field
+#   change a field width or order   -> E1-007 fails, and E1-008 fails too, because the
+#                                      registry fingerprint moved without a version bump
+#   change a value here             -> E1-007 fails against the frozen golden
+#
+# Every wire field of the message must have a row. A missing row is a finding, not a
+# zero-filled default: a vector that silently defaults the field somebody just added
+# proves nothing about that field.
+#
+# VALUE SYNTAX. Integers and floats in Python literal form; `true`/`false` for bool;
+# `x;y;z` for SimVec3. Every scalar in the two vectors below is exactly representable
+# in binary32, so there is no rounding for two implementations to disagree about — the
+# property the golden file's own header claims.
+#
+# Format: vector_id <TAB> message <TAB> field <TAB> value
+
+vector_id	message	field	value
+
+mv-default	PlayerMovementState	Position	0.0;0.0;0.0
+mv-default	PlayerMovementState	PreviousPosition	0.0;0.0;0.0
+mv-default	PlayerMovementState	Velocity	0.0;0.0;0.0
+mv-default	PlayerMovementState	Acceleration	0.0;0.0;0.0
+mv-default	PlayerMovementState	SimulationTick	0
+mv-default	PlayerMovementState	DiveRamp	0.0
+mv-default	PlayerMovementState	GroundExemptTimer	0.0
+mv-default	PlayerMovementState	SkiExitTimer	0.0
+mv-default	PlayerMovementState	ReattachTimer	0.0
+mv-default	PlayerMovementState	LastLandingQuality	0.0
+mv-default	PlayerMovementState	WasGrounded	false
+mv-default	PlayerMovementState	Skiing	false
+mv-default	PlayerMovementState	Jetting	false
+mv-default	PlayerMovementState	Diving	false
+mv-default	PlayerMovementState	Attached	false
+mv-airborne	PlayerMovementState	Position	1.5;-2.25;3.75
+mv-airborne	PlayerMovementState	PreviousPosition	1.0;-2.0;3.5
+mv-airborne	PlayerMovementState	Velocity	10.5;0.0;-7.25
+mv-airborne	PlayerMovementState	Acceleration	0.0;-9.8125;0.0
+mv-airborne	PlayerMovementState	SimulationTick	1234567890123
+mv-airborne	PlayerMovementState	DiveRamp	0.5
+mv-airborne	PlayerMovementState	GroundExemptTimer	0.25
+mv-airborne	PlayerMovementState	SkiExitTimer	0.125
+mv-airborne	PlayerMovementState	ReattachTimer	0.0625
+mv-airborne	PlayerMovementState	LastLandingQuality	0.75
+mv-airborne	PlayerMovementState	WasGrounded	true
+mv-airborne	PlayerMovementState	Skiing	true
+mv-airborne	PlayerMovementState	Jetting	false
+mv-airborne	PlayerMovementState	Diving	false
+mv-airborne	PlayerMovementState	Attached	true

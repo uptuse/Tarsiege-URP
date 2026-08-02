@@ -66,8 +66,8 @@ overshoot is where the elegance lives. Default the pole layer to `zeta ≈ 0.55�
 New file: `Assets/Scripts/Runtime/Movement/JetpackMotionState.cs`.
 
 A struct + a sampler that reads `PlayerMotor` once and derives everything the visuals need. This keeps
-visual state out of `PlayerMotor` per the `docs/MULTIPLAYER_DESIGN.md` "separate simulation state from
-visual state" requirement, and gives ribbons, poles, actuators, and future audio a single source.
+visual state out of `PlayerMotor` per the simulation boundary in `docs/MULTIPLAYER_DESIGN.md` §C1,
+and gives ribbons, poles, actuators, and future audio a single source.
 
 Fields to compute (all in `jetpackRoot` local space unless noted):
 - `localVelocity`, `localAccel` (finite-differenced `motor.Velocity`, low-pass filtered ~25 Hz to kill

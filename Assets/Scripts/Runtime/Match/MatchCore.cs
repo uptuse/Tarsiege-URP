@@ -53,6 +53,14 @@ namespace Tarsiege
         /// <summary>Match length in seconds. 0 = unlimited.</summary>
         public float timeLimitSeconds;
 
+        /// <summary>
+        /// When set, clock expiry is a defensive hold: Beta wins the timeout outright
+        /// unless Alpha already captured out. This is the offline raid's loss
+        /// condition — the attacker beats the clock or loses to it. Symmetric modes
+        /// leave it false and keep most-captures-wins.
+        /// </summary>
+        public bool timeoutFavorsDefender;
+
         public const int MaxCapTarget = 10;
         public const float MaxTimeLimitSeconds = 30f * 60f;
 
@@ -65,7 +73,8 @@ namespace Tarsiege
         public MatchRules Clamped() => new MatchRules
         {
             capTarget = Mathf.Clamp(capTarget, 0, MaxCapTarget),
-            timeLimitSeconds = Mathf.Clamp(timeLimitSeconds, 0f, MaxTimeLimitSeconds)
+            timeLimitSeconds = Mathf.Clamp(timeLimitSeconds, 0f, MaxTimeLimitSeconds),
+            timeoutFavorsDefender = timeoutFavorsDefender
         };
 
         /// <summary>
@@ -420,6 +429,13 @@ namespace Tarsiege
         void EndOnTimeout()
         {
             State = MatchState.Ended;
+            if (Rules.timeoutFavorsDefender)
+            {
+                // The raid rule: reaching the cap ends the match through NotifyCaptured
+                // long before this runs, so surviving to the whistle IS the defence's win.
+                Outcome = MatchOutcome.BetaWin;
+                return;
+            }
             int alpha = _stats[Index(Team.Alpha)].captures;
             int beta = _stats[Index(Team.Beta)].captures;
             Outcome = alpha > beta ? MatchOutcome.AlphaWin

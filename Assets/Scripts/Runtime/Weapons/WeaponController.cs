@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using Tarsiege.Simulation;
+
 
 namespace Tarsiege
 {
@@ -12,35 +14,72 @@ namespace Tarsiege
     /// </summary>
     public class WeaponController : MonoBehaviour
     {
+        [SimField(SimFieldClass.SimConfig)]
         public Transform muzzle; // set by PrefabForge
 
+        [SimField(SimFieldClass.SimConfig)]
         GameObject _owner;
+        [SimField(SimFieldClass.SimConfig)]
         Team _team = Team.Alpha;
+        [SimField(SimFieldClass.DerivedCache)]
         Func<Vector3> _velocitySupplier;
+        [SimField(SimFieldClass.DerivedCache)]
         EnergyPool _energy;
+        [SimField(SimFieldClass.DerivedCache)]
         AmmoInventory _ammo;
+        [SimField(SimFieldClass.DerivedCache)]
+        PackController _packs;
+        [SimField(SimFieldClass.Presentation)]
         PlayerAvatar _avatar;
+        [SimField(SimFieldClass.Presentation)]
         AudioSource _audio;
+        [SimField(SimFieldClass.DerivedCache)]
         MissileLock _missileLock;
+        [SimField(SimFieldClass.Presentation)]
         LineRenderer _beamLine;
+        [SimField(SimFieldClass.Presentation)]
         ViewmodelController _viewmodel;
 
+        [SimField(SimFieldClass.SimConfig)]
         readonly List<WeaponDefinition> _slots = new List<WeaponDefinition>();
+        [SimField(SimFieldClass.SimConfig)]
+        readonly List<uint> _slotWeaponTypeIds = new List<uint>();
+        [SimField(SimFieldClass.SimConfig)]
+        readonly List<uint> _slotAmmoTypeIds = new List<uint>();
+        [SimField(SimFieldClass.SimState)]
         int _slot;
+        [SimField(SimFieldClass.SimState)]
         bool _fireHeld;
+        [SimField(SimFieldClass.SimState)]
         bool _triggerQueued;
-        float _nextFireTime;
+        [SimField(SimFieldClass.SimState)]
+        SimTick _nextFireTick;
+        [SimField(SimFieldClass.SimState)]
         float _spinupTime;
+        [SimField(SimFieldClass.SimState)]
         float _bloom;
+        [SimField(SimFieldClass.SimConfig)]
+        float _deterministicSpreadOverrideDegrees = -1f;
+        [SimField(SimFieldClass.SimConfig)]
+        bool _hasDeterministicAimPoint;
+        [SimField(SimFieldClass.SimConfig)]
+        Vector3 _deterministicAimPoint;
 
+
+
+        [SimField(SimFieldClass.DerivedCache)]
         WeaponDefinition _grenadeDef;
+        [SimField(SimFieldClass.DerivedCache)]
         bool _grenadeDefLoaded;
+        [SimField(SimFieldClass.DerivedCache)]
         DeployableWeaponDef _mineDef;
+        [SimField(SimFieldClass.DerivedCache)]
         bool _mineDefLoaded;
 
         public WeaponDefinition Current => _slot >= 0 && _slot < _slots.Count ? _slots[_slot] : null;
         public int CurrentSlot => _slot;
         public IReadOnlyList<WeaponDefinition> Slots => _slots;
+        [field: SimField(SimFieldClass.Presentation)]
         public event Action<WeaponDefinition> WeaponChanged;
 
         /// <summary>
@@ -48,6 +87,7 @@ namespace Tarsiege
         /// Grenades and mines do not raise it — they are not slot weapons. Viewmodel
         /// flourishes (the Spinfusor's disc re-chamber) hang off this.
         /// </summary>
+        [field: SimField(SimFieldClass.Presentation)]
         public event Action<WeaponDefinition> Fired;
 
         public float CurrentSpreadDegrees
@@ -55,9 +95,14 @@ namespace Tarsiege
             get
             {
                 var hs = Current as HitscanWeaponDef;
-                return hs != null ? hs.GetSpread(_bloom) : 0f;
+                if (hs == null) return 0f;
+                return _deterministicSpreadOverrideDegrees >= 0f
+                    ? _deterministicSpreadOverrideDegrees
+                    : hs.GetSpread(_bloom);
             }
         }
+
+
 
         public float SpinupFraction
         {
@@ -74,6 +119,7 @@ namespace Tarsiege
             _owner = gameObject;
             _energy = GetComponent<EnergyPool>();
             _ammo = GetComponent<AmmoInventory>();
+            _packs = GetComponent<PackController>();
             _avatar = GetComponent<PlayerAvatar>();
             _audio = GetComponent<AudioSource>();
             _viewmodel = GetComponent<ViewmodelController>();
@@ -92,7 +138,10 @@ namespace Tarsiege
             if (_missileLock == null) _missileLock = gameObject.AddComponent<MissileLock>();
             _missileLock.team = _team;
 
+#if !UNITY_SERVER
             CreateBeamLine();
+#endif
+
         }
 
         public void Initialize(GameObject owner, Team team, Func<Vector3> velocitySupplier,
@@ -106,18 +155,65 @@ namespace Tarsiege
             if (_missileLock != null) _missileLock.team = team;
         }
 
-        public void SetLoadout(List<WeaponDefinition> defs)
+public void SetLoadout(List<WeaponDefinition> defs)
         {
+            // Resolve all authored names at the loadout-binding boundary. The simulation tick
+            // consumes only the parallel StableContentId table below.
+            var nextSlots = new List<WeaponDefinition>();
+            var nextAmmoTypeIds = new List<uint>();
+            var nextWeaponTypeIds = new List<uint>();
+            if (defs != null)
+            {
+                foreach (WeaponDefinition def in defs)
+                {
+                    if (def == null) continue;
+
+                    if (!WeaponTypeIds.TryFromLegacyWeaponId(
+                            def.weaponId, out StableContentId weaponId))
+                        throw new InvalidOperationException(
+                            $"Weapon '{def.name}' has no registered StableContentId.");
+
+                    uint ammoTypeRaw = 0;
+                    if (!string.IsNullOrEmpty(def.ammoType))
+                    {
+                        if (!AmmoTypeIds.TryFromLegacyToken(
+                                def.ammoType, out StableContentId ammoType))
+                            throw new InvalidOperationException(
+                                $"Weapon '{def.name}' has unknown ammo token '{def.ammoType}'.");
+                        if (def.ammoPerShot <= 0)
+                            throw new InvalidOperationException(
+                                $"Weapon '{def.name}' has non-positive ammoPerShot.");
+                        if (def.maxAmmo < 0)
+                            throw new InvalidOperationException(
+                                $"Weapon '{def.name}' has negative maxAmmo.");
+                        ammoTypeRaw = ammoType.Value;
+                    }
+
+                    nextSlots.Add(def);
+                    nextWeaponTypeIds.Add(weaponId.Value);
+                    nextAmmoTypeIds.Add(ammoTypeRaw);
+                }
+            }
+
             StopBeam(Current as BeamWeaponDef);
             _slots.Clear();
-            if (defs != null)
-                foreach (var def in defs)
-                    if (def != null) _slots.Add(def);
+            _slots.AddRange(nextSlots);
+            _slotWeaponTypeIds.Clear();
+            _slotWeaponTypeIds.AddRange(nextWeaponTypeIds);
+            _slotAmmoTypeIds.Clear();
+            _slotAmmoTypeIds.AddRange(nextAmmoTypeIds);
 
             if (_ammo != null)
-                foreach (var def in _slots)
-                    if (!string.IsNullOrEmpty(def.ammoType))
-                        _ammo.RegisterCap(def.ammoType, def.maxAmmo);
+            {
+                for (int i = 0; i < _slots.Count; i++)
+                {
+                    uint ammoTypeRaw = _slotAmmoTypeIds[i];
+                    if (ammoTypeRaw != 0)
+                        _ammo.RegisterCap(
+                            new StableContentId(ammoTypeRaw),
+                            _slots[i].maxAmmo);
+                }
+            }
 
             _slot = 0;
             _bloom = 0f;
@@ -150,10 +246,42 @@ namespace Tarsiege
             if (!held) _triggerQueued = false;
         }
 
-        void Update()
+/// <summary>
+        /// Evidence/test hook for a deterministic hitscan stream. A negative value restores the
+        /// weapon's authored spread. Shipping input never calls this method.
+        /// </summary>
+        public void SetDeterministicSpreadOverrideForTests(float degrees)
+        {
+            _deterministicSpreadOverrideDegrees = degrees < 0f ? -1f : Mathf.Max(0f, degrees);
+        }
+
+/// <summary>
+        /// Evidence/test hook that aims the real weapon ray at a fixed world-space point.
+        /// Shipping input never calls this method.
+        /// </summary>
+        public void SetDeterministicAimPointForTests(Vector3 point)
+        {
+            _deterministicAimPoint = point;
+            _hasDeterministicAimPoint = true;
+        }
+
+        public void ClearDeterministicAimPointForTests()
+        {
+            _hasDeterministicAimPoint = false;
+        }
+
+
+
+        void NotifyPackWeaponFired(in SimTime time)
+        {
+            if (_packs == null) _packs = GetComponent<PackController>();
+            if (_packs != null) _packs.NotifyWeaponFired(time);
+        }
+
+public void StepWeaponsAndActions(in SimTime time)
         {
             WeaponDefinition def = Current;
-            float dt = Time.deltaTime;
+            float dt = (float)time.TickSeconds;
 
             // Missile lock only seeks while a homing weapon is out.
             if (_missileLock != null)
@@ -171,6 +299,8 @@ namespace Tarsiege
                     FireContext ctx = BuildContext(def);
                     Vector3 end = beam.BeamTick(ctx, dt);
                     UpdateBeamLine(beam, ctx.origin, end);
+                    if ((end - ctx.origin).sqrMagnitude > 0.000001f)
+                        NotifyPackWeaponFired(time);
                 }
                 else
                 {
@@ -191,10 +321,16 @@ namespace Tarsiege
 
             bool wantsFire = def != null && (def.IsAutomatic ? (_fireHeld && spun) : _triggerQueued);
             bool fired = false;
-            if (wantsFire && Time.time >= _nextFireTime)
+            if (wantsFire && SimDuration.HasExpired(time.Tick, _nextFireTick))
             {
-                fired = TryFire(def);
-                if (fired) _nextFireTime = Time.time + Mathf.Max(0.05f, def.fireInterval);
+                fired = TryFire(def, CurrentAmmoTypeRaw());
+                if (fired)
+                {
+                    uint cooldownTicks = SimDuration.TicksFromSeconds(
+                        Mathf.Max(0.05f, def.fireInterval), time.TickRate);
+                    _nextFireTick = SimDuration.Deadline(time.Tick, cooldownTicks);
+                    NotifyPackWeaponFired(time);
+                }
                 _triggerQueued = false;
             }
 
@@ -217,9 +353,89 @@ namespace Tarsiege
             }
         }
 
-        bool TryFire(WeaponDefinition def)
+ulong ComputeLoadoutFingerprint()
+        {
+            if (_slots.Count == 0)
+            {
+                if (_slotWeaponTypeIds.Count != 0)
+                    throw new InvalidOperationException(
+                        "Empty weapon loadout retained stable weapon IDs.");
+                return 0UL;
+            }
+
+            if (_slots.Count != _slotWeaponTypeIds.Count)
+                throw new InvalidOperationException(
+                    "Weapon loadout and stable weapon table have different lengths.");
+
+            var ids = new uint[_slotWeaponTypeIds.Count];
+            for (int i = 0; i < _slotWeaponTypeIds.Count; i++)
+            {
+                uint raw = _slotWeaponTypeIds[i];
+                if (raw == 0 ||
+                    !WeaponTypeIds.IsRegistered(new StableContentId(raw)))
+                    throw new InvalidOperationException(
+                        $"Weapon loadout slot {i} has unknown StableContentId {raw}.");
+                ids[i] = raw;
+            }
+
+            return WeaponControllerState.ComputeLoadoutFingerprint(ids);
+        }
+
+public WeaponControllerState CaptureSimulationState()
+        {
+            return new WeaponControllerState
+            {
+                Slot = _slot,
+                NextFireTick = _nextFireTick.Value,
+                SpinupSeconds = _spinupTime,
+                Bloom = _bloom,
+                FireHeld = _fireHeld,
+                TriggerQueued = _triggerQueued,
+                LoadoutFingerprint = ComputeLoadoutFingerprint()
+            };
+        }
+
+public void RestoreSimulationState(in WeaponControllerState state)
+        {
+            StateValidationResult validation = state.Validate();
+            if (!validation.IsValid)
+                throw new ArgumentException(
+                    $"Invalid weapon state: {validation.Code}", nameof(state));
+
+            ulong currentFingerprint = ComputeLoadoutFingerprint();
+            if (state.LoadoutFingerprint != currentFingerprint)
+                throw new InvalidOperationException(
+                    $"Weapon loadout changed: capture=0x{state.LoadoutFingerprint:x16}, " +
+                    $"current=0x{currentFingerprint:x16}.");
+
+            if (_slots.Count == 0 ? state.Slot != 0 : state.Slot >= _slots.Count)
+                throw new InvalidOperationException(
+                    $"Weapon slot {state.Slot} is outside loadout size {_slots.Count}.");
+
+            _slot = state.Slot;
+            _nextFireTick = new SimTick(state.NextFireTick);
+            _spinupTime = state.SpinupSeconds;
+            _bloom = state.Bloom;
+            _fireHeld = state.FireHeld;
+            _triggerQueued = state.TriggerQueued;
+        }
+
+
+
+
+bool TryFire(WeaponDefinition def, uint ammoTypeRaw)
         {
             if (def == null) return false;
+
+            bool usesAmmo = ammoTypeRaw != 0;
+            StableContentId ammoType = default;
+            if (usesAmmo)
+            {
+                ammoType = new StableContentId(ammoTypeRaw);
+                if (!AmmoTypeIds.IsRegistered(ammoType))
+                    throw new InvalidOperationException(
+                        $"Weapon '{def.name}' resolved unknown ammo StableContentId {ammoTypeRaw}.");
+            }
 
             var proj = def as ProjectileWeaponDef;
             if (proj != null && proj.homing &&
@@ -235,20 +451,20 @@ namespace Tarsiege
             var deploy = def as DeployableWeaponDef;
             if (deploy != null)
             {
-                if (!string.IsNullOrEmpty(def.ammoType) && _ammo != null &&
-                    _ammo.GetAmmo(def.ammoType) < def.ammoPerShot) return false;
+                if (usesAmmo && _ammo != null &&
+                    _ammo.GetAmmo(ammoType) < def.ammoPerShot) return false;
                 FireContext dctx = BuildContext(def);
                 if (!deploy.TryPlace(dctx)) return false;
-                if (!string.IsNullOrEmpty(def.ammoType) && _ammo != null)
-                    _ammo.TryConsume(def.ammoType, def.ammoPerShot);
+                if (usesAmmo && _ammo != null)
+                    _ammo.TryConsume(ammoType, def.ammoPerShot);
                 if (def.energyCostPerShot > 0f && _energy != null)
                     _energy.TryDrain(def.energyCostPerShot);
                 PostFire(def);
                 return true;
             }
 
-            if (!string.IsNullOrEmpty(def.ammoType) && _ammo != null &&
-                !_ammo.TryConsume(def.ammoType, def.ammoPerShot)) return false;
+            if (usesAmmo && _ammo != null &&
+                !_ammo.TryConsume(ammoType, def.ammoPerShot)) return false;
             if (def.energyCostPerShot > 0f && !_energy.TryDrain(def.energyCostPerShot)) return false;
 
             FireContext ctx = BuildContext(def);
@@ -327,13 +543,16 @@ namespace Tarsiege
             return new FireContext
             {
                 origin = m.position,
-                direction = m.forward,
+                direction = _hasDeterministicAimPoint &&
+                            (_deterministicAimPoint - m.position).sqrMagnitude > 0.000001f
+                                ? (_deterministicAimPoint - m.position).normalized
+                                : m.forward,
                 shooterVelocity = _velocitySupplier != null ? _velocitySupplier() : Vector3.zero,
                 team = _team,
                 owner = _owner,
                 lockTarget = _missileLock != null ? _missileLock.LockedTarget : null,
                 energyPool = _energy,
-                spreadDegrees = hs != null ? hs.GetSpread(_bloom) : 0f
+                spreadDegrees = hs != null ? CurrentSpreadDegrees : 0f
             };
         }
 
@@ -378,5 +597,15 @@ namespace Tarsiege
             if (beam != null) beam.BeamStop();
             if (_beamLine != null) _beamLine.enabled = false;
         }
-    }
+
+
+uint CurrentAmmoTypeRaw()
+        {
+            if (_slots.Count != _slotAmmoTypeIds.Count)
+                throw new InvalidOperationException(
+                    "Weapon loadout and stable ammo table have different lengths.");
+            if (_slot < 0 || _slot >= _slotAmmoTypeIds.Count) return 0;
+            return _slotAmmoTypeIds[_slot];
+        }
+}
 }

@@ -1,0 +1,52 @@
+{
+ "model_id": "SpinfusorMk3",
+ "variant": "SpinfusorMk3",
+ "weapon_id": "Spinfusor",
+ "viewmodel_id": "spinfusor_mk3",
+ "parts": [
+  {
+   "label": "HVYR-P02",
+   "category": "Metal",
+   "donor": "heavy-assault-rifle"
+  },
+  {
+   "label": "TURB-P05",
+   "category": "Accent",
+   "donor": "turbine-turbofan-engine-jet-engine"
+  },
+  {
+   "label": "TURB-P09",
+   "category": "Secondary",
+   "donor": "turbine-turbofan-engine-jet-engine"
+  },
+  {
+   "label": "ROTR-P02",
+   "category": "Glow",
+   "donor": "sci-fi-space-station-rotor-nexus"
+  }
+ ],
+ "empties_unity": {},
+ "textures": [
+  "heavy-assault-rifle__U-Rifle_Base_1_UV_1_Base_Body_AO.png",
+  "heavy-assault-rifle__U-Rifle_Base_1_UV_1_Base_Body_BaseColor.png",
+  "heavy-assault-rifle__U-Rifle_Base_1_UV_1_Base_Body_Metallic.png",
+  "heavy-assault-rifle__U-Rifle_Base_1_UV_1_Base_Body_Normal_Fix.png",
+  "heavy-assault-rifle__U-Rifle_Base_1_UV_1_Base_Body_Roughness.png",
+  "heavy-assault-rifle__U-Rifle_Base_1_UV_2_Details_Black_AO.png",
+  "heavy-assault-rifle__U-Rifle_Base_1_UV_2_Details_Black_BaseColo.png",
+  "heavy-assault-rifle__U-Rifle_Base_1_UV_2_Details_Black_Metallic.png",
+  "heavy-assault-rifle__U-Rifle_Base_1_UV_2_Details_Black_Normal.png",
+  "heavy-assault-rifle__U-Rifle_Base_1_UV_2_Details_Black_Roughnes.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Core_BaseColor.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Core_Emissive.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Core_Metallic.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Core_Normal.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Core_Roughness.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Parts_BaseColor.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Parts_Emissive.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Parts_Metallic.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Parts_Normal.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Parts_Roughness.png",
+  "turbine-turbofan-engine-jet-engine__internal_ground_ao_texture.jpeg"
+ ]
+}

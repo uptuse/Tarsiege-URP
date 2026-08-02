@@ -1,0 +1,112 @@
+using System;
+using Tarsiege.Simulation;
+
+namespace Tarsiege.SimulationUnity
+{
+    /// <summary>
+    /// The single construction site for <see cref="SimContext"/>.
+    ///
+    /// §C4 lists exactly what a game-affecting system is allowed to reach. That list is
+    /// only a boundary if there is one place that assembles it — with a second
+    /// construction site, "the only capabilities simulation gets" becomes "the capabilities
+    /// whichever constructor ran". Everything the tick can touch is a constructor argument
+    /// here, so adding a capability is a visible edit to one file.
+    ///
+    /// Capability instances are held for the life of the factory and reused every tick:
+    /// the context is a readonly struct built per tick, but the RNG streams behind it carry
+    /// counters that must survive one (§C7).
+    /// </summary>
+    public sealed class SimContextFactory
+    {
+        readonly SimulationConfig _config;
+        readonly IDeterministicRngStreams _rng;
+        readonly ISimWorldQuery _world;
+        readonly IEntityLifecycle _lifecycle;
+        readonly ISimMutationSink _mutations;
+        readonly ISimEventSink _events;
+        readonly ISimDiagnostics _diagnostics;
+
+        public SimulationConfig Config => _config;
+        public ISimDiagnostics Diagnostics => _diagnostics;
+        public ISimWorldQuery World => _world;
+        public IEntityLifecycle Lifecycle => _lifecycle;
+
+        /// <summary>
+        /// §C11: authority is a declared capability, never inferred. It is settable because
+        /// a process learns its role after the scene loads, and it is validated on every
+        /// context so an unset value cannot read as "server".
+        /// </summary>
+        public SimulationAuthority Authority { get; set; } = SimulationAuthority.Server;
+
+        public SimulationExecutionMode ExecutionMode { get; set; } = SimulationExecutionMode.Live;
+
+        public SimContextFactory(
+            SimulationConfig config,
+            IDeterministicRngStreams rng,
+            ISimWorldQuery world,
+            IEntityLifecycle lifecycle,
+            ISimMutationSink mutations,
+            ISimEventSink events,
+            ISimDiagnostics diagnostics)
+        {
+            _config = config;
+            _rng = rng ?? throw new ArgumentNullException(nameof(rng));
+            _world = world ?? throw new ArgumentNullException(nameof(world));
+            _lifecycle = lifecycle ?? throw new ArgumentNullException(nameof(lifecycle));
+            _mutations = mutations ?? throw new ArgumentNullException(nameof(mutations));
+            _events = events ?? throw new ArgumentNullException(nameof(events));
+            _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
+        }
+
+        /// <summary>
+        /// The C1 configuration: protocol constants, a caller-supplied match seed, and a
+        /// zero content hash.
+        ///
+        /// The zero hash is not a placeholder that got forgotten — §C8's freeze happens at
+        /// match start from the content manifest, and no bundle before this one builds
+        /// that manifest at runtime. It is recorded here so that when C6 wires the real
+        /// freeze, the diff shows a hash appearing rather than a constant changing.
+        /// </summary>
+        public static SimContextFactory CreateDefault(ulong matchSeed, ISimDiagnostics diagnostics)
+        {
+            var config = new SimulationConfig(
+                SimulationProtocol.Version,
+                SimulationProtocol.AuthoritativeTickRate,
+                SimulationProtocol.MovementSubsteps,
+                matchSeed,
+                default);
+
+            return new SimContextFactory(
+                config,
+                new DeterministicRngStreams(matchSeed),
+                new NullSimWorldQuery(),
+                new NullEntityLifecycle(),
+                new NullSimMutationSink(),
+                new NullSimEventSink(),
+                diagnostics ?? new CountingSimDiagnostics());
+        }
+
+        public SimContext Create(SimTick tick)
+        {
+            if (!Enum.IsDefined(typeof(SimulationAuthority), Authority))
+                throw new InvalidOperationException(
+                    "Simulation authority is undeclared; §C11 forbids inferring it.");
+
+            return new SimContext(
+                new SimTime(tick, _config.TickRate, _config.MovementSubsteps),
+                // The pipeline restages this per system; the stage a context is BORN with
+                // is the first one that runs, so a system that reads Stage before the
+                // pipeline restages it still sees a stage that exists.
+                SimStage.AcceptAndValidateCommands,
+                Authority,
+                ExecutionMode,
+                _rng,
+                _world,
+                _lifecycle,
+                _mutations,
+                _events,
+                _config,
+                _diagnostics);
+        }
+    }
+}

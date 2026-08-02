@@ -1,0 +1,49 @@
+using Tarsiege.Simulation;
+
+namespace Tarsiege.SimulationUnity
+{
+    /// <summary>
+    /// Metric IDs for <see cref="ISimDiagnostics.Counter"/>.
+    ///
+    /// They live in this assembly rather than in <c>Tarsiege.Simulation</c> for one
+    /// concrete reason: the A2-006 protocol-surface lock hashes EVERY compile-time
+    /// constant declared inside the simulation assembly, so putting them there would move
+    /// the surface fingerprint and demand a <c>SimulationProtocol.Version</c> bump plus a
+    /// golden-vector regeneration for a change that puts nothing new on the wire. A metric
+    /// ID is a §C13 diagnostics identifier, not a §C8 schema element. If a later phase
+    /// decides diagnostics IDs ARE protocol (they become so the moment a peer reports
+    /// counters to another peer), moving them is a deliberate version bump, which is
+    /// exactly the conversation that rule exists to force.
+    ///
+    /// IDs are append-only. Reusing one silently re-labels a recorded counter.
+    /// </summary>
+    public static class SimMetrics
+    {
+        /// <summary>Ticks still owed after a capped catch-up pass. §C2: reported, never absorbed.</summary>
+        public const ushort TickOverrunBacklogTicks = 1;
+
+        /// <summary>Commands discarded because the ingress ring was full. §C16.</summary>
+        public const ushort CommandsDroppedOldest = 2;
+
+        /// <summary>Commands discarded as duplicate or out of order within the pending window. §C16.</summary>
+        public const ushort CommandsDuplicate = 3;
+
+        /// <summary>Authoritative ticks completed. The false-green guard for every other counter.</summary>
+        public const ushort TicksCompleted = 4;
+    }
+
+    /// <summary>
+    /// Receives the host's residual-accumulator alpha once per frame so bodies can be
+    /// drawn between tick boundaries.
+    ///
+    /// This is a presentation concern, so it is declared here and not in the pure
+    /// simulation assembly: §C1 keeps presentation out of <c>Tarsiege.Simulation</c>
+    /// entirely, and an interpolation hook is presentation by definition. §C15.4 still
+    /// holds — the alpha is read-only output, and nothing reachable through it may write
+    /// simulation state.
+    /// </summary>
+    public interface ISimRenderInterpolator
+    {
+        void ApplyRenderAlpha(float alpha);
+    }
+}

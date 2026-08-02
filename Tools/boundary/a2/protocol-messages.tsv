@@ -1,0 +1,52 @@
+# protocol-messages.tsv — A2-007 (and A2-004 for message IDs).
+#
+# §C9: the build fails when "a new network message lacks a maximum-size and
+# delivery-policy declaration". This is where every message declares both.
+#
+# The gate sweeps Assets/Scripts/Networking for the things that actually put bytes on
+# the wire — [Rpc]/[ServerRpc]/[ClientRpc] methods and NetworkVariable<T> fields — and
+# requires a row for each. A new RPC with no row fails; a row whose member no longer
+# exists fails. So this table cannot drift in either direction.
+#
+# It is checked against the code, not merely for internal consistency:
+#
+#   delivery       must match the attribute. [Rpc(..., Delivery = RpcDelivery.X)]
+#                  maps to NetworkDeliveryPolicy X; an [Rpc] with no Delivery is
+#                  Reliable, which is Netcode's default. NetworkVariable deltas are
+#                  reliable and ordered, so ReliableSequenced.
+#   max_size_bytes must be nonzero (matching ProtocolMessageDescriptor, which throws
+#                  on zero), must cover the parameters actually declared plus
+#                  rpc_framing_allowance_bytes, and must fit inside
+#                  message_max_size_ceiling_bytes. Adding a parameter to an RPC
+#                  without raising its declared maximum fails the gate.
+#
+# member is <file-basename>.<member>: Unity requires the file name to match the
+# MonoBehaviour it declares, so that is unambiguous without a semantic model.
+#
+# message_id is a stable protocol identity, unique in this file (A2-004), permanent
+# for the same reasons as a stable content ID. It is not Netcode's internal hash —
+# it is the number this project uses to talk about the message.
+#
+# schema_fingerprint is DERIVED, not chosen. It is the first 16 hex digits of SHA-256
+# over the canonical wire signature the code declares:
+#
+#     <rpc|netvar>|<member>|sendto=<X>|delivery=<Y>|params=<t1;t2;...>
+#
+# The gate recomputes it from Assets/Scripts/Networking and reports the value to write
+# when they disagree, so this column cannot stand still while the signature moves under
+# it. It mirrors ProtocolMessageDescriptor.SchemaFingerprint, which rejects zero.
+#
+# The same derived value is a golden row in golden/protocol-vectors.tsv and part of the
+# A2-006 protocol surface: adding a message, removing one, or changing its parameters,
+# its SendTo or its delivery is a §C8 schema change and needs a SimulationProtocol
+# .Version bump plus a golden update. Print the current values with
+# `Tools/check-simulation-boundary.sh --print-surface`.
+#
+# Format: message_id <TAB> member <TAB> max_size_bytes <TAB> delivery <TAB>
+#         schema_fingerprint <TAB> note
+
+message_id	member	max_size_bytes	delivery	schema_fingerprint	note
+
+1	NetworkPlayerOwnership.SubmitInputRpc	96	Unreliable	94cd79c6278db95d	client command: sequence, move x/y, three action bits, yaw, pitch, two scenario bytes = 25 bytes on the wire. Unreliable is correct — a dropped command is superseded by the next one, and §C2 resends nothing.
+2	NetworkPlayerOwnership.HitConfirmedRpc	64	Reliable	1ecf792551db0835	server confirmation: command sequence and damage = 8 bytes. Reliable because it is a §C5 layer 3 committed effect and must arrive exactly once.
+3	NetworkPlayerOwnership._scenarioStartServerTime	64	ReliableSequenced	6b62829900f69726	replicated scenario epoch, one double. Server-write, everyone-read; the B1 harness aligns its measurement window on it.

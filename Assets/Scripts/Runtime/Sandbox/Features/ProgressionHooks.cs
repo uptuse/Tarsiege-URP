@@ -100,15 +100,16 @@ namespace Tarsiege
 
         static bool IsPlayerKill(in DamageInfo info)
         {
+            // XP goes to the persistent profile, so only the LOCAL player's kills
+            // may count. Any-avatar matching let bot teammates farm profile XP the
+            // moment AI avatars joined the registry; LocalPlayerContext is the
+            // documented local-player binding.
             if (info.source == null) return false;
-            if (info.source.GetComponentInParent<PlayerAvatar>() != null) return true;
-            var avatars = RegistryOf<PlayerAvatar>.Items;
-            for (int i = 0; i < avatars.Count; i++)
-            {
-                var a = avatars[i];
-                if (a != null && a.transform.root == info.source.transform.root) return true;
-            }
-            return false;
+            var local = LocalPlayerContext.Avatar;
+            if (local == null) return false;
+            if (info.source.transform.root == local.transform.root) return true;
+            var sourceAvatar = info.source.GetComponentInParent<PlayerAvatar>();
+            return sourceAvatar != null && sourceAvatar == local;
         }
 
         void OnPowerChanged(Team team, bool powered)

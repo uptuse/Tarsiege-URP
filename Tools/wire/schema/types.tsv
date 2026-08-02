@@ -1,0 +1,49 @@
+# types.tsv — the wire width of a type, in bits, under each packing model.
+#
+# This is the authority Tools/boundary/a2/codec-sizes.tsv becomes a generated view of.
+# That table declares bytes and a bitpacked flag; both are DERIVED from the two bit
+# columns here, so the two tables cannot disagree once the view is wired in:
+#
+#     bytes      = bits_struct / 8, truncated (bool -> 0, RpcParams -> 0)
+#     bitpacked  = 1 when 0 < bits_struct < 8 (bool alone, today)
+#
+# Print the view with:  Tools/wire/schema.py --emit-view codec-sizes
+#
+# TWO WIDTHS, ON PURPOSE. codec-sizes.tsv already records that "the two callers round
+# differently": PlayerMovementStateCodec.PackFlags packs five bools into one shared
+# byte, while a Netcode RPC parameter gets its own byte. That comment is the only place
+# the difference existed. Here it is two columns, so the arithmetic in E1-004 can read
+# it instead of a human remembering it.
+#
+#   bits_struct     width inside a struct_packed message (bits, may be sub-byte)
+#   bits_rpc_param  width as one Netcode RPC parameter (bits, always a byte multiple)
+#
+# codec names the encoding schema.py uses to turn a value into bytes. `none` means the
+# type is declared in a signature but never serialized, and must carry zero width.
+#
+# An unknown type is an ERROR, not a zero — the same rule codec-sizes.tsv states. A new
+# type has to be given a width here before it can go on the wire.
+#
+# Format: type <TAB> codec <TAB> bits_struct <TAB> bits_rpc_param <TAB> note
+
+type	codec	bits_struct	bits_rpc_param	note
+
+bool	bit	1	8	one bit; shared inside a struct, one byte as an RPC parameter
+byte	u8	8	8	unsigned 8-bit
+sbyte	i8	8	8	signed 8-bit
+short	i16	16	16	signed 16-bit, little-endian
+ushort	u16	16	16	unsigned 16-bit, little-endian
+char	u16	16	16	UTF-16 code unit
+int	i32	32	32	signed 32-bit, little-endian
+uint	u32	32	32	unsigned 32-bit, little-endian
+float	f32	32	32	IEEE-754 binary32 bit pattern, little-endian
+long	i64	64	64	signed 64-bit, little-endian
+ulong	u64	64	64	unsigned 64-bit, little-endian
+double	f64	64	64	IEEE-754 binary64 bit pattern, little-endian
+SimVec3	f32x3	96	96	three float32: X then Y then Z
+SimTick	u64	64	64	one ulong
+EntityId	u64	64	64	one ulong
+StableContentId	u32	32	32	one uint
+ComponentTypeId	u32	32	32	one uint
+ContentHash256	u64x4	256	256	four ulongs, the §C8 SimulationContentHash. Not sized by codec-sizes.tsv because no wire message carries it — E1-010 only requires that of wire-message parameter types.
+RpcParams	none	0	0	Netcode fills this from the transport; it is never serialized

@@ -18,14 +18,27 @@ namespace Tarsiege
 
         static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
 
-        // Index 0 = default (no tint). Order matters: SettingsScreen cycles it.
-        public static readonly (string name, Color color)[] TintPalette =
+        // Index 0 = default (no tint). Order matters: SettingsScreen cycles by index.
+        // Expressed as pure lookups rather than a static array so no mutable static
+        // survives a play session (StaticResetTests audits the assembly for those).
+        public const int TintCount = 5;
+
+        public static string TintName(int index) => index switch
         {
-            ("Default", Color.white),
-            ("Crimson", new Color(0.85f, 0.30f, 0.28f)),
-            ("Gold", new Color(0.92f, 0.78f, 0.35f)),
-            ("Forest", new Color(0.42f, 0.62f, 0.40f)),
-            ("Graphite", new Color(0.35f, 0.37f, 0.42f)),
+            1 => "Crimson",
+            2 => "Gold",
+            3 => "Forest",
+            4 => "Graphite",
+            _ => "Default",
+        };
+
+        public static Color TintColor(int index) => index switch
+        {
+            1 => new Color(0.85f, 0.30f, 0.28f),
+            2 => new Color(0.92f, 0.78f, 0.35f),
+            3 => new Color(0.42f, 0.62f, 0.40f),
+            4 => new Color(0.35f, 0.37f, 0.42f),
+            _ => Color.white,
         };
 
         const string TierPrefix = "TIER_";
@@ -327,9 +340,9 @@ namespace Tarsiege
         {
             int level = Progression.Level(ProfileStore.Current.xp);
             int index = Progression.IsUnlocked(UnlockId.ArmorTints, level)
-                ? Mathf.Clamp(ProfileStore.Current.armorTintIndex, 0, TintPalette.Length - 1)
+                ? Mathf.Clamp(ProfileStore.Current.armorTintIndex, 0, TintCount - 1)
                 : 0;
-            Color tint = TintPalette[index].color;
+            Color tint = TintColor(index);
 
             var mpb = new MaterialPropertyBlock();
             bool apply = index > 0;

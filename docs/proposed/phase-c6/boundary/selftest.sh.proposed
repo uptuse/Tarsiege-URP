@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+#
+# PROPOSED — target path: Tools/boundary/selftest.sh
+# Owner: C6 Part A (new file). Not installed from docs/; see ../README.proposed.md.
+#
+# selftest.sh — planted fixtures for the Roslyn gate.
+#
+# G2 in docs/MULTIPLAYER_C_EXECUTION_MAP.md: "the gate is green because a rule stopped
+# running … A regex breaks, a role pattern stops matching, a rule reports OK forever.
+# `--self-test` on BOTH gates. The rg gate has it; the Roslyn gate does not."
+#
+# WHY THIS IS A SCRIPT AND NOT `boundary check --self-test`. C1 owns the Roslyn gate's
+# --self-test and its shape is not decided yet. This proposal must not guess at it, so the
+# cases live in a runner that drives the tool's PUBLIC command line — the same interface CI
+# uses — and works whether or not C1's --self-test exists. If C1 landed one, fold these
+# fixtures into it and delete this file; ../README.proposed.md §"If C1 already built
+# --self-test" says exactly how. If C1 did not, this IS the self-test and boundary.yml calls
+# it directly.
+#
+# Each fixture is `valid/` with exactly one overlay copied over it. A fixture passes only
+# when the set of rule IDs that fired is EXACTLY the set it declares. Set equality, not
+# membership: a rule that fires on the wrong fixture is as much a failure as one that stays
+# silent, because a gate that always fires proves nothing either.
+#
+# `unable-*` fixtures break an INPUT rather than the tree — the container table, the
+# reference root that makes IComponentStateAdapter resolvable. Each must exit 2 and print a
+# RULE COULD NOT RUN line naming the rules it defeated. This is the case that matters most:
+# SIM008 and SIM009 are the only rules in this tool that cannot degrade to a syntactic
+# approximation, so "could not run" has to be loud rather than quiet.
+#
+# Exit: 0 every case passed · 1 a case failed · 2 the harness itself could not run.
+#
+# Portability: bash 3.2 (macOS system bash), POSIX awk, cp/mktemp. No jq, no python, no
+# bash-4 associative arrays — the same contract Tools/check-simulation-boundary.sh keeps, so
+# both gates' self-tests run on the same machines.
+
+set -eu
+
+SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+BOUNDARY="$SELF_DIR/boundary"
+FIXTURE_DIR="$SELF_DIR/fixtures"
+FILTER=""
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --only)    FILTER="$2"; shift 2 ;;
+        --fixtures) FIXTURE_DIR="$2"; shift 2 ;;
+        -h|--help)
+            sed -n '3,40p' "$0" | sed 's/^#\{0,1\} \{0,1\}//'
+            exit 0 ;;
+        *) printf 'selftest: unknown argument: %s\n' "$1" >&2; exit 2 ;;
+    esac
+done
+
+[ -x "$BOUNDARY" ] || { printf 'selftest: %s is not executable\n' "$BOUNDARY" >&2; exit 2; }
+[ -d "$FIXTURE_DIR/valid" ] || { printf 'selftest: no fixtures at %s\n' "$FIXTURE_DIR" >&2; exit 2; }
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/boundary-selftest.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT INT TERM
+
+fail=0
+cases=0
+
+# stage OVERLAY_DIR_OR_EMPTY -> prints the staged tree path
+stage() {
+    _tree="$(mktemp -d "$WORK/tree.XXXXXX")"
+    cp -R "$FIXTURE_DIR/valid/." "$_tree/"
+    if [ -n "$1" ]; then cp -R "$1/." "$_tree/"; fi
+    rm -f "$_tree/EXPECT"
+    printf '%s' "$_tree"
+}
+
+# run TREE -> stdout+stderr of the gate; sets RC
+run_gate() {
+    _rc=0
+    # --baseline names a path that does not exist, so Baseline.Load returns the empty
+    # baseline and EVERY finding is a regression. A fixture suite that inherited the
+    # repository's recorded debt would pass while the rule it is testing was switched off.
+    _out="$("$BOUNDARY" check \
+              --repo "$1" \
+              --config "$1/Tools/boundary/boundary.json" \
+              --baseline "$1/Tools/boundary/no-baseline.json" \
+              --format json 2>&1)" || _rc=$?
+    RC=$_rc
+    printf '%s' "$_out"
+}
+
+# fired STDOUT -> the sorted, unique set of rule IDs present in the findings array
+fired() {
+    printf '%s\n' "$1" \
+        | awk -F'"' '/"RuleId"[ \t]*:/ { print $4 }' \
+        | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//'
+}
+
+want_of() {
+    grep -v '^#' "$1" 2>/dev/null | grep -v '^[ \t]*$' | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//' || true
+}
+
+printf '\nRoslyn boundary self-test (SIM008 / SIM009)\n\n'
+printf '  valid/ is a miniature repository: the simulation contracts as a reference root, one\n'
+printf '  component with classified state, one adapter that declares what it owns, one explicit\n'
+printf '  registration. Every overlay breaks exactly one of those.\n\n'
+
+# ------------------------------------------------------------------ rule-* fixtures
+
+: > "$WORK/none.txt"
+for dir in "$FIXTURE_DIR/valid" "$FIXTURE_DIR"/sim0*; do
+    [ -d "$dir" ] || continue
+    name="$(basename "$dir")"
+    if [ "$dir" = "$FIXTURE_DIR/valid" ]; then
+        name="valid (nothing planted)"
+        overlay=""
+        expect="$WORK/none.txt"
+    else
+        overlay="$dir"
+        expect="$dir/EXPECT"
+    fi
+    case "$name" in *"$FILTER"*) ;; *) continue ;; esac
+
+    tree="$(stage "$overlay")"
+    out="$(run_gate "$tree")"
+    got="$(fired "$out")"
+    want="$(want_of "$expect")"
+    cases=$((cases + 1))
+
+    # A refusal here is a failure of the fixture, not a pass: these trees are complete and
+    # every rule must have been able to run against them.
+    if printf '%s' "$out" | grep -q 'RULE COULD NOT RUN'; then
+        fail=$((fail + 1))
+        printf '  FAIL  %-34s a rule refused to run on a complete tree\n' "$name"
+        printf '%s\n' "$out" | grep 'RULE COULD NOT RUN' | sed 's/^/          /'
+    elif [ "$got" = "$want" ]; then
+        printf '  PASS  %-34s fired [%s]\n' "$name" "${got:-none}"
+    else
+        fail=$((fail + 1))
+        printf '  FAIL  %-34s expected [%s] got [%s]\n' "$name" "${want:-none}" "${got:-none}"
+        printf '%s\n' "$out" | awk -F'"' '/"Snippet"[ \t]*:/ { print "          " $4 }' | head -8
+    fi
+    rm -rf "$tree"
+done
+
+# ------------------------------------------------------------------ unable-* fixtures
+
+for dir in "$FIXTURE_DIR"/unable-*; do
+    [ -d "$dir" ] || continue
+    name="$(basename "$dir")"
+    case "$name" in *"$FILTER"*) ;; *) continue ;; esac
+
+    tree="$(stage "$dir")"
+    out="$(run_gate "$tree")"
+    rc=$RC
+    want="$(want_of "$dir/EXPECT")"
+    cases=$((cases + 1))
+
+    # Every declared code must appear on a RULE COULD NOT RUN line. Matching the bare code
+    # would not distinguish a refusal from an ordinary finding, and that distinction is the
+    # entire reason these fixtures exist.
+    missing=""
+    for code in $want; do
+        n="$(printf '%s\n' "$out" | awk -v c="$code" '/RULE COULD NOT RUN/ && index($0, c) { n++ } END { print n + 0 }')"
+        [ "$n" -eq 0 ] && missing="$missing $code"
+    done
+
+    if [ "$rc" = "2" ] && [ -z "$missing" ]; then
+        printf '  PASS  %-34s could not run [%s]; exit 2\n' "$name" "$want"
+    else
+        fail=$((fail + 1))
+        printf '  FAIL  %-34s exit %s (want 2); unmarked codes [%s]\n' "$name" "$rc" "${missing# }"
+        printf '%s\n' "$out" | head -8 | sed 's/^/          /'
+    fi
+    rm -rf "$tree"
+done
+
+printf '\n  %s cases, %s failed\n\n' "$cases" "$fail"
+[ "$fail" -eq 0 ] || exit 1
+exit 0

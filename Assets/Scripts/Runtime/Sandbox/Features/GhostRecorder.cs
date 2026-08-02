@@ -40,6 +40,20 @@ namespace Tarsiege
         /// <summary>Test hook: when set, load/save use this absolute path instead.</summary>
         internal static string OverridePath;
 
+        /// <summary>
+        /// Domain reload is disabled. <see cref="OverridePath"/> left set would write a
+        /// real session's ghost run into a test file, and <c>_course</c> caches a
+        /// <see cref="PracticeCourse"/> from the previous session's scene — a destroyed
+        /// object that <c>FindCourse</c>'s <c>== null</c> check does catch, but only after
+        /// it has already been handed out once per call site.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics()
+        {
+            OverridePath = null;
+            _course = null;
+        }
+
         static string FilePath => string.IsNullOrEmpty(OverridePath)
             ? Path.Combine(Application.persistentDataPath, "ghost_course.json")
             : OverridePath;
@@ -127,7 +141,7 @@ namespace Tarsiege
 
         static PracticeCourse FindCourse()
         {
-            if (_course == null) _course = FindFirstObjectByType<PracticeCourse>();
+            if (_course == null) _course = FindAnyObjectByType<PracticeCourse>();
             return _course;
         }
 

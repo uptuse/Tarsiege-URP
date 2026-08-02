@@ -1,0 +1,68 @@
+# protocol-vectors.tsv — A2-006 golden serialization vectors.
+#
+# §C6: "golden serialization vectors stay stable unless the protocol version changes."
+# This file is the vectors; protocol-history.tsv pins its SHA-256 against a protocol
+# version, so the pair cannot move independently.
+#
+# Layout, from PlayerMovementStateCodec (Assets/Scripts/Simulation/
+# PlayerMovementState.cs). Everything is little-endian; floats are IEEE-754 binary32
+# bit patterns written through BitConverter.SingleToInt32Bits:
+#
+#   offset  size  field
+#   0       12    Position          (X, Y, Z as float32)
+#   12      12    PreviousPosition
+#   24      12    Velocity
+#   36      12    Acceleration
+#   48       8    SimulationTick    (int64)
+#   56       4    DiveRamp
+#   60       4    GroundExemptTimer
+#   64       4    SkiExitTimer
+#   68       4    ReattachTimer
+#   72       4    LastLandingQuality
+#   76       1    flags — bit0 WasGrounded, bit1 Skiing, bit2 Jetting,
+#                         bit3 Diving, bit4 Attached
+#   total   77    = PlayerMovementStateCodec.ByteSize
+#
+# Every scalar below is exactly representable in binary32, so these bytes are the only
+# possible encoding of the stated inputs on any conforming platform — there is no
+# rounding to disagree about.
+#
+# WHAT CHECKS WHAT. The gate verifies each vector decodes to exactly ByteSize bytes,
+# that ByteSize agrees with the packed size of PlayerMovementState's declared fields,
+# and that this file's digest matches the one recorded for the current protocol
+# version. It does NOT execute the C# codec — running Serialize/Deserialize against
+# these vectors is an EditMode test, and until that test exists these bytes are
+# derived from the layout above rather than from the implementation. See
+# docs/MULTIPLAYER_A2_LINT.md § Limitations.
+#
+# MESSAGE SCHEMAS. The rows of type ProtocolMessageSchema are goldens of a different
+# shape: id is the wire member, hex is the first 16 hex digits of SHA-256 over the
+# canonical signature in the inputs column, and that signature is read out of
+# Assets/Scripts/Networking rather than written here. They exist so that "a protocol
+# change needs a version bump AND a golden update" is a real edit when the thing that
+# changed is a message — nothing in a movement vector moves when an RPC gains a
+# parameter, and a golden file that cannot register the change turns the golden
+# requirement into a ritual byte-edit. protocol-messages.tsv carries the same
+# fingerprints; A2-006 holds all three copies to the code.
+#
+# THE §C8 CONFIG LAYOUT. The single row of type SimulationConfigLayout is the same
+# shape again, and exists for the same reason: §C8 freezes SimulationConfig at match
+# start and connection approval rejects a client whose hash differs, so its field
+# layout is protocol — but nothing in a movement vector and nothing in a message
+# signature moves when that struct gains a field. id is the config type, inputs is its
+# canonical layout (every INSTANCE field in DECLARATION ORDER, as
+# index:classification:type:name), and hex is the first 16 hex digits of SHA-256 over
+# that text. Both are read out of Assets/Scripts/Simulation rather than written here.
+# Adding, removing, reordering, retyping or reclassifying a field moves this row and
+# the surface fingerprint together.
+#
+# Format: id <TAB> type <TAB> hex <TAB> inputs
+
+id	type	hex	inputs
+
+mv-default	PlayerMovementState	0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000	default construction: every vector and scalar 0, tick 0, no flags set. Proves the zero state is 77 bytes and not an empty buffer.
+mv-airborne	PlayerMovementState	0000c03f000010c0000070400000803f000000c00000604000002841000000000000e8c00000000000001dc100000000cb04fb711f0100000000003f0000803e0000003e0000803d0000403f13	Position (1.5, -2.25, 3.75); PreviousPosition (1.0, -2.0, 3.5); Velocity (10.5, 0.0, -7.25); Acceleration (0.0, -9.8125, 0.0); SimulationTick 1234567890123; DiveRamp 0.5; GroundExemptTimer 0.25; SkiExitTimer 0.125; ReattachTimer 0.0625; LastLandingQuality 0.75; flags 0x13 = WasGrounded | Skiing | Attached. Exercises negative floats, a large tick, and non-adjacent flag bits.
+NetworkPlayerOwnership.SubmitInputRpc	ProtocolMessageSchema	94cd79c6278db95d	rpc|NetworkPlayerOwnership.SubmitInputRpc|sendto=Server|delivery=Unreliable|params=uint;float;float;bool;bool;bool;float;float;byte;byte;RpcParams
+NetworkPlayerOwnership.HitConfirmedRpc	ProtocolMessageSchema	1ecf792551db0835	rpc|NetworkPlayerOwnership.HitConfirmedRpc|sendto=Owner|delivery=Reliable|params=uint;float
+NetworkPlayerOwnership._scenarioStartServerTime	ProtocolMessageSchema	6b62829900f69726	netvar|NetworkPlayerOwnership._scenarioStartServerTime|sendto=-|delivery=ReliableSequenced|params=double
+SimulationConfig	SimulationConfigLayout	c7ba221535d2a906	simconfig|SimulationConfig|1:-:ushort:ProtocolVersion|2:-:ushort:TickRate|3:-:byte:MovementSubsteps|4:-:ulong:MatchSeed|5:-:ContentHash256:ContentHash

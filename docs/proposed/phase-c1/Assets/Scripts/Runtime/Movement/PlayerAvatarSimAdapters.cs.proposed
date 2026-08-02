@@ -1,0 +1,236 @@
+using System;
+using System.Collections.Generic;
+using Tarsiege.Simulation;
+using Tarsiege.SimulationUnity;
+using UnityEngine;
+
+namespace Tarsiege
+{
+    /// <summary>
+    /// Adapts one <see cref="PlayerMotor"/> to the movement stages.
+    ///
+    /// It forwards and nothing else. §C15.1 requires one locomotion implementation called
+    /// by both prediction and authority, so an adapter that "helped" — clamped a delta,
+    /// skipped a substep, smoothed anything — would be a second integrator wearing the
+    /// first one's name.
+    /// </summary>
+    public sealed class PlayerMotorMovementActor : ISimMovementActor
+    {
+        readonly PlayerMotor _motor;
+        readonly EntityId _entity;
+
+        public EntityId Entity => _entity;
+        public PlayerMotor Motor => _motor;
+
+        /// <summary>
+        /// The pre-C1 authority gate, restated. Every path that took a motor out of the
+        /// simulation before this bundle — network role gating, seat handoff, teardown —
+        /// did it by disabling the component, so honouring <c>isActiveAndEnabled</c> keeps
+        /// the same bodies moving as before. <c>armor</c> repeats the guard the motor's own
+        /// Update opens with; without it a rig that has not had a loadout applied would
+        /// tick through a null armor definition it previously skipped.
+        /// </summary>
+        public bool IsActive =>
+            _motor != null &&
+            _motor.isActiveAndEnabled &&
+            _motor.DrivenExternally &&
+            _motor.armor != null;
+
+        public bool IsAlive => _motor != null;
+
+        public PlayerMotorMovementActor(EntityId entity, PlayerMotor motor)
+        {
+            _entity = entity;
+            _motor = motor != null ? motor : throw new ArgumentNullException(nameof(motor));
+        }
+
+        public void BeginTick() => _motor.BeginExternalTick();
+
+        public void AdvanceSubstep(float deltaSeconds) => _motor.Tick(deltaSeconds);
+
+        public void EndTick() => _motor.EndExternalTick();
+
+        public void ApplyRenderAlpha(float alpha)
+        {
+            if (_motor == null) return;
+            _motor.ApplyExternalRenderAlpha(alpha);
+        }
+    }
+
+    /// <summary>
+    /// The host's movement roster, kept sorted by entity ID.
+    ///
+    /// Sorted on insert rather than sorted before each tick: §C6 wants a fixed order, and
+    /// an order recomputed every tick is one sort comparator away from being incidental
+    /// again. Registration order is never the order — two processes that spawn the same
+    /// players in a different sequence must still advance them in the same sequence.
+    /// </summary>
+    public sealed class PlayerMotorActorSet : ISimMovementActorSet, ISimRenderInterpolator
+    {
+        readonly List<PlayerMotorMovementActor> _actors = new List<PlayerMotorMovementActor>(16);
+
+        public int Count => _actors.Count;
+
+        public ISimMovementActor Actor(int index) => _actors[index];
+
+        public bool Contains(PlayerMotor motor)
+        {
+            for (int i = 0; i < _actors.Count; i++)
+                if (ReferenceEquals(_actors[i].Motor, motor)) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Adds a body and hands it to the host. Returns false when the motor is already
+        /// registered or the entity ID is taken — re-registration is a duplicate, not a
+        /// second body, and a duplicate would double-tick it.
+        /// </summary>
+        public bool Add(EntityId entity, PlayerMotor motor)
+        {
+            if (motor == null) throw new ArgumentNullException(nameof(motor));
+            if (Contains(motor)) return false;
+
+            for (int i = 0; i < _actors.Count; i++)
+                if (_actors[i].Entity.Value == entity.Value) return false;
+
+            var actor = new PlayerMotorMovementActor(entity, motor);
+
+            int insertAt = _actors.Count;
+            for (int i = 0; i < _actors.Count; i++)
+            {
+                if (_actors[i].Entity.Value <= entity.Value) continue;
+                insertAt = i;
+                break;
+            }
+
+            _actors.Insert(insertAt, actor);
+            motor.DrivenExternally = true;
+            return true;
+        }
+
+        /// <summary>Removes a body and returns it to its own accumulator.</summary>
+        public bool Remove(PlayerMotor motor)
+        {
+            for (int i = 0; i < _actors.Count; i++)
+            {
+                if (!ReferenceEquals(_actors[i].Motor, motor)) continue;
+                _actors.RemoveAt(i);
+                if (motor != null) motor.DrivenExternally = false;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Drops entries whose motor has been destroyed. Domain reload is disabled in this
+        /// project, so a roster that keeps destroyed-but-non-null Unity references carries
+        /// them into the next play session — the same failure <c>Registries</c> exists to
+        /// prevent.
+        /// </summary>
+        public int Prune()
+        {
+            int removed = 0;
+            for (int i = _actors.Count - 1; i >= 0; i--)
+            {
+                if (_actors[i].IsAlive) continue;
+                _actors.RemoveAt(i);
+                removed++;
+            }
+            return removed;
+        }
+
+        public void Clear()
+        {
+            for (int i = 0; i < _actors.Count; i++)
+            {
+                PlayerMotor motor = _actors[i].Motor;
+                if (motor != null) motor.DrivenExternally = false;
+            }
+            _actors.Clear();
+        }
+
+        public void ApplyRenderAlpha(float alpha)
+        {
+            for (int i = 0; i < _actors.Count; i++) _actors[i].ApplyRenderAlpha(alpha);
+        }
+    }
+
+    /// <summary>
+    /// Applies a drained command to the avatar that owns the entity.
+    ///
+    /// It calls the same <see cref="PlayerAvatar.SetExternalInput"/> the transport callback
+    /// used to call directly, with the same already-validated values. That is the whole
+    /// point of the §C16 fix: the values do not change and the validation does not move —
+    /// only the MOMENT of the write moves, from a transport callback to a named tick stage.
+    /// </summary>
+    public sealed class PlayerAvatarCommandApplier : ISimCommandApplier
+    {
+        readonly List<ulong> _entities = new List<ulong>(16);
+        readonly List<PlayerAvatar> _avatars = new List<PlayerAvatar>(16);
+
+        public int Count => _avatars.Count;
+
+        /// <summary>Applied commands whose entity is not registered. Nonzero means a wiring bug.</summary>
+        public long UnroutedCommandCount { get; private set; }
+
+        public bool Register(EntityId entity, PlayerAvatar avatar)
+        {
+            if (avatar == null) throw new ArgumentNullException(nameof(avatar));
+
+            for (int i = 0; i < _entities.Count; i++)
+                if (_entities[i] == entity.Value) return false;
+
+            _entities.Add(entity.Value);
+            _avatars.Add(avatar);
+            return true;
+        }
+
+        public bool Unregister(PlayerAvatar avatar)
+        {
+            for (int i = 0; i < _avatars.Count; i++)
+            {
+                if (!ReferenceEquals(_avatars[i], avatar)) continue;
+                _entities.RemoveAt(i);
+                _avatars.RemoveAt(i);
+                return true;
+            }
+            return false;
+        }
+
+        public bool TryResolve(EntityId entity, out PlayerAvatar avatar)
+        {
+            for (int i = 0; i < _entities.Count; i++)
+            {
+                if (_entities[i] != entity.Value) continue;
+                avatar = _avatars[i];
+                return avatar != null;
+            }
+
+            avatar = null;
+            return false;
+        }
+
+        public void Clear()
+        {
+            _entities.Clear();
+            _avatars.Clear();
+        }
+
+        public void ApplyCommand(in SimPlayerCommand command)
+        {
+            if (!TryResolve(command.Entity, out PlayerAvatar avatar))
+            {
+                UnroutedCommandCount++;
+                return;
+            }
+
+            avatar.SetExternalInput(
+                new Vector2(command.MoveX, command.MoveY),
+                command.SpaceHeld,
+                command.SkiHeld,
+                command.FireHeld,
+                command.YawDegrees,
+                command.PitchDegrees);
+        }
+    }
+}

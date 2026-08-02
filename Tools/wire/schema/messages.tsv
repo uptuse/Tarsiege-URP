@@ -1,0 +1,71 @@
+# messages.tsv — every declared unit of Tarsiege wire layout, one row each.
+#
+# This is the authority Tools/boundary/a2/protocol-messages.tsv becomes a generated
+# view of. That table declares an ID, a maximum size, a delivery policy and a schema
+# fingerprint; all four are reproduced from this file plus fields.tsv, and the
+# fingerprint is DERIVED — SHA-256 over the canonical signature built from the declared
+# parameters, exactly as A2-007 derives it from source:
+#
+#     <rpc|netvar>|<name>|sendto=<X>|delivery=<Y>|params=<t1;t2;...>
+#
+#     Tools/wire/schema.py --emit-view protocol-messages
+#
+# The three fingerprints this registry computes are asserted equal to the three in
+# golden/protocol-vectors.tsv by test_schema.py. Three independent copies — the golden,
+# the A2 table, and this registry — all derived, none typed by hand.
+#
+# KINDS. Not every row is a message that goes on the wire by itself.
+#
+#   rpc            a [Rpc] method in Assets/Scripts/Networking. Has a wire message_id.
+#   netvar         a NetworkVariable<T> field. Has a wire message_id.
+#   state_codec    a struct with a hand-written codec (PlayerMovementState). It has NO
+#                  message_id, because no message carries it yet. When Phase D writes
+#                  the snapshot message, that message gets an ID and references this
+#                  layout; inventing the ID now would put a message in the registry
+#                  that no code sends.
+#   frame_header   the Tarsiege frame layout decode.py parses. Declared, not emitted —
+#                  see framing.tsv and docs/WIRE_SCHEMA.md § What is declared vs proven.
+#   record_header  the per-message record inside a frame.
+#   config_layout  a struct whose FIELD LIST is protocol and whose byte order is not.
+#                  SimulationConfig is the case: §C8 freezes it at match start and
+#                  connection approval rejects a client whose hash differs, so adding
+#                  or reordering a field is a compatibility break — but nothing
+#                  serializes the struct, so it has a canonical signature and a golden
+#                  fingerprint and no declared_size_bytes. Declaring a byte order for
+#                  it would invent a format to make a table look complete.
+#
+# PACKING. Which of the two width columns in types.tsv applies.
+#
+#   struct_packed  hand-written codec. Byte-aligned fields in declaration order, then
+#                  ONE trailing run of sub-byte fields packed LSB-first into
+#                  ceil(n/8) bytes. PlayerMovementStateCodec.PackFlags is exactly this.
+#                  A registry that interleaves bit fields with byte fields is a finding
+#                  (E1-009), not a guess about alignment.
+#   rpc_param      Netcode RPC parameters. Every field bills its own whole bytes, so a
+#                  bool costs 8 bits. This is A2-007's model.
+#
+# SIZES. max_size_bytes is the §C9 declaration ("a new network message lacks a
+# maximum-size and delivery-policy declaration" fails the build). It must be nonzero,
+# must cover the derived payload plus rpc_framing_allowance_bytes, and must fit inside
+# message_max_size_ceiling_bytes — both read from Tools/boundary/a2/config.tsv, so this
+# lane cannot quietly raise a ceiling the A2 gate enforces.
+#
+# declared_size_bytes is the size a C# constant states independently, and `-` where no
+# constant does. PlayerMovementStateCodec.ByteSize is 77; E1-004 requires the bit sum in
+# fields.tsv to round to exactly that. Adding a field without touching the codec fails.
+#
+# The classification column of fields.tsv is `-` everywhere except a config_layout,
+# where it carries the §C6 class the surface signature includes.
+#
+# Format: message_id <TAB> name <TAB> kind <TAB> packing <TAB> sendto <TAB> delivery
+#         <TAB> max_size_bytes <TAB> declared_size_bytes <TAB> version_added <TAB> note
+
+message_id	name	kind	packing	sendto	delivery	max_size_bytes	declared_size_bytes	version_added	note
+
+1	NetworkPlayerOwnership.SubmitInputRpc	rpc	rpc_param	Server	Unreliable	96	-	1	client command: sequence, move x/y, three action bits, yaw, pitch, two scenario bytes = 25 bytes on the wire. Unreliable is correct — a dropped command is superseded by the next one, and §C2 resends nothing.
+2	NetworkPlayerOwnership.HitConfirmedRpc	rpc	rpc_param	Owner	Reliable	64	-	1	server confirmation: command sequence and damage = 8 bytes. Reliable because it is a §C5 layer 3 committed effect and must arrive exactly once.
+3	NetworkPlayerOwnership._scenarioStartServerTime	netvar	rpc_param	-	ReliableSequenced	64	-	1	replicated scenario epoch, one double. Server-write, everyone-read; the B1 harness aligns its measurement window on it.
+-	PlayerMovementState	state_codec	struct_packed	-	-	-	77	1	the §C6 movement state. 613 declared bits round to 77 bytes = PlayerMovementStateCodec.ByteSize, and golden/protocol-vectors.tsv is reproduced from this layout by E1-007. No message carries it yet.
+-	SimulationConfig	config_layout	struct_packed	-	-	-	-	1	the §C8 match-start freeze. It has a canonical SIGNATURE and no byte layout: connection approval compares a hash, nothing serializes the struct, and declaring a byte order for it would invent a format to make a table look complete. Its golden is a SimulationConfigLayout fingerprint row.
+-	TarsiegeFrameHeader	frame_header	struct_packed	-	-	-	12	1	twelve bytes at offset 0 of a Tarsiege UDP payload. DECLARED BY THIS LANE, not emitted by any build today.
+-	TarsiegeMessageRecord	record_header	struct_packed	-	-	-	4	1	four bytes before each message payload inside a frame.

@@ -1,1 +1,4 @@
 compare_out
+boundary/artifacts/
+__pycache__/
+*.py[cod]

@@ -1,0 +1,138 @@
+// PROPOSED — target path: Assets/Scripts/Simulation/PredicateQuantizer.cs
+// Owner: D-3 (new file, no existing owner). Not compiled; see README.proposed.md.
+//
+// The execution map names this file explicitly in D-3's "Files — new" list and states its
+// contract in one line: "same rounding as StateHashBuilder.AppendQuantized". This file is
+// that rounding, promoted out of B2-2's test-local copy, plus the two helpers the motor
+// call sites and the diagnostics need.
+//
+// LANE NOTE: this file declares no `const` and no enum, so it adds nothing to the A2-006
+// protocol surface on its own. Every surface-moving declaration in this proposal is
+// enumerated in INTEGRATION.md §5.
+
+using System;
+
+namespace Tarsiege.Simulation
+{
+    /// <summary>
+    /// Rounding for the *inputs* to a discrete simulation branch.
+    ///
+    /// WHY THIS EXISTS. <c>PlayerMotor</c>'s attachment state is discrete and is driven by
+    /// continuous threshold predicates — <c>gapAhead - gapNow &gt; detachClearance</c>
+    /// (<c>PlayerMotor.cs:780-782</c>) and <c>|excess|</c> against the snap gates
+    /// (<c>:806-813</c>). Sub-millimetre float divergence between two peers can therefore
+    /// send them down different branches, and once the branches differ the trajectories
+    /// separate by metres in a few ticks. That is a bifurcation, and blend-based
+    /// reconciliation cannot hide one: there is no intermediate state between attached and
+    /// airborne to blend toward. Quantizing the predicate inputs so that both peers land on
+    /// the same side of the comparison is the primary mitigation §C10 leaves room for.
+    ///
+    /// WHAT IT DOES NOT DO. It does not quantize simulation *state*. Position, velocity and
+    /// the timers stay at full precision; only the values feeding the comparison are
+    /// snapped, and only at the comparison site. Quantizing state would put a staircase in
+    /// the integrator, which is a different and much worse change.
+    ///
+    /// THE COST IT INTRODUCES, STATED. Rounding does not remove sensitivity, it relocates
+    /// it. A value sitting exactly on a bin boundary is *more* sensitive than before —
+    /// arbitrarily small noise now moves it a whole quantum. <see cref="BinEdgeDistance"/>
+    /// exists so that cost is measurable rather than assumed, and it is the quantity B2-2's
+    /// grid sweeps hysteresis against.
+    ///
+    /// AGREEMENT IS THE POINT. This must round identically to
+    /// <see cref="StateHashBuilder.AppendQuantized"/> (<c>SimulationState.cs:97-109</c>) and
+    /// to B2-2's <c>AttachmentPredicateGrid.QuantizeToStep</c>. If it does not, the quantum
+    /// the grid measured is not the quantum the motor applies, and B2-2's recommendation
+    /// becomes a number about a function nobody ships.
+    /// <c>PredicateQuantizerTests.MatchesStateHashBuilderRounding</c> asserts it.
+    /// </summary>
+    public static class PredicateQuantizer
+    {
+        /// <summary>
+        /// The integer step, computed in double, rounded half **away from zero**.
+        ///
+        /// Half-away-from-zero rather than banker's rounding because
+        /// <c>StateHashBuilder.AppendQuantized</c> already chose it and the two must agree.
+        /// It is also the symmetric choice: <c>Quantize(-x) == -Quantize(x)</c> for every
+        /// x, so a predicate written about a signed gap behaves the same on both sides of
+        /// zero. Banker's rounding does not have that property.
+        ///
+        /// Kept as a separate entry point from <see cref="Quantize"/> so the equivalence
+        /// test can compare the exact integer, rather than a float that has been scaled
+        /// back up and rounded a second time on the way out.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// A non-positive, NaN or infinite quantum, or a non-finite value. Both throw
+        /// rather than clamping, and for the same reason the hash builder throws: a
+        /// quantizer that silently accepted NaN would hash or branch on a value nobody can
+        /// reproduce. The caller decides whether quantization is enabled — see
+        /// <see cref="OwnerPredictionTuning.AttachmentQuantumMetres"/> — and a disabled
+        /// mitigation must not reach this method at all.
+        /// </exception>
+        public static long QuantizeToStep(float value, float quantum)
+        {
+            if (!(quantum > 0f) || float.IsNaN(quantum) || float.IsInfinity(quantum))
+                throw new ArgumentOutOfRangeException(nameof(quantum));
+            if (float.IsNaN(value) || float.IsInfinity(value))
+                throw new ArgumentOutOfRangeException(nameof(value));
+
+            double scaled = value / quantum;
+            return scaled >= 0.0
+                ? (long)Math.Floor(scaled + 0.5)
+                : (long)Math.Ceiling(scaled - 0.5);
+        }
+
+        /// <summary>
+        /// The quantized value itself, in the same units as the input.
+        ///
+        /// Idempotent: <c>Quantize(Quantize(v, q), q) == Quantize(v, q)</c>, which matters
+        /// because the motor evaluates <c>gapAhead - gapNow</c> from two separately
+        /// quantized gaps and a second rounding of an already-quantized value must be a
+        /// no-op or the difference drifts. Asserted by
+        /// <c>PredicateQuantizerTests.IsIdempotent</c>.
+        ///
+        /// Unlike B2-2's grid copy, a non-positive quantum **throws** here instead of
+        /// returning the identity. In the grid, <c>q = 0</c> is the "off" column of a sweep
+        /// axis and is a legitimate input. In shipping code it is a configuration mistake:
+        /// the decision to run without quantization belongs to
+        /// <see cref="AttachmentMitigation"/>, one layer up, where it is validated once at
+        /// construction instead of being re-decided silently on every tick.
+        /// </summary>
+        public static float Quantize(float value, float quantum) =>
+            (float)(QuantizeToStep(value, quantum) * (double)quantum);
+
+        /// <summary>
+        /// Distance from <paramref name="value"/> to the nearest rounding boundary, in the
+        /// value's own units. Boundaries sit at half-integer multiples of the quantum.
+        ///
+        /// This is the sensitivity that quantization *adds*, and it is a diagnostic rather
+        /// than a control input: a correction that fires while the predicate input was
+        /// sitting within float noise of a bin edge is explained by the edge, not by a
+        /// prediction failure, and the two should not be counted together when the D-3
+        /// matrix reports corrections per second.
+        ///
+        /// Returns <see cref="float.PositiveInfinity"/> for a non-positive quantum — with
+        /// no grid there is no edge to be near. That is a meaningful answer rather than an
+        /// error because this method is called from the diagnostic path, which must stay
+        /// callable whether or not the mitigation is enabled.
+        /// </summary>
+        public static float BinEdgeDistance(float value, float quantum)
+        {
+            if (!(quantum > 0f) || float.IsNaN(quantum) || float.IsInfinity(quantum))
+                return float.PositiveInfinity;
+            if (float.IsNaN(value) || float.IsInfinity(value))
+                return float.PositiveInfinity;
+
+            double t = value / (double)quantum;
+            double d = Math.Abs(t - Math.Floor(t) - 0.5);
+            return (float)(d * quantum);
+        }
+
+        /// <summary>
+        /// Whether <paramref name="quantum"/> is usable. Exposed so callers can validate
+        /// configuration at construction and report a code, instead of discovering the
+        /// problem as an exception thrown from inside a movement tick.
+        /// </summary>
+        public static bool IsUsableQuantum(float quantum) =>
+            quantum > 0f && !float.IsNaN(quantum) && !float.IsInfinity(quantum);
+    }
+}

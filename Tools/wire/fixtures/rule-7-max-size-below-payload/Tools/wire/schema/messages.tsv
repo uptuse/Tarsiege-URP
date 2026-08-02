@@ -1,0 +1,10 @@
+# Fixture registry: one RPC and one struct codec. Enough to exercise both packing
+# models, both kinds of golden row, and the generated views.
+#
+# Format: message_id <TAB> name <TAB> kind <TAB> packing <TAB> sendto <TAB> delivery
+#         <TAB> max_size_bytes <TAB> declared_size_bytes <TAB> version_added <TAB> note
+
+message_id	name	kind	packing	sendto	delivery	max_size_bytes	declared_size_bytes	version_added	note
+
+1	Fixture.PingRpc	rpc	rpc_param	Server	Unreliable	4	-	1	one uint on the wire plus the transport-filled RpcParams.
+-	FixtureState	state_codec	struct_packed	-	-	-	7	1	four bytes of tick, two of quantized angle, and a trailing bit run of two flags rounding to one byte.

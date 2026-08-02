@@ -1,0 +1,42 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 31872649fb81a42dfacc06c23116849f, type: 3}
+  m_Name: SkinManifest
+  m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.UiSkinManifest
+  generatedBy: Tarsiege.EditorBuild.UiSkinForge
+  available: 1
+  entries:
+  - role: 1
+    resourceKey: UI/Skin/frame_panel
+    slice: {x: 40, y: 40, z: 28, w: 28}
+    width: 1024
+    height: 427
+  - role: 2
+    resourceKey: UI/Skin/button_normal
+    slice: {x: 64, y: 64, z: 48, w: 48}
+    width: 960
+    height: 338
+  - role: 3
+    resourceKey: UI/Skin/button_active
+    slice: {x: 64, y: 64, z: 48, w: 48}
+    width: 1024
+    height: 323
+  - role: 4
+    resourceKey: UI/Skin/bar_track
+    slice: {x: 48, y: 48, z: 16, w: 16}
+    width: 1024
+    height: 85
+  - role: 5
+    resourceKey: UI/Skin/divider
+    slice: {x: 24, y: 24, z: 0, w: 0}
+    width: 421
+    height: 47

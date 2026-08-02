@@ -1,0 +1,185 @@
+PROPOSED PATCH — target file: Assets/Scripts/Simulation/SimulationPrimitives.cs
+Owner: C2. Anchored, not a unified diff — apply by matching the anchor text.
+Not applied; see README.proposed.md.
+
+WHY THIS PATCH EXISTS
+---------------------
+MULTIPLAYER_C_EXECUTION_MAP.md §2/C2, on SimQueryOrdering.cs, verbatim:
+
+    "Quantum is a SimulationConfig value so §C8 hashes it."
+
+SimulationConfig has no such field today, so C2 adds one. §C8's reason is concrete
+rather than tidiness: two peers running different quanta can order the same pair of hits
+differently, and §C8 exists so that becomes an explicit connection-approval rejection
+instead of unattributable correction spam.
+
+WHY IT IS A FIELD AND NOT A const
+---------------------------------
+A2-006 builds its protocol fingerprint from `protocol_surface()`
+(Tools/check-simulation-boundary.sh:1111), which emits a record for EVERY compile-time
+constant and every enum member under Assets/Scripts/Simulation, plus the field layout of
+PlayerMovementState only. So:
+
+  * a `const` anywhere in the Simulation assembly moves the fingerprint, and A2-006 then
+    requires a SimulationProtocol.Version bump AND a regenerated golden-vector file;
+  * a `readonly` field on SimulationConfig does not.
+
+That is not a loophole being walked through — it is the correct classification. The
+quantum changes no wire layout, so the protocol version is the wrong lever; it is frozen
+per-match content, so SimulationContentHash is the right one, and §C8 already says
+SimulationConfig is "frozen at match start" and hashed. Putting it in the struct puts it
+under the mechanism that actually matches its failure mode.
+
+If a reviewer disagrees and wants it as a `const`, that is a defensible call, and the
+cost is exact and non-optional: bump SimulationProtocol.Version to 2, regenerate
+Tools/boundary/a2/golden/protocol-vectors.tsv, and append a row to
+Tools/boundary/a2/protocol-history.tsv. Do not do one without the others; A2-006 checks
+the pair against its last row and fails every partial combination.
+
+OBSERVATION, NOT A CLAIM
+------------------------
+Tools/check-simulation-boundary.sh:284 reads `protocol_config_type` (defaulting to
+"SimulationConfig") into PROTOCOL_CONFIG_TYPE, and no other line in the script uses that
+variable — `rg -n 'PROTOCOL_CONFIG_TYPE' Tools/check-simulation-boundary.sh` returns
+only the assignment. The header comment at :31-34 says A2-006 covers SimulationConfig.
+On the tree as read on 2026-08-01 it does not, so this patch is currently ungated by
+A2-006 either way. C2 should not fix that — it is a gate change in a file C2 does not
+own — but the C6 analyzer work is the place it belongs, and it is recorded here so the
+next person does not conclude from the comment that the field is checked.
+
+A2-002 CHECK
+------------
+The new field is `public readonly ushort`. A2-002 exempts `readonly` fields whose type is
+not a mutable container (Tools/check-simulation-boundary.sh:439-446), and `ushort` is
+not one, so no [SimField] is required and none of the surrounding fields carry one
+either. This matches every existing SimulationConfig field.
+
+
+HUNK 1 of 2 — add the field
+---------------------------
+ANCHOR (Assets/Scripts/Simulation/SimulationPrimitives.cs, in `readonly struct SimulationConfig`):
+
+        public readonly ushort ProtocolVersion;
+        public readonly ushort TickRate;
+        public readonly byte MovementSubsteps;
+        public readonly ulong MatchSeed;
+        public readonly ContentHash256 ContentHash;
+
+REPLACE WITH:
+
+        public readonly ushort ProtocolVersion;
+        public readonly ushort TickRate;
+        public readonly byte MovementSubsteps;
+        public readonly ulong MatchSeed;
+        public readonly ContentHash256 ContentHash;
+
+        /// <summary>
+        /// The §C6 world-query distance quantum, in millimetres. Frozen at match start and
+        /// hashed with the rest of this struct (§C8), because two peers running different
+        /// quanta can order the same two hits differently — a divergence that is cheap to
+        /// reject at connection approval and expensive to diagnose at 60 Hz.
+        ///
+        /// Zero is not a valid quantum (it makes every hit tie), but it IS what a
+        /// default-constructed SimulationConfig carries, since a struct default bypasses
+        /// the constructor. Consumers resolve that with
+        /// <see cref="EffectiveDistanceQuantumMillimetres"/> rather than by validating at
+        /// every call site.
+        /// </summary>
+        public readonly ushort DistanceQuantumMillimetres;
+
+        /// <summary>
+        /// The quantum to actually use: the configured one, or
+        /// <see cref="SimQueryOrdering.DefaultDistanceQuantumMillimetres"/> when this
+        /// config was default-constructed.
+        ///
+        /// A default SimulationConfig appears in EditMode tests and in any code path that
+        /// runs before a match is configured. Making those paths throw would convert a
+        /// missing match config into a crash inside a physics query; making them silently
+        /// quantize to zero would make every hit tie and hand ordering entirely to the ID
+        /// tie-break. Falling back to the declared default keeps both cases behaving like
+        /// the shipping configuration, and the fallback is visible here rather than
+        /// duplicated into each adapter.
+        /// </summary>
+        public ushort EffectiveDistanceQuantumMillimetres =>
+            DistanceQuantumMillimetres != 0
+                ? DistanceQuantumMillimetres
+                : SimQueryOrdering.DefaultDistanceQuantumMillimetres;
+
+
+HUNK 2 of 2 — the constructor
+-----------------------------
+The existing five-argument constructor is KEPT, delegating with the default quantum.
+Its only caller in the tree is SimulationDurabilityTests.cs:162, and C2 does not own that
+file (§1.3: "Assets/Tests/** — Per bundle, new files only. No bundle edits another's test
+file."). Adding a parameter instead of an overload would force C2 to edit an A2 test, so
+it does not.
+
+ANCHOR (immediately following, in the same struct):
+
+        public SimulationConfig(
+            ushort protocolVersion,
+            ushort tickRate,
+            byte movementSubsteps,
+            ulong matchSeed,
+            ContentHash256 contentHash)
+        {
+            if (protocolVersion == 0) throw new ArgumentOutOfRangeException(nameof(protocolVersion));
+            if (tickRate == 0) throw new ArgumentOutOfRangeException(nameof(tickRate));
+            if (movementSubsteps == 0) throw new ArgumentOutOfRangeException(nameof(movementSubsteps));
+
+            ProtocolVersion = protocolVersion;
+            TickRate = tickRate;
+            MovementSubsteps = movementSubsteps;
+            MatchSeed = matchSeed;
+            ContentHash = contentHash;
+        }
+
+REPLACE WITH:
+
+        public SimulationConfig(
+            ushort protocolVersion,
+            ushort tickRate,
+            byte movementSubsteps,
+            ulong matchSeed,
+            ContentHash256 contentHash)
+            : this(
+                protocolVersion,
+                tickRate,
+                movementSubsteps,
+                matchSeed,
+                contentHash,
+                SimQueryOrdering.DefaultDistanceQuantumMillimetres)
+        {
+        }
+
+        public SimulationConfig(
+            ushort protocolVersion,
+            ushort tickRate,
+            byte movementSubsteps,
+            ulong matchSeed,
+            ContentHash256 contentHash,
+            ushort distanceQuantumMillimetres)
+        {
+            if (protocolVersion == 0) throw new ArgumentOutOfRangeException(nameof(protocolVersion));
+            if (tickRate == 0) throw new ArgumentOutOfRangeException(nameof(tickRate));
+            if (movementSubsteps == 0) throw new ArgumentOutOfRangeException(nameof(movementSubsteps));
+            if (distanceQuantumMillimetres == 0)
+                throw new ArgumentOutOfRangeException(
+                    nameof(distanceQuantumMillimetres),
+                    "A zero distance quantum makes every hit tie; §C6 needs a band, not a point.");
+
+            ProtocolVersion = protocolVersion;
+            TickRate = tickRate;
+            MovementSubsteps = movementSubsteps;
+            MatchSeed = matchSeed;
+            ContentHash = contentHash;
+            DistanceQuantumMillimetres = distanceQuantumMillimetres;
+        }
+
+
+FORWARD-DECLARATION NOTE
+------------------------
+`EffectiveDistanceQuantumMillimetres` references SimQueryOrdering, which lives in
+SimQueryOrdering.cs. Both files compile into Tarsiege.Simulation, so declaration order
+across files does not matter to the C# compiler. It does mean the two files land
+together: applying this patch without adding SimQueryOrdering.cs does not compile.

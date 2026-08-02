@@ -1,0 +1,16 @@
+{
+  "name": "SpinfusorProto",
+  "code": "SPIN",
+  "weapon_id": "Spinfusor",
+  "viewmodel_id": "weapon_spinfusor_proto",
+  "target_length_m": 0.95,
+  "base": { "donor": "sci-fi-sniper-rifle", "parts": ["SNPR-P07"], "category": "Metal" },
+  "parts": [
+    { "donor": "sci-fi-space-station-rotor-nexus", "part": "ROTR-P01",
+      "pos": [0, 0.02, 0.34], "rot": [0, 0, 0], "scale": 0.55, "category": "Accent" },
+    { "donor": "sci-fi-sniper-rifle", "part": "SNPR-P02",
+      "pos": [0, -0.09, -0.05], "rot": [0, 0, 0], "scale": 1.0, "category": "Polymer" },
+    { "donor": "buster-drone", "part": "BSTR-P03",
+      "pos": [0, 0.08, 0.05], "rot": [0, 0, 0], "scale": 0.4, "category": "Glow" }
+  ]
+}

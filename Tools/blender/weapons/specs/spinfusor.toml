@@ -1,0 +1,152 @@
+# Spinfusor -- the ring launcher archetype.
+#
+# All dimensions are metres in BLENDER space: +Y = muzzle, +Z = up, origin at
+# the grip/palm. The Unity forge rotates mesh nodes by Euler(-90,180,0), which
+# maps Blender +Y -> Unity +Z and Blender +Z -> Unity +Y. See
+# hardsurface/core.blender_to_unity().
+#
+# Envelope target ~1.03 m long, ~0.36 m tall, ~0.14 m wide. The project's
+# existing spinfusor is documented at 1.06 x 0.47 x 0.15.
+
+[archetype]
+id = "spinfusor"
+family = "ring_launcher"
+weapon_id = "Spinfusor"
+viewmodel_id = "weapon_spinfusor"
+display = "Spinfusor"
+# Unity-space contract values, asserted at export time.
+muzzle_min_z = 0.70
+foregrip_unity = [0.0, 0.04, 0.32]
+
+[detail]
+tier2_min = 12
+tier3_min = 60
+asymmetric_min = 3
+cables = 1
+
+[geometry]
+disc_thickness = 0.032
+greeble = 14
+asymmetric_min = 3
+foregrip_blender = [0.0, 0.32, 0.04]
+
+# VERTICAL LAYOUT
+# The bore axis sits at z = +0.105. The grip hangs below it and the origin (the
+# palm, per the project's weapon contract) lands in the upper third of the grip,
+# which is where a hand actually sits. Everything else is positioned off that
+# axis so the weapon reads as a body on a grip rather than a tube with a stub.
+
+[geometry.grip]
+top_z = 0.028
+length = 0.146
+lean_deg = 15.0
+w0 = 0.044
+d0 = 0.068
+w1 = 0.041
+d1 = 0.059
+w2 = 0.038
+d2 = 0.050
+
+[geometry.trigger]
+r = 0.028
+y = 0.062
+z = -0.006
+
+# The pad flares slightly toward the butt and meets the receiver's back section
+# at the front, so the two read as one continuous body rather than a cone stuck
+# on the end.
+[geometry.pad]
+back = -0.318
+front = -0.216
+z = 0.108
+w0 = 0.074
+h0 = 0.120
+w1 = 0.092
+h1 = 0.132
+
+[geometry.rear]
+back = -0.292
+front = -0.090
+w = 0.092
+h = 0.054
+butt_back = -0.372
+butt_front = -0.262
+butt_w = 0.112
+butt_h = 0.126
+panel_y = -0.150
+
+# ---------------------------------------------------------------------------
+# PRIMARY MASSES -- built around the launch bay, not cut out of a solid.
+#
+#   body   the lower mass, butt to muzzle. Its top face is the channel floor.
+#   deck   the upper rear mass. Stops SHORT of the disc so the bay is open.
+#   walls  from the bay mouth to the muzzle, forming the trough.
+#
+# The gap between deck front and wall back is the bay, open on three sides --
+# which is what makes the round readable from the shallow rear angle the player
+# actually occupies. Every top-only opening tried before was edge-on and
+# invisible from there.
+# ---------------------------------------------------------------------------
+
+[geometry.body]
+back = -0.300
+front = 0.752
+z = 0.074
+drop = 0.012
+# t, width, height, roof-fraction, tumblehome
+stations = [
+  [0.00, 0.118, 0.104, 0.52, 0.12],
+  [0.14, 0.156, 0.118, 0.44, 0.16],
+  [0.42, 0.162, 0.112, 0.40, 0.18],
+  [0.72, 0.132, 0.094, 0.34, 0.20],
+  [1.00, 0.092, 0.072, 0.28, 0.24],
+]
+
+[geometry.deck]
+back = -0.286
+front = 0.024
+z = 0.152
+w = 0.132
+h = 0.078
+
+[geometry.walls]
+back = 0.196
+front = 0.744
+z = 0.116
+z_front = 0.082
+gauge = 0.100
+height = 0.050
+thickness = 0.014
+segments = 7
+
+[geometry.disc]
+# Raised clear of the body's top face (0.133) rather than nestled into it --
+# flush, it reads as part of the deck instead of as a loaded round.
+y = 0.108
+z = 0.166
+radius = 0.108
+
+[take.a]
+label = "Machined"
+bevel_scale = 0.8
+bevel_segments = 3
+fastener = "hex_socket"
+panel_gap = 0.0015
+chamfer_bias = 0.85
+note = "Precision-machined. Flush overlapping plates, hex sockets, fine breaks."
+
+[take.b]
+label = "Braced"
+bevel_scale = 1.15
+# KNOWN ISSUE. At 2 segments the bevel leaves ~3% of hard edges raw on this
+# geometry (AR-2 right_angle_ratio 0.030 vs a 0.005 limit). bevel_scale is not
+# the driver -- segment count is. But 3 segments pushes LOD2 to ~13.8k against a
+# 12k budget and Decimate cannot recover it, because this take carries ~100
+# small disconnected greeble islands and collapse decimation cannot go below
+# each island's own minimum face count. Fixing it properly means merging tier-3
+# detail into its parent shell before decimating, not tuning either number.
+bevel_segments = 2
+fastener = "slotted_bolt"
+panel_gap = 0.0034
+chamfer_bias = 1.25
+note = "Field-serviceable. Proud strap-over plates, slotted bolts, heavy breaks."

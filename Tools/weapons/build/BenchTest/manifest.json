@@ -1,0 +1,62 @@
+{
+ "model_id": "BenchTest",
+ "variant": "BenchTest",
+ "weapon_id": "Spinfusor",
+ "viewmodel_id": "bench_test",
+ "parts": [
+  {
+   "label": "SNPR-P02",
+   "category": "Metal",
+   "donor": "sci-fi-sniper-rifle"
+  },
+  {
+   "label": "SNPR-P07",
+   "category": "Metal",
+   "donor": "sci-fi-sniper-rifle"
+  },
+  {
+   "label": "ROTR-P01",
+   "category": "Accent",
+   "donor": "sci-fi-space-station-rotor-nexus"
+  },
+  {
+   "label": "BSTR-P03",
+   "category": "Glow",
+   "donor": "buster-drone"
+  }
+ ],
+ "empties_unity": {},
+ "textures": [
+  "buster-drone__Boden_opacity.png",
+  "buster-drone__body_AO.png",
+  "buster-drone__body_albedo.png",
+  "buster-drone__body_emissive.png",
+  "buster-drone__body_metallic.png",
+  "buster-drone__body_normal.png",
+  "buster-drone__body_opacity.png",
+  "buster-drone__body_roughness.png",
+  "buster-drone__concrete_044_basecolor.png",
+  "buster-drone__concrete_044_metallic.png",
+  "buster-drone__concrete_044_normal.png",
+  "buster-drone__concrete_044_roughness.png",
+  "buster-drone__leg_AO.png",
+  "buster-drone__leg_albedo.png",
+  "buster-drone__leg_metallic.png",
+  "buster-drone__leg_normal.png",
+  "buster-drone__leg_roughness.png",
+  "sci-fi-sniper-rifle__sniperRifle_albedo2.jpg",
+  "sci-fi-sniper-rifle__sniperRifle_metallic2.jpg",
+  "sci-fi-sniper-rifle__sniperRifle_normal2.jpg",
+  "sci-fi-sniper-rifle__sniperRifle_roughness2.jpg",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Core_BaseColor.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Core_Emissive.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Core_Metallic.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Core_Normal.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Core_Roughness.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Parts_BaseColor.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Parts_Emissive.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Parts_Metallic.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Parts_Normal.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Parts_Roughness.png"
+ ]
+}

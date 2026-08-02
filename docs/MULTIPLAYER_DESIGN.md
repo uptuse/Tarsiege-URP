@@ -1,548 +1,557 @@
-# Tarsiege Multiplayer Design
+# Tarsiege — Multiplayer Technical Contract
 
-Status: proposed architecture  
-Target: Unity 6.5, URP, client/server multiplayer  
-Last updated: 2026-07-30
+**This is the stable technical contract.** It states invariants that hold regardless of what phase
+the project is in, what is currently installed, or what is currently broken. It contains no
+current-state inventory and no phase numbers, because those are what rotted the previous version of
+this file.
 
-Implementation note: the first package, session, ownership, and local-player
-boundary is in place. See `docs/MULTIPLAYER_TEMPLATE_AUDIT.md` for the exact
-template findings and adopted package versions.
+| Document | Holds | Changes when |
+|---|---|---|
+| **This document** | Invariants, boundaries, contracts, taxonomies | An architectural decision changes (an ADR records why) |
+| [`MULTIPLAYER_PLAN.md`](MULTIPLAYER_PLAN.md) | Sequence, phases, gates, budgets | Planning changes |
+| [`adr/`](adr/) | One immutable record per decision + rationale | Never — superseded, not edited |
+| `STATUS.generated.md` | Commit, versions, compile/test result, blockers | Regenerated; never hand-edited |
+| `MULTIPLAYER_PLAN_*_REVIEW.md` | Historical reviews | Never — they are records |
 
-## Purpose
+**Cite this document by section anchor (`§C3`, `§C7`) — never by phase number.** Phase numbers have
+moved twice, and four code comments already cite phases that no longer exist.
 
-This document defines how multiplayer should be added without replacing the
-parts of Tarsiege that already carry the game's identity: skiing, jet movement,
-explosive impulse, the weapon definitions, vehicles, and the combined first- and
-third-person presentation.
+---
 
-The downloaded Unity multiplayer templates are reference implementations and
-donor projects. They are not a new foundation for the game. Code and assets from
-them should be copied selectively, with their licenses retained, after verifying
-their Unity and package versions.
+## §C1 — The simulation boundary
 
-## Current State
-
-Tarsiege is currently a single-process game.
-
-- `PlayerInputRelay` creates and enables input actions on every player object.
-- `PlayerAvatar` directly drives look, movement, weapons, interaction, and packs.
-- `PlayerMotor` owns velocity and runs its simulation from `Update`.
-- `WeaponController` consumes ammunition and fires locally.
-- `Projectile`, `HomingMissile`, hitscan weapons, beams, and `Explosion` resolve
-  hits and damage locally.
-- `Health` mutates health and destroys objects locally.
-- `RespawnManager` creates one player with `Instantiate`.
-- `GameEvents` and several UI consumers use a single-local-player assumption.
-- Vehicles, deployables, base objects, progression, world events, and AI have no
-  authority boundary.
-- No Netcode, Transport, Multiplayer Play Mode, Lobby, Relay, or multiplayer
-  services package is declared in `Packages/manifest.json`.
-
-The existing `Assets/ThirdParty/FPSSample` folder contains licensed Unity FPS
-Sample art and animations, not a networking implementation. Its Unity Companion
-License must remain with derived content.
-
-## Design Goals
-
-1. Preserve immediate local ski, jet, camera, and weapon feedback.
-2. Make the server authoritative over game-affecting state.
-3. Support a host during development and a dedicated server for production.
-4. Keep offline sandbox and tests usable without starting a network session.
-5. Avoid coupling the entire runtime assembly to one networking package.
-6. Make latency, packet loss, cheating, reconnects, and late joins explicit
-   design concerns rather than later patches.
-7. Provide remote players with stable animation and presentation at high speed.
-
-## Non-Goals for the First Multiplayer Slice
-
-- Peer-to-peer or distributed authority.
-- Host migration.
-- Cross-region seamless travel.
-- Large persistent worlds.
-- Perfect vehicle prediction.
-- Replacing the current motor, cameras, weapon definitions, or character rigs
-  with template equivalents.
-- Networking progression or profile storage before a complete match can run.
-
-## Topology and Authority
-
-Use a client/server topology with dedicated-server compatibility.
-
-The server is authoritative over:
-
-- player health, energy, ammo, armor, loadout, death, and respawn;
-- accepted movement state and legal movement limits;
-- projectile creation, collision, explosion, damage, and impulse;
-- hitscan and beam hit results;
-- deployable placement, ownership, limits, and destruction;
-- vehicles, seats, entering, exiting, damage, and destruction;
-- AI, turrets, sensors, bases, generators, force fields, and world events;
-- team assignment, match clock, score, objectives, and win state;
-- scene changes and network object spawn/despawn.
-
-The owning client is authoritative only over:
-
-- raw input collection;
-- camera state and first-/third-person preference;
-- viewmodel visibility;
-- immediately predicted presentation;
-- the provisional local movement result sent for server validation.
-
-Remote clients never drive another player's gameplay components.
-
-## Architectural Boundary
-
-Networking should be implemented as adapters around the existing gameplay
-classes instead of converting every class to `NetworkBehaviour`.
-
-Proposed assembly and folders:
-
-```text
-Assets/Scripts/Networking/
-  Tarsiege.Networking.asmdef
-  Bootstrap/
-    NetworkGameBootstrap.cs
-    NetworkSessionController.cs
-  Players/
-    NetworkPlayer.cs
-    PlayerInputCommand.cs
-    PlayerStateSnapshot.cs
-    PlayerPredictionBuffer.cs
-  Combat/
-    NetworkCombatAuthority.cs
-    NetworkProjectile.cs
-    NetworkDamageEvents.cs
-  Vehicles/
-    NetworkVehicle.cs
-    NetworkVehicleSeat.cs
-  World/
-    NetworkMatchState.cs
-    NetworkWorldObject.cs
-  Presentation/
-    RemotePlayerPresentation.cs
+```
+INPUT ──► SIMULATION ──► ═══ STATE ═══ ──► PRESENTATION
+         (ticks, pure)                    (anim, IK, VFX, HUD, audio)
+                              ▲
+                        REPLICATION
+              (reads State on server, writes State on clients)
 ```
 
-`Tarsiege.Networking` may depend on `Tarsiege.Runtime` and the selected network
-packages. `Tarsiege.Runtime` must not depend on `Tarsiege.Networking`.
+Replication is orthogonal to game rules. Network callbacks may parse commands into bounded queues,
+and replication may read finalized State/events on the server and write State/lifecycle records on
+clients (§C16); it never owns rules or mutates live simulation state asynchronously. A presentation
+component that reads State and cannot tell whether it came from local simulation or a network
+snapshot works unchanged for every player.
 
-This keeps the core simulation testable offline and leaves open the option to
-replace the transport or high-level networking layer later.
+### Assembly dependency direction — one-way, compiler-enforced
 
-## Player Prefab Ownership Gate
-
-Every network player needs one root network identity. On spawn:
-
-### Owning player
-
-- Enable `PlayerInputRelay`.
-- Enable `CameraDirector`, `CameraModeController`, the camera, and audio listener.
-- Enable local HUD bindings and interaction prompts.
-- Show the 1P rig or 3P body according to local camera mode.
-- Run predicted movement.
-
-### Remote player
-
-- Disable `PlayerInputRelay`.
-- Disable all cameras and audio listeners.
-- Disable local HUD and interaction probes.
-- Never call locally initiated weapon, pack, grenade, mine, or vehicle methods.
-- Render only the third-person body and remote weapon representation.
-- Drive transform and animation from received snapshots.
-
-### Server
-
-- Do not create or enable cameras, audio listeners, HUD, viewmodels, or local
-  input.
-- Run authoritative simulation and gameplay validation.
-
-This ownership gate is the first required change. Spawning a second copy of the
-current player prefab without it causes both avatars to consume the same input.
-
-## Movement Model
-
-Tarsiege movement is too fast and momentum-sensitive to ship with a transform
-replicator alone.
-
-### Input command
-
-Clients send commands at a fixed network tick:
-
-```text
-sequence
-clientTick
-moveX, moveY
-yaw, pitch
-spaceHeld
-skiHeld
-spaceTapped
+```
+                    Tarsiege.Simulation
+                  (contracts + rules + state)
+                    ▲      ▲          ▲
+        ┌───────────┘      │          └────────────┐
+        │                  │                       │
+Tarsiege.Simulation.Unity  │              Tarsiege.Networking
+   (PhysX adapters)        │           (commands, snapshots, §C16)
+        ▲                  │                       ▲
+        │          Tarsiege.Presentation           │
+        │        (reads state, writes pixels)      │
+        │                  ▲                       │
+        └──────────────────┴───────────────────────┘
+                           │
+                 Tarsiege.Runtime (composition)
+              the ONLY layer allowed to wire these
 ```
 
-Commands must be compact, sequenced, rate-limited, and validated. A command is
-an input request, never a trusted position.
+| Assembly | May reference | Must never reference |
+|---|---|---|
+| `Tarsiege.Simulation` | nothing in this diagram | Input System, Cinemachine, UI, URP, audio, VFX, NGO, presentation |
+| `Tarsiege.Simulation.Unity` | Simulation | presentation, NGO |
+| `Tarsiege.Presentation` | Simulation **state contracts, read-only** | NGO, simulation mutation APIs |
+| `Tarsiege.Networking` | Simulation contracts + minimum composition adapters | **Presentation, UI, Cinemachine, URP, audio** |
+| `Tarsiege.Runtime` | all of the above | — |
 
-### Local prediction
+**Presentation → Simulation is a real edge**, because presentation reads state; the earlier diagram
+omitted it while claiming that flow. **Networking → Presentation is forbidden**, or dedicated-server
+stripping stays a convention rather than compiler-enforced architecture.
 
-The owning client:
+`Tarsiege.Simulation` holds commands, state value types, rules, tick scheduling, deterministic RNG,
+event records, validation, and serialization contracts. PhysX and `CharacterController` integration
+live in `Tarsiege.Simulation.Unity`, reached through an explicit world-query/motor adapter (§C6).
+Names are negotiable; the one-way boundaries are not.
 
-1. Samples input.
-2. stores the command in a bounded prediction buffer;
-3. simulates the command immediately;
-4. sends it to the server;
-5. keeps the resulting local state for later comparison.
+---
 
-### Server simulation
+## §C2 — Timebase
 
-The server processes commands in sequence, runs the authoritative motor, and
-periodically sends:
+Every window, history, and budget derives from this table. **No other document or comment may
+redefine "tick."**
 
-```text
-lastProcessedSequence
-serverTick
-position
-rotation
-velocity
-grounded
-skiing
-jetting
-diving
-energy
+| Name | Value |
+|---|---|
+| **Authoritative game tick** | **60 Hz** (16.67 ms) — the only meaning of "tick" |
+| Movement substeps per game tick | 2 (120 Hz integration) |
+| Input sample + command send rate | 60 Hz |
+| Command packet redundancy | current + previous 3 |
+| Owner correction rate | 60 Hz, owner only |
+| Remote snapshot rate — near / mid / far | 30 / 15 / 5 Hz |
+| Command history (client) | 128 ticks (2.13 s) |
+| Max rollback depth | 16 ticks (267 ms) |
+| Lag-comp rewind history | 16 ticks (267 ms) |
+| Max accepted rewind | 12 ticks (200 ms) |
+| Remote interpolation delay | 100 ms (6 ticks) |
+
+**Server overrun policy.** The server runs every scheduled tick. Dropping accumulated time past a
+catch-up ceiling is a valid *local* hitch policy and an invalid *authoritative* one — a server that
+silently drops ticks desynchronises every client. Overrun is a first-class metric that fails a gate,
+never something absorbed silently.
+
+**But catch-up is not unbounded**, or an overloaded server enters a death spiral. The terminal path,
+in order: emit overrun metrics → stop admitting new players and shed non-gameplay work (telemetry
+batching, replay recording) → after a bounded overrun budget, **abort the match with a defined
+reason code**. Never silently drop a logical tick; never promise catch-up that cannot arrive.
+
+**Substep input semantics.** Held values apply to both substeps. A pressed/action edge is consumed
+**once**, at a named pipeline stage (§C3) — never once per substep.
+
+---
+
+## §C3 — The tick pipeline
+
+Gameplay order is defined here, not by Unity component execution order.
+
+```
+accept + validate commands
+→ pre-simulation transactions        (seat changes, flag pickup, station use)
+→ movement substep 1
+→ movement substep 2
+→ weapons and actions                (pressed edges consumed here)
+→ projectiles and collisions
+→ damage, impulse, death state
+→ objectives and world rules
+→ finalize state hash
+→ build snapshots
+→ commit confirmed effects           (§C5 layer 3)
 ```
 
-Validate acceleration, energy expenditure, teleport distance, command cadence,
-and state transitions. Validation tolerances must allow real slopes, explosions,
-vehicle exits, and server-issued teleports.
+A new game-affecting system declares its insertion point. No declared stage is a build failure, not
+a default.
 
-### Reconciliation
+---
 
-When an authoritative snapshot arrives, the owner:
+## §C4 — `SimContext`: the only capabilities simulation gets
 
-1. compares it to the saved predicted result for that sequence;
-2. accepts it when error is below the configured threshold;
-3. otherwise restores the authoritative state;
-4. replays all unacknowledged commands;
-5. smooths presentation error while keeping the gameplay capsule correct.
+Game-affecting systems receive a context exposing exactly:
 
-Large corrections snap. Small corrections decay over a short interval. Camera
-correction must be handled separately so the view does not oscillate.
+- game tick and fixed duration
+- authority / replay mode
+- named deterministic RNG streams (§C7)
+- world query interface (§C6)
+- entity lifecycle interface (§C6)
+- state mutation and event sinks
+- immutable per-match `SimulationConfig` (§C8)
+- diagnostics / trace sink
 
-### Simulation refactor
+**Simulation never directly reads** `Time`, `Input`, `UnityEngine.Random`, global singletons, static
+`GameEvents`, or `NetworkManager`. Enforced by §C9.
 
-`PlayerMotor.Tick(float dt)` is already exposed, which is a good seam. Before
-full prediction:
+---
 
-- move input application to a fixed simulation tick;
-- represent all movement inputs in a command value;
-- separate simulation state from visual state;
-- explicitly serialize position, velocity, grounded exemptions, ski exit timing,
-  dive ramp, and other state needed for replay;
-- remove direct reads of live input from inside the motor;
-- audit physics queries for differences between client and server worlds.
+## §C5 — Side effects: three layers
 
-Unity physics is not deterministic across machines. Reconciliation is required
-even when client and server run nominally identical motor code.
+Two layers are insufficient, for a concrete reason: `Health.ApplyDamage` fires `Damaged`, `Changed`,
+`Died`, raises `GameEvents.RaiseObjectDestroyed`, then calls `Destroy(gameObject)` when
+`destroyOnDeath` is set. **Restoring a float health value cannot resurrect a destroyed object.**
 
-## Combat
+| Layer | Rule |
+|---|---|
+| **1. Deterministic simulation mutations** | Position, velocity, attachment, energy value, health value, cooldown counters. Always re-executed during replay — suppressing them produces wrong state. |
+| **2a. Reversible predicted artifacts** | Locally spawned projectiles and trails carrying a stable prediction key; later merged with the authoritative version, or cancelled. |
+| **2b. Speculative local cues** | Recoil, muzzle flash, weapon audio, controller rumble. Keyed to a local action, played **at most once**, never replayed during rollback, never repeated on confirmation. If the server rejects the action, the cue is accepted as cosmetically uncorrectable. |
+| **3. Committed effects** | Death, despawn, scoring, kill feed, achievements, telemetry. Emitted **once**, only after authority confirms. Never during replay. |
 
-### General rule
+**Why 2b is not 2a.** A predicted projectile can be cancelled. A muzzle flash that has already been
+drawn and a rumble that has already been felt cannot — and waiting for server confirmation to fire
+them violates the zero-input-delay goal (§C15.6). They are neither reversible nor deferrable, so
+they need their own policy rather than being forced into either neighbouring layer.
 
-Clients request actions. The server validates and performs gameplay effects.
-Clients may predict cosmetics, but not damage, ammo, energy, ownership, or
-destruction.
+### The confirmation frontier
 
-### Projectile weapons
+Commitment and dedup-key trimming are defined by an explicit frontier:
 
-On local fire:
+- An effect becomes eligible to commit at the **last authoritative tick acknowledged by this peer**.
+- Dedup keys are retained for the rollback window (§C2) plus the reliable-event retransmission
+  window, then trimmed.
+- On reconnect or hard snap, the frontier resets and keys older than the new baseline are discarded.
 
-- play recoil, muzzle flash, viewmodel animation, and audio immediately;
-- send weapon ID, input sequence/tick, muzzle origin, and aim direction;
-- do not authoritatively consume ammo or damage a target on the client.
+**"Emitted once" means at-most-once *locally*, under replay and retransmission.** The server may
+resend a reliable event until acknowledged; the receiver deduplicates on the §C5 event key. The two
+are not in conflict, and conflating them produces either duplicate kill feeds or lost ones.
 
-On the server:
+**Consequences that must be built:**
 
-- validate equipped weapon, fire interval, ammo, energy, life state, and aim;
-- consume resources;
-- create the authoritative projectile;
-- simulate collision and apply explosion/damage/impulse;
-- replicate the shot and projectile state.
+- Predicted death is a state flag. Despawn is a committed effect owned by the server. Predicted death
+  never calls `Destroy` on a network object.
+- Mutation notifications (`Health.Changed`; `EnergyPool.Changed`, which fires on *every* mutation)
+  must be suppressible, or presentation subscribes to a post-confirmation channel instead.
+- Simulation never calls the static `GameEvents` bus. It records domain events; a commit adapter
+  translates confirmed events into VFX, audio, UI, telemetry, and progression.
 
-Remote clients render an interpolated projectile. The owner can show a predicted
-projectile and merge or replace it when confirmation arrives. Predicted
-projectiles are visual-only.
+**Event key** = `(sourceEntity, gameTick, actionSequence, perActionOrdinal)`. The ordinal
+distinguishes two same-type events in one tick. Server-originated, projectile, and environmental
+events have no player `actionSequence` and use a server action stream in that slot.
 
-### Hitscan and beams
+---
 
-The server owns hit results. A later iteration should keep a bounded history of
-target collision poses for server-side lag compensation. Client timestamps and
-aim data must be clamped to the accepted history window.
+## §C6 — State classification, adapters, lifecycle, world queries
 
-Continuous beams should send start/stop intent rather than one RPC per rendered
-frame. The server ticks energy, damage, and hit resolution.
+### Every mutable field is classified
 
-### Explosions and impulse
+| Class | Captured | Replayed | Replicated |
+|---|:-:|:-:|:-:|
+| `SimState` — authoritative simulation state | ✅ | ✅ | per entity policy |
+| `SimConfig` — immutable per-match configuration | ❌ | ❌ | hashed (§C8) |
+| `DerivedCache` — recomputable from SimState | ❌ | recomputed | ❌ |
+| `TickScratch` — valid within one tick | cleared | cleared | ❌ |
+| `Presentation` — never affects simulation | ❌ | ❌ | ❌ |
 
-`Explosion.Apply` runs only on the server for gameplay. Replicate an explosion
-event containing its stable event ID, position, type, scale, and presentation
-seed. Clients create VFX, sound, decals, camera shake, and hit feedback from that
-event without recalculating damage.
+**A reflection-based inventory is not sufficient.** It cannot infer which private field is
+authoritative versus derived versus cached, and will either miss semantic state or drown in noise.
+Classification is declared in code and enforced by an analyzer (§C9): an unclassified mutable field
+in a simulation component fails the build.
 
-The authoritative impulse becomes part of the next player or vehicle snapshot so
-prediction can reconcile it.
+### Typed adapters, composed — not one god struct
 
-### Damage and death
+Each predicted or rewindable component owns a versioned state record and adapter exposing
+`Capture → Restore → Hash → Validate`. Avatar state is **composed from registered component adapters
+in a fixed, generated order** — never a single ever-growing struct that knows every component.
 
-`Health.ApplyDamage`, `Repair`, and authoritative `SetHealth` run on the server.
-Health and alive state are replicated. Network objects are despawned by the
-server; clients must not call `Destroy` on network-owned gameplay objects.
+### Three hashes, not one
 
-Use event IDs for damage, death, and hit confirmation so prediction and network
-confirmation cannot display duplicate feedback.
+"State hash" was used for three incompatible jobs: finalizing a tick, comparing client to server, and
+gating compatibility. One raw hash cannot serve all three — an exact hash makes ordinary
+sub-tolerance PhysX drift a total mismatch every tick, and a quantized hash lets capture/restore miss
+meaningful low-bit state.
 
-## Vehicles
+| Mechanism | Scope | Construction |
+|---|---|---|
+| `ExactStateHash` | Same-process capture/restore (§C10 contract 1) | Bit-exact over all `SimState` fields |
+| `DiagnosticStateDigest` | Client↔server comparison (§C10 contracts 2–3) | Component-defined **canonicalization** — quantized to each field's comparison band |
+| `SimulationContentHash` | Handshake compatibility (§C8) | Canonical immutable content only; never runtime state |
 
-Vehicle seats require server-controlled ownership transitions:
+Diagnostics report **the first differing component and its typed error values**, not merely that a
+hash differed. A bare mismatch is undiagnosable at 60 Hz.
 
-1. Client requests entry for a specific seat.
-2. Server validates range, team, life state, and seat availability.
-3. Server reserves the seat and updates occupancy.
-4. Avatar gameplay is disabled consistently on every peer.
-5. Pilot commands drive the server-authoritative vehicle.
-6. Exit position and inherited velocity are chosen by the server.
+Tests must prove: capture → mutate → restore returns the same hash; restore → replay converges within
+§C10; every mutable field is classified; default construction and schema upgrade/rejection behaviour
+are defined; golden serialization vectors stay stable unless the protocol version changes.
 
-The first slice may interpolate vehicles without client prediction. Prediction
-can be added for the pilot after player movement is stable. Vehicle destruction,
-ejection, explosion, and resulting impulses remain server-authoritative.
-
-## World State
-
-Server authority applies to:
-
-- deployables and per-owner limits;
-- inventory and vehicle stations;
-- generator and power network state;
-- force fields and repairable objects;
-- turret targeting and firing;
-- sensor visibility;
-- AI and companion drones;
-- supply drops, patrols, meteor events, and time-of-day match policy.
-
-Do not synchronize continuously derivable presentation. Replicate compact state
-and let clients render it.
-
-## Match, Spawn, and Scene Flow
-
-Replace the single-player `RespawnManager` path in network sessions with a
-server-owned match flow:
-
-```text
-Boot
-  -> Services/session setup
-  -> Connection approval
-  -> Synchronized gameplay scene load
-  -> Team assignment
-  -> Player network spawn
-  -> Loadout validation
-  -> Alive
-  -> Dead/spectating
-  -> Server respawn
-  -> Match end
-  -> Results
-```
-
-Late joiners receive current match, objective, team, world-object, and player
-state before becoming active.
-
-Connection approval should validate protocol version, content version, capacity,
-authentication/session identity when enabled, and reconnect token.
-
-## Events and Local Player Context
-
-`GameEvents.PlayerSpawned` currently means “the local player spawned.” Preserve a
-clear distinction among:
-
-- local presentation events;
-- authoritative server gameplay events;
-- replicated network events.
-
-Do not broadcast network state through ambiguous static events.
-
-Introduce a `LocalPlayerContext` that exposes the owning avatar, camera, relay,
-HUD targets, and current vehicle. UI systems bind to this context instead of
-searching registries for an arbitrary `PlayerAvatar`.
+### Entity lifecycle is centralized
 
-Static registries may remain as local caches, but code must not infer ownership
-or authority from membership in a registry.
-
-## Networked Data
-
-Prefer stable IDs and compact value types over object references and strings.
+Networked gameplay never calls `Instantiate`, `Destroy`, or the global `ObjectPool` directly. An
+entity lifecycle service assigns stable entity and prediction IDs, validates authority, supports
+predicted merge/cancel, records spawn/despawn for late join and replay, integrates pooling without
+changing network identity, and makes repeated requests idempotent.
 
-- Weapon, armor, pack, vehicle, and deployable definitions need stable IDs.
-- A validated content manifest must map IDs to local ScriptableObjects.
-- Team and health categories can use their existing compact enums.
-- Player display names are replicated match data, not GameObject names.
-- Cosmetic seeds should be sent when clients must reproduce the same variation.
-- Transient events need monotonically increasing or unique IDs.
+### World queries go through `ISimWorldQuery`
 
-Do not send `Resources` paths across the network.
+Direct `Physics.*` calls in simulation are forbidden. "Both sides see the same world in the same
+order" is an aspiration until the following are specified, so they are part of the contract:
 
-## Template Extraction Policy
+**Which world owner prediction sees.** Static terrain and level collision are matched by content hash
+(§C8) and are predictable. Dynamic objects are not automatically identical — remote avatars,
+vehicles, deployables, doors, and force fields arrive at different times and are interpolated on the
+client. Each dynamic collider class declares one of:
 
-For each downloaded 1P or 3P multiplayer template, classify files as follows.
+| Class | Prediction policy |
+|---|---|
+| Static level geometry | Predicted — hash-matched |
+| Remote avatars | Not predicted by default; blocking resolved server-side, optionally approximated client-side with an authoritative proxy |
+| Vehicles, moving platforms | Predicted only if their transform is itself deterministic under §C2; otherwise server-only |
+| Deployables, doors, force fields | Declared per entity policy (§C11) |
 
-### Copy or adapt first
+**Canonical result ordering.** Unity documents `Physics.RaycastAll` result order as undefined, and
+overlap queries provide no stable gameplay ordering. Sorting by float distance alone still needs a
+tie-breaker. Results are ordered by **quantized distance, then stable entity/collider role ID**.
+Never sort by Unity instance ID — it is not a cross-process identity.
 
-- network session/bootstrap flow;
-- host, client, and dedicated-server launch tooling;
-- connection approval and disconnect handling;
-- ownership-based component enabling;
-- network prefab registration;
-- synchronized scene loading;
-- Multiplayer Play Mode setup;
-- latency and packet-loss simulation helpers;
-- remote transform interpolation;
-- compact animation state replication;
-- lobby, ready state, scoreboard, and player-name UI;
-- server build scripts and role stripping;
-- tests that launch multiple peers.
+Also specified per query: result limits and overflow behaviour; behaviour for tied hits and for
+colliders with no stable simulation identity; and when transforms are synchronized relative to the
+§C3 pipeline. Existing unsorted overlap paths are classified or corrected as their systems enter the
+boundary.
 
-### Use as reference
+---
 
-- RPC naming and direction;
-- NetworkVariable permissions;
-- spawn/despawn flows;
-- reconnection and late-join synchronization;
-- predicted cosmetic events;
-- third-person aim IK and animation layers;
-- footsteps and surface response;
-- server-side hit validation and lag compensation, if present.
+## §C7 — Deterministic randomness
 
-### Do not import wholesale
-
-- player motor or character controller;
-- 1P/3P camera controllers;
-- input maps;
-- complete player prefabs;
-- weapon architecture;
-- generic projectile or health implementations;
-- render-pipeline assets;
-- global layers, tags, physics, quality, graphics, or input settings;
-- template `ProjectSettings`;
-- packages not used by the selected multiplayer stack.
+Named streams — movement, weapon spread, projectile presentation, AI, world events — seeded from
+match, entity, and action identity. Counters are captured when a stream participates in prediction or
+replay. For server-only decisions, replicate the *result* or a presentation seed rather than asking
+clients to reroll.
 
-Copy source into Tarsiege-owned folders and namespaces. Do not edit donor files in
-place. Retain required license and attribution files.
+`UnityEngine.Random` is forbidden inside the simulation boundary. Existing uses (hitscan spread,
+homing-flare seduction) are explicitly assigned to a server-only or deterministic stream when their
+subsystem is networked.
 
-## Implementation Phases
+**Seed identity alone is insufficient — the algorithm is part of the protocol.** Specify a fixed
+algorithm and version, integer seed derivation, defined overflow behaviour, and a serialization
+format. Never use `GetHashCode`, `System.Random`, or string hashing: all three are runtime- or
+platform-dependent. **Changing the RNG algorithm is a protocol and content version change** (§C8),
+not an implementation detail.
 
-### Phase 0: Template audit and safety
+---
 
-- Keep each template in a separate project.
-- Record Unity version, package versions, license, and sample commit/version.
-- Produce a file-by-file `copy`, `adapt`, `reference`, or `ignore` inventory.
-- Put Tarsiege under version control or make a verified backup before package or
-  ProjectSettings changes.
-
-Exit criterion: chosen networking stack and reusable template systems are
-documented.
-
-### Phase 1: Two connected capsules
-
-- Add Transport, high-level netcode, and Multiplayer Play Mode packages.
-- Add networking assembly and session bootstrap.
-- Spawn two network player objects.
-- Implement the ownership gate.
-- Synchronize simple position and yaw without combat.
-
-Exit criterion: two editor peers connect; only the owning player has input,
-camera, audio listener, and HUD.
-
-### Phase 2: Tarsiege movement
-
-- Convert input to fixed-tick commands.
-- Add owner prediction, server simulation, snapshots, reconciliation, and remote
-  interpolation.
-- Exercise ski, jet, dive, landing redirect, explosion impulse, and teleport.
-
-Exit criterion: movement remains playable under simulated latency and packet
-loss, with bounded correction error and no remote jitter spikes.
-
-### Phase 3: Combat
-
-- Network loadouts, resources, weapon selection, fire requests, projectiles,
-  hitscan, beams, explosions, damage, death, and respawn.
-- Split predicted presentation from authoritative results.
-
-Exit criterion: two clients can damage, kill, and respawn each other without
-duplicate shots, damage, VFX, or ammo consumption.
-
-### Phase 4: Vehicles and deployables
-
-- Network seats, vehicle input, occupancy, exit, damage, destruction, and
-  deployables.
-
-Exit criterion: ownership transitions are correct through entry, exit,
-  disconnect, death, and vehicle destruction.
-
-### Phase 5: Match and world
-
-- Network teams, score, objectives, bases, power, sensors, AI, world events, late
-  join, and reconnect.
-- Add dedicated-server builds and soak tests.
-
-Exit criterion: a complete match runs on a headless server and survives late
-joins and disconnects.
-
-## Testing Matrix
-
-Every multiplayer phase should be tested as:
-
-- host plus one client;
-- dedicated server plus two clients;
-- owning client and remote observer;
-- 0 ms, moderate latency, and high latency;
-- packet loss and jitter;
-- late join;
-- disconnect during spawn, death, vehicle occupancy, and scene transition;
-- different render frame rates with the same network tick;
-- server build with presentation-only content stripped.
-
-Automated tests should cover:
-
-- input command serialization;
-- sequence wrap and duplicate rejection;
-- movement snapshot serialization;
-- reconciliation replay;
-- fire-rate, ammo, energy, and loadout validation;
-- duplicate event suppression;
-- seat reservation races;
-- respawn and despawn ownership;
-- content/protocol version rejection.
-
-## Initial Performance Budgets
-
-These are starting budgets to measure, not final promises.
-
-- Fixed network tick: 30 or 60 Hz, selected after movement tests.
-- Snapshot payloads should be quantized and measured before optimization.
-- Remote presentation should interpolate rather than simulate every visual at
-  full network frequency.
-- Networked projectiles should be pooled visually; authoritative lifetime and
-  IDs remain server-owned.
-- Avoid reliable delivery for replaceable high-frequency state.
-- Use reliable delivery for infrequent state transitions that must arrive.
-
-## Open Decisions
-
-1. Netcode for GameObjects versus a solution with built-in full prediction and
-   rollback support.
-2. 30 Hz versus 60 Hz authoritative movement tick.
-3. Host support as a shipping mode or development convenience only.
-4. Relay/Lobby services versus direct-connect dedicated servers for the first
-   external test.
-5. Scope of lag compensation for projectile and hitscan weapons.
-6. Whether vehicle pilot prediction is required for the first playable build.
-7. Maximum player count and bandwidth target.
-8. Authentication, persistence, moderation, and anti-cheat requirements.
-
-The first template audit should answer decision 1 before gameplay code is
-committed to a specific networking API.
+## §C8 — Content and protocol compatibility
+
+At match start, freeze an immutable `SimulationConfig` from every network-sensitive definition and
+setting: armor, weapons, packs, movement tuning, gravity, layer masks, physics settings,
+map/collider revision, protocol-relevant prefabs. Generate a stable manifest and hash it.
+
+Connection approval **rejects** a client whose protocol or simulation-content hash differs.
+Presentation-only assets are excluded, so skins and VFX change without invalidating compatibility.
+
+This is what makes ordinary tuning durable: a mismatch becomes an explicit rejection instead of
+mysterious correction spam.
+
+**Identity is never a path, a name, or an incidental prefab hash.** Stable IDs are explicit and
+registered.
+
+### Canonical serialization — what the hash is built from
+
+`SimulationContentHash` is **never** computed over raw Unity asset files, YAML, GUID-dependent object
+graphs, dictionary enumeration order, instance IDs, or platform-specific collider artifacts. All of
+those vary without any gameplay-relevant change, and some vary between machines.
+
+It is built from **stable IDs and normalized protocol values, in a fixed order and byte format**:
+each network-sensitive definition contributes its stable ID plus its simulation-relevant fields,
+serialized canonically and concatenated in stable-ID order.
+
+The contract must also define how **map and collider revision** is produced, and the validator must
+prevent a nominally presentation-only prefab change from altering a collider, a gameplay layer, or a
+physics material — otherwise "presentation-only" becomes a hole in compatibility.
+
+---
+
+## §C9 — Automated guardrails
+
+Start as `rg`-based CI checks; graduate to Roslyn analyzers and a prefab/content validator.
+
+The build fails when:
+
+- simulation code references `Time.*`, live input, `UnityEngine.Random`, `Instantiate`, `Destroy`,
+  static `GameEvents`, `NetworkManager`, or an unclassified world query
+- a mutable simulation field has no §C6 classification
+- a network-relevant prefab has no entity policy (§C11) or stable ID
+- a stable ID or message ID is duplicated
+- a simulation-sensitive ScriptableObject is missing from the content manifest
+- a protocol schema changes without a version bump and golden-vector update
+- a new network message lacks a maximum-size and delivery-policy declaration
+
+**No build counts as evidence** unless console, build, test, and artifact prerequisites pass. A dirty
+console contaminates both measurement and diagnosis.
+
+"Clean console" means **an allowlist, not literal silence.** Unity, its packages, and platform layers
+emit known benign warnings, so a literal-silence rule would either reject every build or train people
+to clear the console before measuring — which defeats the gate. The rule is: **zero unexpected errors
+or exceptions, plus an allowlisted and count-bounded warning baseline.** New warning text, or a
+count above baseline, fails the run.
+
+---
+
+## §C10 — Determinism contracts
+
+Bit-identical cross-process replay is **not** a contract this design offers or needs: `Tick` performs
+`GroundProbe` casts and `CharacterController.Move` against PhysX, which **does not guarantee**
+cross-process or cross-platform bit identity — and the design reconciles anyway. (Two processes may
+well agree; the point is that nothing promises it, so nothing may depend on it.)
+
+| # | Contract | Proves |
+|---|---|---|
+| 1 | Same-process capture/restore | Capture completeness. A failure names the missing field. |
+| 2 | Separate-process, same-build shadow simulation | Bounded divergence envelope and branch-disagreement rate |
+| 3 | Real client/server prediction | Correction magnitude and rate across the latency matrix |
+
+Isolated `PhysicsScene` fixtures are unit-test scaffolding only. One avatar on static geometry hides
+ordering, avatar-vs-avatar collision, projectile interaction, and moving colliders — shared-scene
+scenarios with multiple avatars and projectiles are required.
+
+---
+
+## §C11 — Roles and entity policy
+
+| Role | CollectsInput | Predicts | SimAuthority | OwnsPresentation |
+|---|:-:|:-:|:-:|:-:|
+| Offline | ✅ | ❌ | ✅ | ✅ |
+| Owning client | ✅ | ✅ | ❌ | ✅ |
+| **Listen host** | ✅ | ❌ | ✅ | ✅ |
+| Dedicated server | ❌ | ❌ | ✅ | ❌ |
+| Remote client | ❌ | ❌ | ❌ | ❌ |
+
+**Host is test-only and never ships.** A host has authority, so it must not also predict — predicting
+on top of authority double-simulates and bypasses the correction path. Host latency is zero, which
+masks exactly the bugs these gates exist to find. **Every authority and prediction gate must pass on
+a dedicated server with remote clients.** Host mode is developer convenience, never evidence.
+
+### Every network-relevant entity declares a policy — composable, not a single enum
+
+Replication modes **combine**, and prediction is **role-specific**. A projectile uses deterministic
+spawn *and* sparse correction state *and* a reliable impact event. A vehicle is driver-predicted for
+one client and interpolated for everyone else. A flag has state *and* reliable transitions. Modelling
+this as one choice per entity cannot express any of them.
+
+A policy is a set of channels plus a per-role prediction table:
+
+| Field | Shape |
+|---|---|
+| Authority owner | server · owning client (scaffolding only) |
+| Replication channels | any combination of: deterministic spawn · state · reliable event |
+| Prediction, **per role** | owner / driver / remote / observer → none · predicted · interpolated · extrapolated · cosmetic-only |
+| Lifecycle owner + stable type ID | required |
+| Late-join source of truth | baseline · deterministic respawn · reliable event replay |
+| Relevance class | §C12 |
+| Rewind participation | yes / no |
+| Configuration / content ID | §C8 |
+| Budget | max update rate **and** max events per second |
+
+The **combination** is validated, not just the individual fields — and its aggregate budget counts
+against the per-client total, so later content cannot silently consume an unattributed shared budget.
+
+**"Local-only" is an explicit classification, not the absence of networking.** An unclassified
+gameplay prefab fails CI and the headless build.
+
+---
+
+## §C12 — Relevancy and the anti-cheat tradeoff
+
+These are **one decision, not two.** Degrade-never-cull preserves the kilometre shot the genre is
+built on, and simultaneously guarantees every client receives every player's approximate position —
+including players behind terrain and inside bases. That makes radar and wallhack extraction a
+*protocol feature*, not a client exploit.
+
+| Policy | Kilometre shot | Wallhack exposure |
+|---|---|---|
+| Degrade, never cull | Preserved | Every player, always |
+| Cull by line of sight | Broken for the shot that matters | Bounded |
+| **Hybrid** — full rate in LOS; coarse for objective carriers and spotted targets; nothing for unspotted occluded players | Preserved where the genre needs it | Bounded |
+
+The hybrid is the recommendation, pending threat-model and playtest. Distance tiering (§C2) applies
+*within* whatever visibility policy is chosen. Cosmetic debris, trails, and decals are never network
+objects.
+
+---
+
+## §C13 — Diagnostics
+
+Every correction and rejection carries a machine-readable reason: state-hash mismatch **by
+component**; position/velocity/attachment threshold; command missing / duplicate / stale / future /
+rate-excessive; content or protocol mismatch; predicted-artifact merge or cancel timeout; event
+duplicate suppression; relevance transition; server overrun; bytes and serialization time by message
+and entity type.
+
+Without component-level reasons, future features manifest only as "netcode feels bad." Durability
+means making the first bad tick diagnosable.
+
+---
+
+## §C14 — Multiplayer Definition of Done
+
+Applies to every game-affecting feature. Answers are recorded and tested; an unanswered applicable
+item fails review rather than becoming deferred debt.
+
+**A `Local-only` classification is not a blanket exemption.** A misclassified feature would otherwise
+escape proving the very things that make the classification true. Local-only features answer items
+1–3, **plus these five**, before marking the rest not-applicable:
+
+- it cannot mutate or query authoritative state except through read-only presentation views (§C1);
+- it is stripped or provably inert on the dedicated server;
+- its assets are excluded from `SimulationContentHash` (§C8);
+- it has no network lifecycle and consumes no bandwidth;
+- reconnect and scene teardown leave no static state behind.
+
+1. Who is authoritative?
+2. Which clock advances it?
+3. Predicted, interpolated, server-only, deterministic-spawned, or local-only?
+4. What state is captured, restored, hashed, replicated, late-joined?
+5. What is immutable configuration, and is it in the content manifest?
+6. Which commands cause it; how are they validated and made idempotent?
+7. What randomness does it use; who owns the seed or result?
+8. How does it spawn, despawn, pool, reconnect, survive scene changes?
+9. Which effects are reversible; which are committed once?
+10. Relevance class and bandwidth budget?
+11. Behaviour under rollback, loss, jitter, reordering, duplication, sequence wrap?
+12. What does a late joiner receive?
+13. What dedicated-server test proves it?
+14. What telemetry identifies its failures?
+15. What compatibility or schema version changes?
+
+---
+
+## §C15 — Non-negotiables
+
+1. **One locomotion implementation per locomotion type**, called by both owner prediction and server
+   authority. `PlayerMotor.Tick` is the sole *infantry-avatar* integrator; vehicles and any future
+   non-infantry locomotion have their own, under the same rule. The invariant is that prediction and
+   authority never run different code — not that one class moves everything.
+2. Commands carry input — never displacement, never hit results.
+3. **Remote players never run authoritative gameplay prediction.** Presentation may extrapolate for
+   smoothing, especially at the 5 Hz far tier, within a declared maximum horizon and defined
+   snap/rebuffer behaviour. Extrapolated position is presentation output, never simulation input.
+4. Presentation never writes simulation state.
+5. Simulation is **re-runnable and free of external irreversible effects**: a tick mutates only
+   explicit `SimState` and deterministic command/event buffers through `SimContext`, with bounded
+   allocation. (It obviously mutates simulation state — that is its job. What it must not do is
+   reach outside the boundary.)
+6. Zero input delay on own movement — prediction exists for this.
+7. Authority is a declared capability (§C11), never inferred.
+
+*Removed:* the batchmode-only forge rule. It is a real project constraint but not a multiplayer
+invariant, and this contract has no validator for it — it belongs in the build/terrain pipeline
+contract where its cause and enforcement can live together.
+
+---
+
+## §C16 — Command and replication lifecycle
+
+§C1 summarised replication as "reads State on server, writes State on clients." That is too weak,
+and partly unsafe: **a transport callback must never write into live simulation state at an arbitrary
+point in a tick.** Most multiplayer failures happen at these edges, so they are invariants, not
+implementation detail. Without them, two implementations can both claim compliance and behave
+incompatibly.
+
+### Ingress discipline
+
+**Network callbacks only validate, parse, and enqueue bounded data. Simulation consumes it at named
+§C3 tick boundaries.** No exceptions — an owner correction that mutates the capsule inside a
+transport callback bypasses reconciliation entirely.
+
+- An incoming **owner correction** enters a reconciliation queue, consumed at `accept commands`.
+- Incoming **remote snapshots** enter an interpolation/dead-reckoning buffer. Remote entities never
+  run gameplay from them (§C15.3).
+
+### Commands
+
+- A client emits **at most one `PlayerCommand` per game tick**, carrying quantized input and action
+  intent — never displacement, never hit results (§C15.2).
+- `tick` and `sequence` have **defined widths and wrap-comparison rules**. Duplicates are discarded
+  idempotently.
+- The server defines **future and stale acceptance windows**, a per-client **rate and byte limit**,
+  and a **missing-command policy**.
+- **Held input may be repeated for a missing command only under an explicit bounded rule.
+  Pressed edges are never synthesized and never repeated** — a re-sent edge fires a second shot.
+- Owner correction carries the **authoritative tick and the last accepted command sequence**, so the
+  client knows exactly what to replay from.
+
+### Baselines, spawn, and despawn
+
+- **Spawn and full baseline precede** any reference, delta, or event for an entity. A delta whose
+  baseline is absent or invalid is rejected; it is never applied speculatively.
+- **Missing or invalid baselines trigger bounded full-baseline recovery** — bounded so a
+  pathological client cannot force unlimited server work.
+- **Despawn ordering is defined** relative to final state and committed effects: an entity's last
+  state and its committed death/score events arrive in a specified order, or kill feeds and scoring
+  race each other.
+
+### Late join
+
+A late joiner receives a complete baseline and **remains inactive until scene readiness, content
+compatibility (§C8), and baseline application are all acknowledged.** Activating before then produces
+a player who exists to the server and is invisible or misplaced to everyone else.
+
+### Delivery
+
+Replaceable state (positions, superseded every tick) and must-arrive transitions (flag captures,
+deaths, score) have **explicitly declared delivery policies**. **Transport ordering is never assumed
+unless the selected mode guarantees it** — the custom messaging layer's mode, ordering, MTU and
+batching policy, sequence wrap, per-client byte and message limits, parsing bounds, and disconnect
+policy are all declared before it carries gameplay.

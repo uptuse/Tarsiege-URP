@@ -1,0 +1,456 @@
+// PROPOSED — target path: Tools/boundary/src/StateSurface.cs
+// Owner: C6 Part A (new file). Not compiled from docs/; see ../README.proposed.md.
+//
+// SIM008 and SIM009 — the two rules that make §C6 completeness mechanical.
+//
+// Rules.cs is expression-oriented: it walks member accesses and invocations looking for a
+// forbidden API. These two are declaration-oriented — they ask which TYPES carry simulation
+// state and whether each of them is wired into the aggregate — so they get their own pass
+// rather than being bolted onto a loop written for a different question.
+//
+// THE ONE THING THAT MAKES THIS DIFFERENT FROM EVERY OTHER RULE IN THIS TOOL. SIM001–SIM007
+// degrade gracefully: without Unity's assemblies the detector falls back to a scope-aware
+// syntactic match, which is weaker but still a gate. SIM008/SIM009 cannot do that. "Does this
+// type implement IComponentStateAdapter" and "is this Register call's argument a concrete
+// adapter" are symbol questions with no syntactic approximation worth having — a name-based
+// version would pass on a renamed interface and fail on a using alias. So these two rules
+// REFUSE rather than degrade: if the anchor types do not resolve, they report that they could
+// not run and the process exits 2. That is Tools/check-simulation-boundary.sh's rule, adopted
+// here verbatim: a rule that cannot run is not a rule that passed.
+//
+// Resolving those anchors requires Assets/Scripts/Simulation to be in the COMPILATION but not
+// in the FINDING SET — the rg gate owns that tree at zero tolerance (A2-001/A2-002) and
+// Tools/boundary/a2/config.tsv is explicit that duplicating it "would either re-litigate its
+// baseline or add a second, disagreeing count of the same debt". That split is the
+// `referenceRoots` key added to boundary.json; see PATCH_NOTES.proposed.md hunk 3.
+
+using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace Tarsiege.Boundary;
+
+static class StateRules
+{
+    public static readonly IReadOnlyList<Rule> Descriptors = new[]
+    {
+        new Rule("SIM008", "Unclassified mutable field on the state surface", "§C6",
+            "§C6: 'an unclassified mutable field in a simulation component fails the build.' A field " +
+            "nobody classified is a field capture cannot know it should carry, so restore silently " +
+            "drops it and the loss shows up as a correction with no proximate cause. Give it " +
+            "[SimField(SimFieldClass.…)] — Presentation and TickScratch are classifications too, " +
+            "and declaring one is how a field says it is deliberately not captured."),
+
+        new Rule("SIM009", "SimState component outside the composed registry", "§C6",
+            "A component that declares SimState and is not registered in a ComposedStateAdapterRegistry " +
+            "is state the aggregate does not know about: CaptureAll returns without it, RestoreAll " +
+            "restores around it, and every existing test still passes. This is the rule that makes a " +
+            "FUTURE predicted component unable to escape the aggregate silently — the completeness " +
+            "argument is true on the day it lands and false a month later without it."),
+    };
+}
+
+/// <summary>A rule that could not run. Never rounded down to a pass; the process exits 2.</summary>
+sealed record Refusal(string RuleId, string What)
+{
+    public override string ToString() => $"{RuleId}  RULE COULD NOT RUN: {What}";
+}
+
+/// <summary>
+/// The set of types §C6 classification applies to, and what is wired into the aggregate.
+///
+/// Built in one direction only, from declarations that exist in source:
+///
+///   1. registered adapters — the concrete type of every argument to a
+///      ComposedStateAdapterRegistry.Register call. A call whose argument is statically an
+///      interface (a loop over a collection, a factory return, Activator.CreateInstance) is a
+///      finding, not a silent miss: §C6's own failure mode (a) is "SIM009 is written against
+///      the registration call site and a registry built by reflection defeats it — require
+///      explicit registration."
+///   2. owned components — the typeof() argument of [SimStateOwner] on each registered adapter.
+///      DECLARED, never inferred. An adapter's adapted type could be guessed from its
+///      constructor parameters, and the guess would be right today and wrong the first time an
+///      adapter takes two collaborators. §C6 already refuses the analogous shortcut for fields:
+///      "A reflection-based inventory is not sufficient. It cannot infer which private field is
+///      authoritative versus derived."
+///
+/// The state surface is (1) ∪ (2). SIM008 sweeps it; SIM009 asserts (2) covers every type that
+/// declares SimState, and that no adapter sits outside (1).
+/// </summary>
+sealed class StateSurfaceDetector
+{
+    const string AdapterInterface = "Tarsiege.Simulation.IComponentStateAdapter";
+    const string RegistryType     = "Tarsiege.Simulation.ComposedStateAdapterRegistry";
+    const string SimFieldAttr     = "Tarsiege.Simulation.SimFieldAttribute";
+    const string SimFieldClass    = "Tarsiege.Simulation.SimFieldClass";
+    const string OwnerAttr        = "Tarsiege.Simulation.SimStateOwnerAttribute";
+    const string RegisterMethod   = "Register";
+
+    readonly Workspace _workspace;
+    readonly BoundaryConfig _config;
+    readonly IReadOnlyList<MutableContainer> _containers;
+
+    readonly List<Finding> _findings = new();
+    readonly List<Refusal> _refusals = new();
+
+    public IReadOnlyList<Refusal> Refusals => _refusals;
+
+    public StateSurfaceDetector(Workspace workspace, BoundaryConfig config, IReadOnlyList<MutableContainer> containers)
+    {
+        _workspace = workspace;
+        _config = config;
+        _containers = containers;
+    }
+
+    public IReadOnlyList<Finding> Run()
+    {
+        if (!_config.Applies("SIM008", Role.Simulation) && !_config.Applies("SIM009", Role.Simulation))
+            return Array.Empty<Finding>();
+
+        var compilation = _workspace.Compilation;
+
+        var adapterInterface = compilation.GetTypeByMetadataName(AdapterInterface);
+        var registryType     = compilation.GetTypeByMetadataName(RegistryType);
+        var simFieldAttr     = compilation.GetTypeByMetadataName(SimFieldAttr);
+        var simFieldClass    = compilation.GetTypeByMetadataName(SimFieldClass);
+        var ownerAttr        = compilation.GetTypeByMetadataName(OwnerAttr);
+
+        foreach (var (symbol, name) in new[]
+                 {
+                     ((ISymbol)adapterInterface, AdapterInterface),
+                     (registryType, RegistryType),
+                     (simFieldAttr, SimFieldAttr),
+                     (simFieldClass, SimFieldClass),
+                     (ownerAttr, OwnerAttr),
+                 })
+        {
+            if (symbol is not null) continue;
+            Refuse($"{name} did not resolve. Add Assets/Scripts/Simulation to \"referenceRoots\" in " +
+                   "boundary.json, or land SimStateOwnerAttribute (docs/proposed/phase-c6/" +
+                   "SimStateOwnerAttribute.cs.proposed) if it is the one missing.");
+        }
+        if (_refusals.Count > 0) return Array.Empty<Finding>();
+
+        if (_containers.Count == 0)
+        {
+            Refuse("no mutable-container patterns loaded — every readonly field would silently " +
+                   "count as immutable, which is the exact hole A2-002 was rewritten to close.");
+            return Array.Empty<Finding>();
+        }
+
+        var simStateValue = EnumValue(simFieldClass!, "SimState");
+        if (simStateValue is null)
+        {
+            Refuse($"{SimFieldClass} declares no SimState member; classifications cannot be read.");
+            return Array.Empty<Finding>();
+        }
+
+        var declared = DeclaredTypes();
+        var registered = RegisteredAdapters(registryType!, adapterInterface!);
+        var owned = OwnedComponents(registered, ownerAttr!);
+
+        // (1) An adapter written but never registered. C3 lists this as failure mode (c) and says
+        //     plainly that nothing catches it until this rule exists.
+        foreach (var adapter in declared.Where(t => Implements(t, adapterInterface!) && !t.IsAbstract)
+                                        .OrderBy(t => t.ToDisplayString(), StringComparer.Ordinal))
+        {
+            if (registered.Contains(adapter, SymbolEqualityComparer.Default)) continue;
+            Report("SIM009", adapter,
+                $"{adapter.Name} implements IComponentStateAdapter but no ComposedStateAdapterRegistry." +
+                "Register call names it — it is a codec nothing will ever ask to capture");
+        }
+
+        // (2) A registered adapter that does not say which component it owns. Without the link the
+        //     surface is the adapter's own fields, which are a reference to the component and
+        //     nothing else — SIM008 would sweep the wrapper and miss the state.
+        foreach (var adapter in registered.OrderBy(t => t.ToDisplayString(), StringComparer.Ordinal))
+        {
+            if (adapter.GetAttributes().Any(a => Is(a.AttributeClass, ownerAttr!))) continue;
+            Report("SIM009", adapter,
+                $"{adapter.Name} is registered but carries no [SimStateOwner(typeof(…))] — the " +
+                "component whose state it captures is not declared, so nothing can check that " +
+                "component's fields are classified");
+        }
+
+        // (3) The classification sweep. Promotes contract 1's T4 from a test to a build failure.
+        foreach (var type in _config.Applies("SIM008", Role.Simulation)
+                     ? registered.Concat(owned).Distinct(SymbolEqualityComparer.Default).Cast<INamedTypeSymbol>()
+                                 .OrderBy(t => t.ToDisplayString(), StringComparer.Ordinal)
+                     : Enumerable.Empty<INamedTypeSymbol>())
+        {
+            SweepFields(type, simFieldAttr!, simFieldClass!);
+        }
+
+        // (4) The anti-rot rule itself. Every simulation-role type that declares SimState must be
+        //     owned by a registered adapter.
+        if (_config.Applies("SIM009", Role.Simulation))
+        {
+            foreach (var type in declared.Where(t => AnalysedRoleOf(t) == Role.Simulation)
+                                         .OrderBy(t => t.ToDisplayString(), StringComparer.Ordinal))
+            {
+                if (!DeclaresSimState(type, simFieldAttr!, simStateValue.Value)) continue;
+                if (owned.Contains(type, SymbolEqualityComparer.Default)) continue;
+                Report("SIM009", type,
+                    $"{type.Name} declares [SimField(SimFieldClass.SimState)] but no registered " +
+                    "adapter owns it — CaptureAll returns without this component and RestoreAll " +
+                    "restores around it, and every existing test still passes");
+            }
+        }
+
+        return _findings
+            .OrderBy(f => f.File, StringComparer.Ordinal)
+            .ThenBy(f => f.Line).ThenBy(f => f.Column).ThenBy(f => f.RuleId, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    // ------------------------------------------------------------------ the surface
+
+    /// <summary>Every non-nested-in-a-method type declared in any tree the workspace parsed.</summary>
+    List<INamedTypeSymbol> DeclaredTypes()
+    {
+        var types = new List<INamedTypeSymbol>();
+        var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+
+        foreach (var tree in _workspace.Compilation.SyntaxTrees)
+        {
+            var model = _workspace.Compilation.GetSemanticModel(tree);
+            foreach (var declaration in tree.GetRoot().DescendantNodes().OfType<TypeDeclarationSyntax>())
+                if (model.GetDeclaredSymbol(declaration) is { } symbol && seen.Add(symbol))
+                    types.Add(symbol);
+        }
+        return types;
+    }
+
+    /// <summary>
+    /// The concrete type of every ComposedStateAdapterRegistry.Register argument.
+    ///
+    /// An argument whose static type is the interface itself is refused at the call site rather
+    /// than followed: following it means dataflow, dataflow across a factory means guessing, and
+    /// a guess here produces a registry the analyzer believes is complete when it is not.
+    /// </summary>
+    List<INamedTypeSymbol> RegisteredAdapters(INamedTypeSymbol registryType, INamedTypeSymbol adapterInterface)
+    {
+        var registered = new List<INamedTypeSymbol>();
+        var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+
+        foreach (var tree in _workspace.Compilation.SyntaxTrees)
+        {
+            var model = _workspace.Compilation.GetSemanticModel(tree);
+            foreach (var invocation in tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
+            {
+                if (model.GetSymbolInfo(invocation).Symbol is not IMethodSymbol method) continue;
+                if (method.Name != RegisterMethod) continue;
+                if (!Is(method.ContainingType, registryType)) continue;
+                if (invocation.ArgumentList.Arguments.Count != 1) continue;
+
+                var argument = invocation.ArgumentList.Arguments[0].Expression;
+                var type = model.GetTypeInfo(argument).Type;
+
+                if (type is INamedTypeSymbol named && named.TypeKind != TypeKind.Interface &&
+                    Implements(named, adapterInterface))
+                {
+                    if (seen.Add(named)) registered.Add(named);
+                    continue;
+                }
+
+                ReportAt("SIM009", tree, argument,
+                    $"Register(…) is called with an expression of static type " +
+                    $"'{type?.ToDisplayString() ?? "unresolved"}' — the registered adapter is not " +
+                    "statically knowable here, so registry completeness cannot be checked. Pass a " +
+                    "concrete adapter at the call site (§C6 failure mode (a): require explicit " +
+                    "registration; a registry built by reflection defeats this rule)");
+            }
+        }
+        return registered;
+    }
+
+    List<INamedTypeSymbol> OwnedComponents(IEnumerable<INamedTypeSymbol> registered, INamedTypeSymbol ownerAttr)
+    {
+        var owned = new List<INamedTypeSymbol>();
+        var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+
+        foreach (var adapter in registered)
+        foreach (var attribute in adapter.GetAttributes())
+        {
+            if (!Is(attribute.AttributeClass, ownerAttr)) continue;
+            if (attribute.ConstructorArguments.Length != 1) continue;
+            if (attribute.ConstructorArguments[0].Value is not INamedTypeSymbol component) continue;
+            if (seen.Add(component)) owned.Add(component);
+        }
+        return owned;
+    }
+
+    // ------------------------------------------------------------------ the sweep
+
+    void SweepFields(INamedTypeSymbol type, INamedTypeSymbol simFieldAttr, INamedTypeSymbol simFieldClass)
+    {
+        if (AnalysedRoleOf(type) is not { } role) return;             // reference-root type: not ours to report
+        if (!_config.Applies("SIM008", role)) return;
+
+        foreach (var field in type.GetMembers().OfType<IFieldSymbol>())
+        {
+            // A property's backing field is not a declaration anybody can annotate; the property
+            // it belongs to is where the classification would go, and Roslyn gives us the field
+            // either way. Reporting it would be an error message with no valid fix.
+            if (field.IsImplicitlyDeclared || field.IsConst || field.IsStatic) continue;
+            if (field.DeclaredAccessibility == Accessibility.NotApplicable) continue;
+
+            var classification = field.GetAttributes().FirstOrDefault(a => Is(a.AttributeClass, simFieldAttr));
+
+            if (classification is not null)
+            {
+                // A [SimField(...)] argument that is not a SimFieldClass value is a typo that reads
+                // as a classification. A2-002 makes the same check on the rg side.
+                if (classification.ConstructorArguments.Length == 1 &&
+                    !IsEnumMember(simFieldClass, classification.ConstructorArguments[0]))
+                {
+                    Report("SIM008", field,
+                        $"{type.Name}.{field.Name} is classified [SimField(...)] with a value that is " +
+                        "not a SimFieldClass member");
+                }
+                continue;
+            }
+
+            // `readonly` pins the BINDING, not the object. A readonly List/Dictionary/array is a
+            // field that can never be repointed and whose contents change every tick — exactly
+            // the state §C6 exists to classify. The patterns are Tools/boundary/a2/
+            // mutable-containers.tsv, shared with A2-002 so the two gates cannot disagree about
+            // what "mutable" means.
+            var container = field.IsReadOnly ? MatchContainer(field.Type) : null;
+            if (field.IsReadOnly && container is null) continue;
+
+            var because = container is null
+                ? "is a mutable field on the state surface with no [SimField(...)] classification (§C6)"
+                : $"is readonly, but {field.Type.ToDisplayString()} is a mutable {container} — readonly " +
+                  "pins the reference, not the contents, so this is state with no [SimField(...)] " +
+                  "classification (§C6)";
+
+            Report("SIM008", field, $"{type.Name}.{field.Name} {because}");
+        }
+    }
+
+    bool DeclaresSimState(INamedTypeSymbol type, INamedTypeSymbol simFieldAttr, object simStateValue) =>
+        type.GetMembers().OfType<IFieldSymbol>().Any(field =>
+            field.GetAttributes().Any(a =>
+                Is(a.AttributeClass, simFieldAttr) &&
+                a.ConstructorArguments.Length == 1 &&
+                Equals(a.ConstructorArguments[0].Value, simStateValue)));
+
+    string MatchContainer(ITypeSymbol type)
+    {
+        var display = type.ToDisplayString();
+        var minimal = type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+        foreach (var container in _containers)
+            if (container.Pattern.IsMatch(display) || container.Pattern.IsMatch(minimal))
+                return container.What;
+        return null;
+    }
+
+    // ------------------------------------------------------------------ plumbing
+
+    static bool Is(ISymbol candidate, ISymbol expected) =>
+        candidate is not null && SymbolEqualityComparer.Default.Equals(candidate, expected);
+
+    static bool Implements(INamedTypeSymbol type, INamedTypeSymbol @interface) =>
+        type.AllInterfaces.Any(i => Is(i, @interface));
+
+    static object EnumValue(INamedTypeSymbol enumType, string memberName) =>
+        enumType.GetMembers(memberName).OfType<IFieldSymbol>().FirstOrDefault(f => f.HasConstantValue)
+            ?.ConstantValue;
+
+    static bool IsEnumMember(INamedTypeSymbol enumType, TypedConstant value) =>
+        value.Value is not null &&
+        enumType.GetMembers().OfType<IFieldSymbol>()
+            .Any(f => f.HasConstantValue && Equals(f.ConstantValue, value.Value));
+
+    /// <summary>
+    /// The role of the file a symbol is declared in, or null when it is declared outside the
+    /// analysed roots. Reference-root types resolve but are never reported — the rg gate owns
+    /// Assets/Scripts/Simulation and a second count of the same debt is worse than none.
+    /// </summary>
+    Role? AnalysedRoleOf(ISymbol symbol)
+    {
+        var path = symbol.DeclaringSyntaxReferences.FirstOrDefault()?.SyntaxTree.FilePath;
+        if (path is null) return null;
+        return _workspace.Files.FirstOrDefault(f => f.RepoRelativePath == path)?.Role;
+    }
+
+    void Refuse(string what)
+    {
+        _refusals.Add(new Refusal("SIM008", what));
+        _refusals.Add(new Refusal("SIM009", what));
+    }
+
+    void Report(string ruleId, ISymbol symbol, string snippet)
+    {
+        var reference = symbol.DeclaringSyntaxReferences.FirstOrDefault();
+        if (reference is null) return;
+        var file = reference.SyntaxTree.FilePath;
+        if (_workspace.Files.All(f => f.RepoRelativePath != file)) return;
+        if (_config.IsExempt(file, ruleId)) return;
+
+        var role = AnalysedRoleOf(symbol) ?? Role.Unclassified;
+        var position = reference.GetSyntax().GetLocation().GetLineSpan().StartLinePosition;
+        _findings.Add(new Finding(ruleId, file, role, position.Line + 1, position.Character + 1, snippet));
+    }
+
+    void ReportAt(string ruleId, SyntaxTree tree, SyntaxNode node, string snippet)
+    {
+        var file = tree.FilePath;
+        var entry = _workspace.Files.FirstOrDefault(f => f.RepoRelativePath == file);
+        if (entry is null) return;                                     // a call site in a reference root
+        if (!_config.Applies(ruleId, entry.Role)) return;
+        if (_config.IsExempt(file, ruleId)) return;
+
+        var position = node.GetLocation().GetLineSpan().StartLinePosition;
+        _findings.Add(new Finding(ruleId, file, entry.Role, position.Line + 1, position.Character + 1, snippet));
+    }
+}
+
+/// <summary>One row of Tools/boundary/a2/mutable-containers.tsv.</summary>
+sealed record MutableContainer(string Id, Regex Pattern, string What)
+{
+    /// <summary>
+    /// Reads the table A2-002 already uses. Two gates that disagree about whether
+    /// `readonly List&lt;T&gt;` is state would be worse than one gate — a field would be debt on
+    /// one side and clean on the other, and whichever answer was convenient would get quoted.
+    ///
+    /// Returns an empty list on any problem, and the caller turns that into a refusal. Silently
+    /// continuing with zero patterns would make every readonly field pass.
+    /// </summary>
+    public static IReadOnlyList<MutableContainer> Load(string path, out string error)
+    {
+        error = null;
+        if (!File.Exists(path)) { error = $"{path} is missing"; return Array.Empty<MutableContainer>(); }
+
+        var rows = new List<MutableContainer>();
+        var header = false;
+        foreach (var raw in File.ReadAllLines(path))
+        {
+            var line = raw.TrimEnd('\r');
+            if (line.StartsWith("#", StringComparison.Ordinal) || line.Trim().Length == 0) continue;
+            if (!header) { header = true; continue; }
+
+            var cells = line.Split('\t');
+            if (cells.Length != 3)
+            {
+                error = $"{path}: row '{line}' has {cells.Length} columns, expected 3";
+                return Array.Empty<MutableContainer>();
+            }
+            if (cells[1].Length == 0)
+            {
+                error = $"{path}: the pattern for {cells[0]} is empty — a row that matches every type is not an allowlist";
+                return Array.Empty<MutableContainer>();
+            }
+            try { rows.Add(new MutableContainer(cells[0], new Regex(cells[1], RegexOptions.CultureInvariant), cells[2])); }
+            catch (ArgumentException ex)
+            {
+                error = $"{path}: the pattern for {cells[0]} does not compile: {ex.Message}";
+                return Array.Empty<MutableContainer>();
+            }
+        }
+
+        if (rows.Count == 0) error = $"{path} declares no patterns";
+        return rows;
+    }
+}

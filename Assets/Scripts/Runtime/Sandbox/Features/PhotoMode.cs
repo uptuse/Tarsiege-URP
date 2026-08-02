@@ -58,9 +58,7 @@ namespace Tarsiege
 
         bool CanEnter()
         {
-            if (UIRouter.Instance != null && UIRouter.Instance.AnyModalOpen) return false;
-            if (SettingsScreen.Instance != null && SettingsScreen.Instance.IsOpen) return false;
-            if (CommandMapScreen.Instance != null && CommandMapScreen.Instance.IsOpen) return false;
+            if (MenuLayer.AnyOpen) return false;
             var avatar = FirstAvatar();
             if (avatar != null && avatar.InVehicle) return false;
             return ResolveCamera() != null;
@@ -81,6 +79,10 @@ namespace Tarsiege
             if (cam == null) return;
 
             Active = true;
+            // Registers so other surfaces refuse to open over the flying camera. Photo
+            // mode deliberately does NOT use MenuLayer.ApplyCapture(): it wants the
+            // cursor LOCKED for mouse-look, which is the opposite of every other layer.
+            MenuLayer.Set(MenuLayerId.PhotoMode, true);
             _savedTimeScale = Time.timeScale;
             Time.timeScale = 0f;
 
@@ -107,6 +109,7 @@ namespace Tarsiege
         void Exit()
         {
             Active = false;
+            MenuLayer.Set(MenuLayerId.PhotoMode, false);
             Time.timeScale = _savedTimeScale > 0f ? _savedTimeScale : 1f;
 
             var cam = ResolveCamera();

@@ -17,9 +17,21 @@ namespace Tarsiege
 
         public bool IsOpen { get; private set; }
 
+        /// <summary>
+        /// Raised after Close() has fully torn down. MenuScreen suspends itself while
+        /// this screen is up (it draws at sortingOrder 50, BELOW the menu at 70) and
+        /// resumes on this event. An event rather than MenuScreen polling IsOpen every
+        /// frame: docs/MULTIPLAYER_TEMPLATE_AUDIT.md:116-122 rejects polling UI.
+        /// </summary>
+        public event System.Action Closed;
+
         UIDocument _doc;
         VisualElement _rootLayer;
         VisualElement _panel;
+
+        /// <summary>Scrolling content host. Every row goes here, not on _panel — the panel
+        /// keeps only the fixed title and button rows so those never scroll away.</summary>
+        VisualElement _content;
         SettingsData _edit;
         CameraDirector _cameraDirector;
 
@@ -46,22 +58,38 @@ namespace Tarsiege
         {
             SettingsStore.Changed -= ApplyToScene;
             BindRelay(null);
+            ReleaseLayer();
         }
 
         void OnDestroy()
         {
+            ReleaseLayer();
             if (Instance == this) Instance = null;
+        }
+
+        /// <summary>
+        /// Idempotent teardown. Releases the Esc-ladder bit AND raises Closed: MenuScreen
+        /// suspends itself while this screen is up and only resumes on that event, so a
+        /// screen destroyed while open would otherwise leave the main menu hidden forever
+        /// with the cursor state stuck.
+        /// </summary>
+        void ReleaseLayer()
+        {
+            if (!IsOpen) return;
+            IsOpen = false;
+            MenuLayer.Set(MenuLayerId.Settings, false);
+            MenuLayer.ApplyCapture();
+            Closed?.Invoke();
         }
 
         void Update()
         {
-            var avatar = RegistryOf<PlayerAvatar>.Items.Count > 0
-                ? RegistryOf<PlayerAvatar>.Items[0] : null;
+            // LocalPlayerContext, not the registry: in a session the registry can hand
+            // back a remote player, and this screen writes look sensitivity into the
+            // relay it binds.
+            var avatar = LocalPlayerContext.Avatar;
             BindRelay(avatar != null ? avatar.relay : null);
-            _blockedLastFrame =
-                (UIRouter.Instance != null && UIRouter.Instance.AnyModalOpen) ||
-                (CommandMapScreen.Instance != null && CommandMapScreen.Instance.IsOpen) ||
-                PhotoMode.Active;
+            _blockedLastFrame = MenuLayer.Above(MenuLayerId.Settings);
         }
 
         void BindRelay(PlayerInputRelay relay)
@@ -91,6 +119,7 @@ namespace Tarsiege
             _edit = SettingsStore.Current.Clone();
             BuildUi();
             IsOpen = true;
+            MenuLayer.Set(MenuLayerId.Settings, true);
             SetInputCaptured(true);
         }
 
@@ -103,18 +132,17 @@ namespace Tarsiege
                 _rootLayer.RemoveFromHierarchy();
                 _rootLayer = null;
             }
+            MenuLayer.Set(MenuLayerId.Settings, false);
             SetInputCaptured(false);
+            Closed?.Invoke();
         }
 
-        void SetInputCaptured(bool captured)
-        {
-            UnityEngine.Cursor.lockState = captured ? CursorLockMode.None : CursorLockMode.Locked;
-            UnityEngine.Cursor.visible = captured;
-            var avatar = RegistryOf<PlayerAvatar>.Items.Count > 0
-                ? RegistryOf<PlayerAvatar>.Items[0] : null;
-            if (avatar != null && avatar.relay != null)
-                avatar.relay.SetGameplayEnabled(!captured);
-        }
+        /// <summary>
+        /// Capture is derived from the whole MenuLayer stack, not from this screen alone
+        /// — closing one surface must not re-lock the cursor while another is still up.
+        /// The parameter is now redundant and kept only so call sites read unchanged.
+        /// </summary>
+        void SetInputCaptured(bool captured) => MenuLayer.ApplyCapture();
 
         // ------------------------------------------------------------------ UI build
 
@@ -123,39 +151,84 @@ namespace Tarsiege
             var root = _doc != null ? _doc.rootVisualElement : null;
             if (root == null) return;
 
+            Styles.AbsoluteFill(root);   // zero-height-root defence (UIRouter.cs:74-77)
+
             _rootLayer = Styles.FullScreen();
             _rootLayer.pickingMode = PickingMode.Position;
             _rootLayer.style.backgroundColor = new Color(0f, 0f, 0f, 0.45f);
-            _rootLayer.style.justifyContent = Justify.Center;
-            _rootLayer.style.alignItems = Align.Center;
             root.Add(_rootLayer);
 
+            // Definite pixel height + a geometry hook, the TuningScreen.cs:554-580 shape.
+            // The old flat column had no ScrollView and simply overflowed once the row
+            // count grew; a ScrollView only clips inside a parent whose height resolves.
             _panel = Styles.Column();
             Styles.Panel(_panel);
-            _panel.style.width = 460f;
+            SkinLibrary.PanelChrome(_panel);   // no-op without the optional skin
+            _panel.style.position = Position.Absolute;
+            _panel.style.width = 520f;
+            _panel.style.left = Length.Percent(50);
+            _panel.style.translate = new Translate(Length.Percent(-50), 0);
+            _panel.style.top = 40f;
+            _panel.style.height = PanelHeightPx();
             _rootLayer.Add(_panel);
 
-            _panel.Add(Styles.Header("SETTINGS"));
+            _rootLayer.RegisterCallback<GeometryChangedEvent>(_ => ResizePanel());
 
+            var title = Styles.Header("SETTINGS");
+            title.style.flexShrink = 0f;
+            _panel.Add(title);
+
+            var scroll = new ScrollView(ScrollViewMode.Vertical);
+            scroll.style.flexGrow = 1f;
+            scroll.style.flexShrink = 1f;
+            // minHeight 0 is what lets flex actually clip, and therefore what makes this
+            // scroll at all. Without it the content grows straight past the panel.
+            scroll.style.minHeight = 0f;
+            _panel.Add(scroll);
+            _content = scroll;
+
+            Section("DISPLAY");
+            AddToggle("Fullscreen", _edit.fullscreen,
+                v => { _edit.fullscreen = v; Commit(); });
+            AddResolutionRow();
+            AddToggle("VSync", _edit.vsync,
+                v => { _edit.vsync = v; Commit(); });
+            AddSlider("Framerate cap", 0f, 240f, _edit.fpsCap,
+                v => { _edit.fpsCap = SnapFps(v); Commit(); },
+                v => SnapFps(v) <= 0 ? "uncapped" : SnapFps(v).ToString());
             AddSlider("Field of view", 60f, 100f, _edit.fov,
                 v => { _edit.fov = Mathf.Round(v); Commit(); }, v => v.ToString("0"));
-            AddSlider("Mouse sensitivity", 0.02f, 0.40f, _edit.mouseSensitivity,
-                v => { _edit.mouseSensitivity = v; Commit(); }, v => v.ToString("0.00"));
+            AddSlider("Visual quality", 0f, 2f, _edit.visualQuality,
+                v => { _edit.visualQuality = Mathf.RoundToInt(v); Commit(); },
+                v => ((VisualQualityTier)Mathf.RoundToInt(v)).ToString());
+            AddSlider("Time-of-day speed", 0f, 8f, _edit.todSpeed,
+                v => { _edit.todSpeed = v; Commit(); },
+                v => v < 0.05f ? "frozen" : v.ToString("0.0") + " deg/min");
+
+            Section("AUDIO");
             AddSlider("Master volume", 0f, 1f, _edit.masterVolume,
                 v => { _edit.masterVolume = v; Commit(); }, v => Mathf.RoundToInt(v * 100f) + "%");
             AddSlider("SFX volume", 0f, 1f, _edit.sfxVolume,
                 v => { _edit.sfxVolume = v; Commit(); }, v => Mathf.RoundToInt(v * 100f) + "%");
             AddSlider("Music volume", 0f, 1f, _edit.musicVolume,
                 v => { _edit.musicVolume = v; Commit(); }, v => Mathf.RoundToInt(v * 100f) + "%");
-            AddSlider("Time-of-day speed", 0f, 8f, _edit.todSpeed,
-                v => { _edit.todSpeed = v; Commit(); },
-                v => v < 0.05f ? "frozen" : v.ToString("0.0") + " deg/min");
-            AddSlider("Visual quality", 0f, 2f, _edit.visualQuality,
-                v => { _edit.visualQuality = Mathf.RoundToInt(v); Commit(); },
-                v => ((VisualQualityTier)Mathf.RoundToInt(v)).ToString());
 
+            Section("GAMEPLAY");
+            AddSlider("Mouse sensitivity", 0.02f, 0.40f, _edit.mouseSensitivity,
+                v => { _edit.mouseSensitivity = v; Commit(); }, v => v.ToString("0.00"));
+            AddSlider("Gamepad sensitivity", 60f, 360f, _edit.padLookSensitivity,
+                v => { _edit.padLookSensitivity = Mathf.Round(v); Commit(); },
+                v => v.ToString("0") + " deg/s");
+            AddToggle("Invert look Y", _edit.invertY,
+                v => { _edit.invertY = v; Commit(); });
+            AddToggle("Toggle ski (instead of hold)", _edit.skiToggle,
+                v => { _edit.skiToggle = v; Commit(); });
+            AddToggle("Guided intro on first raid", _edit.guidedIntro,
+                v => { _edit.guidedIntro = v; Commit(); });
             AddToggle("Third-person camera by default", _edit.thirdPersonDefault,
                 v => { _edit.thirdPersonDefault = v; Commit(); });
+
+            Section("HUD");
             AddToggle("Hit markers", _edit.hitMarkers,
                 v => { _edit.hitMarkers = v; Commit(); });
             AddToggle("Damage numbers", _edit.damageNumbers,
@@ -163,10 +236,106 @@ namespace Tarsiege
             AddArmorTintRow();
 
             var row = Styles.Row();
-            row.style.justifyContent = Justify.FlexEnd;
+            row.style.justifyContent = Justify.SpaceBetween;
             row.style.marginTop = 10f;
+            row.style.flexShrink = 0f;
+            row.Add(Styles.Button("CONTROLS", OpenControls));
+            row.Add(Styles.Button("CREDITS", OpenCredits));
             row.Add(Styles.Button("CLOSE", Close));
             _panel.Add(row);
+        }
+
+        /// <summary>ControlsScreen draws at 55, above this document at 50 — no suspend.</summary>
+        void OpenControls() => ControlsScreen.Instance?.Open();
+
+        /// <summary>Snap the cap slider to the rates players actually want.</summary>
+        static int SnapFps(float v)
+        {
+            int[] stops = { 0, 30, 60, 90, 120, 144, 165, 240 };
+            int best = stops[0];
+            float bestDist = Mathf.Abs(v - best);
+            foreach (int s in stops)
+            {
+                float d = Mathf.Abs(v - s);
+                if (d < bestDist) { best = s; bestDist = d; }
+            }
+            return best;
+        }
+
+        void AddResolutionRow()
+        {
+            var row = Styles.Row();
+            row.style.alignItems = Align.Center;
+            row.style.marginBottom = 6f;
+
+            var name = Styles.Label("Resolution", 12, Styles.Text);
+            name.style.width = 190f;
+            row.Add(name);
+
+            var choices = new System.Collections.Generic.List<string> { "Native" };
+            var seen = new System.Collections.Generic.HashSet<long>();
+            foreach (var r in Screen.resolutions)
+                if (seen.Add(((long)r.width << 32) | (uint)r.height))
+                    choices.Add(r.width + " x " + r.height);
+
+            string current = _edit.resolutionWidth <= 0
+                ? "Native"
+                : _edit.resolutionWidth + " x " + _edit.resolutionHeight;
+            if (!choices.Contains(current)) choices.Add(current);
+
+            var dd = new DropdownField(choices, choices.IndexOf(current));
+            dd.style.flexGrow = 1f;
+            dd.RegisterValueChangedCallback(evt =>
+            {
+                if (evt.newValue == "Native")
+                {
+                    _edit.resolutionWidth = 0;
+                    _edit.resolutionHeight = 0;
+                }
+                else
+                {
+                    string[] parts = evt.newValue.Split('x');
+                    if (parts.Length == 2 &&
+                        int.TryParse(parts[0].Trim(), out int w) &&
+                        int.TryParse(parts[1].Trim(), out int h))
+                    {
+                        _edit.resolutionWidth = w;
+                        _edit.resolutionHeight = h;
+                    }
+                }
+                Commit();
+            });
+            row.Add(dd);
+
+            _content.Add(row);
+        }
+
+        /// <summary>Section divider inside the scrolling content.</summary>
+        void Section(string title)
+        {
+            var header = Styles.Header(title);
+            header.style.marginTop = 10f;
+            _content.Add(header);
+        }
+
+        /// <summary>
+        /// CreditsScreen draws at 72, above this document at 50, so it simply covers this
+        /// one — no suspend needed. Mirrors PauseScreen.OpenSettings.
+        /// </summary>
+        void OpenCredits() => CreditsScreen.Instance?.Open();
+
+        float PanelHeightPx()
+        {
+            float h = _rootLayer != null && _rootLayer.resolvedStyle.height > 1f
+                ? _rootLayer.resolvedStyle.height
+                : Screen.height;
+            return Mathf.Max(240f, h - 80f);
+        }
+
+        void ResizePanel()
+        {
+            if (_panel == null) return;
+            _panel.style.height = PanelHeightPx();
         }
 
         void Commit() => SettingsStore.Save(_edit);
@@ -196,7 +365,7 @@ namespace Tarsiege
             });
             row.Add(readout);
 
-            _panel.Add(row);
+            _content.Add(row);
         }
 
         void AddToggle(string label, bool value, System.Action<bool> onChange)
@@ -213,7 +382,7 @@ namespace Tarsiege
             toggle.RegisterValueChangedCallback(evt => onChange(evt.newValue));
             row.Add(toggle);
 
-            _panel.Add(row);
+            _content.Add(row);
         }
 
         /// <summary>
@@ -238,22 +407,22 @@ namespace Tarsiege
             else
             {
                 int index = Mathf.Clamp(ProfileStore.Current.armorTintIndex, 0,
-                    ArmorVisualController.TintPalette.Length - 1);
+                    ArmorVisualController.TintCount - 1);
                 Button cycle = null;
-                cycle = Styles.Button(ArmorVisualController.TintPalette[index].name, () =>
+                cycle = Styles.Button(ArmorVisualController.TintName(index), () =>
                 {
                     var profile = ProfileStore.Current;
                     profile.armorTintIndex = (profile.armorTintIndex + 1) %
-                                             ArmorVisualController.TintPalette.Length;
+                                             ArmorVisualController.TintCount;
                     ProfileStore.Save(profile);
                     cycle.text = ArmorVisualController
-                        .TintPalette[profile.armorTintIndex].name;
+                        .TintName(profile.armorTintIndex);
                     foreach (var avatar in RegistryOf<PlayerAvatar>.Items)
                         avatar.GetComponent<ArmorVisualController>()?.ReapplyTint();
                 });
                 row.Add(cycle);
             }
-            _panel.Add(row);
+            _content.Add(row);
         }
 
         // ------------------------------------------------------- live scene appliers
@@ -261,21 +430,29 @@ namespace Tarsiege
         void ApplyToScene(SettingsData data)
         {
             SoundMixer.Apply(data);
-            FindFirstObjectByType<VisualQualityController>()?.Apply(
+            FindAnyObjectByType<VisualQualityController>()?.Apply(
                 (VisualQualityTier)data.visualQuality);
 
             if (_cameraDirector == null)
-                _cameraDirector = FindFirstObjectByType<CameraDirector>();
+                _cameraDirector = FindAnyObjectByType<CameraDirector>();
             if (_cameraDirector != null)
             {
                 _cameraDirector.baseFov = data.fov;
                 _cameraDirector.maxFov = data.fov + 15f;
             }
 
-            var avatar = RegistryOf<PlayerAvatar>.Items.Count > 0
-                ? RegistryOf<PlayerAvatar>.Items[0] : null;
+            // LocalPlayerContext, not the registry: in a session RegistryOf holds every
+            // avatar including remote ones, so Items[0] can be someone else — the local
+            // player's sensitivity would silently never update while a remote relay is
+            // mutated instead.
+            var avatar = LocalPlayerContext.Avatar;
             if (avatar != null && avatar.relay != null)
+            {
                 avatar.relay.lookSensitivity = data.mouseSensitivity;
+                avatar.relay.padLookSensitivity = data.padLookSensitivity;
+                avatar.relay.invertY = data.invertY;
+                avatar.relay.skiToggle = data.skiToggle;
+            }
 
             var hud = UIRouter.Instance != null ? UIRouter.Instance.Hud : null;
             if (hud != null)

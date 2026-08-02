@@ -216,7 +216,7 @@ namespace Tarsiege
 
         static Vector3 FindBetaCenter()
         {
-            foreach (var label in FindObjectsByType<BaseLabel>(FindObjectsSortMode.None))
+            foreach (var label in FindObjectsByType<BaseLabel>())
                 if (label.team == Team.Beta) return label.transform.position;
             return Vector3.zero;
         }

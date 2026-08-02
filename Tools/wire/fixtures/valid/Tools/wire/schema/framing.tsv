@@ -1,0 +1,11 @@
+# Fixture registry. framing.tsv is not part of the registry fingerprint — it describes
+# what a DECODER can prove, not wire layout — so the fixture keeps one row of each
+# status and nothing else.
+#
+# Format: layer <TAB> bytes <TAB> status <TAB> reason_code <TAB> evidence <TAB> note
+
+layer	bytes	status	reason_code	evidence	note
+
+udp	8	proven	-	RFC 768	src, dst, length, checksum.
+tarsiege_frame_header	12	declared	-	fixture	declared by the lane, emitted by nothing.
+netcode_message_header	variable	unproven	netcode-framing-unproven	fixture	bit-packed varints of data-dependent length.

@@ -1,0 +1,52 @@
+# content-sources.tsv — A2-005 part 1: what counts as simulation-sensitive content.
+#
+# §C9: the build fails when "a simulation-sensitive ScriptableObject is missing from
+# the content manifest". To know what is missing you first have to know what exists,
+# so this file classifies every ScriptableObject in the project — including the ones
+# that are deliberately NOT content.
+#
+# The gate computes the set of ScriptableObject subclasses transitively (a class
+# deriving from ScriptableObject, then anything deriving from those, to a fixpoint —
+# which is how the four WeaponDefinition subclasses are found without naming a base
+# class here). Every class in that set must appear below. One that does not fails the
+# gate, so adding a definition type cannot silently escape the manifest.
+#
+# kind is a SimulationContentKind value read from Assets/Scripts/Simulation/
+# SimulationContent.cs, or one of two lint-side classifications:
+#
+#   Presentation   — never affects simulation; excluded from the manifest. Requires a
+#                    note. This is the §C6 Presentation class, applied to an asset.
+#   Unclassified   — simulation-sensitive, but SimulationContentKind has no value for
+#                    it. Its instances are still inventoried and still need unique
+#                    stable IDs; the gate counts these against
+#                    unclassified-content-baseline and fails on any increase. It is a
+#                    known gap, not a carve-out: adding an enum value is a content
+#                    version change (§C8), which is why it is not done casually.
+#
+# source_kind `script` means "every .asset whose m_Script GUID is this script's GUID";
+# `file` means one specific file that is content in its own right.
+#
+# Format: class <TAB> kind <TAB> source_kind <TAB> locator <TAB> note
+
+class	kind	source_kind	locator	note
+
+ArmorDefinition	Armor	script	Assets/Scripts/Runtime/Movement/ArmorDefinition.cs	mass, drag, jet and ski tuning per armour class
+PackDefinition	Pack	script	Assets/Scripts/Runtime/Packs/PackDefinition.cs	energy cost and effect of every pack
+WeaponDefinition	Weapon	script	Assets/Scripts/Runtime/Weapons/WeaponDefinition.cs	abstract base; carries no instances of its own
+ProjectileWeaponDef	Weapon	script	Assets/Scripts/Runtime/Weapons/ProjectileWeaponDef.cs	muzzle speed, gravity, damage, radius
+HitscanWeaponDef	Weapon	script	Assets/Scripts/Runtime/Weapons/HitscanWeaponDef.cs	spread and damage; §C7 assigns the spread stream
+BeamWeaponDef	Weapon	script	Assets/Scripts/Runtime/Weapons/BeamWeaponDef.cs	tick damage and range
+DeployableWeaponDef	Weapon	script	Assets/Scripts/Runtime/Weapons/DeployableWeaponDef.cs	arming time, trigger radius, damage
+VehicleDefinition	Unclassified	script	Assets/Scripts/Runtime/Vehicles/VehicleDefinition.cs	simulation-sensitive: mass, thrust and seat layout decide collision and control. SimulationContentKind has no Vehicle value.
+TurretBarrelDef	Unclassified	script	Assets/Scripts/Runtime/Base/TurretBarrelDef.cs	simulation-sensitive: traverse rate and shot selection decide server-side hits. SimulationContentKind has no TurretBarrel value.
+ArtDirectionProfile	Presentation	script	Assets/Scripts/Runtime/Presentation/ArtDirectionProfile.cs	grading and exposure; §C8 excludes presentation-only assets from the compatibility hash
+EnvironmentAuthoringProfile	Presentation	script	Assets/Scripts/Runtime/Presentation/EnvironmentAuthoringProfile.cs	sky, fog and lighting authoring
+JetpackPostureSet	Presentation	script	Assets/Scripts/Runtime/Presentation/JetpackPostureSet.cs	vane and fairing poses; read by JetpackVisualController only
+SurfaceResponseProfile	Presentation	script	Assets/Scripts/Runtime/Presentation/SurfaceResponseProfile.cs	impact decals and audio per surface
+VisualQualityProfile	Presentation	script	Assets/Scripts/Runtime/Presentation/VisualQualityProfile.cs	render scale and post-processing tiers
+WeaponPresentationProfile	Presentation	script	Assets/Scripts/Runtime/Presentation/WeaponPresentationProfile.cs	muzzle flash, tracer and shell VFX — §C5 layer 2b cues
+CreditsManifest	Presentation	script	Assets/Scripts/Runtime/UI/CreditsManifest.cs	attribution text
+UiSkinManifest	Presentation	script	Assets/Scripts/Runtime/UI/UiSkinManifest.cs	UI theme
+_PhysicsSettings	PhysicsSettings	file	ProjectSettings/DynamicsManager.asset	gravity, default contact offset, solver iterations, layer collision matrix — §C8 names physics settings and layer masks explicitly
+_TimeSettings	PhysicsSettings	file	ProjectSettings/TimeManager.asset	fixed timestep; the substep budget in §C2 is derived from it
+_MapCollision	MapColliderRevision	file	Assets/Scenes/TarsiegeSandbox.unity	§C8 requires map and collider revision to be part of the content hash

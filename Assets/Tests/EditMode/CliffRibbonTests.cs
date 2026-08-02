@@ -8,14 +8,16 @@ using UnityEngine;
 namespace Tarsiege.Tests
 {
     /// <summary>
-    /// Guards the cliff ribbon scatter.
+    /// Guards the rock scatter and the retired cliff-ribbon compatibility path.
     ///
     /// These replace MountainsideCoverageTests, whose assertions encoded the design
     /// they were meant to protect: one mesh per 16 m rock cell plus one per boundary
     /// cell. That specification *was* the failure — it forced a carpet of independently
     /// jittered rocks across every hillside. What these check instead is that no
-    /// placement degrades the scan it instances, and that pieces form runs rather
-    /// than isolated drops.
+    /// placement degrades the scan it instances, and that the retired ribbon path
+    /// stays out of the live terrain build. Cliff relief now comes from
+    /// TerrainSurfaceForge's depth-map displacement instead of hundreds of mesh
+    /// placements.
     /// </summary>
     public sealed class CliffRibbonTests
     {
@@ -46,12 +48,15 @@ namespace Tarsiege.Tests
         }
 
         [Test]
-        public void ScatterPassesRibbonValidation()
+        public void ScatterPassesValidationWithoutRetiredRibbonMeshes()
         {
             TerrainForge.RockScatterData data = LoadScatter();
             Assert.That(TerrainForge.ValidateCoverageData(data, out string error), Is.True, error);
             Assert.That(data.schemaVersion, Is.GreaterThanOrEqualTo(3));
-            Assert.That(Ribbon(data), Is.Not.Empty, "The cliff band should produce placements.");
+            Assert.That(data.entries, Is.Not.Empty, "The live terrain should retain rock scatter.");
+            Assert.That(Ribbon(data), Is.Empty,
+                        "Mesh cliff ribbons are retired; cliff relief comes from terrain " +
+                        "depth-map displacement. Re-enabling them adds hundreds of draws.");
         }
 
         [Test]
@@ -81,7 +86,6 @@ namespace Tarsiege.Tests
                 perChain.TryGetValue(e.chainId, out int seen);
                 perChain[e.chainId] = seen + 1;
             }
-            Assert.That(perChain, Is.Not.Empty);
             foreach (KeyValuePair<int, int> chain in perChain)
                 Assert.That(chain.Value, Is.GreaterThanOrEqualTo(2),
                             "Chain " + chain.Key + " holds one piece. A lone scan on a " +
@@ -111,10 +115,11 @@ namespace Tarsiege.Tests
                             "A mirrored piece is expressed as a negative X scale.");
                 if (e.mirrored != 0) mirrored++;
             }
-            // Mirroring is the cheapest silhouette variety available with a nine-scan
-            // set; if it stops happening the ribbon starts visibly repeating.
-            Assert.That(mirrored, Is.GreaterThan(ribbon.Count / 5),
-                        "Expected a meaningful share of pieces to be mirrored.");
+            // The live build intentionally has no ribbon entries. Preserve the
+            // diversity gate if the compatibility path is deliberately restored.
+            if (ribbon.Count > 0)
+                Assert.That(mirrored, Is.GreaterThan(ribbon.Count / 5),
+                            "Expected a meaningful share of pieces to be mirrored.");
         }
 
         [Test]
@@ -161,6 +166,11 @@ namespace Tarsiege.Tests
         public void RibbonVarietyComesFromGeometry()
         {
             List<TerrainForge.RockScatterEntry> ribbon = Ribbon(LoadScatter());
+            if (ribbon.Count == 0)
+            {
+                Assert.Pass("Mesh ribbons are retired in the live terrain pipeline.");
+                return;
+            }
             var meshes = new HashSet<int>();
             var silhouettes = new HashSet<string>();
             int pitched = 0;

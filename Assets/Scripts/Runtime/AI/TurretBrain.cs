@@ -68,6 +68,9 @@ namespace Tarsiege
         void Update()
         {
             if (_turret == null || _turret.barrel == null) return;
+
+            float dt = Time.deltaTime;
+            _turret.Energy?.AdvanceUnmanaged(dt);
             if (!_turret.IsOperational)
             {
                 _target = null;
@@ -75,14 +78,13 @@ namespace Tarsiege
                 return;
             }
 
-            _thinkTimer += Time.deltaTime;
+            _thinkTimer += dt;
             if (_thinkTimer >= ThinkInterval)
             {
                 _thinkTimer = 0f;
                 Think();
             }
 
-            float dt = Time.deltaTime;
             var barrel = _turret.barrel;
 
             if (_target != null && !ComputeAimPoint(_target, out _aimPoint))

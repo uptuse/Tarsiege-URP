@@ -1,0 +1,6 @@
+# PLANTED (A2-003 style fail-closed, code A2-002): a pattern that does not compile.
+# A regex awk rejects matches nothing, so every readonly container would silently
+# count as immutable. That is a rule that could not run, not a rule that passed.
+
+id	pattern	what
+broken	(List<	list

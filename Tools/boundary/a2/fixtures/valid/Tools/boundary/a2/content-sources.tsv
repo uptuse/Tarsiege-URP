@@ -1,0 +1,5 @@
+# Fixture content sources. One definition type, classified as Weapon.
+
+class	kind	source_kind	locator	note
+
+DemoWeaponDef	Weapon	script	Assets/Scripts/Runtime/Weapons/DemoWeaponDef.cs	muzzle speed and damage

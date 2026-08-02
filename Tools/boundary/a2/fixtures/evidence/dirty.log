@@ -1,0 +1,6 @@
+[Info] Tarsiege boot: server 60 Hz
+Assets/Demo/Foo.cs(12,9): warning CS0618: 'Object.FindObjectsByType<T>' is obsolete
+NullReferenceException: Object reference not set to an instance of an object
+  at Tarsiege.Networking.DemoOwnership.SubmitDemoRpc (System.UInt32 sequence)
+Assets/Demo/Baz.cs(9,9): warning CS0649: field 'x' is never assigned to
+[Info] Tarsiege shutdown

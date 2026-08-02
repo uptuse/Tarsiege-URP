@@ -1,0 +1,49 @@
+// PROPOSED — target path: Assets/Scripts/Runtime/Energy/EnergyPoolStateAdapter.cs
+// Owner: C3, ComponentTypeId 3. Not compiled; see ../README.md.
+//
+// Same shape as PlayerMotorStateAdapter.cs, which §C3 names as the template: the adapter is a codec
+// bridge and nothing else. Every piece of component knowledge — what to read, what to write, what
+// not to notify — lives in EnergyPool.CaptureSimulationState / RestoreSimulationState
+// (../components/EnergyPool.cs.proposed).
+//
+// Requires: EnergyPool.CaptureSimulationState() and .RestoreSimulationState(in EnergyPoolState).
+
+using System;
+using Tarsiege.Simulation;
+
+namespace Tarsiege
+{
+    public sealed class EnergyPoolStateAdapter : IComponentStateAdapter
+    {
+        public static readonly ComponentTypeId StableComponentType = new ComponentTypeId(3);
+
+        readonly EnergyPool _pool;
+
+        public ComponentTypeId ComponentType => StableComponentType;
+        public ushort SchemaVersion => EnergyPoolState.CurrentSchemaVersion;
+
+        public EnergyPoolStateAdapter(EnergyPool pool) =>
+            _pool = pool != null ? pool : throw new ArgumentNullException(nameof(pool));
+
+        public byte[] Capture() =>
+            EnergyPoolStateCodec.Serialize(_pool.CaptureSimulationState());
+
+        public void Restore(ReadOnlySpan<byte> state) =>
+            _pool.RestoreSimulationState(EnergyPoolStateCodec.Deserialize(state));
+
+        public void AppendExactState(ref StateHashBuilder builder)
+        {
+            EnergyPoolState state = _pool.CaptureSimulationState();
+            state.AppendExact(ref builder);
+        }
+
+        public void AppendDiagnosticState(ref StateHashBuilder builder)
+        {
+            EnergyPoolState state = _pool.CaptureSimulationState();
+            state.AppendDiagnostic(ref builder);
+        }
+
+        public StateValidationResult Validate() =>
+            _pool.CaptureSimulationState().Validate();
+    }
+}

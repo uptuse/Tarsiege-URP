@@ -26,7 +26,7 @@ namespace Tarsiege
         UIDocument _doc;
         VisualElement _rootLayer;
         VisualElement _panel;
-        Label _statusLine, _detailLine, _rulesSummary, _capValue, _timeValue;
+        Label _statusLine, _detailLine, _accoladeLine, _rulesSummary, _capValue, _timeValue;
         MatchRules _edit;
         Mode _mode;
 
@@ -66,11 +66,9 @@ namespace Tarsiege
 
             // Other Esc consumers close their own surfaces on the same event; use last
             // frame's state so we never reopen over something that just closed.
-            _blockedLastFrame =
-                (UIRouter.Instance != null && UIRouter.Instance.AnyModalOpen) ||
-                (SettingsScreen.Instance != null && SettingsScreen.Instance.IsOpen) ||
-                (CommandMapScreen.Instance != null && CommandMapScreen.Instance.IsOpen) ||
-                PhotoMode.Active;
+            // Pause is the precedence floor: it is the only screen that OPENS on Esc,
+            // so it must lose to every other surface.
+            _blockedLastFrame = MenuLayer.Above(MenuLayerId.Pause);
 
             // A networked session keeps running while this is up, so the readout must.
             if (IsOpen && MatchAuthority.IsNetworked) RefreshStatus();
@@ -104,6 +102,31 @@ namespace Tarsiege
         /// <summary>Called by MatchDirector the moment a match resolves.</summary>
         public void ShowResults() => Open(Mode.Results);
 
+        /// <summary>
+        /// The offline end-of-match beat: ~1.2 real seconds at 0.4× under the sting
+        /// and HUD banner, then the results screen. Lives here rather than in
+        /// MatchDirector because timescale is presentation, not match logic.
+        /// </summary>
+        public void ShowResultsAfterBeat()
+        {
+            if (!isActiveAndEnabled || MatchAuthority.IsNetworked)
+            {
+                ShowResults();
+                return;
+            }
+            StartCoroutine(EndBeatThenResults());
+        }
+
+        System.Collections.IEnumerator EndBeatThenResults()
+        {
+            _inEndBeat = true;
+            Time.timeScale = 0.4f;
+            yield return new WaitForSecondsRealtime(1.2f);
+            _inEndBeat = false;
+            if (!IsOpen) Time.timeScale = 1f;   // an Esc mid-beat froze it; leave that be
+            ShowResults();
+        }
+
         void Open(Mode mode)
         {
             _mode = mode;
@@ -112,6 +135,7 @@ namespace Tarsiege
             if (!IsOpen)
             {
                 IsOpen = true;
+                MenuLayer.Set(MenuLayerId.Pause, true);
                 SetInputCaptured(true);
                 FreezeTime();
             }
@@ -126,6 +150,7 @@ namespace Tarsiege
                 _rootLayer.RemoveFromHierarchy();
                 _rootLayer = null;
             }
+            MenuLayer.Set(MenuLayerId.Pause, false);
             SetInputCaptured(false);
             RestoreTime();
         }
@@ -137,10 +162,14 @@ namespace Tarsiege
         void FreezeTime()
         {
             if (_timeFrozen || MatchAuthority.IsNetworked) return;
-            _restoreTimeScale = Time.timeScale;
+            // Never capture the end-beat's 0.4× as the restore value — RESUME after
+            // an Esc during the beat would leave the whole game in slow motion.
+            _restoreTimeScale = _inEndBeat ? 1f : Time.timeScale;
             Time.timeScale = 0f;
             _timeFrozen = true;
         }
+
+        bool _inEndBeat;
 
         void RestoreTime()
         {
@@ -149,14 +178,12 @@ namespace Tarsiege
             _timeFrozen = false;
         }
 
-        void SetInputCaptured(bool captured)
-        {
-            UnityEngine.Cursor.lockState = captured ? CursorLockMode.None : CursorLockMode.Locked;
-            UnityEngine.Cursor.visible = captured;
-            var avatar = LocalPlayerContext.Avatar;
-            if (avatar != null && avatar.relay != null)
-                avatar.relay.SetGameplayEnabled(!captured);
-        }
+        /// <summary>
+        /// Capture is derived from the whole MenuLayer stack, not from this screen alone
+        /// — closing one surface must not re-lock the cursor while another is still up.
+        /// The parameter is now redundant and kept only so call sites read unchanged.
+        /// </summary>
+        void SetInputCaptured(bool captured) => MenuLayer.ApplyCapture();
 
         // ------------------------------------------------------------------ UI build
 
@@ -189,6 +216,16 @@ namespace Tarsiege
             _detailLine.style.whiteSpace = WhiteSpace.Normal;
             _detailLine.style.marginBottom = 12f;
             _panel.Add(_detailLine);
+
+            // The personal record line only earns its place on the results screen.
+            _accoladeLine = Styles.Label("", 12, Styles.XpGold);
+            _accoladeLine.style.whiteSpace = WhiteSpace.Normal;
+            _accoladeLine.style.marginBottom = 10f;
+            string record = _mode == Mode.Results ? AccoladeSession.Summary() : null;
+            _accoladeLine.text = record ?? "";
+            _accoladeLine.style.display =
+                record == null ? DisplayStyle.None : DisplayStyle.Flex;
+            _panel.Add(_accoladeLine);
 
             BuildRulesEditor();
             BuildButtons();
@@ -279,6 +316,39 @@ namespace Tarsiege
 
             row.Add(Styles.Button("SETTINGS", OpenSettings));
             _panel.Add(row);
+
+            // Meta exits on their own row: they leave the match, so they should not sit
+            // beside RESUME where a mis-click costs the run.
+            var metaRow = Styles.Row();
+            metaRow.style.justifyContent = Justify.FlexEnd;
+            metaRow.style.marginTop = 6f;
+            metaRow.Add(Styles.Button("CONTROLS", () => ControlsScreen.Instance?.Open()));
+            metaRow.Add(Styles.Button("MAIN MENU", ReturnToMenu));
+            metaRow.Add(Styles.Button("QUIT", Quit));
+            _panel.Add(metaRow);
+        }
+
+        /// <summary>
+        /// Close the loop back to the front end: silently end the raid, release the
+        /// avatar, and reopen the boot menu. Order matters — Close() first so the
+        /// pause layer and timescale are restored before the menu takes capture.
+        /// </summary>
+        void ReturnToMenu()
+        {
+            Close();
+            MatchDirector.Instance?.AbandonMatch();
+            SessionControl.Current?.Shutdown();
+            (GameBootstrap.Instance?.SpawnHandler as RespawnManager)?.DespawnLocalAvatar();
+            MenuScreen.Instance?.Open();
+        }
+
+        void Quit()
+        {
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.isPlaying = false;
+#else
+            Application.Quit();
+#endif
         }
 
         // ------------------------------------------------------------------ actions

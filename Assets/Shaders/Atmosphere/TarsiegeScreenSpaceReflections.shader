@@ -85,8 +85,11 @@ Shader "Tarsiege/ScreenSpaceReflections"
                     float tolerance = _SsrThickness * (1.0 + distanceAlongRay * 0.015);
                     if (delta > 0.015 && delta < tolerance)
                     {
-                        hitColor = SAMPLE_TEXTURE2D_X(
-                            _BlitTexture, sampler_LinearClamp, sampleUv).rgb;
+                        // The ray-march loop can exit at a different iteration per
+                        // pixel, so implicit screen-space derivatives are undefined
+                        // here. SSR reads the resolved colour buffer at mip zero.
+                        hitColor = SAMPLE_TEXTURE2D_X_LOD(
+                            _BlitTexture, sampler_LinearClamp, sampleUv, 0).rgb;
                         hitFade = EdgeFade(sampleUv) *
                                   (1.0 - distanceAlongRay / _SsrMaxDistance);
                         hit = 1.0;

@@ -1,0 +1,167 @@
+using UnityEngine;
+
+namespace Tarsiege
+{
+    /// <summary>
+    /// The objective's presentation: horn stingers on flag events (the announcer
+    /// stand-in), a burst effect at the flag on every transition, and a team-tinted
+    /// beacon column over the carrier so the most important entity on the field is
+    /// readable at range. Pure presentation over GameEvents.FlagStateChanged; capture
+    /// vs return is disambiguated by watching the capture tally, because the world
+    /// only raises "went home".
+    /// </summary>
+    public class FlagFxController : MonoBehaviour
+    {
+        public AudioClip hornTaken;
+        public AudioClip hornDropped;
+        public AudioClip hornReturned;
+        public AudioClip hornCaptured;
+
+        AudioSource _src;
+        GameObject _beacon;
+        Material _beaconMat;
+        int _lastAlphaCaps;
+        int _lastBetaCaps;
+        float _suppressUntil;
+
+        void Awake()
+        {
+            _src = gameObject.AddComponent<AudioSource>();
+            _src.playOnAwake = false;
+            _src.spatialBlend = 0f;
+            SoundMixer.Register(_src, SoundBucket.Sfx);
+        }
+
+        void OnEnable()
+        {
+            GameEvents.FlagStateChanged += OnFlagState;
+            GameEvents.MatchStageChanged += OnStageChanged;
+        }
+
+        void OnDisable()
+        {
+            GameEvents.FlagStateChanged -= OnFlagState;
+            GameEvents.MatchStageChanged -= OnStageChanged;
+            HideBeacon();
+        }
+
+        void OnDestroy()
+        {
+            if (_beaconMat != null) Destroy(_beaconMat);
+        }
+
+        void OnStageChanged(Team team, RaidStage stage)
+        {
+            // A match (re)start returns every flag and re-announces the stage; horns
+            // over that housekeeping read as noise, so hold them briefly.
+            var core = MatchDirector.Instance != null ? MatchDirector.Instance.Core : null;
+            if (core != null && core.Elapsed < 1f)
+            {
+                _suppressUntil = Time.time + 1.5f;
+                _lastAlphaCaps = core.Stats(Team.Alpha).captures;
+                _lastBetaCaps = core.Stats(Team.Beta).captures;
+            }
+        }
+
+        void OnFlagState(Team flagTeam, FlagCarryState state)
+        {
+            var flag = CarryableFlag.For(flagTeam);
+            Vector3 fxPos = flag != null
+                ? flag.transform.position + Vector3.up * 1.2f
+                : Vector3.zero;
+
+            if (state == FlagCarryState.Carried && flag != null &&
+                flag.Carrier != null)
+                ShowBeacon(flag.Carrier.transform, flagTeam);
+            else
+                HideBeacon();
+
+            if (Time.time < _suppressUntil) return;
+
+            var director = MatchDirector.Instance;
+            MatchCore core = director != null ? director.Core : null;
+            Team view = director != null ? director.ViewTeam : Team.Alpha;
+
+            AudioClip clip;
+            switch (state)
+            {
+                case FlagCarryState.Carried:
+                    clip = hornTaken;
+                    break;
+                case FlagCarryState.Dropped:
+                    clip = hornDropped;
+                    break;
+                default:
+                    bool captured = false;
+                    if (core != null)
+                    {
+                        int a = core.Stats(Team.Alpha).captures;
+                        int b = core.Stats(Team.Beta).captures;
+                        captured = a != _lastAlphaCaps || b != _lastBetaCaps;
+                        _lastAlphaCaps = a;
+                        _lastBetaCaps = b;
+                    }
+                    clip = captured ? hornCaptured : hornReturned;
+                    break;
+            }
+
+            if (clip != null && _src != null)
+            {
+                // Events that favour the player ring true; events against ring low.
+                bool good = flagTeam != view
+                    ? state == FlagCarryState.Carried || state == FlagCarryState.Dropped
+                          || clip == hornCaptured
+                    : state == FlagCarryState.AtStand;
+                _src.pitch = good ? 1f : 0.82f;
+                _src.PlayOneShot(clip);
+            }
+
+            if (flag != null)
+                FxUtil.Spawn("FX_FlagBurst", fxPos, Quaternion.identity, 2f);
+        }
+
+        void ShowBeacon(Transform carrier, Team flagTeam)
+        {
+            if (_beacon == null)
+            {
+                _beacon = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                _beacon.name = "FlagCarrierBeacon";
+                var col = _beacon.GetComponent<Collider>();
+                if (col != null) Destroy(col);
+                var r = _beacon.GetComponent<Renderer>();
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                var shader = Shader.Find("Universal Render Pipeline/Unlit");
+                if (shader != null)
+                {
+                    _beaconMat = new Material(shader);
+                    r.sharedMaterial = _beaconMat;
+                }
+            }
+            Color c = TeamUtil.AccentColor(flagTeam);
+            if (_beaconMat != null)
+            {
+                _beaconMat.SetColor("_BaseColor", new Color(c.r, c.g, c.b, 0.30f));
+                // URP/Unlit transparent surface: 1 = Transparent.
+                _beaconMat.SetFloat("_Surface", 1f);
+                _beaconMat.SetOverrideTag("RenderType", "Transparent");
+                _beaconMat.renderQueue = 3000;
+                _beaconMat.SetInt("_SrcBlend",
+                    (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                _beaconMat.SetInt("_DstBlend",
+                    (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                _beaconMat.SetInt("_ZWrite", 0);
+            }
+            _beacon.transform.SetParent(carrier, false);
+            _beacon.transform.localPosition = new Vector3(0f, 9f, 0f);
+            _beacon.transform.localScale = new Vector3(0.55f, 7f, 0.55f);
+            _beacon.SetActive(true);
+        }
+
+        void HideBeacon()
+        {
+            if (_beacon == null) return;
+            _beacon.transform.SetParent(null, false);
+            _beacon.SetActive(false);
+        }
+    }
+}

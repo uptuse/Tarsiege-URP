@@ -1,5 +1,8 @@
 using System;
 using UnityEngine;
+using Tarsiege.Simulation;
+using Tarsiege.SimulationUnity;
+
 
 namespace Tarsiege
 {
@@ -11,6 +14,14 @@ namespace Tarsiege
     ///
     /// Movement constants are ported from Firewolf's live Unity gameplay profile:
     /// 14 m/s walk, 40 m/s² jet acceleration, slope-shaped ski grip and lossless carving.
+    ///
+    /// Skiing is a SURFACE CONSTRAINT, not a per-frame guess. While attached, velocity is
+    /// projected fully onto the tangent plane and the capsule is resolved back onto the
+    /// ground every tick; you leave the ground only when a ballistic look-ahead says the
+    /// terrain genuinely fell away faster than gravity could hold you. That is the Tribes
+    /// rule — a crest launch is a physical event with a correct answer, and nothing else
+    /// detaches you. The motor runs on a fixed accumulator so the constraint is fed a
+    /// stable dt, and interpolates the transform for rendering.
     ///
     /// The loop is jet up -> dive down -> ski, and the three seams between those legs are
     /// where the feel lives: the apex (diveRampTime eases the commit), the landing
@@ -30,84 +41,253 @@ namespace Tarsiege
     [RequireComponent(typeof(CharacterController))]
     public class PlayerMotor : MonoBehaviour, IImpulseReceiver
     {
-        public ArmorDefinition armor;
+        [SimField(SimFieldClass.SimConfig)]
+
+public ArmorDefinition armor;
 
         [Header("Tuning constants")]
-        public float gravity = 20f;
-        public float jumpSpeed = 8.3f;          // Tribes 1 light: JUMPIMPULSE 75 / mass 9
-        public float walkableAngle = 45f;
-        public float overspeedFriction = 3f;    // 1/s decel when running overspeed without ski
-        public float steepSlideFrictionMult = 3f;
-        public float verticalTerminal = 80f;
-        public float groundSnapDistance = 0.35f;
-        public float jetDetachGrace = 0.15f;    // s of grounded-physics suppression while jet-lifting
-        public float hopGrace = 0.25f;          // s of suppression after a tap-hop
+        [SimField(SimFieldClass.SimConfig)]
+
+public float gravity = 20f;
+        [SimField(SimFieldClass.SimConfig)]
+
+public float jumpSpeed = 8.3f;          // Tribes 1 light: JUMPIMPULSE 75 / mass 9
+        [SimField(SimFieldClass.SimConfig)]
+
+public float walkableAngle = 45f;
+        [SimField(SimFieldClass.SimConfig)]
+
+public float overspeedFriction = 3f;    // 1/s decel when running overspeed without ski
+        [SimField(SimFieldClass.SimConfig)]
+
+public float steepSlideFrictionMult = 3f;
+        [SimField(SimFieldClass.SimConfig)]
+
+public float verticalTerminal = 80f;
+        [SimField(SimFieldClass.SimConfig)]
+
+public float jetDetachGrace = 0.15f;    // s of grounded-physics suppression while jet-lifting
+        [SimField(SimFieldClass.SimConfig)]
+
+public float hopGrace = 0.25f;          // s of suppression after a tap-hop
+
+        [Header("Simulation")]
+        [Tooltip("Fixed simulation rate. Ground-following is a stiff constraint and a " +
+                 "jittering dt jitters it; this also gives the deterministic tick that " +
+                 "prediction/reconciliation needs.")]
+        [SimField(SimFieldClass.SimConfig)]
+
+public float tickRate = 120f;
+        [Tooltip("Ceiling on catch-up ticks per frame, so a hitch can't spiral.")]
+        [SimField(SimFieldClass.SimConfig)]
+
+public int maxTicksPerFrame = 8;
+        [Tooltip("Interpolate the root for rendering. Disable in authoritative/headless simulation.")]
+        [SimField(SimFieldClass.Presentation)]
+
+public bool enableRenderInterpolation = true;
+
+        [Header("Surface attachment — the ski constraint")]
+        [Tooltip("Seconds of look-ahead for the ballistic detach test. One tick is far " +
+                 "too fine to measure against (sub-millimetre); this is the horizon over " +
+                 "which the terrain has to outrun gravity before you launch.")]
+        [SimField(SimFieldClass.SimConfig)]
+
+public float detachLookahead = 0.08f;
+        [Tooltip("Metres the ballistic path must clear the surface by, within the " +
+                 "look-ahead, to count as a real crest launch.")]
+        [SimField(SimFieldClass.SimConfig)]
+
+public float detachClearance = 0.05f;
+        [Tooltip("Seconds after a detach before re-attaching, so the boundary can't " +
+                 "oscillate.")]
+        [SimField(SimFieldClass.SimConfig)]
+
+public float reattachLockout = 0.1f;
+        [Tooltip("Largest gap the surface snap will close in one tick. Beyond this we " +
+                 "are genuinely off a ledge, not drifting off the surface.")]
+        [SimField(SimFieldClass.SimConfig)]
+
+public float surfaceSnapMaxGap = 0.5f;
+        [Tooltip("Drift past the capsule's natural resting gap before the snap does " +
+                 "anything. Keeps the resting case a no-op instead of a wasted " +
+                 "CharacterController sweep every tick.")]
+        [SimField(SimFieldClass.SimConfig)]
+
+public float surfaceSnapDeadband = 0.02f;
+
+        // Ground cast span for the attached player's own position. Deliberately short
+        // above: starting metres overhead lets a bridge deck or overhang win the cast and
+        // be mistaken for the ground under our feet.
+        const float NearCastUp = 1.5f;
+        const float NearCastDown = 4f;
 
         [Header("Firewolf ski")]
-        public float skiGripSteep = 0.5f;
-        public float skiGripFlat = 12f;
-        public float skiGripCurve = 5f;
-        public float skiFloorSpeed = 26f;
+        [SimField(SimFieldClass.SimConfig)]
+
+public float skiGripSteep = 0.5f;
+        [SimField(SimFieldClass.SimConfig)]
+
+public float skiGripFlat = 12f;
+        [SimField(SimFieldClass.SimConfig)]
+
+public float skiGripCurve = 5f;
+        [SimField(SimFieldClass.SimConfig)]
+
+public float skiFloorSpeed = 26f;
+        [SimField(SimFieldClass.SimConfig)]
         public float skiFloorWidth = 10f;
+        [SimField(SimFieldClass.SimConfig)]
         public float skiGravResidual = 0.05f;
+        [SimField(SimFieldClass.SimConfig)]
         public float skiGravResidualSteep = 0.95f;
+        [SimField(SimFieldClass.SimConfig)]
         public float skiAccelScale = 0.95f;
+        [SimField(SimFieldClass.SimConfig)]
         public float skiWishdirPush = 0.375f;
+        [SimField(SimFieldClass.SimConfig)]
         public float skiCleanlineGripRelief = 0.22f;
+        [SimField(SimFieldClass.SimConfig)]
         public float skiExitGrace = 0.85f;
+        [SimField(SimFieldClass.SimConfig)]
         public float skiExitFriction = 1.25f;
+        [SimField(SimFieldClass.SimConfig)]
         public float carveTurnRate = 6f;        // rad/s ceiling on heading change
+        [SimField(SimFieldClass.SimConfig)]
         public float carveLatAccel = 85f;       // m/s² lateral budget — the faster you go, the wider you turn
+        [SimField(SimFieldClass.SimConfig)]
         public float carvePumpGain = 12f;       // m/s² of speed generated by carving across a slope
+        [SimField(SimFieldClass.SimConfig)]
         public float carveMinSpeed = 2f;        // below this, walk accel owns steering instead
 
         [Header("Firewolf flight")]
+        [SimField(SimFieldClass.SimConfig)]
         public float jetForwardAccel = 9f;
+        [SimField(SimFieldClass.SimConfig)]
         public float jetForwardSoftCap = 46f;
+        [SimField(SimFieldClass.SimConfig)]
         public float jetVerticalSoftCap = 30f;
+        [SimField(SimFieldClass.SimConfig)]
         public float airControlSpeed = 16f;
+        [SimField(SimFieldClass.SimConfig)]
         public float airControlMultiplier = 2.25f;
+        [SimField(SimFieldClass.SimConfig)]
         public float dragFreeSpeed = 50f;
+        [SimField(SimFieldClass.SimConfig)]
         public float airDrag = 0.03f;
 
         [Header("Dive — the descent leg of jet-up / dive-down / ski")]
         [Tooltip("Gravity multiplier at full dive commit. Kills the dead airtime that " +
                  "makes ballistic arcs feel floaty.")]
+        [SimField(SimFieldClass.SimConfig)]
         public float diveGravityMult = 2f;
         [Tooltip("Seconds to ramp the multiplier in. Stepping it at apex reads as a snap.")]
+        [SimField(SimFieldClass.SimConfig)]
         public float diveRampTime = 0.15f;
+        [SimField(SimFieldClass.SimConfig)]
         public float diveSteerRate = 6.5f;      // rad/s toward the fall line
         [Tooltip("How much the player's own aim can pull the dive off the fall line " +
                  "(0 = always commit straight down the hill, 1 = full player authority).")]
+        [SimField(SimFieldClass.SimConfig)]
         public float diveTraverse = 0.5f;
+        [SimField(SimFieldClass.SimConfig)]
         public float diveLookahead = 6f;        // m ahead to read the hill
+        [SimField(SimFieldClass.SimConfig)]
         public float diveProbeUp = 5f;          // m above the sample point to start the ray
+        [SimField(SimFieldClass.SimConfig)]
         public float diveProbeDown = 400f;      // m of ray — must reach ground from dive altitude
 
         [Header("Landing redirect")]
         [Tooltip("Fraction of into-surface speed converted to slope-tangent speed on a " +
                  "clean landing, instead of being deleted outright.")]
+        [SimField(SimFieldClass.SimConfig)]
         public float landingRedirectEfficiency = 0.7f;
         [Tooltip("sin(entry angle) at which landing quality hits zero. 0.7 ≈ 45°: " +
                  "graze the slope and you keep your speed, belly-flop it and you don't.")]
+        [SimField(SimFieldClass.SimConfig)]
         public float landingRedirectMaxSin = 0.7f;
+        [SimField(SimFieldClass.SimConfig)]
         public float landingRedirectMinSpeed = 8f;
+        [Tooltip("Minimum into-surface speed before any redirect is paid. Without this " +
+                 "a micro-bounce — tiny impact, near-perfect entry angle, so quality ~1 — " +
+                 "collects the full rate, which turns ground chatter into a speed ratchet " +
+                 "and a free bunny-hop exploit.")]
+        [SimField(SimFieldClass.SimConfig)]
+        public float landingRedirectMinImpact = 4f;
 
+        [SimField(SimFieldClass.DerivedCache)]
         CharacterController _controller;
+        [SimField(SimFieldClass.DerivedCache)]
         GroundProbe _probe;
+        [SimField(SimFieldClass.DerivedCache)]
         EnergyPool _energy;
+        [SimField(SimFieldClass.DerivedCache)]
         Health _health;
+        [SimField(SimFieldClass.DerivedCache)]
         Transform _yawReference; // camera rig — defines wishDir frame
 
+        [SimField(SimFieldClass.SimState)]
         Vector3 _velocity;
+        [SimField(SimFieldClass.SimState)]
         bool _wasGrounded;
+        [SimField(SimFieldClass.SimState)]
         bool _skiing;
+        [SimField(SimFieldClass.SimState)]
         bool _jetting;
+        [SimField(SimFieldClass.SimState)]
         bool _diving;
+        [SimField(SimFieldClass.SimState)]
         float _diveRamp;          // 0..1 eased commit, so the apex doesn't snap
+        [SimField(SimFieldClass.SimState)]
         float _groundExemptTimer; // > 0: treat as airborne even if the probe says grounded
+        [SimField(SimFieldClass.SimState)]
         float _skiExitTimer;
+        [SimField(SimFieldClass.SimState)]
+        bool _attached;           // surface-constrained (see AttachmentPhase)
+        [SimField(SimFieldClass.SimState)]
+        float _reattachTimer;
+        [SimField(SimFieldClass.DerivedCache)]
+        float _appliedStepOffset = float.NaN; // native setter is not free; write on change
+        [SimField(SimFieldClass.DerivedCache)]
+        float _walkableCos = -2f;             // cos(walkableAngle), refreshed per tick
 
+        // Fixed-step simulation + render interpolation.
+        [SimField(SimFieldClass.Presentation)]
+        double _accumulator;
+        [SimField(SimFieldClass.SimState)]
+        Vector3 _simPosition;     // authoritative position at the last tick boundary
+        [SimField(SimFieldClass.SimState)]
+        Vector3 _prevSimPosition; // position at the tick boundary before that
+        [SimField(SimFieldClass.SimState)]
+        long _simulationTickCount;
+        [SimField(SimFieldClass.DerivedCache)]
+        bool _simInitialized;
+        [SimField(SimFieldClass.DerivedCache)]
+        int _discardDeltaThroughFrame = -1;
+
+        /// <summary>Authoritative position at the latest completed simulation tick.</summary>
+        public Vector3 SimulationPosition => _simInitialized ? _simPosition : transform.position;
+
+        /// <summary>Prevents the local relay from overwriting server-delivered input intent.</summary>
+        [field: SimField(SimFieldClass.SimConfig)]
+        public bool ExternalInput { get; set; }
+        [SimField(SimFieldClass.DerivedCache)]
+        bool _drivenExternally;
+
+        /// <summary>True while the process-wide host owns this motor's tick boundaries.</summary>
+        public bool DrivenExternally
+        {
+            get => _drivenExternally;
+            set
+            {
+                if (_drivenExternally == value) return;
+                _drivenExternally = value;
+                _accumulator = 0d;
+                if (!value) _discardDeltaThroughFrame = -1;
+            }
+        }
+
+public long SimulationTickCount => _simulationTickCount;
         public Vector3 Velocity => _velocity;
         public float Speed => _velocity.magnitude;
         public bool Grounded => _probe != null && _probe.Grounded;
@@ -117,29 +297,84 @@ namespace Tarsiege
         /// <summary>0..1 dive commit — visuals/audio can read the ramp, not just the flag.</summary>
         public float DiveRamp => _diveRamp;
         /// <summary>Quality of the most recent landing (0 = belly-flop, 1 = clean graze).</summary>
+        [field: SimField(SimFieldClass.SimState)]
         public float LastLandingQuality { get; private set; }
         public float Mass => armor != null ? armor.mass : 100f;
+        /// <summary>True while the ski constraint holds us to the surface.</summary>
+        public bool Attached => _attached;
+        /// <summary>
+        /// Velocity change over the last fixed tick. Presentation reads this instead of
+        /// differencing <see cref="Velocity"/> itself — at render rate a frame that ran
+        /// zero ticks would otherwise report a spurious zero acceleration.
+        /// </summary>
+        [field: SimField(SimFieldClass.SimState)]
+        public Vector3 Acceleration { get; private set; }
 
         // Input intents. moveInput + spaceHeld (Space = jet/flight) are pushed each
         // frame by PlayerAvatar; skiHeld (LeftShift = ski) is pulled from the sibling
         // relay in Update. Tests drive both fields directly (no relay present).
+        [SimField(SimFieldClass.TickScratch)]
         [HideInInspector] public Vector2 moveInput;
+        [SimField(SimFieldClass.TickScratch)]
         [HideInInspector] public bool spaceHeld;
+        [SimField(SimFieldClass.TickScratch)]
         [HideInInspector] public bool skiHeld;
 
+        [SimField(SimFieldClass.DerivedCache)]
         PlayerInputRelay _relay;
 
-        void Awake()
+void Awake()
         {
+#if UNITY_SERVER
+            enableRenderInterpolation = false;
+#endif
             _controller = GetComponent<CharacterController>();
             _probe = GetComponent<GroundProbe>();
             if (_probe == null) _probe = gameObject.AddComponent<GroundProbe>();
             _energy = GetComponent<EnergyPool>();
             _health = GetComponent<Health>();
             _relay = GetComponent<PlayerInputRelay>();
+
+            // A multiplayer process can instantiate the shared player prefab before NGO
+            // invokes NetworkPlayerOwnership.OnNetworkSpawn. Gate at the motor itself so
+            // no script-order or spawn-frame hitch can advance an unauthorised body.
+            // NetworkPlayerOwnership re-enables the authoritative motor after placement.
+            if (Tarsiege.Networking.LaunchConfigProvider.Current.Role !=
+                Tarsiege.Networking.LaunchRole.None)
+                enabled = false;
         }
 
         public void SetYawReference(Transform t) => _yawReference = t;
+
+        public void BeginExternalTick()
+        {
+            if (!DrivenExternally)
+                throw new InvalidOperationException("The host tried to begin an unowned motor.");
+            if (!_simInitialized)
+            {
+                _simPosition = _prevSimPosition = transform.position;
+                _simInitialized = true;
+            }
+
+            transform.position = _simPosition;
+            _prevSimPosition = transform.position;
+        }
+
+        public void EndExternalTick()
+        {
+            if (!DrivenExternally)
+                throw new InvalidOperationException("The host tried to end an unowned motor.");
+            _simPosition = transform.position;
+        }
+
+        public void ApplyExternalRenderAlpha(float alpha)
+        {
+            if (!DrivenExternally) return;
+            float clamped = Mathf.Clamp01(alpha);
+            transform.position = enableRenderInterpolation
+                ? Vector3.Lerp(_prevSimPosition, _simPosition, clamped)
+                : _simPosition;
+        }
 
         public void ApplyArmor(ArmorDefinition def)
         {
@@ -161,16 +396,96 @@ namespace Tarsiege
         }
 
         /// <summary>Raised after an armor definition is applied (visuals subscribe).</summary>
+        [field: SimField(SimFieldClass.Presentation)]
         public event Action<ArmorDefinition> ArmorChanged;
 
-        public void Teleport(Vector3 position, Vector3 velocity)
+public void Teleport(Vector3 position, Vector3 velocity,
+                             bool discardCurrentFrameDelta = false)
         {
             _controller.enabled = false;
             transform.position = position;
             _controller.enabled = true;
             _velocity = velocity;
             _probe.ResetNormal();
+            _simPosition = _prevSimPosition = position;
+            _accumulator = 0f;
+            _simInitialized = true;
+            _discardDeltaThroughFrame = discardCurrentFrameDelta
+                ? Time.frameCount + 1
+                : -1;
+            _attached = false;
+            _reattachTimer = 0f;
         }
+
+public PlayerMovementState CaptureSimulationState()
+        {
+            Vector3 position = _simInitialized ? _simPosition : transform.position;
+            Vector3 previous = _simInitialized ? _prevSimPosition : position;
+            return new PlayerMovementState
+            {
+                Position = new SimVec3(position.x, position.y, position.z),
+                PreviousPosition = new SimVec3(previous.x, previous.y, previous.z),
+                Velocity = new SimVec3(_velocity.x, _velocity.y, _velocity.z),
+                Acceleration = new SimVec3(Acceleration.x, Acceleration.y, Acceleration.z),
+                SimulationTick = _simulationTickCount,
+                DiveRamp = _diveRamp,
+                GroundExemptTimer = _groundExemptTimer,
+                SkiExitTimer = _skiExitTimer,
+                ReattachTimer = _reattachTimer,
+                LastLandingQuality = LastLandingQuality,
+                WasGrounded = _wasGrounded,
+                Skiing = _skiing,
+                Jetting = _jetting,
+                Diving = _diving,
+                Attached = _attached
+            };
+        }
+
+        public void RestoreSimulationState(in PlayerMovementState state)
+        {
+            StateValidationResult validation = state.Validate();
+            if (!validation.IsValid)
+                throw new ArgumentException(
+                    $"Invalid movement state: {validation.Code}",
+                    nameof(state));
+
+            Vector3 position = new Vector3(state.Position.X, state.Position.Y, state.Position.Z);
+            bool controllerWasEnabled = _controller != null && _controller.enabled;
+            if (_controller != null) _controller.enabled = false;
+            transform.position = position;
+            if (_controller != null) _controller.enabled = controllerWasEnabled;
+
+            _simPosition = position;
+            _prevSimPosition = new Vector3(
+                state.PreviousPosition.X,
+                state.PreviousPosition.Y,
+                state.PreviousPosition.Z);
+            _velocity = new Vector3(state.Velocity.X, state.Velocity.Y, state.Velocity.Z);
+            Acceleration = new Vector3(
+                state.Acceleration.X,
+                state.Acceleration.Y,
+                state.Acceleration.Z);
+            _simulationTickCount = state.SimulationTick;
+            _diveRamp = state.DiveRamp;
+            _groundExemptTimer = state.GroundExemptTimer;
+            _skiExitTimer = state.SkiExitTimer;
+            _reattachTimer = state.ReattachTimer;
+            LastLandingQuality = state.LastLandingQuality;
+            _wasGrounded = state.WasGrounded;
+            _skiing = state.Skiing;
+            _jetting = state.Jetting;
+            _diving = state.Diving;
+            _attached = state.Attached;
+
+            _accumulator = 0d;
+            _simInitialized = true;
+            _discardDeltaThroughFrame = -1;
+            _appliedStepOffset = float.NaN;
+            _walkableCos = -2f;
+            _collisionNormalCount = 0;
+            if (_probe != null) _probe.ResetNormal();
+        }
+
 
         public void SetVelocity(Vector3 v) => _velocity = v;
 
@@ -190,29 +505,105 @@ namespace Tarsiege
             }
         }
 
-        void Update()
+        /// <summary>
+        /// Fixed-step accumulator with render interpolation.
+        ///
+        /// The transform carries two different positions across a frame: the authoritative
+        /// simulation position at a tick boundary, and the interpolated render position
+        /// everything visual should see. We restore the former at the top of Update, run
+        /// whole ticks, then leave the latter behind for LateUpdate consumers (Cinemachine,
+        /// the animation driver, ribbons). Rendering one tick behind costs <= 8.3 ms of
+        /// visual latency at 120 Hz and is what stops a 144 Hz display from stuttering on
+        /// a 120 Hz sim — the alternative is a dropped tick every sixth frame, which at
+        /// 60 m/s is a half-metre jolt 24 times a second.
+        ///
+        /// Doing it this way keeps the whole fix inside this component: no interpolated
+        /// visual root, so PrefabForge, the jetpack rig, and JetpackVisualTests are all
+        /// untouched.
+        /// </summary>
+void Update()
         {
             if (armor == null || !_controller.enabled) return;
-            if (_relay != null) skiHeld = _relay.SkiHeld;
-            float dt = Mathf.Min(Time.deltaTime, 1f / 30f);
-            if (dt <= 0f) return;
-            Tick(dt);
+            if (_relay != null && !ExternalInput) skiHeld = _relay.SkiHeld;
+
+            if (DrivenExternally) return;
+
+            double fixedDt = 1d / Mathf.Max(tickRate, 1f);
+
+            // deltaTime observed by the first Update after activation describes the frame
+            // that was already in progress before this motor became authoritative. If
+            // activation happens before this frame's Update, that stale delta appears on
+            // the following frame, so discard through activationFrame + 1.
+            if (_discardDeltaThroughFrame >= 0)
+            {
+                if (Time.frameCount <= _discardDeltaThroughFrame)
+                {
+                    _simPosition = _prevSimPosition = transform.position;
+                    _simInitialized = true;
+                    _accumulator = 0d;
+                    return;
+                }
+
+                _discardDeltaThroughFrame = -1;
+            }
+
+            if (!_simInitialized)
+            {
+                _simPosition = _prevSimPosition = transform.position;
+                _simInitialized = true;
+            }
+
+            // Undo last frame's render interpolation before simulating.
+            transform.position = _simPosition;
+
+            _accumulator += Time.deltaTime;
+            int ticks = 0;
+            while (_accumulator >= fixedDt && ticks < maxTicksPerFrame)
+            {
+                _prevSimPosition = transform.position;
+                Tick((float)fixedDt);
+                _accumulator -= fixedDt;
+                ticks++;
+            }
+
+            if (_accumulator >= fixedDt)
+                SimulationDiagnostics.ReportTickOverrun(
+                    (int)Math.Floor(_accumulator / fixedDt),
+                    0,
+                    gameObject.name);
+
+            _simPosition = transform.position;
+            if (enableRenderInterpolation)
+                transform.position = Vector3.Lerp(
+                    _prevSimPosition,
+                    _simPosition,
+                    Mathf.Clamp01((float)(_accumulator / fixedDt)));
         }
 
         /// <summary>Public so PlayMode tests can drive fixed steps deterministically.</summary>
         public void Tick(float dt)
         {
+            _simulationTickCount++;
+            Vector3 tickStartVelocity = _velocity;
             _probe.Probe(dt);
             bool grounded = _probe.Grounded;
             Vector3 n = _probe.Normal;
             float groundAngle = _probe.GroundAngle;
             bool walkable = groundAngle < walkableAngle;
+            // Cached for OnControllerColliderHit, which can fire several times per Move.
+            _walkableCos = Mathf.Cos(walkableAngle * Mathf.Deg2Rad);
 
             // Ground-exemption latch: while jet-lifting or freshly hopped, run airborne
             // physics even though the probe still reports grounded, so the grounded
             // projections + snap can't wipe vertical velocity before it clears the probe.
             _groundExemptTimer = Mathf.Max(0f, _groundExemptTimer - dt);
-            bool effectiveGrounded = grounded && _groundExemptTimer <= 0f;
+
+            // A ski detach suppresses grounded physics for the lockout too. Without this
+            // the walk branch grabs us the instant we crest and brakes off the launch we
+            // just earned.
+            _reattachTimer = Mathf.Max(0f, _reattachTimer - dt);
+            bool skiDetached = skiHeld && _reattachTimer > 0f;
+            bool effectiveGrounded = grounded && _groundExemptTimer <= 0f && !skiDetached;
 
             // Wish direction in the camera-yaw frame, horizontal only.
             Vector3 wishDir = Vector3.zero;
@@ -241,7 +632,8 @@ namespace Tarsiege
                     float quality = Mathf.Clamp01(1f - sinEntry / Mathf.Max(landingRedirectMaxSin, 0.01f));
                     LastLandingQuality = quality;
 
-                    if (skiHeld && landSpeed > landingRedirectMinSpeed)
+                    if (skiHeld && landSpeed > landingRedirectMinSpeed &&
+                        impact > landingRedirectMinImpact)
                     {
                         Vector3 tangent = _velocity + n * impact; // velocity minus its normal part
                         if (tangent.sqrMagnitude > 0.0001f)
@@ -264,7 +656,16 @@ namespace Tarsiege
                 }
             }
 
-            _skiing = skiHeld && effectiveGrounded;
+            // Surface attachment. While attached the ski constraint is HARD — velocity is
+            // tangent to the surface, and the capsule is resolved back onto it every tick.
+            // Leaving the ground is decided once, at the end of the tick, by a ballistic
+            // test. Never by a velocity threshold: the old model asked "does my velocity
+            // point away from a normal measured 80 ms ago?", which answers yes on every
+            // convex rollover and hopped the player off perfectly smooth terrain.
+            if (_attached) { if (!effectiveGrounded || !skiHeld) _attached = false; }
+            else if (effectiveGrounded && skiHeld) _attached = true;
+
+            _skiing = _attached;
             _skiExitTimer = _skiing
                 ? skiExitGrace
                 : Mathf.Max(0f, _skiExitTimer - dt);
@@ -281,11 +682,12 @@ namespace Tarsiege
                 {
                     // Firewolf grounded ski (:1939-2017): project onto the slope, shape
                     // gravity at speed, apply slope-dependent exponential grip, then carve.
-                    // Only the INTO-surface component is removed — velocity pointing away
-                    // from the ground is left alone so bumps launch you instead of being
-                    // shaved off every frame.
-                    float intoSurface = Vector3.Dot(_velocity, n);
-                    if (intoSurface < 0f) _velocity -= n * intoSurface;
+                    // Attached means the constraint is hard: cancel the WHOLE normal
+                    // component, both directions. Preserving away-from-surface velocity is
+                    // what let a lagged normal fling us off flat ground; genuine launches
+                    // now come from the ballistic detach test, which reads real terrain
+                    // curvature instead of measurement error.
+                    _velocity -= n * Vector3.Dot(_velocity, n);
 
                     float nyAbs = Mathf.Abs(n.y);
                     float hSpeed = MathsUtil.Horizontal(_velocity).magnitude;
@@ -420,11 +822,23 @@ namespace Tarsiege
             if (speed > armor.absoluteSpeedCap)
                 _velocity *= Mathf.Lerp(speed, armor.absoluteSpeedCap, MathsUtil.ExpDamp(2f, dt)) / speed;
 
+            // stepOffset teleports the capsule upward INSIDE each Move() call, and the
+            // substep loop below can call Move sixteen times in a single tick. Those
+            // teleports never touch _velocity, so the motor can neither see nor correct
+            // them — on heightfield terrain, where triangle seams present as small
+            // near-vertical faces at speed, they read as the player spontaneously hopping.
+            // Steps only mean anything while walking.
+            float wantStepOffset = (_skiing || !effectiveGrounded) ? 0f : armor.stepOffset;
+            if (wantStepOffset != _appliedStepOffset)
+            {
+                // Native property, and it holds for hundreds of ticks at a time — write
+                // it on transitions rather than 120 times a second.
+                _controller.stepOffset = wantStepOffset;
+                _appliedStepOffset = wantStepOffset;
+            }
+
             // Move with substepping so high speed can't tunnel the capsule.
             Vector3 delta = _velocity * dt;
-            bool launching = _skiing && Vector3.Dot(_velocity, n) > 4f;
-            if (effectiveGrounded && !_jetting && !launching && Vector3.Dot(_velocity, n) <= 0.1f)
-                delta += Vector3.down * groundSnapDistance;
 
             _collisionNormalCount = 0;
             // Cap was 4, which silently under-stepped above ~72 m/s (maxStep 0.30 m for
@@ -446,7 +860,113 @@ namespace Tarsiege
             if ((_controller.collisionFlags & CollisionFlags.Above) != 0 && _velocity.y > 0f)
                 _velocity.y = 0f;
 
+            // Resolve the ski constraint. Either the terrain genuinely outran gravity —
+            // a crest launch, and we keep every bit of velocity — or we stay attached and
+            // the capsule is put back on the surface. No fixed downward shove, so nothing
+            // here is frame-rate dependent and there is no snap/no-snap alternation left
+            // to chatter on.
+            if (_jetting)
+            {
+                // Thrust owns the tick. Don't pull the capsule back down onto a surface we
+                // are deliberately leaving; jetDetachGrace carries the lift-off from here.
+                _attached = false;
+            }
+            else if (_attached)
+            {
+                // One downward cast serves both the detach test and the snap — same
+                // origin, same direction, same tick. They used to cast separately, and
+                // with different vertical spans, which was both duplicate work and a way
+                // for the two to disagree about which collider "the ground" is.
+                bool haveGround = GroundProbe.SampleGroundAt(
+                    _probe.World, _groundQueryHits, transform.position,
+                    NearCastUp, NearCastDown, out SimQueryHit groundHit);
+
+                if (!haveGround || BallisticClearsSurface(groundHit))
+                {
+                    _attached = false;
+                    _skiing = false;
+                    _reattachTimer = reattachLockout;
+                }
+                else
+                {
+                    SnapToSurface(groundHit, n);
+                }
+            }
+
             _wasGrounded = effectiveGrounded;
+            Acceleration = (_velocity - tickStartVelocity) / dt;
+        }
+
+        /// <summary>
+        /// The detach test: does a ballistic path over the next <see cref="detachLookahead"/>
+        /// seconds clear the ground by more than <see cref="detachClearance"/>? If so, the
+        /// terrain fell away faster than gravity could hold us, and we launch. That is
+        /// exactly the Tribes crest — and it now happens at the speed and angle the
+        /// geometry dictates, rather than because a threshold tripped.
+        ///
+        /// The horizon has to be much longer than a tick. At 120 Hz the ballistic drop over
+        /// one tick is 0.7 mm, and a 50 m-radius crest falls 2.5 mm below it — both well
+        /// inside probe noise. Over 80 ms those become 10 cm and 36 cm, which is a
+        /// measurement worth trusting. Looking ahead also means we detach just before the
+        /// crest rather than clipping over it, so the launch reads as deliberate.
+        /// </summary>
+        bool BallisticClearsSurface(in SimQueryHit nowHit)
+        {
+            // The look-ahead point can legitimately sit far above the surface (climbing at
+            // 120 m/s puts it ~10 m up), so its cast needs range below and only enough
+            // above to avoid starting inside geometry.
+            const float aheadCastUp = 2f;
+            const float aheadCastDown = 400f;
+
+            Vector3 here = transform.position;
+            float t = Mathf.Max(detachLookahead, 0.001f);
+            Vector3 predicted = here + _velocity * t
+                                + Vector3.down * (0.5f * gravity * t * t);
+            if (!GroundProbe.SampleGroundAt(_probe.World, _groundQueryHits, predicted,
+                    aheadCastUp, aheadCastDown, out SimQueryHit aheadHit))
+                return true; // nothing under the predicted path at all
+
+            // Compare GAPS, not absolute heights. The capsule rests a skinWidth above the
+            // surface, and an absolute test spends that margin against the threshold — at
+            // 0.06 skin versus a 0.064 m ballistic drop it sits four millimetres from
+            // detaching on dead-flat ground. What matters is how much further the surface
+            // falls away from us across the horizon, which is skin-independent.
+            float gapNow = here.y - nowHit.Point.Y;
+            float gapAhead = predicted.y - aheadHit.Point.Y;
+            return gapAhead - gapNow > detachClearance;
+        }
+
+        /// <summary>
+        /// Put the capsule back on the surface. Replaces the old fixed
+        /// `delta += down * groundSnapDistance`, which was a per-FRAME distance — 21 m/s at
+        /// 60 Hz, 10.5 m/s at 30 Hz — gated on `Dot(velocity, n) &lt;= 0.1`, so it only
+        /// engaged when we were already going to stay attached and declined at exactly the
+        /// crest where it was needed.
+        /// </summary>
+        void SnapToSurface(in SimQueryHit hit, Vector3 n)
+        {
+            float gap = transform.position.y - hit.Point.Y;
+
+            // A capsule at rest does NOT sit at zero gap. Its bottom sphere touches the
+            // slope along the normal, so the vertical distance from the capsule's lowest
+            // point to the surface directly beneath it is (r + skin)/n.y - r. On flat
+            // ground that is just skinWidth (0.06 m); on a 45 degree slope it is 0.25 m.
+            // Snapping toward zero therefore tried to drive the capsule a quarter-metre
+            // into every steep slope, every tick — the controller pushed back out, so the
+            // net effect was a wasted CharacterController.Move sweep 120 times a second
+            // that also fought the solver. Correct only the EXCESS over the resting gap.
+            float restingGap = (_controller.radius + _controller.skinWidth)
+                               / Mathf.Max(n.y, 0.25f) - _controller.radius;
+            float excess = gap - restingGap;
+
+            // Both gates apply to the EXCESS, never the raw gap. The resting gap alone
+            // passes 0.5 m by about 58 degrees of slope, so testing the raw gap against
+            // surfaceSnapMaxGap would make the snap quietly give up on steep terrain —
+            // exactly where holding the surface matters most.
+            if (Mathf.Abs(excess) > surfaceSnapMaxGap) return;  // genuinely off a ledge
+            if (Mathf.Abs(excess) < surfaceSnapDeadband) return; // resting; nothing to do
+
+            _controller.Move(Vector3.down * excess);
         }
 
         void ApplyConstantDecel(float decel, float dt)
@@ -578,11 +1098,11 @@ namespace Tarsiege
         bool SampleDown(Vector3 point, out Vector3 hitNormal)
         {
             hitNormal = Vector3.up;
-            if (!Physics.Raycast(point + Vector3.up * diveProbeUp, Vector3.down,
-                    out RaycastHit hit, diveProbeUp + diveProbeDown,
-                    GameLayers.GroundMask, QueryTriggerInteraction.Ignore))
+            if (!GroundProbe.SampleGroundAt(
+                _probe.World, _groundQueryHits, point,
+                diveProbeUp, diveProbeDown, out SimQueryHit hit))
                 return false;
-            hitNormal = hit.normal;
+            hitNormal = SimVectors.ToUnity(hit.Normal);
             return true;
         }
 
@@ -599,15 +1119,32 @@ namespace Tarsiege
                     Mathf.Max(accel, firewolfAccel) * dt, addSpeed);
             }
         }
-
+        [SimField(SimFieldClass.DerivedCache)]
+        readonly SimQueryHit[] _groundQueryHits = new SimQueryHit[8];
+        [SimField(SimFieldClass.TickScratch)]
         readonly Vector3[] _collisionNormals = new Vector3[8];
+        [SimField(SimFieldClass.TickScratch)]
         int _collisionNormalCount;
 
         void OnControllerColliderHit(ControllerColliderHit hit)
         {
-            if (_collisionNormalCount < _collisionNormals.Length &&
-                Vector3.Angle(hit.normal, Vector3.up) > 5f) // ground handled by probe
-                _collisionNormals[_collisionNormalCount++] = hit.normal;
+            if (_collisionNormalCount >= _collisionNormals.Length) return;
+
+            // Ground is the probe's job. The old guard here was `> 5f`, which excluded
+            // nothing you can actually ski — every skiable slope is steeper than that — so
+            // terrain was projected TWICE per tick: once against the probe's normal in the
+            // ski branch, then again against the raw contact normal in the collide-and-slide
+            // pass below. The disagreement between those two normals is precisely what the
+            // smoothing existed to create, and it landed as a velocity discontinuity every
+            // frame. Only genuinely unwalkable geometry — walls, cliff faces — belongs in
+            // the buffer. Angle-gating rather than collider-gating matters on Unity Terrain,
+            // where the whole heightfield including its cliffs is one collider.
+            // A contact normal is unit length, so normal.y IS cos(angle to up) — compare
+            // against the cached cosine instead of paying Vector3.Angle's normalize +
+            // acos + rad2deg on every contact of every substepped Move.
+            if (hit.normal.y >= _walkableCos) return;
+
+            _collisionNormals[_collisionNormalCount++] = hit.normal;
         }
     }
 }

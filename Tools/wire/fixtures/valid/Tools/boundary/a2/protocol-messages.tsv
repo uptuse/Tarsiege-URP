@@ -1,0 +1,8 @@
+# Fixture A2 message table. E1-010 asserts the registry generates exactly this.
+#
+# Format: message_id <TAB> member <TAB> max_size_bytes <TAB> delivery <TAB>
+#         schema_fingerprint <TAB> note
+
+message_id	member	max_size_bytes	delivery	schema_fingerprint	note
+
+1	Fixture.PingRpc	64	Unreliable	fcd6fd75993daef2	one uint on the wire plus the transport-filled RpcParams.

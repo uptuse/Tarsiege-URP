@@ -4,6 +4,8 @@
     "references": [
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner",
+        "Tarsiege.Simulation",
+        "Tarsiege.Simulation.Unity",
         "Tarsiege.Runtime",
         "Unity.InputSystem",
         "Unity.Cinemachine"

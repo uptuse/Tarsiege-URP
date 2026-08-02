@@ -1,4 +1,8 @@
 using Unity.Netcode;
+using Unity.Netcode.Components; // NetworkTransform lives here, not in Unity.Netcode
+
+using Tarsiege.Simulation;
+using EntityId = Tarsiege.Simulation.EntityId;
 using UnityEngine;
 
 namespace Tarsiege.Networking
@@ -22,8 +26,51 @@ namespace Tarsiege.Networking
         CameraModeController _cameraMode;
         CameraDirector _cameraDirector;
 
-        void Awake()
+
+        const double CommandSendInterval = 1d / NetworkSessionController.AuthoritativeTickRate;
+        const double CommandTimeoutSeconds = 0.25d;
+        double _nextCommandSendAt;
+        uint _nextCommandSequence;
+        uint _lastServerCommandSequence;
+
+        bool _serverCommandTimedOut;
+        double _lastServerCommandAt;
+bool _hasServerCommand;
+        bool _syntheticCommand;
+        Vector2 _syntheticMove;
+        bool _syntheticSpace;
+        bool _syntheticSki;
+        bool _syntheticFire;
+        float _syntheticYaw;
+        float _syntheticPitch;
+
+        byte _syntheticClientIndex;
+byte _syntheticPhase;
+
+
+        public uint LastSentCommandSequence => _nextCommandSequence;
+        public uint LastServerCommandSequence => _lastServerCommandSequence;
+
+        public byte ServerScenarioClientIndex { get; private set; }
+
+        public double ScenarioStartServerTime => _scenarioStartServerTime.Value;
+public byte ServerScenarioPhase { get; private set; }
+
+        NetworkTraceRecorder _trace;
+
+        readonly NetworkVariable<double> _scenarioStartServerTime =
+            new NetworkVariable<double>(-1d, NetworkVariableReadPermission.Everyone,
+                                        NetworkVariableWritePermission.Server);
+NetworkTransform _netTransform;
+
+        static bool s_WarnedOwnerAuthority;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() => s_WarnedOwnerAuthority = false;
+
+void Awake()
         {
+            _netTransform = GetComponent<NetworkTransform>();
             _avatar = GetComponent<PlayerAvatar>();
             _input = GetComponent<PlayerInputRelay>();
             _motor = GetComponent<PlayerMotor>();
@@ -33,23 +80,34 @@ namespace Tarsiege.Networking
             _cameraMode = GetComponent<CameraModeController>();
             _cameraDirector = GetComponentInChildren<CameraDirector>(true);
 
-            // The same prefab remains valid for the offline sandbox. Only pre-gate it
-            // when a live NetworkManager is about to spawn it; otherwise the normal
-            // single-player components stay untouched.
-            NetworkManager manager = NetworkManager.Singleton;
-            if (manager != null && manager.IsListening)
+            // The same prefab remains valid for the offline sandbox. The immutable launch
+            // role is available before NetworkManager starts listening, so it is the
+            // durable lifecycle boundary for pre-gating network-instantiated components.
+            if (LaunchConfigProvider.Current.Role != LaunchRole.None)
             {
                 if (_input != null) _input.enabled = false;
+                if (_motor != null) _motor.enabled = false;
                 SetOwnerPresentation(false);
             }
         }
-
         public override void OnNetworkSpawn()
         {
             base.OnNetworkSpawn();
+            _trace = FindAnyObjectByType<NetworkTraceRecorder>();
 
             bool ownsPresentation = IsOwner && IsClient;
-            bool simulatesGameplay = IsServer || ownsPresentation;
+            bool simulatesGameplay = IsServer;
+
+            // PHASE 1: movement is OWNER-authoritative (NetworkTransform.AuthorityMode =
+            // Owner). If the server also advanced the motor it would drive
+            // CharacterController.Move against a transform the interpolator is writing,
+            // and the two would fight every frame. Phase 2 flips this back to
+            // simulatesGameplay when the server takes the motor.
+            bool ownerAuthoritativeMovement =
+                _netTransform != null && !_netTransform.IsServerAuthoritative();
+
+
+bool simulatesMovement = ownerAuthoritativeMovement ? ownsPresentation : simulatesGameplay;
 
             if (_input != null) _input.enabled = ownsPresentation;
             if (_interaction != null) _interaction.enabled = ownsPresentation;
@@ -58,25 +116,380 @@ namespace Tarsiege.Networking
 
             // The server retains simulation components. A pure observing client does
             // not advance another player's motor, weapons, or pack state locally.
-            if (_motor != null) _motor.enabled = simulatesGameplay;
-            if (_weapons != null) _weapons.enabled = simulatesGameplay;
+
+            if (_motor != null) _motor.enableRenderInterpolation = !IsServer;
+if (_motor != null) _motor.enabled = simulatesMovement;
+
+            if (IsServer && _weapons != null) _weapons.Fired += OnAuthoritativeWeaponFired;
+if (_weapons != null) _weapons.enabled = simulatesGameplay;
             if (_packs != null) _packs.enabled = simulatesGameplay;
 
             SetOwnerPresentation(ownsPresentation);
 
+            // Placement must happen on whichever side owns the transform, or it does not
+            // replicate and the player snaps straight back. Under the default
+            // server-authoritative setup that is the server; if the prefab is flipped to
+            // owner authority for a bring-up session, it is the owner.
+            bool placesSelf = ownerAuthoritativeMovement ? ownsPresentation : IsServer;
+            if (placesSelf && SpawnPoints.TryPick(_avatar != null ? _avatar.team : Team.Alpha,
+                                                 out Vector3 pos, out Quaternion rot))
+            {
+                transform.SetPositionAndRotation(pos, rot);
+                if (_motor != null) _motor.Teleport(pos, Vector3.zero, discardCurrentFrameDelta: true);
+            }
+
             if (ownsPresentation)
+            {
                 LocalPlayerContext.Set(_avatar);
+
+                // UIRouter, MatchDirector and BaseAlarmSystem all bind on this event.
+                // Without it the HUD, alarm and match wiring are simply dead in a session.
+                // Only the owner raises it — PlayerSpawned means "the LOCAL player spawned".
+                GameEvents.RaisePlayerSpawned(gameObject);
+            }
+
+            SimulationHostBootstrap simulationHost = SimulationHostBootstrap.Instance;
+            if (simulationHost == null || !simulationHost.IsSessionBound)
+            {
+                if (_motor != null) _motor.enabled = false;
+                Debug.LogError(
+                    "[NetworkPlayerOwnership] No bound canonical simulation host; " +
+                    "network gameplay simulation is stopped.", this);
+            }
+            else
+            {
+                var entity = new EntityId(NetworkObjectId);
+                if (!simulationHost.RegisterAvatar(entity, _avatar))
+                    throw new System.InvalidOperationException(
+                        "The network avatar could not be registered with the serial host.");
+            }
+
+            WarnIfOwnerAuthoritativeMovement(ownerAuthoritativeMovement);
+        }
+
+void Update()
+        {
+            if (!IsSpawned) return;
+
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (IsServer && _hasServerCommand && !_serverCommandTimedOut &&
+                now - _lastServerCommandAt > CommandTimeoutSeconds)
+            {
+                _serverCommandTimedOut = true;
+                TryEnqueueSimulationCommand(
+                    _lastServerCommandSequence,
+                    0f,
+                    0f,
+                    false,
+                    false,
+                    false,
+                    transform.eulerAngles.y,
+                    0f);
+                _trace?.RecordEvidence("command_timeout",
+                    ("cid", OwnerClientId),
+                    ("seq", _lastServerCommandSequence),
+                    ("age_ms", (now - _lastServerCommandAt) * 1000d));
+            }
+
+            if (!IsOwner || !IsClient || IsServer) return;
+            if (now < _nextCommandSendAt) return;
+            _nextCommandSendAt = now + CommandSendInterval;
+
+            Vector2 move = _syntheticCommand
+                ? _syntheticMove
+                : (_input != null ? _input.Move : Vector2.zero);
+            bool space = _syntheticCommand ? _syntheticSpace : _input != null && _input.SpaceHeld;
+            bool ski = _syntheticCommand ? _syntheticSki : _input != null && _input.SkiHeld;
+            bool fire = _syntheticCommand ? _syntheticFire : _input != null && _input.FireHeld;
+            float yaw = _syntheticCommand
+                ? _syntheticYaw
+                : (_avatar != null ? _avatar.YawDegrees : transform.eulerAngles.y);
+            float pitch = _syntheticCommand
+                ? _syntheticPitch
+                : (_avatar != null ? _avatar.PitchDegrees : 0f);
+
+            uint sequence = ++_nextCommandSequence;
+            _trace?.RecordEvidence("command_sent",
+                ("seq", sequence),
+                ("client_index", _syntheticClientIndex),
+                ("phase", _syntheticPhase),
+                ("move_x", move.x),
+                ("move_y", move.y),
+                ("space", space),
+                ("ski", ski),
+                ("fire", fire),
+                ("x", transform.position.x),
+                ("y", transform.position.y),
+                ("z", transform.position.z));
+            SubmitInputRpc(sequence, move.x, move.y, space, ski, fire,
+                           yaw, pitch, _syntheticPhase, _syntheticClientIndex);
+        }
+
+[Rpc(SendTo.Server, Delivery = RpcDelivery.Unreliable)]
+        void SubmitInputRpc(
+            uint sequence,
+            float moveX,
+            float moveY,
+            bool space,
+            bool ski,
+            bool fire,
+            float yaw,
+            float pitch,
+            byte scenarioPhase,
+            byte scenarioClientIndex,
+            RpcParams rpcParams = default)
+        {
+            if (!IsServer) return;
+            if (rpcParams.Receive.SenderClientId != OwnerClientId)
+            {
+                RejectCommand(sequence, "sender_mismatch");
+                return;
+            }
+            if (_hasServerCommand && !IsSequenceNewer(sequence, _lastServerCommandSequence))
+            {
+                RejectCommand(sequence, "duplicate_or_out_of_order");
+                return;
+            }
+            if (!Finite(moveX) || !Finite(moveY) || !Finite(yaw) || !Finite(pitch))
+            {
+                RejectCommand(sequence, "non_finite");
+                return;
+            }
+            if (Mathf.Abs(moveX) > 1f || Mathf.Abs(moveY) > 1f ||
+                moveX * moveX + moveY * moveY > 1.0001f ||
+                pitch < -89f || pitch > 89f)
+            {
+                RejectCommand(sequence, "range");
+                return;
+            }
+            if (scenarioPhase > B1ScenarioCoordinator.CompletePhase ||
+                (scenarioPhase > 0 && scenarioClientIndex != 1 && scenarioClientIndex != 2))
+            {
+                RejectCommand(sequence, "scenario_metadata");
+                return;
+            }
+            if (ServerScenarioClientIndex != 0 &&
+                scenarioClientIndex != ServerScenarioClientIndex)
+            {
+                RejectCommand(sequence, "scenario_client_changed");
+                return;
+            }
+            if (ServerScenarioClientIndex != 0 &&
+                !B1ScenarioTimeline.IsMonotonicPhase(ServerScenarioPhase, scenarioPhase))
+            {
+                RejectCommand(sequence, "scenario_phase_regression");
+                return;
+            }
+
+            Vector2 move = new Vector2(moveX, moveY);
+            float safeYaw = Mathf.Repeat(yaw, 360f);
+            if (!TryEnqueueSimulationCommand(
+                    sequence,
+                    move.x,
+                    move.y,
+                    space,
+                    ski,
+                    fire,
+                    safeYaw,
+                    pitch))
+                return;
+
+            _hasServerCommand = true;
+            _serverCommandTimedOut = false;
+            _lastServerCommandAt = Time.realtimeSinceStartupAsDouble;
+            _lastServerCommandSequence = sequence;
+            ServerScenarioPhase = scenarioPhase;
+            ServerScenarioClientIndex = scenarioClientIndex;
+            _trace?.RecordEvidence("command_accepted",
+                ("cid", OwnerClientId),
+                ("seq", sequence),
+                ("client_index", scenarioClientIndex),
+                ("phase", scenarioPhase),
+                ("move_x", move.x),
+                ("move_y", move.y),
+                ("space", space),
+                ("ski", ski),
+                ("fire", fire),
+                ("x", transform.position.x),
+                ("y", transform.position.y),
+                ("z", transform.position.z));
+        }
+
+        bool TryEnqueueSimulationCommand(
+            uint sequence,
+            float moveX,
+            float moveY,
+            bool space,
+            bool ski,
+            bool fire,
+            float yaw,
+            float pitch)
+        {
+            SimulationHostBootstrap bootstrap = SimulationHostBootstrap.Instance;
+            if (bootstrap == null || !bootstrap.IsSessionBound)
+            {
+                RejectCommand(sequence, "simulation_host_unavailable");
+                return false;
+            }
+
+            var command = new SimPlayerCommand(
+                new EntityId(NetworkObjectId),
+                sequence,
+                moveX,
+                moveY,
+                yaw,
+                pitch,
+                space,
+                ski,
+                fire);
+            SimCommandEnqueueResult result = bootstrap.EnqueueCommand(command);
+            if (!result.Accepted)
+            {
+                RejectCommand(sequence, result.Code);
+                return false;
+            }
+
+            if (result.DroppedOldest)
+                _trace?.RecordEvidence(
+                    "command_queue_overflow",
+                    ("cid", OwnerClientId),
+                    ("seq", sequence),
+                    ("reason", SimCommandQueue.CodeCapacityOverflow));
+            return true;
+        }
+
+void RejectCommand(uint sequence, string reason)
+        {
+            _trace?.RecordEvidence("command_rejected",
+                ("cid", OwnerClientId),
+                ("seq", sequence),
+                ("reason", reason ?? "unknown"));
+        }
+
+
+static bool IsSequenceNewer(uint candidate, uint baseline) =>
+            unchecked((int)(candidate - baseline)) > 0;
+
+static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
+
+/// <summary>Test-harness command source; shipping input continues through PlayerInputRelay.</summary>
+/// <summary>Test-harness command source; shipping input continues through PlayerInputRelay.</summary>
+        public void SetSyntheticCommand(Vector2 move, bool space, bool ski, bool fire,
+                                        float yaw, float pitch, byte scenarioPhase,
+                                        byte scenarioClientIndex)
+        {
+            _syntheticCommand = true;
+            _syntheticMove = Vector2.ClampMagnitude(move, 1f);
+            _syntheticSpace = space;
+            _syntheticSki = ski;
+            _syntheticFire = fire;
+            _syntheticYaw = Mathf.Repeat(yaw, 360f);
+            _syntheticPitch = Mathf.Clamp(pitch, -89f, 89f);
+            _syntheticPhase = scenarioPhase;
+            _syntheticClientIndex = scenarioClientIndex;
+        }
+
+public void ClearSyntheticCommand()
+        {
+            _syntheticCommand = false;
+            _syntheticMove = Vector2.zero;
+            _syntheticSpace = false;
+            _syntheticSki = false;
+            _syntheticFire = false;
+            _syntheticPhase = 0;
+            _syntheticClientIndex = 0;
+        }
+
+public void ConfirmAuthoritativeHitForEvidence(float damage)
+        {
+            if (!IsServer || damage <= 0f) return;
+            uint sequence = _lastServerCommandSequence;
+            _trace?.RecordEvidence("b1_target_hit",
+                ("cid", OwnerClientId),
+                ("client_index", ServerScenarioClientIndex),
+                ("seq", sequence),
+                ("hits", 1),
+                ("damage", damage));
+            HitConfirmedRpc(sequence, damage);
+        }
+
+        public void ArmScenarioForEvidence(double serverStartTime)
+        {
+            if (!IsServer || _scenarioStartServerTime.Value >= 0d) return;
+            _scenarioStartServerTime.Value = serverStartTime;
+            _trace?.RecordEvidence("b1_scenario_armed",
+                ("cid", OwnerClientId),
+                ("client_index", ServerScenarioClientIndex),
+                ("start_server_time", serverStartTime));
+        }
+
+void OnAuthoritativeWeaponFired(WeaponDefinition definition)
+        {
+            if (!IsServer) return;
+            _trace?.RecordEvidence("b1_shot_fired",
+                ("cid", OwnerClientId),
+                ("client_index", ServerScenarioClientIndex),
+                ("seq", _lastServerCommandSequence),
+                ("weapon", definition != null ? definition.name : ""));
+        }
+
+[Rpc(SendTo.Owner, Delivery = RpcDelivery.Reliable)]
+        void HitConfirmedRpc(uint commandSequence, float damage)
+        {
+            _trace?.RecordEvidence("hit_confirmed",
+                ("seq", commandSequence),
+                ("damage", damage));
+        }
+
+
+
+
+
+
+
+
+
+        /// <summary>
+        /// PHASE 1 ONLY. Delete together with the owner-authoritative NetworkTransform when
+        /// Phase 2 lands. Loud and permanent on purpose: owner authority over position is
+        /// acceptable while there is no combat, and unacceptable the moment there is.
+        /// </summary>
+        void WarnIfOwnerAuthoritativeMovement(bool ownerAuthoritative)
+        {
+            if (s_WarnedOwnerAuthority || !IsServer || !ownerAuthoritative) return;
+            s_WarnedOwnerAuthority = true;
+            Debug.LogWarning("[NetworkPlayerOwnership] SCAFFOLDING: player movement is OWNER-"
+                + "authoritative — clients are trusted with their own position. This violates "
+                + "docs/MULTIPLAYER_DESIGN.md §C15.2 (commands carry input, never displacement) "
+                + "and must be replaced by server-authoritative simulation with owner prediction "
+                + "before any combat networking ships.", this);
         }
 
         public override void OnNetworkDespawn()
         {
+            if (IsServer && _weapons != null) _weapons.Fired -= OnAuthoritativeWeaponFired;
+            SimulationHostBootstrap bootstrap = SimulationHostBootstrap.Instance;
+            if (bootstrap != null && bootstrap.IsSessionBound && _avatar != null)
+                bootstrap.UnregisterAvatar(_avatar);
+            if (IsServer && _avatar != null) _avatar.ClearExternalInput();
+            ClearSyntheticCommand();
             LocalPlayerContext.Clear(_avatar);
             SetOwnerPresentation(false);
             base.OnNetworkDespawn();
         }
 
+
         void SetOwnerPresentation(bool enabled)
         {
+            // The player rig carries no Camera and no AudioListener — those live on the
+            // scene's MainCamera (SceneForge). So the two loops below are near no-ops, and
+            // the REAL contention is the Cinemachine vcams: PrefabForge gives every player
+            // rig an FpsCamera at Priority 20, and a remote player's would steal the single
+            // scene CinemachineBrain out from under the local one.
+            foreach (Unity.Cinemachine.CinemachineCamera vcam in
+                     GetComponentsInChildren<Unity.Cinemachine.CinemachineCamera>(true))
+                vcam.enabled = enabled;
+
             foreach (Camera playerCamera in GetComponentsInChildren<Camera>(true))
                 playerCamera.enabled = enabled;
 

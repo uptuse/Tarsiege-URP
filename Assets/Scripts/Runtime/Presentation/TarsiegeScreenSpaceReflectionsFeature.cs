@@ -27,8 +27,13 @@ namespace Tarsiege
         static readonly int MaxDistanceId = Shader.PropertyToID("_SsrMaxDistance");
         static readonly int ThicknessId = Shader.PropertyToID("_SsrThickness");
 
-        public override void Create()
+public override void Create()
         {
+#if UNITY_SERVER
+            // Dedicated-server builds intentionally contain no shaders. URP still creates its
+            // renderer features during startup, so leave this presentation feature inert.
+            return;
+#else
             if (shader == null) shader = Shader.Find("Tarsiege/ScreenSpaceReflections");
             if (shader == null)
             {
@@ -49,6 +54,7 @@ namespace Tarsiege
             };
             _pass.ConfigureInput(ScriptableRenderPassInput.Depth |
                                  ScriptableRenderPassInput.Normal);
+#endif
         }
 
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData data)

@@ -1,0 +1,7 @@
+# Fixture registry history.
+#
+# Format: protocol_version <TAB> registry_fingerprint <TAB> note
+
+protocol_version	registry_fingerprint	note
+
+1	7ab201fb9fd2173c	The fingerprint of the fixture registry as written. Every rule-* overlay that touches types, quantization, messages or fields moves this value and therefore trips E1-008 as well as the rule it plants — see fixtures/README.md.

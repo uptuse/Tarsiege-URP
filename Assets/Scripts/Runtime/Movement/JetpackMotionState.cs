@@ -33,11 +33,19 @@ namespace Tarsiege
             public JetpackPosture posture;
             [Range(0f, 1f)] public float postureBlend;
             public float[] nozzleGroundProx;
+            public Vector3[] nozzleGroundPoints;
+            public Vector3[] nozzleGroundNormals;
+            public bool[] nozzleGroundHits;
             [Range(0f, 1f)] public float landingImpulse;
         }
 
         [Header("Signal frame")]
         [SerializeField] Transform jetpackRoot;
+        [SerializeField] Transform[] nozzleTransforms = new Transform[4];
+
+        [Header("Ground effect")]
+        [SerializeField, Min(0.1f)] float groundEffectDistance = 4f;
+        [SerializeField, Min(0f)] float groundProbeLift = 0.08f;
 
         [Header("Filtering")]
         [SerializeField, Range(1f, 60f)] float accelerationCutoffHz = 25f;
@@ -48,7 +56,6 @@ namespace Tarsiege
         [SerializeField] Snapshot state;
 
         PlayerMotor _motor;
-        Vector3 _previousWorldVelocity;
         Vector3 _previousFilteredAccel;
         Vector3 _filteredAccel;
         Vector3 _filteredJerk;
@@ -58,10 +65,27 @@ namespace Tarsiege
 
         public Snapshot Current => state;
         public float AccelerationCutoffHz => accelerationCutoffHz;
+        public float GroundEffectDistance => groundEffectDistance;
 
         public void Configure(Transform root)
         {
             jetpackRoot = root;
+        }
+
+        public void Configure(Transform root, Transform[] nozzles)
+        {
+            jetpackRoot = root;
+            ConfigureNozzles(nozzles);
+        }
+
+        public void ConfigureNozzles(Transform[] nozzles)
+        {
+            if (nozzleTransforms == null || nozzleTransforms.Length != 4)
+                nozzleTransforms = new Transform[4];
+            for (int i = 0; i < nozzleTransforms.Length; i++)
+                nozzleTransforms[i] = nozzles != null && i < nozzles.Length
+                    ? nozzles[i]
+                    : null;
         }
 
         void Awake()
@@ -101,7 +125,6 @@ namespace Tarsiege
 
             if (!_initialized)
             {
-                _previousWorldVelocity = worldVelocity;
                 _previousFilteredAccel = Vector3.zero;
                 _filteredAccel = Vector3.zero;
                 _filteredJerk = Vector3.zero;
@@ -109,7 +132,12 @@ namespace Tarsiege
             }
             else
             {
-                Vector3 rawWorldAccel = (worldVelocity - _previousWorldVelocity) / dt;
+                // Take acceleration from the motor's fixed tick rather than differencing
+                // velocity here. This samples at render rate, and the motor now runs on a
+                // fixed accumulator — a frame that happens to run zero ticks would see no
+                // velocity change and report a spurious zero, then a spike on the frame
+                // that catches up.
+                Vector3 rawWorldAccel = _motor.Acceleration;
                 Vector3 rawLocalAccel = frame.InverseTransformDirection(rawWorldAccel);
                 float alpha = 1f - Mathf.Exp(
                     -2f * Mathf.PI * accelerationCutoffHz * dt);
@@ -119,7 +147,6 @@ namespace Tarsiege
                 _filteredJerk = Vector3.Lerp(_filteredJerk, rawJerk, alpha);
             }
 
-            _previousWorldVelocity = worldVelocity;
             _previousFilteredAccel = _filteredAccel;
             state.localAccel = _filteredAccel;
             state.jerk = _filteredJerk;
@@ -158,6 +185,7 @@ namespace Tarsiege
                 : 0f;
             _wasGrounded = grounded;
             EnsureGroundProximityBuffer();
+            SampleGroundEffect();
         }
 
         JetpackPosture SelectPosture()
@@ -183,6 +211,50 @@ namespace Tarsiege
             if (state.nozzleGroundProx == null ||
                 state.nozzleGroundProx.Length != 4)
                 state.nozzleGroundProx = new float[4];
+            if (state.nozzleGroundPoints == null ||
+                state.nozzleGroundPoints.Length != 4)
+                state.nozzleGroundPoints = new Vector3[4];
+            if (state.nozzleGroundNormals == null ||
+                state.nozzleGroundNormals.Length != 4)
+                state.nozzleGroundNormals = new Vector3[4];
+            if (state.nozzleGroundHits == null ||
+                state.nozzleGroundHits.Length != 4)
+                state.nozzleGroundHits = new bool[4];
+        }
+
+        /// <summary>
+        /// Samples the four presentation nozzles once. The shared results prevent
+        /// glow, wash, and ribbon systems from each issuing their own raycasts.
+        /// </summary>
+        public void SampleGroundEffect()
+        {
+            EnsureGroundProximityBuffer();
+            for (int i = 0; i < 4; i++)
+            {
+                Transform nozzle = nozzleTransforms != null &&
+                    i < nozzleTransforms.Length ? nozzleTransforms[i] : null;
+                Vector3 origin = nozzle != null ? nozzle.position : transform.position;
+                origin += Vector3.up * groundProbeLift;
+                if (Physics.Raycast(origin, Vector3.down, out RaycastHit hit,
+                        groundEffectDistance + groundProbeLift,
+                        GameLayers.GroundMask, QueryTriggerInteraction.Ignore))
+                {
+                    float distance = Mathf.Max(0f, hit.distance - groundProbeLift);
+                    state.nozzleGroundProx[i] =
+                        1f - Mathf.Clamp01(distance / groundEffectDistance);
+                    state.nozzleGroundPoints[i] = hit.point;
+                    state.nozzleGroundNormals[i] = hit.normal;
+                    state.nozzleGroundHits[i] = true;
+                }
+                else
+                {
+                    state.nozzleGroundProx[i] = 0f;
+                    state.nozzleGroundPoints[i] = origin -
+                        Vector3.up * groundEffectDistance;
+                    state.nozzleGroundNormals[i] = Vector3.up;
+                    state.nozzleGroundHits[i] = false;
+                }
+            }
         }
 
         static Transform FindDeep(Transform root, string objectName)

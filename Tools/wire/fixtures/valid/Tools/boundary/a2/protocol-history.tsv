@@ -1,0 +1,8 @@
+# Fixture A2 protocol history. Only the last row's protocol_version is read: the two
+# histories may not disagree about which protocol is current.
+#
+# Format: protocol_version <TAB> surface_fingerprint <TAB> golden_sha256 <TAB> note
+
+protocol_version	surface_fingerprint	golden_sha256	note
+
+1	0000000000000000	0000000000000000000000000000000000000000000000000000000000000000	fixture

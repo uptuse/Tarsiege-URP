@@ -1,0 +1,230 @@
+// PROPOSED — target path: Assets/Scripts/Runtime/Movement/GroundProbe.cs
+// Owner: C2 (MULTIPLAYER_C_EXECUTION_MAP.md §1.3: "Runtime/Movement/GroundProbe.cs | C2 |
+// Casts (:65 :98 :111) → ISimWorldQuery"). Full-file replacement, not a patch — all three
+// cast sites plus the fields they feed change, which is most of the file.
+// Not compiled; see README.proposed.md.
+//
+// WHAT CHANGED, EXHAUSTIVELY:
+//   1. Physics.SphereCast at :65  → ISimShapeQuery.SphereCast
+//   2. Physics.Raycast   at :111  → ISimWorldQuery.Raycast (the shared SampleGroundAt)
+//   3. SampleNormal's four casts at :98 follow (2) — same helper, unchanged call shape
+//   4. `public Collider GroundCollider` → `GroundColliderId` + `GroundEntityId`
+//   5. new `World` binding, defaulted at Awake
+//
+// WHAT DID NOT CHANGE: the probe geometry, the four-point star, the Grounded threshold,
+// the normal fallback ladder, GroundAngle, the presentation slerp, ResetNormal. Every
+// original comment is preserved verbatim, because each one records a measurement or a bug
+// this refactor has no business re-litigating.
+//
+// §C6/G6 NOTE — the presentation split is preserved exactly as the tree already has it.
+// `_normal` is the physics normal, recomputed from spatial queries every Probe();
+// `_smoothedNormal` is the temporally recursive presentation value, and
+// PlayerAnimationDriver.cs:298 is still its only reader. C2 does not classify, capture or
+// otherwise touch either one — that is C3's call, to be made "with a test, not a comment"
+// (MULTIPLAYER_C_EXECUTION_MAP.md §2/C3). C2's job here is that routing the casts through
+// the adapter does not disturb the distinction.
+
+using Tarsiege.Simulation;
+using Tarsiege.SimulationUnity;
+using UnityEngine;
+
+namespace Tarsiege
+{
+    /// <summary>
+    /// Grounding plus the surface normal the motor projects onto.
+    ///
+    /// The normal is sampled SPATIALLY — several casts across the capsule footprint,
+    /// averaged — rather than temporally. The previous version slerped a single contact
+    /// normal at 12/s, an ~83 ms time constant, which at 60 m/s describes terrain five
+    /// metres behind the player. Feeding that lag into the ski projection made genuinely
+    /// surface-tangent velocity read as "away from the surface" on every convex rollover,
+    /// which pushed the player off the ground: it was the primary source of ski bounce.
+    /// Spatial averaging kills triangle-seam noise just as well and has no lag.
+    ///
+    /// The temporally smoothed normal is still produced as <see cref="VisualNormal"/>
+    /// for presentation. Physics must never read it.
+    /// </summary>
+    public class GroundProbe : MonoBehaviour
+    {
+        public float probeDistance = 0.55f;
+
+        [Tooltip("Presentation-only slerp rate for VisualNormal. Physics reads Normal.")]
+        public float normalSmoothing = 12f;
+
+        [Tooltip("Horizontal spread of the normal samples, in metres. Around capsule " +
+                 "radius: wider averages out terrain seams, narrower tracks tight terrain.")]
+        public float normalSampleRadius = 0.7f;
+
+        // Four-point star around the contact. Enough to average a triangle seam out
+        // without smearing real terrain curvature.
+        static readonly Vector2[] SampleOffsets =
+        {
+            new Vector2(1f, 0f),
+            new Vector2(-1f, 0f),
+            new Vector2(0f, 1f),
+            new Vector2(0f, -1f),
+        };
+
+        CharacterController _controller;
+        Vector3 _smoothedNormal = Vector3.up;
+        Vector3 _normal = Vector3.up;
+
+        // Result buffers, allocated once. Every cast here asks for the nearest hit only,
+        // so one slot is the whole requirement — and §C15.5's bounded-allocation rule
+        // makes "allocate a one-element array per cast" the wrong shape at five casts per
+        // substep per avatar.
+        readonly SimShapeQueryHit[] _sphereResults = new SimShapeQueryHit[1];
+        readonly SimQueryHit[] _rayResults = new SimQueryHit[1];
+
+        /// <summary>
+        /// The §C6 world query every cast in this component goes through.
+        ///
+        /// <para>Settable so C1's <c>SimulationHost</c> can bind the context's query before
+        /// the first tick. Defaulted at <c>Awake</c> so a fixture that builds a bare
+        /// <c>GameObject</c> — which <c>FixedStepEquivalenceTests</c> and
+        /// <c>AttachmentDeterminismTests</c> both do, and which C1 requires to keep passing
+        /// unmodified — still has a query to use.</para>
+        /// </summary>
+        public ISimShapeQuery World { get; set; }
+
+        public bool Grounded { get; private set; }
+
+        /// <summary>Spatially averaged contact normal. This is the physics normal.</summary>
+        public Vector3 Normal => _normal;
+
+        /// <summary>Temporally smoothed normal — presentation only, never physics.</summary>
+        public Vector3 VisualNormal => _smoothedNormal;
+
+        public float GroundAngle { get; private set; }
+
+        /// <summary>
+        /// Cross-process identity of the surface underfoot, or <c>default</c> when not
+        /// grounded.
+        ///
+        /// <para>Replaces the previous <c>public Collider GroundCollider</c>. A
+        /// <c>Collider</c> reference cannot cross the simulation boundary — §C8: "Identity
+        /// is never a path, a name, or an incidental prefab hash" — and this is what
+        /// replaces it on the far side. The old property had no readers anywhere in
+        /// <c>Assets/Scripts</c> (its only occurrences were its own declaration and its own
+        /// assignment), so nothing in the tree loses a capability here.</para>
+        /// </summary>
+        public StableColliderId GroundColliderId { get; private set; }
+
+        /// <summary>Owning entity of the surface underfoot, or <c>default</c> for static level geometry.</summary>
+        public EntityId GroundEntityId { get; private set; }
+
+        void Awake()
+        {
+            _controller = GetComponent<CharacterController>();
+            if (World == null) World = SimQueryDefaults.Shared;
+        }
+
+        public void Probe(float dt)
+        {
+            if (_controller == null) _controller = GetComponent<CharacterController>();
+            if (World == null) World = SimQueryDefaults.Shared;
+
+            float radius = _controller.radius * 0.95f;
+            Vector3 origin = transform.position + _controller.center
+                             - Vector3.up * (_controller.height * 0.5f - radius - 0.1f);
+
+            // Was Physics.SphereCast, which returns PhysX's nearest hit. This asks for one
+            // result from an ordered set, so the nearest hit is now nearest by QUANTIZED
+            // distance, tie-broken by StableColliderId (§C6). Identical on any surface pair
+            // separated by more than the quantum, which is every surface a Tarsiege scene
+            // has; different — and deliberately so — where two colliders are coincident to
+            // within a millimetre, because there PhysX's answer was never stable to begin
+            // with. See UnityPhysicsWorldQuery.SphereCast on initial overlaps, which is the
+            // one place this call had to reproduce single-cast behaviour explicitly.
+            var query = new SimSphereCastQuery(
+                SimVectors.ToSim(origin),
+                SimVectors.ToSim(Vector3.down),
+                radius,
+                probeDistance + 0.1f,
+                unchecked((uint)GameLayers.GroundMask),
+                1);
+
+            // `default` on a miss, never the previous tick's leftovers. Nothing below reads
+            // `hit` when `hitGround` is false, so this changes no behaviour — it removes the
+            // possibility that a later edit starts reading it and gets stale state that
+            // looks plausible.
+            bool hitGround = World.SphereCast(query, _sphereResults) > 0;
+            SimShapeQueryHit hit = hitGround ? _sphereResults[0] : default;
+
+            // Unchanged threshold, against the raw sweep distance rather than a quantized
+            // one: this is a comparison to a tuning value, not an ordering, and quantizing
+            // it would move the grounding boundary by up to half a quantum. SimShapeQueryHit
+            // carries Distance for exactly this comparison.
+            Grounded = hitGround && hit.Distance <= probeDistance;
+            GroundColliderId = Grounded ? hit.ColliderId : default;
+            GroundEntityId = Grounded ? hit.EntityId : default;
+
+            // The four-ray average only pays for itself when we are actually standing on
+            // the surface. The spherecast reaches 0.1 m past `probeDistance`, so gating on
+            // `hitGround` bought four extra rays in a band where we are not even grounded,
+            // plus four every tick while airborne-but-near-ground. Gate on Grounded, and
+            // fall back to the raw contact normal in that band.
+            Vector3 contactNormal = SimVectors.ToUnity(hit.Normal);
+            _normal = Grounded ? SampleNormal(contactNormal)
+                    : hitGround ? contactNormal
+                    : Vector3.up;
+            GroundAngle = Vector3.Angle(_normal, Vector3.up);
+
+            _smoothedNormal = Vector3.Slerp(_smoothedNormal, _normal,
+                MathsUtil.ExpDamp(normalSmoothing, dt));
+        }
+
+        /// <summary>
+        /// Blend the contact normal with four casts offset around the footprint, so no
+        /// single triangle seam can swing the plane the motor projects velocity onto.
+        /// </summary>
+        Vector3 SampleNormal(Vector3 contactNormal)
+        {
+            Vector3 sum = contactNormal;
+            Vector3 basePos = transform.position;
+            for (int i = 0; i < SampleOffsets.Length; i++)
+            {
+                Vector3 p = basePos + new Vector3(SampleOffsets[i].x, 0f, SampleOffsets[i].y)
+                                      * normalSampleRadius;
+                if (SampleGroundAt(World, _rayResults, p, 3f, 6f, out SimQueryHit h))
+                    sum += SimVectors.ToUnity(h.Normal);
+            }
+            return sum.sqrMagnitude > 0.0001f ? sum.normalized : contactNormal;
+        }
+
+        /// <summary>
+        /// Cast straight down for the ground surface at an arbitrary world position.
+        /// Shared by the normal sampler, the motor's surface snap, and its ballistic
+        /// detach test, so all three agree on what "the ground" is.
+        ///
+        /// <para>Still static, and still shared, because that shared-ness is the point of
+        /// the sentence above. What it gained is the two things a static cannot own: the
+        /// query to cast through, and a result buffer. Both are supplied by the caller so
+        /// the helper stays allocation-free and reentrant — a shared static buffer would
+        /// alias between the probe's normal sampler and the motor's detach test inside one
+        /// tick.</para>
+        /// </summary>
+        public static bool SampleGroundAt(ISimWorldQuery world, SimQueryHit[] results,
+                                          Vector3 worldPos, float up, float down,
+                                          out SimQueryHit hit)
+        {
+            var query = new SimRaycastQuery(
+                SimVectors.ToSim(worldPos + Vector3.up * up),
+                SimVectors.ToSim(Vector3.down),
+                up + down,
+                unchecked((uint)GameLayers.GroundMask),
+                1);
+
+            bool any = world.Raycast(query, results) > 0;
+            hit = any ? results[0] : default;   // never the previous call's leftovers
+            return any;
+        }
+
+        /// <summary>Snap both normals instantly (used on spawn/teleport).</summary>
+        public void ResetNormal()
+        {
+            _smoothedNormal = Vector3.up;
+            _normal = Vector3.up;
+        }
+    }
+}

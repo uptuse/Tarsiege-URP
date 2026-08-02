@@ -1,0 +1,35 @@
+# evidence-baseline.tsv — A2-008.
+#
+# §C9: "No build counts as evidence unless console, build, test, and artifact
+# prerequisites pass," and clean console "means an allowlist, not literal silence …
+# zero unexpected errors or exceptions, plus an allowlisted and count-bounded warning
+# baseline. New warning text, or a count above baseline, fails the run."
+#
+# Two things happen with this file. Its shape is validated on EVERY run, so a
+# malformed baseline fails the gate instead of quietly disabling the console check.
+# Its contents are applied when a log is presented, via --evidence-log or the
+# evidence_log path in config.tsv. No log = reported SKIPPED, never reported as a
+# pass; --require-evidence turns absence into a failure for the evidence job itself.
+#
+# A line is classified as error or warning by evidence_error_pattern /
+# evidence_warning_pattern in config.tsv. An error-class line matching no error row
+# fails. A warning-class line matching no warning row fails ("new warning text"). A
+# warning row matched more times than max_count fails ("count above baseline").
+#
+# THE COUNTS BELOW ARE PROVISIONAL AND WILL PROBABLY FAIL THE FIRST REAL RUN.
+# They were read off a developer's Logs/Editor.log, which accumulates across
+# recompiles and is not a clean CI build, so they are the right shape and the wrong
+# numbers. That is the fail-closed direction: an uncalibrated baseline blocks and asks
+# to be corrected, where a generous one would pass anything. Run
+# `Tools/check-simulation-boundary.sh --evidence-log <log>` to print observed counts
+# and unmatched lines, then set these from the first clean evidence build.
+#
+# There are no error rows. Zero unexpected errors means zero errors, until a specific
+# one is argued for here in writing.
+#
+# Format: severity <TAB> max_count <TAB> pattern <TAB> note
+
+severity	max_count	pattern	note
+
+warning	64	warning CS0618:	obsolete API. Every occurrence today is FindObjectsByType/FindObjectsSortMode deprecation in TerrainPerfProbe.cs and B1ScenarioCoordinator.cs. Fix the call sites and lower this number; do not raise it.
+warning	16	WARNING: String concatenation in Update	editor script-validation advisory; no runtime effect

@@ -1,0 +1,69 @@
+// PROPOSED — target path: Assets/Scripts/Simulation/SimStateOwnerAttribute.cs
+// Owner: C6 Part A (new file, sits beside SimulationState.cs). Not compiled from docs/.
+//
+// The declared link from an adapter to the component whose state it captures.
+//
+// WHY THIS EXISTS AT ALL. SIM009 has to answer "is this component registered in a
+// ComposedStateAdapterRegistry". The registration call site names the ADAPTER
+// (`registry.Register(new PlayerMotorStateAdapter(motor))`), not the component, and the
+// component is where the [SimField] declarations live. Something has to close that gap.
+//
+// Three ways to close it, and why this is the one:
+//
+//   Infer from the adapter's constructor parameter.  Right today — every adapter in the tree
+//     takes exactly the component it adapts — and wrong the first time an adapter takes a
+//     second collaborator, or takes an interface, or takes the component via a property. The
+//     analyzer would then pick one parameter and be confidently wrong, which is worse than
+//     refusing. §C6 already rejects the analogous shortcut for fields: "A reflection-based
+//     inventory is not sufficient. It cannot infer which private field is authoritative versus
+//     derived versus cached, and will either miss semantic state or drown in noise."
+//
+//   Name convention (XAdapter adapts X).  Defeated by a rename, and the failure is silent: the
+//     component stops being covered and no rule notices, which is precisely the rot SIM009 was
+//     added to stop.
+//
+//   Declare it.  One attribute, read semantically, impossible to get subtly wrong — a typo is
+//     a compile error rather than a gap in the gate. The cost is one line per adapter and the
+//     obligation to write it, which is the same obligation [SimField] already imposes.
+//
+// SCOPE. This is a marker for the §C9 analyzer. Nothing reads it at runtime, so it costs one
+// attribute instance per adapter type in metadata and nothing per tick. It deliberately does
+// NOT try to describe capture order — ComposedStateAdapterRegistry.Seal already sorts by
+// ComponentTypeId, and that ordering is §C6's "fixed, generated order" guarantee. A second
+// ordering mechanism here would be a second answer to a question that already has one.
+
+using System;
+
+namespace Tarsiege.Simulation
+{
+    /// <summary>
+    /// Declares which component type an <see cref="IComponentStateAdapter"/> captures.
+    ///
+    /// SIM009 reads this to build the set of components the composed registry actually covers.
+    /// An adapter that is registered without it is a finding: without the link, the analyzer
+    /// can see the adapter's own fields (a reference to the component, and nothing else) but
+    /// not the fields that hold the state.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <c>AllowMultiple</c> is true because one adapter may legitimately capture more than one
+    /// component — a pack adapter that owns both the pack and its cooldown state, say. Each
+    /// owned type is swept by SIM008 and satisfies SIM009 independently.
+    /// </para>
+    /// <para>
+    /// <c>Inherited</c> is false. An abstract adapter base declaring ownership of a base
+    /// component would make every derived adapter claim to cover it, which is exactly the kind
+    /// of inherited-by-accident coverage that makes a completeness proof stop meaning anything.
+    /// Each concrete adapter states what it owns.
+    /// </para>
+    /// </remarks>
+    [AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
+    public sealed class SimStateOwnerAttribute : Attribute
+    {
+        /// <summary>The component type whose classified fields this adapter captures.</summary>
+        public Type Component { get; }
+
+        public SimStateOwnerAttribute(Type component) =>
+            Component = component ?? throw new ArgumentNullException(nameof(component));
+    }
+}

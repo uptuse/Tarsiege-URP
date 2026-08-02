@@ -59,6 +59,7 @@ namespace Tarsiege.EditorBuild
             ScatterRocks();
             CreateSunAndVolume();
             CreateMainCamera();
+            CreateCinematicCameras();
             CreateFeatureSystems(); // after terrain + sun (wires both)
             CreateSkyRig();
             BuildAlphaBase();
@@ -470,11 +471,26 @@ namespace Tarsiege.EditorBuild
                                   TarsiegePaths.PanelSettings + " (UIRouter self-loads at runtime).");
             ui.AddComponent<UIRouter>();
 
-            // Feature UI overlays live on their OWN GameObjects: UIDocument is
-            // [DisallowMultipleComponent] and each screen owns one (self-added in
-            // Awake if we somehow miss it here).
+            // Every overlay UIDocument is a SCENE ROOT, never a child of "UI".
+            //
+            // A UIDocument whose parent GameObject also has a UIDocument becomes a NESTED
+            // document: its root is re-parented into the parent document's root as an
+            // "<name>-container". That is fatal here for two reasons.
+            //
+            // 1. UIRouter.BuildTree() calls root.Clear(), which deletes every container
+            //    that attached before it — silently orphaning those screens. An orphaned
+            //    root belongs to no panel, so its layout resolves to NaN and NOTHING
+            //    draws, while the tree still reports every element as visible. Whether it
+            //    bites depends purely on OnEnable ordering, which is why this survived
+            //    unnoticed until a new document shifted that order.
+            // 2. A nested document's sortingOrder sorts it within its parent rather than
+            //    against the panel, so the 40/45/50/60/70/71/72 ladder these screens rely
+            //    on to layer correctly would not actually apply.
+            //
+            // At the scene root each document attaches straight to the panel and its
+            // sortingOrder means what it says. UIDocument is [DisallowMultipleComponent],
+            // so each screen still needs its own GameObject regardless.
             var settingsUi = new GameObject("SettingsUI");
-            settingsUi.transform.SetParent(ui.transform, false);
             var settingsDoc = settingsUi.AddComponent<UIDocument>();
             if (panel != null) settingsDoc.panelSettings = panel;
             settingsUi.AddComponent<SettingsScreen>();
@@ -482,24 +498,121 @@ namespace Tarsiege.EditorBuild
             // Esc surface. Sorts below SettingsUI so Settings, opened from inside it,
             // draws on top.
             var pauseUi = new GameObject("PauseUI");
-            pauseUi.transform.SetParent(ui.transform, false);
             var pauseDoc = pauseUi.AddComponent<UIDocument>();
             if (panel != null) pauseDoc.panelSettings = panel;
             pauseUi.AddComponent<PauseScreen>();
 
             var mapUi = new GameObject("CommandMapUI");
-            mapUi.transform.SetParent(ui.transform, false);
             var mapDoc = mapUi.AddComponent<UIDocument>();
             if (panel != null) mapDoc.panelSettings = panel;
             mapUi.AddComponent<CommandMapScreen>();
 
             var tuningUi = new GameObject("TuningUI");
-            tuningUi.transform.SetParent(ui.transform, false);
             var tuningDoc = tuningUi.AddComponent<UIDocument>();
             if (panel != null) tuningDoc.panelSettings = panel;
             tuningUi.AddComponent<TuningScreen>();
 
-            Forge.Ok("Managers + UI (+PauseUI, +SettingsUI, +CommandMapUI, +TuningUI)");
+            // Front-end surfaces — SCENE ROOTS, deliberately NOT children of "UI".
+            //
+            // A UIDocument whose parent GameObject also has a UIDocument becomes a NESTED
+            // document: its root is re-parented into the parent document's root as an
+            // "<name>-container" child. Two consequences make that fatal here.
+            //
+            // 1. UIRouter.BuildTree() calls root.Clear(), which deletes every container
+            //    that attached before it. MenuScreen is the one screen that builds during
+            //    Start (the others build in Open() on a user click, much later), so it
+            //    lands on a root that is then discarded. The failure is silent and total:
+            //    the tree exists, every element reports visible, and resolvedStyle is NaN
+            //    because an orphaned root belongs to no panel — nothing draws at all.
+            // 2. A nested document's sortingOrder is meaningless. It sorts within its
+            //    parent, not against the panel, so 70/71/72 would buy nothing and the menu
+            //    could not reliably cover the HUD.
+            //
+            // At the scene root each document attaches straight to the panel and its
+            // sortingOrder does what it says. The pre-existing overlays stay nested because
+            // they build lazily and have always worked that way.
+            var menuUi = new GameObject("MenuUI");
+            var menuDoc = menuUi.AddComponent<UIDocument>();
+            if (panel != null) menuDoc.panelSettings = panel;
+            menuUi.AddComponent<MenuScreen>();
+
+            var multiplayerUi = new GameObject("MultiplayerUI");
+            var multiplayerDoc = multiplayerUi.AddComponent<UIDocument>();
+            if (panel != null) multiplayerDoc.panelSettings = panel;
+            multiplayerUi.AddComponent<MultiplayerScreen>();
+
+            var creditsUi = new GameObject("CreditsUI");
+            var creditsDoc = creditsUi.AddComponent<UIDocument>();
+            if (panel != null) creditsDoc.panelSettings = panel;
+            creditsUi.AddComponent<CreditsScreen>();
+
+            // Read-only control manual — same scene-root rule as the trio above
+            // (draws at 55, arbitrates at 45; opened from Settings and Pause).
+            var controlsUi = new GameObject("ControlsUI");
+            var controlsDoc = controlsUi.AddComponent<UIDocument>();
+            if (panel != null) controlsDoc.panelSettings = panel;
+            controlsUi.AddComponent<ControlsScreen>();
+
+            CreateNetworkSession();
+
+            Forge.Ok("Managers + UI (+PauseUI, +SettingsUI, +CommandMapUI, +TuningUI, "
+                     + "+MenuUI, +MultiplayerUI, +CreditsUI, +ControlsUI) + NetworkSession");
+        }
+
+        /// <summary>
+        /// The session object MUST be a scene ROOT. NetworkManager.OnEnable() calls
+        /// NetworkManagerCheckForParent() and then DontDestroyOnLoad — nested it throws in a
+        /// player build and pops an error dialog in the editor. It is deliberately NOT a
+        /// child of Managers for that reason alone.
+        /// </summary>
+        static void CreateNetworkSession()
+        {
+            var session = new GameObject("NetworkSession");
+
+            var manager = session.AddComponent<Unity.Netcode.NetworkManager>();
+            session.AddComponent<Unity.Netcode.Transports.UTP.UnityTransport>();
+            var controller = session.AddComponent<Tarsiege.Networking.NetworkSessionController>();
+            session.AddComponent<Tarsiege.Networking.NetworkSessionBridge>();
+            session.AddComponent<Tarsiege.Networking.NetworkTraceRecorder>();
+
+            // Phase 1 keeps NGO's scene management OFF. With it on, NGO synchronises scene
+            // loading and re-loads TarsiegeSandbox on the connecting client — destroying
+            // Managers and the whole UI and re-running GameBootstrap, while the
+            // DontDestroyOnLoad session object survives. Phase 5 turns it on deliberately.
+            manager.NetworkConfig.EnableSceneManagement = false;
+
+            var playerPrefab = Resources.Load<GameObject>(TarsiegePaths.PlayerPrefabDir + "Player");
+            if (playerPrefab != null) manager.NetworkConfig.PlayerPrefab = playerPrefab;
+            else Debug.LogWarning("[SceneForge] Player prefab missing — NetworkConfig.PlayerPrefab "
+                                  + "left null, so no client will spawn. Run ForgePrefabs first.");
+
+            // A development player starts networking only through an explicit -role, so an
+            // unrelated batchmode capture cannot accidentally listen on the default port.
+            // UNITY_SERVER builds do not consult this flag: the controller always resolves an
+            // omitted role to Server in that subtarget.
+            var controllerSo = new SerializedObject(controller);
+            Forge.SetProp(controllerSo, "autoStartServerInBatchMode", p => p.boolValue = false);
+            controllerSo.ApplyModifiedPropertiesWithoutUndo();
+
+            Forge.Ok("NetworkSession (NetworkManager + UnityTransport + SessionController + Bridge + Trace)");
+        }
+
+        /// <summary>
+        /// The two cinematic scene-root cameras. Roots on purpose: the death cam must
+        /// outlive the corpse (rig cameras are destroyed with the avatar mid-beat),
+        /// and the menu vista exists before any avatar does. Both are pure priority
+        /// arithmetic against the rig's fps (20) / chase (25) / vehicle (30) cams.
+        /// </summary>
+        static void CreateCinematicCameras()
+        {
+            var death = new GameObject("DeathCam");
+            death.AddComponent<DeathCamController>();
+
+            var vista = new GameObject("MenuCinematic");
+            var cine = vista.AddComponent<MenuCinematicController>();
+            cine.orbitCenter = new Vector3(SiteA.x, 0f, SiteA.y);
+
+            Forge.Ok("DeathCam + MenuCinematic");
         }
 
         // ============================================================ feature systems
@@ -608,6 +721,37 @@ namespace Tarsiege.EditorBuild
             // Runs the CTF raid. Added after BaseAlarmSystem so the director's
             // escalation hooks find an alarm to drive.
             AddFeature("MatchDirector", () => m.AddComponent<MatchDirector>());
+
+            // --- Vertical-slice presentation systems.
+            AddFeature("MusicDirector", () =>
+            {
+                var music = m.AddComponent<MusicDirector>();
+                music.menuLoop = OptionalClip("music_menu");
+                music.calmLoop = OptionalClip("music_calm");
+                music.combatLayer = OptionalClip("music_combat_layer");
+                music.stingVictory = OptionalClip("sting_victory");
+                music.stingDefeat = OptionalClip("sting_defeat");
+            });
+
+            AddFeature("UiSfxSource", () =>
+            {
+                var uiSfx = m.AddComponent<UiSfxSource>();
+                uiSfx.click = OptionalClip("ui_click");
+                uiSfx.confirm = OptionalClip("ui_confirm");
+            });
+
+            AddFeature("FlagFxController", () =>
+            {
+                var flagFx = m.AddComponent<FlagFxController>();
+                flagFx.hornTaken = OptionalClip("horn_flag_taken");
+                flagFx.hornDropped = OptionalClip("horn_flag_dropped");
+                flagFx.hornReturned = OptionalClip("horn_flag_returned");
+                flagFx.hornCaptured = OptionalClip("horn_flag_captured");
+            });
+
+            AddFeature("AccoladeTracker", () => m.AddComponent<AccoladeTracker>());
+            AddFeature("DemoDirector", () => m.AddComponent<DemoDirector>());
+            AddFeature("AutoQualityProbe", () => m.AddComponent<AutoQualityProbe>());
 
             AddFeature("CompanionDroneManager", () =>
             {
@@ -1242,6 +1386,29 @@ namespace Tarsiege.EditorBuild
             };
         }
 
+        /// <summary>
+        /// Authors a team's spawn markers under a "SpawnPoints" group.
+        ///
+        /// Ordinals are assigned here rather than left at zero because SpawnAllocator
+        /// orders candidates by ordinal to get the canonical, cross-process-stable
+        /// ordering §C6 requires. The <c>team * 100 + index</c> scheme keeps them unique
+        /// across teams too, so a marker's identity survives being reparented.
+        /// </summary>
+        static void BuildSpawnPoints(BaseFrame f, Transform parent, Team team, Vector2[] offsets)
+        {
+            var group = Group("SpawnPoints", parent);
+            for (int i = 0; i < offsets.Length; i++)
+            {
+                var sp = new GameObject("SpawnPoint_" + team + "_" + i);
+                sp.transform.SetParent(group.transform, true);
+                sp.transform.SetPositionAndRotation(f.At(offsets[i].x, offsets[i].y, 0.5f),
+                    Quaternion.Euler(0f, f.YawOf(0f), 0f));
+                var marker = sp.AddComponent<SpawnPoint>();
+                marker.team = team;
+                marker.ordinal = (int)team * 100 + i;
+            }
+        }
+
         static GameObject PlaceTurret(BaseFrame f, float rx, float fz, float localYaw,
             Transform parent, string barrelName, Team team, string display)
         {
@@ -1538,20 +1705,11 @@ namespace Tarsiege.EditorBuild
             SetDisplayName(mast, "Alpha Pulse Sensor");
 
             // Spawn points around the vehicle pad edge.
-            var spawns = Group("SpawnPoints", root.transform);
-            Vector2[] spawnOffsets = v2
+            BuildSpawnPoints(f, root.transform, Team.Alpha, v2
                 ? new[] { new Vector2(46f, -26f), new Vector2(70f, -26f),
                           new Vector2(46f, -4f), new Vector2(70f, -4f) }
                 : new[] { new Vector2(22f, -18f), new Vector2(38f, -18f),
-                          new Vector2(22f, 2f), new Vector2(38f, 2f) };
-            foreach (Vector2 o in spawnOffsets)
-            {
-                var sp = new GameObject("SpawnPoint");
-                sp.transform.SetParent(spawns.transform, true);
-                sp.transform.SetPositionAndRotation(f.At(o.x, o.y, 0.5f),
-                    Quaternion.Euler(0f, f.YawOf(0f), 0f));
-                sp.AddComponent<SpawnPoint>().team = Team.Alpha;
-            }
+                          new Vector2(22f, 2f), new Vector2(38f, 2f) });
 
             // Perimeter walls (gate gap facing the valley). v2: ring scales out to
             // clear the 96x64 hall footprint (r95, 20 segments of the 12 m wall_v2;
@@ -1709,6 +1867,17 @@ namespace Tarsiege.EditorBuild
             SetTeam(inv, Team.Beta);
             SetDisplayName(inv, "Beta Inventory Station");
             ApplyTeamMaterials(inv, Team.Beta);
+
+            // Spawn points behind the hall, away from the Alpha approach. Beta had none at
+            // all until now, which sent every Beta spawn to the world origin — see
+            // SpawnAllocator.FallbackPosition and BOT_PLAN.md T1.5. Kept clear of the hall
+            // footprint (local Z -24..40), the rear sensor mast at (0, 48) and the
+            // inventory station at (0, 46).
+            BuildSpawnPoints(f, root.transform, Team.Beta, v2
+                ? new[] { new Vector2(-20f, 52f), new Vector2(20f, 52f),
+                          new Vector2(-20f, 64f), new Vector2(20f, 64f) }
+                : new[] { new Vector2(-14f, 26f), new Vector2(14f, 26f),
+                          new Vector2(-14f, 36f), new Vector2(14f, 36f) });
 
             // ---- The prize. Seated in the hall's control room when the v2 building is
             // present, so the raid ends somewhere defended rather than in open ground.
@@ -2022,8 +2191,31 @@ namespace Tarsiege.EditorBuild
             else if (course.gates == null || course.gates.Length == 0)
                 failures.Add("PracticeCourse.gates empty");
 
-            int spawnPoints = UnityEngine.Object.FindObjectsByType<SpawnPoint>(
-                FindObjectsInactive.Include).Length;
+            // Spawn markers, per team. Counting the total was not enough: the scene passed
+            // this check for its whole life with four markers that were all Alpha, so every
+            // Beta spawn silently resolved to SpawnAllocator.FallbackPosition at the world
+            // origin. A per-team assertion is what would have caught it.
+            var allSpawns = UnityEngine.Object.FindObjectsByType<SpawnPoint>(
+                FindObjectsInactive.Include);
+            int spawnPoints = allSpawns.Length;
+            foreach (Team t in new[] { Team.Alpha, Team.Beta })
+            {
+                var ordinals = new HashSet<int>();
+                int count = 0;
+                bool duplicateOrdinal = false;
+                foreach (SpawnPoint sp in allSpawns)
+                {
+                    if (sp.team != t) continue;
+                    count++;
+                    if (!ordinals.Add(sp.ordinal)) duplicateOrdinal = true;
+                }
+
+                if (count < 2)
+                    failures.Add($"Expected ≥2 {t} spawn points, found {count}");
+                if (duplicateOrdinal)
+                    failures.Add($"{t} spawn points carry duplicate ordinals — SpawnAllocator "
+                                 + "orders by ordinal, so ties break on position instead (§C6)");
+            }
             if (spawnPoints < 4) failures.Add("Expected ≥4 spawn points, found " + spawnPoints);
 
             if (UnityEngine.Object.FindAnyObjectByType<Terrain>() == null)
@@ -2066,6 +2258,32 @@ namespace Tarsiege.EditorBuild
                 failures.Add("SettingsScreen missing");
             if (UnityEngine.Object.FindAnyObjectByType<CommandMapScreen>() == null)
                 failures.Add("CommandMapScreen missing");
+            if (UnityEngine.Object.FindAnyObjectByType<MenuScreen>() == null)
+                failures.Add("MenuScreen missing");
+            if (UnityEngine.Object.FindAnyObjectByType<MultiplayerScreen>() == null)
+                failures.Add("MultiplayerScreen missing");
+            if (UnityEngine.Object.FindAnyObjectByType<CreditsScreen>() == null)
+                failures.Add("CreditsScreen missing");
+
+            // Credits data is REQUIRED: it is the attribution surface that ships inside the
+            // build, and the working-tree licence files are all gitignored. The UI SKIN is
+            // deliberately NOT validated — optional art must never fail the scene, matching
+            // the AssetFetcher/CharacterFetch degradation precedent.
+            if (Resources.Load<CreditsManifest>(TarsiegePaths.CreditsManifest) == null)
+                failures.Add("CreditsManifest missing at Resources/" + TarsiegePaths.CreditsManifest
+                             + " — run ForgeCredits");
+
+            var session = UnityEngine.Object.FindAnyObjectByType<Unity.Netcode.NetworkManager>();
+            if (session == null)
+                failures.Add("NetworkManager missing");
+            else if (session.transform.parent != null)
+                failures.Add("NetworkManager must be a scene ROOT (it calls DontDestroyOnLoad)");
+            else if (session.NetworkConfig.PlayerPrefab == null)
+                failures.Add("NetworkConfig.PlayerPrefab unset — no client would spawn");
+            if (UnityEngine.Object.FindAnyObjectByType<Tarsiege.Networking.NetworkSessionBridge>() == null)
+                failures.Add("NetworkSessionBridge missing — MultiplayerScreen would stay unsupported");
+            if (UnityEngine.Object.FindAnyObjectByType<Tarsiege.Networking.NetworkTraceRecorder>() == null)
+                failures.Add("NetworkTraceRecorder missing — Phase A1 process evidence would be unavailable");
             if (UnityEngine.Object.FindAnyObjectByType<SkyDirector>() == null)
                 failures.Add("SkyDirector missing");
 
@@ -2100,6 +2318,92 @@ namespace Tarsiege.EditorBuild
             scenes.Add(new EditorBuildSettingsScene(ScenePath, true));
             EditorBuildSettings.scenes = scenes.ToArray();
             Forge.Ok("EditorBuildSettings (+" + ScenePath + ")");
+        }
+
+        // =============================================================== spawn patch
+
+        /// <summary>
+        /// Adds the missing spawn markers to an existing scene, in place.
+        ///
+        /// <see cref="Run"/> rebuilds the scene from an empty one, so it is the wrong tool
+        /// when the saved scene carries work that is not yet reproducible from the forge.
+        /// This is the narrow alternative: it adds Beta's markers (which never existed —
+        /// the scene shipped with four markers, all Alpha, so every Beta spawn resolved to
+        /// <see cref="SpawnAllocator.FallbackPosition"/>) and backfills ordinals on the
+        /// Alpha markers that predate the field, and touches nothing else.
+        ///
+        /// Idempotent: a base that already has markers for its team is left alone apart
+        /// from ordinal backfill, so running it twice is a no-op.
+        /// </summary>
+        internal static void PatchSpawnPoints()
+        {
+            Scene scene = SceneManager.GetActiveScene();
+            if (scene.path != ScenePath)
+                scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+
+            int added = PatchBase(scene, "AlphaBase", Team.Alpha, SiteA, SiteB);
+            added += PatchBase(scene, "BetaBase", Team.Beta, SiteB, SiteA);
+
+            if (!EditorSceneManager.SaveScene(scene, ScenePath))
+                throw new InvalidOperationException("[SceneForge] Failed saving scene " + ScenePath);
+
+            Forge.Ok($"PatchSpawnPoints ({added} marker(s) added) → {ScenePath}");
+        }
+
+        static int PatchBase(Scene scene, string rootName, Team team, Vector2 site, Vector2 toward)
+        {
+            GameObject root = null;
+            foreach (GameObject go in scene.GetRootGameObjects())
+                if (go.name == rootName) { root = go; break; }
+
+            if (root == null)
+            {
+                Debug.LogWarning($"[SceneForge] PatchSpawnPoints: no '{rootName}' in the scene — "
+                                 + "skipping. Run ForgeScene to build it.");
+                return 0;
+            }
+
+            var existing = new List<SpawnPoint>();
+            foreach (SpawnPoint sp in root.GetComponentsInChildren<SpawnPoint>(true))
+                if (sp.team == team) existing.Add(sp);
+
+            if (existing.Count > 0)
+            {
+                // Backfill ordinals only. Sorting by authored position first keeps the
+                // assignment stable across runs — never by sibling index, which is scene
+                // order and not identity (§C8).
+                existing.Sort((a, b) =>
+                {
+                    Vector3 pa = a.transform.position, pb = b.transform.position;
+                    int byX = Mathf.RoundToInt(pa.x * 1000f).CompareTo(Mathf.RoundToInt(pb.x * 1000f));
+                    return byX != 0
+                        ? byX
+                        : Mathf.RoundToInt(pa.z * 1000f).CompareTo(Mathf.RoundToInt(pb.z * 1000f));
+                });
+                for (int i = 0; i < existing.Count; i++)
+                {
+                    int ordinal = (int)team * 100 + i;
+                    if (existing[i].ordinal == ordinal) continue;
+                    existing[i].ordinal = ordinal;
+                    EditorUtility.SetDirty(existing[i]);
+                }
+                Forge.Ok($"PatchSpawnPoints: {rootName} already has {existing.Count} "
+                         + $"{team} marker(s); ordinals backfilled");
+                return 0;
+            }
+
+            // Offsets mirror BuildBetaBase / BuildAlphaBase. Only the v2 layout is patched:
+            // a scene old enough to be on the v1 kit should be re-forged, not patched.
+            Vector2[] offsets = team == Team.Alpha
+                ? new[] { new Vector2(46f, -26f), new Vector2(70f, -26f),
+                          new Vector2(46f, -4f), new Vector2(70f, -4f) }
+                : new[] { new Vector2(-20f, 52f), new Vector2(20f, 52f),
+                          new Vector2(-20f, 64f), new Vector2(20f, 64f) };
+
+            BuildSpawnPoints(Frame(site, toward), root.transform, team, offsets);
+            EditorSceneManager.MarkSceneDirty(scene);
+            Forge.Ok($"PatchSpawnPoints: {rootName} +{offsets.Length} {team} marker(s)");
+            return offsets.Length;
         }
     }
 }

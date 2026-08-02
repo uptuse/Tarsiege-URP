@@ -1,0 +1,12 @@
+# PLANTED (codes A2-006 + A2-007): the message table's header is wrong, so the table
+# does not parse.
+#
+# A2-007 cannot run for the obvious reason. A2-006 cannot run either, and that is the
+# point: the protocol surface now spans the message schema, so a surface computed
+# without it is not a shorter surface, it is a different one — and its fingerprint
+# would be printed at exactly the moment somebody is about to paste it into
+# protocol-history.tsv. --print-surface must refuse.
+
+msg_id	member	max_size_bytes	delivery	schema_fingerprint	note
+1	DemoOwnership.SubmitDemoRpc	64	Unreliable	fb0a87c48ea92ad4	fixture client command
+2	DemoOwnership.AckDemoRpc	64	Reliable	b860e9f226cb8ab1	fixture server acknowledgement

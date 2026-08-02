@@ -97,7 +97,7 @@ namespace Tarsiege
             if (_base != null) return;
             _base = new Dictionary<Material, Color>();
             var renderers = UnityEngine.Object.FindObjectsByType<Renderer>(
-                FindObjectsInactive.Include, FindObjectsSortMode.None);
+                FindObjectsInactive.Include);
             foreach (var r in renderers)
             {
                 var mats = r.sharedMaterials;
@@ -137,6 +137,9 @@ namespace Tarsiege
         public bool IsOpen { get; private set; }
 
         internal static string OverridePath; // test hook, mirrors SettingsStore
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() => OverridePath = null;
 
         static string FilePath => string.IsNullOrEmpty(OverridePath)
             ? Path.Combine(Application.persistentDataPath, "tuning.json")
@@ -228,11 +231,10 @@ namespace Tarsiege
                 }
             }
 
-            _blockedLastFrame =
-                (UIRouter.Instance != null && UIRouter.Instance.AnyModalOpen) ||
-                (SettingsScreen.Instance != null && SettingsScreen.Instance.IsOpen) ||
-                (CommandMapScreen.Instance != null && CommandMapScreen.Instance.IsOpen) ||
-                PhotoMode.Active;
+            // Tuning is the precedence ceiling — a dev overlay always wins — so this is
+            // always false today. Kept so the shape matches its peers and so inserting a
+            // higher surface later is a one-line change.
+            _blockedLastFrame = MenuLayer.Above(MenuLayerId.Tuning);
 
             if (_dirty && Time.unscaledTime - _lastSaveAt > 0.75f) SaveFile();
         }
@@ -249,6 +251,7 @@ namespace Tarsiege
             Time.timeScale = 0f;
             BuildUi();
             IsOpen = true;
+            MenuLayer.Set(MenuLayerId.Tuning, true);
             SetInputCaptured(true);
         }
 
@@ -262,19 +265,17 @@ namespace Tarsiege
                 _rootLayer = null;
             }
             Time.timeScale = _savedTimeScale > 0f ? _savedTimeScale : 1f;
+            MenuLayer.Set(MenuLayerId.Tuning, false);
             SetInputCaptured(false);
             SaveFile();
         }
 
-        void SetInputCaptured(bool captured)
-        {
-            UnityEngine.Cursor.lockState = captured ? CursorLockMode.None : CursorLockMode.Locked;
-            UnityEngine.Cursor.visible = captured;
-            var avatar = RegistryOf<PlayerAvatar>.Items.Count > 0
-                ? RegistryOf<PlayerAvatar>.Items[0] : null;
-            if (avatar != null && avatar.relay != null)
-                avatar.relay.SetGameplayEnabled(!captured);
-        }
+        /// <summary>
+        /// Capture is derived from the whole MenuLayer stack, not from this screen alone
+        /// — closing one surface must not re-lock the cursor while another is still up.
+        /// The parameter is now redundant and kept only so call sites read unchanged.
+        /// </summary>
+        void SetInputCaptured(bool captured) => MenuLayer.ApplyCapture();
 
         // ---------------------------------------------------------------- acquire
 
@@ -293,7 +294,7 @@ namespace Tarsiege
         {
             var storm = SkyDirector.Instance != null ? SkyDirector.Instance.stormVolume : null;
             Volume best = null;
-            foreach (var v in FindObjectsByType<Volume>(FindObjectsSortMode.None))
+            foreach (var v in FindObjectsByType<Volume>())
             {
                 if (!v.isGlobal || v == storm || v.sharedProfile == null) continue;
                 if (best == null || v.priority < best.priority) best = v;
@@ -321,13 +322,13 @@ namespace Tarsiege
                 _sun = SkyDirector.Instance.sunLight;
                 return;
             }
-            var tod = FindFirstObjectByType<TimeOfDaySystem>();
+            var tod = FindAnyObjectByType<TimeOfDaySystem>();
             if (tod != null && tod.sun != null)
             {
                 _sun = tod.sun;
                 return;
             }
-            foreach (var light in FindObjectsByType<Light>(FindObjectsSortMode.None))
+            foreach (var light in FindObjectsByType<Light>())
                 if (light.type == LightType.Directional &&
                     (_sun == null || light.intensity > _sun.intensity))
                     _sun = light;

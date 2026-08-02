@@ -2,7 +2,10 @@
     "name": "Tarsiege.Editor",
     "rootNamespace": "Tarsiege.EditorBuild",
     "references": [
+        "Tarsiege.Simulation",
         "Tarsiege.Runtime",
+        "Tarsiege.Networking",
+        "Unity.Netcode.Runtime",
         "Unity.InputSystem",
         "Unity.Cinemachine",
         "Unity.ProBuilder",

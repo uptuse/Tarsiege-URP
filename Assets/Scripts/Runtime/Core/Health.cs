@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using Tarsiege.Simulation;
 
 namespace Tarsiege
 {
@@ -26,24 +27,37 @@ namespace Tarsiege
 
     public class Health : MonoBehaviour, IDamageable
     {
+        [SimField(SimFieldClass.SimConfig)]
         public float maxHealth = 100f;
+
+        [SimField(SimFieldClass.SimState)]
         public Team team = Team.Neutral;
+
+        [SimField(SimFieldClass.SimConfig)]
         public HealthCategory category = HealthCategory.Player;
         [Tooltip("Label used by the kill feed, e.g. 'Beta Sentry Turret'.")]
+        [SimField(SimFieldClass.Presentation)]
         public string displayName = "";
         [Tooltip("If false, object stays in scene at 0 hp (disabled-repairable pattern).")]
+        [SimField(SimFieldClass.SimConfig)]
         public bool destroyOnDeath = true;
 
+        [field: SimField(SimFieldClass.SimState)]
         public float Current { get; private set; }
         public bool IsAlive => Current > 0f;
         public float Fraction => maxHealth > 0f ? Current / maxHealth : 0f;
 
         /// <summary>Single-slot pre-damage modifier (e.g. shield pack). Returns modified info.</summary>
+        [SimField(SimFieldClass.DerivedCache)]
         public Func<DamageInfo, DamageInfo> damageModifier;
 
+        [field: SimField(SimFieldClass.Presentation)]
         public event Action<DamageInfo> Damaged;
+        [field: SimField(SimFieldClass.Presentation)]
         public event Action<Health, DamageInfo> Died;
+        [field: SimField(SimFieldClass.Presentation)]
         public event Action<Health> Revived;
+        [field: SimField(SimFieldClass.Presentation)]
         public event Action<float, float> Changed; // (current, max)
 
         void Awake()
@@ -129,5 +143,33 @@ namespace Tarsiege
             Current = Mathf.Clamp(value, 0f, maxHealth);
             Changed?.Invoke(Current, maxHealth);
         }
-    }
+
+public HealthState CaptureSimulationState()
+        {
+            return new HealthState
+            {
+                Current = Current,
+                Team = (byte)team,
+                MaxHealthAtCapture = maxHealth
+            };
+        }
+
+    
+
+public void RestoreSimulationState(in HealthState state)
+        {
+            StateValidationResult validation = state.Validate();
+            if (!validation.IsValid)
+                throw new ArgumentException(
+                    $"Invalid health state: {validation.Code}", nameof(state));
+            if (BitConverter.SingleToInt32Bits(maxHealth) !=
+                BitConverter.SingleToInt32Bits(state.MaxHealthAtCapture))
+                throw new InvalidOperationException(
+                    $"Health config mismatch: live max {maxHealth} differs from " +
+                    $"capture max {state.MaxHealthAtCapture}.");
+
+            Current = state.Current;
+            team = (Team)state.Team;
+        }
+}
 }

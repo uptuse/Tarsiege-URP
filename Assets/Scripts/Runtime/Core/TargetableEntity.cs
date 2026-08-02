@@ -22,8 +22,12 @@ namespace Tarsiege
         [Tooltip("Offset from transform.position to aim at (e.g. chest height).")]
         public Vector3 aimOffset = Vector3.up;
 
-        public bool IsCloaked { get; set; }
+        public bool IsCloaked { get; private set; }
         public float LastFiredTime { get; set; } = -999f;
+
+        bool _simulationTargetabilityBound;
+        bool _simulationFiredRecently;
+
 
         Health _health;
         Vector3 _lastPos;
@@ -31,7 +35,17 @@ namespace Tarsiege
 
         public Vector3 AimPoint => transform.position + transform.rotation * aimOffset;
         public bool IsAlive => _health == null || _health.IsAlive;
-        public bool FiredRecently => Time.time - LastFiredTime < 2f;
+        public bool FiredRecently => _simulationTargetabilityBound
+            ? _simulationFiredRecently
+            : Time.time - LastFiredTime < 2f;
+
+        internal void SetSimulationTargetability(bool cloaked, bool firedRecently)
+        {
+            _simulationTargetabilityBound = true;
+            _simulationFiredRecently = firedRecently;
+            IsCloaked = cloaked;
+        }
+
 
         void Awake()
         {

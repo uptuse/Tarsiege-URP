@@ -11,6 +11,11 @@ namespace Tarsiege
         public const float SoftKneeDegrees = 35f;
         public const float HardMaxDegrees = 85f;
         public const float MaxSocketTravel = 0.035f;
+        public const float SkiRetractDuration = 0.18f;
+        public const float SkiRotateDuration = 0.25f;
+        public const float SkiExtendDuration = 0.12f;
+        public const float SkiTransitionDuration =
+            SkiRetractDuration + SkiRotateDuration + SkiExtendDuration;
 
         const float TransitionDuration = 0.34f;
         const float GravityEpsilon = 0.0001f;
@@ -23,6 +28,8 @@ namespace Tarsiege
             { 0.37f, 2.11f, 4.29f, 5.83f };
         static readonly float[] DeployDelay =
             { 0.065f, 0.080f, 0f, 0.015f };
+        static readonly float[] SkiRotationDelay =
+            { 0.030f, 0.040f, 0f, 0.010f };
 
         Transform _root;
         Transform[] _pivots;
@@ -36,6 +43,12 @@ namespace Tarsiege
         Vector3[] _baseOffset;
         float[] _fromAuthority;
         float[] _baseAuthority;
+        Transform[] _actuatorAnchors;
+        Transform[] _actuatorAttaches;
+        Transform[] _actuatorBarrels;
+        Transform[] _actuatorPistons;
+        Quaternion _rootRestLocalRotation;
+        Vector3 _rootAngularVelocity;
         JetpackPosture _activePosture;
         float _transitionElapsed;
         float _deployment;
@@ -51,6 +64,10 @@ namespace Tarsiege
             Vector3[] socketRest)
         {
             _root = root;
+            _rootRestLocalRotation = root != null
+                ? root.localRotation
+                : Quaternion.identity;
+            _rootAngularVelocity = Vector3.zero;
             _pivots = pivots;
             _postures = postures;
 
@@ -92,12 +109,38 @@ namespace Tarsiege
                            count == JetpackPostureSet.PodCount;
         }
 
+        public void ConfigureActuators(
+            Transform[] anchors,
+            Transform[] attaches,
+            Transform[] barrels,
+            Transform[] pistons)
+        {
+            int count = anchors != null ? anchors.Length : 0;
+            if (count == 0 || attaches == null || barrels == null || pistons == null ||
+                attaches.Length != count || barrels.Length != count || pistons.Length != count)
+            {
+                _actuatorAnchors = _actuatorAttaches =
+                    _actuatorBarrels = _actuatorPistons = null;
+                return;
+            }
+            _actuatorAnchors = anchors;
+            _actuatorAttaches = attaches;
+            _actuatorBarrels = barrels;
+            _actuatorPistons = pistons;
+        }
+
         public void SetSocketRestPositions(Vector3[] positions)
         {
             if (_socketRest == null || positions == null) return;
             int count = Mathf.Min(_socketRest.Length, positions.Length);
             for (int i = 0; i < count; i++)
                 _socketRest[i] = positions[i];
+        }
+
+        public void SetRootRestRotation(Quaternion rotation)
+        {
+            _rootRestLocalRotation = rotation;
+            _rootAngularVelocity = Vector3.zero;
         }
 
         public void Step(
@@ -129,13 +172,18 @@ namespace Tarsiege
                 JetpackPostureSet.PolePose pose =
                     _postures.GetPose(_activePosture, i);
                 float transition01 = Transition01(i);
+                float rotation01 = _activePosture == JetpackPosture.Ski
+                    ? SkiRotation01(_transitionElapsed, i)
+                    : transition01;
                 float easedTransition =
-                    transition01 * transition01 * (3f - 2f * transition01);
+                    rotation01 * rotation01 * (3f - 2f * rotation01);
 
                 Quaternion postureRotation = Quaternion.Slerp(
                     _fromRotation[i], pose.restRotation, easedTransition);
-                Vector3 postureOffset = Vector3.Lerp(
-                    _fromOffset[i], pose.socketOffset, easedTransition);
+                Vector3 postureOffset = _activePosture == JetpackPosture.Ski
+                    ? SkiSocketOffset(i, pose.socketOffset)
+                    : Vector3.Lerp(
+                        _fromOffset[i], pose.socketOffset, easedTransition);
                 _baseRotation[i] = postureRotation;
                 _baseOffset[i] = postureOffset;
                 float authority = Mathf.Lerp(
@@ -150,8 +198,10 @@ namespace Tarsiege
                 Quaternion sweep = SweepLayer(motion.localVelocity, motion.speed01, i);
                 Quaternion idle = IdleLayer(_activePosture, i, time);
                 Quaternion twist = TwistLayer(motion.speed01, i, time);
+                Quaternion outrigger = OutriggerCantLayer(
+                    _activePosture, motion.carve, i);
                 Quaternion targetRotation =
-                    counterVector * postureRotation * sweep * idle * twist;
+                    counterVector * postureRotation * outrigger * sweep * idle * twist;
 
                 float snap = Mathf.SmoothStep(0f, 1f,
                     Mathf.InverseLerp(0.78f, 1f, transition01));
@@ -169,7 +219,8 @@ namespace Tarsiege
                     frequency, zeta, dt);
 
                 Vector3 socketTarget = SocketTarget(
-                    i, postureOffset, motion.verticalLoad);
+                    i, postureOffset, motion.verticalLoad,
+                    _activePosture, motion.carve);
                 if (motion.landingImpulse > 0f)
                     _socketVelocity[i] +=
                         Vector3.up * (motion.landingImpulse * 0.70f);
@@ -180,6 +231,51 @@ namespace Tarsiege
                     frequency * 0.72f, Mathf.Max(zeta, 0.58f), dt);
                 pivot.localPosition = ClampSocket(i, socket);
             }
+
+            UpdateRootRoll(motion, dt);
+            UpdateActuators();
+        }
+
+        void UpdateActuators()
+        {
+            if (_actuatorAnchors == null) return;
+            for (int i = 0; i < _actuatorAnchors.Length; i++)
+            {
+                Transform anchor = _actuatorAnchors[i];
+                Transform attach = _actuatorAttaches[i];
+                Transform barrel = _actuatorBarrels[i];
+                Transform piston = _actuatorPistons[i];
+                if (anchor == null || attach == null || barrel == null || piston == null ||
+                    !barrel.gameObject.activeInHierarchy)
+                    continue;
+
+                Vector3 start = anchor.position;
+                Vector3 end = attach.position;
+                PlaceActuatorSegment(
+                    barrel, start, Vector3.Lerp(start, end, 0.58f));
+                PlaceActuatorSegment(
+                    piston, Vector3.Lerp(start, end, 0.42f), end);
+            }
+        }
+
+        void PlaceActuatorSegment(Transform segment, Vector3 start, Vector3 end)
+        {
+            Vector3 delta = end - start;
+            float length = delta.magnitude;
+            if (length < 0.0001f) return;
+            Vector3 direction = delta / length;
+            Vector3 up = _root != null ? _root.up : Vector3.up;
+            if (Mathf.Abs(Vector3.Dot(direction, up)) > 0.98f)
+                up = _root != null ? _root.forward : Vector3.forward;
+            segment.SetPositionAndRotation(
+                (start + end) * 0.5f,
+                Quaternion.LookRotation(direction, up));
+            Vector3 scale = segment.localScale;
+            float parentScale = segment.parent != null
+                ? Mathf.Max(0.0001f, segment.parent.lossyScale.z)
+                : 1f;
+            scale.z = length / parentScale;
+            segment.localScale = scale;
         }
 
         void BeginTransition(JetpackPosture posture)
@@ -196,9 +292,44 @@ namespace Tarsiege
 
         float Transition01(int podIndex)
         {
+            if (_activePosture == JetpackPosture.Ski)
+                return Mathf.Clamp01(_transitionElapsed /
+                    (SkiTransitionDuration + SkiRotationDelay[podIndex]));
             float delay = DeployDelay[podIndex];
             return Mathf.Clamp01(
                 (_transitionElapsed - delay) / TransitionDuration);
+        }
+
+        public static float SkiRotation01(float elapsed, int podIndex)
+        {
+            int index = Mathf.Clamp(podIndex, 0, SkiRotationDelay.Length - 1);
+            return Mathf.Clamp01((elapsed - SkiRetractDuration -
+                SkiRotationDelay[index]) / SkiRotateDuration);
+        }
+
+        Vector3 SkiSocketOffset(int podIndex, Vector3 finalPoseOffset)
+        {
+            Vector3 retracted = Vector3.down * MaxSocketTravel;
+            float elapsed = Mathf.Max(0f, _transitionElapsed);
+            if (elapsed < SkiRetractDuration)
+            {
+                float t = Mathf.SmoothStep(0f, 1f,
+                    elapsed / SkiRetractDuration);
+                return Vector3.Lerp(_fromOffset[podIndex], retracted, t);
+            }
+
+            float extensionStart = SkiRetractDuration + SkiRotateDuration +
+                SkiRotationDelay[podIndex];
+            if (elapsed < extensionStart)
+                return retracted;
+
+            Vector3 extended = finalPoseOffset + Vector3.up * 0.03f;
+            extended.x = Mathf.Clamp(extended.x, -MaxSocketTravel, MaxSocketTravel);
+            extended.y = Mathf.Clamp(extended.y, -MaxSocketTravel, MaxSocketTravel);
+            extended.z = Mathf.Clamp(extended.z, -MaxSocketTravel, MaxSocketTravel);
+            float extend01 = Mathf.SmoothStep(0f, 1f,
+                Mathf.Clamp01((elapsed - extensionStart) / SkiExtendDuration));
+            return Vector3.Lerp(retracted, extended, extend01);
         }
 
         Vector3 DesiredExhaust(JetpackMotionState.Snapshot motion)
@@ -274,16 +405,47 @@ namespace Tarsiege
             return Quaternion.AngleAxis(twist, Vector3.down);
         }
 
+        static Quaternion OutriggerCantLayer(
+            JetpackPosture posture, float carve, int podIndex)
+        {
+            if (posture != JetpackPosture.Ski) return Quaternion.identity;
+            float side = podIndex == 0 || podIndex == 2 ? -1f : 1f;
+            float carve01 = Mathf.Clamp(carve / 40f, -1f, 1f);
+            float outboard = Mathf.Max(0f, -side * carve01);
+            return Quaternion.AngleAxis(side * outboard * 11f, Vector3.forward);
+        }
+
         Vector3 SocketTarget(
-            int podIndex, Vector3 postureOffset, float verticalLoad)
+            int podIndex, Vector3 postureOffset, float verticalLoad,
+            JetpackPosture posture, float carve)
         {
             float loadTravel = Mathf.Clamp(
                 verticalLoad / 40f, -1f, 1f) * 0.027f;
             Vector3 offset = postureOffset + Vector3.down * loadTravel;
+            if (posture == JetpackPosture.Ski)
+            {
+                float side = podIndex == 0 || podIndex == 2 ? -1f : 1f;
+                float carve01 = Mathf.Clamp(carve / 40f, -1f, 1f);
+                float outboard = Mathf.Max(0f, -side * carve01);
+                offset.x += side * outboard * 0.025f;
+                offset.y -= outboard * 0.012f;
+            }
             offset.x = Mathf.Clamp(offset.x, -MaxSocketTravel, MaxSocketTravel);
             offset.y = Mathf.Clamp(offset.y, -MaxSocketTravel, MaxSocketTravel);
             offset.z = Mathf.Clamp(offset.z, -MaxSocketTravel, MaxSocketTravel);
             return _socketRest[podIndex] + offset;
+        }
+
+        void UpdateRootRoll(JetpackMotionState.Snapshot motion, float dt)
+        {
+            float carve01 = motion.posture == JetpackPosture.Ski
+                ? Mathf.Clamp(motion.carve / 40f, -1f, 1f)
+                : 0f;
+            Quaternion target = _rootRestLocalRotation *
+                Quaternion.Euler(0f, 0f, -carve01 * 10f);
+            _root.localRotation = MathsUtil.SpringDamp(
+                _root.localRotation, target, ref _rootAngularVelocity,
+                4.8f, 0.72f, dt);
         }
 
         Vector3 ClampSocket(int podIndex, Vector3 position)

@@ -1,4 +1,5 @@
 using UnityEngine;
+using Tarsiege.Simulation;
 
 namespace Tarsiege
 {
@@ -7,8 +8,8 @@ namespace Tarsiege
     /// the ONLY thing permitted to change match state — and then only while
     /// <see cref="MatchAuthority.IsAuthority"/> holds. Flags and stands ask; this
     /// decides. That is the "clients request actions, the server validates and
-    /// performs" rule from docs/MULTIPLAYER_DESIGN.md, and it costs nothing offline
-    /// because the offline authority always answers yes.
+    /// performs" rule from docs/MULTIPLAYER_DESIGN.md §C11, and it costs nothing
+    /// offline because the offline authority always answers yes.
     ///
     /// Authoritative state is read back through this component rather than pushed out
     /// as static events. Only one-shot presentation beats go through GameEvents.
@@ -26,11 +27,36 @@ namespace Tarsiege
         [Tooltip("XP for winning the match.")]
         public int winXp = 500;
 
+        /// <summary>
+        /// Root of every per-match deterministic stream (§C7). §C8 wants this frozen into
+        /// an immutable per-match <c>SimulationConfig</c> alongside the rest of the
+        /// network-sensitive content; that config is Phase A2 work, so this is its interim
+        /// home. When it lands, the seed moves and this field goes away.
+        /// </summary>
+        const ulong DefaultSeedBase = 0x5EED7A251E6EUL;
+
         MatchCore _core;
         RaidStage _lastStage = RaidStage.Done;
         Team _lastViewTeam = Team.Neutral;
         TargetableEntity _baitedCarrier;
         bool _started;
+        ulong _seedBase = DefaultSeedBase;
+        int _matchOrdinal;
+
+        /// <summary>
+        /// The seed the current match's deterministic streams hang off. Derived from the
+        /// seed base and the match ordinal, so restarting advances it — two matches in one
+        /// session should not spawn identically — while a session replayed from the same
+        /// base reproduces both exactly.
+        /// </summary>
+        public ulong MatchSeed { get; private set; }
+
+        /// <summary>Test hook: pins the seed base so a fixture can assert exact sequences.</summary>
+        public void SetSeedBase(ulong seedBase)
+        {
+            _seedBase = seedBase;
+            _matchOrdinal = 0;
+        }
 
         /// <summary>Read-only for HUD and the pause screen. Never mutate from outside.</summary>
         public MatchCore Core => _core;
@@ -49,6 +75,14 @@ namespace Tarsiege
         {
             Instance = this;
             _core = new MatchCore(SettingsStore.Current.ToMatchRules());
+
+            // Seed the spawn epoch here, not in StartMatch: GameBootstrap spawns the player
+            // from Start, and StartMatch is triggered *by* that spawn — so the very first
+            // allocation would otherwise run against seed 0 while every later one ran
+            // against the match seed. Every Awake precedes every Start, so this is ordered
+            // without touching script execution order.
+            MatchSeed = DeterministicRng.Mix(_seedBase);
+            SpawnAllocator.Reset(MatchSeed);
         }
 
         void OnDestroy()
@@ -92,13 +126,33 @@ namespace Tarsiege
         {
             if (!MatchAuthority.IsAuthority) return;
             ClearBait();
+            AccoladeSession.Clear();
             _core.Restart(rules);
+
+            MatchSeed = DeterministicRng.Mix(_seedBase ^ (ulong)(uint)_matchOrdinal);
+            _matchOrdinal++;
+
+            // Physically restore the map before reading any world state back into the core.
+            // Order matters: the reset repairs generators, which raises PowerChanged, which
+            // is what SyncPowerFromWorld below then observes. Reversing the two would seed
+            // the core from the *previous* match's wreckage.
+            //
+            // Skipped on the very first start of a session — nothing has happened to the
+            // world yet, and respawning the player would discard the avatar that
+            // GameBootstrap has only just placed.
+            MatchWorldReset.Report reset = default;
+            bool didReset = _started;
+            if (didReset) reset = MatchWorldReset.Run(MatchSeed);
+            else SpawnAllocator.Reset(MatchSeed);
+
             ReturnAllFlags();
             _core.Begin();
             _started = true;
             SyncPowerFromWorld();
             ApplyEscalation();
             _lastStage = RaidStage.Done; // force a stage announcement next frame
+
+            if (didReset) Debug.Log($"[MatchDirector] World reset for restart — {reset}");
         }
 
         /// <summary>Restarts with whatever the player currently has configured.</summary>
@@ -110,6 +164,21 @@ namespace Tarsiege
             if (!MatchAuthority.IsAuthority || _core.State != MatchState.Active) return;
             _core.EndNow();
             OnMatchEnded();
+        }
+
+        /// <summary>
+        /// Ends an in-progress match with no results presentation, no XP and no
+        /// personal-best recording — the "return to the front end" exit. Flags return
+        /// home first so a carried flag cannot be destroyed with the departing avatar;
+        /// the rest of the world is left as-is because the next StartMatch resets it.
+        /// </summary>
+        public void AbandonMatch()
+        {
+            if (!MatchAuthority.IsAuthority || _core.State != MatchState.Active) return;
+            _core.EndNow();
+            ClearBait();
+            ReturnAllFlags();
+            BaseAlarmSystem.Instance?.SetLatched(false);
         }
 
         // ------------------------------------------------------------------ flag requests
@@ -238,7 +307,15 @@ namespace Tarsiege
             if (won) ProgressionHooks.Award(winXp, "Match won");
 
             GameEvents.RaiseMatchEnded(_core.Outcome);
-            PauseScreen.Instance?.ShowResults();
+
+            // Offline, the results screen gives the moment a beat (brief slow motion
+            // under the sting and HUD banner) before opening. Presentation owns that
+            // — timescale theatrics have no business in match logic. A session shows
+            // results immediately: one client's drama must never stretch the server.
+            if (!MatchAuthority.IsNetworked)
+                PauseScreen.Instance?.ShowResultsAfterBeat();
+            else
+                PauseScreen.Instance?.ShowResults();
         }
 
         /// <summary>

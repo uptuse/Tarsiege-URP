@@ -71,7 +71,7 @@ namespace Tarsiege
         public static void PinAll(float ev)
         {
             foreach (var volume in Object.FindObjectsByType<Volume>(
-                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+                         FindObjectsInactive.Include))
                 Pin(volume.profile, ev);
         }
     }

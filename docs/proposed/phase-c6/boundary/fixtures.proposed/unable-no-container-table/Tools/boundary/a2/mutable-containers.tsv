@@ -1,0 +1,12 @@
+# PLANTED: the table emptied to its header.
+#
+# With no patterns, every `readonly` field is immutable by default and SIM008 quietly stops
+# seeing readonly List/Dictionary/array state. The gate would still print a green tick, with a
+# rule that had been switched off by a data file nobody edited on purpose.
+#
+# So this is a refusal, not a relaxation: zero patterns is reported as RULE COULD NOT RUN and
+# the process exits 2. "A rule that cannot run is not a rule that passed" is
+# Tools/check-simulation-boundary.sh's stated contract, and SIM008/SIM009 adopt it because
+# they are the two rules in this tool with no weaker mode to fall back to.
+
+id	pattern	what

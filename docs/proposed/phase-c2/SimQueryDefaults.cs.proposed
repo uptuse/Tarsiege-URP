@@ -1,0 +1,154 @@
+// PROPOSED — target path: Assets/Scripts/SimulationUnity/SimQueryDefaults.cs
+// Owner: C2 (new file). Assembly: Tarsiege.Simulation.Unity.
+// Not compiled; see README.proposed.md.
+//
+// THIS FILE IS SCAFFOLDING AND SAYS SO IN ITS OWN DOC COMMENTS.
+// It exists to solve one specific problem, stated plainly below, and it should shrink
+// when C1's host is wired into the shipping scene rather than grow.
+
+using System;
+using System.Collections.Generic;
+using Tarsiege.Simulation;
+using UnityEngine;
+
+namespace Tarsiege.SimulationUnity
+{
+    /// <summary>
+    /// A counting <see cref="ISimDiagnostics"/>, so the world query's counters land
+    /// somewhere inspectable instead of being discarded.
+    ///
+    /// <para><b>Consolidation follow-up:</b> C1's <c>NullSimCapabilities.cs</c> ships a
+    /// <c>CountingDiagnostics</c> for the same purpose. Two counting sinks in one assembly
+    /// is one too many. C2 does not merge them because it would mean editing a C1-owned
+    /// file (MULTIPLAYER_C_EXECUTION_MAP.md §1.3), and it does not skip this one because
+    /// C2's tests need to read counters and cannot assume C1's exact API. Whoever lands
+    /// second deletes one of them.</para>
+    /// </summary>
+    public sealed class SimQueryCounters : ISimDiagnostics
+    {
+        readonly Dictionary<ushort, long> _counters = new Dictionary<ushort, long>(8);
+
+        public void Counter(ushort metricId, long delta)
+        {
+            _counters.TryGetValue(metricId, out long current);
+            _counters[metricId] = current + delta;
+        }
+
+        public void Trace(ushort traceId, EntityId entity, long value)
+        {
+            // World queries emit counters, not traces. Per-hit tracing at 1 200 casts per
+            // player per second is a profiling decision, and §C13's diagnostics work is
+            // where it belongs.
+        }
+
+        public long Read(ushort metricId)
+        {
+            _counters.TryGetValue(metricId, out long value);
+            return value;
+        }
+
+        public void Reset() => _counters.Clear();
+    }
+
+    /// <summary>
+    /// The world query a <c>GroundProbe</c> uses when nobody has bound one.
+    ///
+    /// <para><b>The problem this solves.</b> C2 removes every static <c>Physics.*</c> call
+    /// from <c>GroundProbe</c> and <c>PlayerMotor</c>, which is the whole point of the
+    /// bundle (SIM005 → 0 for both files). But <c>FixedStepEquivalenceTests</c> and
+    /// <c>AttachmentDeterminismTests</c> construct a bare <c>GameObject</c> with a
+    /// <c>GroundProbe</c> and no host, no context and no registry — and C1's acceptance
+    /// criterion is that both files "pass unmodified". With no fallback, they would
+    /// null-reference on the first probe; with a fallback to static <c>Physics</c> inside
+    /// <c>GroundProbe</c>, SIM005 never reaches zero and C2's lint delta is fiction.</para>
+    ///
+    /// <para><b>What it is not.</b> It is not the production path. C1's <c>SimulationHost</c>
+    /// builds the real query from the match's <c>SimulationConfig</c> and the scene's
+    /// authored registry and assigns it before the first tick, and that assignment wins —
+    /// <c>GroundProbe</c> only reaches for this when its <c>World</c> is still null at
+    /// <c>Awake</c>. Its registry is empty and reports unregistered colliders as
+    /// <see cref="UnregisteredColliderReporting.CountOnly"/>, so results from it carry the
+    /// reserved unregistered ID and are ordered by distance alone. That is the correct
+    /// amount of determinism for a fixture that authored no identity: none, stated, and
+    /// counted.</para>
+    ///
+    /// <para><b>Static state, and the repo's rule about it.</b> This holds mutable statics
+    /// across a play session, which <c>StaticResetTests</c> exists to catch. It follows the
+    /// same convention as <c>PowerNetwork</c>, <c>SensorNetwork</c> and
+    /// <c>MatchWorldReset</c>: a <c>ResetStatics</c> at
+    /// <see cref="RuntimeInitializeLoadType.SubsystemRegistration"/>, so a second play
+    /// session never inherits the first one's registry.</para>
+    /// </summary>
+    public static class SimQueryDefaults
+    {
+        static SimColliderRegistry _registry;
+        static UnityPhysicsWorldQuery _worldQuery;
+        static SimQueryCounters _counters;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        public static void ResetStatics()
+        {
+            _registry = null;
+            _worldQuery = null;
+            _counters = null;
+        }
+
+        /// <summary>Counters raised through the development default. Null until it is first used.</summary>
+        public static SimQueryCounters Counters => _counters;
+
+        /// <summary>The development registry. Null until the default query is first used.</summary>
+        public static SimColliderRegistry Registry => _registry;
+
+        /// <summary>
+        /// The shared development world query, built on first use.
+        ///
+        /// <para>Built from <c>default(SimulationConfig)</c>, whose
+        /// <c>EffectiveDistanceQuantumMillimetres</c> falls back to
+        /// <see cref="SimQueryOrdering.DefaultDistanceQuantumMillimetres"/>. A fixture with
+        /// no match configuration therefore quantizes exactly as the shipping default does,
+        /// which is what keeps a fixture's ordering comparable to production ordering
+        /// instead of being a second, quieter set of rules.</para>
+        /// </summary>
+        public static ISimShapeQuery Shared
+        {
+            get
+            {
+                if (_worldQuery != null) return _worldQuery;
+
+                _counters = new SimQueryCounters();
+                _registry = new SimColliderRegistry
+                {
+                    UnregisteredReporting = UnregisteredColliderReporting.CountOnly
+                };
+                _registry.PopulateFromLoadedScenes();
+                _registry.Seal();
+
+                _worldQuery = new UnityPhysicsWorldQuery(_registry, _counters, default);
+                return _worldQuery;
+            }
+        }
+
+        /// <summary>
+        /// Replace the shared default — for a test that wants an authored registry without
+        /// standing up a whole <c>SimulationHost</c>.
+        /// </summary>
+        /// <remarks>
+        /// Takes the registry rather than a finished query so the caller cannot hand over
+        /// an unsealed one: an unsealed registry is one that can still change a collider's
+        /// identity after the first query, which is the failure
+        /// MULTIPLAYER_C_EXECUTION_MAP.md §2/C2 failure mode (b) describes.
+        /// </remarks>
+        public static void OverrideShared(SimColliderRegistry registry, in SimulationConfig config)
+        {
+            if (registry == null) throw new ArgumentNullException(nameof(registry));
+            if (!registry.IsSealed)
+                throw new ArgumentException(
+                    "Seal the registry before binding it. An unsealed registry can still " +
+                    "change a collider's identity after the first query.", nameof(registry));
+
+            _registry = registry;
+            _counters = new SimQueryCounters();
+            _worldQuery = new UnityPhysicsWorldQuery(registry, _counters, config);
+        }
+    }
+}

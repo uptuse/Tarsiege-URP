@@ -1,0 +1,4 @@
+# Fixture baseline: the fixture sources classify every mutable field, so this
+# records no debt. Its shape is still validated on every run.
+
+file	owner	field	suggested_class	note

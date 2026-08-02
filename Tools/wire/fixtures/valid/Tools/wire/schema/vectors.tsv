@@ -1,0 +1,10 @@
+# Fixture registry.
+#
+# Format: vector_id <TAB> message <TAB> field <TAB> value
+
+vector_id	message	field	value
+
+fx-state	FixtureState	tick	7
+fx-state	FixtureState	yaw	12.34
+fx-state	FixtureState	flagA	true
+fx-state	FixtureState	flagB	false

@@ -52,7 +52,7 @@ namespace Tarsiege
 
             ProgressionHooks.Award(25, "Supply crate");
             var drop = GetComponentInParent<SupplyDropEvent>();
-            if (drop == null) drop = FindFirstObjectByType<SupplyDropEvent>();
+            if (drop == null) drop = FindAnyObjectByType<SupplyDropEvent>();
             if (drop != null) drop.NotifyCrateTaken();
 
             Destroy(gameObject);

@@ -1,0 +1,337 @@
+// ---------------------------------------------------------------------------------------
+// PROPOSED CANDIDATE — not compiled, not run, not applied.
+//
+// Target path when applied: Assets/Tests/EditMode/PlayerCommandCodecTests.cs
+// Bundle: D-1 (docs/MULTIPLAYER_B2_D_EXECUTION_MAP.md:483, :503).
+// Assembly: Tarsiege.Tests.EditMode. Namespace Tarsiege.Tests.Simulation, matching
+// SimulationDurabilityTests.cs:7 — the D-1 MCP gate filters on that namespace.
+//
+// Nothing under Assets/, Tools/, .github/ or Artifacts/ was modified to produce this file.
+// ---------------------------------------------------------------------------------------
+
+using System;
+using NUnit.Framework;
+using Tarsiege.Simulation;
+
+namespace Tarsiege.Tests.Simulation
+{
+    public sealed class PlayerCommandCodecTests
+    {
+        // ------------------------------------------------------------------ round trip
+
+        [Test]
+        public void RoundTripsCanonicalBytes()
+        {
+            var command = new PlayerCommand(
+                tick: 0x12345678u,
+                sequence: 0xABCD,
+                moveX: -100,
+                moveY: 77,
+                yaw: 0xF00D,
+                pitch: -12345,
+                buttons: CommandButton.Jet | CommandButton.Fire);
+
+            byte[] bytes = PlayerCommandCodec.Serialize(command);
+            PlayerCommand decoded = PlayerCommandCodec.Deserialize(bytes);
+
+            Assert.That(decoded, Is.EqualTo(command));
+        }
+
+        [Test]
+        public void ByteSizeMatchesTheDeclaredFieldLayout()
+        {
+            // The arithmetic A2-006 performs, restated as a test so that adding a field to
+            // PlayerCommand without moving ByteSize fails here as well as in the gate.
+            const int expected =
+                4 +  // Tick      uint
+                2 +  // Sequence  ushort
+                1 +  // MoveX     sbyte
+                1 +  // MoveY     sbyte
+                2 +  // Yaw       ushort
+                2 +  // Pitch     short
+                1;   // Buttons   byte
+
+            Assert.That(PlayerCommandCodec.ByteSize, Is.EqualTo(expected));
+            Assert.That(PlayerCommandCodec.Serialize(default).Length,
+                        Is.EqualTo(PlayerCommandCodec.ByteSize));
+        }
+
+        [Test]
+        public void PacketByteSizeIsThreeHeaderBytesPlusFourCommands()
+        {
+            Assert.That(PlayerCommandPacketCodec.ByteSize,
+                        Is.EqualTo(3 + 4 * PlayerCommandCodec.ByteSize));
+            Assert.That(PlayerCommandPacketCodec.ByteSize, Is.EqualTo(55));
+        }
+
+        [Test]
+        public void LittleEndianLayoutIsExact()
+        {
+            // Pins the BYTE ORDER, not just the round trip. A codec that wrote big-endian
+            // would round trip perfectly against itself and disagree with the golden vector
+            // that A2-006 pins, which is the failure this test exists to catch early.
+            var command = new PlayerCommand(
+                tick: 0x04030201u, sequence: 0x0605, moveX: 0x07, moveY: -1,
+                yaw: 0x0A09, pitch: 0x0C0B, buttons: (CommandButton)0x03);
+
+            byte[] bytes = PlayerCommandCodec.Serialize(command);
+
+            Assert.That(bytes, Is.EqualTo(new byte[]
+            {
+                0x01, 0x02, 0x03, 0x04, // Tick, LSB first
+                0x05, 0x06,             // Sequence
+                0x07,                   // MoveX
+                0xFF,                   // MoveY = -1, two's complement
+                0x09, 0x0A,             // Yaw
+                0x0B, 0x0C,             // Pitch
+                0x03                    // Buttons
+            }));
+        }
+
+        // -------------------------------------------------------------- dequantization
+
+        [Test]
+        public void DequantizationStaysInsideTheDeclaredRange()
+        {
+            // Every VALID move encoding dequantizes inside [-1, 1]. Exhaustive: 255 x 255 is
+            // 65 025 pairs, which is cheaper than arguing about which sample points matter.
+            for (int x = -127; x <= 127; x++)
+            {
+                for (int y = -127; y <= 127; y++)
+                {
+                    var command = new PlayerCommand(
+                        0u, 0, (sbyte)x, (sbyte)y, 0, 0, CommandButton.None);
+
+                    if (command.ValidateFields() != SimDiagnosticCode.None) continue;
+
+                    Assert.That(Math.Abs(command.MoveXUnit), Is.LessThanOrEqualTo(1f),
+                                $"move x {x} dequantized out of range");
+                    Assert.That(Math.Abs(command.MoveYUnit), Is.LessThanOrEqualTo(1f),
+                                $"move y {y} dequantized out of range");
+
+                    float magnitude =
+                        command.MoveXUnit * command.MoveXUnit +
+                        command.MoveYUnit * command.MoveYUnit;
+                    Assert.That(magnitude, Is.LessThanOrEqualTo(1f + 1e-6f),
+                                $"({x},{y}) passed validation with magnitude {magnitude}");
+                }
+            }
+        }
+
+        [Test]
+        public void EveryYawEncodingIsValidAndInRange()
+        {
+            // Yaw has no rejection path by construction. This asserts that claim over the
+            // WHOLE domain rather than trusting the comment — all 65 536 values.
+            for (int raw = 0; raw <= ushort.MaxValue; raw++)
+            {
+                var command = new PlayerCommand(0u, 0, 0, 0, (ushort)raw, 0, CommandButton.None);
+                Assert.That(command.ValidateFields(), Is.EqualTo(SimDiagnosticCode.None),
+                            $"yaw {raw} was rejected; yaw is supposed to be total");
+                Assert.That(command.YawDegrees, Is.InRange(0f, 360f));
+            }
+        }
+
+        [Test]
+        public void PitchOutsideTheDeclaredBandIsRejected()
+        {
+            Assert.That(Pitch(PlayerCommand.MaxPitchUnits), Is.EqualTo(SimDiagnosticCode.None));
+            Assert.That(Pitch(-PlayerCommand.MaxPitchUnits), Is.EqualTo(SimDiagnosticCode.None));
+            Assert.That(Pitch((short)(PlayerCommand.MaxPitchUnits + 1)),
+                        Is.EqualTo(SimDiagnosticCode.CommandRangeInvalid));
+            Assert.That(Pitch((short)(-PlayerCommand.MaxPitchUnits - 1)),
+                        Is.EqualTo(SimDiagnosticCode.CommandRangeInvalid));
+            Assert.That(Pitch(short.MinValue), Is.EqualTo(SimDiagnosticCode.CommandRangeInvalid));
+
+            // And the accepted extremes really are ±89°, not ±89.3°.
+            var extreme = new PlayerCommand(
+                0u, 0, 0, 0, 0, PlayerCommand.MaxPitchUnits, CommandButton.None);
+            Assert.That(extreme.PitchDegrees, Is.EqualTo(89f).Within(0.01f));
+
+            static SimDiagnosticCode Pitch(short value) =>
+                new PlayerCommand(0u, 0, 0, 0, 0, value, CommandButton.None).ValidateFields();
+        }
+
+        [Test]
+        public void NegativeSbyteSentinelIsRejectedRatherThanClamped()
+        {
+            // -128 must not decode to "full left". Two wire values meaning one input would
+            // break the idempotence D-1 Done item 3 asserts.
+            var command = new PlayerCommand(0u, 0, sbyte.MinValue, 0, 0, 0, CommandButton.None);
+            Assert.That(command.ValidateFields(),
+                        Is.EqualTo(SimDiagnosticCode.CommandRangeInvalid));
+        }
+
+        [Test]
+        public void UndefinedButtonBitsAreRejectedNotMasked()
+        {
+            var command = new PlayerCommand(0u, 0, 0, 0, 0, 0, (CommandButton)0x08);
+            Assert.That(command.ValidateFields(),
+                        Is.EqualTo(SimDiagnosticCode.CommandRangeInvalid));
+
+            var defined = new PlayerCommand(
+                0u, 0, 0, 0, 0, 0, CommandButton.Jet | CommandButton.Ski | CommandButton.Fire);
+            Assert.That(defined.ValidateFields(), Is.EqualTo(SimDiagnosticCode.None));
+        }
+
+        // ------------------------------------------------------------------ wrap
+
+        [Test]
+        public void SequenceWrap_ComparesCorrectlyAcrossTheUShortBoundary()
+        {
+            Assert.That(SequenceMath.IsNewer(0, 65535), Is.True, "0 follows 65535");
+            Assert.That(SequenceMath.IsNewer(65535, 0), Is.False);
+            Assert.That(SequenceMath.Distance(0, 65535), Is.EqualTo(1));
+            Assert.That(SequenceMath.Distance(65535, 0), Is.EqualTo(-1));
+
+            // Equal is not newer: a duplicate is not progress.
+            Assert.That(SequenceMath.IsNewer(1234, 1234), Is.False);
+            Assert.That(SequenceMath.IsOlder(1234, 1234), Is.False);
+
+            // The half-range boundary, where the answer flips.
+            Assert.That(SequenceMath.Distance(32767, 0), Is.EqualTo(32767));
+            Assert.That(SequenceMath.Distance(32768, 0), Is.EqualTo(-32768));
+
+            // The naive int-promoted comparison the ushort narrowing invites, shown to be
+            // wrong at the boundary. If this ever passes, someone has reintroduced it.
+            Assert.That((ushort)0 - (ushort)65535 > 0, Is.False,
+                        "int-promoted subtraction cannot see the wrap; SequenceMath must be used");
+        }
+
+        [Test]
+        public void TickWrap_ComparesCorrectlyAcrossTheUIntBoundary()
+        {
+            Assert.That(TickMath.IsAhead(0u, uint.MaxValue), Is.True);
+            Assert.That(TickMath.Distance(0u, uint.MaxValue), Is.EqualTo(1));
+            Assert.That(TickMath.Distance(uint.MaxValue, 0u), Is.EqualTo(-1));
+            Assert.That(TickMath.Distance(5u, uint.MaxValue - 4u), Is.EqualTo(10));
+        }
+
+        // ------------------------------------------------------------------ packet
+
+        [Test]
+        public void PacketRoundTripsAndRejectsAWrongLength()
+        {
+            PlayerCommandPacket packet = BuildPacket(count: 4, newestSequence: 500, newestTick: 1000u);
+            byte[] bytes = PlayerCommandPacketCodec.Serialize(packet);
+
+            Assert.That(bytes.Length, Is.EqualTo(PlayerCommandPacketCodec.ByteSize));
+            Assert.That(PlayerCommandPacketCodec.TryDeserialize(
+                bytes, out PlayerCommandPacket decoded, out SimDiagnosticCode code), Is.True);
+            Assert.That(code, Is.EqualTo(SimDiagnosticCode.None));
+            Assert.That(decoded.Count, Is.EqualTo(4));
+            for (int i = 0; i < 4; i++) Assert.That(decoded[i], Is.EqualTo(packet[i]));
+
+            // A short and a long buffer both reject with a code and NEITHER throws.
+            Assert.That(PlayerCommandPacketCodec.TryDeserialize(
+                new byte[PlayerCommandPacketCodec.ByteSize - 1], out _, out SimDiagnosticCode shortCode),
+                Is.False);
+            Assert.That(shortCode, Is.EqualTo(SimDiagnosticCode.CommandByteLimit));
+
+            Assert.That(PlayerCommandPacketCodec.TryDeserialize(
+                new byte[PlayerCommandPacketCodec.ByteSize + 1], out _, out SimDiagnosticCode longCode),
+                Is.False);
+            Assert.That(longCode, Is.EqualTo(SimDiagnosticCode.CommandByteLimit));
+        }
+
+        [Test]
+        public void PacketCountOutsideOneToFourIsRejected()
+        {
+            byte[] bytes = PlayerCommandPacketCodec.Serialize(
+                BuildPacket(count: 1, newestSequence: 10, newestTick: 100u));
+
+            bytes[0] = 0;
+            Assert.That(PlayerCommandPacketCodec.TryDeserialize(bytes, out _, out SimDiagnosticCode zero),
+                        Is.False);
+            Assert.That(zero, Is.EqualTo(SimDiagnosticCode.CommandRangeInvalid));
+
+            bytes[0] = 5;
+            Assert.That(PlayerCommandPacketCodec.TryDeserialize(bytes, out _, out SimDiagnosticCode over),
+                        Is.False);
+            Assert.That(over, Is.EqualTo(SimDiagnosticCode.CommandRangeInvalid));
+        }
+
+        [Test]
+        public void SpareSlotsMustBeZero()
+        {
+            // The covert-channel / canonical-form rule: bytes past Count carry no information
+            // and must therefore carry no bits.
+            byte[] bytes = PlayerCommandPacketCodec.Serialize(
+                BuildPacket(count: 1, newestSequence: 10, newestTick: 100u));
+
+            Assert.That(PlayerCommandPacketCodec.TryDeserialize(bytes, out _, out SimDiagnosticCode clean),
+                        Is.True);
+            Assert.That(clean, Is.EqualTo(SimDiagnosticCode.None));
+
+            // Smuggle one bit into the first unused slot.
+            bytes[3 + PlayerCommandCodec.ByteSize] = 1;
+            Assert.That(PlayerCommandPacketCodec.TryDeserialize(bytes, out _, out SimDiagnosticCode dirty),
+                        Is.False);
+            Assert.That(dirty, Is.EqualTo(SimDiagnosticCode.CommandRangeInvalid));
+        }
+
+        [Test]
+        public void PacketSequencesMustStrictlyDecreaseFromNewestToOldest()
+        {
+            // Equal sequences in one packet: the ambiguity that would let one command be both
+            // accepted and duplicate depending on slot order.
+            var repeated = new PlayerCommandPacket(
+                count: 2, scenarioPhase: 0, scenarioClientIndex: 0,
+                c0: Command(100u, 50), c1: Command(99u, 50), c2: default, c3: default);
+
+            Assert.That(PlayerCommandPacketCodec.TryDeserialize(
+                PlayerCommandPacketCodec.Serialize(repeated), out _, out SimDiagnosticCode equal),
+                Is.False);
+            Assert.That(equal, Is.EqualTo(SimDiagnosticCode.CommandDuplicate));
+
+            // Ascending: an attacker packing arbitrary sequences to probe the dedup window.
+            var ascending = new PlayerCommandPacket(
+                count: 3, scenarioPhase: 0, scenarioClientIndex: 0,
+                c0: Command(100u, 50), c1: Command(99u, 51), c2: Command(98u, 52), c3: default);
+
+            Assert.That(PlayerCommandPacketCodec.TryDeserialize(
+                PlayerCommandPacketCodec.Serialize(ascending), out _, out SimDiagnosticCode up),
+                Is.False);
+            Assert.That(up, Is.EqualTo(SimDiagnosticCode.CommandDuplicate));
+        }
+
+        [Test]
+        public void PacketOrderingHoldsAcrossTheSequenceWrap()
+        {
+            // 1, 0, 65535, 65534 IS strictly decreasing under wrap comparison and must be
+            // accepted. A naive `older.Sequence < newer.Sequence` rejects it, which would
+            // discard a legitimate packet once every 65 536 commands — roughly every 18
+            // minutes per client, which reads as random loss rather than as a bug.
+            var wrapped = new PlayerCommandPacket(
+                count: 4, scenarioPhase: 0, scenarioClientIndex: 0,
+                c0: Command(1003u, 1),
+                c1: Command(1002u, 0),
+                c2: Command(1001u, 65535),
+                c3: Command(1000u, 65534));
+
+            Assert.That(PlayerCommandPacketCodec.TryDeserialize(
+                PlayerCommandPacketCodec.Serialize(wrapped), out _, out SimDiagnosticCode code),
+                Is.True);
+            Assert.That(code, Is.EqualTo(SimDiagnosticCode.None));
+        }
+
+        // ------------------------------------------------------------------ helpers
+
+        static PlayerCommand Command(uint tick, ushort sequence) =>
+            new PlayerCommand(tick, sequence, 10, -20, 30000, 1000, CommandButton.Jet);
+
+        static PlayerCommandPacket BuildPacket(byte count, ushort newestSequence, uint newestTick)
+        {
+            PlayerCommand C(int back) => Command(
+                unchecked(newestTick - (uint)back),
+                unchecked((ushort)(newestSequence - back)));
+
+            return new PlayerCommandPacket(
+                count, 0, 0,
+                count > 0 ? C(0) : default,
+                count > 1 ? C(1) : default,
+                count > 2 ? C(2) : default,
+                count > 3 ? C(3) : default);
+        }
+    }
+}

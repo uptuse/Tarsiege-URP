@@ -59,6 +59,12 @@ namespace Tarsiege.Tests
             while (!load.isDone) yield return null;
             yield return null;
 
+            // Dismiss the front end. MenuScreen holds GameBootstrap's spawn until the
+            // player presses PLAY, so without this the wait below times out. Pressing PLAY
+            // is what a player does, so the harness exercises the real path.
+            if (MenuScreen.Instance != null && MenuScreen.Instance.IsOpen)
+                MenuScreen.Instance.StartPlay();
+
             // ---- player spawn (RespawnManager instantiates the Player prefab) ----
             float deadline = Time.realtimeSinceStartup + 20f;
             while (RegistryOf<PlayerAvatar>.Items.Count == 0 &&
@@ -389,6 +395,13 @@ namespace Tarsiege.Tests
             }
             while (!load.isDone) yield return null;
             yield return null;
+
+            // Dismiss the front end. MenuScreen holds GameBootstrap's spawn until the
+            // player presses PLAY, so without this the harness waits out its deadline and
+            // every capture goes Inconclusive. Pressing PLAY is exactly what a player does,
+            // so the harness exercises the real path rather than a test-only bypass.
+            if (MenuScreen.Instance != null && MenuScreen.Instance.IsOpen)
+                MenuScreen.Instance.StartPlay();
 
             float deadline = Time.realtimeSinceStartup + 20f;
             while (RegistryOf<PlayerAvatar>.Items.Count == 0 &&

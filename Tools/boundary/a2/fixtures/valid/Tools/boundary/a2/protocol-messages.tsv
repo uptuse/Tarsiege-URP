@@ -1,0 +1,9 @@
+# Fixture message table. Two RPCs, both declared. schema_fingerprint is derived from
+# the wire signature by the gate, so these are the values it computes, not chosen text.
+#   SubmitDemoRpc: uint + float = 8 bytes payload, +48 framing = 56 <= 64
+#   AckDemoRpc:    uint = 4 bytes payload, +48 framing = 52 <= 64
+
+message_id	member	max_size_bytes	delivery	schema_fingerprint	note
+
+1	DemoOwnership.SubmitDemoRpc	64	Unreliable	fb0a87c48ea92ad4	fixture client command
+2	DemoOwnership.AckDemoRpc	64	Reliable	b860e9f226cb8ab1	fixture server acknowledgement

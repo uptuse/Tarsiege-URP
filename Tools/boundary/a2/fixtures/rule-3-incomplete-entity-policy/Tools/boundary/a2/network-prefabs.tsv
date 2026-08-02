@@ -1,0 +1,6 @@
+# PLANTED VIOLATION (A2-003): the relevance cell is empty. §C11 validates the
+# combination, so a missing channel is not a smaller policy, it is no policy.
+
+prefab_path	stable_id	authority	simulation	replication	persistence	visibility	lifecycle	relevance	note
+
+Assets/Resources/Prefabs/Demo/DemoAvatar.prefab	7001	Server	ServerOnly	StateSnapshots	MatchScoped	Public	ServerSpawned		the fixture avatar

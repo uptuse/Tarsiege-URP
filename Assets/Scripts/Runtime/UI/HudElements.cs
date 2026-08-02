@@ -22,20 +22,21 @@ namespace Tarsiege
         const float HalfRangeDeg = 60f;
         const float EdgePad = 10f;
 
-        static readonly string[] CardinalNames = { "N", "E", "S", "W" };
-
         float _yaw = float.MinValue;
         readonly List<Pip> _pips = new List<Pip>(8);
         readonly Label[] _cardinals = new Label[4];
 
         public CompassElement()
         {
+            // Local rather than a static array: StaticResetTests audits the assembly
+            // for mutable statics, and one compass is built per HUD, so this is cold.
+            string[] cardinalNames = { "N", "E", "S", "W" };
             pickingMode = PickingMode.Ignore;
             style.width = Width;
             style.height = Height;
             for (int i = 0; i < 4; i++)
             {
-                var l = Styles.HudText(CardinalNames[i], 12, Styles.Text, true);
+                var l = Styles.HudText(cardinalNames[i], 12, Styles.Text, true);
                 l.style.position = Position.Absolute;
                 l.style.top = 0f;
                 l.style.translate = new Translate(Length.Percent(-50), 0f);

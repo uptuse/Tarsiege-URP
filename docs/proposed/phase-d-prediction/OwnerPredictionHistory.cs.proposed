@@ -1,0 +1,310 @@
+// PROPOSED — target path: Assets/Scripts/Simulation/OwnerPredictionHistory.cs
+// Owner: D-3 (new file, no existing owner). Not compiled; see README.proposed.md.
+//
+// DEPENDS ON D-1 for `PlayerCommand`. Only two members are read — `Tick` (uint) and
+// `Sequence` (ushort) — so if D-1's layout moves, this file is unaffected unless one of
+// those two changes name or width. README.proposed.md records the contract.
+//
+// LANE NOTE: declares no `const` and no enum. Adds nothing to the A2-006 surface.
+
+using System;
+
+namespace Tarsiege.Simulation
+{
+    /// <summary>
+    /// Wrap-safe comparison over the 32-bit tick domain that <c>PlayerCommand.Tick</c> and
+    /// <c>OwnerCorrection.AuthoritativeTick</c> share.
+    ///
+    /// §C16 requires tick and sequence to have "defined widths and wrap-comparison rules".
+    /// A <c>uint</c> tick at the §C2 rate of 60 Hz wraps after about 2.27 years of
+    /// continuous counting, which is not a scenario — but the rule is not conditional on
+    /// the wrap being likely, and the cost of honouring it is one subtraction.
+    ///
+    /// DELETE-ON-MERGE CANDIDATE: D-2 owns <c>TickWindow</c>, described as "wrap-safe over
+    /// <c>uint</c>". If D-2 exposes a general comparison, this type should be deleted and
+    /// its callers pointed at D-2's. Two wrap-comparison implementations in one assembly is
+    /// exactly the shape of defect that stays invisible until the wrap.
+    /// </summary>
+    public static class PredictionTickMath
+    {
+        /// <summary>
+        /// Signed distance <c>a - b</c> across the wrap. Positive when <paramref name="a"/>
+        /// is newer. Valid while the two are within 2^31 ticks of each other, which every
+        /// caller here guarantees by construction — the widest window in play is the 128-tick
+        /// command history.
+        /// </summary>
+        public static int Distance(uint a, uint b) => unchecked((int)(a - b));
+
+        public static bool IsNewer(uint candidate, uint baseline) => Distance(candidate, baseline) > 0;
+        public static bool IsOlder(uint candidate, uint baseline) => Distance(candidate, baseline) < 0;
+    }
+
+    /// <summary>
+    /// The owner's record of what it predicted and why: one command and one post-tick
+    /// predicted state per game tick, for the last <see cref="Capacity"/> ticks.
+    ///
+    /// SIZE IS NOT A CHOICE MADE HERE. <see cref="Capacity"/> is
+    /// <c>SimulationProtocol.CommandHistoryTicks</c> (128 ticks = 2.13 s at 60 Hz, §C2), and
+    /// the replay bound is <c>SimulationProtocol.MaxRollbackTicks</c> (16 ticks = 267 ms).
+    /// Neither is re-declared in this directory. §C2 opens with "every window, history, and
+    /// budget derives from this table. No other document or comment may redefine 'tick'" —
+    /// a local <c>const int HistorySize = 128</c> would be exactly that redefinition, and
+    /// would go on agreeing right up until one of the two was tuned.
+    ///
+    /// WHY THE TWO RINGS ARE ONE TYPE. Reconciliation restores the state captured at tick T
+    /// and then re-runs the commands recorded for T+1…N. If the command ring and the state
+    /// ring can be advanced independently, they can be misaligned by one tick, and a
+    /// one-tick misalignment produces a replay that is subtly wrong in a way no assertion
+    /// downstream will catch — the state is plausible, converges, and is not the server's.
+    /// Holding both behind one <see cref="Append"/> makes the misalignment unrepresentable.
+    ///
+    /// ALLOCATION. Both rings are allocated once at construction and never resized.
+    /// <see cref="Append"/>, <see cref="Rewrite"/> and every lookup are allocation-free, as
+    /// §C15.5 requires of anything on the tick path.
+    ///
+    /// AUTHORITY. This holds *predictions*. Nothing in it is ever sent anywhere: §C15.2 says
+    /// commands carry input and never displacement, and the predicted state is the client's
+    /// own arithmetic, not evidence about the world. The type exposes no serializer for that
+    /// reason — there is no method here that could put a predicted position on the wire.
+    /// </summary>
+    public sealed class OwnerPredictionHistory
+    {
+        readonly struct Slot
+        {
+            public readonly bool Occupied;
+            public readonly uint Tick;
+            public readonly PlayerCommand Command;
+            public readonly PlayerMovementState PredictedState;
+
+            public Slot(uint tick, in PlayerCommand command, in PlayerMovementState predictedState)
+            {
+                Occupied = true;
+                Tick = tick;
+                Command = command;
+                PredictedState = predictedState;
+            }
+        }
+
+        // CLASSIFICATION, §C6. DerivedCache, and the fit is exact rather than a compromise:
+        // not captured, not replicated, and the predicted-state half is *recomputed* during
+        // replay — which is precisely the DerivedCache row of §C6's table. The command half
+        // is an input log that is discarded on Reset() and re-established from the next
+        // baseline. Marking it SimState would be wrong in a costly way: it would invite the
+        // next capture-completeness audit to demand an adapter for a client-local buffer
+        // that no peer may ever see. INTEGRATION.md §7.6 records this for the C-c
+        // classification-analyzer owner to confirm rather than assuming their agreement.
+        [SimField(SimFieldClass.DerivedCache)]
+        readonly Slot[] _slots;
+        [SimField(SimFieldClass.DerivedCache)]
+        uint _newestTick;
+        [SimField(SimFieldClass.DerivedCache)]
+        int _count;
+
+        public OwnerPredictionHistory()
+        {
+            _slots = new Slot[SimulationProtocol.CommandHistoryTicks];
+        }
+
+        /// <summary>128 ticks (§C2). Read from <c>SimulationProtocol</c>, never re-declared.</summary>
+        public int Capacity => _slots.Length;
+
+        /// <summary>Occupied slots. Saturates at <see cref="Capacity"/>.</summary>
+        public int Count => _count;
+
+        public bool IsEmpty => _count == 0;
+
+        /// <summary>The most recently appended tick. Undefined when <see cref="IsEmpty"/>.</summary>
+        public uint NewestTick => _newestTick;
+
+        /// <summary>
+        /// The oldest tick still retained. Zero when <see cref="IsEmpty"/> — callers must
+        /// test <see cref="IsEmpty"/> first; zero is a legal tick, not a sentinel. Computed
+        /// rather than stored, so it cannot disagree with <see cref="Count"/>.
+        /// </summary>
+        public uint OldestTick =>
+            _count == 0 ? 0u : unchecked(_newestTick - (uint)(_count - 1));
+
+        /// <summary>
+        /// Record one predicted tick. The owner calls this once per game tick, after
+        /// <c>PlayerMotor.Tick</c> has run the command and before the frame ends.
+        ///
+        /// STRICTLY ONE FORWARD. <paramref name="tick"/> must be <c>NewestTick + 1</c>, or
+        /// anything at all when empty. A gap would leave a hole the replay walk cannot cross;
+        /// a repeat would silently discard a prediction. Both are local programmer errors,
+        /// not remote input, so they throw — the same treatment
+        /// <c>ComposedStateAdapterRegistry.Register</c> gives a duplicate component ID.
+        /// Remote-driven failures return coded results instead; see <see cref="TryGetSlot"/>
+        /// and <c>ReconciliationPlanner</c>.
+        ///
+        /// A local hitch that skips ticks must not be papered over by relaxing this. It is
+        /// resolved by <see cref="Reset"/> followed by a fresh baseline, because a client
+        /// that skipped ticks has no prediction for them and cannot manufacture one.
+        /// </summary>
+        public void Append(uint tick, in PlayerCommand command, in PlayerMovementState predictedState)
+        {
+            if (_count > 0)
+            {
+                int step = PredictionTickMath.Distance(tick, _newestTick);
+                if (step != 1)
+                    throw new InvalidOperationException(
+                        $"Owner prediction history is append-once-forward: expected tick " +
+                        $"{unchecked(_newestTick + 1)}, got {tick} (step {step}).");
+            }
+
+            _slots[IndexOf(tick)] = new Slot(tick, command, predictedState);
+            _newestTick = tick;
+            if (_count < _slots.Length) _count++;
+        }
+
+        /// <summary>
+        /// Replace the predicted state recorded for a tick that already exists, leaving its
+        /// command untouched.
+        ///
+        /// This is the replay path and nothing else. Re-running tick T after a correction
+        /// produces a *new* prediction for T from the *same* command; the command must not
+        /// change, because the command is what the server was sent and re-deriving it would
+        /// make the replay a different experiment. Separating this from <see cref="Append"/>
+        /// is what makes "replay never invents a command" checkable rather than promised —
+        /// there is no overload that takes both a tick that already exists and a command.
+        /// </summary>
+        /// <returns>
+        /// <c>false</c> when the tick is not retained, in which case nothing is written.
+        /// The caller escalates: a replay range is validated against
+        /// <see cref="Contains"/> before it starts, so a false here means the plan and the
+        /// history disagree and the correction must fall through to a hard snap.
+        /// </returns>
+        public bool Rewrite(uint tick, in PlayerMovementState predictedState)
+        {
+            if (!Contains(tick)) return false;
+            int index = IndexOf(tick);
+            PlayerCommand recordedCommand = _slots[index].Command;
+            _slots[index] = new Slot(tick, recordedCommand, predictedState);
+            return true;
+        }
+
+        /// <summary>
+        /// Whether <paramref name="tick"/> is retained.
+        ///
+        /// The tag check is load-bearing, not defensive. The ring is indexed by
+        /// <c>tick % Capacity</c>, so slot <c>k</c> holds *some* tick congruent to <c>k</c>;
+        /// without comparing the stored tick, a lookup 128 ticks stale would return a
+        /// plausible state from a previous lap of the ring. That is the failure mode a
+        /// modulo ring has and a head/tail ring does not, and it is worth the one
+        /// comparison.
+        /// </summary>
+        public bool Contains(uint tick)
+        {
+            if (_count == 0) return false;
+            ref readonly Slot slot = ref _slots[IndexOf(tick)];
+            return slot.Occupied && slot.Tick == tick;
+        }
+
+        public bool TryGetPredictedState(uint tick, out PlayerMovementState predictedState)
+        {
+            if (!Contains(tick))
+            {
+                predictedState = default;
+                return false;
+            }
+            predictedState = _slots[IndexOf(tick)].PredictedState;
+            return true;
+        }
+
+        public bool TryGetCommand(uint tick, out PlayerCommand command)
+        {
+            if (!Contains(tick))
+            {
+                command = default;
+                return false;
+            }
+            command = _slots[IndexOf(tick)].Command;
+            return true;
+        }
+
+        /// <summary>
+        /// Both halves of a retained tick in one lookup, for the replay walk — which needs
+        /// the command to re-run and the old predicted state to report divergence against.
+        /// </summary>
+        public bool TryGetSlot(uint tick, out PlayerCommand command, out PlayerMovementState predictedState)
+        {
+            if (!Contains(tick))
+            {
+                command = default;
+                predictedState = default;
+                return false;
+            }
+            ref readonly Slot slot = ref _slots[IndexOf(tick)];
+            command = slot.Command;
+            predictedState = slot.PredictedState;
+            return true;
+        }
+
+        /// <summary>
+        /// The sequence the owner sent for <paramref name="tick"/>, if retained.
+        ///
+        /// Used to cross-check <c>OwnerCorrection.LastAcceptedSequence</c> against the
+        /// client's own tick→sequence mapping. §C16 has the server send both "so the client
+        /// knows exactly what to replay from"; if they disagree the client's mapping is
+        /// wrong, and replaying from a tick whose sequence the server never saw reproduces
+        /// the divergence instead of correcting it.
+        /// </summary>
+        public bool TryGetSequence(uint tick, out ushort sequence)
+        {
+            if (!Contains(tick))
+            {
+                sequence = 0;
+                return false;
+            }
+            sequence = _slots[IndexOf(tick)].Command.Sequence;
+            return true;
+        }
+
+        /// <summary>
+        /// How many retained ticks are strictly newer than <paramref name="tick"/> — the
+        /// exact size of the replay set for a correction at that tick.
+        ///
+        /// Returns 0 when the tick is the newest, and <see cref="Count"/> when the tick is
+        /// older than everything retained. The caller compares this against
+        /// <c>SimulationProtocol.MaxRollbackTicks</c>; that comparison lives in
+        /// <c>ReconciliationPlanner</c> rather than here, because the history's job is to
+        /// answer questions about what it holds, not to decide policy about them.
+        /// </summary>
+        public int CountTicksAfter(uint tick)
+        {
+            if (_count == 0) return 0;
+            int distance = PredictionTickMath.Distance(_newestTick, tick);
+            if (distance <= 0) return 0;
+            return distance < _count ? distance : _count;
+        }
+
+        /// <summary>
+        /// Discard everything.
+        ///
+        /// Called on hard snap, reconnect, respawn and baseline application. §C5 pairs this
+        /// with the confirmation frontier: "on reconnect or hard snap, the frontier resets
+        /// and keys older than the new baseline are discarded". The two resets are separate
+        /// objects — D-4's ledger owns the keys — but they must happen together, and
+        /// <c>OwnerPredictionController</c> is the one place that sequences them.
+        ///
+        /// Clearing the array rather than only zeroing <see cref="Count"/> is deliberate:
+        /// a stale slot whose tag happened to match a future tick would resurrect a
+        /// pre-snap prediction 128 ticks later, which is a bug that would present as a
+        /// single inexplicable correction long after the event that caused it.
+        /// </summary>
+        public void Reset()
+        {
+            Array.Clear(_slots, 0, _slots.Length);
+            _newestTick = 0;
+            _count = 0;
+        }
+
+        /// <summary>
+        /// Index into the ring. <c>Capacity</c> is 128 and 2^32 is an exact multiple of 128,
+        /// so the mapping stays continuous across the <c>uint</c> wrap and no special case
+        /// is needed there. <c>OwnerPredictionHistoryTests.RingIsContinuousAcrossTheUIntWrap</c>
+        /// asserts it, because that property is a consequence of the capacity being a power
+        /// of two and would silently stop holding if the capacity ever became, say, 120.
+        /// </summary>
+        int IndexOf(uint tick) => (int)(tick % (uint)_slots.Length);
+    }
+}

@@ -293,7 +293,9 @@ namespace Tarsiege
                 float downhillDot = 0f;
                 if (_probe != null && _probe.Grounded)
                 {
-                    Vector3 n = _probe.Normal;
+                    // Lean is presentation, so it takes the temporally smoothed normal —
+                    // physics reads GroundProbe.Normal, which is spatial and unlagged.
+                    Vector3 n = _probe.VisualNormal;
                     Vector3 downhill = new Vector3(n.x, 0f, n.z);
                     if (downhill.sqrMagnitude > 0.0001f)
                         downhillDot = Vector3.Dot(horizontalVel.normalized, downhill.normalized);

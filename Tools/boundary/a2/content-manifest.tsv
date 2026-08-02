@@ -1,0 +1,80 @@
+# content-manifest.tsv — A2-005 part 2: the canonical inventory.
+#
+# §C8: at match start the game freezes an immutable SimulationConfig "from every
+# network-sensitive definition and setting" and hashes it. This file is the inventory
+# that names those entries and pins each one's stable ID. The gate fails when an asset
+# that content-sources.tsv classifies as simulation-sensitive has no row here, and
+# when a row points at a file that no longer exists.
+#
+# WHAT THIS IS NOT: it is not the §C8 content hash. There is deliberately no payload
+# digest column. §C8 says the hash is built from "stable IDs and normalized protocol
+# values" — each definition's simulation-relevant FIELDS, canonically serialized —
+# and it says explicitly that hashing raw Unity asset files is wrong because they
+# "vary without any gameplay-relevant change". A shell gate cannot read a
+# ScriptableObject's schema, so hashing the YAML here would either produce the wrong
+# hash or make every presentation-only edit look like a compatibility break. Coverage
+# and identity are what this file guarantees; SimulationContentManifestBuilder in
+# Assets/Scripts/Simulation/SimulationContent.cs computes the hash, in Unity.
+#
+# stable_id is a StableContentId: positive, unique across this file and
+# network-prefabs.tsv together (A2-004), and permanent. IDs are block-allocated by
+# kind — 1000 armour, 2000 weapons, 3000 packs, 4000 vehicles, 5000 turret barrels,
+# 6000 settings, 6100 map, 7000 network prefabs — with the initial assignment made in
+# C-locale path order. That ordering rule produced this table; it is NOT a rule for
+# maintaining it. Once assigned, an ID never moves: a new weapon takes the next free
+# number in its block, it does not renumber its neighbours. Reordering these IDs
+# changes every §C8 content hash and rejects every client on a different build.
+#
+# kind Unclassified marks content SimulationContentKind cannot name yet; see
+# content-sources.tsv. The count is bounded by unclassified-content-baseline.
+#
+# Format: stable_id <TAB> kind <TAB> schema_version <TAB> source_path
+
+stable_id	kind	schema_version	source_path
+
+1001	Armor	1	Assets/Resources/Data/Armors/Heavy.asset
+1002	Armor	1	Assets/Resources/Data/Armors/Light.asset
+1003	Armor	1	Assets/Resources/Data/Armors/Medium.asset
+2001	Weapon	1	Assets/Resources/Data/Turrets/ClampShot.asset
+2002	Weapon	1	Assets/Resources/Data/Turrets/TurretAAShot.asset
+2003	Weapon	1	Assets/Resources/Data/Turrets/TurretMissile.asset
+2004	Weapon	1	Assets/Resources/Data/Turrets/TurretMortarShot.asset
+2005	Weapon	1	Assets/Resources/Data/Turrets/TurretPlasmaShot.asset
+2006	Weapon	1	Assets/Resources/Data/Weapons/Blaster.asset
+2007	Weapon	1	Assets/Resources/Data/Weapons/Chaingun.asset
+2008	Weapon	1	Assets/Resources/Data/Weapons/Elf.asset
+2009	Weapon	1	Assets/Resources/Data/Weapons/GrenadeLauncher.asset
+2010	Weapon	1	Assets/Resources/Data/Weapons/HandGrenade.asset
+2011	Weapon	1	Assets/Resources/Data/Weapons/HavocBomb.asset
+2012	Weapon	1	Assets/Resources/Data/Weapons/LaserRifle.asset
+2013	Weapon	1	Assets/Resources/Data/Weapons/Mine.asset
+2014	Weapon	1	Assets/Resources/Data/Weapons/MissileLauncher.asset
+2015	Weapon	1	Assets/Resources/Data/Weapons/Mortar.asset
+2016	Weapon	1	Assets/Resources/Data/Weapons/Plasma.asset
+2017	Weapon	1	Assets/Resources/Data/Weapons/RepairTool.asset
+2018	Weapon	1	Assets/Resources/Data/Weapons/Shocklance.asset
+2019	Weapon	1	Assets/Resources/Data/Weapons/Spinfusor.asset
+2020	Weapon	1	Assets/Resources/Data/Weapons/SpinfusorBE.asset
+2021	Weapon	1	Assets/Resources/Data/Weapons/TargetingLaser.asset
+2022	Weapon	1	Assets/Resources/Data/Weapons/VehicleBlaster.asset
+3001	Pack	1	Assets/Resources/Data/Packs/AmmoPack.asset
+3002	Pack	1	Assets/Resources/Data/Packs/CloakPack.asset
+3003	Pack	1	Assets/Resources/Data/Packs/DeployInvStation.asset
+3004	Pack	1	Assets/Resources/Data/Packs/DeployMotionSensor.asset
+3005	Pack	1	Assets/Resources/Data/Packs/DeployPulseSensor.asset
+3006	Pack	1	Assets/Resources/Data/Packs/DeployTurret.asset
+3007	Pack	1	Assets/Resources/Data/Packs/EnergyPack.asset
+3008	Pack	1	Assets/Resources/Data/Packs/JammerPack.asset
+3009	Pack	1	Assets/Resources/Data/Packs/RepairPack.asset
+3010	Pack	1	Assets/Resources/Data/Packs/SatchelPack.asset
+3011	Pack	1	Assets/Resources/Data/Packs/ShieldPack.asset
+4001	Unclassified	1	Assets/Resources/Data/Vehicles/Havoc.asset
+4002	Unclassified	1	Assets/Resources/Data/Vehicles/Shrike.asset
+5001	Unclassified	1	Assets/Resources/Data/Turrets/AABarrel.asset
+5002	Unclassified	1	Assets/Resources/Data/Turrets/ClampBarrel.asset
+5003	Unclassified	1	Assets/Resources/Data/Turrets/MissileBarrel.asset
+5004	Unclassified	1	Assets/Resources/Data/Turrets/MortarBarrel.asset
+5005	Unclassified	1	Assets/Resources/Data/Turrets/PlasmaBarrel.asset
+6001	PhysicsSettings	1	ProjectSettings/DynamicsManager.asset
+6002	PhysicsSettings	1	ProjectSettings/TimeManager.asset
+6101	MapColliderRevision	1	Assets/Scenes/TarsiegeSandbox.unity

@@ -1,0 +1,352 @@
+// PROPOSED — target path: Assets/Scripts/SimulationUnity/SimColliderRegistry.cs
+// Owner: C2 (new file, named in MULTIPLAYER_C_EXECUTION_MAP.md §2/C2 "Files — new").
+// Assembly: Tarsiege.Simulation.Unity. Not compiled; see README.proposed.md.
+
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Text;
+using Tarsiege.Simulation;
+using UnityEngine;
+
+namespace Tarsiege.SimulationUnity
+{
+    /// <summary>
+    /// What a registry does when a query hits a collider it does not know.
+    ///
+    /// <para>The hit is returned either way — that half is not a policy, it is
+    /// MULTIPLAYER_C_EXECUTION_MAP.md §2/C2's "never a silent skip" — and
+    /// <see cref="SimQueryMetrics.UnregisteredCollider"/> increments either way. This
+    /// chooses only whether the collider is also named in the console.</para>
+    /// </summary>
+    public enum UnregisteredColliderReporting : byte
+    {
+        /// <summary>
+        /// Name it as an error, once per collider. The production setting: an unauthored
+        /// collider in a shipping scene is an authoring defect, §C9's evidence gate reads
+        /// the console, and an error there is what makes it fail rather than accumulate.
+        /// </summary>
+        NameAsError = 0,
+
+        /// <summary>
+        /// Count it, name nothing.
+        ///
+        /// <para>For scenes that were never authored and were never meant to be: the
+        /// existing PlayMode fixtures build a primitive cube as terrain, and under
+        /// <see cref="NameAsError"/> every ground probe against it would log — which fails
+        /// those tests outright (Unity's runner treats an unexpected <c>LogError</c> as a
+        /// failure) and would force C2 to edit test files it does not own
+        /// (MULTIPLAYER_C_EXECUTION_MAP.md §1.3: "No bundle edits another's test file").</para>
+        ///
+        /// <para>This is a real weakening and it is opt-in for exactly that reason. Only
+        /// <c>SimQueryDefaults</c> selects it, and only because the alternative is a
+        /// development default that cannot be used without authoring every test primitive.</para>
+        /// </summary>
+        CountOnly = 1
+    }
+
+    /// <summary>The cross-process identity of one collider. See <see cref="SimColliderRegistry"/>.</summary>
+    public readonly struct SimColliderBinding
+    {
+        public readonly StableColliderId ColliderId;
+        public readonly EntityId Entity;
+        public readonly SimColliderClass ColliderClass;
+
+        public SimColliderBinding(
+            StableColliderId colliderId, EntityId entity, SimColliderClass colliderClass)
+        {
+            ColliderId = colliderId;
+            Entity = entity;
+            ColliderClass = colliderClass;
+        }
+    }
+
+    /// <summary>
+    /// <c>Collider → (StableColliderId, EntityId, SimColliderClass)</c>.
+    ///
+    /// <para>This is the only place a PhysX object becomes a thing two processes can name.
+    /// Everything downstream — ordering, diagnostics, per-class prediction policy — reads
+    /// identity from here and never from the engine.</para>
+    ///
+    /// <para><b>The dictionary is never enumerated on a gameplay path, and that is a rule,
+    /// not an accident.</b> G7 in MULTIPLAYER_C_EXECUTION_MAP.md §0.3 is exactly this bug
+    /// one layer up: <c>Explosion.Apply</c> iterates a <c>Dictionary&lt;Health, Entry&gt;</c>,
+    /// and enumeration order over object references is not stable across processes, so
+    /// damage order — who dies first inside one lethal splash — is unstable. This type
+    /// exposes lookup and counts; it exposes no enumerator. <see cref="Count"/> and
+    /// <see cref="ColliderCount"/> are order-free, which is why they are safe.</para>
+    ///
+    /// <para><b>No <c>GetInstanceID</c>, anywhere.</b> §C6: an instance ID "is not a
+    /// cross-process identity", and <c>SimQueryOrderingTests.NeverSortsByInstanceId</c>
+    /// asserts the string does not occur in this assembly. Reference identity is still
+    /// needed to key the dictionary, so <see cref="ColliderReferenceComparer"/> supplies it
+    /// through <see cref="RuntimeHelpers.GetHashCode(object)"/> — an in-process hash used
+    /// only for bucketing, never compared, never ordered, never serialized.</para>
+    ///
+    /// <para><b>Sealing.</b> MULTIPLAYER_C_EXECUTION_MAP.md §2/C2 failure mode (b): "The
+    /// registry is populated at Awake but terrain colliders register later, so early ticks
+    /// see an empty registry: registration must be asserted complete before the host's
+    /// first tick." <see cref="Seal"/> is that assertion. After it, registration throws, so
+    /// a late registration is a loud failure at the moment it happens instead of a quiet
+    /// change of identity between tick 3 and tick 4.</para>
+    /// </summary>
+    public sealed class SimColliderRegistry
+    {
+        /// <summary>
+        /// Reference identity, explicitly, because Unity's is not reference identity.
+        ///
+        /// <para><c>UnityEngine.Object</c> overrides <c>Equals</c> and <c>==</c> so that a
+        /// destroyed object compares equal to <c>null</c>. Under the default comparer a
+        /// destroyed collider key would therefore start colliding with any other destroyed
+        /// collider, and lookups would begin returning the wrong binding rather than
+        /// missing. Comparing references sidesteps the whole overload.</para>
+        /// </summary>
+        sealed class ColliderReferenceComparer : IEqualityComparer<Collider>
+        {
+            public static readonly ColliderReferenceComparer Instance = new ColliderReferenceComparer();
+            public bool Equals(Collider a, Collider b) => ReferenceEquals(a, b);
+            public int GetHashCode(Collider obj) => RuntimeHelpers.GetHashCode(obj);
+        }
+
+        readonly Dictionary<Collider, SimColliderBinding> _byCollider =
+            new Dictionary<Collider, SimColliderBinding>(256, ColliderReferenceComparer.Instance);
+
+        /// <summary>Authored IDs seen so far, for duplicate detection. Never enumerated.</summary>
+        readonly Dictionary<uint, string> _idOwners = new Dictionary<uint, string>(256);
+
+        /// <summary>Colliders already named in a log, so the message is once and the counter is always.</summary>
+        readonly HashSet<Collider> _namedUnregistered =
+            new HashSet<Collider>(ColliderReferenceComparer.Instance);
+
+        readonly List<string> _authoringErrors = new List<string>();
+
+        bool _sealed;
+
+        /// <summary>
+        /// Distinct authored stable IDs. This is the number the §3.3 MCP gate compares
+        /// against the <c>SimColliderAuthoring</c> component count in the loaded scene —
+        /// one component authors one ID, however many colliders it claims.
+        /// </summary>
+        public int Count => _idOwners.Count;
+
+        /// <summary>Colliders resolvable to a binding. ≥ <see cref="Count"/> when components claim subtrees.</summary>
+        public int ColliderCount => _byCollider.Count;
+
+        public bool IsSealed => _sealed;
+
+        /// <summary>
+        /// Console policy for unregistered hits. Defaults to
+        /// <see cref="UnregisteredColliderReporting.NameAsError"/> so that the loud
+        /// behaviour is what you get by forgetting to choose.
+        /// </summary>
+        public UnregisteredColliderReporting UnregisteredReporting { get; set; } =
+            UnregisteredColliderReporting.NameAsError;
+
+        /// <summary>Authoring problems found while building. Nonempty means <see cref="Seal"/> will throw.</summary>
+        public IReadOnlyList<string> AuthoringErrors => _authoringErrors;
+
+        /// <summary>
+        /// Register one collider. Rejections are recorded and reported by name; they do not
+        /// throw, so one bad prop does not abort a scene sweep and leave every collider
+        /// after it silently unregistered.
+        /// </summary>
+        /// <returns>True when the collider was added.</returns>
+        public bool Register(Collider collider, in SimColliderBinding binding, string sourceDescription)
+        {
+            if (_sealed)
+                throw new InvalidOperationException(
+                    "SimColliderRegistry is sealed. Registering after the first tick would " +
+                    "change a collider's identity mid-match; register during scene load.");
+            if (collider == null) throw new ArgumentNullException(nameof(collider));
+
+            string source = sourceDescription ?? DescribeCollider(collider);
+
+            if (_byCollider.TryGetValue(collider, out SimColliderBinding existing))
+            {
+                if (existing.ColliderId.Equals(binding.ColliderId)) return false;
+
+                _authoringErrors.Add(
+                    $"{source}: collider is already registered as stable ID " +
+                    $"{existing.ColliderId.Value} and cannot also be {binding.ColliderId.Value}. " +
+                    "Two SimColliderAuthoring components are claiming the same collider — " +
+                    "usually an includeChildColliders subtree overlapping a child's own component.");
+                return false;
+            }
+
+            if (_idOwners.TryGetValue(binding.ColliderId.Value, out string owner))
+            {
+                // §C9: "a stable ID or message ID is duplicated" fails the build. Two
+                // colliders sharing an ID is worse than either having none — the ordering
+                // tie-break stops being a tie-break and starts silently merging two
+                // distinct surfaces into one identity, which is undiagnosable downstream.
+                _authoringErrors.Add(
+                    $"{source}: stable collider ID {binding.ColliderId.Value} is already " +
+                    $"authored by {owner}. §C8 requires stable IDs to be unique; two colliders " +
+                    "sharing one make the §C6 tie-break unable to distinguish them.");
+                return false;
+            }
+
+            _byCollider.Add(collider, binding);
+            _idOwners.Add(binding.ColliderId.Value, source);
+            return true;
+        }
+
+        /// <summary>
+        /// Freeze the registry. Throws if any authoring error was recorded, listing all of
+        /// them — a scene with four duplicate IDs should take one run to fix, not four.
+        /// </summary>
+        public void Seal()
+        {
+            if (_sealed) return;
+
+            if (_authoringErrors.Count > 0)
+            {
+                var message = new StringBuilder();
+                message.Append(_authoringErrors.Count);
+                message.Append(" collider authoring error(s); the world query cannot provide ");
+                message.Append("stable identity until they are fixed:");
+                for (int i = 0; i < _authoringErrors.Count; i++)
+                {
+                    message.Append("\n  - ");
+                    message.Append(_authoringErrors[i]);
+                }
+                throw new InvalidOperationException(message.ToString());
+            }
+
+            _sealed = true;
+        }
+
+        public bool TryResolve(Collider collider, out SimColliderBinding binding)
+        {
+            if (collider == null)
+            {
+                binding = default;
+                return false;
+            }
+            return _byCollider.TryGetValue(collider, out binding);
+        }
+
+        /// <summary>
+        /// Resolve a hit collider, or produce the unregistered binding — counted always,
+        /// named once.
+        ///
+        /// <para>MULTIPLAYER_C_EXECUTION_MAP.md §2/C2: an unregistered collider hit "is a
+        /// hard, named diagnostic, never a silent skip". Both halves are load-bearing. The
+        /// hit stays in the result set, because dropping it would change which surface the
+        /// motor grounds on and turn a registry hole into a physics bug. And it is named,
+        /// because the fix is "author an ID on that object" and no counter can say which
+        /// object.</para>
+        ///
+        /// <para><see cref="ISimDiagnostics"/> carries only numeric counters and traces, so
+        /// the name goes to the engine console. That is the right place for it: this is an
+        /// authoring defect found at runtime, the console is where §C9's evidence gate
+        /// already looks, and a <c>LogError</c> there is a failing signal rather than
+        /// decoration.</para>
+        /// </summary>
+        public SimColliderBinding ResolveOrUnregistered(Collider collider, ISimDiagnostics diagnostics)
+        {
+            if (TryResolve(collider, out SimColliderBinding binding)) return binding;
+
+            diagnostics?.Counter(SimQueryMetrics.UnregisteredCollider, 1);
+
+            if (UnregisteredReporting == UnregisteredColliderReporting.NameAsError &&
+                collider != null && _namedUnregistered.Add(collider))
+            {
+                Debug.LogError(
+                    $"[SimColliderRegistry] {DescribeCollider(collider)} was hit by a " +
+                    "simulation world query but carries no SimColliderAuthoring. It is being " +
+                    $"returned with the reserved unregistered ID ({uint.MaxValue}), which sorts " +
+                    "last in its distance band and cannot be ordered against another " +
+                    "unregistered hit at all (§C6). Author a SimColliderAuthoring on it.",
+                    collider);
+            }
+
+            return new SimColliderBinding(
+                SimQueryOrdering.UnregisteredCollider, default, SimColliderClass.ServerOnlyDynamic);
+        }
+
+        /// <summary>
+        /// Sweep every loaded scene for <see cref="SimColliderAuthoring"/> and register what
+        /// it claims. Does not seal — the caller decides when registration is complete,
+        /// because additive scene loads are a legitimate reason for it not to be complete
+        /// after one sweep.
+        /// </summary>
+        /// <remarks>
+        /// The sweep order from <c>FindObjectsByType</c> with
+        /// <c>FindObjectsSortMode.None</c> is unspecified, and that is fine here on purpose:
+        /// every component carries its own explicit ID, so the resulting map is
+        /// order-independent. The one order-sensitive outcome is which of two duplicate IDs
+        /// is recorded as the incumbent — and a duplicate makes <see cref="Seal"/> throw
+        /// either way, so no order produces a usable registry that another order would not.
+        /// Sorting the sweep would cost a scene-wide sort to make an error message's phrasing
+        /// deterministic.
+        /// </remarks>
+        public int PopulateFromLoadedScenes()
+        {
+            SimColliderAuthoring[] authored = UnityEngine.Object.FindObjectsByType<SimColliderAuthoring>(
+                FindObjectsInactive.Include, FindObjectsSortMode.None);
+
+            int registered = 0;
+            for (int i = 0; i < authored.Length; i++)
+            {
+                SimColliderAuthoring authoring = authored[i];
+                string source = DescribeTransform(authoring.transform);
+
+                if (!authoring.TryResolve(out SimColliderBinding binding, out string rejection))
+                {
+                    _authoringErrors.Add($"{source}: {rejection}");
+                    continue;
+                }
+
+                Collider[] colliders = authoring.IncludeChildColliders
+                    ? authoring.GetComponentsInChildren<Collider>(true)
+                    : authoring.GetComponents<Collider>();
+
+                if (colliders.Length == 0)
+                {
+                    _authoringErrors.Add(
+                        $"{source}: SimColliderAuthoring with stable ID " +
+                        $"{binding.ColliderId.Value} claims no colliders. An authored ID that " +
+                        "no query can ever return is dead configuration that reads as coverage.");
+                    continue;
+                }
+
+                for (int c = 0; c < colliders.Length; c++)
+                    if (Register(colliders[c], binding, source)) registered++;
+            }
+
+            return registered;
+        }
+
+        /// <summary>Drop everything, including the sealed flag. For scene teardown and test isolation.</summary>
+        public void Clear()
+        {
+            _byCollider.Clear();
+            _idOwners.Clear();
+            _namedUnregistered.Clear();
+            _authoringErrors.Clear();
+            _sealed = false;
+        }
+
+        static string DescribeCollider(Collider collider) =>
+            collider == null ? "<destroyed collider>" : DescribeTransform(collider.transform);
+
+        /// <summary>
+        /// A hierarchy path, for humans reading an error. Never used as identity — §C8:
+        /// "Identity is never a path, a name, or an incidental prefab hash."
+        /// </summary>
+        static string DescribeTransform(Transform transform)
+        {
+            if (transform == null) return "<destroyed object>";
+
+            var path = new StringBuilder(transform.name);
+            Transform parent = transform.parent;
+            while (parent != null)
+            {
+                path.Insert(0, '/').Insert(0, parent.name);
+                parent = parent.parent;
+            }
+            return path.ToString();
+        }
+    }
+}
