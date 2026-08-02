@@ -1,0 +1,404 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using Tarsiege.Simulation;
+using UnityEditor;
+using UnityEditorInternal;
+using UnityEngine;
+
+namespace Tarsiege.Editor.Build
+{
+    internal sealed class StableReferenceRegistry
+    {
+        readonly Dictionary<string, uint> _keyIds = new Dictionary<string, uint>(StringComparer.Ordinal);
+        readonly Dictionary<UnityEngine.Object, uint> _objectIds = new Dictionary<UnityEngine.Object, uint>();
+        readonly HashSet<uint> _ids = new HashSet<uint>();
+
+        public static StableReferenceRegistry Load(params string[] tables)
+        {
+            var result = new StableReferenceRegistry();
+            // Each table parser is explicit because columns have different meanings.
+            foreach (string[] c in ContentManifestForge.ReadTsv(tables[0], 4))
+                result.Add(uint.Parse(c[0], CultureInfo.InvariantCulture),
+                    Path.GetFileNameWithoutExtension(c[3]), c[3]);
+            foreach (string[] c in ContentManifestForge.ReadTsv(tables[1], 10))
+                result.Add(uint.Parse(c[1], CultureInfo.InvariantCulture),
+                    Path.GetFileNameWithoutExtension(c[0]), c[0]);
+            foreach (string[] c in ContentManifestForge.ReadTsv(tables[2], 4))
+                result.Add(uint.Parse(c[0], CultureInfo.InvariantCulture), c[2], c[3]);
+            return result;
+        }
+
+        void Add(uint id, string key, string path)
+        {
+            if (id == 0 || !_ids.Add(id))
+                throw new InvalidOperationException($"Stable reference ID {id} is zero/duplicated.");
+            if (!string.IsNullOrEmpty(key) && !_keyIds.TryAdd(key, id))
+                throw new InvalidOperationException($"Stable reference key '{key}' is duplicated.");
+            if (path != "-")
+            {
+                UnityEngine.Object value = AssetDatabase.LoadMainAssetAtPath(path);
+                if (value == null) throw new InvalidOperationException($"Cannot load stable reference {path}.");
+                if (!_objectIds.TryAdd(value, id))
+                    throw new InvalidOperationException($"Stable reference object {path} is duplicated.");
+            }
+        }
+
+        public StableContentId Self(uint id, string key, string field)
+        {
+            StableContentId resolved = Key(key, field, allowEmpty: false);
+            if (resolved.Value != id)
+                throw new InvalidOperationException(
+                    $"{field} resolves to {resolved.Value}, but inventory row is {id}.");
+            return resolved;
+        }
+
+        public StableContentId Key(string key, string field, bool allowEmpty)
+        {
+            if (allowEmpty && string.IsNullOrEmpty(key)) return default;
+            if (string.IsNullOrEmpty(key) || !_keyIds.TryGetValue(key, out uint id))
+                throw new InvalidOperationException($"{field}: unregistered stable key '{key}'.");
+            return new StableContentId(id);
+        }
+
+        public StableContentId Object(UnityEngine.Object value, string field)
+        {
+            if (value == null || !_objectIds.TryGetValue(value, out uint id))
+                throw new InvalidOperationException($"{field}: object has no stable content ID.");
+            return new StableContentId(id);
+        }
+    }
+
+    internal sealed class CanonicalSchemaRegistry
+    {
+        readonly struct Field
+        {
+            public readonly Type Owner;
+            public readonly string Path;
+            public readonly string Class;
+            public readonly string Encoding;
+            public Field(Type owner, string path, string @class, string encoding)
+            { Owner = owner; Path = path; Class = @class; Encoding = encoding; }
+        }
+
+        readonly List<Field> _fields;
+        readonly Dictionary<string, List<Field>> _settings;
+
+        CanonicalSchemaRegistry(List<Field> fields, Dictionary<string, List<Field>> settings)
+        { _fields = fields; _settings = settings; }
+
+        public static CanonicalSchemaRegistry Load(string fieldsPath, string settingsPath)
+        {
+            Type[] allTypes = AppDomain.CurrentDomain.GetAssemblies()
+                .SelectMany(a => { try { return a.GetTypes(); } catch { return Array.Empty<Type>(); } })
+                .ToArray();
+            var byName = allTypes.GroupBy(t => t.Name).ToDictionary(g => g.Key, g => g.ToArray());
+            var fields = new List<Field>();
+            foreach (string[] c in ContentManifestForge.ReadTsv(fieldsPath, 5))
+            {
+                if (!byName.TryGetValue(c[0], out Type[] matches) || matches.Length != 1)
+                    throw new InvalidOperationException($"{fieldsPath}: owner type '{c[0]}' is absent/ambiguous.");
+                ValidateClass(c[2], fieldsPath);
+                fields.Add(new Field(matches[0], c[1], c[2], c[3]));
+            }
+
+            var settings = new Dictionary<string, List<Field>>(StringComparer.Ordinal);
+            foreach (string[] c in ContentManifestForge.ReadTsv(settingsPath, 5))
+            {
+                ValidateClass(c[2], settingsPath);
+                if (!settings.TryGetValue(c[0], out List<Field> list))
+                    settings.Add(c[0], list = new List<Field>());
+                list.Add(new Field(typeof(UnityEngine.Object), c[1], c[2], c[3]));
+            }
+            return new CanonicalSchemaRegistry(fields, settings);
+        }
+
+        static void ValidateClass(string value, string source)
+        {
+            if (value != "sim" && value != "presentation" && value != "inert")
+                throw new InvalidOperationException($"{source}: invalid field class '{value}'.");
+        }
+
+        public byte[] SerializeObject(UnityEngine.Object value, uint selfId,
+                                      StableReferenceRegistry references)
+        {
+            Type actual = value.GetType();
+            List<Field> schema = _fields.Where(f => f.Owner.IsAssignableFrom(actual)).ToList();
+            if (schema.Count == 0)
+                throw new InvalidOperationException($"{actual.FullName} has no canonical field schema.");
+            return Serialize(new SerializedObject(value), schema, selfId, references, value.name);
+        }
+
+        public byte[] SerializeProjectSettings(string path, StableReferenceRegistry references)
+        {
+            if (!_settings.TryGetValue(path, out List<Field> schema))
+                throw new InvalidOperationException($"{path} has no project-settings schema.");
+            UnityEngine.Object[] objects = InternalEditorUtility.LoadSerializedFileAndForget(path);
+            if (objects == null || objects.Length != 1)
+                throw new InvalidOperationException($"{path}: expected exactly one settings object.");
+            try { return Serialize(new SerializedObject(objects[0]), schema, 0, references, path); }
+            finally { foreach (UnityEngine.Object o in objects) UnityEngine.Object.DestroyImmediate(o); }
+        }
+
+        public byte[] SerializeNetworkPrefab(string path, uint selfId,
+                                             StableReferenceRegistry references)
+        {
+            GameObject root = PrefabUtility.LoadPrefabContents(path);
+            try
+            {
+                var writer = new CanonicalContentWriter();
+                // Numeric layer and active state affect collision/query eligibility.
+                writer.Int32(root.layer).Bool(root.activeSelf);
+                Component[] components = root.GetComponentsInChildren<Component>(true);
+                var seenComponentSchemas = new HashSet<ushort>();
+                var encodedComponents = new List<(ushort id, byte[] payload)>();
+                foreach (Component component in components)
+                {
+                    if (component == null)
+                        throw new InvalidOperationException($"{path}: missing script component.");
+                    Type type = component.GetType();
+                    if (IsPresentationComponent(type)) continue;
+                    ushort componentSchemaId = ComponentSchemaId(type);
+                    if (!seenComponentSchemas.Add(componentSchemaId))
+                        throw new InvalidOperationException(
+                            $"{path}: component schema {componentSchemaId} occurs more than once; " +
+                            "add explicit per-component stable instance IDs before hashing it.");
+                    List<Field> schema = _fields.Where(f => f.Owner.IsAssignableFrom(type)).ToList();
+                    if (schema.Count == 0 && !IsDeclaredEmptyComponent(type))
+                        throw new InvalidOperationException(
+                            $"{path}: component {type.FullName} is not classified; refusing partial hash.");
+                    byte[] payload = Serialize(
+                        new SerializedObject(component), schema, selfId, references,
+                        path + ":" + type.FullName);
+                    encodedComponents.Add((componentSchemaId, payload));
+                }
+                encodedComponents.Sort((a, b) => a.id.CompareTo(b.id));
+                writer.UInt16(checked((ushort)encodedComponents.Count));
+                foreach ((ushort id, byte[] payload) item in encodedComponents)
+                {
+                    writer.UInt16(item.id).UInt32(checked((uint)item.payload.Length));
+                    foreach (byte b in item.payload) writer.Byte(b);
+                }
+                return writer.ToArray();
+            }
+            finally { PrefabUtility.UnloadPrefabContents(root); }
+        }
+
+        static bool IsPresentationComponent(Type type)
+        {
+            // Exact classes only: adding a new type never inherits an accidental exemption.
+            string n = type.FullName;
+            if (typeof(Transform).IsAssignableFrom(type) ||
+                typeof(Renderer).IsAssignableFrom(type) ||
+                typeof(MeshFilter).IsAssignableFrom(type) ||
+                typeof(ParticleSystem).IsAssignableFrom(type) ||
+                typeof(Animator).IsAssignableFrom(type) ||
+                typeof(AudioSource).IsAssignableFrom(type) ||
+                typeof(Camera).IsAssignableFrom(type) || typeof(Light).IsAssignableFrom(type))
+                return true;
+            return n == "UnityEngine.MeshRenderer" || n == "UnityEngine.MeshFilter" ||
+                   n == "UnityEngine.SkinnedMeshRenderer" || n == "UnityEngine.Animator" ||
+                   n == "UnityEngine.AudioSource" || n == "UnityEngine.Camera" ||
+                   n == "UnityEngine.Light" ||
+                   n == "Tarsiege.RibbonTrail" || n == "Tarsiege.PlayerAnimationDriver" ||
+                   n == "Tarsiege.CameraModeController" || n == "Tarsiege.ViewmodelController" ||
+                   n == "Tarsiege.ArmorVisualController" || n == "Tarsiege.JetpackMotionState" ||
+                   n == "Tarsiege.JetpackVisualController" || n == "Tarsiege.CameraDirector" ||
+                   n == "Unity.Cinemachine.CinemachineCamera" ||
+                   n == "Unity.Cinemachine.CinemachineFollow" ||
+                   n == "Unity.Cinemachine.CinemachineHardLookAt";
+        }
+
+        static ushort ComponentSchemaId(Type type)
+        {
+            // Permanent protocol vocabulary; values are append-only.
+            switch (type.FullName)
+            {
+                case "Tarsiege.Networking.NetworkEntityPolicyAuthoring": return 100;
+                case "Tarsiege.GroundProbe": return 110;
+                case "Tarsiege.EnergyPool": return 111;
+                case "Tarsiege.Health": return 112;
+                case "Tarsiege.PlayerMotor": return 113;
+                case "Tarsiege.PlayerAvatar": return 114;
+                case "Tarsiege.AmmoInventory": return 115;
+                case "Tarsiege.InteractionProbe": return 116;
+                case "Tarsiege.TargetableEntity": return 117;
+                case "Tarsiege.WeaponController": return 118;
+                case "Tarsiege.PlayerInputRelay": return 119;
+                case "UnityEngine.CharacterController": return 120;
+                case "Unity.Netcode.NetworkObject": return 121;
+                case "Unity.Netcode.Components.NetworkTransform": return 122;
+                case "Tarsiege.Networking.NetworkPlayerOwnership": return 123;
+                case "Tarsiege.PackController": return 124;
+                default: throw new InvalidOperationException(
+                    $"Network prefab component {type.FullName} has no stable component-schema ID.");
+            }
+        }
+
+        static bool IsDeclaredEmptyComponent(Type type) =>
+            type.FullName == "Tarsiege.PackController";
+
+        static byte[] Serialize(SerializedObject obj, IReadOnlyList<Field> schema, uint selfId,
+                                StableReferenceRegistry references, string context)
+        {
+            var byPath = new Dictionary<string, Field>(StringComparer.Ordinal);
+            foreach (Field f in schema)
+                if (!byPath.TryAdd(f.Path, f))
+                    throw new InvalidOperationException($"{context}: duplicate schema path {f.Path}.");
+
+            // Audit first. Only Unity's structural m_Script property is implicitly ignored.
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            SerializedProperty cursor = obj.GetIterator();
+            bool descend = true;
+            while (cursor.NextVisible(descend))
+            {
+                descend = false;
+                if (cursor.propertyPath == "m_Script") continue;
+                if (!byPath.ContainsKey(cursor.propertyPath) && !HasClassifiedAncestor(cursor.propertyPath, byPath))
+                    throw new InvalidOperationException(
+                        $"{context}: serialized property '{cursor.propertyPath}' is unclassified.");
+            }
+
+            var writer = new CanonicalContentWriter();
+            foreach (Field field in schema)
+            {
+                SerializedProperty p = obj.FindProperty(field.Path);
+                if (p == null) throw new InvalidOperationException($"{context}: missing '{field.Path}'.");
+                if (!seen.Add(field.Path)) throw new InvalidOperationException($"{context}: duplicate '{field.Path}'.");
+                if (field.Class != "sim") continue;
+                WriteProperty(writer, p, field.Encoding, selfId, references, context);
+            }
+            return writer.ToArray();
+        }
+
+        static bool HasClassifiedAncestor(string path, Dictionary<string, Field> fields)
+        {
+            int dot = path.IndexOf('.');
+            string root = dot < 0 ? path : path.Substring(0, dot);
+            return fields.ContainsKey(root);
+        }
+
+        static void WriteProperty(CanonicalContentWriter w, SerializedProperty p, string encoding,
+                                  uint selfId, StableReferenceRegistry refs, string context)
+        {
+            string field = context + "." + p.propertyPath;
+            switch (encoding)
+            {
+                case "f32": w.Float32(p.floatValue, field); return;
+                case "i32": w.Int32(p.intValue); return;
+                case "u32": w.UInt32(unchecked((uint)p.longValue)); return;
+                case "bool": w.Bool(p.boolValue); return;
+                case "enum32": w.Int32(p.enumValueIndex); return;
+                case "self_stable_id": w.StableId(refs.Self(selfId, p.stringValue, field)); return;
+                case "stable_id_ref":
+                    w.StableId(p.propertyType == SerializedPropertyType.ObjectReference
+                        ? refs.Object(p.objectReferenceValue, field)
+                        : refs.Key(p.stringValue, field, false)); return;
+                case "stable_id_ref_or_zero":
+                    StableContentId optional = refs.Key(p.stringValue, field, true);
+                    w.UInt32(optional.Value); return;
+                case "stable_id_set":
+                    var ids = new List<StableContentId>(p.arraySize);
+                    for (int i = 0; i < p.arraySize; i++)
+                        ids.Add(refs.Key(p.GetArrayElementAtIndex(i).stringValue, field, false));
+                    w.StableIdSet(ids); return;
+                case "vec3f":
+                    Vector3 v = p.vector3Value;
+                    w.Float32(v.x, field + ".x").Float32(v.y, field + ".y")
+                        .Float32(v.z, field + ".z"); return;
+                case "transform_trs_ref": WriteTransform(w, p, field, false); return;
+                case "transform_trs_ref_or_zero": WriteTransform(w, p, field, true); return;
+                case "physics_material_or_zero": WritePhysicsMaterial(w, p, field); return;
+                case "boundsf":
+                    Bounds bounds = p.boundsValue;
+                    WriteVector(w, bounds.center, field + ".center");
+                    WriteVector(w, bounds.extents, field + ".extents"); return;
+                case "rational_time":
+                    SerializedProperty count = p.FindPropertyRelative("m_Count");
+                    SerializedProperty rate = p.FindPropertyRelative("m_Rate");
+                    SerializedProperty numerator = rate?.FindPropertyRelative("m_Numerator");
+                    SerializedProperty denominator = rate?.FindPropertyRelative("m_Denominator");
+                    if (count == null || numerator == null || denominator == null)
+                        throw new InvalidOperationException($"{field}: unsupported Unity rational layout.");
+                    w.UInt64(unchecked((ulong)count.longValue))
+                        .UInt64(unchecked((ulong)numerator.longValue))
+                        .UInt64(unchecked((ulong)denominator.longValue)); return;
+                case "bytes":
+                    WriteBytes(w, p, field); return;
+                default:
+                    throw new InvalidOperationException($"{field}: unsupported encoding '{encoding}'.");
+            }
+        }
+
+        static void WriteTransform(CanonicalContentWriter w, SerializedProperty p,
+                                   string field, bool optional)
+        {
+            Transform t = p.objectReferenceValue as Transform;
+            if (t == null)
+            {
+                if (!optional) throw new InvalidOperationException($"{field}: transform is missing.");
+                w.Bool(false); return;
+            }
+            w.Bool(true);
+            WriteVector(w, t.position, field + ".position");
+            Quaternion q = t.rotation;
+            w.Float32(q.x, field + ".rotation.x").Float32(q.y, field + ".rotation.y")
+                .Float32(q.z, field + ".rotation.z").Float32(q.w, field + ".rotation.w");
+            WriteVector(w, t.lossyScale, field + ".scale");
+        }
+
+        internal static void WriteVector(CanonicalContentWriter w, Vector3 value, string field) =>
+            w.Float32(value.x, field + ".x").Float32(value.y, field + ".y")
+                .Float32(value.z, field + ".z");
+
+        internal static void WritePhysicsMaterial(CanonicalContentWriter w,
+                                                  SerializedProperty p, string field)
+        {
+            UnityEngine.Object material = p.objectReferenceValue;
+            w.Bool(material != null);
+            if (material == null) return;
+            var so = new SerializedObject(material);
+            string[] names = { "m_DynamicFriction", "m_StaticFriction", "m_Bounciness" };
+            foreach (string name in names)
+            {
+                SerializedProperty value = so.FindProperty(name);
+                if (value == null) throw new InvalidOperationException($"{field}: material lacks {name}.");
+                w.Float32(value.floatValue, field + "." + name);
+            }
+            string[] combines = { "m_FrictionCombine", "m_BounceCombine" };
+            foreach (string name in combines)
+            {
+                SerializedProperty value = so.FindProperty(name);
+                if (value == null) throw new InvalidOperationException($"{field}: material lacks {name}.");
+                w.Int32(value.enumValueIndex);
+            }
+        }
+
+        static void WriteBytes(CanonicalContentWriter w, SerializedProperty p, string field)
+        {
+            if (p.propertyType == SerializedPropertyType.String)
+            {
+                string hex = p.stringValue;
+                if ((hex.Length & 1) != 0)
+                    throw new InvalidOperationException($"{field}: odd-length hex byte string.");
+                w.UInt32(checked((uint)(hex.Length / 2)));
+                for (int i = 0; i < hex.Length; i += 2)
+                {
+                    if (!byte.TryParse(hex.Substring(i, 2), NumberStyles.HexNumber,
+                                       CultureInfo.InvariantCulture, out byte value))
+                        throw new InvalidOperationException($"{field}: invalid hex byte string.");
+                    w.Byte(value);
+                }
+                return;
+            }
+            if (!p.isArray) throw new InvalidOperationException($"{field}: expected byte array.");
+            w.UInt32(checked((uint)p.arraySize));
+            for (int i = 0; i < p.arraySize; i++)
+                w.Byte(checked((byte)p.GetArrayElementAtIndex(i).intValue));
+        }
+    }
+}
+#endif

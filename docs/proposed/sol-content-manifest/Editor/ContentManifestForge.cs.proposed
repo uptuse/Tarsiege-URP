@@ -1,0 +1,250 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using Tarsiege.Simulation;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+
+namespace Tarsiege.Editor.Build
+{
+    /// <summary>
+    /// Generates runtime C# and a reviewable golden from Unity's deserialized object
+    /// model. Raw .asset/.prefab/.unity YAML bytes are never part of the hash.
+    /// </summary>
+    public static class ContentManifestForge
+    {
+        const string InventoryPath = "Tools/boundary/a2/content-manifest.tsv";
+        const string NetworkPrefabsPath = "Tools/boundary/a2/network-prefabs.tsv";
+        const string FieldSchemaPath = "Tools/boundary/a2/canonical-fields.tsv";
+        const string SettingsSchemaPath = "Tools/boundary/a2/project-settings-fields.tsv";
+        const string StableReferencesPath = "Tools/boundary/a2/stable-references.tsv";
+        const string GeneratedPath =
+            "Assets/Scripts/Runtime/Simulation/GeneratedSimulationContentData.cs";
+        const string GoldenPath = "Tools/boundary/a2/golden/simulation-content.tsv";
+
+        readonly struct Row
+        {
+            public readonly uint Id;
+            public readonly string Kind;
+            public readonly ushort Schema;
+            public readonly string Path;
+            public Row(uint id, string kind, ushort schema, string path)
+            { Id = id; Kind = kind; Schema = schema; Path = path; }
+        }
+
+        readonly struct Built
+        {
+            public readonly Row Source;
+            public readonly SimulationContentKind Kind;
+            public readonly byte[] Payload;
+            public Built(Row source, SimulationContentKind kind, byte[] payload)
+            { Source = source; Kind = kind; Payload = payload; }
+        }
+
+        [MenuItem("Tarsiege/Build/Simulation Content/Verify")]
+        public static void VerifyMenu() => Verify();
+
+        [MenuItem("Tarsiege/Build/Simulation Content/Update Golden")]
+        public static void UpdateGoldenMenu() => UpdateGolden();
+
+        // CI: -batchmode -quit -executeMethod
+        // Tarsiege.Editor.Build.ContentManifestForge.Verify
+        public static void Verify()
+        {
+            BuildOutputs(out string source, out string golden);
+            RequireExact(GeneratedPath, source);
+            RequireExact(GoldenPath, golden);
+            Debug.Log("[ContentManifest] VERIFY PASS");
+        }
+
+        // The update is deliberately a separate entry point so ordinary CI cannot bless drift.
+        public static void UpdateGolden()
+        {
+            BuildOutputs(out string source, out string golden);
+            WriteAtomic(GeneratedPath, source);
+            WriteAtomic(GoldenPath, golden);
+            AssetDatabase.ImportAsset(GeneratedPath, ImportAssetOptions.ForceUpdate);
+            Debug.Log("[ContentManifest] UPDATE PASS; review generated C# and golden TSV.");
+        }
+
+        internal static byte[] BuildObjectPayloadForTests(
+            UnityEngine.Object value, uint selfId)
+        {
+            StableReferenceRegistry references = StableReferenceRegistry.Load(
+                InventoryPath, NetworkPrefabsPath, StableReferencesPath);
+            CanonicalSchemaRegistry schema = CanonicalSchemaRegistry.Load(
+                FieldSchemaPath, SettingsSchemaPath);
+            return schema.SerializeObject(value, selfId, references);
+        }
+
+        static void BuildOutputs(out string source, out string golden)
+        {
+            List<Row> rows = ReadInventory(InventoryPath);
+            List<Row> networkRows = ReadNetworkPrefabs(NetworkPrefabsPath);
+            rows.AddRange(networkRows);
+            StableReferenceRegistry references = StableReferenceRegistry.Load(
+                InventoryPath, NetworkPrefabsPath, StableReferencesPath);
+            var schema = CanonicalSchemaRegistry.Load(FieldSchemaPath, SettingsSchemaPath);
+
+            var seen = new HashSet<uint>();
+            var built = new List<Built>(rows.Count);
+            foreach (Row row in rows.OrderBy(r => r.Id))
+            {
+                if (row.Id == 0 || !seen.Add(row.Id))
+                    throw new InvalidOperationException($"Duplicate/zero stable ID {row.Id}.");
+                if (!Enum.TryParse(row.Kind, false, out SimulationContentKind kind))
+                    throw new InvalidOperationException(
+                        $"{row.Path}: kind '{row.Kind}' cannot be represented by " +
+                        "SimulationContentKind. Generation fails closed.");
+                if (row.Schema == 0) throw new InvalidOperationException($"{row.Path}: schema 0.");
+                if (!File.Exists(row.Path)) throw new FileNotFoundException(row.Path);
+
+                byte[] payload;
+                if (kind == SimulationContentKind.MapColliderRevision)
+                    payload = CanonicalMapColliderSerializer.Serialize(row.Path);
+                else if (row.Path.StartsWith("ProjectSettings/", StringComparison.Ordinal))
+                    payload = schema.SerializeProjectSettings(row.Path, references);
+                else if (kind == SimulationContentKind.NetworkPrefab)
+                    payload = schema.SerializeNetworkPrefab(row.Path, row.Id, references);
+                else
+                {
+                    UnityEngine.Object asset = AssetDatabase.LoadMainAssetAtPath(row.Path);
+                    if (asset == null)
+                        throw new InvalidOperationException($"Unity could not load {row.Path}.");
+                    payload = schema.SerializeObject(asset, row.Id, references);
+                }
+                built.Add(new Built(row, kind, payload));
+            }
+
+            var builder = new SimulationContentManifestBuilder();
+            foreach (Built item in built)
+                builder.Add(new SimulationContentEntry(
+                    new StableContentId(item.Source.Id), item.Kind,
+                    item.Source.Schema, item.Payload));
+            SimulationContentManifest manifest = builder.Build();
+            if (manifest.Entries.Count == 0 || manifest.Hash == default(ContentHash256))
+                throw new InvalidOperationException("A complete manifest must be nonempty/nonzero.");
+
+            source = EmitRuntimeSource(built, manifest.Hash);
+            golden = EmitGolden(built, manifest.Hash);
+        }
+
+        static List<Row> ReadInventory(string path)
+        {
+            var rows = new List<Row>();
+            foreach (string[] c in ReadTsv(path, 4))
+                rows.Add(new Row(ParseUInt(c[0], path), c[1], ParseUShort(c[2], path), c[3]));
+            return rows;
+        }
+
+        static List<Row> ReadNetworkPrefabs(string path)
+        {
+            var rows = new List<Row>();
+            foreach (string[] c in ReadTsv(path, 10))
+                rows.Add(new Row(ParseUInt(c[1], path), "NetworkPrefab", 1, c[0]));
+            return rows;
+        }
+
+        internal static IEnumerable<string[]> ReadTsv(string path, int columns)
+        {
+            if (!File.Exists(path)) throw new FileNotFoundException(path);
+            bool skippedHeader = false;
+            foreach (string raw in File.ReadAllLines(path, Encoding.UTF8))
+            {
+                if (string.IsNullOrWhiteSpace(raw) || raw.StartsWith("#", StringComparison.Ordinal))
+                    continue;
+                string[] cells = raw.Split('\t');
+                if (!skippedHeader) { skippedHeader = true; continue; }
+                if (cells.Length != columns)
+                    throw new InvalidOperationException($"{path}: expected {columns} columns.");
+                yield return cells;
+            }
+            if (!skippedHeader) throw new InvalidOperationException($"{path}: missing header.");
+        }
+
+        static uint ParseUInt(string text, string path) =>
+            uint.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out uint value)
+                ? value : throw new InvalidOperationException($"{path}: invalid uint '{text}'.");
+        static ushort ParseUShort(string text, string path) => checked((ushort)ParseUInt(text, path));
+
+        static string EmitRuntimeSource(IReadOnlyList<Built> entries, ContentHash256 hash)
+        {
+            var s = new StringBuilder(8192);
+            s.AppendLine("// <auto-generated /> DO NOT EDIT; run ContentManifestForge.UpdateGolden.");
+            s.AppendLine("using Tarsiege.Simulation;");
+            s.AppendLine("namespace Tarsiege {");
+            s.AppendLine("internal static class GeneratedSimulationContentData {");
+            s.AppendLine("internal const bool IsComplete = true;");
+            s.Append("internal const int EntryCount = ").Append(entries.Count).AppendLine(";");
+            s.Append("internal static ContentHash256 ExpectedHash => new ContentHash256(")
+                .Append("0x").Append(hash.A.ToString("x16")).Append("UL, 0x")
+                .Append(hash.B.ToString("x16")).Append("UL, 0x")
+                .Append(hash.C.ToString("x16")).Append("UL, 0x")
+                .Append(hash.D.ToString("x16")).AppendLine("UL);");
+            s.AppendLine("internal static void AddEntries(SimulationContentManifestBuilder b) {");
+            foreach (Built e in entries.OrderBy(e => e.Source.Id))
+            {
+                s.Append("b.Add(new SimulationContentEntry(new StableContentId(")
+                    .Append(e.Source.Id).Append("U), SimulationContentKind.").Append(e.Kind)
+                    .Append(", ").Append(e.Source.Schema).Append(", new byte[] {");
+                for (int i = 0; i < e.Payload.Length; i++)
+                {
+                    if (i != 0) s.Append(',');
+                    s.Append("0x").Append(e.Payload[i].ToString("x2"));
+                }
+                s.AppendLine("}));");
+            }
+            return s.AppendLine("}}}").ToString().Replace("\r\n", "\n");
+        }
+
+        static string EmitGolden(IReadOnlyList<Built> entries, ContentHash256 hash)
+        {
+            var s = new StringBuilder();
+            s.Append("# format=").Append(SimulationContentManifestBuilder.CurrentFormatVersion)
+                .Append(" protocol=").Append(SimulationProtocol.Version)
+                .Append(" rng=").Append(DeterministicRng.AlgorithmVersion)
+                .Append(" hash=").Append(hash).AppendLine();
+            s.AppendLine("stable_id\tkind\tschema_version\tpayload_hex");
+            foreach (Built e in entries.OrderBy(e => e.Source.Id))
+                s.Append(e.Source.Id).Append('\t').Append(e.Kind).Append('\t')
+                    .Append(e.Source.Schema).Append('\t')
+                    .Append(Hex(e.Payload)).AppendLine();
+            return s.ToString().Replace("\r\n", "\n");
+        }
+
+        static string Hex(byte[] bytes)
+        {
+            const string alphabet = "0123456789abcdef";
+            var chars = new char[bytes.Length * 2];
+            for (int i = 0; i < bytes.Length; i++)
+            {
+                chars[i * 2] = alphabet[bytes[i] >> 4];
+                chars[i * 2 + 1] = alphabet[bytes[i] & 15];
+            }
+            return new string(chars);
+        }
+
+        static void RequireExact(string path, string expected)
+        {
+            if (!File.Exists(path) || File.ReadAllText(path, Encoding.UTF8)
+                    .Replace("\r\n", "\n") != expected)
+                throw new InvalidOperationException(
+                    $"{path} is absent or stale. Run UpdateGolden and review the diff.");
+        }
+
+        static void WriteAtomic(string path, string value)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            string temp = path + ".tmp";
+            File.WriteAllText(temp, value, new UTF8Encoding(false));
+            if (File.Exists(path)) File.Replace(temp, path, null);
+            else File.Move(temp, path);
+        }
+    }
+}
+#endif

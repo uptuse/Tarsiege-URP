@@ -1,0 +1,54 @@
+using System;
+using Tarsiege.Simulation;
+
+namespace Tarsiege
+{
+    /// <summary>
+    /// One process-wide composition root for offline, listen-host, client and dedicated
+    /// server. GeneratedSimulationContentData is produced by the Editor forge and is
+    /// compiled into every player; no Resources load, TSV read, or AssetDatabase call
+    /// occurs at runtime.
+    /// </summary>
+    public static class CanonicalSimulationContent
+    {
+        static readonly object Gate = new object();
+        static SimulationContentManifest _manifest;
+
+        public static SimulationContentManifest Manifest
+        {
+            get
+            {
+                if (_manifest != null) return _manifest;
+                lock (Gate)
+                {
+                    if (_manifest == null) _manifest = BuildAndVerify();
+                    return _manifest;
+                }
+            }
+        }
+
+        [UnityEngine.RuntimeInitializeOnLoadMethod(
+            UnityEngine.RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() => _manifest = null;
+
+        static SimulationContentManifest BuildAndVerify()
+        {
+            if (!GeneratedSimulationContentData.IsComplete)
+                throw new InvalidOperationException(
+                    "Generated simulation content is absent or incomplete; refusing to start.");
+
+            var builder = new SimulationContentManifestBuilder();
+            GeneratedSimulationContentData.AddEntries(builder);
+            SimulationContentManifest manifest = builder.Build();
+            if (manifest.Entries.Count != GeneratedSimulationContentData.EntryCount)
+                throw new InvalidOperationException("Generated manifest entry count drifted.");
+            if (manifest.Hash == default(ContentHash256) ||
+                manifest.Hash != GeneratedSimulationContentData.ExpectedHash)
+                throw new InvalidOperationException(
+                    $"Generated manifest hash mismatch: expected " +
+                    $"{GeneratedSimulationContentData.ExpectedHash}, got {manifest.Hash}.");
+            return manifest;
+        }
+    }
+
+}

@@ -1,0 +1,99 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+
+namespace Tarsiege.Simulation
+{
+    /// <summary>
+    /// The only byte encoding permitted for SimulationContentEntry payloads.
+    /// Integers and IEEE-754 bit patterns are little-endian. Strings are length-prefixed
+    /// UTF-8 only for non-identity semantic data; asset references use StableContentId.
+    /// </summary>
+    public sealed class CanonicalContentWriter
+    {
+        readonly List<byte> _bytes = new List<byte>(128);
+
+        public int Length => _bytes.Count;
+        public byte[] ToArray() => _bytes.ToArray();
+
+        public CanonicalContentWriter Byte(byte value)
+        {
+            _bytes.Add(value);
+            return this;
+        }
+
+        public CanonicalContentWriter Bool(bool value) => Byte(value ? (byte)1 : (byte)0);
+
+        public CanonicalContentWriter UInt16(ushort value)
+        {
+            _bytes.Add((byte)value);
+            _bytes.Add((byte)(value >> 8));
+            return this;
+        }
+
+        public CanonicalContentWriter Int32(int value) => UInt32(unchecked((uint)value));
+
+        public CanonicalContentWriter UInt32(uint value)
+        {
+            _bytes.Add((byte)value);
+            _bytes.Add((byte)(value >> 8));
+            _bytes.Add((byte)(value >> 16));
+            _bytes.Add((byte)(value >> 24));
+            return this;
+        }
+
+        public CanonicalContentWriter UInt64(ulong value)
+        {
+            UInt32(unchecked((uint)value));
+            UInt32(unchecked((uint)(value >> 32)));
+            return this;
+        }
+
+        public CanonicalContentWriter Float32(float value, string field)
+        {
+            if (float.IsNaN(value) || float.IsInfinity(value))
+                throw new InvalidOperationException($"{field} is not a finite float.");
+            if (value == 0f) value = 0f; // normalize negative zero
+            return UInt32(unchecked((uint)BitConverter.SingleToInt32Bits(value)));
+        }
+
+        public CanonicalContentWriter Enum32<T>(T value, string field) where T : struct
+        {
+            Type type = typeof(T);
+            if (!type.IsEnum || !Enum.IsDefined(type, value))
+                throw new InvalidOperationException($"{field} is not a declared {type.Name} value.");
+            return Int32(Convert.ToInt32(value));
+        }
+
+        public CanonicalContentWriter StableId(StableContentId id) => UInt32(id.Value);
+
+        public CanonicalContentWriter StableIdSet(IReadOnlyList<StableContentId> values)
+        {
+            if (values == null) throw new ArgumentNullException(nameof(values));
+            var ids = new uint[values.Count];
+            for (int i = 0; i < values.Count; i++) ids[i] = values[i].Value;
+            Array.Sort(ids);
+            UInt32(checked((uint)ids.Length));
+            uint previous = 0;
+            for (int i = 0; i < ids.Length; i++)
+            {
+                if (ids[i] == previous)
+                    throw new InvalidOperationException($"Duplicate stable reference {ids[i]}.");
+                previous = ids[i];
+                UInt32(ids[i]);
+            }
+            return this;
+        }
+
+        public CanonicalContentWriter Utf8Value(string value, string field)
+        {
+            if (value == null) throw new InvalidOperationException($"{field} is null.");
+            if (!value.IsNormalized(NormalizationForm.FormC))
+                throw new InvalidOperationException($"{field} is not Unicode NFC.");
+            byte[] encoded = Encoding.UTF8.GetBytes(value);
+            UInt32(checked((uint)encoded.Length));
+            _bytes.AddRange(encoded);
+            return this;
+        }
+    }
+}

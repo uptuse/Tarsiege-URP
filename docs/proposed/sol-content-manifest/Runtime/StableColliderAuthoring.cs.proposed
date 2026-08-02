@@ -1,0 +1,20 @@
+using System;
+using UnityEngine;
+
+namespace Tarsiege
+{
+    /// <summary>Explicit, permanent identity for every simulation-visible scene collider.</summary>
+    [DisallowMultipleComponent]
+    public sealed class StableColliderAuthoring : MonoBehaviour
+    {
+        [Serializable]
+        public struct Binding
+        {
+            [Min(1)] public uint stableColliderId;
+            public Collider collider;
+        }
+
+        [SerializeField] Binding[] bindings = Array.Empty<Binding>();
+        public ReadOnlySpan<Binding> Bindings => bindings;
+    }
+}

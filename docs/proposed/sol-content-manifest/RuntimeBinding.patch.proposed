@@ -1,0 +1,46 @@
+Apply after the proposed runtime/editor files are placed in their matching Assets paths.
+Scene changes are intentionally not represented as YAML: add SimulationSessionContentBinder
+beside SimulationHostBootstrap in TarsiegeSandbox through Unity MCP.
+
+diff --git a/Assets/Scripts/Networking/Bootstrap/NetworkSessionController.cs b/Assets/Scripts/Networking/Bootstrap/NetworkSessionController.cs
+--- a/Assets/Scripts/Networking/Bootstrap/NetworkSessionController.cs
++++ b/Assets/Scripts/Networking/Bootstrap/NetworkSessionController.cs
+@@
+ using UnityEngine;
++using Tarsiege;
+@@
+         bool _explicitShutdown;
++        ContentCompatibilityApproval _contentApproval;
+@@
+             _manager = GetComponent<NetworkManager>();
+             _transport = GetComponent<UnityTransport>();
++            // Fail before transport startup if generated content is absent/stale.
++            _contentApproval = ContentCompatibilityApproval.Install(
++                _manager, CanonicalSimulationContent.Manifest);
+@@
+         bool CanStart(SessionRole requestedRole)
+         {
++            if (CanonicalSimulationContent.Manifest.Hash == default(Tarsiege.Simulation.ContentHash256))
++                throw new InvalidOperationException("A network role cannot start with a zero content hash.");
+
+diff --git a/Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs b/Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs
+--- a/Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs
++++ b/Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs
+@@
+             if (executionMode == SimulationExecutionMode.Live &&
+                 canonicalManifest.Entries.Count == 0)
+@@
+                     nameof(canonicalManifest));
++            if (executionMode == SimulationExecutionMode.Live &&
++                canonicalManifest.Hash == default(ContentHash256))
++                throw new ArgumentException(
++                    "A live session cannot use an all-zero content hash.",
++                    nameof(canonicalManifest));
+
+The same CanonicalSimulationContent.Manifest instance is now consumed by:
+  * offline SimulationSessionContentBinder;
+  * dedicated server/listen host SimulationSessionContentBinder;
+  * client SimulationSessionContentBinder;
+  * server approval expected hash; and
+  * client approval payload.
+No role has a fallback, partial builder, Resources scan, or zero hash.

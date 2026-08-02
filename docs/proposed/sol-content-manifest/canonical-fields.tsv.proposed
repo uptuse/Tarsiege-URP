@@ -1,0 +1,286 @@
+# Owner types are merged base-to-derived. Every visible serialized property must be
+# listed as sim, presentation, or inert; anything else aborts generation.
+# owner_type<TAB>property_path<TAB>class<TAB>encoding<TAB>note
+owner_type	property_path	class	encoding	note
+ArmorDefinition	displayName	presentation	-	localized/player-facing label
+ArmorDefinition	mass	sim	f32	body mass
+ArmorDefinition	maxHealth	sim	f32	starting/max health
+ArmorDefinition	capsuleRadius	sim	f32	collision shape
+ArmorDefinition	capsuleHeight	sim	f32	collision shape
+ArmorDefinition	eyeHeight	sim	f32	aim/view origin
+ArmorDefinition	stepOffset	sim	f32	controller collision traversal
+ArmorDefinition	energyCapacity	sim	f32	energy state bound
+ArmorDefinition	energyRegen	sim	f32	energy rate
+ArmorDefinition	jetThrust	sim	f32	movement
+ArmorDefinition	jetEnergyDrain	sim	f32	movement resource cost
+ArmorDefinition	jetDirectionalFactor	sim	f32	movement
+ArmorDefinition	diveEnergyDrain	inert	-	legacy value not read by gameplay
+ArmorDefinition	runSpeed	sim	f32	movement
+ArmorDefinition	groundAccel	sim	f32	movement
+ArmorDefinition	groundFriction	sim	f32	movement
+ArmorDefinition	airAccel	sim	f32	movement
+ArmorDefinition	skiFriction	sim	f32	movement
+ArmorDefinition	absoluteSpeedCap	sim	f32	movement
+ArmorDefinition	landingSoftCap	sim	f32	damage threshold
+ArmorDefinition	weaponSlots	sim	i32	loadout legality
+ArmorDefinition	forbiddenWeapons	sim	stable_id_set	resolve each weapon name through manifest inventory
+PackDefinition	displayName	presentation	-	player-facing label
+PackDefinition	packId	sim	self_stable_id	must resolve to this row; never emit the string
+PackDefinition	kind	sim	enum32	pack behavior branch
+PackDefinition	energyDrainPerSecond	sim	f32	resource cost
+PackDefinition	deployPrefabName	sim	stable_id_ref	resolve through gameplay-prefabs registry
+PackDefinition	maxDeployed	sim	i32	spawn cap
+PackDefinition	passiveEffect	sim	enum32	behavior branch
+PackDefinition	param1	sim	f32	effect parameter
+PackDefinition	param2	sim	f32	effect parameter
+WeaponDefinition	displayName	presentation	-	player-facing label
+WeaponDefinition	weaponId	sim	self_stable_id	must resolve to this row; never emit the string
+WeaponDefinition	reticleId	presentation	-	HUD only
+WeaponDefinition	fireInterval	sim	f32	fire cadence
+WeaponDefinition	energyCostPerShot	sim	f32	resource cost
+WeaponDefinition	ammoType	sim	stable_id_ref_or_zero	resolve through ammo-types registry
+WeaponDefinition	maxAmmo	sim	i32	ammo cap
+WeaponDefinition	ammoPerShot	sim	i32	resource cost
+WeaponDefinition	viewmodelId	presentation	-	viewmodel only
+WeaponDefinition	inheritFactor	sim	f32	projectile initial velocity
+WeaponDefinition	muzzleFlashPrefab	presentation	-	VFX only
+WeaponDefinition	fireSound	presentation	-	audio only
+ProjectileWeaponDef	damage	sim	f32	damage
+ProjectileWeaponDef	splashRadius	sim	f32	damage query
+ProjectileWeaponDef	impulseNs	sim	f32	impulse
+ProjectileWeaponDef	muzzleSpeed	sim	f32	projectile integration
+ProjectileWeaponDef	projectileGravity	sim	f32	projectile integration
+ProjectileWeaponDef	lifetime	sim	f32	lifecycle
+ProjectileWeaponDef	bounces	sim	i32	collision lifecycle
+ProjectileWeaponDef	bounciness	sim	f32	collision response
+ProjectileWeaponDef	fuseSeconds	sim	f32	lifecycle
+ProjectileWeaponDef	projectileRadius	sim	f32	collision query
+ProjectileWeaponDef	sticky	sim	bool	collision response
+ProjectileWeaponDef	damageType	sim	enum32	damage branch
+ProjectileWeaponDef	projectilePrefabName	sim	stable_id_ref	resolve through gameplay-prefabs registry
+ProjectileWeaponDef	automatic	sim	bool	input cadence
+ProjectileWeaponDef	homing	sim	bool	behavior branch
+ProjectileWeaponDef	homingTurnRate	sim	f32	homing integration
+ProjectileWeaponDef	homingAccel	sim	f32	homing integration
+ProjectileWeaponDef	maxSpeed	sim	f32	homing integration
+HitscanWeaponDef	damage	sim	f32	damage
+HitscanWeaponDef	damageType	sim	enum32	damage branch
+HitscanWeaponDef	impulseNs	sim	f32	impulse
+HitscanWeaponDef	range	sim	f32	hit query
+HitscanWeaponDef	pelletCount	sim	i32	query count
+HitscanWeaponDef	automatic	sim	bool	input cadence
+HitscanWeaponDef	spinupSeconds	sim	f32	fire gate
+HitscanWeaponDef	spreadDegrees	sim	f32	hit query
+HitscanWeaponDef	spreadBloomPerSecond	sim	f32	hit query
+HitscanWeaponDef	spreadDecayPerSecond	sim	f32	hit query
+HitscanWeaponDef	maxSpreadDegrees	sim	f32	hit query
+HitscanWeaponDef	energyScaled	sim	bool	damage branch
+HitscanWeaponDef	minEnergyToFire	sim	f32	fire gate
+HitscanWeaponDef	backstab	sim	bool	damage branch
+HitscanWeaponDef	tracerFxName	presentation	-	VFX only
+HitscanWeaponDef	impactFxName	presentation	-	VFX only
+BeamWeaponDef	mode	sim	enum32	behavior branch
+BeamWeaponDef	range	sim	f32	hit query
+BeamWeaponDef	energyDrainPerSecond	sim	f32	resource cost
+BeamWeaponDef	beamRadius	sim	f32	hit query
+BeamWeaponDef	beamColor	presentation	-	VFX only
+BeamWeaponDef	healPerSecond	sim	f32	health mutation
+BeamWeaponDef	selfHealPerSecond	sim	f32	health mutation
+BeamWeaponDef	targetEnergyDrainPerSecond	sim	f32	energy mutation
+DeployableWeaponDef	deployPrefabName	sim	stable_id_ref	resolve through gameplay-prefabs registry
+DeployableWeaponDef	placeRange	sim	f32	placement query
+DeployableWeaponDef	maxSlopeAngle	sim	f32	placement validation
+DeployableWeaponDef	maxLive	sim	i32	lifecycle cap
+DeployableWeaponDef	clearanceRadius	sim	f32	placement query
+VehicleDefinition	displayName	presentation	-	player-facing label
+VehicleDefinition	vehicleId	sim	self_stable_id	must resolve to this row; never emit the string
+VehicleDefinition	prefabName	sim	stable_id_ref	resolve through gameplay-prefabs registry
+VehicleDefinition	maxHealth	sim	f32	health
+VehicleDefinition	mass	sim	f32	physics
+VehicleDefinition	maxSpeed	sim	f32	movement
+VehicleDefinition	boostMaxSpeed	sim	f32	movement
+VehicleDefinition	thrustAccel	sim	f32	movement
+VehicleDefinition	strafeFactor	sim	f32	movement
+VehicleDefinition	vertUpAccel	sim	f32	movement
+VehicleDefinition	vertDownAccel	sim	f32	movement
+VehicleDefinition	boostAccel	sim	f32	movement
+VehicleDefinition	boostEnergyPerSecond	sim	f32	resource cost
+VehicleDefinition	energyCapacity	sim	f32	resource bound
+VehicleDefinition	energyRegen	sim	f32	resource rate
+VehicleDefinition	pitchYawSpeed	sim	f32	movement
+VehicleDefinition	maxBank	sim	f32	movement
+VehicleDefinition	hoverAssistFullHeight	sim	f32	world query
+VehicleDefinition	hoverAssistFadeHeight	sim	f32	world query
+VehicleDefinition	flares	sim	i32	inventory
+VehicleDefinition	flareCooldown	sim	f32	cadence
+VehicleDefinition	crashDamageK	sim	f32	damage
+VehicleDefinition	crashMinSpeed	sim	f32	damage threshold
+VehicleDefinition	explosionDamage	sim	f32	damage
+VehicleDefinition	explosionRadius	sim	f32	damage query
+TurretBarrelDef	displayName	presentation	-	player-facing label
+TurretBarrelDef	barrelId	sim	self_stable_id	must resolve to this row; never emit the string
+TurretBarrelDef	projectile	sim	stable_id_ref	resolve object through manifest row
+TurretBarrelDef	range	sim	f32	target query
+TurretBarrelDef	fireInterval	sim	f32	cadence
+TurretBarrelDef	energyPerShot	sim	f32	resource cost
+TurretBarrelDef	traverseYawSpeed	sim	f32	aim integration
+TurretBarrelDef	pitchSpeed	sim	f32	aim integration
+TurretBarrelDef	minPitch	sim	f32	aim bound
+TurretBarrelDef	maxPitch	sim	f32	aim bound
+TurretBarrelDef	aimToleranceDegrees	sim	f32	fire gate
+TurretBarrelDef	preference	sim	enum32	target selection
+TurretBarrelDef	preferenceMultiplier	sim	f32	target scoring
+TurretBarrelDef	useBallisticArc	sim	bool	aim branch
+TurretBarrelDef	minRange	sim	f32	target query
+NetworkEntityPolicyAuthoring	stableContentId	sim	self_stable_id	must equal network-prefabs row
+NetworkEntityPolicyAuthoring	authority	sim	enum32	entity policy
+NetworkEntityPolicyAuthoring	simulation	sim	enum32	entity policy
+NetworkEntityPolicyAuthoring	replication	sim	enum32	entity policy
+NetworkEntityPolicyAuthoring	persistence	sim	enum32	entity policy
+NetworkEntityPolicyAuthoring	visibility	sim	enum32	entity policy
+NetworkEntityPolicyAuthoring	lifecycle	sim	enum32	entity policy
+NetworkEntityPolicyAuthoring	relevance	sim	enum32	entity policy
+GroundProbe	probeDistance	sim	f32	grounded decision
+GroundProbe	normalSmoothing	presentation	-	VisualNormal only
+GroundProbe	normalSampleRadius	sim	f32	ground normal query
+PlayerMotor	armor	sim	stable_id_ref	default armor
+PlayerMotor	gravity	sim	f32	movement
+PlayerMotor	jumpSpeed	sim	f32	movement
+PlayerMotor	walkableAngle	sim	f32	movement
+PlayerMotor	overspeedFriction	sim	f32	movement
+PlayerMotor	steepSlideFrictionMult	sim	f32	movement
+PlayerMotor	verticalTerminal	sim	f32	movement
+PlayerMotor	jetDetachGrace	sim	f32	movement
+PlayerMotor	hopGrace	sim	f32	movement
+PlayerMotor	tickRate	inert	-	legacy internal loop bypassed by C1 serial host
+PlayerMotor	maxTicksPerFrame	inert	-	legacy internal loop bypassed by C1 serial host
+PlayerMotor	enableRenderInterpolation	presentation	-	render smoothing only
+PlayerMotor	detachLookahead	sim	f32	movement query
+PlayerMotor	detachClearance	sim	f32	movement query
+PlayerMotor	reattachLockout	sim	f32	movement
+PlayerMotor	surfaceSnapMaxGap	sim	f32	movement query
+PlayerMotor	surfaceSnapDeadband	sim	f32	movement query
+PlayerMotor	skiGripSteep	sim	f32	movement
+PlayerMotor	skiGripFlat	sim	f32	movement
+PlayerMotor	skiGripCurve	sim	f32	movement
+PlayerMotor	skiFloorSpeed	sim	f32	movement
+PlayerMotor	skiFloorWidth	sim	f32	movement
+PlayerMotor	skiGravResidual	sim	f32	movement
+PlayerMotor	skiGravResidualSteep	sim	f32	movement
+PlayerMotor	skiAccelScale	sim	f32	movement
+PlayerMotor	skiWishdirPush	sim	f32	movement
+PlayerMotor	skiCleanlineGripRelief	sim	f32	movement
+PlayerMotor	skiExitGrace	sim	f32	movement
+PlayerMotor	skiExitFriction	sim	f32	movement
+PlayerMotor	carveTurnRate	sim	f32	movement
+PlayerMotor	carveLatAccel	sim	f32	movement
+PlayerMotor	carvePumpGain	sim	f32	movement
+PlayerMotor	carveMinSpeed	sim	f32	movement
+PlayerMotor	jetForwardAccel	sim	f32	movement
+PlayerMotor	jetForwardSoftCap	sim	f32	movement
+PlayerMotor	jetVerticalSoftCap	sim	f32	movement
+PlayerMotor	airControlSpeed	sim	f32	movement
+PlayerMotor	airControlMultiplier	sim	f32	movement
+PlayerMotor	dragFreeSpeed	sim	f32	movement
+PlayerMotor	airDrag	sim	f32	movement
+PlayerMotor	diveGravityMult	sim	f32	movement
+PlayerMotor	diveRampTime	sim	f32	movement
+PlayerMotor	diveSteerRate	sim	f32	movement
+PlayerMotor	diveTraverse	sim	f32	movement
+PlayerMotor	diveLookahead	sim	f32	movement query
+PlayerMotor	diveProbeUp	sim	f32	movement query
+PlayerMotor	diveProbeDown	sim	f32	movement query
+PlayerMotor	landingRedirectEfficiency	sim	f32	movement
+PlayerMotor	landingRedirectMaxSin	sim	f32	movement
+PlayerMotor	landingRedirectMinSpeed	sim	f32	movement
+PlayerMotor	landingRedirectMinImpact	sim	f32	movement
+EnergyPool	capacity	sim	f32	initial resource bound
+EnergyPool	regenPerSecond	sim	f32	resource rate
+EnergyPool	emptyRegenDelay	sim	f32	resource timing
+EnergyPool	drainRegenDelay	sim	f32	resource timing
+EnergyPool	regenMultiplier	sim	f32	initial resource multiplier
+Health	maxHealth	sim	f32	initial state
+Health	team	sim	enum32	initial authority/team state
+Health	category	sim	enum32	damage routing
+Health	displayName	presentation	-	kill-feed label
+Health	destroyOnDeath	sim	bool	lifecycle
+AmmoInventory	capMultiplier	sim	f32	initial ammo capacity multiplier
+PlayerAvatar	team	sim	enum32	initial team
+PlayerAvatar	cameraRig	sim	transform_trs_ref	also becomes InteractionProbe query origin
+PlayerAvatar	motor	inert	-	runtime cache
+PlayerAvatar	relay	inert	-	runtime cache
+PlayerAvatar	energy	inert	-	runtime cache
+PlayerAvatar	health	inert	-	runtime cache
+PlayerAvatar	weapons	inert	-	runtime cache
+PlayerAvatar	packs	inert	-	runtime cache
+PlayerAvatar	ammo	inert	-	runtime cache
+PlayerAvatar	interaction	inert	-	runtime cache
+PlayerAvatar	targetable	inert	-	runtime cache
+InteractionProbe	range	sim	f32	interaction query range
+InteractionProbe	viewOrigin	sim	transform_trs_ref_or_zero	explicit origin; zero means PlayerAvatar cameraRig fallback
+TargetableEntity	team	sim	enum32	initial targeting team
+TargetableEntity	kind	sim	enum32	target selection
+TargetableEntity	aimOffset	sim	vec3f	aim point
+WeaponController	muzzle	sim	transform_trs_ref	projectile/raycast origin
+PlayerInputRelay	lookSensitivity	presentation	-	local input preference; server receives resulting yaw/pitch
+CharacterController	m_Material	sim	physics_material_or_zero	collision response
+CharacterController	m_IncludeLayers.m_Bits	sim	i32	collision filter override
+CharacterController	m_ExcludeLayers.m_Bits	sim	i32	collision filter override
+CharacterController	m_LayerOverridePriority	sim	i32	collision filter override
+CharacterController	m_ProvidesContacts	sim	bool	contact availability
+CharacterController	m_Enabled	sim	bool	initial collision availability
+CharacterController	m_Height	sim	f32	collision shape; later overwritten by armor
+CharacterController	m_Radius	sim	f32	collision shape; later overwritten by armor
+CharacterController	m_SlopeLimit	sim	f32	collision traversal
+CharacterController	m_StepOffset	sim	f32	collision traversal; later overwritten by armor
+CharacterController	m_SkinWidth	sim	f32	collision contact
+CharacterController	m_MinMoveDistance	sim	f32	movement threshold
+CharacterController	m_Center	sim	vec3f	collision shape
+NetworkObject	GlobalObjectIdHash	inert	-	incidental NGO prefab hash; StableContentId is canonical identity
+NetworkObject	InScenePlacedSourceGlobalObjectIdHash	inert	-	incidental scene identity
+NetworkObject	DeferredDespawnTick	sim	i32	lifecycle timing
+NetworkObject	Ownership	sim	enum32	ownership status
+NetworkObject	AlwaysReplicateAsRoot	sim	bool	replication hierarchy
+NetworkObject	SynchronizeTransform	sim	bool	replication behavior
+NetworkObject	ActiveSceneSynchronization	sim	bool	scene migration
+NetworkObject	SceneMigrationSynchronization	sim	bool	scene migration
+NetworkObject	SpawnWithObservers	sim	bool	visibility
+NetworkObject	DontDestroyWithOwner	sim	bool	lifecycle
+NetworkObject	AutoObjectParentSync	sim	bool	hierarchy replication
+NetworkObject	SyncOwnerTransformWhenParented	sim	bool	hierarchy replication
+NetworkObject	AllowOwnerToParent	sim	bool	authority
+NetworkTransform	ShowTopMostFoldoutHeaderGroup	inert	-	inspector state
+NetworkTransform	NetworkTransformExpanded	inert	-	inspector state
+NetworkTransform	AutoOwnerAuthorityTickOffset	sim	bool	tick behavior
+NetworkTransform	PositionInterpolationType	presentation	-	remote smoothing only
+NetworkTransform	RotationInterpolationType	presentation	-	remote smoothing only
+NetworkTransform	ScaleInterpolationType	presentation	-	remote smoothing only
+NetworkTransform	PositionLerpSmoothing	presentation	-	remote smoothing only
+NetworkTransform	PositionMaxInterpolationTime	presentation	-	remote smoothing only
+NetworkTransform	RotationLerpSmoothing	presentation	-	remote smoothing only
+NetworkTransform	RotationMaxInterpolationTime	presentation	-	remote smoothing only
+NetworkTransform	ScaleLerpSmoothing	presentation	-	remote smoothing only
+NetworkTransform	ScaleMaxInterpolationTime	presentation	-	remote smoothing only
+NetworkTransform	AuthorityMode	sim	enum32	authority
+NetworkTransform	TickSyncChildren	sim	bool	replication behavior
+NetworkTransform	UseUnreliableDeltas	sim	bool	delivery behavior
+NetworkTransform	SyncPositionX	sim	bool	replicated state shape
+NetworkTransform	SyncPositionY	sim	bool	replicated state shape
+NetworkTransform	SyncPositionZ	sim	bool	replicated state shape
+NetworkTransform	SyncRotAngleX	sim	bool	replicated state shape
+NetworkTransform	SyncRotAngleY	sim	bool	replicated state shape
+NetworkTransform	SyncRotAngleZ	sim	bool	replicated state shape
+NetworkTransform	SyncScaleX	sim	bool	replicated state shape
+NetworkTransform	SyncScaleY	sim	bool	replicated state shape
+NetworkTransform	SyncScaleZ	sim	bool	replicated state shape
+NetworkTransform	PositionThreshold	sim	f32	replication threshold
+NetworkTransform	RotAngleThreshold	sim	f32	replication threshold
+NetworkTransform	ScaleThreshold	sim	f32	replication threshold
+NetworkTransform	UseQuaternionSynchronization	sim	bool	wire/state representation
+NetworkTransform	UseQuaternionCompression	sim	bool	wire representation
+NetworkTransform	UseHalfFloatPrecision	sim	bool	wire representation
+NetworkTransform	InLocalSpace	sim	bool	state coordinate space
+NetworkTransform	SwitchTransformSpaceWhenParented	sim	bool	state coordinate space
+NetworkTransform	Interpolate	presentation	-	remote smoothing only
+NetworkTransform	SlerpPosition	presentation	-	remote smoothing only
+NetworkPlayerOwnership	ShowTopMostFoldoutHeaderGroup	inert	-	inspector state inherited from NetworkBehaviour

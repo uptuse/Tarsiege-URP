@@ -1,0 +1,165 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Tarsiege.Simulation;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace Tarsiege.Editor.Build
+{
+    internal static class CanonicalMapColliderSerializer
+    {
+        readonly struct Identified
+        {
+            public readonly uint Id;
+            public readonly Collider Collider;
+            public Identified(uint id, Collider collider) { Id = id; Collider = collider; }
+        }
+
+        public static byte[] Serialize(string scenePath)
+        {
+            Scene scene = EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Additive);
+            try
+            {
+                Collider[] colliders = scene.GetRootGameObjects()
+                    .SelectMany(r => r.GetComponentsInChildren<Collider>(true)).ToArray();
+                StableColliderAuthoring[] authors = scene.GetRootGameObjects()
+                    .SelectMany(r => r.GetComponentsInChildren<StableColliderAuthoring>(true)).ToArray();
+                var byCollider = new Dictionary<Collider, uint>();
+                var ids = new HashSet<uint>();
+                foreach (StableColliderAuthoring author in authors)
+                foreach (StableColliderAuthoring.Binding binding in author.Bindings)
+                {
+                    if (binding.collider == null || binding.stableColliderId == 0 ||
+                        !ids.Add(binding.stableColliderId) ||
+                        !byCollider.TryAdd(binding.collider, binding.stableColliderId))
+                        throw new InvalidOperationException(
+                            $"{scenePath}: collider IDs are missing, zero, or duplicated.");
+                }
+                if (byCollider.Count != colliders.Length || colliders.Any(c => !byCollider.ContainsKey(c)))
+                    throw new InvalidOperationException(
+                        $"{scenePath}: all {colliders.Length} colliders require exactly one explicit stable ID.");
+
+                var sorted = colliders.Select(c => new Identified(byCollider[c], c))
+                    .OrderBy(x => x.Id).ToArray();
+                var w = new CanonicalContentWriter();
+                w.UInt32(checked((uint)sorted.Length));
+                foreach (Identified item in sorted) WriteCollider(w, item.Id, item.Collider);
+                return w.ToArray();
+            }
+            finally { EditorSceneManager.CloseScene(scene, true); }
+        }
+
+        static void WriteCollider(CanonicalContentWriter w, uint id, Collider collider)
+        {
+            string field = $"collider[{id}]";
+            w.UInt32(id).Bool(collider.gameObject.activeInHierarchy).Bool(collider.enabled)
+                .Int32(collider.gameObject.layer).Bool(collider.isTrigger);
+            CanonicalSchemaRegistry.WriteVector(w, collider.transform.position, field + ".position");
+            Quaternion q = collider.transform.rotation;
+            w.Float32(q.x, field + ".rotation.x").Float32(q.y, field + ".rotation.y")
+                .Float32(q.z, field + ".rotation.z").Float32(q.w, field + ".rotation.w");
+            CanonicalSchemaRegistry.WriteVector(w, collider.transform.lossyScale, field + ".scale");
+
+            var serialized = new SerializedObject(collider);
+            WriteRequiredInt(w, serialized, "m_IncludeLayers.m_Bits", field);
+            WriteRequiredInt(w, serialized, "m_ExcludeLayers.m_Bits", field);
+            WriteRequiredInt(w, serialized, "m_LayerOverridePriority", field);
+            WriteRequiredBool(w, serialized, "m_ProvidesContacts", field);
+            SerializedProperty material = serialized.FindProperty("m_Material");
+            if (material == null) throw new InvalidOperationException($"{field}: material unavailable.");
+            CanonicalSchemaRegistry.WritePhysicsMaterial(w, material, field + ".material");
+
+            if (collider is BoxCollider box)
+            {
+                w.UInt16(1); WriteVector(w, box.center, field + ".center");
+                WriteVector(w, box.size, field + ".size");
+            }
+            else if (collider is SphereCollider sphere)
+            {
+                w.UInt16(2); WriteVector(w, sphere.center, field + ".center");
+                w.Float32(sphere.radius, field + ".radius");
+            }
+            else if (collider is CapsuleCollider capsule)
+            {
+                w.UInt16(3); WriteVector(w, capsule.center, field + ".center");
+                w.Float32(capsule.radius, field + ".radius")
+                    .Float32(capsule.height, field + ".height").Int32(capsule.direction);
+            }
+            else if (collider is MeshCollider mesh)
+            {
+                w.UInt16(4).Bool(mesh.convex).Int32((int)mesh.cookingOptions);
+                WriteMesh(w, mesh.sharedMesh, field + ".mesh");
+            }
+            else if (collider is TerrainCollider terrain)
+            {
+                w.UInt16(5); WriteTerrain(w, terrain.terrainData, field + ".terrain");
+            }
+            else
+                throw new InvalidOperationException(
+                    $"{field}: collider type {collider.GetType().FullName} is unclassified.");
+        }
+
+        static void WriteMesh(CanonicalContentWriter w, Mesh mesh, string field)
+        {
+            if (mesh == null || !mesh.isReadable)
+                throw new InvalidOperationException($"{field}: source mesh must be present/readable in Editor.");
+            Vector3[] vertices = mesh.vertices;
+            w.UInt32(checked((uint)vertices.Length));
+            for (int i = 0; i < vertices.Length; i++) WriteVector(w, vertices[i], field + $".v[{i}]");
+            w.UInt32(checked((uint)mesh.subMeshCount));
+            for (int s = 0; s < mesh.subMeshCount; s++)
+            {
+                w.Int32((int)mesh.GetTopology(s));
+                int[] indices = mesh.GetIndices(s, true);
+                w.UInt32(checked((uint)indices.Length));
+                for (int i = 0; i < indices.Length; i++) w.Int32(indices[i]);
+            }
+        }
+
+        static void WriteTerrain(CanonicalContentWriter w, TerrainData data, string field)
+        {
+            if (data == null) throw new InvalidOperationException($"{field}: terrain data missing.");
+            WriteVector(w, data.size, field + ".size");
+            int resolution = data.heightmapResolution;
+            w.Int32(resolution);
+            float[,] heights = data.GetHeights(0, 0, resolution, resolution);
+            for (int y = 0; y < resolution; y++)
+            for (int x = 0; x < resolution; x++)
+                w.Float32(heights[y, x], field + $".height[{x},{y}]");
+            int holes = data.holesResolution;
+            w.Int32(holes);
+            bool[,] mask = data.GetHoles(0, 0, holes, holes);
+            for (int y = 0; y < holes; y++)
+            for (int x = 0; x < holes; x++) w.Bool(mask[y, x]);
+        }
+
+        static void WriteVector(CanonicalContentWriter w, Vector3 value, string field) =>
+            CanonicalSchemaRegistry.WriteVector(w, value, field);
+        static void WriteRequiredFloat(CanonicalContentWriter w, SerializedObject o,
+                                       string path, string field)
+        {
+            SerializedProperty p = o.FindProperty(path);
+            if (p == null) throw new InvalidOperationException($"{field}: missing {path}.");
+            w.Float32(p.floatValue, field + "." + path);
+        }
+        static void WriteRequiredInt(CanonicalContentWriter w, SerializedObject o,
+                                     string path, string field)
+        {
+            SerializedProperty p = o.FindProperty(path);
+            if (p == null) throw new InvalidOperationException($"{field}: missing {path}.");
+            w.Int32(p.intValue);
+        }
+        static void WriteRequiredBool(CanonicalContentWriter w, SerializedObject o,
+                                      string path, string field)
+        {
+            SerializedProperty p = o.FindProperty(path);
+            if (p == null) throw new InvalidOperationException($"{field}: missing {path}.");
+            w.Bool(p.boolValue);
+        }
+    }
+}
+#endif

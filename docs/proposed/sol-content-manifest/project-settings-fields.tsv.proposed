@@ -1,0 +1,44 @@
+# Exact Unity SerializedObject paths. A Unity upgrade that adds/removes/renames a
+# simulation-classified property fails verification until reviewed.
+source_path	property_path	class	encoding	note
+ProjectSettings/DynamicsManager.asset	m_Gravity	sim	vec3f	global gravity
+ProjectSettings/DynamicsManager.asset	m_DefaultMaterial	sim	physics_material_or_zero	default friction/bounce
+ProjectSettings/DynamicsManager.asset	m_BounceThreshold	sim	f32	collision response
+ProjectSettings/DynamicsManager.asset	m_DefaultMaxDepenetrationVelocity	sim	f32	collision response
+ProjectSettings/DynamicsManager.asset	m_SleepThreshold	sim	f32	rigidbody state transition
+ProjectSettings/DynamicsManager.asset	m_DefaultContactOffset	sim	f32	contact generation
+ProjectSettings/DynamicsManager.asset	m_DefaultSolverIterations	sim	i32	solver
+ProjectSettings/DynamicsManager.asset	m_DefaultSolverVelocityIterations	sim	i32	solver
+ProjectSettings/DynamicsManager.asset	m_QueriesHitBackfaces	sim	bool	world-query result
+ProjectSettings/DynamicsManager.asset	m_QueriesHitTriggers	sim	bool	world-query result
+ProjectSettings/DynamicsManager.asset	m_EnableAdaptiveForce	sim	bool	solver
+ProjectSettings/DynamicsManager.asset	m_ClothInterCollisionDistance	presentation	-	cloth not authoritative
+ProjectSettings/DynamicsManager.asset	m_ClothInterCollisionStiffness	presentation	-	cloth not authoritative
+ProjectSettings/DynamicsManager.asset	m_LayerCollisionMatrix	sim	bytes	collision eligibility
+ProjectSettings/DynamicsManager.asset	m_SimulationMode	sim	i32	physics scheduling
+ProjectSettings/DynamicsManager.asset	m_AutoSyncTransforms	sim	bool	query timing
+ProjectSettings/DynamicsManager.asset	m_ReuseCollisionCallbacks	inert	-	allocation policy only
+ProjectSettings/DynamicsManager.asset	m_InvokeCollisionCallbacks	sim	bool	gameplay callback availability
+ProjectSettings/DynamicsManager.asset	m_ClothInterCollisionSettingsToggle	presentation	-	cloth not authoritative
+ProjectSettings/DynamicsManager.asset	m_ClothGravity	presentation	-	cloth not authoritative
+ProjectSettings/DynamicsManager.asset	m_ContactPairsMode	sim	i32	callback surface
+ProjectSettings/DynamicsManager.asset	m_BroadphaseType	sim	i32	candidate pair/order behavior
+ProjectSettings/DynamicsManager.asset	m_WorldBounds	sim	boundsf	broadphase bounds
+ProjectSettings/DynamicsManager.asset	m_WorldSubdivisions	sim	i32	broadphase
+ProjectSettings/DynamicsManager.asset	m_FrictionType	sim	i32	collision response
+ProjectSettings/DynamicsManager.asset	m_EnableEnhancedDeterminism	sim	bool	solver mode
+ProjectSettings/DynamicsManager.asset	m_ImprovedPatchFriction	sim	bool	collision response
+ProjectSettings/DynamicsManager.asset	m_GenerateOnTriggerStayEvents	sim	bool	gameplay callback availability
+ProjectSettings/DynamicsManager.asset	m_SolverType	sim	i32	solver
+ProjectSettings/DynamicsManager.asset	m_DefaultMaxAngularSpeed	sim	f32	rigidbody bound
+ProjectSettings/DynamicsManager.asset	m_ScratchBufferChunkCount	inert	-	memory allocation only
+ProjectSettings/DynamicsManager.asset	m_CurrentBackendId	sim	u32	physics implementation compatibility
+ProjectSettings/DynamicsManager.asset	m_FastMotionThreshold	sim	f32	physics behavior
+ProjectSettings/DynamicsManager.asset	m_SceneBuffersReleaseInterval	inert	-	memory lifetime only
+ProjectSettings/DynamicsManager.asset	m_ReleaseSceneBuffers	inert	-	memory lifetime only
+ProjectSettings/DynamicsManager.asset	m_LogVerbosity	inert	-	diagnostics only
+ProjectSettings/DynamicsManager.asset	m_IncrementalStaticBroadphase	sim	bool	broadphase behavior
+ProjectSettings/TimeManager.asset	Fixed Timestep	sim	rational_time	must equal 1 / SimulationProtocol.AuthoritativeTickRate
+ProjectSettings/TimeManager.asset	Maximum Allowed Timestep	sim	f32	Time.deltaTime clamp feeding UnityFrameClock
+ProjectSettings/TimeManager.asset	m_TimeScale	sim	f32	Time.deltaTime scale feeding UnityFrameClock
+ProjectSettings/TimeManager.asset	Maximum Particle Timestep	presentation	-	particle simulation only

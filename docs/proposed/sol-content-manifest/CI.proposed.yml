@@ -1,0 +1,19 @@
+# Add to the Unity CI job after compilation and before player builds.
+# Update is never run in ordinary CI: drift is a failure requiring a reviewed golden diff.
+- name: Verify canonical simulation content
+  run: |
+    "$UNITY_EDITOR" -batchmode -quit -projectPath "$GITHUB_WORKSPACE" \
+      -executeMethod Tarsiege.Editor.Build.ContentManifestForge.Verify \
+      -logFile Artifacts/content-manifest-verify.log
+
+- name: Run manifest EditMode tests
+  run: |
+    "$UNITY_EDITOR" -batchmode -quit -projectPath "$GITHUB_WORKSPACE" \
+      -runTests -testPlatform EditMode \
+      -testFilter Tarsiege.Tests.Networking.ContentManifestForgeTests \
+      -testResults Artifacts/content-manifest-tests.xml \
+      -logFile Artifacts/content-manifest-tests.log
+
+# Intentional update command (developer/Main Unity MCP writer only):
+# "$UNITY_EDITOR" -batchmode -quit -projectPath "$PWD" \
+#   -executeMethod Tarsiege.Editor.Build.ContentManifestForge.UpdateGolden

@@ -1,0 +1,89 @@
+using System;
+using System.Linq;
+using NUnit.Framework;
+using Tarsiege.Editor.Build;
+using Tarsiege.Simulation;
+using UnityEditor;
+using UnityEngine;
+
+namespace Tarsiege.Tests.Networking
+{
+    public sealed class ContentManifestForgeTests
+    {
+        sealed class UnclassifiedDefinitionForTest : ScriptableObject
+        {
+            public int newGameplayValue = 1;
+        }
+
+        [Test]
+        public void CanonicalWriter_HasPinnedLittleEndianBytesAndStableSetOrdering()
+        {
+            byte[] bytes = new CanonicalContentWriter()
+                .Byte(0x7f).Bool(true).UInt16(0x1234).Int32(0x01020304)
+                .Float32(-0f, "zero")
+                .StableIdSet(new[] { new StableContentId(9), new StableContentId(2) })
+                .ToArray();
+            Assert.That(Hex(bytes), Is.EqualTo(
+                "7f0134120403020100000000020000000200000009000000"));
+            Assert.Throws<InvalidOperationException>(() =>
+                new CanonicalContentWriter().Float32(float.NaN, "bad"));
+        }
+
+        [Test]
+        public void PresentationFieldDoesNotChangePayload_ButSimulationFieldDoes()
+        {
+            ArmorDefinition source = AssetDatabase.LoadAssetAtPath<ArmorDefinition>(
+                "Assets/Resources/Data/Armors/Heavy.asset");
+            Assert.That(source, Is.Not.Null);
+            ArmorDefinition copy = UnityEngine.Object.Instantiate(source);
+            try
+            {
+                byte[] baseline = ContentManifestForge.BuildObjectPayloadForTests(copy, 1001);
+                copy.displayName = "A presentation-only rename";
+                Assert.That(ContentManifestForge.BuildObjectPayloadForTests(copy, 1001),
+                    Is.EqualTo(baseline));
+                copy.mass += 1f;
+                Assert.That(ContentManifestForge.BuildObjectPayloadForTests(copy, 1001),
+                    Is.Not.EqualTo(baseline));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(copy); }
+        }
+
+        [Test]
+        public void UnknownContentTypeFailsClosed()
+        {
+            var value = ScriptableObject.CreateInstance<UnclassifiedDefinitionForTest>();
+            try
+            {
+                Assert.Throws<InvalidOperationException>(() =>
+                    ContentManifestForge.BuildObjectPayloadForTests(value, 999999));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(value); }
+        }
+
+        [Test]
+        public void GeneratedManifest_IsCompleteNonzeroAndMatchesGolden()
+        {
+            ContentManifestForge.Verify();
+            SimulationContentManifest manifest = CanonicalSimulationContent.Manifest;
+            // 46 A2 content rows + 1 current network prefab. Update only with reviewed inventory.
+            Assert.That(manifest.Entries.Count, Is.EqualTo(47));
+            Assert.That(manifest.Hash, Is.Not.EqualTo(default(ContentHash256)));
+            Assert.That(manifest.Entries.Select(e => e.Id.Value), Is.Ordered.And.Unique);
+        }
+
+        [Test]
+        public void RuntimeSingletonReturnsTheSameHashToEveryCompositionCaller()
+        {
+            ContentHash256 offline = CanonicalSimulationContent.Manifest.Hash;
+            ContentHash256 server = CanonicalSimulationContent.Manifest.Hash;
+            ContentHash256 client = CanonicalSimulationContent.Manifest.Hash;
+            Assert.That(offline, Is.EqualTo(server));
+            Assert.That(client, Is.EqualTo(server));
+            Assert.That(client, Is.Not.EqualTo(default(ContentHash256)));
+        }
+
+        static string Hex(byte[] bytes) =>
+            string.Concat(bytes.Select(b => b.ToString("x2")));
+    }
+}

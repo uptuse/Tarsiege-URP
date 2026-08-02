@@ -1,0 +1,36 @@
+using System;
+using Tarsiege.Simulation;
+using Tarsiege.SimulationUnity;
+using UnityEngine;
+
+namespace Tarsiege
+{
+    /// <summary>
+    /// Scene composition hook. Add beside SimulationHostBootstrap through Unity MCP.
+    /// It runs before ordinary Awake methods and binds every launch role from the exact
+    /// same generated manifest. Match-seed negotiation is orthogonal to content identity.
+    /// </summary>
+    [DefaultExecutionOrder(-10000)]
+    [DisallowMultipleComponent]
+    [RequireComponent(typeof(SimulationHostBootstrap))]
+    public sealed class SimulationSessionContentBinder : MonoBehaviour
+    {
+        [SerializeField] ulong offlineOrBootstrapMatchSeed = 1UL;
+
+        void Awake()
+        {
+            SimulationContentManifest manifest = CanonicalSimulationContent.Manifest;
+            if (manifest == null || manifest.Entries.Count == 0 ||
+                manifest.Hash == default(ContentHash256))
+                throw new InvalidOperationException("Canonical simulation content is incomplete.");
+
+            var bootstrap = GetComponent<SimulationHostBootstrap>();
+            Networking.LaunchRole role = Networking.LaunchConfigProvider.Current.Role;
+            SimulationAuthority authority = role == Networking.LaunchRole.Client
+                ? SimulationAuthority.PredictingOwner
+                : SimulationAuthority.Server;
+            bootstrap.BindSession(
+                manifest, offlineOrBootstrapMatchSeed, authority, SimulationExecutionMode.Live);
+        }
+    }
+}

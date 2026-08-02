@@ -1,0 +1,16 @@
+// Placeholder written once when the composition package is installed. The Editor forge
+// replaces this entire file. Until it does, every runtime role fails closed.
+using System;
+using Tarsiege.Simulation;
+
+namespace Tarsiege
+{
+    internal static class GeneratedSimulationContentData
+    {
+        internal const bool IsComplete = false;
+        internal const int EntryCount = 0;
+        internal static ContentHash256 ExpectedHash => default;
+        internal static void AddEntries(SimulationContentManifestBuilder builder) =>
+            throw new InvalidOperationException("Run ContentManifestForge.UpdateGolden.");
+    }
+}

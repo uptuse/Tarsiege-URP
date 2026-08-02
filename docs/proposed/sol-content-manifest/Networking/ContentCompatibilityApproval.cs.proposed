@@ -1,0 +1,84 @@
+using System;
+using Tarsiege.Simulation;
+using Unity.Netcode;
+
+namespace Tarsiege.Networking
+{
+    /// <summary>Exact protocol/content approval installed before NGO starts.</summary>
+    internal sealed class ContentCompatibilityApproval
+    {
+        const int PayloadSize = 2 + 32;
+        readonly ushort _protocol;
+        readonly ContentHash256 _hash;
+
+        ContentCompatibilityApproval(ushort protocol, ContentHash256 hash)
+        { _protocol = protocol; _hash = hash; }
+
+        public static ContentCompatibilityApproval Install(
+            NetworkManager manager, SimulationContentManifest manifest)
+        {
+            if (manager == null) throw new ArgumentNullException(nameof(manager));
+            if (manifest == null || manifest.Entries.Count == 0 ||
+                manifest.Hash == default(ContentHash256))
+                throw new InvalidOperationException("Cannot network with incomplete content.");
+            var approval = new ContentCompatibilityApproval(
+                SimulationProtocol.Version, manifest.Hash);
+            manager.NetworkConfig.ConnectionApproval = true;
+            manager.NetworkConfig.ConnectionData = approval.Encode();
+            manager.ConnectionApprovalCallback = approval.Evaluate;
+            return approval; // controller retains this for session lifetime
+        }
+
+        byte[] Encode()
+        {
+            var bytes = new byte[PayloadSize];
+            Write16(bytes, 0, _protocol);
+            Write64(bytes, 2, _hash.A); Write64(bytes, 10, _hash.B);
+            Write64(bytes, 18, _hash.C); Write64(bytes, 26, _hash.D);
+            return bytes;
+        }
+
+        void Evaluate(NetworkManager.ConnectionApprovalRequest request,
+                      NetworkManager.ConnectionApprovalResponse response)
+        {
+            response.Pending = false;
+            response.CreatePlayerObject = false;
+            byte[] bytes = request.Payload;
+            if (bytes == null || bytes.Length != PayloadSize)
+            {
+                Reject(response, "COMPAT_MALFORMED"); return;
+            }
+            ushort protocol = Read16(bytes, 0);
+            if (protocol != _protocol)
+            {
+                Reject(response, "COMPAT_PROTOCOL_VERSION_MISMATCH"); return;
+            }
+            var hash = new ContentHash256(
+                Read64(bytes, 2), Read64(bytes, 10), Read64(bytes, 18), Read64(bytes, 26));
+            if (hash != _hash)
+            {
+                Reject(response, "COMPAT_CONTENT_HASH_MISMATCH"); return;
+            }
+            response.Approved = true;
+            response.CreatePlayerObject = true;
+            response.Reason = string.Empty;
+        }
+
+        static void Reject(NetworkManager.ConnectionApprovalResponse response, string reason)
+        {
+            response.Approved = false;
+            response.Reason = reason;
+        }
+
+        static void Write16(byte[] b, int o, ushort v)
+        { b[o] = (byte)v; b[o + 1] = (byte)(v >> 8); }
+        static ushort Read16(byte[] b, int o) => (ushort)(b[o] | b[o + 1] << 8);
+        static void Write64(byte[] b, int o, ulong v)
+        { for (int i = 0; i < 8; i++) b[o + i] = (byte)(v >> (8 * i)); }
+        static ulong Read64(byte[] b, int o)
+        {
+            ulong v = 0; for (int i = 0; i < 8; i++) v |= (ulong)b[o + i] << (8 * i);
+            return v;
+        }
+    }
+}
