@@ -1018,15 +1018,28 @@ citing B1 rather than amending it.
 
 One holder at a time (§G2). Each row is exactly one `protocol-history.tsv` append.
 
+> **Renumbered 2026-08-02 (adversarial-review finding, C4 freeze + kind-migrate).**
+> Versions 2 and 3 were consumed before Phase D began: v2 = the C2+C3+C4 freeze
+> (protocol-history row 2), v3 = the `SimulationContentKind` widening (row 3). Every
+> slot below shifted +2 from the original reservation. D-4's reserved change is also
+> PARTIALLY DELIVERED: the tagged `ActionStreamId` stream discriminator shipped in
+> v2's surface (SimulationEventKeys.cs); D-4's remaining scope is whatever key-shape
+> change survives after reviewing what v2 already froze. Additionally §6.3's premise
+> that SimulationConfig instance fields are lane-free is OBSOLETE since the second
+> v1 restatement put that struct's layout into the surface — bundles planning to park
+> tuning on SimulationConfig (e.g. D-2) now move the fingerprint and need a slot.
+> Bumps are executed via the staged-script pattern (see the handoff doc:
+> `apply-c4-freeze.sh` / `apply-v3-history.sh` precedents).
+
 | Slot | Bundle | Version | What moves the surface |
 |:-:|---|:-:|---|
-| 1 | **D-0** | 1 → 2 | `SimDiagnosticCode` — a protocol-visible enum |
-| 2 | **D-1** | 2 → 3 | `PlayerCommand` layout; message 1 signature, size, fingerprint; new `codec-sizes` rows |
-| 3 | **D-3** | 3 → 4 | `OwnerCorrection` message; Player entity policy `ServerOnly` → `OwnerPredicted` |
-| 4 | **D-4** | 4 → 5 | `SimulationEventKey` shape (type and/or stream discriminator) |
-| 5 | **D-6** | 5 → 6 | `BaselineFull`, `BaselineRequest` |
-| 6 | **D-5** | 6 → 7 | projectile spawn / sparse correction / reliable impact |
-| 7 | **D-9** | 7 → 8 | approval payload |
+| 1 | **D-0** | 3 → 4 | `SimDiagnosticCode` — a protocol-visible enum |
+| 2 | **D-1** | 4 → 5 | `PlayerCommand` layout; message 1 signature, size, fingerprint; new `codec-sizes` rows |
+| 3 | **D-3** | 5 → 6 | `OwnerCorrection` message; Player entity policy `ServerOnly` → `OwnerPredicted` |
+| 4 | **D-4** | 6 → 7 | `SimulationEventKey` shape — REDUCED scope; the stream discriminator already shipped in v2 (see note above) |
+| 5 | **D-6** | 7 → 8 | `BaselineFull`, `BaselineRequest` |
+| 6 | **D-5** | 8 → 9 | projectile spawn / sparse correction / reliable impact |
+| 7 | **D-9** | 9 → 10 | approval payload |
 
 **Lane-free by design:** B2-1, B2-2, B2-3, D-2, D-7, D-8, D-10, D-11. Each states the design
 constraint that keeps it out — usually "adds no network message" or "the value lives on
