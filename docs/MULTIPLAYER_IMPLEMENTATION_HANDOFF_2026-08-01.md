@@ -454,9 +454,11 @@ review for protocol/enum/wire decisions per the delegation; record every stretch
 
 Then: StructureShatter hardening (acceptance queue 4), C5 (use
 `docs/proposed/phase-c5/MIGRATION_PLAN.md` — B1ScenarioCoordinator is evidence, do
-not modify), C6, then B2 per `docs/MULTIPLAYER_B2_D_EXECUTION_MAP.md` (whose §5
-version slots all shift +1 and §6.3's SimulationConfig lane-free premise is obsolete
-— coordinator pass still owed).
+not modify), C6, then B2 per `docs/MULTIPLAYER_B2_D_EXECUTION_MAP.md`. The owed
+coordinator pass on that map LANDED (`b6cfefd`, 2026-08-02): §5 slots renumbered +2
+(D-0 now 3→4 … D-9 9→10), D-4 scope reduced (the stream discriminator shipped in
+v2), and the §6.3 SimulationConfig lane-free premise marked obsolete — an executor
+must trust the annotated table, not the original reservation.
 
 ## Integrated commits already on `master`
 
