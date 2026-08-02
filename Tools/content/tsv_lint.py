@@ -119,7 +119,28 @@ def lint_expected_failures(path, findings, _ids, _root):
             findings.append("%s:%d: expiry %r not ISO YYYY-MM-DD" % (path, n, expiry))
 
 
-def lint_forge_graph(path, findings, _ids, _root):
+def pipeline_step_table(root):
+    """Step names registered in PipelineSteps.Table (the C# dispatch table).
+
+    Returns None when the file can't be read — callers treat that as
+    "cannot cross-check" rather than "no steps exist".
+    """
+    cs_path = os.path.join(root, "Assets", "Scripts", "Editor", "Build",
+                           "PipelineSteps.cs")
+    try:
+        with open(cs_path, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        return None
+    start = text.find("Dictionary<string, Action> Table")
+    if start < 0:
+        return None
+    end = text.find("ValidationExclusions", start)
+    region = text[start:end if end > 0 else len(text)]
+    return set(re.findall(r'\{\s*"(\w+)"\s*,', region))
+
+
+def lint_forge_graph(path, findings, _ids, root):
     steps, chains = set(), {}
     parsed = []
     for n, cols in rows_of(path):
@@ -150,6 +171,14 @@ def lint_forge_graph(path, findings, _ids, _root):
             if m not in steps:
                 findings.append("%s: chain %r references unknown step %r"
                                 % (path, cname, m))
+    # Cross-file drift: a graph step with no PipelineSteps.Table entry costs a
+    # whole Unity boot before RunSteps reports "Unknown step".
+    table = pipeline_step_table(root)
+    if table:
+        for name in sorted(steps - table):
+            findings.append("%s: step %r has no PipelineSteps.Table entry "
+                            "(forge.sh would plan it, RunSteps would refuse it)"
+                            % (path, name))
 
 
 TARGETS = [
@@ -179,11 +208,14 @@ def self_test():
     ids = {}
     lint_content_manifest(os.path.join(fixture_root, "bad-manifest.tsv"),
                           findings, ids, fixture_root)
+    # Cross-check against the REAL PipelineSteps.cs: fixture steps are absent
+    # from it by construction, so the drift rule must fire on them.
     lint_forge_graph(os.path.join(fixture_root, "bad-graph.tsv"),
-                     findings, ids, fixture_root)
+                     findings, ids, ROOT)
     expected_substrings = [
         "duplicate stable_id", "outside Weapon block", "source path missing",
         "chain 'broken' has no members", "unknown step 'Ghost'",
+        "step 'NotInCsTable' has no PipelineSteps.Table entry",
     ]
     missing = [s for s in expected_substrings
                if not any(s in f for f in findings)]

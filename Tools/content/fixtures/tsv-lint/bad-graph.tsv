@@ -2,4 +2,5 @@
 # name	kind	gpu	after	inputs	members	notes
 GoodStep	step	0			 	fine
 NeedsGhost	step	0	Ghost		 	after-edge to nowhere
+NotInCsTable	step	0			 	planted: no PipelineSteps.Table entry
 broken	chain	0				oops: members shifted into notes by an extra tab
