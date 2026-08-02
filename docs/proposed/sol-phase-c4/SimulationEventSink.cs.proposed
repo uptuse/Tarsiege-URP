@@ -1,0 +1,105 @@
+// PROPOSED target: Assets/Scripts/Runtime/Presentation/SimulationEventSink.cs
+using System;
+using Tarsiege.Simulation;
+
+namespace Tarsiege
+{
+    public interface ISimulationEventStreamPolicy
+    {
+        bool IsReady { get; }
+        bool TryResolve(ushort eventType, out SimulationEventStream stream);
+    }
+
+    /// <summary>
+    /// Live C4 replacement for C1UnavailableEventSink. The host brackets every tick explicitly;
+    /// stream kind is declared by a required event-type policy and is never guessed.
+    /// </summary>
+    public sealed class SimulationEventSink : ISimEventSink
+    {
+        readonly AuthorityEventStreamId _authorityStream;
+        readonly CommittedEventLedger _ledger;
+        readonly LocalCuePolicy _localCues;
+        readonly ISimulationEventStreamPolicy _streams;
+        SimTick _tick;
+        SimulationExecutionMode _mode;
+        bool _insideTick;
+
+        public SimulationEventSink(
+            AuthorityEventStreamId authorityStream,
+            CommittedEventLedger ledger,
+            LocalCuePolicy localCues,
+            ISimulationEventStreamPolicy streams)
+        {
+            _authorityStream = authorityStream;
+            _ledger = ledger ?? throw new ArgumentNullException(nameof(ledger));
+            _localCues = localCues ?? throw new ArgumentNullException(nameof(localCues));
+            _streams = streams ?? throw new ArgumentNullException(nameof(streams));
+            if (!streams.IsReady)
+                throw new InvalidOperationException("Simulation event stream policy is not ready.");
+            if (!ledger.Stream.Equals(authorityStream))
+                throw new InvalidOperationException("Event sink and ledger authority streams differ.");
+        }
+
+        public string LastDiagnosticCode { get; private set; } = string.Empty;
+
+        public void BeginTick(SimTick tick, SimulationExecutionMode mode)
+        {
+            if (_insideTick) throw new InvalidOperationException("Simulation event tick is already open.");
+            if (!Enum.IsDefined(typeof(SimulationExecutionMode), mode))
+                throw new ArgumentOutOfRangeException(nameof(mode));
+            _tick = tick;
+            _mode = mode;
+            _insideTick = true;
+            LastDiagnosticCode = string.Empty;
+        }
+
+        public void EndTick()
+        {
+            if (!_insideTick) throw new InvalidOperationException("Simulation event tick is not open.");
+            _insideTick = false;
+        }
+
+        public void Emit(in SimulationEvent simulationEvent)
+        {
+            if (!_insideTick) throw new InvalidOperationException("event.emit_outside_tick");
+            if (!simulationEvent.Key.Tick.Equals(_tick))
+                throw new InvalidOperationException("event.tick_mismatch");
+            if (!_streams.TryResolve(simulationEvent.EventType, out SimulationEventStream stream) ||
+                !Enum.IsDefined(typeof(SimulationEventStream), stream))
+                throw new InvalidOperationException("event.stream_unclassified");
+
+            CommittedEventIdentity identity = new CommittedEventIdentity(
+                _authorityStream,
+                stream,
+                simulationEvent.Key.Source,
+                simulationEvent.Key.Tick,
+                simulationEvent.Key.ActionSequence,
+                simulationEvent.Key.PerActionOrdinal,
+                simulationEvent.EventType);
+            CommittedEventEnvelope envelope = new CommittedEventEnvelope(identity, simulationEvent);
+
+            switch (simulationEvent.Layer)
+            {
+                case SimulationEffectLayer.CommittedEffect:
+                    CommittedEventRecordResult record = _ledger.Record(envelope, _tick, _mode);
+                    LastDiagnosticCode = record.Code;
+                    if (record.Status == CommittedEventRecordStatus.Rejected)
+                        throw new InvalidOperationException(record.Code);
+                    return;
+
+                case SimulationEffectLayer.SpeculativeLocalCue:
+                    LocalCueResult cue = _localCues.TryPlay(envelope, _tick, _mode);
+                    LastDiagnosticCode = cue.Code;
+                    if (cue.Status == LocalCueStatus.Rejected)
+                        throw new InvalidOperationException(cue.Code);
+                    return;
+
+                case SimulationEffectLayer.ReversiblePredictedArtifact:
+                    throw new InvalidOperationException("event.predicted_artifact_must_use_lifecycle");
+
+                default:
+                    throw new InvalidOperationException("event.deterministic_mutation_must_use_state");
+            }
+        }
+    }
+}

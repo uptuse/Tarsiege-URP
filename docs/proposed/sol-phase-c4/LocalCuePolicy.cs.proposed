@@ -1,0 +1,235 @@
+// PROPOSED target: Assets/Scripts/Runtime/Presentation/LocalCuePolicy.cs
+using System;
+using Tarsiege.Simulation;
+
+namespace Tarsiege
+{
+    [Flags]
+    public enum LocalCueSinkCapabilities : byte
+    {
+        None = 0,
+        Audio = 1,
+        Visual = 2,
+        Haptics = 4
+    }
+
+    public interface ILocalCueSink
+    {
+        LocalCueSinkCapabilities Capabilities { get; }
+        bool TryPlay(in CommittedEventEnvelope cue, out string rejectionCode);
+    }
+
+    public enum LocalCueStatus : byte
+    {
+        Played = 1,
+        DuplicateSuppressed = 2,
+        ReplaySuppressed = 3,
+        ConfirmationSuppressed = 4,
+        ConsumedAfterSinkFailure = 5,
+        Rejected = 6
+    }
+
+    public readonly struct LocalCueResult
+    {
+        public readonly LocalCueStatus Status;
+        public readonly string Code;
+
+        public LocalCueResult(LocalCueStatus status, string code)
+        {
+            Status = status;
+            Code = code ?? string.Empty;
+        }
+    }
+
+    /// <summary>Layer-2b at-most-once policy. Sink failure is consumed, never retried.</summary>
+    public sealed class LocalCuePolicy
+    {
+        struct Entry
+        {
+            public bool Used;
+            public CommittedEventIdentity Identity;
+            public ulong Digest;
+            public byte[] Payload;
+        }
+
+        readonly ILocalCueSink _sink;
+        readonly ulong _retentionTicks;
+        readonly ushort _maxPayloadBytes;
+        readonly Entry[] _entries;
+        AuthorityEventStreamId _stream;
+        SimTick _baseline;
+        SimTick _frontier;
+        bool _initialized;
+
+        public LocalCuePolicy(
+            ILocalCueSink sink,
+            ushort retentionTicks,
+            ushort capacity,
+            ushort maxPayloadBytes)
+        {
+            _sink = sink ?? throw new ArgumentNullException(nameof(sink));
+            if (sink.Capabilities == LocalCueSinkCapabilities.None)
+                throw new InvalidOperationException("Local cue sink declares no concrete output capability.");
+            if (retentionTicks == 0) throw new ArgumentOutOfRangeException(nameof(retentionTicks));
+            if (capacity == 0) throw new ArgumentOutOfRangeException(nameof(capacity));
+            if (maxPayloadBytes == 0) throw new ArgumentOutOfRangeException(nameof(maxPayloadBytes));
+            _retentionTicks = retentionTicks;
+            _maxPayloadBytes = maxPayloadBytes;
+            _entries = new Entry[capacity];
+        }
+
+        public int Count { get; private set; }
+        public int Capacity => _entries.Length;
+
+        public void Reset(AuthorityEventStreamId stream, SimTick baseline)
+        {
+            Array.Clear(_entries, 0, _entries.Length);
+            Count = 0;
+            _stream = stream;
+            _baseline = baseline;
+            _frontier = baseline;
+            _initialized = true;
+        }
+
+        public LocalCueResult TryPlay(
+            in CommittedEventEnvelope cue,
+            SimTick currentTick,
+            SimulationExecutionMode mode)
+        {
+            if (!_initialized) return Reject("cue.not_initialized");
+            if (mode == SimulationExecutionMode.Replay)
+                return new LocalCueResult(LocalCueStatus.ReplaySuppressed, "cue.replay_suppressed");
+            if (mode != SimulationExecutionMode.Live && mode != SimulationExecutionMode.Prediction)
+                return Reject("cue.execution_mode_rejected");
+            if (!Validate(cue, currentTick, out string code)) return Reject(code);
+            if (cue.Event.Payload.Length > _maxPayloadBytes) return Reject("cue.payload_capacity");
+
+            ulong digest = CommittedEventProtocol.PayloadDigest(cue);
+            int free = Find(cue.Identity, digest, cue.Event.Payload, out LocalCueResult existing);
+            if (existing.Status != 0) return existing;
+            if (free < 0) return Reject("cue.capacity");
+
+            // Consume before invoking an irreversible sink: a throwing/failing sink is not retried.
+            _entries[free].Used = true;
+            _entries[free].Identity = cue.Identity;
+            _entries[free].Digest = digest;
+            _entries[free].Payload = cue.Event.Payload.ToArray();
+            Count++;
+            try
+            {
+                if (_sink.TryPlay(cue, out code))
+                    return new LocalCueResult(LocalCueStatus.Played, string.Empty);
+                return new LocalCueResult(
+                    LocalCueStatus.ConsumedAfterSinkFailure,
+                    string.IsNullOrEmpty(code) ? "cue.sink_rejected" : code);
+            }
+            catch (Exception exception)
+            {
+                return new LocalCueResult(LocalCueStatus.ConsumedAfterSinkFailure, exception.GetType().FullName);
+            }
+        }
+
+        /// <summary>Confirmation can only suppress; it never invokes the local cue sink.</summary>
+        public LocalCueResult ObserveConfirmation(
+            in CommittedEventEnvelope cue,
+            SimTick currentTick)
+        {
+            if (!_initialized) return Reject("cue.not_initialized");
+            if (!Validate(cue, currentTick, out string code)) return Reject(code);
+            if (cue.Event.Payload.Length > _maxPayloadBytes) return Reject("cue.payload_capacity");
+            ulong digest = CommittedEventProtocol.PayloadDigest(cue);
+            int free = Find(cue.Identity, digest, cue.Event.Payload, out LocalCueResult existing);
+            if (existing.Status != 0)
+                return existing.Status == LocalCueStatus.DuplicateSuppressed
+                    ? new LocalCueResult(LocalCueStatus.ConfirmationSuppressed, "cue.confirmation_suppressed")
+                    : existing;
+            if (free < 0) return Reject("cue.capacity");
+            _entries[free].Used = true;
+            _entries[free].Identity = cue.Identity;
+            _entries[free].Digest = digest;
+            _entries[free].Payload = cue.Event.Payload.ToArray();
+            Count++;
+            return new LocalCueResult(LocalCueStatus.ConfirmationSuppressed, "cue.confirmation_suppressed");
+        }
+
+        public bool TryAdvanceFrontier(SimTick frontier, out string rejectionCode)
+        {
+            if (!_initialized) return Fail("cue.not_initialized", out rejectionCode);
+            if (frontier.Value < _frontier.Value) return Fail("cue.frontier_regression", out rejectionCode);
+            _frontier = frontier;
+            for (int i = 0; i < _entries.Length; i++)
+            {
+                if (!_entries[i].Used || !IsOlderThan(_entries[i].Identity.Tick, frontier, _retentionTicks)) continue;
+                _entries[i] = default;
+                Count--;
+            }
+            rejectionCode = string.Empty;
+            return true;
+        }
+
+        int Find(
+            in CommittedEventIdentity identity,
+            ulong digest,
+            ReadOnlyMemory<byte> payload,
+            out LocalCueResult existing)
+        {
+            int free = -1;
+            for (int i = 0; i < _entries.Length; i++)
+            {
+                if (!_entries[i].Used)
+                {
+                    if (free < 0) free = i;
+                    continue;
+                }
+                if (!_entries[i].Identity.Equals(identity)) continue;
+                existing = _entries[i].Digest == digest && SamePayload(
+                    _entries[i].Payload,
+                    payload)
+                    ? new LocalCueResult(LocalCueStatus.DuplicateSuppressed, "cue.duplicate_suppressed")
+                    : Reject("cue.identity_payload_conflict");
+                return -1;
+            }
+            existing = default;
+            return free;
+        }
+
+        static bool SamePayload(
+            byte[] retained,
+            ReadOnlyMemory<byte> candidate)
+        {
+            if (retained == null || retained.Length != candidate.Length) return false;
+            ReadOnlySpan<byte> value = candidate.Span;
+            for (int i = 0; i < retained.Length; i++)
+                if (retained[i] != value[i]) return false;
+            return true;
+        }
+
+        bool Validate(
+            in CommittedEventEnvelope cue,
+            SimTick currentTick,
+            out string rejectionCode)
+        {
+            if (cue.Event.Layer != SimulationEffectLayer.SpeculativeLocalCue)
+                return Fail("cue.wrong_layer", out rejectionCode);
+            if (cue.Identity.Stream != SimulationEventStream.PlayerAction)
+                return Fail("cue.not_local_action_stream", out rejectionCode);
+            if (!cue.Identity.AuthorityStream.Equals(_stream))
+                return Fail("cue.authority_stream_mismatch", out rejectionCode);
+            if (cue.Identity.Tick.Value < _baseline.Value || currentTick.Value < _baseline.Value)
+                return Fail("cue.before_baseline", out rejectionCode);
+            rejectionCode = string.Empty;
+            return true;
+        }
+
+        static bool IsOlderThan(SimTick value, SimTick reference, ulong distance) =>
+            value.Value < reference.Value && reference.Value - value.Value > distance;
+
+        static LocalCueResult Reject(string code) => new LocalCueResult(LocalCueStatus.Rejected, code);
+
+        static bool Fail(string value, out string code)
+        {
+            code = value;
+            return false;
+        }
+    }
+}

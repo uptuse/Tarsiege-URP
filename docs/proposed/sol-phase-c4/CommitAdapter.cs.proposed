@@ -1,0 +1,158 @@
+// PROPOSED target: Assets/Scripts/Runtime/Presentation/CommitAdapter.cs
+using System;
+using Tarsiege.Simulation;
+
+namespace Tarsiege
+{
+    [Flags]
+    public enum CommittedOutput : byte
+    {
+        None = 0,
+        GameEvents = 1,
+        Vfx = 2,
+        Audio = 4,
+        Ui = 8,
+        Telemetry = 16,
+        Progression = 32
+    }
+
+    /// <summary>
+    /// One event-type handler owns its complete translation to concrete output channels. Handler
+    /// registration is explicit; an unknown event type is a hard rejection, never a no-op.
+    /// </summary>
+    public interface ICommittedEventHandler
+    {
+        ushort EventType { get; }
+        CommittedOutput Outputs { get; }
+        bool IsReady { get; }
+        bool TryApply(in ConfirmedSimulationEvent confirmed, out string rejectionCode);
+    }
+
+    public sealed class CommitAdapter
+    {
+        readonly ICommittedEventHandler[] _handlers;
+
+        public CommitAdapter(ICommittedEventHandler[] handlers)
+        {
+            if (handlers == null || handlers.Length == 0)
+                throw new ArgumentException("At least one concrete committed-event handler is required.", nameof(handlers));
+            _handlers = new ICommittedEventHandler[handlers.Length];
+            for (int i = 0; i < handlers.Length; i++)
+            {
+                ICommittedEventHandler handler = handlers[i] ??
+                    throw new ArgumentException("Null committed-event handler.", nameof(handlers));
+                if (handler.EventType == 0 || handler.Outputs == CommittedOutput.None || !handler.IsReady)
+                    throw new InvalidOperationException("Committed-event handler is not a ready concrete capability.");
+                for (int j = 0; j < i; j++)
+                    if (_handlers[j].EventType == handler.EventType)
+                        throw new InvalidOperationException("Duplicate committed-event handler type.");
+                _handlers[i] = handler;
+            }
+        }
+
+        public bool TryApply(
+            in ConfirmedSimulationEvent confirmed,
+            SimStage stage,
+            SimulationExecutionMode mode,
+            out string rejectionCode)
+        {
+            if (stage != SimStage.CommitConfirmedEffects)
+                return Fail("commit.wrong_stage", out rejectionCode);
+            if (mode == SimulationExecutionMode.Replay)
+                return Fail("commit.replay_forbidden", out rejectionCode);
+            if (mode != SimulationExecutionMode.Live)
+                return Fail("commit.non_live_mode", out rejectionCode);
+            if (confirmed.Envelope.Event.Layer != SimulationEffectLayer.CommittedEffect ||
+                confirmed.Envelope.Identity.EventType == 0)
+                return Fail("commit.invalid_confirmation", out rejectionCode);
+
+            for (int i = 0; i < _handlers.Length; i++)
+            {
+                if (_handlers[i].EventType != confirmed.Envelope.Identity.EventType) continue;
+                if (_handlers[i].TryApply(confirmed, out rejectionCode))
+                {
+                    rejectionCode = string.Empty;
+                    return true;
+                }
+                if (string.IsNullOrEmpty(rejectionCode)) rejectionCode = "commit.handler_rejected";
+                return false;
+            }
+            return Fail("commit.event_type_unhandled", out rejectionCode);
+        }
+
+        static bool Fail(string value, out string code)
+        {
+            code = value;
+            return false;
+        }
+    }
+
+    /// <summary>Bounded stage pump. Dequeue-before-apply preserves local at-most-once on failure.</summary>
+    public sealed class CommitAdapterPump
+    {
+        readonly CommittedEventLedger _ledger;
+        readonly CommitAdapter _adapter;
+        readonly ushort _maxPerTick;
+
+        public CommitAdapterPump(CommittedEventLedger ledger, CommitAdapter adapter, ushort maxPerTick)
+        {
+            _ledger = ledger ?? throw new ArgumentNullException(nameof(ledger));
+            _adapter = adapter ?? throw new ArgumentNullException(nameof(adapter));
+            if (maxPerTick == 0) throw new ArgumentOutOfRangeException(nameof(maxPerTick));
+            _maxPerTick = maxPerTick;
+        }
+
+        public bool TryRun(
+            SimStage stage,
+            SimulationExecutionMode mode,
+            out int applied,
+            out string rejectionCode)
+        {
+            applied = 0;
+            rejectionCode = string.Empty;
+            // Preflight before dequeue so a scheduler bug cannot consume confirmed work.
+            if (stage != SimStage.CommitConfirmedEffects)
+            {
+                rejectionCode = "commit.wrong_stage";
+                return false;
+            }
+            if (mode != SimulationExecutionMode.Live)
+            {
+                rejectionCode = mode == SimulationExecutionMode.Replay
+                    ? "commit.replay_forbidden"
+                    : "commit.non_live_mode";
+                return false;
+            }
+            for (int i = 0; i < _maxPerTick && _ledger.TryDequeueConfirmed(out ConfirmedSimulationEvent confirmed); i++)
+            {
+                // Consumed even on failure: a partially applied irreversible handler is never retried.
+                if (!_adapter.TryApply(confirmed, stage, mode, out rejectionCode)) return false;
+                applied++;
+            }
+            return true;
+        }
+    }
+
+    public sealed class CommitAdapterSystem : ISimSystem
+    {
+        readonly CommitAdapterPump _pump;
+
+        public CommitAdapterSystem(uint stableSystemId, CommitAdapterPump pump)
+        {
+            if (stableSystemId == 0U) throw new ArgumentOutOfRangeException(nameof(stableSystemId));
+            StableSystemId = stableSystemId;
+            _pump = pump ?? throw new ArgumentNullException(nameof(pump));
+        }
+
+        public uint StableSystemId { get; }
+        public SimStage Stage => SimStage.CommitConfirmedEffects;
+        public short OrderWithinStage => 0;
+
+        public void Tick(in SimContext context)
+        {
+            if (context.IsReplay) return;
+            if (!_pump.TryRun(context.Stage, context.ExecutionMode, out _, out string code))
+                throw new InvalidOperationException(code);
+        }
+    }
+}

@@ -1,0 +1,267 @@
+// PROPOSED target: Assets/Scripts/Simulation/CommittedEventLedger.cs
+using System;
+
+namespace Tarsiege.Simulation
+{
+    public readonly struct CommittedEventLedgerConfig
+    {
+        public readonly ushort RollbackTicks;
+        public readonly ushort ReliableRetransmitTicks;
+        public readonly ushort FutureTicks;
+        public readonly ushort MaxEventsPerTick;
+        public readonly ushort MaxPayloadBytes;
+
+        public CommittedEventLedgerConfig(
+            ushort rollbackTicks,
+            ushort reliableRetransmitTicks,
+            ushort futureTicks,
+            ushort maxEventsPerTick,
+            ushort maxPayloadBytes)
+        {
+            if (maxEventsPerTick == 0) throw new ArgumentOutOfRangeException(nameof(maxEventsPerTick));
+            if (maxPayloadBytes == 0) throw new ArgumentOutOfRangeException(nameof(maxPayloadBytes));
+            RollbackTicks = rollbackTicks;
+            ReliableRetransmitTicks = reliableRetransmitTicks;
+            FutureTicks = futureTicks;
+            MaxEventsPerTick = maxEventsPerTick;
+            MaxPayloadBytes = maxPayloadBytes;
+        }
+
+        public ulong RetentionTicks => (ulong)RollbackTicks + ReliableRetransmitTicks;
+        public int MaxEntries
+        {
+            get
+            {
+                ulong ticks = RetentionTicks + FutureTicks + 1UL;
+                ulong entries = ticks * MaxEventsPerTick;
+                if (entries > 65536UL) throw new InvalidOperationException("Committed-event bound exceeds 65536.");
+                return (int)entries;
+            }
+        }
+    }
+
+    public enum CommittedEventRecordStatus : byte
+    {
+        Recorded = 1,
+        DuplicateSuppressed = 2,
+        ReplaySuppressed = 3,
+        Rejected = 4
+    }
+
+    public readonly struct CommittedEventRecordResult
+    {
+        public readonly CommittedEventRecordStatus Status;
+        public readonly string Code;
+
+        public CommittedEventRecordResult(CommittedEventRecordStatus status, string code)
+        {
+            Status = status;
+            Code = code ?? string.Empty;
+        }
+    }
+
+    public readonly struct ConfirmedSimulationEvent
+    {
+        public readonly CommittedEventEnvelope Envelope;
+        public readonly SimTick ConfirmationFrontier;
+
+        internal ConfirmedSimulationEvent(in CommittedEventEnvelope envelope, SimTick frontier)
+        {
+            Envelope = envelope;
+            ConfirmationFrontier = frontier;
+        }
+    }
+
+    /// <summary>Fixed-capacity local dedup ledger, pending queue, and confirmation frontier.</summary>
+    public sealed class CommittedEventLedger
+    {
+        struct Entry
+        {
+            public bool Used;
+            public bool Promoted;
+            public CommittedEventEnvelope Envelope;
+            public ulong Digest;
+        }
+
+        readonly CommittedEventLedgerConfig _config;
+        readonly Entry[] _entries;
+        readonly ConfirmedSimulationEvent[] _ready;
+        int _readyHead;
+        int _readyCount;
+        AuthorityEventStreamId _stream;
+        SimTick _baseline;
+        SimTick _frontier;
+        bool _initialized;
+
+        public CommittedEventLedger(CommittedEventLedgerConfig config)
+        {
+            _config = config;
+            _entries = new Entry[config.MaxEntries];
+            _ready = new ConfirmedSimulationEvent[config.MaxEntries];
+        }
+
+        public int MaxRetainedCount => _entries.Length;
+        public int RetainedCount { get; private set; }
+        public int ReadyCount => _readyCount;
+        public SimTick Frontier => _frontier;
+        public AuthorityEventStreamId Stream => _stream;
+
+        public void Reset(AuthorityEventStreamId stream, SimTick baseline)
+        {
+            Array.Clear(_entries, 0, _entries.Length);
+            Array.Clear(_ready, 0, _ready.Length);
+            _readyHead = 0;
+            _readyCount = 0;
+            RetainedCount = 0;
+            _stream = stream;
+            _baseline = baseline;
+            _frontier = baseline;
+            _initialized = true;
+        }
+
+        public CommittedEventRecordResult Record(
+            in CommittedEventEnvelope envelope,
+            SimTick currentTick,
+            SimulationExecutionMode mode)
+        {
+            if (!_initialized) return Reject("event.ledger_not_initialized");
+            if (mode == SimulationExecutionMode.Replay)
+                return new CommittedEventRecordResult(CommittedEventRecordStatus.ReplaySuppressed, "event.replay_suppressed");
+            if (mode != SimulationExecutionMode.Live && mode != SimulationExecutionMode.Prediction)
+                return Reject("event.execution_mode_rejected");
+            if (envelope.Event.Layer != SimulationEffectLayer.CommittedEffect)
+                return Reject("event.not_committed_layer");
+            if (envelope.Event.Payload.Length > _config.MaxPayloadBytes)
+                return Reject("event.payload_capacity");
+            if (!envelope.Identity.AuthorityStream.Equals(_stream))
+                return Reject("event.authority_stream_mismatch");
+            if (currentTick.Value < _baseline.Value || envelope.Identity.Tick.Value < _baseline.Value)
+                return Reject("event.before_baseline");
+            if (IsOlderThan(envelope.Identity.Tick, currentTick, _config.RetentionTicks))
+                return Reject("event.outside_retention");
+            if (IsFarFuture(envelope.Identity.Tick, currentTick, _config.FutureTicks))
+                return Reject("event.future_window");
+
+            ulong digest = CommittedEventProtocol.PayloadDigest(envelope);
+            int free = -1;
+            int sameTick = 0;
+            for (int i = 0; i < _entries.Length; i++)
+            {
+                if (!_entries[i].Used)
+                {
+                    if (free < 0) free = i;
+                    continue;
+                }
+                if (_entries[i].Envelope.Identity.Tick.Equals(envelope.Identity.Tick)) sameTick++;
+                if (!_entries[i].Envelope.Identity.Equals(envelope.Identity)) continue;
+                if (_entries[i].Digest != digest || !SamePayload(
+                        _entries[i].Envelope.Event.Payload,
+                        envelope.Event.Payload))
+                    return Reject("event.identity_payload_conflict");
+                return new CommittedEventRecordResult(
+                    CommittedEventRecordStatus.DuplicateSuppressed,
+                    "event.duplicate_suppressed");
+            }
+
+            if (sameTick >= _config.MaxEventsPerTick) return Reject("event.per_tick_capacity");
+            if (free < 0) return Reject("event.ledger_capacity");
+
+            _entries[free].Used = true;
+            _entries[free].Promoted = false;
+            _entries[free].Envelope = envelope.CopyPayload();
+            _entries[free].Digest = digest;
+            RetainedCount++;
+            return new CommittedEventRecordResult(CommittedEventRecordStatus.Recorded, string.Empty);
+        }
+
+        public bool TryAdvanceFrontier(SimTick frontier, out string rejectionCode)
+        {
+            rejectionCode = string.Empty;
+            if (!_initialized) return Fail("event.ledger_not_initialized", out rejectionCode);
+            if (frontier.Value < _frontier.Value) return Fail("event.frontier_regression", out rejectionCode);
+
+            int promotable = 0;
+            for (int i = 0; i < _entries.Length; i++)
+                if (_entries[i].Used && !_entries[i].Promoted && _entries[i].Envelope.Identity.Tick.Value <= frontier.Value)
+                    promotable++;
+            if (promotable > _ready.Length - _readyCount)
+                return Fail("event.ready_capacity", out rejectionCode);
+
+            for (int count = 0; count < promotable; count++)
+            {
+                int best = -1;
+                for (int i = 0; i < _entries.Length; i++)
+                {
+                    if (!_entries[i].Used || _entries[i].Promoted ||
+                        _entries[i].Envelope.Identity.Tick.Value > frontier.Value) continue;
+                    if (best < 0 || CommittedEventIdentity.Compare(
+                            _entries[i].Envelope.Identity,
+                            _entries[best].Envelope.Identity) < 0)
+                        best = i;
+                }
+
+                int tail = (_readyHead + _readyCount) % _ready.Length;
+                _ready[tail] = new ConfirmedSimulationEvent(_entries[best].Envelope, frontier);
+                _readyCount++;
+                _entries[best].Promoted = true;
+            }
+
+            _frontier = frontier;
+            TrimBehindFrontier();
+            return true;
+        }
+
+        public bool TryDequeueConfirmed(out ConfirmedSimulationEvent confirmed)
+        {
+            if (_readyCount == 0)
+            {
+                confirmed = default;
+                return false;
+            }
+
+            confirmed = _ready[_readyHead];
+            _ready[_readyHead] = default;
+            _readyHead = (_readyHead + 1) % _ready.Length;
+            _readyCount--;
+            return true;
+        }
+
+        void TrimBehindFrontier()
+        {
+            for (int i = 0; i < _entries.Length; i++)
+            {
+                if (!_entries[i].Used || !IsOlderThan(
+                        _entries[i].Envelope.Identity.Tick,
+                        _frontier,
+                        _config.RetentionTicks)) continue;
+                _entries[i] = default;
+                RetainedCount--;
+            }
+        }
+
+        static bool IsOlderThan(SimTick value, SimTick reference, ulong distance) =>
+            value.Value < reference.Value && reference.Value - value.Value > distance;
+
+        static bool IsFarFuture(SimTick value, SimTick reference, ulong distance) =>
+            value.Value > reference.Value && value.Value - reference.Value > distance;
+
+        static bool SamePayload(ReadOnlyMemory<byte> left, ReadOnlyMemory<byte> right)
+        {
+            if (left.Length != right.Length) return false;
+            ReadOnlySpan<byte> a = left.Span;
+            ReadOnlySpan<byte> b = right.Span;
+            for (int i = 0; i < a.Length; i++)
+                if (a[i] != b[i]) return false;
+            return true;
+        }
+
+        static CommittedEventRecordResult Reject(string code) =>
+            new CommittedEventRecordResult(CommittedEventRecordStatus.Rejected, code);
+
+        static bool Fail(string code, out string rejectionCode)
+        {
+            rejectionCode = code;
+            return false;
+        }
+    }
+}

@@ -1,0 +1,280 @@
+// PROPOSED target: Assets/Scripts/Simulation/SimulationEventProtocol.cs
+using System;
+
+namespace Tarsiege.Simulation
+{
+    // Append-only wire values. "Server" is the server-originated action stream from §C5.
+    public enum SimulationEventStream : byte
+    {
+        PlayerAction = 1,
+        Server = 2,
+        Projectile = 3,
+        Environment = 4
+    }
+
+    /// <summary>A nonzero epoch assigned by authority for one reliable event stream.</summary>
+    public readonly struct AuthorityEventStreamId : IEquatable<AuthorityEventStreamId>
+    {
+        public readonly ulong Value;
+
+        public AuthorityEventStreamId(ulong value)
+        {
+            if (value == 0UL) throw new ArgumentOutOfRangeException(nameof(value));
+            Value = value;
+        }
+
+        public bool Equals(AuthorityEventStreamId other) => Value == other.Value;
+        public override bool Equals(object obj) => obj is AuthorityEventStreamId other && Equals(other);
+        public override int GetHashCode() => unchecked((int)Value ^ (int)(Value >> 32));
+    }
+
+    /// <summary>
+    /// Protocol-v2 identity. EventType is identity, not merely payload metadata. AuthorityStream
+    /// prevents a restarted server stream from aliasing retained keys from the preceding stream.
+    /// </summary>
+    public readonly struct CommittedEventIdentity : IEquatable<CommittedEventIdentity>
+    {
+        public readonly AuthorityEventStreamId AuthorityStream;
+        public readonly SimulationEventStream Stream;
+        public readonly EntityId Source;
+        public readonly SimTick Tick;
+        public readonly ulong ActionSequence;
+        public readonly ushort PerActionOrdinal;
+        public readonly ushort EventType;
+
+        public CommittedEventIdentity(
+            AuthorityEventStreamId authorityStream,
+            SimulationEventStream stream,
+            EntityId source,
+            SimTick tick,
+            ulong actionSequence,
+            ushort perActionOrdinal,
+            ushort eventType)
+        {
+            if (!Enum.IsDefined(typeof(SimulationEventStream), stream))
+                throw new ArgumentOutOfRangeException(nameof(stream));
+            if (actionSequence == 0UL) throw new ArgumentOutOfRangeException(nameof(actionSequence));
+            if (eventType == 0) throw new ArgumentOutOfRangeException(nameof(eventType));
+
+            AuthorityStream = authorityStream;
+            Stream = stream;
+            Source = source;
+            Tick = tick;
+            ActionSequence = actionSequence;
+            PerActionOrdinal = perActionOrdinal;
+            EventType = eventType;
+        }
+
+        public bool Equals(CommittedEventIdentity other) =>
+            AuthorityStream.Equals(other.AuthorityStream) &&
+            Stream == other.Stream &&
+            Source.Equals(other.Source) &&
+            Tick.Equals(other.Tick) &&
+            ActionSequence == other.ActionSequence &&
+            PerActionOrdinal == other.PerActionOrdinal &&
+            EventType == other.EventType;
+
+        public override bool Equals(object obj) =>
+            obj is CommittedEventIdentity other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            unchecked
+            {
+                int hash = AuthorityStream.GetHashCode();
+                hash = hash * 397 ^ (byte)Stream;
+                hash = hash * 397 ^ Source.GetHashCode();
+                hash = hash * 397 ^ Tick.GetHashCode();
+                hash = hash * 397 ^ (int)ActionSequence;
+                hash = hash * 397 ^ (int)(ActionSequence >> 32);
+                hash = hash * 397 ^ PerActionOrdinal;
+                return hash * 397 ^ EventType;
+            }
+        }
+
+        public static int Compare(in CommittedEventIdentity left, in CommittedEventIdentity right)
+        {
+            int value = left.Tick.Value.CompareTo(right.Tick.Value);
+            if (value != 0) return value;
+            value = left.AuthorityStream.Value.CompareTo(right.AuthorityStream.Value);
+            if (value != 0) return value;
+            value = ((byte)left.Stream).CompareTo((byte)right.Stream);
+            if (value != 0) return value;
+            value = left.Source.Value.CompareTo(right.Source.Value);
+            if (value != 0) return value;
+            value = left.ActionSequence.CompareTo(right.ActionSequence);
+            if (value != 0) return value;
+            value = left.PerActionOrdinal.CompareTo(right.PerActionOrdinal);
+            return value != 0 ? value : left.EventType.CompareTo(right.EventType);
+        }
+    }
+
+    public readonly struct CommittedEventEnvelope
+    {
+        public readonly CommittedEventIdentity Identity;
+        public readonly SimulationEvent Event;
+
+        public CommittedEventEnvelope(in CommittedEventIdentity identity, in SimulationEvent simulationEvent)
+        {
+            if (!identity.Source.Equals(simulationEvent.Key.Source) ||
+                !identity.Tick.Equals(simulationEvent.Key.Tick) ||
+                identity.ActionSequence != simulationEvent.Key.ActionSequence ||
+                identity.PerActionOrdinal != simulationEvent.Key.PerActionOrdinal ||
+                identity.EventType != simulationEvent.EventType)
+                throw new ArgumentException("Envelope identity does not match SimulationEvent.", nameof(simulationEvent));
+
+            Identity = identity;
+            Event = simulationEvent;
+        }
+
+        public CommittedEventEnvelope CopyPayload() =>
+            new CommittedEventEnvelope(Identity, new SimulationEvent(
+                Event.Key, Event.EventType, Event.Layer, Event.Payload.ToArray()));
+    }
+
+    public static class CommittedEventProtocol
+    {
+        public const ushort LegacyIdentityVersion = 1;
+        public const ushort IdentityVersion = 2;
+        public const string LegacyWireRejected = "event.identity_v1_missing_stream_and_type";
+
+        public static bool TryEncodeOrdinal(uint ordinal, out ushort encoded, out string rejectionCode)
+        {
+            if (ordinal > ushort.MaxValue)
+            {
+                encoded = 0;
+                rejectionCode = "event.per_action_ordinal_exhausted";
+                return false;
+            }
+            encoded = (ushort)ordinal;
+            rejectionCode = string.Empty;
+            return true;
+        }
+
+        /// <summary>Live wire input is v2-only. Missing identity fields are never guessed.</summary>
+        public static bool AcceptWireVersion(ushort version, out string rejectionCode)
+        {
+            if (version == IdentityVersion)
+            {
+                rejectionCode = string.Empty;
+                return true;
+            }
+
+            rejectionCode = version == LegacyIdentityVersion
+                ? LegacyWireRejected
+                : "event.identity_version_unsupported";
+            return false;
+        }
+
+        /// <summary>
+        /// Explicit offline archive/replay migration. The trusted caller must supply both fields
+        /// absent from v1; this method is forbidden on network ingress.
+        /// </summary>
+        public static CommittedEventIdentity MigrateTrustedV1(
+            in SimulationEventKey legacy,
+            AuthorityEventStreamId authorityStream,
+            SimulationEventStream stream,
+            ushort eventType)
+        {
+            return new CommittedEventIdentity(
+                authorityStream,
+                stream,
+                legacy.Source,
+                legacy.Tick,
+                legacy.ActionSequence,
+                legacy.PerActionOrdinal,
+                eventType);
+        }
+
+        public static ulong PayloadDigest(in CommittedEventEnvelope envelope)
+        {
+            // FNV-1a is used only for conflict detection, never as event identity.
+            ulong hash = 14695981039346656037UL;
+            ReadOnlySpan<byte> payload = envelope.Event.Payload.Span;
+            for (int i = 0; i < payload.Length; i++)
+            {
+                hash ^= payload[i];
+                hash *= 1099511628211UL;
+            }
+            return hash;
+        }
+    }
+
+    /// <summary>Canonical bounded little-endian v2 identity encoding (39 bytes).</summary>
+    public static class CommittedEventIdentityCodec
+    {
+        public const int ByteSize = 39;
+
+        public static void Write(in CommittedEventIdentity identity, Span<byte> destination)
+        {
+            if (destination.Length < ByteSize) throw new ArgumentException("Identity destination is too small.", nameof(destination));
+            Write16(destination, 0, CommittedEventProtocol.IdentityVersion);
+            Write64(destination, 2, identity.AuthorityStream.Value);
+            destination[10] = (byte)identity.Stream;
+            Write64(destination, 11, identity.Source.Value);
+            Write64(destination, 19, identity.Tick.Value);
+            Write64(destination, 27, identity.ActionSequence);
+            Write16(destination, 35, identity.PerActionOrdinal);
+            Write16(destination, 37, identity.EventType);
+        }
+
+        public static bool TryRead(
+            ReadOnlySpan<byte> source,
+            out CommittedEventIdentity identity,
+            out string rejectionCode)
+        {
+            identity = default;
+            if (source.Length != ByteSize)
+            {
+                rejectionCode = "event.identity_size_invalid";
+                return false;
+            }
+            if (!CommittedEventProtocol.AcceptWireVersion(Read16(source, 0), out rejectionCode))
+                return false;
+
+            ulong authority = Read64(source, 2);
+            SimulationEventStream stream = (SimulationEventStream)source[10];
+            ulong entity = Read64(source, 11);
+            ulong action = Read64(source, 27);
+            ushort eventType = Read16(source, 37);
+            if (authority == 0UL || entity == 0UL || action == 0UL || eventType == 0 ||
+                !Enum.IsDefined(typeof(SimulationEventStream), stream))
+            {
+                rejectionCode = "event.identity_field_invalid";
+                return false;
+            }
+
+            identity = new CommittedEventIdentity(
+                new AuthorityEventStreamId(authority),
+                stream,
+                new EntityId(entity),
+                new SimTick(Read64(source, 19)),
+                action,
+                Read16(source, 35),
+                eventType);
+            rejectionCode = string.Empty;
+            return true;
+        }
+
+        static void Write16(Span<byte> value, int offset, ushort item)
+        {
+            value[offset] = (byte)item;
+            value[offset + 1] = (byte)(item >> 8);
+        }
+
+        static void Write64(Span<byte> value, int offset, ulong item)
+        {
+            for (int i = 0; i < 8; i++) value[offset + i] = (byte)(item >> (i * 8));
+        }
+
+        static ushort Read16(ReadOnlySpan<byte> value, int offset) =>
+            (ushort)(value[offset] | value[offset + 1] << 8);
+
+        static ulong Read64(ReadOnlySpan<byte> value, int offset)
+        {
+            ulong item = 0UL;
+            for (int i = 0; i < 8; i++) item |= (ulong)value[offset + i] << (i * 8);
+            return item;
+        }
+    }
+}

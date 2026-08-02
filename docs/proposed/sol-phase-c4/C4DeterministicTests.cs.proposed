@@ -1,0 +1,518 @@
+// PROPOSED target: Assets/Tests/EditMode/Networking/C4DeterministicTests.cs
+using System;
+using System.Collections.Generic;
+using NUnit.Framework;
+using Tarsiege.Simulation;
+using Tarsiege.SimulationUnity;
+
+namespace Tarsiege.Tests.Lifecycle
+{
+    [TestFixture]
+    public sealed class LifecycleIdempotenceTests
+    {
+        [Test]
+        public void RepeatedSpawnRequestIsADuplicateNotASecondEntity()
+        {
+            Rig rig = new Rig();
+            EntityLifecycleRequest request = Request(EntityLifecycleKind.Spawn, 10, 1, 5);
+
+            EntityLifecycleResult first = rig.Service.Apply(request);
+            EntityLifecycleResult duplicate = rig.Service.Apply(request);
+
+            Assert.That(first.Applied, Is.True);
+            Assert.That(duplicate.Applied, Is.False);
+            Assert.That(duplicate.WasDuplicate, Is.True);
+            Assert.That(rig.Backend.AuthoritativeSpawnCalls, Is.EqualTo(1));
+            Assert.That(rig.Service.ActiveCount, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void SameSequenceWithDifferentRequestFailsClosed()
+        {
+            Rig rig = new Rig();
+            Assert.That(rig.Service.Apply(Request(EntityLifecycleKind.Spawn, 10, 1, 5)).Applied, Is.True);
+            EntityLifecycleResult conflict = rig.Service.Apply(Request(EntityLifecycleKind.Spawn, 11, 1, 5));
+            Assert.That(conflict.Applied, Is.False);
+            Assert.That(conflict.RejectionCode, Is.EqualTo("lifecycle.request_sequence_conflict"));
+            Assert.That(rig.Backend.AuthoritativeSpawnCalls, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void PooledReuseMustReturnTheRequestedStableIdentity()
+        {
+            Rig rig = new Rig();
+            for (ulong cycle = 0; cycle < 3; cycle++)
+            {
+                EntityLifecycleResult spawn = rig.Service.Apply(Request(
+                    EntityLifecycleKind.Spawn, 42, cycle * 2 + 1, cycle + 1));
+                EntityLifecycleResult despawn = rig.Service.Apply(Request(
+                    EntityLifecycleKind.Despawn, 42, cycle * 2 + 2, cycle + 1));
+                Assert.That(spawn.Applied && despawn.Applied, Is.True);
+            }
+            Assert.That(rig.Backend.UniqueInstanceCount, Is.EqualTo(1));
+            Assert.That(rig.Backend.LastEntity.Value, Is.EqualTo(42UL));
+            Assert.That(rig.Service.ActiveCount, Is.Zero);
+        }
+
+        [Test]
+        public void PredictedSpawnMergesAndTimeoutCancelsByTick()
+        {
+            Rig rig = new Rig();
+            EntityLifecycleRequest predicted = Request(
+                EntityLifecycleKind.Spawn, 50, 1, 10, new PredictionId(70));
+            Assert.That(rig.Service.Apply(predicted).Applied, Is.True);
+
+            EntityLifecycleRequest merge = Request(
+                EntityLifecycleKind.MergePredicted, 500, 2, 11, new PredictionId(70));
+            Assert.That(rig.Service.Apply(merge).Applied, Is.True);
+            Assert.That(rig.Predicted.Count, Is.Zero);
+            Assert.That(rig.Service.ActiveCount, Is.EqualTo(1));
+
+            EntityLifecycleRequest expiring = Request(
+                EntityLifecycleKind.Spawn, 51, 3, 20, new PredictionId(71));
+            Assert.That(rig.Service.Apply(expiring).Applied, Is.True);
+            Assert.That(rig.Predicted.TryCancelExpired(new SimTick(22), out int early, out _), Is.True);
+            Assert.That(early, Is.Zero);
+            Assert.That(rig.Predicted.TryCancelExpired(new SimTick(23), out int timedOut, out _), Is.True);
+            Assert.That(timedOut, Is.EqualTo(1));
+            Assert.That(rig.Backend.CancelCalls, Is.EqualTo(1));
+        }
+
+        static EntityLifecycleRequest Request(
+            EntityLifecycleKind kind,
+            ulong entity,
+            ulong sequence,
+            ulong tick,
+            PredictionId? prediction = null) =>
+            new EntityLifecycleRequest(
+                kind,
+                new EntityId(entity),
+                prediction,
+                new StableContentId(9),
+                new SimTick(tick),
+                sequence);
+
+        sealed class Rig
+        {
+            public readonly FakeLifecycleBackend Backend = new FakeLifecycleBackend();
+            public readonly PredictedArtifactRegistry Predicted;
+            public readonly EntityLifecycleService Service;
+
+            public Rig()
+            {
+                Predicted = new PredictedArtifactRegistry(
+                    Backend, new PredictedArtifactRegistryConfig(8, 3));
+                Service = new EntityLifecycleService(
+                    SimulationAuthority.Server,
+                    Backend,
+                    Predicted,
+                    new EntityLifecycleServiceConfig(8, 4, 8));
+                Assert.That(Service.TryResetSession(new SimTick(0), out string code), Is.True, code);
+            }
+        }
+    }
+
+    [TestFixture]
+    public sealed class CommittedEventTests
+    {
+        [Test]
+        public void ReliableRetransmissionCommitsExactlyOnce()
+        {
+            AuthorityEventStreamId stream = new AuthorityEventStreamId(100);
+            CommittedEventLedger ledger = Ledger(stream, 10);
+            CommittedEventEnvelope envelope = Event(stream, 10, 1, 0, 7);
+
+            Assert.That(ledger.Record(envelope, new SimTick(10), SimulationExecutionMode.Live).Status,
+                Is.EqualTo(CommittedEventRecordStatus.Recorded));
+            for (int i = 0; i < 3; i++)
+                Assert.That(ledger.Record(envelope, new SimTick(10), SimulationExecutionMode.Live).Status,
+                    Is.EqualTo(CommittedEventRecordStatus.DuplicateSuppressed));
+            CommittedEventEnvelope conflict = Event(stream, 10, 1, 0, 7, payload: 2);
+            Assert.That(ledger.Record(conflict, new SimTick(10), SimulationExecutionMode.Live).Code,
+                Is.EqualTo("event.identity_payload_conflict"));
+
+            Assert.That(ledger.TryAdvanceFrontier(new SimTick(10), out string code), Is.True, code);
+            Assert.That(ledger.TryDequeueConfirmed(out ConfirmedSimulationEvent confirmed), Is.True);
+            Assert.That(confirmed.Envelope.Identity, Is.EqualTo(envelope.Identity));
+            Assert.That(ledger.TryDequeueConfirmed(out _), Is.False);
+        }
+
+        [Test]
+        public void ReplayDoesNotEnterLedgerOrCommitAdapter()
+        {
+            AuthorityEventStreamId stream = new AuthorityEventStreamId(101);
+            CommittedEventLedger ledger = Ledger(stream, 20);
+            CommittedEventEnvelope envelope = Event(stream, 20, 2, 0, 7);
+            for (int i = 0; i < 32; i++)
+                Assert.That(ledger.Record(envelope, new SimTick(20), SimulationExecutionMode.Replay).Status,
+                    Is.EqualTo(CommittedEventRecordStatus.ReplaySuppressed));
+            Assert.That(ledger.TryAdvanceFrontier(new SimTick(20), out _), Is.True);
+            Assert.That(ledger.TryDequeueConfirmed(out _), Is.False);
+        }
+
+        [Test]
+        public void OrdinalDistinguishesEventsAndExhaustionDoesNotWrap()
+        {
+            AuthorityEventStreamId stream = new AuthorityEventStreamId(102);
+            CommittedEventLedger ledger = Ledger(stream, 30);
+            Assert.That(ledger.Record(Event(stream, 30, 3, 0, 7), new SimTick(30), SimulationExecutionMode.Live).Status,
+                Is.EqualTo(CommittedEventRecordStatus.Recorded));
+            Assert.That(ledger.Record(Event(stream, 30, 3, 1, 7), new SimTick(30), SimulationExecutionMode.Live).Status,
+                Is.EqualTo(CommittedEventRecordStatus.Recorded));
+            Assert.That(CommittedEventProtocol.TryEncodeOrdinal(ushort.MaxValue, out ushort last, out _), Is.True);
+            Assert.That(last, Is.EqualTo(ushort.MaxValue));
+            Assert.That(CommittedEventProtocol.TryEncodeOrdinal(65536U, out _, out string code), Is.False);
+            Assert.That(code, Is.EqualTo("event.per_action_ordinal_exhausted"));
+        }
+
+        [Test]
+        public void EventTypeAndAuthorityStreamAreIdentityAndV1WireFailsClosed()
+        {
+            AuthorityEventStreamId a = new AuthorityEventStreamId(200);
+            AuthorityEventStreamId b = new AuthorityEventStreamId(201);
+            CommittedEventEnvelope type7 = Event(a, 40, 4, 0, 7);
+            CommittedEventEnvelope type8 = Event(a, 40, 4, 0, 8);
+            CommittedEventEnvelope otherServerEpoch = Event(b, 40, 4, 0, 7);
+
+            Assert.That(type7.Identity.Equals(type8.Identity), Is.False);
+            Assert.That(type7.Identity.Equals(otherServerEpoch.Identity), Is.False);
+            Assert.That(CommittedEventProtocol.AcceptWireVersion(1, out string code), Is.False);
+            Assert.That(code, Is.EqualTo(CommittedEventProtocol.LegacyWireRejected));
+            CommittedEventIdentity migrated = CommittedEventProtocol.MigrateTrustedV1(
+                type7.Event.Key, a, SimulationEventStream.Server, 7);
+            Assert.That(migrated, Is.EqualTo(type7.Identity));
+        }
+
+        [Test]
+        public void IdentityCodecRoundTripsV2AndRejectsV1Header()
+        {
+            CommittedEventIdentity expected = Event(
+                new AuthorityEventStreamId(202), 41, 9, 3, 8).Identity;
+            byte[] bytes = new byte[CommittedEventIdentityCodec.ByteSize];
+            CommittedEventIdentityCodec.Write(expected, bytes);
+            Assert.That(CommittedEventIdentityCodec.TryRead(bytes, out CommittedEventIdentity actual, out _), Is.True);
+            Assert.That(actual, Is.EqualTo(expected));
+
+            bytes[0] = 1;
+            bytes[1] = 0;
+            Assert.That(CommittedEventIdentityCodec.TryRead(bytes, out _, out string code), Is.False);
+            Assert.That(code, Is.EqualTo(CommittedEventProtocol.LegacyWireRejected));
+        }
+
+        [Test]
+        public void CommitAdapterDispatchesConfirmedEventOnce()
+        {
+            AuthorityEventStreamId stream = new AuthorityEventStreamId(300);
+            CommittedEventLedger ledger = Ledger(stream, 50);
+            CommittedEventEnvelope envelope = Event(stream, 50, 5, 0, 7);
+            ledger.Record(envelope, new SimTick(50), SimulationExecutionMode.Live);
+            ledger.Record(envelope, new SimTick(50), SimulationExecutionMode.Live);
+            Assert.That(ledger.TryAdvanceFrontier(new SimTick(50), out _), Is.True);
+
+            FakeCommitHandler handler = new FakeCommitHandler(7);
+            CommitAdapterPump pump = new CommitAdapterPump(
+                ledger, new CommitAdapter(new ICommittedEventHandler[] { handler }), 8);
+            Assert.That(pump.TryRun(
+                SimStage.CommitConfirmedEffects,
+                SimulationExecutionMode.Live,
+                out int applied,
+                out string code), Is.True, code);
+            Assert.That(applied, Is.EqualTo(1));
+            Assert.That(handler.Count, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ReplayPumpDoesNotConsumeConfirmedWork()
+        {
+            AuthorityEventStreamId stream = new AuthorityEventStreamId(301);
+            CommittedEventLedger ledger = Ledger(stream, 51);
+            ledger.Record(Event(stream, 51, 5, 0, 7), new SimTick(51), SimulationExecutionMode.Live);
+            Assert.That(ledger.TryAdvanceFrontier(new SimTick(51), out _), Is.True);
+            FakeCommitHandler handler = new FakeCommitHandler(7);
+            CommitAdapterPump pump = new CommitAdapterPump(
+                ledger, new CommitAdapter(new ICommittedEventHandler[] { handler }), 8);
+
+            Assert.That(pump.TryRun(
+                SimStage.CommitConfirmedEffects,
+                SimulationExecutionMode.Replay,
+                out _,
+                out string replayCode), Is.False);
+            Assert.That(replayCode, Is.EqualTo("commit.replay_forbidden"));
+            Assert.That(ledger.ReadyCount, Is.EqualTo(1));
+            Assert.That(handler.Count, Is.Zero);
+        }
+
+        internal static CommittedEventLedger Ledger(AuthorityEventStreamId stream, ulong baseline)
+        {
+            CommittedEventLedger ledger = new CommittedEventLedger(
+                new CommittedEventLedgerConfig(2, 2, 1, 4, 256));
+            ledger.Reset(stream, new SimTick(baseline));
+            return ledger;
+        }
+
+        internal static CommittedEventEnvelope Event(
+            AuthorityEventStreamId authorityStream,
+            ulong tick,
+            ulong action,
+            ushort ordinal,
+            ushort eventType,
+            SimulationEffectLayer layer = SimulationEffectLayer.CommittedEffect,
+            byte payload = 1)
+        {
+            SimulationEventKey key = new SimulationEventKey(
+                new EntityId(1), new SimTick(tick), action, ordinal);
+            SimulationEvent simulationEvent = new SimulationEvent(
+                key, eventType, layer, new byte[] { payload });
+            CommittedEventIdentity identity = new CommittedEventIdentity(
+                authorityStream,
+                layer == SimulationEffectLayer.SpeculativeLocalCue
+                    ? SimulationEventStream.PlayerAction
+                    : SimulationEventStream.Server,
+                key.Source,
+                key.Tick,
+                key.ActionSequence,
+                key.PerActionOrdinal,
+                eventType);
+            return new CommittedEventEnvelope(identity, simulationEvent);
+        }
+    }
+
+    [TestFixture]
+    public sealed class FrontierTrimTests
+    {
+        [Test]
+        public void ReconnectClearsStaleKeysAndRequiresNewAuthorityStream()
+        {
+            AuthorityEventStreamId oldStream = new AuthorityEventStreamId(400);
+            AuthorityEventStreamId newStream = new AuthorityEventStreamId(401);
+            CommittedEventLedger ledger = CommittedEventTests.Ledger(oldStream, 100);
+            CommittedEventEnvelope oldEvent = CommittedEventTests.Event(oldStream, 100, 1, 0, 7);
+            Assert.That(ledger.Record(oldEvent, new SimTick(100), SimulationExecutionMode.Live).Status,
+                Is.EqualTo(CommittedEventRecordStatus.Recorded));
+
+            ledger.Reset(newStream, new SimTick(100));
+            Assert.That(ledger.RetainedCount, Is.Zero);
+            Assert.That(ledger.Record(oldEvent, new SimTick(100), SimulationExecutionMode.Live).Code,
+                Is.EqualTo("event.authority_stream_mismatch"));
+            CommittedEventEnvelope replacement = CommittedEventTests.Event(newStream, 100, 1, 0, 7);
+            Assert.That(ledger.Record(replacement, new SimTick(100), SimulationExecutionMode.Live).Status,
+                Is.EqualTo(CommittedEventRecordStatus.Recorded));
+        }
+
+        [Test]
+        public void RetainedKeysStayWithinDerivedBoundAcrossLongRun()
+        {
+            AuthorityEventStreamId stream = new AuthorityEventStreamId(500);
+            CommittedEventLedger ledger = CommittedEventTests.Ledger(stream, 1);
+            int observedMax = 0;
+            for (ulong tick = 1; tick <= 1000; tick++)
+            {
+                for (ushort ordinal = 0; ordinal < 4; ordinal++)
+                {
+                    CommittedEventRecordResult result = ledger.Record(
+                        CommittedEventTests.Event(stream, tick, tick, ordinal, 7),
+                        new SimTick(tick),
+                        SimulationExecutionMode.Live);
+                    Assert.That(result.Status, Is.EqualTo(CommittedEventRecordStatus.Recorded), result.Code);
+                }
+                Assert.That(ledger.TryAdvanceFrontier(new SimTick(tick), out string code), Is.True, code);
+                while (ledger.TryDequeueConfirmed(out _)) { }
+                observedMax = Math.Max(observedMax, ledger.RetainedCount);
+                Assert.That(ledger.RetainedCount, Is.LessThanOrEqualTo(ledger.MaxRetainedCount));
+            }
+            Assert.That(observedMax, Is.GreaterThan(0));
+            Assert.That(ledger.RetainedCount, Is.LessThanOrEqualTo(20)); // (2 + 2 + 1) ticks × 4
+        }
+    }
+
+    [TestFixture]
+    public sealed class LocalCuePolicyTests
+    {
+        [Test]
+        public void CueNeverReplaysAndNeverRepeatsOnConfirmation()
+        {
+            AuthorityEventStreamId stream = new AuthorityEventStreamId(600);
+            FakeCueSink sink = new FakeCueSink();
+            LocalCuePolicy policy = new LocalCuePolicy(sink, 8, 16, 256);
+            policy.Reset(stream, new SimTick(10));
+            CommittedEventEnvelope cue = CommittedEventTests.Event(
+                stream, 10, 1, 0, 20, SimulationEffectLayer.SpeculativeLocalCue);
+
+            Assert.That(policy.TryPlay(cue, new SimTick(10), SimulationExecutionMode.Prediction).Status,
+                Is.EqualTo(LocalCueStatus.Played));
+            Assert.That(policy.TryPlay(cue, new SimTick(10), SimulationExecutionMode.Replay).Status,
+                Is.EqualTo(LocalCueStatus.ReplaySuppressed));
+            Assert.That(policy.ObserveConfirmation(cue, new SimTick(10)).Status,
+                Is.EqualTo(LocalCueStatus.ConfirmationSuppressed));
+            Assert.That(sink.Count, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void EventSinkRequiresTickScopeAndExplicitStreamClassification()
+        {
+            AuthorityEventStreamId stream = new AuthorityEventStreamId(601);
+            CommittedEventLedger ledger = CommittedEventTests.Ledger(stream, 10);
+            LocalCuePolicy cues = new LocalCuePolicy(new FakeCueSink(), 8, 16, 256);
+            cues.Reset(stream, new SimTick(10));
+            SimulationEventSink sink = new SimulationEventSink(
+                stream, ledger, cues, new FakeStreamPolicy());
+            CommittedEventEnvelope envelope = CommittedEventTests.Event(stream, 10, 1, 0, 7);
+
+            Assert.Throws<InvalidOperationException>(() => sink.Emit(envelope.Event));
+            sink.BeginTick(new SimTick(10), SimulationExecutionMode.Live);
+            sink.Emit(envelope.Event);
+            sink.EndTick();
+            Assert.That(ledger.RetainedCount, Is.EqualTo(1));
+        }
+    }
+
+    sealed class FakeLifecycleInstance : IEntityLifecycleInstance, IPredictedArtifact
+    {
+        public EntityId EntityId { get; set; }
+        public PredictionId PredictionId { get; set; }
+        public StableContentId ContentId { get; set; }
+        public bool IsAlive { get; set; }
+    }
+
+    sealed class FakeLifecycleBackend : IEntityLifecycleBackend
+    {
+        readonly List<FakeLifecycleInstance> _instances = new List<FakeLifecycleInstance>();
+        FakeLifecycleInstance _pooled;
+
+        public PredictedArtifactBackendCapabilities PredictedCapabilities =>
+            PredictedArtifactBackendCapabilities.Required;
+        public EntityLifecycleBackendCapabilities LifecycleCapabilities =>
+            EntityLifecycleBackendCapabilities.Required;
+        public int AuthoritativeSpawnCalls { get; private set; }
+        public int CancelCalls { get; private set; }
+        public int UniqueInstanceCount => _instances.Count;
+        public EntityId LastEntity { get; private set; }
+
+        public bool IsAuthorized(
+            SimulationAuthority authority,
+            in EntityLifecycleRequest request,
+            out string rejectionCode)
+        {
+            rejectionCode = string.Empty;
+            return authority == SimulationAuthority.Server;
+        }
+
+        public bool TrySpawnAuthoritative(
+            in EntityLifecycleRequest request,
+            out IEntityLifecycleInstance instance,
+            out string rejectionCode)
+        {
+            AuthoritativeSpawnCalls++;
+            FakeLifecycleInstance value = _pooled;
+            _pooled = null;
+            if (value == null)
+            {
+                value = new FakeLifecycleInstance();
+                _instances.Add(value);
+            }
+            value.EntityId = request.Entity;
+            value.ContentId = request.Content;
+            value.IsAlive = true;
+            LastEntity = value.EntityId;
+            instance = value;
+            rejectionCode = string.Empty;
+            return true;
+        }
+
+        public bool TrySpawnPredicted(
+            in EntityLifecycleRequest request,
+            out IPredictedArtifact artifact,
+            out string rejectionCode)
+        {
+            FakeLifecycleInstance value = new FakeLifecycleInstance
+            {
+                EntityId = request.Entity,
+                PredictionId = request.Prediction.Value,
+                ContentId = request.Content,
+                IsAlive = true
+            };
+            _instances.Add(value);
+            artifact = value;
+            rejectionCode = string.Empty;
+            return true;
+        }
+
+        public bool TryMerge(
+            IPredictedArtifact artifact,
+            EntityId authoritativeEntity,
+            out IEntityLifecycleInstance merged,
+            out string rejectionCode)
+        {
+            FakeLifecycleInstance value = (FakeLifecycleInstance)artifact;
+            value.EntityId = authoritativeEntity;
+            merged = value;
+            rejectionCode = string.Empty;
+            return true;
+        }
+
+        public bool TryCancel(IPredictedArtifact artifact, out string rejectionCode)
+        {
+            CancelCalls++;
+            ((FakeLifecycleInstance)artifact).IsAlive = false;
+            rejectionCode = string.Empty;
+            return true;
+        }
+
+        public bool TryDespawn(IEntityLifecycleInstance instance, out string rejectionCode)
+        {
+            FakeLifecycleInstance value = (FakeLifecycleInstance)instance;
+            value.IsAlive = false;
+            _pooled = value;
+            rejectionCode = string.Empty;
+            return true;
+        }
+
+        public bool TryResetSession(SimTick baseline, out string rejectionCode)
+        {
+            for (int i = 0; i < _instances.Count; i++) _instances[i].IsAlive = false;
+            _pooled = null;
+            rejectionCode = string.Empty;
+            return true;
+        }
+    }
+
+    sealed class FakeCommitHandler : ICommittedEventHandler
+    {
+        public FakeCommitHandler(ushort eventType) => EventType = eventType;
+        public ushort EventType { get; }
+        public CommittedOutput Outputs => CommittedOutput.GameEvents;
+        public bool IsReady => true;
+        public int Count { get; private set; }
+
+        public bool TryApply(in ConfirmedSimulationEvent confirmed, out string rejectionCode)
+        {
+            Count++;
+            rejectionCode = string.Empty;
+            return true;
+        }
+    }
+
+    sealed class FakeCueSink : ILocalCueSink
+    {
+        public LocalCueSinkCapabilities Capabilities => LocalCueSinkCapabilities.Visual;
+        public int Count { get; private set; }
+
+        public bool TryPlay(in CommittedEventEnvelope cue, out string rejectionCode)
+        {
+            Count++;
+            rejectionCode = string.Empty;
+            return true;
+        }
+    }
+
+    sealed class FakeStreamPolicy : ISimulationEventStreamPolicy
+    {
+        public bool IsReady => true;
+
+        public bool TryResolve(ushort eventType, out SimulationEventStream stream)
+        {
+            stream = SimulationEventStream.Server;
+            return eventType != 0;
+        }
+    }
+}

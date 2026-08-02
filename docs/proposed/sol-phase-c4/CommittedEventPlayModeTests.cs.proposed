@@ -1,0 +1,48 @@
+// PROPOSED target: Assets/Tests/PlayMode/Networking/CommittedEventTests.cs
+using NUnit.Framework;
+using Tarsiege.Simulation;
+
+namespace Tarsiege.Tests.PlayMode
+{
+    [TestFixture]
+    public sealed class CommittedEventTests
+    {
+        [Test]
+        public void ReplayAndReliableRetransmitStillProduceOneConfirmedEvent()
+        {
+            AuthorityEventStreamId stream = new AuthorityEventStreamId(900);
+            CommittedEventLedger ledger = new CommittedEventLedger(
+                new CommittedEventLedgerConfig(16, 120, 2, 8, 256));
+            ledger.Reset(stream, new SimTick(100));
+            SimulationEventKey key = new SimulationEventKey(
+                new EntityId(1), new SimTick(100), 44, 0);
+            SimulationEvent simulationEvent = new SimulationEvent(
+                key, 7, SimulationEffectLayer.CommittedEffect, new byte[] { 1 });
+            CommittedEventIdentity identity = new CommittedEventIdentity(
+                stream,
+                SimulationEventStream.Server,
+                key.Source,
+                key.Tick,
+                key.ActionSequence,
+                key.PerActionOrdinal,
+                simulationEvent.EventType);
+            CommittedEventEnvelope envelope = new CommittedEventEnvelope(identity, simulationEvent);
+
+            for (int replay = 0; replay < 32; replay++)
+                Assert.That(ledger.Record(
+                    envelope, new SimTick(100), SimulationExecutionMode.Replay).Status,
+                    Is.EqualTo(CommittedEventRecordStatus.ReplaySuppressed));
+            Assert.That(ledger.Record(
+                envelope, new SimTick(100), SimulationExecutionMode.Live).Status,
+                Is.EqualTo(CommittedEventRecordStatus.Recorded));
+            for (int retransmit = 0; retransmit < 3; retransmit++)
+                Assert.That(ledger.Record(
+                    envelope, new SimTick(100), SimulationExecutionMode.Live).Status,
+                    Is.EqualTo(CommittedEventRecordStatus.DuplicateSuppressed));
+
+            Assert.That(ledger.TryAdvanceFrontier(new SimTick(100), out string code), Is.True, code);
+            Assert.That(ledger.TryDequeueConfirmed(out _), Is.True);
+            Assert.That(ledger.TryDequeueConfirmed(out _), Is.False);
+        }
+    }
+}
