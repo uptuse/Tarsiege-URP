@@ -1,0 +1,13 @@
+# Phase E/G topology. Delay is one-way, so 25/50 ms represent the preregistered
+# 50/100 ms RTT conditions. client_hosts expands host*N into an explicit host per
+# client in native-evidence.json. Local rows are intentionally render-ineligible.
+mode	condition	client_count	server_host	client_hosts	one_way_delay_ms	jitter_ms	loss_percent	loss_interval	repetitions	duration_seconds	force_wrap	render_eligible
+scale	rtt-50-c08	8	local	local*8	25	0	0	0	3	600	false	false
+scale	rtt-100-c08	8	local	local*8	50	0	0	0	3	600	false	false
+scale	rtt-50-c16	16	local	local*16	25	0	0	0	3	600	false	false
+scale	rtt-100-c16	16	local	local*16	50	0	0	0	3	600	false	false
+scale	rtt-50-c32	32	local	local*32	25	0	0	0	3	600	false	false
+scale	rtt-100-c32	32	local	local*32	50	0	0	0	3	600	false	false
+scale	rtt-50-c64	64	local	local*64	25	0	0	0	3	600	false	false
+scale	rtt-100-c64	64	local	local*64	50	0	0	0	3	600	false	false
+soak	soak-64-wrap	64	local	local*64	25	0	0	0	1	14400	true	false
