@@ -1,0 +1,129 @@
+Target: Assets/Scripts/Simulation/SimulationCapabilities.cs
+
+This is the only edit required in the existing capability file. New production files in
+this proposal are complete C# sources; this small diff avoids duplicating the unrelated
+lifecycle, event, RNG, and SimContext declarations already present in the target.
+
+```diff
++@@
++     public enum SimColliderClass : byte
++     {
++@@
++     }
++
+++    [Flags]
+++    public enum SimColliderClassMask : byte
+++    {
+++        None = 0,
+++        StaticLevel = 1 << 0,
+++        RemoteAvatarAuthoritativeProxy = 1 << 1,
+++        DeterministicDynamic = 1 << 2,
+++        ServerOnlyDynamic = 1 << 3,
+++        PredictorDefault = StaticLevel | RemoteAvatarAuthoritativeProxy | DeterministicDynamic,
+++        ServerAll = PredictorDefault | ServerOnlyDynamic
+++    }
++
+@@
+     public readonly struct SimRaycastQuery
+@@
+     }
++
++    public readonly struct SimSphereCastQuery
++    {
++        public readonly SimVec3 Origin;
++        public readonly SimVec3 Direction;
++        public readonly float Radius;
++        public readonly float MaxDistance;
++        public readonly uint LayerMask;
++        public readonly ushort ResultLimit;
++
++        public SimSphereCastQuery(
++            SimVec3 origin,
++            SimVec3 direction,
++            float radius,
++            float maxDistance,
++            uint layerMask,
++            ushort resultLimit)
++        {
++            SimQueryValidation.ValidateVector(origin, nameof(origin));
++            SimQueryValidation.ValidateDirection(direction, nameof(direction));
++            SimQueryValidation.ValidateFiniteNonNegative(maxDistance, nameof(maxDistance));
++            if (float.IsNaN(radius) || float.IsInfinity(radius) || radius <= 0f)
++                throw new ArgumentOutOfRangeException(nameof(radius));
++            if (resultLimit == 0) throw new ArgumentOutOfRangeException(nameof(resultLimit));
++
++            Origin = origin;
++            Direction = direction;
++            Radius = radius;
++            MaxDistance = maxDistance;
++            LayerMask = layerMask;
++            ResultLimit = resultLimit;
++        }
++    }
+@@
+     public readonly struct SimQueryHit
+     {
+@@
+         public readonly uint QuantizedDistance;
++        public readonly float Distance;
+         public readonly SimVec3 Point;
+         public readonly SimVec3 Normal;
+@@
+             SimColliderClass colliderClass,
+             uint quantizedDistance,
++            float distance,
+             SimVec3 point,
+             SimVec3 normal)
+         {
++            if (colliderId.Value == 0)
++                throw new ArgumentOutOfRangeException(nameof(colliderId));
++            if (!Enum.IsDefined(typeof(SimColliderClass), colliderClass))
++                throw new ArgumentOutOfRangeException(nameof(colliderClass));
++            SimQueryValidation.ValidateFiniteNonNegative(distance, nameof(distance));
++
+             ColliderId = colliderId;
+             EntityId = entityId;
+             ColliderClass = colliderClass;
+             QuantizedDistance = quantizedDistance;
++            Distance = distance;
+             Point = point;
+             Normal = normal;
+         }
+     }
++
++    public readonly struct SimQueryResult
++    {
++        public readonly int Count;
++        public readonly bool Overflowed;
++
++        public SimQueryResult(int count, bool overflowed)
++        {
++            if (count < 0) throw new ArgumentOutOfRangeException(nameof(count));
++            Count = count;
++            Overflowed = overflowed;
++        }
++
++        public bool IsExactFull(int effectiveCapacity) =>
++            Count == effectiveCapacity && !Overflowed;
++    }
+@@
+     public interface ISimWorldQuery
+     {
+-        // Implementations return results ordered by quantized distance, then stable collider ID.
+-        // A negative result is forbidden; a result equal to capacity signals deterministic overflow.
+-        int Raycast(in SimRaycastQuery query, SimQueryHit[] results);
++        // Only [0, Count) is valid. It is always ordered by quantized distance, then
++        // StableColliderId. Count == capacity is exact-full when Overflowed is false and
++        // a closest-prefix truncation when Overflowed is true.
++        SimQueryResult Raycast(in SimRaycastQuery query, SimQueryHit[] results);
++        SimQueryResult SphereCast(in SimSphereCastQuery query, SimQueryHit[] results);
+     }
+```
+
+Also add the same constructor validation used above to `SimRaycastQuery`, immediately at
+the start of its constructor:
+
+```csharp
+SimQueryValidation.ValidateVector(origin, nameof(origin));
+SimQueryValidation.ValidateDirection(direction, nameof(direction));
+```

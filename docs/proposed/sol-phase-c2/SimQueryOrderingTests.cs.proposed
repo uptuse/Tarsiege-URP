@@ -1,0 +1,100 @@
+using System;
+using NUnit.Framework;
+using Tarsiege.Simulation;
+
+namespace Tarsiege.Tests
+{
+    public sealed class SimQueryOrderingTests
+    {
+        [Test]
+        public void TiedDistancesBreakOnStableColliderIdInEitherInsertionOrder()
+        {
+            SimQueryHit lower = Hit(10, 1.0004f, 1);
+            SimQueryHit higher = Hit(20, 1.0001f, 1);
+            var results = new SimQueryHit[2];
+
+            var forward = new[] { higher, lower };
+            SimQueryResult first = SimQueryOrdering.OrderAndCopy(forward, 2, results, 2);
+            Assert.That(first.Count, Is.EqualTo(2));
+            Assert.That(results[0].ColliderId.Value, Is.EqualTo(10));
+            Assert.That(results[1].ColliderId.Value, Is.EqualTo(20));
+
+            var reverse = new[] { lower, higher };
+            SimQueryOrdering.OrderAndCopy(reverse, 2, results, 2);
+            Assert.That(results[0].ColliderId.Value, Is.EqualTo(10));
+            Assert.That(results[1].ColliderId.Value, Is.EqualTo(20));
+        }
+
+        [Test]
+        public void DifferentQuantizedDistancesWinBeforeColliderId()
+        {
+            var candidates = new[]
+            {
+                Hit(1, 1.002f, 1),
+                Hit(99, 1.001f, 1),
+            };
+            var results = new SimQueryHit[2];
+
+            SimQueryOrdering.OrderAndCopy(candidates, 2, results, 2);
+
+            Assert.That(results[0].ColliderId.Value, Is.EqualTo(99));
+            Assert.That(results[0].QuantizedDistance + 1u,
+                Is.EqualTo(results[1].QuantizedDistance));
+        }
+
+        [Test]
+        public void ExactFullAndOverflowAreDistinct()
+        {
+            var exactCandidates = new[] { Hit(2, 2f, 1), Hit(1, 1f, 1) };
+            var exactResults = new SimQueryHit[2];
+            SimQueryResult exact = SimQueryOrdering.OrderAndCopy(
+                exactCandidates, 2, exactResults, 2);
+
+            Assert.That(exact.Count, Is.EqualTo(2));
+            Assert.That(exact.Overflowed, Is.False);
+            Assert.That(exact.IsExactFull(2), Is.True);
+
+            var overflowCandidates = new[]
+            {
+                Hit(30, 3f, 1),
+                Hit(10, 1f, 1),
+                Hit(20, 2f, 1),
+            };
+            var overflowResults = new SimQueryHit[2];
+            SimQueryResult overflow = SimQueryOrdering.OrderAndCopy(
+                overflowCandidates, 3, overflowResults, 2);
+
+            Assert.That(overflow.Count, Is.EqualTo(2));
+            Assert.That(overflow.Overflowed, Is.True);
+            Assert.That(overflowResults[0].ColliderId.Value, Is.EqualTo(10));
+            Assert.That(overflowResults[1].ColliderId.Value, Is.EqualTo(20));
+        }
+
+        [TestCase(-1f)]
+        [TestCase(float.NaN)]
+        [TestCase(float.PositiveInfinity)]
+        [TestCase(float.NegativeInfinity)]
+        public void QuantizeRejectsInvalidDistance(float distance)
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(
+                () => SimQueryOrdering.QuantizeDistance(distance, 1));
+        }
+
+        [Test]
+        public void QuantizeRequiresExplicitNonzeroQuantum()
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(
+                () => SimQueryOrdering.QuantizeDistance(1f, 0));
+        }
+
+        static SimQueryHit Hit(uint colliderId, float distance, ushort quantum) =>
+            new SimQueryHit(
+                new StableColliderId(colliderId),
+                default,
+                SimColliderClass.StaticLevel,
+                SimQueryOrdering.QuantizeDistance(distance, quantum),
+                distance,
+                default,
+                new SimVec3(0f, 1f, 0f));
+    }
+}

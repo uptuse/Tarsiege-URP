@@ -1,0 +1,13 @@
+Target: Assets/Scripts/SimulationUnity/FailClosedSimCapabilities.cs
+
+`C1UnavailableWorldQuery` must follow the widened interface and remain fail-closed:
+
+```diff
+@@
+-        public int Raycast(in SimRaycastQuery query, SimQueryHit[] results) =>
++        public SimQueryResult Raycast(in SimRaycastQuery query, SimQueryHit[] results) =>
+             throw new InvalidOperationException("ISimWorldQuery is unavailable until Phase C2 is bound.");
++
++        public SimQueryResult SphereCast(in SimSphereCastQuery query, SimQueryHit[] results) =>
++            throw new InvalidOperationException("ISimWorldQuery is unavailable until Phase C2 is bound.");
+```

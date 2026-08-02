@@ -1,0 +1,85 @@
+using System.Collections;
+using NUnit.Framework;
+using Tarsiege.Simulation;
+using Tarsiege.SimulationUnity;
+using UnityEngine;
+using UnityEngine.TestTools;
+
+namespace Tarsiege.Tests
+{
+    public sealed class WorldQuerySharedSceneTests
+    {
+        const int TestLayer = 31;
+        const uint TestMask = 1u << TestLayer;
+        readonly GameObject[] _objects = new GameObject[3];
+
+        [TearDown]
+        public void TearDown()
+        {
+            for (int i = 0; i < _objects.Length; i++)
+                if (_objects[i] != null) UnityEngine.Object.DestroyImmediate(_objects[i]);
+        }
+
+        [UnityTest]
+        public IEnumerator TwoAvatarsAndProjectileOrderStablyAcrossOneSharedScene()
+        {
+            Collider avatarA = Create(0, "avatar-a", 30, 101,
+                SimColliderClass.RemoteAvatarAuthoritativeProxy);
+            Collider avatarB = Create(1, "avatar-b", 10, 102,
+                SimColliderClass.RemoteAvatarAuthoritativeProxy);
+            Collider projectile = Create(2, "projectile", 20, 103,
+                SimColliderClass.DeterministicDynamic);
+            Physics.SyncTransforms();
+
+            SimColliderRegistry registry = SimColliderRegistry.Build(
+                new[] { avatarA, avatarB, projectile }, TestMask);
+            var world = new UnityPhysicsWorldQuery(
+                registry,
+                new CountingSimDiagnostics(),
+                new SimulationConfig(
+                    SimulationProtocol.Version,
+                    SimulationProtocol.AuthoritativeTickRate,
+                    SimulationProtocol.MovementSubsteps,
+                    1UL,
+                    default,
+                    1),
+                SimColliderClassMask.ServerAll,
+                3);
+            var query = new SimRaycastQuery(
+                new SimVec3(0f, 12000f, 0f),
+                new SimVec3(1f, 0f, 0f),
+                10f,
+                TestMask,
+                3);
+            var results = new SimQueryHit[3];
+
+            for (int repeat = 0; repeat < 100; repeat++)
+            {
+                SimQueryResult outcome = world.Raycast(query, results);
+                Assert.That(outcome.Count, Is.EqualTo(3));
+                Assert.That(outcome.Overflowed, Is.False);
+                Assert.That(results[0].ColliderId.Value, Is.EqualTo(10));
+                Assert.That(results[1].ColliderId.Value, Is.EqualTo(20));
+                Assert.That(results[2].ColliderId.Value, Is.EqualTo(30));
+            }
+
+            yield return null;
+        }
+
+        Collider Create(
+            int index,
+            string name,
+            uint stableId,
+            ulong entityId,
+            SimColliderClass colliderClass)
+        {
+            GameObject owner = new GameObject(name) { layer = TestLayer };
+            owner.transform.position = new Vector3(3f, 12000f, 0f);
+            Collider collider = owner.AddComponent<BoxCollider>();
+            SimColliderAuthoring authoring = owner.AddComponent<SimColliderAuthoring>();
+            authoring.Configure(stableId, entityId, colliderClass);
+            _objects[index] = owner;
+            return collider;
+        }
+    }
+}

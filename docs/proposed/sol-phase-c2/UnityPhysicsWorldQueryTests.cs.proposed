@@ -1,0 +1,152 @@
+using NUnit.Framework;
+using Tarsiege.Simulation;
+using Tarsiege.SimulationUnity;
+using UnityEngine;
+
+namespace Tarsiege.Tests
+{
+    public sealed class UnityPhysicsWorldQueryTests
+    {
+        const int TestLayer = 31;
+        const uint TestMask = 1u << TestLayer;
+
+        GameObject _near;
+        GameObject _far;
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (_near != null) UnityEngine.Object.DestroyImmediate(_near);
+            if (_far != null) UnityEngine.Object.DestroyImmediate(_far);
+        }
+
+        [Test]
+        public void SourceExactFullIsAcceptedButSourceOverflowFailsClosed()
+        {
+            Collider near = Create("near", new Vector3(2f, 10000f, 0f), 10, ref _near);
+            Collider far = Create("far", new Vector3(4f, 10000f, 0f), 20, ref _far);
+            Physics.SyncTransforms();
+
+            SimColliderRegistry registry = SimColliderRegistry.Build(
+                new[] { near, far }, TestMask);
+            SimulationConfig config = Config(1);
+            var diagnostics = new CountingSimDiagnostics();
+            var exactWorld = new UnityPhysicsWorldQuery(
+                registry, diagnostics, config, SimColliderClassMask.ServerAll, 2);
+            var results = new SimQueryHit[2];
+
+            SimQueryResult exact = exactWorld.Raycast(Query(2), results);
+            Assert.That(exact.Count, Is.EqualTo(2));
+            Assert.That(exact.Overflowed, Is.False);
+            Assert.That(results[0].ColliderId.Value, Is.EqualTo(10));
+            Assert.That(results[1].ColliderId.Value, Is.EqualTo(20));
+
+            var saturatedWorld = new UnityPhysicsWorldQuery(
+                registry, diagnostics, config, SimColliderClassMask.ServerAll, 1);
+            Assert.Throws<SimWorldQueryException>(
+                () => saturatedWorld.Raycast(Query(1), new SimQueryHit[1]));
+            Assert.That(diagnostics.Total(SimQueryMetrics.SourceCandidateOverflow), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void OutputOverflowReturnsOnlyTheOrderedClosestPrefix()
+        {
+            Collider near = Create("near", new Vector3(2f, 10000f, 0f), 50, ref _near);
+            Collider far = Create("far", new Vector3(4f, 10000f, 0f), 1, ref _far);
+            Physics.SyncTransforms();
+
+            SimColliderRegistry registry = SimColliderRegistry.Build(
+                new[] { near, far }, TestMask);
+            var diagnostics = new CountingSimDiagnostics();
+            var world = new UnityPhysicsWorldQuery(
+                registry, diagnostics, Config(1), SimColliderClassMask.ServerAll, 2);
+            var results = new SimQueryHit[1];
+
+            SimQueryResult outcome = world.Raycast(Query(1), results);
+
+            Assert.That(outcome.Count, Is.EqualTo(1));
+            Assert.That(outcome.Overflowed, Is.True);
+            Assert.That(results[0].ColliderId.Value, Is.EqualTo(50));
+            Assert.That(diagnostics.Total(SimQueryMetrics.RaycastOutputOverflow), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void UnknownRawHitInvalidatesTheWholeQuery()
+        {
+            Collider known = Create("known", new Vector3(2f, 10000f, 0f), 1, ref _near);
+            Create("unknown", new Vector3(4f, 10000f, 0f), 2, ref _far);
+            Physics.SyncTransforms();
+
+            SimColliderRegistry registry = SimColliderRegistry.Build(
+                new[] { known }, TestMask);
+            var diagnostics = new CountingSimDiagnostics();
+            var world = new UnityPhysicsWorldQuery(
+                registry, diagnostics, Config(1), SimColliderClassMask.ServerAll, 2);
+            var results = new SimQueryHit[2];
+
+            Assert.Throws<SimWorldQueryException>(() => world.Raycast(Query(2), results));
+            Assert.That(results[0].ColliderId.Value, Is.EqualTo(0));
+            Assert.That(results[1].ColliderId.Value, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void PredictorExplicitlyExcludesServerOnlyDynamic()
+        {
+            Collider serverOnly = Create(
+                "server-only",
+                new Vector3(2f, 10000f, 0f),
+                7,
+                ref _near,
+                SimColliderClass.ServerOnlyDynamic,
+                9001);
+            Physics.SyncTransforms();
+
+            SimColliderRegistry registry = SimColliderRegistry.Build(
+                new[] { serverOnly }, TestMask);
+            var world = new UnityPhysicsWorldQuery(
+                registry,
+                new CountingSimDiagnostics(),
+                Config(1),
+                SimColliderClassMask.PredictorDefault,
+                1);
+
+            SimQueryResult outcome = world.Raycast(Query(1), new SimQueryHit[1]);
+
+            Assert.That(outcome.Count, Is.EqualTo(0));
+            Assert.That(outcome.Overflowed, Is.False);
+        }
+
+        static SimRaycastQuery Query(ushort resultLimit) =>
+            new SimRaycastQuery(
+                new SimVec3(0f, 10000f, 0f),
+                new SimVec3(1f, 0f, 0f),
+                10f,
+                TestMask,
+                resultLimit);
+
+        static SimulationConfig Config(ushort quantumMillimetres) =>
+            new SimulationConfig(
+                SimulationProtocol.Version,
+                SimulationProtocol.AuthoritativeTickRate,
+                SimulationProtocol.MovementSubsteps,
+                1UL,
+                default,
+                quantumMillimetres);
+
+        static Collider Create(
+            string name,
+            Vector3 position,
+            uint stableId,
+            ref GameObject owner,
+            SimColliderClass colliderClass = SimColliderClass.StaticLevel,
+            ulong entityId = 0)
+        {
+            owner = new GameObject(name) { layer = TestLayer };
+            owner.transform.position = position;
+            Collider collider = owner.AddComponent<BoxCollider>();
+            SimColliderAuthoring authoring = owner.AddComponent<SimColliderAuthoring>();
+            authoring.Configure(stableId, entityId, colliderClass);
+            return collider;
+        }
+    }
+}

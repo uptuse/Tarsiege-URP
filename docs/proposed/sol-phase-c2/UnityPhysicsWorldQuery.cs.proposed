@@ -1,0 +1,159 @@
+using System;
+using Tarsiege.Simulation;
+using UnityEngine;
+
+namespace Tarsiege.SimulationUnity
+{
+    public static class SimVectors
+    {
+        public static Vector3 ToUnity(in SimVec3 value) =>
+            new Vector3(value.X, value.Y, value.Z);
+
+        public static SimVec3 ToSim(in Vector3 value) =>
+            new SimVec3(value.x, value.y, value.z);
+    }
+
+    public sealed class UnityPhysicsWorldQuery : ISimWorldQuery
+    {
+        public const int DefaultCandidateCapacity = 256;
+
+        readonly SimColliderRegistry _registry;
+        readonly ISimDiagnostics _diagnostics;
+        readonly ushort _distanceQuantumMillimetres;
+        readonly SimColliderClassMask _includedColliderClasses;
+        readonly int _candidateCapacity;
+        readonly RaycastHit[] _physicsHits;
+        readonly SimQueryHit[] _orderedHits;
+
+        public UnityPhysicsWorldQuery(
+            SimColliderRegistry registry,
+            ISimDiagnostics diagnostics,
+            in SimulationConfig config,
+            SimColliderClassMask includedColliderClasses,
+            int candidateCapacity = DefaultCandidateCapacity)
+        {
+            if (candidateCapacity <= 0 || candidateCapacity == int.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(candidateCapacity));
+            if (config.DistanceQuantumMillimetres == 0)
+                throw new ArgumentException(
+                    "SimulationConfig must name a nonzero distance quantum.", nameof(config));
+            if (includedColliderClasses == SimColliderClassMask.None ||
+                (includedColliderClasses & ~SimColliderClassMask.ServerAll) != 0)
+                throw new ArgumentOutOfRangeException(nameof(includedColliderClasses));
+
+            _registry = registry ?? throw new ArgumentNullException(nameof(registry));
+            _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
+            if (!_registry.IsSealed)
+                throw new ArgumentException("Collider registry must be sealed.", nameof(registry));
+
+            _distanceQuantumMillimetres = config.DistanceQuantumMillimetres;
+            _includedColliderClasses = includedColliderClasses;
+            _candidateCapacity = candidateCapacity;
+
+            // The extra source slot distinguishes exactly candidateCapacity hits from
+            // source truncation. If the extra slot is filled, no ordered prefix is safe.
+            _physicsHits = new RaycastHit[candidateCapacity + 1];
+            _orderedHits = new SimQueryHit[candidateCapacity];
+        }
+
+        public SimQueryResult Raycast(
+            in SimRaycastQuery query,
+            SimQueryHit[] results)
+        {
+            ValidateResults(results);
+            int found = Physics.RaycastNonAlloc(
+                SimVectors.ToUnity(query.Origin),
+                SimVectors.ToUnity(query.Direction),
+                _physicsHits,
+                query.MaxDistance,
+                unchecked((int)query.LayerMask),
+                QueryTriggerInteraction.Ignore);
+            return Finish(found, results, query.ResultLimit, SimQueryMetrics.RaycastOutputOverflow);
+        }
+
+        public SimQueryResult SphereCast(
+            in SimSphereCastQuery query,
+            SimQueryHit[] results)
+        {
+            ValidateResults(results);
+            int found = Physics.SphereCastNonAlloc(
+                SimVectors.ToUnity(query.Origin),
+                query.Radius,
+                SimVectors.ToUnity(query.Direction),
+                _physicsHits,
+                query.MaxDistance,
+                unchecked((int)query.LayerMask),
+                QueryTriggerInteraction.Ignore);
+            return Finish(found, results, query.ResultLimit, SimQueryMetrics.SphereCastOutputOverflow);
+        }
+
+        SimQueryResult Finish(
+            int found,
+            SimQueryHit[] results,
+            ushort resultLimit,
+            ushort overflowMetric)
+        {
+            Array.Clear(results, 0, results.Length);
+            if (found > _candidateCapacity)
+            {
+                _diagnostics.Counter(SimQueryMetrics.SourceCandidateOverflow, 1);
+                throw new SimWorldQueryException(
+                    $"PhysX query exceeded candidate capacity {_candidateCapacity}; " +
+                    "the nearest ordered prefix is unknowable and no results are valid.");
+            }
+
+            int candidates = 0;
+            for (int i = 0; i < found; i++)
+            {
+                SimQueryHit hit = ConvertOrThrow(_physicsHits[i]);
+                if (!IsIncluded(hit.ColliderClass)) continue;
+                _orderedHits[candidates++] = hit;
+            }
+
+            SimQueryResult outcome = SimQueryOrdering.OrderAndCopy(
+                _orderedHits, candidates, results, resultLimit);
+            if (outcome.Overflowed) _diagnostics.Counter(overflowMetric, 1);
+            return outcome;
+        }
+
+        SimQueryHit ConvertOrThrow(in RaycastHit raw)
+        {
+            try
+            {
+                SimQueryValidation.ValidateFiniteNonNegative(raw.distance, "RaycastHit.distance");
+            }
+            catch (ArgumentOutOfRangeException exception)
+            {
+                _diagnostics.Counter(SimQueryMetrics.InvalidHitDistance, 1);
+                throw new SimWorldQueryException(
+                    "PhysX returned a negative, NaN, or infinite hit distance; no results are valid.",
+                    exception);
+            }
+
+            SimColliderBinding binding = _registry.ResolveOrThrow(raw.collider, _diagnostics);
+            return new SimQueryHit(
+                binding.ColliderId,
+                binding.EntityId,
+                binding.ColliderClass,
+                SimQueryOrdering.QuantizeDistance(
+                    raw.distance, _distanceQuantumMillimetres),
+                raw.distance,
+                SimVectors.ToSim(raw.point),
+                SimVectors.ToSim(raw.normal));
+        }
+
+        static void ValidateResults(SimQueryHit[] results)
+        {
+            if (results == null) throw new ArgumentNullException(nameof(results));
+            if (results.Length == 0)
+                throw new ArgumentException("Result buffer must not be empty.", nameof(results));
+        }
+
+        bool IsIncluded(SimColliderClass colliderClass)
+        {
+            int bitIndex = (int)colliderClass - 1;
+            return bitIndex >= 0 && bitIndex < 8 &&
+                (_includedColliderClasses & (SimColliderClassMask)(1 << bitIndex)) != 0;
+        }
+    }
+}

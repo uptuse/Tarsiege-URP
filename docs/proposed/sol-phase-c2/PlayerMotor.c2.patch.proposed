@@ -1,0 +1,64 @@
+Target: Assets/Scripts/Runtime/Movement/PlayerMotor.cs
+
+Apply these anchored substitutions after replacing `GroundProbe.cs`. They cover every
+current tick-reachable `Physics.*` site in `PlayerMotor`; this file remains a patch because
+duplicating the unrelated thousand-line motor would make the proposal less reviewable.
+
+1. Add one reusable field beside `_collisionNormals`:
+
+```csharp
+readonly SimQueryHit[] _groundQueryHits = new SimQueryHit[8];
+```
+
+Add `using Tarsiege.Simulation;` at the file header.
+
+2. Replace the attached-branch sample:
+
+```csharp
+bool haveGround = GroundProbe.SampleGroundAt(
+    _probe.World, _groundQueryHits,
+    transform.position, NearCastUp, NearCastDown,
+    out SimQueryHit groundHit);
+```
+
+3. Change `BallisticClearsSurface(RaycastHit nowHit)` to:
+
+```csharp
+bool BallisticClearsSurface(in SimQueryHit nowHit)
+```
+
+Replace its look-ahead query with:
+
+```csharp
+if (!GroundProbe.SampleGroundAt(
+        _probe.World, _groundQueryHits,
+        predicted, aheadCastUp, aheadCastDown,
+        out SimQueryHit aheadHit))
+    return true;
+```
+
+Replace `nowHit.point.y`/`aheadHit.point.y` with
+`nowHit.Point.Y`/`aheadHit.Point.Y`.
+
+4. Change `SnapToSurface(RaycastHit hit, Vector3 n)` to
+`SnapToSurface(in SimQueryHit hit, Vector3 n)` and replace `hit.point.y` with
+`hit.Point.Y`.
+
+5. Replace `SampleDown` completely:
+
+```csharp
+bool SampleDown(Vector3 point, out Vector3 hitNormal)
+{
+    hitNormal = Vector3.up;
+    if (!GroundProbe.SampleGroundAt(
+            _probe.World, _groundQueryHits,
+            point, diveProbeUp, diveProbeDown,
+            out SimQueryHit hit))
+        return false;
+    hitNormal = SimVectors.ToUnity(hit.Normal);
+    return true;
+}
+```
+
+Add `using Tarsiege.SimulationUnity;` for `SimVectors`. After these substitutions,
+`rg -n 'Physics\\.' GroundProbe.cs PlayerMotor.cs` must return no matches.

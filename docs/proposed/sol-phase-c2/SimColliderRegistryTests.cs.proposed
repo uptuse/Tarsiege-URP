@@ -1,0 +1,74 @@
+using System;
+using NUnit.Framework;
+using Tarsiege.Simulation;
+using Tarsiege.SimulationUnity;
+using UnityEngine;
+
+namespace Tarsiege.Tests
+{
+    public sealed class SimColliderRegistryTests
+    {
+        GameObject _first;
+        GameObject _second;
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (_first != null) UnityEngine.Object.DestroyImmediate(_first);
+            if (_second != null) UnityEngine.Object.DestroyImmediate(_second);
+        }
+
+        [Test]
+        public void MissingColliderIdFailsBuild()
+        {
+            Collider collider = CreateCollider(ref _first, "missing", 0);
+
+            SimColliderRegistryException exception = Assert.Throws<SimColliderRegistryException>(
+                () => SimColliderRegistry.Build(new[] { collider }, uint.MaxValue));
+
+            StringAssert.Contains("missing (zero)", exception.Message);
+        }
+
+        [Test]
+        public void DuplicateColliderIdFailsBuildAndNamesBothOwners()
+        {
+            Collider first = CreateCollider(ref _first, "first", 42);
+            Collider second = CreateCollider(ref _second, "second", 42);
+
+            SimColliderRegistryException exception = Assert.Throws<SimColliderRegistryException>(
+                () => SimColliderRegistry.Build(new[] { first, second }, uint.MaxValue));
+
+            StringAssert.Contains("StableColliderId 42", exception.Message);
+            StringAssert.Contains("first", exception.Message);
+            StringAssert.Contains("second", exception.Message);
+        }
+
+        [Test]
+        public void UnknownColliderThrowsInsteadOfReturningSentinel()
+        {
+            Collider known = CreateCollider(ref _first, "known", 1);
+            Collider unknown = CreateCollider(ref _second, "unknown", 2);
+            SimColliderRegistry registry = SimColliderRegistry.Build(
+                new[] { known }, uint.MaxValue);
+            var diagnostics = new CountingSimDiagnostics();
+
+            SimWorldQueryException exception = Assert.Throws<SimWorldQueryException>(
+                () => registry.ResolveOrThrow(unknown, diagnostics));
+
+            StringAssert.Contains("unknown collider", exception.Message);
+            Assert.That(diagnostics.Total(SimQueryMetrics.UnknownColliderHit), Is.EqualTo(1));
+        }
+
+        static Collider CreateCollider(
+            ref GameObject owner,
+            string name,
+            uint stableColliderId)
+        {
+            owner = new GameObject(name);
+            Collider collider = owner.AddComponent<BoxCollider>();
+            SimColliderAuthoring authoring = owner.AddComponent<SimColliderAuthoring>();
+            authoring.Configure(stableColliderId, 0, SimColliderClass.StaticLevel);
+            return collider;
+        }
+    }
+}

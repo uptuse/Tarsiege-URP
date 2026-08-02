@@ -1,0 +1,33 @@
+Target: Assets/Scripts/Simulation/SimulationPrimitives.cs
+
+The distance quantum has no default and is part of immutable match configuration. This
+is intentionally a breaking constructor change: every session composition site must name
+the quantum, so a default-constructed or legacy config cannot silently choose ordering.
+
+```diff
+@@
+     public readonly struct SimulationConfig
+     {
+@@
+         public readonly ContentHash256 ContentHash;
++        public readonly ushort DistanceQuantumMillimetres;
+@@
+             byte movementSubsteps,
+             ulong matchSeed,
+-            ContentHash256 contentHash)
++            ContentHash256 contentHash,
++            ushort distanceQuantumMillimetres)
+         {
+@@
+             if (movementSubsteps == 0) throw new ArgumentOutOfRangeException(nameof(movementSubsteps));
++            if (distanceQuantumMillimetres == 0)
++                throw new ArgumentOutOfRangeException(nameof(distanceQuantumMillimetres));
+@@
+             ContentHash = contentHash;
++            DistanceQuantumMillimetres = distanceQuantumMillimetres;
+         }
+```
+
+The canonical `MapColliderRevision` manifest payload must include this `ushort` in the
+project's fixed byte order. Merely adding the field to this struct does not make it part of
+`SimulationContentHash`; the composition change is a required integration gate.

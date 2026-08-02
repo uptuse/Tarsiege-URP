@@ -1,0 +1,63 @@
+Target: Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs
+
+The composition root must build and seal the registry before constructing `SimContextFactory`.
+The two new session inputs are intentionally required; neither has a default.
+
+```diff
+@@
+         PlayerMotorActorSet _actors;
++        [SimField(SimFieldClass.SimConfig)]
++        UnityPhysicsWorldQuery _world;
+@@
+         public void BindSession(
+             SimulationContentManifest canonicalManifest,
+             ulong matchSeed,
+             SimulationAuthority authority,
+-            SimulationExecutionMode executionMode)
++            SimulationExecutionMode executionMode,
++            ushort distanceQuantumMillimetres,
++            uint simulationQueryLayerMask,
++            SimColliderClassMask includedColliderClasses)
+@@
++            if (distanceQuantumMillimetres == 0)
++                throw new ArgumentOutOfRangeException(nameof(distanceQuantumMillimetres));
++            if (simulationQueryLayerMask == 0)
++                throw new ArgumentOutOfRangeException(nameof(simulationQueryLayerMask));
++            if (includedColliderClasses == SimColliderClassMask.None)
++                throw new ArgumentOutOfRangeException(nameof(includedColliderClasses));
+@@
+                 SimulationProtocol.MovementSubsteps,
+                 matchSeed,
+-                canonicalManifest.Hash);
++                canonicalManifest.Hash,
++                distanceQuantumMillimetres);
+@@
+             _actors = new PlayerMotorActorSet();
++            SimColliderRegistry registry =
++                SimColliderRegistry.BuildFromLoadedObjects(simulationQueryLayerMask);
++            _world = new UnityPhysicsWorldQuery(
++                registry, _diagnostics, config, includedColliderClasses);
++            GroundProbe[] probes = UnityEngine.Object.FindObjectsByType<GroundProbe>(
++                FindObjectsInactive.Include);
++            for (int i = 0; i < probes.Length; i++) probes[i].BindWorldQuery(_world);
+
+             var contexts = new SimContextFactory(
+@@
+-                new C1UnavailableWorldQuery(),
++                _world,
+```
+
+At the start of `RegisterAvatar`, before the actor is added, bind the avatar probe:
+
+```csharp
+GroundProbe probe = avatar != null && avatar.motor != null
+    ? avatar.motor.GetComponent<GroundProbe>()
+    : null;
+if (probe == null)
+    throw new InvalidOperationException("A registered motor requires GroundProbe.");
+probe.BindWorldQuery(_world);
+```
+
+This patch deliberately does not mutate the sealed registry for later-spawned colliders.
+Any such collider hit fails closed. C4's lifecycle integration must define deterministic
+registration before a late-spawned dynamic collider becomes query-visible.

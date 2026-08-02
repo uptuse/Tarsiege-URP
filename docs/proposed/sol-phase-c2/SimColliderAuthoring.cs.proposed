@@ -1,0 +1,88 @@
+using System;
+using Tarsiege.Simulation;
+using UnityEngine;
+
+using EntityId = Tarsiege.Simulation.EntityId;
+
+namespace Tarsiege.SimulationUnity
+{
+    [DisallowMultipleComponent]
+    [RequireComponent(typeof(Collider))]
+    [AddComponentMenu("Tarsiege/Simulation/Stable Collider")]
+    public sealed class SimColliderAuthoring : MonoBehaviour
+    {
+        [SerializeField] uint stableColliderId;
+        [SerializeField] ulong entityId;
+        [SerializeField] SimColliderClass colliderClass = SimColliderClass.StaticLevel;
+
+        public uint AuthoredStableColliderId => stableColliderId;
+        public ulong AuthoredEntityId => entityId;
+        public SimColliderClass AuthoredColliderClass => colliderClass;
+
+        public void Configure(
+            uint colliderId,
+            ulong owningEntityId,
+            SimColliderClass authoredClass)
+        {
+            stableColliderId = colliderId;
+            entityId = owningEntityId;
+            colliderClass = authoredClass;
+        }
+
+        public SimColliderBinding CreateBindingOrThrow()
+        {
+            if (stableColliderId == 0)
+                throw new InvalidOperationException(
+                    $"{Describe()}: stableColliderId is missing (zero)." );
+            if (!Enum.IsDefined(typeof(SimColliderClass), colliderClass))
+                throw new InvalidOperationException(
+                    $"{Describe()}: collider class {(byte)colliderClass} is invalid.");
+
+            bool staticLevel = colliderClass == SimColliderClass.StaticLevel;
+            if (staticLevel && entityId != 0)
+                throw new InvalidOperationException(
+                    $"{Describe()}: static level collider must use entity ID zero.");
+            if (!staticLevel && entityId == 0)
+                throw new InvalidOperationException(
+                    $"{Describe()}: dynamic collider requires a nonzero entity ID.");
+
+            EntityId entity = entityId == 0 ? default : new EntityId(entityId);
+            return new SimColliderBinding(
+                new StableColliderId(stableColliderId), entity, colliderClass);
+        }
+
+        string Describe() => $"{gameObject.scene.path}:{HierarchyPath(transform)}";
+
+        static string HierarchyPath(Transform value)
+        {
+            string path = value.name;
+            while (value.parent != null)
+            {
+                value = value.parent;
+                path = value.name + "/" + path;
+            }
+            return path;
+        }
+    }
+
+    public readonly struct SimColliderBinding
+    {
+        public readonly StableColliderId ColliderId;
+        public readonly EntityId EntityId;
+        public readonly SimColliderClass ColliderClass;
+
+        public SimColliderBinding(
+            StableColliderId colliderId,
+            EntityId entityId,
+            SimColliderClass colliderClass)
+        {
+            if (colliderId.Value == 0)
+                throw new ArgumentOutOfRangeException(nameof(colliderId));
+            if (!Enum.IsDefined(typeof(SimColliderClass), colliderClass))
+                throw new ArgumentOutOfRangeException(nameof(colliderClass));
+            ColliderId = colliderId;
+            EntityId = entityId;
+            ColliderClass = colliderClass;
+        }
+    }
+}

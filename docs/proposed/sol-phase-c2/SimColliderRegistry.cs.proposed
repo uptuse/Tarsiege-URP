@@ -1,0 +1,154 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using Tarsiege.Simulation;
+using UnityEngine;
+
+namespace Tarsiege.SimulationUnity
+{
+    public sealed class SimColliderRegistryException : InvalidOperationException
+    {
+        public SimColliderRegistryException(string message) : base(message) { }
+    }
+
+    public sealed class SimWorldQueryException : InvalidOperationException
+    {
+        public SimWorldQueryException(string message) : base(message) { }
+        public SimWorldQueryException(string message, Exception inner) : base(message, inner) { }
+    }
+
+    public sealed class SimColliderRegistry
+    {
+        readonly Dictionary<Collider, SimColliderBinding> _byCollider;
+
+        SimColliderRegistry(Dictionary<Collider, SimColliderBinding> byCollider)
+        {
+            _byCollider = byCollider;
+        }
+
+        public int Count => _byCollider.Count;
+        public bool IsSealed => true;
+
+        public static SimColliderRegistry BuildFromLoadedObjects(uint queryLayerMask)
+        {
+            Collider[] colliders = UnityEngine.Object.FindObjectsByType<Collider>(
+                FindObjectsInactive.Include);
+            return Build(colliders, queryLayerMask);
+        }
+
+        public static SimColliderRegistry Build(
+            IEnumerable<Collider> colliders,
+            uint queryLayerMask)
+        {
+            if (colliders == null) throw new ArgumentNullException(nameof(colliders));
+            if (queryLayerMask == 0)
+                throw new ArgumentOutOfRangeException(nameof(queryLayerMask));
+
+            var byCollider = new Dictionary<Collider, SimColliderBinding>(
+                UnityObjectReferenceComparer<Collider>.Instance);
+            var ownerById = new Dictionary<uint, string>();
+            var errors = new List<string>();
+
+            foreach (Collider collider in colliders)
+            {
+                if (collider == null)
+                {
+                    errors.Add("Collider set contains a null or destroyed collider.");
+                    continue;
+                }
+                if ((queryLayerMask & (1u << collider.gameObject.layer)) == 0) continue;
+
+                string description = Describe(collider);
+                SimColliderAuthoring[] authorings =
+                    collider.GetComponents<SimColliderAuthoring>();
+                if (authorings.Length != 1)
+                {
+                    errors.Add(
+                        $"{description}: expected exactly one SimColliderAuthoring on the " +
+                        $"same GameObject; found {authorings.Length}.");
+                    continue;
+                }
+
+                Collider[] sameObjectColliders = collider.GetComponents<Collider>();
+                if (sameObjectColliders.Length != 1)
+                {
+                    errors.Add(
+                        $"{description}: expected exactly one Collider on the GameObject; " +
+                        $"found {sameObjectColliders.Length}. Give each collider its own " +
+                        "GameObject and stable ID.");
+                    continue;
+                }
+
+                SimColliderBinding binding;
+                try
+                {
+                    binding = authorings[0].CreateBindingOrThrow();
+                }
+                catch (InvalidOperationException exception)
+                {
+                    errors.Add(exception.Message);
+                    continue;
+                }
+
+                if (ownerById.TryGetValue(binding.ColliderId.Value, out string previous))
+                {
+                    errors.Add(
+                        $"StableColliderId {binding.ColliderId.Value} is duplicated by " +
+                        $"{previous} and {description}.");
+                    continue;
+                }
+
+                ownerById.Add(binding.ColliderId.Value, description);
+                byCollider.Add(collider, binding);
+            }
+
+            if (errors.Count != 0)
+            {
+                errors.Sort(StringComparer.Ordinal);
+                throw new SimColliderRegistryException(
+                    "Stable collider registry build failed:\n- " +
+                    string.Join("\n- ", errors));
+            }
+
+            return new SimColliderRegistry(byCollider);
+        }
+
+        public SimColliderBinding ResolveOrThrow(
+            Collider collider,
+            ISimDiagnostics diagnostics)
+        {
+            if (diagnostics == null) throw new ArgumentNullException(nameof(diagnostics));
+            if (collider != null && _byCollider.TryGetValue(collider, out SimColliderBinding binding))
+                return binding;
+
+            diagnostics.Counter(SimQueryMetrics.UnknownColliderHit, 1);
+            string description = collider == null
+                ? "<null or destroyed collider>"
+                : Describe(collider);
+            throw new SimWorldQueryException(
+                $"Simulation query hit unknown collider {description}. " +
+                "No hit prefix is valid for this query.");
+        }
+
+        static string Describe(Collider collider)
+        {
+            Transform value = collider.transform;
+            string path = value.name;
+            while (value.parent != null)
+            {
+                value = value.parent;
+                path = value.name + "/" + path;
+            }
+            return $"{collider.gameObject.scene.path}:{path} ({collider.GetType().Name})";
+        }
+
+        sealed class UnityObjectReferenceComparer<T> : IEqualityComparer<T> where T : UnityEngine.Object
+        {
+            public static readonly UnityObjectReferenceComparer<T> Instance =
+                new UnityObjectReferenceComparer<T>();
+
+            public bool Equals(T left, T right) => ReferenceEquals(left, right);
+            public int GetHashCode(T value) => RuntimeHelpers.GetHashCode(value);
+        }
+    }
+}
