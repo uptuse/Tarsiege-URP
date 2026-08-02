@@ -7,56 +7,84 @@ namespace Tarsiege
 {
     /// <summary>
     /// Manifest closure step 1: builds the production §C8 manifest from the frozen
-    /// content the a2 inventory names. Canonical payloads only — stable IDs plus
-    /// quantized simulation-relevant fields in fixed declaration order — never Unity
-    /// YAML bytes. The per-kind field selection follows the handoff table and is
-    /// [AR]-pending: nothing may BIND a hash produced here until that review rules.
+    /// content the a2 inventory names. Canonical payloads only — quantized
+    /// simulation-relevant fields in a FIXED ENCODER ORDER — never Unity YAML bytes.
+    /// The field selection is the step-1b adversarial ruling (recorded in the handoff
+    /// doc), which also fixed the keyspace: every ENTRY is keyed by the MANIFEST id
+    /// space (`ContentManifestIds`, generated 1:1 from content-manifest.tsv), while
+    /// protocol-table ids (WeaponTypeIds/PackTypeIds/AmmoTypeIds) bind INSIDE the
+    /// payloads — so a protocol-table divergence still moves the hash, and the two id
+    /// spaces cannot collide.
     ///
-    /// <para>Kinds this source cannot yet encode (Weapon via the weapon_spec SSOT,
-    /// PhysicsSettings, MapColliderRevision) are absent by name, and the coverage
-    /// test pins exactly which ids are present — a partial manifest cannot silently
-    /// masquerade as the canonical one.</para>
-    ///
-    /// <para>Armor/vehicle/barrel stable IDs have no Simulation-side table yet
-    /// (adding one is a protocol event); callers inject the id maps, keyed by asset
-    /// name, mirroring the frozen TSV rows. Any gap fails closed. Two content LINKS
-    /// are excluded pending the same review, because name→stable-id resolution for
-    /// them is not yet frozen: Armor.forbiddenWeapons and TurretBarrelDef.projectile.
-    /// Both are gameplay-relevant and MUST join the payload before the hash ships —
-    /// recorded in the handoff map as step 1b.</para>
+    /// <para>The map/collider revision row (6101) is deliberately ABSENT until the
+    /// authored collider identity of step 2 exists; the exact-set coverage test pins
+    /// that absence. A hash from this source is therefore NOT yet §C8-complete and
+    /// must not gate a live connection. Also still open (step 5): player-component
+    /// serialized tuning that lives outside ArmorDefinition.</para>
     /// </summary>
     public static class CanonicalManifestSource
     {
         public const ushort PayloadSchemaVersion = 1;
 
         const float MilliScale = 1000f;
+        const float MicroScale = 1000000f;
+
+        /// <summary>Production build: id maps from the generated TSV mirror.</summary>
+        public static SimulationContentManifest Build() => Build(
+            ContentManifestIds.Armor,
+            ContentManifestIds.Weapon,
+            ContentManifestIds.Pack,
+            ContentManifestIds.Vehicle,
+            ContentManifestIds.TurretBarrel);
 
         public static SimulationContentManifest Build(
             IReadOnlyDictionary<string, uint> armorIds,
+            IReadOnlyDictionary<string, uint> weaponIds,
+            IReadOnlyDictionary<string, uint> packIds,
             IReadOnlyDictionary<string, uint> vehicleIds,
             IReadOnlyDictionary<string, uint> barrelIds)
         {
             if (armorIds == null) throw new ArgumentNullException(nameof(armorIds));
+            if (weaponIds == null) throw new ArgumentNullException(nameof(weaponIds));
+            if (packIds == null) throw new ArgumentNullException(nameof(packIds));
             if (vehicleIds == null) throw new ArgumentNullException(nameof(vehicleIds));
             if (barrelIds == null) throw new ArgumentNullException(nameof(barrelIds));
 
             var entries = new List<SimulationContentEntry>();
-            foreach (ArmorDefinition armor in LoadAllSorted<ArmorDefinition>("Data/Armors/"))
+            foreach (ArmorDefinition armor in LoadAllSorted<ArmorDefinition>(TarsiegePaths.ArmorDir))
                 entries.Add(Entry(armorIds, armor.name, SimulationContentKind.Armor,
-                    EncodeArmor(armor)));
+                    EncodeArmor(armor, weaponIds)));
+            foreach (WeaponDefinition weapon in LoadAllWeapons())
+                entries.Add(Entry(weaponIds, weapon.name, SimulationContentKind.Weapon,
+                    EncodeWeapon(weapon)));
             foreach (PackDefinition pack in LoadAllSorted<PackDefinition>(TarsiegePaths.PackDir))
-                entries.Add(new SimulationContentEntry(
-                    RequirePackId(pack), SimulationContentKind.Pack,
-                    PayloadSchemaVersion, EncodePack(pack)));
-            foreach (VehicleDefinition vehicle in LoadAllSorted<VehicleDefinition>("Data/Vehicles/"))
+                entries.Add(Entry(packIds, pack.name, SimulationContentKind.Pack,
+                    EncodePack(pack)));
+            foreach (VehicleDefinition vehicle in LoadAllSorted<VehicleDefinition>(TarsiegePaths.VehicleDir))
                 entries.Add(Entry(vehicleIds, vehicle.name, SimulationContentKind.Vehicle,
                     EncodeVehicle(vehicle)));
-            foreach (TurretBarrelDef barrel in LoadAllSorted<TurretBarrelDef>("Data/Turrets/"))
+            foreach (TurretBarrelDef barrel in LoadAllSorted<TurretBarrelDef>(TarsiegePaths.TurretDir))
                 entries.Add(Entry(barrelIds, barrel.name, SimulationContentKind.TurretBarrel,
-                    EncodeBarrel(barrel)));
+                    EncodeBarrel(barrel, weaponIds)));
 
-            // Stable-id order regardless of Resources enumeration order: the §C8
-            // contract serializes "in stable-ID order".
+            entries.Add(new SimulationContentEntry(
+                new StableContentId(ContentManifestIds.SettingsDynamicsManagerId),
+                SimulationContentKind.PhysicsSettings,
+                PayloadSchemaVersion,
+                EncodePhysicsDynamics(
+                    Physics.gravity,
+                    Physics.defaultSolverIterations,
+                    Physics.defaultSolverVelocityIterations,
+                    Physics.bounceThreshold,
+                    Physics.sleepThreshold,
+                    Physics.defaultContactOffset)));
+            entries.Add(new SimulationContentEntry(
+                new StableContentId(ContentManifestIds.SettingsTimeManagerId),
+                SimulationContentKind.PhysicsSettings,
+                PayloadSchemaVersion,
+                EncodeTimeSettings(Time.fixedDeltaTime, Time.maximumDeltaTime)));
+
+            // §C8 serializes in stable-ID order regardless of Resources enumeration.
             entries.Sort((left, right) => left.Id.Value.CompareTo(right.Id.Value));
 
             var builder = new SimulationContentManifestBuilder();
@@ -66,7 +94,8 @@ namespace Tarsiege
 
         // ------------------------------------------------------------ per-kind codecs
 
-        public static byte[] EncodeArmor(ArmorDefinition armor)
+        public static byte[] EncodeArmor(
+            ArmorDefinition armor, IReadOnlyDictionary<string, uint> weaponIds)
         {
             var writer = new CanonicalWriter(0);
             writer.Float(armor.mass);
@@ -80,21 +109,38 @@ namespace Tarsiege
             writer.Float(armor.jetThrust);
             writer.Float(armor.jetEnergyDrain);
             writer.Float(armor.jetDirectionalFactor);
-            writer.Float(armor.diveEnergyDrain);
             writer.Float(armor.runSpeed);
             writer.Float(armor.groundAccel);
-            writer.Float(armor.groundFriction);
             writer.Float(armor.airAccel);
             writer.Float(armor.skiFriction);
             writer.Float(armor.absoluteSpeedCap);
             writer.Float(armor.landingSoftCap);
             writer.Int(armor.weaponSlots);
-            // forbiddenWeapons EXCLUDED pending [AR] name→stable-id resolution (1b).
+            // diveEnergyDrain/groundFriction EXCLUDED: dead knobs (step-1b finding 4).
+
+            // Server-side loadout legality (PlayerAvatar.AllowsWeapon): count, then
+            // sorted MANIFEST weapon ids — order is not gameplay-meaningful.
+            string[] forbidden = armor.forbiddenWeapons ?? Array.Empty<string>();
+            var resolved = new uint[forbidden.Length];
+            for (int i = 0; i < forbidden.Length; i++)
+            {
+                if (!weaponIds.TryGetValue(forbidden[i], out resolved[i]))
+                    throw new InvalidOperationException(
+                        $"Armor '{armor.name}' forbids unknown weapon '{forbidden[i]}'.");
+            }
+            Array.Sort(resolved);
+            for (int i = 1; i < resolved.Length; i++)
+                if (resolved[i] == resolved[i - 1])
+                    throw new InvalidOperationException(
+                        $"Armor '{armor.name}' forbids '{forbidden[0]}'-list duplicate id {resolved[i]}.");
+            writer.UInt((uint)resolved.Length);
+            for (int i = 0; i < resolved.Length; i++) writer.UInt(resolved[i]);
             return writer.ToArray();
         }
 
         public static byte[] EncodePack(PackDefinition pack)
         {
+            StableContentId protocolId = RequirePackId(pack);
             var writer = new CanonicalWriter(1);
             writer.Byte((byte)pack.kind);
             writer.Float(pack.energyDrainPerSecond);
@@ -102,11 +148,11 @@ namespace Tarsiege
             writer.Byte((byte)pack.passiveEffect);
             writer.Float(pack.param1);
             writer.Float(pack.param2);
-            // Deployable content link = the pack's OWN stable id (C4 item-6 rule), so
-            // the string prefab name stays out of the hash by construction.
-            writer.UInt(string.IsNullOrEmpty(pack.deployPrefabName)
-                ? 0U
-                : RequirePackId(pack).Value);
+            // Protocol-table surface binds inside the payload (step-1b finding 5):
+            writer.UInt(protocolId.Value);
+            writer.Byte((byte)PackTypeIds.BehaviourOf(protocolId));
+            // Deployable content link = the pack's own protocol id (C4 item-6 rule).
+            writer.UInt(string.IsNullOrEmpty(pack.deployPrefabName) ? 0U : protocolId.Value);
             return writer.ToArray();
         }
 
@@ -138,7 +184,8 @@ namespace Tarsiege
             return writer.ToArray();
         }
 
-        public static byte[] EncodeBarrel(TurretBarrelDef barrel)
+        public static byte[] EncodeBarrel(
+            TurretBarrelDef barrel, IReadOnlyDictionary<string, uint> weaponIds)
         {
             var writer = new CanonicalWriter(3);
             writer.Float(barrel.range);
@@ -153,17 +200,168 @@ namespace Tarsiege
             writer.Byte((byte)barrel.preference);
             writer.Float(barrel.preferenceMultiplier);
             writer.Byte(barrel.useBallisticArc ? (byte)1 : (byte)0);
-            // projectile link EXCLUDED pending [AR] name→stable-id resolution (1b).
+
+            if (barrel.projectile == null)
+            {
+                writer.UInt(0U); // TurretBrain null-tolerates a missing projectile.
+            }
+            else if (weaponIds.TryGetValue(barrel.projectile.name, out uint projectileId))
+            {
+                writer.UInt(projectileId);
+            }
+            else
+            {
+                throw new InvalidOperationException(
+                    $"Barrel '{barrel.name}' fires unknown weapon '{barrel.projectile.name}'.");
+            }
+            return writer.ToArray();
+        }
+
+        public static byte[] EncodeWeapon(WeaponDefinition weapon)
+        {
+            byte classTag = weapon switch
+            {
+                ProjectileWeaponDef _ => 4,
+                HitscanWeaponDef _ => 5,
+                BeamWeaponDef _ => 6,
+                DeployableWeaponDef _ => 7,
+                _ => throw new InvalidOperationException(
+                    $"Weapon '{weapon.name}' is an unencodable WeaponDefinition subclass.")
+            };
+
+            // The forge guarantees asset name == weaponId; the protocol id resolution
+            // below is the exact call WeaponController uses at loadout binding.
+            if (weapon.name != weapon.weaponId)
+                throw new InvalidOperationException(
+                    $"Weapon asset '{weapon.name}' has weaponId '{weapon.weaponId}'.");
+            if (!WeaponTypeIds.TryFromLegacyWeaponId(weapon.weaponId, out StableContentId protocolId))
+                throw new InvalidOperationException(
+                    $"Weapon '{weapon.name}' has no registered protocol id.");
+
+            uint ammoId = 0U;
+            if (!string.IsNullOrEmpty(weapon.ammoType))
+            {
+                if (!AmmoTypeIds.TryFromLegacyToken(weapon.ammoType, out StableContentId ammo))
+                    throw new InvalidOperationException(
+                        $"Weapon '{weapon.name}' uses unknown ammo '{weapon.ammoType}'.");
+                ammoId = ammo.Value;
+            }
+
+            var writer = new CanonicalWriter(classTag);
+            writer.UInt(protocolId.Value);
+            writer.Float(weapon.fireInterval);
+            writer.Float(weapon.energyCostPerShot);
+            writer.Float(weapon.inheritFactor);
+            writer.UInt(ammoId);
+            writer.Int(weapon.maxAmmo);
+            writer.Int(weapon.ammoPerShot);
+
+            switch (weapon)
+            {
+                case ProjectileWeaponDef projectile:
+                    writer.Float(projectile.damage);
+                    writer.Float(projectile.splashRadius);
+                    writer.Float(projectile.impulseNs);
+                    writer.Float(projectile.muzzleSpeed);
+                    writer.Float(projectile.projectileGravity);
+                    writer.Float(projectile.lifetime);
+                    writer.Float(projectile.bounciness);
+                    writer.Float(projectile.fuseSeconds);
+                    writer.Float(projectile.projectileRadius);
+                    writer.Float(projectile.bonusVsStructures);
+                    writer.Float(projectile.homingTurnRate);
+                    writer.Float(projectile.homingAccel);
+                    writer.Float(projectile.maxSpeed);
+                    writer.Int(projectile.bounces);
+                    writer.Byte(projectile.sticky ? (byte)1 : (byte)0);
+                    writer.Byte(projectile.automatic ? (byte)1 : (byte)0);
+                    writer.Byte(projectile.homing ? (byte)1 : (byte)0);
+                    writer.Byte((byte)projectile.damageType);
+                    // projectilePrefabName EXCLUDED (composition; named residual).
+                    break;
+                case HitscanWeaponDef hitscan:
+                    writer.Float(hitscan.damage);
+                    writer.Float(hitscan.impulseNs);
+                    writer.Float(hitscan.range);
+                    writer.Float(hitscan.spinupSeconds);
+                    writer.Float(hitscan.spreadDegrees);
+                    writer.Float(hitscan.spreadBloomPerSecond);
+                    writer.Float(hitscan.spreadDecayPerSecond);
+                    writer.Float(hitscan.maxSpreadDegrees);
+                    writer.Float(hitscan.minEnergyToFire);
+                    writer.Int(hitscan.pelletCount);
+                    writer.Byte((byte)hitscan.damageType);
+                    writer.Byte(hitscan.automatic ? (byte)1 : (byte)0);
+                    writer.Byte(hitscan.energyScaled ? (byte)1 : (byte)0);
+                    writer.Byte(hitscan.backstab ? (byte)1 : (byte)0);
+                    break;
+                case BeamWeaponDef beam:
+                    writer.Byte((byte)beam.mode);
+                    writer.Float(beam.range);
+                    writer.Float(beam.energyDrainPerSecond);
+                    writer.Float(beam.beamRadius);
+                    writer.Float(beam.healPerSecond);
+                    writer.Float(beam.selfHealPerSecond);
+                    writer.Float(beam.targetEnergyDrainPerSecond);
+                    break;
+                case DeployableWeaponDef deployable:
+                    writer.Float(deployable.placeRange);
+                    writer.Float(deployable.maxSlopeAngle);
+                    writer.Float(deployable.clearanceRadius);
+                    writer.Int(deployable.maxLive);
+                    writer.UInt(string.IsNullOrEmpty(deployable.deployPrefabName)
+                        ? 0U
+                        : protocolId.Value);
+                    break;
+            }
+            return writer.ToArray();
+        }
+
+        public static byte[] EncodePhysicsDynamics(
+            Vector3 gravity,
+            int solverIterations,
+            int solverVelocityIterations,
+            float bounceThreshold,
+            float sleepThreshold,
+            float defaultContactOffset)
+        {
+            var writer = new CanonicalWriter(8);
+            writer.Float(gravity.x);
+            writer.Float(gravity.y);
+            writer.Float(gravity.z);
+            writer.Int(solverIterations);
+            writer.Int(solverVelocityIterations);
+            writer.Float(bounceThreshold);
+            writer.Float(sleepThreshold);
+            writer.FloatMicro(defaultContactOffset);
+            return writer.ToArray();
+        }
+
+        public static byte[] EncodeTimeSettings(float fixedDeltaTime, float maximumDeltaTime)
+        {
+            // Microseconds: milli would quantize 1/60 s to 17 ms and mask drift.
+            var writer = new CanonicalWriter(9);
+            writer.FloatMicro(fixedDeltaTime);
+            writer.FloatMicro(maximumDeltaTime);
             return writer.ToArray();
         }
 
         // ----------------------------------------------------------------- internals
 
+        static List<WeaponDefinition> LoadAllWeapons()
+        {
+            // Turret shot weapons live beside the barrels in TurretDir.
+            var weapons = new List<WeaponDefinition>(
+                Resources.LoadAll<WeaponDefinition>(TarsiegePaths.WeaponDir));
+            weapons.AddRange(Resources.LoadAll<WeaponDefinition>(TarsiegePaths.TurretDir));
+            weapons.Sort((left, right) => string.CompareOrdinal(left.name, right.name));
+            return weapons;
+        }
+
         static List<T> LoadAllSorted<T>(string dir) where T : UnityEngine.Object
         {
             var assets = new List<T>(Resources.LoadAll<T>(dir));
-            assets.Sort((left, right) =>
-                string.CompareOrdinal(left.name, right.name));
+            assets.Sort((left, right) => string.CompareOrdinal(left.name, right.name));
             return assets;
         }
 
@@ -175,8 +373,8 @@ namespace Tarsiege
         {
             if (!ids.TryGetValue(assetName, out uint id) || id == 0U)
                 throw new InvalidOperationException(
-                    $"{kind} asset '{assetName}' has no injected stable id; the " +
-                    "canonical manifest fails closed on identity gaps.");
+                    $"{kind} asset '{assetName}' has no manifest id; the canonical " +
+                    "manifest fails closed on identity gaps.");
             return new SimulationContentEntry(
                 new StableContentId(id), kind, PayloadSchemaVersion, payload);
         }
@@ -185,23 +383,23 @@ namespace Tarsiege
         {
             if (!PackTypeIds.TryFromLegacyPackId(pack.packId, out StableContentId id))
                 throw new InvalidOperationException(
-                    $"Pack '{pack.name}' has no registered StableContentId.");
+                    $"Pack '{pack.name}' has no registered protocol id.");
             return id;
         }
 
         /// <summary>
-        /// Fixed little-endian encoding: kind tag byte, then fields in declaration
-        /// order; floats quantized to milli-units as int32 so the same asset hashes
-        /// identically on every machine.
+        /// Fixed little-endian encoding: kind/class tag byte, then fields in the
+        /// encoder's fixed order; floats quantized (milli by default, micro where
+        /// ruled) as int32 so the same asset hashes identically on every machine.
         /// </summary>
         struct CanonicalWriter
         {
             readonly List<byte> _bytes;
 
-            public CanonicalWriter(byte kindTag)
+            public CanonicalWriter(byte tag)
             {
-                _bytes = new List<byte>(64);
-                _bytes.Add(kindTag);
+                _bytes = new List<byte>(96);
+                _bytes.Add(tag);
             }
 
             public void Byte(byte value) => _bytes.Add(value);
@@ -216,15 +414,19 @@ namespace Tarsiege
                 _bytes.Add((byte)(value >> 24));
             }
 
-            public void Float(float value)
+            public void Float(float value) => Quantized(value, MilliScale);
+
+            public void FloatMicro(float value) => Quantized(value, MicroScale);
+
+            void Quantized(float value, float scale)
             {
                 if (!SimStateBytes.IsFinite(value))
                     throw new InvalidOperationException(
                         "A canonical content field must be finite.");
-                double scaled = Math.Round(value * (double)MilliScale);
+                double scaled = Math.Round(value * (double)scale);
                 if (scaled > int.MaxValue || scaled < int.MinValue)
                     throw new InvalidOperationException(
-                        "A canonical content field overflows milli-quantization.");
+                        "A canonical content field overflows quantization.");
                 Int((int)scaled);
             }
 

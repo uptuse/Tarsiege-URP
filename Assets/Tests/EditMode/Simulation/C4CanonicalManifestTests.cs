@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using NUnit.Framework;
 using Tarsiege.Simulation;
 using UnityEngine;
@@ -7,113 +8,238 @@ using UnityEngine;
 namespace Tarsiege.Tests.Lifecycle
 {
     /// <summary>
-    /// Manifest closure step 1: the canonical manifest MECHANISM. These pin the
-    /// §C8 properties — determinism, exact inventory coverage, presentation-field
-    /// immunity, gameplay-field sensitivity, fail-closed identity — without binding
-    /// the produced hash anywhere (that waits for the [AR] field-selection review).
-    /// Id maps mirror the frozen a2 content-manifest.tsv rows by asset name.
+    /// Manifest closure step 1b: the canonical manifest per the adversarial ruling.
+    /// Pins the §C8 properties — generated-table/TSV drift, determinism, EXACT-set
+    /// coverage (the anti-masquerade contract: everything inventoried is present and
+    /// nothing else, with row 6101 pinned absent until step 2), presentation-field
+    /// immunity, gameplay-field sensitivity per kind, protocol-id integrity, and
+    /// fail-closed identity. No hash produced here is bound anywhere.
     /// </summary>
     [TestFixture]
     public sealed class C4CanonicalManifestTests
     {
-        static Dictionary<string, uint> ArmorIds() => new Dictionary<string, uint>
-        {
-            { "Heavy", 1001U }, { "Light", 1002U }, { "Medium", 1003U }
-        };
+        static string InventoryPath => Path.Combine(
+            Application.dataPath, "..", "Tools", "boundary", "a2", "content-manifest.tsv");
 
-        static Dictionary<string, uint> VehicleIds() => new Dictionary<string, uint>
+        static Dictionary<uint, string> InventoryRows()
         {
-            { "Havoc", 4001U }, { "Shrike", 4002U }, { "R35", 4003U }, { "Sparrow", 4004U }
-        };
+            var rows = new Dictionary<uint, string>();
+            foreach (string raw in File.ReadAllLines(InventoryPath))
+            {
+                string line = raw.Trim();
+                if (line.Length == 0 || line.StartsWith("#") || line.StartsWith("stable_id"))
+                    continue;
+                string[] parts = raw.Split('\t');
+                rows.Add(uint.Parse(parts[0]), parts[1]);
+            }
+            return rows;
+        }
 
-        static Dictionary<string, uint> BarrelIds() => new Dictionary<string, uint>
+        [Test]
+        public void GeneratedTablesMatchTheInventory()
         {
-            { "AABarrel", 5001U }, { "ClampBarrel", 5002U }, { "MissileBarrel", 5003U },
-            { "MortarBarrel", 5004U }, { "PlasmaBarrel", 5005U }
-        };
+            Dictionary<uint, string> rows = InventoryRows();
+            var generated = new Dictionary<uint, string>();
+            foreach (KeyValuePair<string, uint> pair in ContentManifestIds.Armor)
+                generated.Add(pair.Value, "Armor");
+            foreach (KeyValuePair<string, uint> pair in ContentManifestIds.Weapon)
+                generated.Add(pair.Value, "Weapon");
+            foreach (KeyValuePair<string, uint> pair in ContentManifestIds.Pack)
+                generated.Add(pair.Value, "Pack");
+            foreach (KeyValuePair<string, uint> pair in ContentManifestIds.Vehicle)
+                generated.Add(pair.Value, "Vehicle");
+            foreach (KeyValuePair<string, uint> pair in ContentManifestIds.TurretBarrel)
+                generated.Add(pair.Value, "TurretBarrel");
+            generated.Add(ContentManifestIds.SettingsDynamicsManagerId, "PhysicsSettings");
+            generated.Add(ContentManifestIds.SettingsTimeManagerId, "PhysicsSettings");
+            generated.Add(ContentManifestIds.MapRevisionId, "MapColliderRevision");
 
-        static SimulationContentManifest Build() =>
-            CanonicalManifestSource.Build(ArmorIds(), VehicleIds(), BarrelIds());
+            Assert.That(generated.Count, Is.EqualTo(rows.Count),
+                "gen_manifest_ids.py output has drifted from the TSV — regenerate");
+            foreach (KeyValuePair<uint, string> row in rows)
+            {
+                Assert.That(generated.ContainsKey(row.Key), $"id {row.Key} missing");
+                Assert.That(generated[row.Key], Is.EqualTo(row.Value), $"id {row.Key} kind");
+            }
+        }
 
         [Test]
         public void BuildIsDeterministic()
         {
-            SimulationContentManifest first = Build();
-            SimulationContentManifest second = Build();
-            Assert.That(first.Entries.Count, Is.GreaterThan(0), "empty manifest");
-            Assert.That(second.Hash, Is.EqualTo(first.Hash),
-                "two builds over the same frozen content must hash identically");
+            SimulationContentManifest first = CanonicalManifestSource.Build();
+            SimulationContentManifest second = CanonicalManifestSource.Build();
+            Assert.That(first.Entries.Count, Is.GreaterThan(0));
+            Assert.That(second.Hash, Is.EqualTo(first.Hash));
         }
 
         [Test]
-        public void CoverageMatchesTheFrozenInventory()
+        public void CoverageIsTheExactInventoryMinusTheMapRevision()
         {
-            SimulationContentManifest manifest = Build();
-            var ids = new HashSet<uint>();
-            foreach (SimulationContentEntry entry in manifest.Entries)
-                ids.Add(entry.Id.Value);
+            var built = new HashSet<uint>();
+            foreach (SimulationContentEntry entry in CanonicalManifestSource.Build().Entries)
+                built.Add(entry.Id.Value);
 
-            foreach (uint id in ArmorIds().Values)
-                Assert.That(ids.Contains(id), $"armor {id} missing");
-            foreach (uint id in VehicleIds().Values)
-                Assert.That(ids.Contains(id), $"vehicle {id} missing");
-            foreach (uint id in BarrelIds().Values)
-                Assert.That(ids.Contains(id), $"barrel {id} missing");
-            // Every pack in Resources must be present via its own stable id.
-            foreach (PackDefinition pack in Resources.LoadAll<PackDefinition>(TarsiegePaths.PackDir))
-            {
-                Assert.That(PackTypeIds.TryFromLegacyPackId(pack.packId, out StableContentId pid),
-                    Is.True, pack.name);
-                Assert.That(ids.Contains(pid.Value), $"pack {pack.name} missing");
-            }
+            var expected = new HashSet<uint>(InventoryRows().Keys);
+            expected.Remove(ContentManifestIds.MapRevisionId); // absent until step 2.
+
+            Assert.That(built.Count, Is.GreaterThan(0));
+            Assert.That(built.SetEquals(expected), Is.True,
+                "the built id set must equal the frozen inventory exactly (minus 6101) " +
+                "— a partial or padded manifest may not masquerade as canonical");
+            Assert.That(built.Contains(ContentManifestIds.MapRevisionId), Is.False,
+                "6101 must stay absent until authored collider identity exists");
         }
 
         [Test]
         public void PresentationFieldsDoNotMoveTheEncoding()
         {
-            ArmorDefinition armor = Resources.LoadAll<ArmorDefinition>("Data/Armors/")[0];
-            ArmorDefinition copy = UnityEngine.Object.Instantiate(armor);
+            ArmorDefinition armor = Resources.LoadAll<ArmorDefinition>(TarsiegePaths.ArmorDir)[0];
+            ArmorDefinition armorCopy = UnityEngine.Object.Instantiate(armor);
+            HitscanWeaponDef hitscan = null;
+            foreach (WeaponDefinition candidate in
+                     Resources.LoadAll<WeaponDefinition>(TarsiegePaths.WeaponDir))
+                if (candidate is HitscanWeaponDef found) { hitscan = found; break; }
+            Assert.That(hitscan, Is.Not.Null, "no hitscan weapon in Resources");
+            HitscanWeaponDef hitscanCopy = UnityEngine.Object.Instantiate(hitscan);
             try
             {
-                copy.displayName = "Totally Different Display Name";
+                armorCopy.name = armor.name;
+                armorCopy.displayName = "Different Display Name";
                 Assert.That(
-                    CanonicalManifestSource.EncodeArmor(copy),
-                    Is.EqualTo(CanonicalManifestSource.EncodeArmor(armor)),
-                    "displayName is presentation and must not enter the §C8 payload");
+                    CanonicalManifestSource.EncodeArmor(armorCopy, ContentManifestIds.Weapon),
+                    Is.EqualTo(CanonicalManifestSource.EncodeArmor(armor, ContentManifestIds.Weapon)));
+
+                hitscanCopy.name = hitscan.name;
+                hitscanCopy.displayName = "Renamed";
+                hitscanCopy.reticleId = "other_reticle";
+                hitscanCopy.viewmodelId = "other_view";
+                hitscanCopy.tracerFxName = "FX_Other";
+                hitscanCopy.impactFxName = "FX_OtherImpact";
+                Assert.That(
+                    CanonicalManifestSource.EncodeWeapon(hitscanCopy),
+                    Is.EqualTo(CanonicalManifestSource.EncodeWeapon(hitscan)),
+                    "reticle/viewmodel/FX names are presentation");
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(copy);
+                UnityEngine.Object.DestroyImmediate(armorCopy);
+                UnityEngine.Object.DestroyImmediate(hitscanCopy);
             }
         }
 
         [Test]
         public void GameplayFieldsMoveTheEncoding()
         {
-            ArmorDefinition armor = Resources.LoadAll<ArmorDefinition>("Data/Armors/")[0];
-            ArmorDefinition copy = UnityEngine.Object.Instantiate(armor);
+            ArmorDefinition armor = Resources.LoadAll<ArmorDefinition>(TarsiegePaths.ArmorDir)[0];
+            ArmorDefinition armorCopy = UnityEngine.Object.Instantiate(armor);
+            ProjectileWeaponDef projectile = null;
+            foreach (WeaponDefinition candidate in
+                     Resources.LoadAll<WeaponDefinition>(TarsiegePaths.WeaponDir))
+                if (candidate is ProjectileWeaponDef found) { projectile = found; break; }
+            Assert.That(projectile, Is.Not.Null, "no projectile weapon in Resources");
+            ProjectileWeaponDef projectileCopy = UnityEngine.Object.Instantiate(projectile);
+            TurretBarrelDef barrel =
+                Resources.LoadAll<TurretBarrelDef>(TarsiegePaths.TurretDir)[0];
+            TurretBarrelDef barrelCopy = UnityEngine.Object.Instantiate(barrel);
             try
             {
-                copy.mass += 1f;
+                armorCopy.name = armor.name;
+                armorCopy.mass += 1f;
                 Assert.That(
-                    CanonicalManifestSource.EncodeArmor(copy),
-                    Is.Not.EqualTo(CanonicalManifestSource.EncodeArmor(armor)),
-                    "a gameplay tuning change must be a compatibility change");
+                    CanonicalManifestSource.EncodeArmor(armorCopy, ContentManifestIds.Weapon),
+                    Is.Not.EqualTo(CanonicalManifestSource.EncodeArmor(armor, ContentManifestIds.Weapon)));
+
+                // A loadout-legality change is a compatibility change.
+                var forbidden = new List<string>(armor.forbiddenWeapons ?? new string[0]);
+                foreach (string name in ContentManifestIds.Weapon.Keys)
+                    if (!forbidden.Contains(name)) { forbidden.Add(name); break; }
+                armorCopy.mass = armor.mass;
+                armorCopy.forbiddenWeapons = forbidden.ToArray();
+                Assert.That(
+                    CanonicalManifestSource.EncodeArmor(armorCopy, ContentManifestIds.Weapon),
+                    Is.Not.EqualTo(CanonicalManifestSource.EncodeArmor(armor, ContentManifestIds.Weapon)));
+
+                projectileCopy.name = projectile.name;
+                projectileCopy.damage += 5f;
+                Assert.That(
+                    CanonicalManifestSource.EncodeWeapon(projectileCopy),
+                    Is.Not.EqualTo(CanonicalManifestSource.EncodeWeapon(projectile)));
+
+                barrelCopy.name = barrel.name;
+                barrelCopy.projectile = projectileCopy;
+                projectileCopy.name = "NotARegisteredWeapon";
+                Assert.Throws<InvalidOperationException>(() =>
+                    CanonicalManifestSource.EncodeBarrel(barrelCopy, ContentManifestIds.Weapon),
+                    "an unresolvable projectile link must fail closed");
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(copy);
+                UnityEngine.Object.DestroyImmediate(armorCopy);
+                UnityEngine.Object.DestroyImmediate(projectileCopy);
+                UnityEngine.Object.DestroyImmediate(barrelCopy);
             }
+        }
+
+        [Test]
+        public void WeaponAssetNamesEqualTheirWeaponIdsAndResolveProtocolIds()
+        {
+            int seen = 0;
+            foreach (string dir in new[] { TarsiegePaths.WeaponDir, TarsiegePaths.TurretDir })
+                foreach (WeaponDefinition weapon in Resources.LoadAll<WeaponDefinition>(dir))
+                {
+                    seen++;
+                    Assert.That(weapon.weaponId, Is.EqualTo(weapon.name), weapon.name);
+                    Assert.That(
+                        WeaponTypeIds.TryFromLegacyWeaponId(weapon.weaponId, out _),
+                        Is.True, weapon.name);
+                    Assert.That(
+                        ContentManifestIds.Weapon.ContainsKey(weapon.name),
+                        Is.True, weapon.name);
+                }
+            Assert.That(seen, Is.EqualTo(ContentManifestIds.Weapon.Count),
+                "every inventoried weapon must load from Resources");
+        }
+
+        [Test]
+        public void SettingsEncodersAreQuantizedAndDeterministic()
+        {
+            byte[] dynamics = CanonicalManifestSource.EncodePhysicsDynamics(
+                new Vector3(0f, -9.81f, 0f), 6, 1, 2f, 0.005f, 0.01f);
+            Assert.That(dynamics, Is.EqualTo(CanonicalManifestSource.EncodePhysicsDynamics(
+                new Vector3(0f, -9.81f, 0f), 6, 1, 2f, 0.005f, 0.01f)));
+
+            byte[] sixty = CanonicalManifestSource.EncodeTimeSettings(1f / 60f, 1f / 3f);
+            byte[] fifty = CanonicalManifestSource.EncodeTimeSettings(1f / 50f, 1f / 3f);
+            Assert.That(sixty, Is.Not.EqualTo(fifty),
+                "micro quantization must distinguish real timestep drift");
         }
 
         [Test]
         public void MissingIdentityFailsClosed()
         {
+            var empty = new Dictionary<string, uint>();
             Assert.Throws<InvalidOperationException>(() =>
                 CanonicalManifestSource.Build(
-                    new Dictionary<string, uint>(), VehicleIds(), BarrelIds()));
+                    empty, ContentManifestIds.Weapon, ContentManifestIds.Pack,
+                    ContentManifestIds.Vehicle, ContentManifestIds.TurretBarrel));
             Assert.Throws<ArgumentNullException>(() =>
-                CanonicalManifestSource.Build(null, VehicleIds(), BarrelIds()));
+                CanonicalManifestSource.Build(
+                    null, ContentManifestIds.Weapon, ContentManifestIds.Pack,
+                    ContentManifestIds.Vehicle, ContentManifestIds.TurretBarrel));
+
+            ArmorDefinition armor = Resources.LoadAll<ArmorDefinition>(TarsiegePaths.ArmorDir)[0];
+            ArmorDefinition copy = UnityEngine.Object.Instantiate(armor);
+            try
+            {
+                copy.forbiddenWeapons = new[] { "NotARegisteredWeapon" };
+                Assert.Throws<InvalidOperationException>(() =>
+                    CanonicalManifestSource.EncodeArmor(copy, ContentManifestIds.Weapon),
+                    "an unknown forbidden-weapon name must fail closed");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(copy);
+            }
         }
     }
 }

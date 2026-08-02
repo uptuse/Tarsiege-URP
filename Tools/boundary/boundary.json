@@ -1,31 +1,29 @@
 {
   "$comment": [
-    "Configuration for the §C9 simulation-boundary gate (docs/MULTIPLAYER_DESIGN.md).",
+    "Configuration for the \u00a7C9 simulation-boundary gate (docs/MULTIPLAYER_DESIGN.md).",
     "",
     "THE ROLE TABLE BELOW IS A PROPOSAL, NOT AN OBSERVATION. It was inferred from directory",
     "names, because the codebase currently carries no classification attribute and one flat",
-    "`Tarsiege` namespace — which is precisely the state docs/STATUS.generated.md calls",
+    "`Tarsiege` namespace \u2014 which is precisely the state docs/STATUS.generated.md calls",
     "'unclassified'. Review it before trusting a single number this gate prints. Moving a path",
     "between roles changes which rules apply to it, so this file is an architectural document:",
     "it is where 'what counts as simulation' finally gets written down.",
     "",
     "Roles:",
-    "  simulation     — advances authoritative game state; §C9 rules are errors here",
-    "  presentation   — reads state and draws it, owns nothing; wall-clock and effects are fine",
-    "  infrastructure — bootstrap, transport, persistence, plumbing; sits outside the sim",
-    "  harness        — sandbox and debug scaffolding; never ships in a match",
-    "  unclassified   — anything unmatched; reported by BND001, no other rule applies",
+    "  simulation     \u2014 advances authoritative game state; \u00a7C9 rules are errors here",
+    "  presentation   \u2014 reads state and draws it, owns nothing; wall-clock and effects are fine",
+    "  infrastructure \u2014 bootstrap, transport, persistence, plumbing; sits outside the sim",
+    "  harness        \u2014 sandbox and debug scaffolding; never ships in a match",
+    "  unclassified   \u2014 anything unmatched; reported by BND001, no other rule applies",
     "",
     "MATCHING IS FIRST-MATCH-WINS, in the order written below. Groups are therefore ordered",
     "most-specific first: the presentation filename overrides have to be able to pull a",
     "*VisualController out of the Movement directory without restating the whole directory."
   ],
-
   "roots": [
     "Assets/Scripts/Runtime",
     "Assets/Scripts/Networking"
   ],
-
   "roles": [
     {
       "role": "presentation",
@@ -52,7 +50,9 @@
         "Assets/Scripts/Runtime/Core/LocalPlayerContext.cs",
         "Assets/Scripts/Runtime/Core/ObjectPool.cs",
         "Assets/Scripts/Runtime/Core/Registry.cs",
-        "Assets/Scripts/Runtime/Core/TarsiegePaths.cs"
+        "Assets/Scripts/Runtime/Core/TarsiegePaths.cs",
+        "Assets/Scripts/Runtime/Simulation/CanonicalManifestSource.cs",
+        "Assets/Scripts/Runtime/Simulation/ContentManifestIds.g.cs"
       ]
     },
     {
@@ -93,29 +93,65 @@
       ]
     }
   ],
-
   "$rules_comment": [
-    "Each rule names one §C9 clause. `appliesTo` lists the roles it is enforced in; an",
+    "Each rule names one \u00a7C9 clause. `appliesTo` lists the roles it is enforced in; an",
     "occurrence outside those roles is not recorded at all. Severity `error` fails `check`",
     "when it exceeds baseline; `warn` is reported but never fails the build."
   ],
-
   "rules": {
-    "SIM001": { "appliesTo": ["simulation"], "severity": "error" },
-    "SIM002": { "appliesTo": ["simulation"], "severity": "error" },
-    "SIM003": { "appliesTo": ["simulation"], "severity": "error" },
-    "SIM004": { "appliesTo": ["simulation"], "severity": "error" },
-    "SIM005": { "appliesTo": ["simulation"], "severity": "error" },
-    "SIM006": { "appliesTo": ["simulation"], "severity": "error" },
-    "SIM007": { "appliesTo": ["simulation"], "severity": "error" },
-    "BND001": { "appliesTo": ["unclassified"], "severity": "warn" }
+    "SIM001": {
+      "appliesTo": [
+        "simulation"
+      ],
+      "severity": "error"
+    },
+    "SIM002": {
+      "appliesTo": [
+        "simulation"
+      ],
+      "severity": "error"
+    },
+    "SIM003": {
+      "appliesTo": [
+        "simulation"
+      ],
+      "severity": "error"
+    },
+    "SIM004": {
+      "appliesTo": [
+        "simulation"
+      ],
+      "severity": "error"
+    },
+    "SIM005": {
+      "appliesTo": [
+        "simulation"
+      ],
+      "severity": "error"
+    },
+    "SIM006": {
+      "appliesTo": [
+        "simulation"
+      ],
+      "severity": "error"
+    },
+    "SIM007": {
+      "appliesTo": [
+        "simulation"
+      ],
+      "severity": "error"
+    },
+    "BND001": {
+      "appliesTo": [
+        "unclassified"
+      ],
+      "severity": "warn"
+    }
   },
-
   "$exemptions_comment": [
-    "A permanent, reasoned carve-out — distinct from baseline.json, which is temporary debt.",
+    "A permanent, reasoned carve-out \u2014 distinct from baseline.json, which is temporary debt.",
     "`reason` is required and is printed in the report, so an exemption has to argue for itself."
   ],
-
   "exemptions": [
     {
       "file": "Assets/Scripts/Runtime/Simulation/SimulationRuntimeBridges.cs",

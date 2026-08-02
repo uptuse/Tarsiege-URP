@@ -415,11 +415,45 @@ per the standing delegation; every stretch ends with gates + suites + a record h
 `Assets/Scripts/Runtime/Simulation/CanonicalManifestSource.cs` + 5 EditMode tests
 (`C4CanonicalManifestTests`, in the 405/405 suite, job `f10bf895…`). Encodes
 Armor/Pack/Vehicle/TurretBarrel canonical payloads per the table below; builds in
-stable-id order; fails closed on identity gaps. NOT yet done (step 1b, [AR] first):
-Weapon kind via `weapon_spec.py`, settings/map rows, the armor/vehicle/barrel
-id-table-vs-injection ruling, and the two excluded links (`forbiddenWeapons`,
-barrel `projectile`) which MUST enter the payload before any hash binds. No hash is
-bound anywhere yet.
+stable-id order; fails closed on identity gaps.
+
+**Step 1b LANDED (2026-08-02) per a third adversarial review — VERDICT: REJECT on the
+handed-off inputs, with a complete approved path, implemented verbatim.** Its three
+blockers, all real: (1) a manifest KEYSPACE COLLISION — packs keyed by protocol ids
+(2001–2011) would collide with weapons' TSV ids (2001–2022), and `WeaponTypeIds`
+(4001+) with vehicles; RULING: every entry is keyed by the MANIFEST (TSV) id space,
+protocol ids bind INSIDE payloads (so protocol-table divergence still moves the
+hash), and `Tools/content/gen_manifest_ids.py` generates `ContentManifestIds.g.cs`
+1:1 from the TSV with a `--check` drift gate (self-test plants a mismatch; proven
+red-capable). (2) the earlier claim that `weapon_spec.py` classifies
+simulation-relevant fields is FALSE — it is an authoring SSOT with no relevance
+markers and specs for only 2 of 22 weapons; the weapon field rulings came from class
+declarations + consumer audit instead. (3) the coverage test did not pin the exact id
+set; it now does (built set == TSV set minus {6101}, which stays pinned ABSENT until
+step 2's authored collider identity — no placeholder payload).
+Implemented: all four weapon-class encoders (common header: protocol weapon id via
+`WeaponTypeIds.TryFromLegacyWeaponId` with `name == weaponId` asserted, ammo id via
+`AmmoTypeIds.TryFromLegacyToken`, fireInterval/energyCost/inheritFactor/maxAmmo/
+ammoPerShot; per-class gameplay fields; FX/reticle/viewmodel excluded); armor drops
+two DEAD knobs (`diveEnergyDrain`, `groundFriction` — consumed by nothing) and gains
+sorted-manifest-id `forbiddenWeapons` (unknown name/duplicate throws); barrel gains
+its projectile link (manifest id, 0-when-null, unknown throws); pack payloads gain
+protocol id + behaviour byte (binds the previously-unhashed `PackTypeIds.Behaviours`
+surface) and re-key to TSV 3001–3011; settings rows 6001 (gravity/solvers/thresholds,
+contact offset MICRO) and 6002 (fixed/max delta in MICROseconds — milli would mask
+timestep drift) encode from live values at build. Role table:
+`CanonicalManifestSource.cs` + `ContentManifestIds.g.cs` classified INFRASTRUCTURE in
+`Tools/boundary/boundary.json` (match-start composition freezing §C8 settings; never
+runs inside a tick) — the file's own review-invited mechanism — clearing the two new
+SIM001/SIM005 findings the ratchet correctly raised on live `Physics.*`/`Time.*`
+reads. Named residuals: `projectilePrefabName` (composition string, excluded), row
+6101 (step 2), and step 5's player-component tuning (`PlayerMotor` serialized fields
+like `overspeedFriction` are NOT covered by armor payloads) — the hash from this
+source is still NOT §C8-complete and must not gate a live connection.
+Evidence: EditMode 408/408 (8 manifest tests), job `7c2c6fe1505244a8a7fe2d36b228451d`,
+reddiff SAME; `gen_manifest_ids.py --check` green; Roslyn ratchet regressions
+attributable to `Runtime/AI/**` (bots lane) only; protocol surface UNMOVED (version
+stays 3, no Simulation edits, no goldens).
 
 ### Step 1 input — proposed canonical field selection (the [AR] reviewer validates
 the final enumeration against the actual class declarations before the first

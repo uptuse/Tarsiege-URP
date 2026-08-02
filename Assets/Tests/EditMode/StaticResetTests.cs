@@ -189,7 +189,14 @@ namespace Tarsiege.Tests
             "SupplyCrate.PackNames",
             "Pip.CardinalNames",
             "InventoryScreen.ExcludedWeaponIds",
-            "InventoryScreen.ArmorOrder"
+            "InventoryScreen.ArmorOrder",
+            // Generated 1:1 from content-manifest.tsv by gen_manifest_ids.py; read-only
+            // by construction and pinned by the C4CanonicalManifestTests drift test.
+            "ContentManifestIds.Armor",
+            "ContentManifestIds.Weapon",
+            "ContentManifestIds.Pack",
+            "ContentManifestIds.Vehicle",
+            "ContentManifestIds.TurretBarrel"
         };
 
         /// <summary>
