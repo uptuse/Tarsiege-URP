@@ -1,0 +1,51 @@
+{
+ "model_id": "JetpackTurbine",
+ "variant": "JetpackTurbine",
+ "weapon_id": "",
+ "viewmodel_id": "",
+ "parts": [
+  {
+   "label": "SHLD-P12",
+   "category": "Metal",
+   "donor": "sci-fi-shield-generator"
+  },
+  {
+   "label": "SHLD-P01",
+   "category": "Glow",
+   "donor": "sci-fi-shield-generator"
+  },
+  {
+   "label": "SHLD-P04",
+   "category": "Secondary",
+   "donor": "sci-fi-shield-generator"
+  },
+  {
+   "label": "TURB-P05",
+   "category": "Accent",
+   "donor": "turbine-turbofan-engine-jet-engine"
+  },
+  {
+   "label": "ROTR-P04",
+   "category": "Glow",
+   "donor": "sci-fi-space-station-rotor-nexus"
+  }
+ ],
+ "empties_unity": {},
+ "textures": [
+  "sci-fi-shield-generator__ShieldGenerator_BaseColor.png",
+  "sci-fi-shield-generator__ShieldGenerator_Metallic.png",
+  "sci-fi-shield-generator__ShieldGenerator_Normal.png",
+  "sci-fi-shield-generator__ShieldGenerator_Roughness.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Core_BaseColor.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Core_Emissive.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Core_Metallic.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Core_Normal.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Core_Roughness.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Parts_BaseColor.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Parts_Emissive.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Parts_Metallic.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Parts_Normal.png",
+  "sci-fi-space-station-rotor-nexus__SpaceStation_Parts_Roughness.png",
+  "turbine-turbofan-engine-jet-engine__internal_ground_ao_texture.jpeg"
+ ]
+}

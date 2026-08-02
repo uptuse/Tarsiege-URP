@@ -8,7 +8,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: M_Clouds
-  m_Shader: {fileID: 4800000, guid: 86b8b845ca92d4d20a40f3138e8abc6a, type: 3}
+  m_Shader: {fileID: 4800000, guid: 6076f414e99ff4425a322be903862291, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []
@@ -22,21 +22,16 @@ Material:
   m_LockedProperties: 
   m_SavedProperties:
     serializedVersion: 3
-    m_TexEnvs: []
+    m_TexEnvs:
+    - _CloudAtlas:
+        m_Texture: {fileID: 2800000, guid: 98bb9d0f82d04483f92bc80cbc4c668a, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _CloudBottom: 1100
-    - _CloudTop: 2400
     - _Coverage: 0.5
-    - _Density: 1.8
     - _Intensity: 1
-    - _Scale: 0.00027
-    - _Steps: 28
     m_Colors:
-    - _CloudColor: {r: 1, g: 0.99, b: 0.96, a: 1}
-    - _ShadowColor: {r: 0.72, g: 0.76, b: 0.82, a: 1}
-    - _SunColor: {r: 1, g: 0.96, b: 0.9, a: 1}
-    - _SunDir: {r: 0, g: 1, b: 0, a: 0}
-    - _WindScroll: {r: 1, g: 0.35, b: 0, a: 0}
+    - _SunColor: {r: 1, g: 0.99, b: 0.96, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

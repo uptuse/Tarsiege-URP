@@ -56,6 +56,9 @@ namespace Tarsiege
         public Color daySkyTint = new Color(0.62f, 0.66f, 0.72f, 1f);
         [Tooltip("Skybox tint at night.")]
         public Color nightSkyTint = new Color(0.10f, 0.13f, 0.22f, 1f);
+        [Tooltip("Source skybox asset. Auto-captured on first apply; survives domain " +
+                 "reloads (the DontSave runtime instance does not).")]
+        public Material skyboxSource;
 
         [Header("Sky Rig (SkyRig.prefab instance)")]
         [Tooltip("SkyRig root; repositioned to the camera every frame (no parallax).")]
@@ -259,6 +262,9 @@ namespace Tarsiege
         float _nextFlybyIn;
         float _nextStreakIn;
         float _showerRemaining;
+        // Disc visibility tracking the moon light's dusk/night fade. 1 when the sun
+        // is not driven (forged look) so authored moon placement stays untouched.
+        float _moonDiscFade = 1f;
 
         MaterialPropertyBlock _mpb;
         readonly Dictionary<Renderer, Color> _baseColor = new Dictionary<Renderer, Color>();
@@ -275,6 +281,11 @@ namespace Tarsiege
         readonly List<Mover> _streakPool = new List<Mover>();
 
         static readonly int UnlitColorId = Shader.PropertyToID("_BaseColor");
+        // Tarsiege/SkyAurora: hue is baked into ribbon vertex color; the director
+        // only drives visibility and the two counter-scrolling noise offsets.
+        static readonly int AuroraFadeId = Shader.PropertyToID("_Fade");
+        static readonly int AuroraScrollAId = Shader.PropertyToID("_ScrollA");
+        static readonly int AuroraScrollBId = Shader.PropertyToID("_ScrollB");
         // URP/Unlit tiles through _BaseMap_ST; the HDRP name set nothing, so the scroll was dead.
         static readonly int UnlitColorMapStId = Shader.PropertyToID("_BaseMap_ST");
         const int SkyObjectLayer = 15; // GameLayers.SkyObject
@@ -296,7 +307,13 @@ namespace Tarsiege
 
         void EnsureInit()
         {
-            if (_inited) return;
+            // Domain hot-reload persists _inited (serializable) but nulls _mpb
+            // (MaterialPropertyBlock is not) — rebuild it or every MPB user NREs.
+            if (_inited)
+            {
+                if (_mpb == null) _mpb = new MaterialPropertyBlock();
+                return;
+            }
             _inited = true;
             _mpb = new MaterialPropertyBlock();
             _degPerMin = dayLengthMinutes > 0.01f ? 360f / dayLengthMinutes : 0f;
@@ -443,9 +460,20 @@ namespace Tarsiege
             // Edit-mode-safe: the skybox is instanced with DontSave and the scene is never saved.
             if (_skyboxInstance == null)
             {
-                if (RenderSettings.skybox == null) return;
+                // Domain reload destroys the previous DontSave instance, leaving
+                // RenderSettings.skybox null with the asset reference lost — after
+                // which this method silently controlled nothing for the rest of the
+                // session. Remember the source asset (serialized) and self-heal.
+                Material src = RenderSettings.skybox != null ? RenderSettings.skybox : skyboxSource;
+#if UNITY_EDITOR
+                if (src == null)
+                    src = UnityEditor.AssetDatabase.LoadAssetAtPath<Material>(
+                        "Assets/Settings/TarsiegeSky.mat");
+#endif
+                if (src == null) return;
+                if (skyboxSource == null) skyboxSource = src;
                 // Instance it: writing to the shared asset would dirty the project.
-                _skyboxInstance = new Material(RenderSettings.skybox) { hideFlags = HideFlags.DontSave };
+                _skyboxInstance = new Material(src) { hideFlags = HideFlags.DontSave };
                 RenderSettings.skybox = _skyboxInstance;
             }
 
@@ -752,6 +780,10 @@ namespace Tarsiege
             float fade = Mathf.Clamp01((5f - sunElev) / 10f);
             bool on = fade > 0.001f;
             moonLight.enabled = on;
+            // The disc must track the light's fade: without this, a daylight frame
+            // after a dusk/night one kept the disc parked mid-sky where the previous
+            // bookmark left it — the "black planet" in the day captures.
+            _moonDiscFade = fade;
             if (!on) return;
             float moonElev = Mathf.Clamp(12f - sunElev, 8f, 75f);
             float moonYaw = SunYawDeg(TimeOfDay01) + 180f;
@@ -764,7 +796,11 @@ namespace Tarsiege
             if (moonDisc != null && skyAnchor != null)
             {
                 moonDisc.position = skyAnchor.position - moonLight.transform.forward * 4500f;
-                moonDisc.rotation = Quaternion.LookRotation(moonLight.transform.forward);
+                // Face the baked-lit longitude (lon 0 = +Z, forge convention) at the
+                // viewer. LookRotation(light.forward) pointed the baked DARK hemisphere
+                // at the camera, rendering the disc black at dusk.
+                moonDisc.rotation = Quaternion.LookRotation(
+                    (skyAnchor.position - moonDisc.position).normalized);
             }
         }
 
@@ -773,7 +809,7 @@ namespace Tarsiege
             // Moons hide behind storm cloud cover (transparents draw after cloud
             // compositing, so the fade IS the occlusion — also the right look).
             // planetRenderer/ringRenderer are legacy null slots; FadeRenderer no-ops.
-            float a = 1f - Mathf.Clamp01(_storm * 1.4f);
+            float a = (1f - Mathf.Clamp01(_storm * 1.4f)) * _moonDiscFade;
             // HDRP/Unlit _UnlitColor is post-exposure (display-relative): the baked
             // ~1.0-range colors read the same at any EV, so only a mild mood dim at
             // night — never a physical-nits rescale (that's what flooded the frame).
@@ -798,6 +834,20 @@ namespace Tarsiege
 
         void ApplyAurora(float sunElev)
         {
+            // Forge-wired arrays predate the 5-ribbon rig: re-resolve by name so the
+            // deeper curtains are driven too, instead of sticking at material
+            // defaults (_Fade 1 = always on, even in daylight).
+            if (skyAnchor != null && (auroraRenderers == null || auroraRenderers.Length < 5))
+            {
+                var found = new List<Renderer>();
+                foreach (Transform tr in skyAnchor.GetComponentsInChildren<Transform>(true))
+                    if (tr.name.StartsWith("Ribbon_"))
+                    {
+                        var rr = tr.GetComponent<Renderer>();
+                        if (rr != null) found.Add(rr);
+                    }
+                if (found.Count > 0) auroraRenderers = found.ToArray();
+            }
             if (auroraRenderers == null) return;
             float strength = Mathf.Clamp01((-8f - sunElev) / 6f) * (1f - _storm);
             bool on = strength > 0.01f;
@@ -808,12 +858,13 @@ namespace Tarsiege
                 if (r == null) continue;
                 r.enabled = on;
                 if (!on) continue;
-                if (!_baseColor.TryGetValue(r, out Color baseColor)) { CaptureBaseColor(r); _baseColor.TryGetValue(r, out baseColor); }
                 float pulse = 0.75f + 0.25f * Mathf.Sin(clock * 0.6f + i * 2.1f);
-                float scroll = clock * (0.008f + 0.004f * i);
+                float scrollA = clock * (0.008f + 0.004f * i);
+                float scrollB = clock * (0.013f + 0.003f * i);
                 _mpb.Clear();
-                _mpb.SetColor(UnlitColorId, baseColor * (strength * pulse));
-                _mpb.SetVector(UnlitColorMapStId, new Vector4(1f, 1f, scroll, 0f));
+                _mpb.SetFloat(AuroraFadeId, strength * pulse);
+                _mpb.SetVector(AuroraScrollAId, new Vector4(scrollA, clock * 0.002f, 0f, 0f));
+                _mpb.SetVector(AuroraScrollBId, new Vector4(scrollB, clock * 0.0015f, 0f, 0f));
                 r.SetPropertyBlock(_mpb);
             }
         }

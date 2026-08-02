@@ -7,23 +7,76 @@ Staged in `ThirdPartyStaging/Weapons`, copied to `Assets/ThirdParty/Weapons` (gi
 
 | Model | Verdict | Tris | Parts | Slots | UV0 | Nrm map | Size (m) | Axis | Licence |
 |---|---|---|---|---|---|---|---|---|---|
+| amk-48-lazer-gun | **WARN** | 2,786,442 | 139 | 165 | yes | **no** | 1.48×0.2×0.38 | X | **unknown** |
+| bloodsport-gun | **WARN** | 55,270 | 6 | 6 | yes | **no** | 0.12×0.03×0.11 | X | **unknown** |
 | buster-drone | **WARN** | 32,726 | 39 | 39 | yes | yes | 3.6×3.12×0.76 | X | CC-BY-4.0 |
 | cyberpunk-drone-concept-design | **WARN** | 21,198 | 2 | 2 | yes | yes | 2×0.61×0.95 | X | CC-BY-4.0 |
-| heavy-assault-rifle | **WARN** | 47,261 | 3 | 3 | yes | yes | 10.82×1.53×3.16 | X | CC-BY-4.0 |
+| free-fire-cobra-mp40-gun | **WARN** | 3,948 | 1 | 1 | yes | **no** | 0.53×0.2×0.09 | X | **unknown** |
+| futuristic-sub-machine-gun | **WARN** | 1,909 | 1 | 1 | yes | yes | 1.08×0.29×0.18 | X | **unknown** |
+| gearbox-propeller-turbine | **WARN** | 633,172 | 1 | 1 | yes | **no** | 0.57×0.56×0.67 | Z | CC-BY-4.0 |
+| glorious-blaze-krm | **WARN** | 9,978 | 1 | 9 | yes | **no** | 0.01×0×0.01 | X | **unknown** |
+| gun12 | **WARN** | 117,460 | 35 | 37 | yes | **no** | 0.44×0.21×0.88 | Z | **unknown** |
+| gun-repulzer | **WARN** | 404,150 | 1 | 1 | yes | yes | 0.26×0.62×2 | Z | **unknown** |
+| heavy-assault-rifle | **WARN** | 47,261 | 3 | 3 | yes | yes | 0.11×0.02×0.03 | X | CC-BY-4.0 |
 | heavy-vtol-gunship | **WARN** | 46,668 | 10 | 11 | yes | yes | 1853.6×666.65×2497.1 | Z | CC-BY-4.0 |
 | jawbone-scifi-submachine-gun-game-model-study | **WARN** | 10,249 | 1 | 1 | yes | yes | 0.17×0.78×1.77 | Z | CC-BY-4.0 |
+| launcher-x | **WARN** | 7,958 | 16 | 16 | yes | yes | 2×0.22×0.16 | X | **unknown** |
 | mech-drone | **WARN** | 9,251 | 16 | 16 | yes | yes | 3.58×1.36×1.93 | X | CC-BY-4.0 |
 | mech-m-6k | **WARN** | 193,193 | 5 | 7 | yes | **no** | 1.07×0.95×0.75 | X | CC-BY-4.0 |
+| mim-23-hawk-sam-air-defence-system-game-ready | **WARN** | 53,000 | 1 | 4 | yes | yes | 0.04×0.05×0.03 | Y | **unknown** |
+| nexus-rail-gun | **WARN** | 16,286 | 2 | 5 | yes | yes | 0.08×0.41×1.54 | Z | **unknown** |
 | p-64-ferret | **WARN** | 436,484 | 2 | 2 | yes | yes | 18.51×5.96×18.51 | X | CC-BY-4.0 |
+| rail-gun | **WARN** | 18,634 | 2 | 2 | yes | yes | 0.2×0.66×2 | Z | **unknown** |
+| renegade-rail-gun | **WARN** | 16,286 | 2 | 6 | yes | yes | 0.08×0.41×1.54 | Z | **unknown** |
+| repeater-radio-tower-updated | **WARN** | 180,284 | 8 | 27 | yes | yes | 1407.28×1400×4621.63 | Z | **unknown** |
+| retro-proj | **WARN** | 120,392 | 21 | 24 | yes | **no** | 0.06×0.23×0.32 | Z | **unknown** |
+| rifle-gun | **WARN** | 31,162 | 119 | 119 | yes | yes | 0.27×0.05×0.35 | Z | **unknown** |
+| rocket-turret-and-machine-gun-turret-rig-free | **WARN** | 49,420 | 19 | 19 | yes | **no** | 0.04×0.06×0.26 | Z | **unknown** |
 | s2wt-kamdo-industrial-divinities | **WARN** | 12,080 | 2 | 2 | yes | yes | 0.03×0.04×0.05 | Z | CC-BY-4.0 |
 | sci-fi-camera-drone | **WARN** | 5,324 | 14 | 14 | yes | yes | 4.27×4.34×6.02 | Z | CC-BY-4.0 |
+| sci-fi-fusion-plasma-gun | **WARN** | 10,456 | 1 | 1 | yes | yes | 0.09×0.02×0.04 | X | **unknown** |
 | scifi-futuristic-gun-weapon-3d-model | **WARN** | 59,352 | 2 | 2 | yes | yes | 0.2×0.15×0.04 | X | CC-BY-4.0 |
+| sci-fi-gun | **WARN** | 79,434 | 25 | 28 | yes | yes | 0.1×0.01×0.03 | X | **unknown** |
+| sci-fi-gun-2 | **WARN** | 3,200 | 2 | 2 | yes | yes | 23.75×8.17×4.6 | X | **unknown** |
+| sci-fi-gun-3 | **WARN** | 25,968 | 6 | 6 | yes | yes | 0.04×0.12×0.39 | Z | **unknown** |
+| sci-fi-m254-gun-high-poly | **WARN** | 73,081 | 38 | 38 | yes | **no** | 18.44×6.18×1.06 | X | **unknown** |
+| scifi-reactor-core | **WARN** | 61,296 | 6 | 6 | yes | yes | 1.73×0.95×2 | Z | CC-BY-4.0 |
+| sci-fi-shield-generator | **WARN** | 32,100 | 12 | 12 | yes | yes | 3.29×2.28×2.29 | X | CC-BY-4.0 |
 | sci-fi-sniper-rifle | **WARN** | 31,152 | 114 | 114 | yes | yes | 0.27×0.05×0.35 | Z | CC-BY-4.0 |
 | sci-fi-space-station-rotor-nexus | **WARN** | 21,182 | 33 | 33 | yes | yes | 6.49×1.52×6.49 | X | CC-BY-4.0 |
+| sci-fi-weapon-gameready-gun-rifle | **WARN** | 28,026 | 23 | 25 | yes | yes | 0.03×0.26×0.21 | Y | **unknown** |
 | semi-sci-fi-assault-rifle-free | **WARN** | 94,930 | 79 | 79 | yes | yes | 5.25×2.06×0.66 | X | CC-BY-4.0 |
+| taitanfall2-gun | **WARN** | 441,723 | 7 | 8 | yes | yes | 0.32×0.06×0.07 | X | **unknown** |
+| tech-gun | **WARN** | 107,396 | 50 | 52 | yes | **no** | 0.25×1.01×0.48 | Y | **unknown** |
 | turbine-turbofan-engine-jet-engine | **WARN** | 235,746 | 1 | 1 | yes | **no** | 4.12×1.62×1.63 | X | CC-BY-4.0 |
-| gearbox-propeller-turbine | **REJECT** | — | — | — | — | **no** | — | ? | CC-BY-4.0 |
-| xgs-1000-schnell-geist | **REJECT** | — | — | — | — | **no** | — | ? | CC-BY-4.0 |
+| vesper-burst-fire-machine-gun-marine-edition | **WARN** | 10,814 | 1 | 1 | yes | yes | 3.94×0.81×0.32 | X | **unknown** |
+| viperfang-blaster-gun | **WARN** | 6,860 | 19 | 19 | yes | yes | 0.4×0.49×2 | Z | **unknown** |
+| xgs-1000-schnell-geist | **WARN** | 173,020 | 1 | 1 | yes | yes | 19.34×19.27×13.58 | X | CC-BY-4.0 |
+| gun-fs-9-cranium | **REJECT** | 0 | 0 | 0 | **NO** | **no** | 0×0×0 | X | **unknown** |
+| minigun-m-134 | **REJECT** | 0 | 0 | 0 | **NO** | yes | 0×0×0 | X | **unknown** |
+
+## amk-48-lazer-gun
+
+- Verdict: **WARN**
+- Format taken: `fbx`
+- Geometry: 2,786,442 tris, 1,906,485 verts, 139 parts, 165 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: no normal map in the download — likely never baked from a high-poly, which is where the AAA read actually comes from.
+- warn: 2,786,442 tris is above the 80,000 ceiling — an unbaked high-poly. Usable, but it needs a decimate + bake pass first.
+- warn: 139 parts / 165 submeshes (> 10) — one draw call each before batching. Read this as a TRADE-OFF, not a defect: a heavily-parted weapon is exactly what gives you an animatable mag, bolt and charging handle, which a single welded mesh never can. Budget a merge pass over the static parts and keep the moving ones split.
+- warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
+
+## bloodsport-gun
+
+- Verdict: **WARN**
+- Format taken: `fbx`
+- Geometry: 55,270 tris, 76,702 verts, 6 parts, 6 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: no normal map in the download — likely never baked from a high-poly, which is where the AAA read actually comes from.
+- warn: longest axis is 0.118 m — wrong units. Scale by 7.1745 to reach ~0.85 m.
+- warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
 
 ## buster-drone
 
@@ -57,20 +110,90 @@ Staged in `ThirdPartyStaging/Weapons`, copied to `Assets/ThirdParty/Weapons` (gi
 - warn: longest axis is 2 m — wrong units. Scale by 0.425 to reach ~0.85 m.
 - warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
 
+## free-fire-cobra-mp40-gun
+
+- Verdict: **WARN**
+- Format taken: `obj`
+- Geometry: 3,948 tris, 4,053 verts, 1 parts, 1 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- OBJ carries no rig and no animation data (tangents are recalculated on import, so ignore the tangents=True below). Parts still arrive separable via o/g groups.
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: no normal map in the download — likely never baked from a high-poly, which is where the AAA read actually comes from.
+- warn: 3,948 tris is below the 4,000 floor — probably a blockout or a stylised low-poly.
+- warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
+
+## futuristic-sub-machine-gun
+
+- Verdict: **WARN**
+- Format taken: `obj`
+- Geometry: 1,909 tris, 2,368 verts, 1 parts, 1 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- OBJ carries no rig and no animation data (tangents are recalculated on import, so ignore the tangents=True below). Parts still arrive separable via o/g groups.
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: 1,909 tris is below the 4,000 floor — probably a blockout or a stylised low-poly.
+- warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
+
+## gearbox-propeller-turbine
+
+- Verdict: **WARN**
+- Title: Gearbox (Propeller Turbine)
+- Author: T-FLEX CAD ST (Free)
+- Source: <https://sketchfab.com/3d-models/gearbox-propeller-turbine-9c5f775f4c4b447496c9846ce7638b4b>
+- Format taken: `obj`
+- Geometry: 633,172 tris, 465,708 verts, 1 parts, 1 submeshes, uv0=True uv1=False tangents=True skinned=False
+- Required credit:
+
+  > This work is based on "Gearbox (Propeller Turbine)" (https://sketchfab.com/3d-models/gearbox-propeller-turbine-9c5f775f4c4b447496c9846ce7638b4b) by T-FLEX CAD ST (Free) (https://sketchfab.com/tflexcad) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+- OBJ carries no rig and no animation data (tangents are recalculated on import, so ignore the tangents=True below). Parts still arrive separable via o/g groups.
+- warn: no normal map in the download — likely never baked from a high-poly, which is where the AAA read actually comes from.
+- warn: 633,172 tris is above the 80,000 ceiling — an unbaked high-poly. Usable, but it needs a decimate + bake pass first.
+
+## glorious-blaze-krm
+
+- Verdict: **WARN**
+- Format taken: `fbx`
+- Geometry: 9,978 tris, 16,167 verts, 1 parts, 9 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: no normal map in the download — likely never baked from a high-poly, which is where the AAA read actually comes from.
+- warn: longest axis is 0.014 m — wrong units. Scale by 60.5209 to reach ~0.85 m.
+- warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
+
+## gun12
+
+- Verdict: **WARN**
+- Format taken: `fbx`
+- Geometry: 117,460 tris, 86,213 verts, 35 parts, 37 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: no normal map in the download — likely never baked from a high-poly, which is where the AAA read actually comes from.
+- warn: 117,460 tris is above the 80,000 ceiling — an unbaked high-poly. Usable, but it needs a decimate + bake pass first.
+- warn: 35 parts / 37 submeshes (> 10) — one draw call each before batching. Read this as a TRADE-OFF, not a defect: a heavily-parted weapon is exactly what gives you an animatable mag, bolt and charging handle, which a single welded mesh never can. Budget a merge pass over the static parts and keep the moving ones split.
+
+## gun-repulzer
+
+- Verdict: **WARN**
+- Format taken: `dae`
+- Geometry: 404,150 tris, 225,841 verts, 1 parts, 1 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: 404,150 tris is above the 80,000 ceiling — an unbaked high-poly. Usable, but it needs a decimate + bake pass first.
+- warn: longest axis is 2 m — wrong units. Scale by 0.425 to reach ~0.85 m.
+
 ## heavy-assault-rifle
 
 - Verdict: **WARN**
 - Title: Heavy Assault Rifle
 - Author: valerij1987
 - Source: <https://sketchfab.com/3d-models/heavy-assault-rifle-1b91aca44b65417f957d9ec30ce8ee19>
-- Format taken: `blend`
+- Format taken: `fbx`
 - Geometry: 47,261 tris, 44,961 verts, 3 parts, 3 submeshes, uv0=True uv1=False tangents=True skinned=False
 - Required credit:
 
   > This work is based on "Heavy Assault Rifle" (https://sketchfab.com/3d-models/heavy-assault-rifle-1b91aca44b65417f957d9ec30ce8ee19) by valerij1987 (https://sketchfab.com/valerij1987) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 
-- blend source — Unity needs Blender installed on PATH to import it; better still, export FBX from Blender against the WeaponVisualForge contract (globalScale 100, +Z muzzle).
-- warn: longest axis is 10.815 m — wrong units. Scale by 0.0786 to reach ~0.85 m.
+- warn: longest axis is 0.108 m — wrong units. Scale by 7.8591 to reach ~0.85 m.
 - warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
 
 ## heavy-vtol-gunship
@@ -102,6 +225,17 @@ Staged in `ThirdPartyStaging/Weapons`, copied to `Assets/ThirdParty/Weapons` (gi
 
 - OBJ carries no rig and no animation data (tangents are recalculated on import, so ignore the tangents=True below). Parts still arrive separable via o/g groups.
 - warn: longest axis is 1.768 m — wrong units. Scale by 0.4809 to reach ~0.85 m.
+
+## launcher-x
+
+- Verdict: **WARN**
+- Format taken: `dae`
+- Geometry: 7,958 tris, 6,435 verts, 16 parts, 16 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: 16 parts / 16 submeshes (> 10) — one draw call each before batching. Read this as a TRADE-OFF, not a defect: a heavily-parted weapon is exactly what gives you an animatable mag, bolt and charging handle, which a single welded mesh never can. Budget a merge pass over the static parts and keep the moving ones split.
+- warn: longest axis is 2 m — wrong units. Scale by 0.425 to reach ~0.85 m.
+- warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
 
 ## mech-drone
 
@@ -136,6 +270,24 @@ Staged in `ThirdPartyStaging/Weapons`, copied to `Assets/ThirdParty/Weapons` (gi
 - warn: 193,193 tris is above the 80,000 ceiling — an unbaked high-poly. Usable, but it needs a decimate + bake pass first.
 - warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
 
+## mim-23-hawk-sam-air-defence-system-game-ready
+
+- Verdict: **WARN**
+- Format taken: `fbx`
+- Geometry: 53,000 tris, 53,326 verts, 1 parts, 4 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: longest axis is 0.047 m — wrong units. Scale by 18.0541 to reach ~0.85 m.
+- warn: long axis is Y, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
+
+## nexus-rail-gun
+
+- Verdict: **WARN**
+- Format taken: `fbx`
+- Geometry: 16,286 tris, 19,045 verts, 2 parts, 5 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+
 ## p-64-ferret
 
 - Verdict: **WARN**
@@ -152,6 +304,67 @@ Staged in `ThirdPartyStaging/Weapons`, copied to `Assets/ThirdParty/Weapons` (gi
 - warn: 436,484 tris is above the 80,000 ceiling — an unbaked high-poly. Usable, but it needs a decimate + bake pass first.
 - warn: longest axis is 18.512 m — wrong units. Scale by 0.0459 to reach ~0.85 m.
 - warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
+
+## rail-gun
+
+- Verdict: **WARN**
+- Format taken: `dae`
+- Geometry: 18,634 tris, 12,297 verts, 2 parts, 2 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: longest axis is 2 m — wrong units. Scale by 0.425 to reach ~0.85 m.
+
+## renegade-rail-gun
+
+- Verdict: **WARN**
+- Format taken: `fbx`
+- Geometry: 16,286 tris, 19,233 verts, 2 parts, 6 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+
+## repeater-radio-tower-updated
+
+- Verdict: **WARN**
+- Format taken: `fbx`
+- Geometry: 180,284 tris, 181,689 verts, 8 parts, 27 submeshes, uv0=True uv1=True tangents=True skinned=False
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: 180,284 tris is above the 80,000 ceiling — an unbaked high-poly. Usable, but it needs a decimate + bake pass first.
+- warn: 8 parts / 27 submeshes (> 10) — one draw call each before batching. Read this as a TRADE-OFF, not a defect: a heavily-parted weapon is exactly what gives you an animatable mag, bolt and charging handle, which a single welded mesh never can. Budget a merge pass over the static parts and keep the moving ones split.
+- warn: longest axis is 4621.63 m — wrong units. Scale by 0.0002 to reach ~0.85 m.
+
+## retro-proj
+
+- Verdict: **WARN**
+- Format taken: `fbx`
+- Geometry: 120,392 tris, 98,864 verts, 21 parts, 24 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: no normal map in the download — likely never baked from a high-poly, which is where the AAA read actually comes from.
+- warn: 120,392 tris is above the 80,000 ceiling — an unbaked high-poly. Usable, but it needs a decimate + bake pass first.
+- warn: 21 parts / 24 submeshes (> 10) — one draw call each before batching. Read this as a TRADE-OFF, not a defect: a heavily-parted weapon is exactly what gives you an animatable mag, bolt and charging handle, which a single welded mesh never can. Budget a merge pass over the static parts and keep the moving ones split.
+- warn: longest axis is 0.318 m — wrong units. Scale by 2.6689 to reach ~0.85 m.
+
+## rifle-gun
+
+- Verdict: **WARN**
+- Format taken: `fbx`
+- Geometry: 31,162 tris, 26,629 verts, 119 parts, 119 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: 119 parts / 119 submeshes (> 10) — one draw call each before batching. Read this as a TRADE-OFF, not a defect: a heavily-parted weapon is exactly what gives you an animatable mag, bolt and charging handle, which a single welded mesh never can. Budget a merge pass over the static parts and keep the moving ones split.
+
+## rocket-turret-and-machine-gun-turret-rig-free
+
+- Verdict: **WARN**
+- Format taken: `fbx`
+- Geometry: 49,420 tris, 54,410 verts, 19 parts, 19 submeshes, uv0=True uv1=False tangents=True skinned=True
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: no normal map in the download — likely never baked from a high-poly, which is where the AAA read actually comes from.
+- warn: 19 parts / 19 submeshes (> 10) — one draw call each before batching. Read this as a TRADE-OFF, not a defect: a heavily-parted weapon is exactly what gives you an animatable mag, bolt and charging handle, which a single welded mesh never can. Budget a merge pass over the static parts and keep the moving ones split.
+- warn: skinned mesh — carries a rig that will not match the Terraformer FP setup. Expect retarget work.
+- warn: longest axis is 0.257 m — wrong units. Scale by 3.3092 to reach ~0.85 m.
 
 ## s2wt-kamdo-industrial-divinities
 
@@ -183,6 +396,16 @@ Staged in `ThirdPartyStaging/Weapons`, copied to `Assets/ThirdParty/Weapons` (gi
 - warn: skinned mesh — carries a rig that will not match the Terraformer FP setup. Expect retarget work.
 - warn: longest axis is 6.019 m — wrong units. Scale by 0.1412 to reach ~0.85 m.
 
+## sci-fi-fusion-plasma-gun
+
+- Verdict: **WARN**
+- Format taken: `fbx`
+- Geometry: 10,456 tris, 10,935 verts, 1 parts, 1 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: longest axis is 0.092 m — wrong units. Scale by 9.2203 to reach ~0.85 m.
+- warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
+
 ## scifi-futuristic-gun-weapon-3d-model
 
 - Verdict: **WARN**
@@ -196,6 +419,79 @@ Staged in `ThirdPartyStaging/Weapons`, copied to `Assets/ThirdParty/Weapons` (gi
   > This work is based on "Scifi Futuristic Gun, Weapon 3D Model" (https://sketchfab.com/3d-models/scifi-futuristic-gun-weapon-3d-model-8c46bb5f69ee4428a03d6279d4cb1aca) by ezugi (https://sketchfab.com/ezugi) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 
 - warn: longest axis is 0.2 m — wrong units. Scale by 4.25 to reach ~0.85 m.
+- warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
+
+## sci-fi-gun
+
+- Verdict: **WARN**
+- Format taken: `fbx`
+- Geometry: 79,434 tris, 87,955 verts, 25 parts, 28 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: 25 parts / 28 submeshes (> 10) — one draw call each before batching. Read this as a TRADE-OFF, not a defect: a heavily-parted weapon is exactly what gives you an animatable mag, bolt and charging handle, which a single welded mesh never can. Budget a merge pass over the static parts and keep the moving ones split.
+- warn: longest axis is 0.1 m — wrong units. Scale by 8.5008 to reach ~0.85 m.
+- warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
+
+## sci-fi-gun-2
+
+- Verdict: **WARN**
+- Format taken: `dae`
+- Geometry: 3,200 tris, 3,781 verts, 2 parts, 2 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: 3,200 tris is below the 4,000 floor — probably a blockout or a stylised low-poly.
+- warn: longest axis is 23.752 m — wrong units. Scale by 0.0358 to reach ~0.85 m.
+- warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
+
+## sci-fi-gun-3
+
+- Verdict: **WARN**
+- Format taken: `fbx`
+- Geometry: 25,968 tris, 33,957 verts, 6 parts, 6 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+
+## sci-fi-m254-gun-high-poly
+
+- Verdict: **WARN**
+- Format taken: `obj`
+- Geometry: 73,081 tris, 56,541 verts, 38 parts, 38 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- OBJ carries no rig and no animation data (tangents are recalculated on import, so ignore the tangents=True below). Parts still arrive separable via o/g groups.
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: no normal map in the download — likely never baked from a high-poly, which is where the AAA read actually comes from.
+- warn: 38 parts / 38 submeshes (> 10) — one draw call each before batching. Read this as a TRADE-OFF, not a defect: a heavily-parted weapon is exactly what gives you an animatable mag, bolt and charging handle, which a single welded mesh never can. Budget a merge pass over the static parts and keep the moving ones split.
+- warn: longest axis is 18.444 m — wrong units. Scale by 0.0461 to reach ~0.85 m.
+- warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
+
+## scifi-reactor-core
+
+- Verdict: **WARN**
+- Title: SciFi Reactor Core
+- Author: iedalton
+- Source: <https://sketchfab.com/3d-models/scifi-reactor-core-b3fe00d6b73841a0b6b3a288efc03668>
+- Format taken: `dae`
+- Geometry: 61,296 tris, 63,991 verts, 6 parts, 6 submeshes, uv0=True uv1=False tangents=True skinned=False
+- Required credit:
+
+  > This work is based on "SciFi Reactor Core" (https://sketchfab.com/3d-models/scifi-reactor-core-b3fe00d6b73841a0b6b3a288efc03668) by iedalton (https://sketchfab.com/iedalton) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+- warn: longest axis is 2 m — wrong units. Scale by 0.425 to reach ~0.85 m.
+
+## sci-fi-shield-generator
+
+- Verdict: **WARN**
+- Title: Sci-Fi Shield Generator
+- Author: rivetech
+- Source: <https://sketchfab.com/3d-models/sci-fi-shield-generator-e69f4eeaf4034cd2aee03b89396d1882>
+- Format taken: `fbx`
+- Geometry: 32,100 tris, 34,324 verts, 12 parts, 12 submeshes, uv0=True uv1=False tangents=True skinned=False
+- Required credit:
+
+  > This work is based on "Sci-Fi Shield Generator" (https://sketchfab.com/3d-models/sci-fi-shield-generator-e69f4eeaf4034cd2aee03b89396d1882) by rivetech (https://sketchfab.com/rivetech) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+- warn: 12 parts / 12 submeshes (> 10) — one draw call each before batching. Read this as a TRADE-OFF, not a defect: a heavily-parted weapon is exactly what gives you an animatable mag, bolt and charging handle, which a single welded mesh never can. Budget a merge pass over the static parts and keep the moving ones split.
+- warn: longest axis is 3.291 m — wrong units. Scale by 0.2583 to reach ~0.85 m.
 - warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
 
 ## sci-fi-sniper-rifle
@@ -228,6 +524,17 @@ Staged in `ThirdPartyStaging/Weapons`, copied to `Assets/ThirdParty/Weapons` (gi
 - warn: longest axis is 6.485 m — wrong units. Scale by 0.1311 to reach ~0.85 m.
 - warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
 
+## sci-fi-weapon-gameready-gun-rifle
+
+- Verdict: **WARN**
+- Format taken: `fbx`
+- Geometry: 28,026 tris, 30,188 verts, 23 parts, 25 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: 23 parts / 25 submeshes (> 10) — one draw call each before batching. Read this as a TRADE-OFF, not a defect: a heavily-parted weapon is exactly what gives you an animatable mag, bolt and charging handle, which a single welded mesh never can. Budget a merge pass over the static parts and keep the moving ones split.
+- warn: longest axis is 0.263 m — wrong units. Scale by 3.2263 to reach ~0.85 m.
+- warn: long axis is Y, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
+
 ## semi-sci-fi-assault-rifle-free
 
 - Verdict: **WARN**
@@ -244,6 +551,29 @@ Staged in `ThirdPartyStaging/Weapons`, copied to `Assets/ThirdParty/Weapons` (gi
 - warn: 79 parts / 79 submeshes (> 10) — one draw call each before batching. Read this as a TRADE-OFF, not a defect: a heavily-parted weapon is exactly what gives you an animatable mag, bolt and charging handle, which a single welded mesh never can. Budget a merge pass over the static parts and keep the moving ones split.
 - warn: longest axis is 5.248 m — wrong units. Scale by 0.162 to reach ~0.85 m.
 - warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
+
+## taitanfall2-gun
+
+- Verdict: **WARN**
+- Format taken: `fbx`
+- Geometry: 441,723 tris, 305,592 verts, 7 parts, 8 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: 441,723 tris is above the 80,000 ceiling — an unbaked high-poly. Usable, but it needs a decimate + bake pass first.
+- warn: longest axis is 0.323 m — wrong units. Scale by 2.6288 to reach ~0.85 m.
+- warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
+
+## tech-gun
+
+- Verdict: **WARN**
+- Format taken: `fbx`
+- Geometry: 107,396 tris, 76,529 verts, 50 parts, 52 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: no normal map in the download — likely never baked from a high-poly, which is where the AAA read actually comes from.
+- warn: 107,396 tris is above the 80,000 ceiling — an unbaked high-poly. Usable, but it needs a decimate + bake pass first.
+- warn: 50 parts / 52 submeshes (> 10) — one draw call each before batching. Read this as a TRADE-OFF, not a defect: a heavily-parted weapon is exactly what gives you an animatable mag, bolt and charging handle, which a single welded mesh never can. Budget a merge pass over the static parts and keep the moving ones split.
+- warn: long axis is Y, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
 
 ## turbine-turbofan-engine-jet-engine
 
@@ -263,27 +593,68 @@ Staged in `ThirdPartyStaging/Weapons`, copied to `Assets/ThirdParty/Weapons` (gi
 - warn: longest axis is 4.117 m — wrong units. Scale by 0.2064 to reach ~0.85 m.
 - warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
 
-## gearbox-propeller-turbine
+## vesper-burst-fire-machine-gun-marine-edition
 
-- Verdict: **REJECT**
-- Title: Gearbox (Propeller Turbine)
-- Author: T-FLEX CAD ST (Free)
-- Source: <https://sketchfab.com/3d-models/gearbox-propeller-turbine-9c5f775f4c4b447496c9846ce7638b4b>
-- Required credit:
+- Verdict: **WARN**
+- Format taken: `fbx`
+- Geometry: 10,814 tris, 11,547 verts, 1 parts, 1 submeshes, uv0=True uv1=False tangents=True skinned=False
 
-  > This work is based on "Gearbox (Propeller Turbine)" (https://sketchfab.com/3d-models/gearbox-propeller-turbine-9c5f775f4c4b447496c9846ce7638b4b) by T-FLEX CAD ST (Free) (https://sketchfab.com/tflexcad) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: longest axis is 3.943 m — wrong units. Scale by 0.2155 to reach ~0.85 m.
+- warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
 
-- model is sealed inside Gearbox (Propeller Turbine).7z — .7z/.rar need external tooling (`brew install sevenzip`). Extract it in place and re-run; the download itself is fine.
+## viperfang-blaster-gun
+
+- Verdict: **WARN**
+- Format taken: `dae`
+- Geometry: 6,860 tris, 10,100 verts, 19 parts, 19 submeshes, uv0=True uv1=False tangents=True skinned=False
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- warn: 19 parts / 19 submeshes (> 10) — one draw call each before batching. Read this as a TRADE-OFF, not a defect: a heavily-parted weapon is exactly what gives you an animatable mag, bolt and charging handle, which a single welded mesh never can. Budget a merge pass over the static parts and keep the moving ones split.
+- warn: longest axis is 2 m — wrong units. Scale by 0.425 to reach ~0.85 m.
 
 ## xgs-1000-schnell-geist
 
-- Verdict: **REJECT**
+- Verdict: **WARN**
 - Title: XGS-1000 'Schnell Geist'
 - Author: Vaportrash
 - Source: <https://sketchfab.com/3d-models/xgs-1000-schnell-geist-844ff0b32ff24cffb1c523fcd03f1edc>
+- Format taken: `obj`
+- Geometry: 173,020 tris, 187,880 verts, 1 parts, 1 submeshes, uv0=True uv1=False tangents=True skinned=False
 - Required credit:
 
   > This work is based on "XGS-1000 'Schnell Geist'" (https://sketchfab.com/3d-models/xgs-1000-schnell-geist-844ff0b32ff24cffb1c523fcd03f1edc) by Vaportrash (https://sketchfab.com/vaportrash) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
 
-- model is sealed inside XGS-1000 Schnell Geist.7z — .7z/.rar need external tooling (`brew install sevenzip`). Extract it in place and re-run; the download itself is fine.
+- OBJ carries no rig and no animation data (tangents are recalculated on import, so ignore the tangents=True below). Parts still arrive separable via o/g groups.
+- warn: 173,020 tris is above the 80,000 ceiling — an unbaked high-poly. Usable, but it needs a decimate + bake pass first.
+- warn: longest axis is 19.339 m — wrong units. Scale by 0.044 to reach ~0.85 m.
+- warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
+
+## gun-fs-9-cranium
+
+- Verdict: **REJECT**
+- Format taken: `obj`
+- Geometry: 0 tris, 0 verts, 0 parts, 0 submeshes, uv0=False uv1=False tangents=False skinned=False
+
+- OBJ carries no rig and no animation data (tangents are recalculated on import, so ignore the tangents=True below). Parts still arrive separable via o/g groups.
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- BLOCKER: no UV0 — nothing can ever be textured onto this. Codex cannot generate a UV layout, only maps that need one.
+- BLOCKER: no triangle geometry.
+- warn: no normal map in the download — likely never baked from a high-poly, which is where the AAA read actually comes from.
+- warn: no vertex normals.
+- warn: longest axis is 0 m — wrong units. Scale by 0 to reach ~0.85 m.
+- warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
+
+## minigun-m-134
+
+- Verdict: **REJECT**
+- Format taken: `fbx`
+- Geometry: 0 tris, 0 verts, 0 parts, 0 submeshes, uv0=False uv1=False tangents=False skinned=False
+
+- warn: no license.txt found — licence UNKNOWN. Fill it in by hand before this ships; CreditsForge marks it unverified and CreditsTests will fail.
+- BLOCKER: no UV0 — nothing can ever be textured onto this. Codex cannot generate a UV layout, only maps that need one.
+- BLOCKER: no triangle geometry.
+- warn: no vertex normals.
+- warn: longest axis is 0 m — wrong units. Scale by 0 to reach ~0.85 m.
+- warn: long axis is X, project weapon space is +Z-muzzle — needs a reorient (WeaponVisualForge applies Euler(-90,180,0) to its own builds).
 

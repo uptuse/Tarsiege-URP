@@ -1,6 +1,30 @@
 {
     "items": [
         {
+            "id": "weapon-amk-48-lazer-gun",
+            "title": "amk-48-lazer-gun",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/amk-48-lazer-gun/amk-48-lazer-gun.fbx"
+        },
+        {
+            "id": "weapon-bloodsport-gun",
+            "title": "bloodsport-gun",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/bloodsport-gun/Bloodsport gun.fbx"
+        },
+        {
             "id": "weapon-buster-drone",
             "title": "Buster Drone",
             "author": "LaVADraGoN",
@@ -25,6 +49,78 @@
             "assetPath": "Assets/ThirdParty/Weapons/cyberpunk-drone-concept-design/model.dae"
         },
         {
+            "id": "weapon-free-fire-cobra-mp40-gun",
+            "title": "free-fire-cobra-mp40-gun",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/free-fire-cobra-mp40-gun/mp40.obj"
+        },
+        {
+            "id": "weapon-futuristic-sub-machine-gun",
+            "title": "futuristic-sub-machine-gun",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/futuristic-sub-machine-gun/fustric submachine gun.obj"
+        },
+        {
+            "id": "weapon-gearbox-propeller-turbine",
+            "title": "Gearbox (Propeller Turbine)",
+            "author": "T-FLEX CAD ST (Free)",
+            "license": "CC-BY-4.0",
+            "licenseUrl": "http://creativecommons.org/licenses/by/4.0/",
+            "sourceUrl": "https://sketchfab.com/3d-models/gearbox-propeller-turbine-9c5f775f4c4b447496c9846ce7638b4b",
+            "attribution": "This work is based on \"Gearbox (Propeller Turbine)\" (https://sketchfab.com/3d-models/gearbox-propeller-turbine-9c5f775f4c4b447496c9846ce7638b4b) by T-FLEX CAD ST (Free) (https://sketchfab.com/tflexcad) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
+            "requiresAttribution": true,
+            "licenseVerified": true,
+            "assetPath": "Assets/ThirdParty/Weapons/gearbox-propeller-turbine/Gearbox (Propeller Turbine).obj"
+        },
+        {
+            "id": "weapon-glorious-blaze-krm",
+            "title": "glorious-blaze-krm",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/glorious-blaze-krm/glorious-blaze-krm.fbx"
+        },
+        {
+            "id": "weapon-gun-repulzer",
+            "title": "gun-repulzer",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/gun-repulzer/model.dae"
+        },
+        {
+            "id": "weapon-gun12",
+            "title": "gun12",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/gun12/gun12.fbx"
+        },
+        {
             "id": "weapon-heavy-assault-rifle",
             "title": "Heavy Assault Rifle",
             "author": "valerij1987",
@@ -34,7 +130,7 @@
             "attribution": "This work is based on \"Heavy Assault Rifle\" (https://sketchfab.com/3d-models/heavy-assault-rifle-1b91aca44b65417f957d9ec30ce8ee19) by valerij1987 (https://sketchfab.com/valerij1987) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
             "requiresAttribution": true,
             "licenseVerified": true,
-            "assetPath": "Assets/ThirdParty/Weapons/heavy-assault-rifle/U-Rifle_Final_3_Sketchfab_Slitij.blend"
+            "assetPath": "Assets/ThirdParty/Weapons/heavy-assault-rifle/heavy-assault-rifle.fbx"
         },
         {
             "id": "weapon-heavy-vtol-gunship",
@@ -61,6 +157,18 @@
             "assetPath": "Assets/ThirdParty/Weapons/jawbone-scifi-submachine-gun-game-model-study/01_JawBone_18_lowpolly.obj"
         },
         {
+            "id": "weapon-launcher-x",
+            "title": "launcher-x",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/launcher-x/model.dae"
+        },
+        {
             "id": "weapon-mech-drone",
             "title": "Mech Drone",
             "author": "Willy Decarpentrie",
@@ -85,6 +193,30 @@
             "assetPath": "Assets/ThirdParty/Weapons/mech-m-6k/93d43cf18ad5406ba0176c9fae7d4927.fbx"
         },
         {
+            "id": "weapon-mim-23-hawk-sam-air-defence-system-game-ready",
+            "title": "mim-23-hawk-sam-air-defence-system-game-ready",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/mim-23-hawk-sam-air-defence-system-game-ready/Mim23Hawk_posed.fbx"
+        },
+        {
+            "id": "weapon-nexus-rail-gun",
+            "title": "nexus-rail-gun",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/nexus-rail-gun/Elite_Rail_Gun.fbx"
+        },
+        {
             "id": "weapon-p-64-ferret",
             "title": "P-64 Ferret",
             "author": "Hangar.b.productions",
@@ -95,6 +227,78 @@
             "requiresAttribution": true,
             "licenseVerified": true,
             "assetPath": "Assets/ThirdParty/Weapons/p-64-ferret/Ferret_bundled.obj"
+        },
+        {
+            "id": "weapon-rail-gun",
+            "title": "rail-gun",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/rail-gun/model.dae"
+        },
+        {
+            "id": "weapon-renegade-rail-gun",
+            "title": "renegade-rail-gun",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/renegade-rail-gun/Elite_Rail_Gun.fbx"
+        },
+        {
+            "id": "weapon-repeater-radio-tower-updated",
+            "title": "repeater-radio-tower-updated",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/repeater-radio-tower-updated/RelayTower.FBX"
+        },
+        {
+            "id": "weapon-retro-proj",
+            "title": "retro-proj",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/retro-proj/retro-proj.fbx"
+        },
+        {
+            "id": "weapon-rifle-gun",
+            "title": "rifle-gun",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/rifle-gun/rifle-gun.fbx"
+        },
+        {
+            "id": "weapon-rocket-turret-and-machine-gun-turret-rig-free",
+            "title": "rocket-turret-and-machine-gun-turret-rig-free",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/rocket-turret-and-machine-gun-turret-rig-free/rocket turret and machine gun turret.fbx"
         },
         {
             "id": "weapon-s2wt-kamdo-industrial-divinities",
@@ -121,6 +325,78 @@
             "assetPath": "Assets/ThirdParty/Weapons/sci-fi-camera-drone/Drone_Sketchfab.fbx"
         },
         {
+            "id": "weapon-sci-fi-fusion-plasma-gun",
+            "title": "sci-fi-fusion-plasma-gun",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/sci-fi-fusion-plasma-gun/Low_Poly_Tris.fbx"
+        },
+        {
+            "id": "weapon-sci-fi-gun",
+            "title": "sci-fi-gun",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/sci-fi-gun/Sci-fi Gun.fbx"
+        },
+        {
+            "id": "weapon-sci-fi-gun-2",
+            "title": "sci-fi-gun-2",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/sci-fi-gun-2/model.dae"
+        },
+        {
+            "id": "weapon-sci-fi-gun-3",
+            "title": "sci-fi-gun-3",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/sci-fi-gun-3/gun.fbx"
+        },
+        {
+            "id": "weapon-sci-fi-m254-gun-high-poly",
+            "title": "sci-fi-m254-gun-high-poly",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/sci-fi-m254-gun-high-poly/sci fi m254 gun - high poly.obj"
+        },
+        {
+            "id": "weapon-sci-fi-shield-generator",
+            "title": "Sci-Fi Shield Generator",
+            "author": "rivetech",
+            "license": "CC-BY-4.0",
+            "licenseUrl": "http://creativecommons.org/licenses/by/4.0/",
+            "sourceUrl": "https://sketchfab.com/3d-models/sci-fi-shield-generator-e69f4eeaf4034cd2aee03b89396d1882",
+            "attribution": "This work is based on \"Sci-Fi Shield Generator\" (https://sketchfab.com/3d-models/sci-fi-shield-generator-e69f4eeaf4034cd2aee03b89396d1882) by rivetech (https://sketchfab.com/rivetech) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
+            "requiresAttribution": true,
+            "licenseVerified": true,
+            "assetPath": "Assets/ThirdParty/Weapons/sci-fi-shield-generator/ShieldGeneratorAnimated.fbx"
+        },
+        {
             "id": "weapon-sci-fi-sniper-rifle",
             "title": "Sci-FI Sniper Rifle",
             "author": "Matija Švaco",
@@ -145,6 +421,18 @@
             "assetPath": "Assets/ThirdParty/Weapons/sci-fi-space-station-rotor-nexus/SpaceStation_RotorNexus.fbx"
         },
         {
+            "id": "weapon-sci-fi-weapon-gameready-gun-rifle",
+            "title": "sci-fi-weapon-gameready-gun-rifle",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/sci-fi-weapon-gameready-gun-rifle/sci-fi-weapon-gameready-gun-rifle.fbx"
+        },
+        {
             "id": "weapon-scifi-futuristic-gun-weapon-3d-model",
             "title": "Scifi Futuristic Gun, Weapon 3D Model",
             "author": "ezugi",
@@ -155,6 +443,18 @@
             "requiresAttribution": true,
             "licenseVerified": true,
             "assetPath": "Assets/ThirdParty/Weapons/scifi-futuristic-gun-weapon-3d-model/Scifi-Gun.fbx"
+        },
+        {
+            "id": "weapon-scifi-reactor-core",
+            "title": "SciFi Reactor Core",
+            "author": "iedalton",
+            "license": "CC-BY-4.0",
+            "licenseUrl": "http://creativecommons.org/licenses/by/4.0/",
+            "sourceUrl": "https://sketchfab.com/3d-models/scifi-reactor-core-b3fe00d6b73841a0b6b3a288efc03668",
+            "attribution": "This work is based on \"SciFi Reactor Core\" (https://sketchfab.com/3d-models/scifi-reactor-core-b3fe00d6b73841a0b6b3a288efc03668) by iedalton (https://sketchfab.com/iedalton) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
+            "requiresAttribution": true,
+            "licenseVerified": true,
+            "assetPath": "Assets/ThirdParty/Weapons/scifi-reactor-core/model.dae"
         },
         {
             "id": "weapon-semi-sci-fi-assault-rifle-free",
@@ -169,6 +469,30 @@
             "assetPath": "Assets/ThirdParty/Weapons/semi-sci-fi-assault-rifle-free/Test low.FBX"
         },
         {
+            "id": "weapon-taitanfall2-gun",
+            "title": "taitanfall2-gun",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/taitanfall2-gun/taitanfall2-gun.fbx"
+        },
+        {
+            "id": "weapon-tech-gun",
+            "title": "tech-gun",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/tech-gun/tech-gun.fbx"
+        },
+        {
             "id": "weapon-turbine-turbofan-engine-jet-engine",
             "title": "Turbine | Turbofan Engine | Jet Engine",
             "author": "blenderbirb",
@@ -179,6 +503,42 @@
             "requiresAttribution": true,
             "licenseVerified": true,
             "assetPath": "Assets/ThirdParty/Weapons/turbine-turbofan-engine-jet-engine/turbine-01.obj"
+        },
+        {
+            "id": "weapon-vesper-burst-fire-machine-gun-marine-edition",
+            "title": "vesper-burst-fire-machine-gun-marine-edition",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/vesper-burst-fire-machine-gun-marine-edition/fecc38d3603248c8a5901374b6deb11e.fbx.fbx"
+        },
+        {
+            "id": "weapon-viperfang-blaster-gun",
+            "title": "viperfang-blaster-gun",
+            "author": "Unknown — not recorded in the download",
+            "license": "Unverified",
+            "licenseUrl": "",
+            "sourceUrl": "",
+            "attribution": "",
+            "requiresAttribution": false,
+            "licenseVerified": false,
+            "assetPath": "Assets/ThirdParty/Weapons/viperfang-blaster-gun/model.dae"
+        },
+        {
+            "id": "weapon-xgs-1000-schnell-geist",
+            "title": "XGS-1000 'Schnell Geist'",
+            "author": "Vaportrash",
+            "license": "CC-BY-4.0",
+            "licenseUrl": "http://creativecommons.org/licenses/by/4.0/",
+            "sourceUrl": "https://sketchfab.com/3d-models/xgs-1000-schnell-geist-844ff0b32ff24cffb1c523fcd03f1edc",
+            "attribution": "This work is based on \"XGS-1000 'Schnell Geist'\" (https://sketchfab.com/3d-models/xgs-1000-schnell-geist-844ff0b32ff24cffb1c523fcd03f1edc) by Vaportrash (https://sketchfab.com/vaportrash) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
+            "requiresAttribution": true,
+            "licenseVerified": true,
+            "assetPath": "Assets/ThirdParty/Weapons/xgs-1000-schnell-geist/XGS-1000 Schnell Geist v2.obj"
         }
     ]
 }

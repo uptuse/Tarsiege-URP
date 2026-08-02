@@ -59,3 +59,30 @@
 
 # ---- Tools working data.
 /Tools/**/node_modules/
+
+# ---- Imported vehicle/FX asset packs. Too heavy for git history — the two ship
+# PSDs alone (358 MB, 228 MB) exceed GitHub's 100 MB per-file hard limit. Each
+# pack is zipped and attached to the "asset-packs" GitHub Release on the backup
+# repo; restore = download the zips and unzip into Assets/.
+/Assets/Sparrow_Fighter/
+/Assets/Sparrow_Fighter.meta
+/Assets/USS-Virginia/
+/Assets/USS-Virginia.meta
+/Assets/R35/
+/Assets/R35.meta
+/Assets/F3_Corvette/
+/Assets/F3_Corvette.meta
+/Assets/SF_Fighter/
+/Assets/SF_Fighter.meta
+/Assets/NOT_Lonely/
+/Assets/NOT_Lonely.meta
+/Assets/JMO Assets/
+/Assets/JMO Assets.meta
+/Assets/UnityTechnologies/
+/Assets/UnityTechnologies.meta
+
+# ---- Multiplayer soak/test evidence. Zipped into the same release.
+/Artifacts/
+
+# ---- Claude Code local state.
+/.claude/

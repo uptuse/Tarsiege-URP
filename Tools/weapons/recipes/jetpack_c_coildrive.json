@@ -1,0 +1,72 @@
+{
+ "name": "JetpackCoilDrive",
+ "code": "JPC",
+ "target_length_m": 0.78,
+ "base": {
+  "donor": "sci-fi-shield-generator",
+  "parts": [
+   "SHLD-P12"
+  ],
+  "scale": 0.26,
+  "category": "Metal",
+  "pos": [
+   0,
+   0.06,
+   0.04
+  ]
+ },
+ "parts": [
+  {
+   "donor": "sci-fi-space-station-rotor-nexus",
+   "part": "ROTR-P02",
+   "pos": [
+    0,
+    0.04,
+    -0.08
+   ],
+   "rot": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.24,
+    0.24,
+    0.14
+   ],
+   "category": "Glow"
+  },
+  {
+   "donor": "sci-fi-shield-generator",
+   "part": "SHLD-P09",
+   "pos": [
+    0,
+    0.02,
+    -0.08
+   ],
+   "rot": [
+    -90,
+    0,
+    0
+   ],
+   "scale": 0.62,
+   "category": "Metal"
+  },
+  {
+   "donor": "sci-fi-shield-generator",
+   "part": "SHLD-P03",
+   "pos": [
+    0,
+    -0.24,
+    -0.07
+   ],
+   "rot": [
+    -90,
+    0,
+    0
+   ],
+   "scale": 0.42,
+   "category": "Glow"
+  }
+ ]
+}

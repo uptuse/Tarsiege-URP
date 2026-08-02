@@ -8,6 +8,9 @@ Shader "Tarsiege/Ribbon"
         _RimStrength ("Twist Rim Strength", Range(0,2)) = 0.65
         _RimPower ("Twist Rim Power", Range(0.5,8)) = 2.2
         _SoftParticleDistance ("Soft Particle Distance", Range(0.01,4)) = 0.65
+        _FlowStrength ("Flow Noise Strength", Range(0,1)) = 0
+        _FlowScale ("Flow Features Along Trail", Float) = 6
+        _FlowSpeed ("Flow Scroll Speed", Float) = 0.35
         [Enum(UnityEngine.Rendering.BlendMode)] _SrcBlend ("Source Blend", Float) = 5
         [Enum(UnityEngine.Rendering.BlendMode)] _DstBlend ("Destination Blend", Float) = 10
     }
@@ -46,6 +49,28 @@ Shader "Tarsiege/Ribbon"
             float _RimStrength;
             float _RimPower;
             float _SoftParticleDistance;
+            float _FlowStrength;
+            float _FlowScale;
+            float _FlowSpeed;
+
+            float Hash21(float2 p)
+            {
+                float3 p3 = frac(float3(p.xyx) * 0.1031);
+                p3 += dot(p3, p3.yzx + 33.33);
+                return frac((p3.x + p3.y) * p3.z);
+            }
+
+            float ValueNoise(float2 p)
+            {
+                float2 i = floor(p);
+                float2 f = frac(p);
+                float2 u = f * f * (3.0 - 2.0 * f);
+                float a = Hash21(i);
+                float b = Hash21(i + float2(1.0, 0.0));
+                float c = Hash21(i + float2(0.0, 1.0));
+                float d = Hash21(i + float2(1.0, 1.0));
+                return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+            }
 
             struct Attributes
             {
@@ -86,7 +111,25 @@ Shader "Tarsiege/Ribbon"
                     _BaseMap, sampler_BaseMap, input.uv);
                 half4 color = textureSample * input.color;
                 half widthFade = saturate(1.0h - abs(input.uv.y * 2.0h - 1.0h));
-                color.a *= smoothstep(0.0h, 1.0h, widthFade);
+                // Squared smoothstep: a gaussian-ish cross-section with feathered
+                // edges. The single smoothstep left a readable hard rim ("tape").
+                half soft = smoothstep(0.0h, 1.0h, widthFade);
+                color.a *= soft * soft;
+
+                // Flow-noise interior, two beat-scrolled reads along the arc (same
+                // shimmer construction as Tarsiege/SkyAurora). uv.x is arc length,
+                // 1 at the nozzle, so +time drifts features toward the tail.
+                float2 flowUvA = float2(
+                    input.uv.x * _FlowScale + _Time.y * _FlowSpeed,
+                    input.uv.y * 1.7);
+                float2 flowUvB = float2(
+                    input.uv.x * _FlowScale * 2.3 + _Time.y * _FlowSpeed * 0.62 + 17.0,
+                    input.uv.y * 0.9 + 4.0);
+                half nA = half(ValueNoise(flowUvA) * 0.75 + ValueNoise(flowUvA * 2.13) * 0.25);
+                half nB = half(ValueNoise(flowUvB));
+                half flow = saturate(nA * (0.55h + 0.90h * nB));
+                color.rgb *= lerp(1.0h, flow * 2.0h, half(_FlowStrength));
+                color.a *= lerp(1.0h, saturate(0.30h + 1.10h * flow), half(_FlowStrength));
 
                 half3 normalWS = normalize(input.normalWS);
                 half3 viewDirWS = GetWorldSpaceNormalizeViewDir(input.positionWS);

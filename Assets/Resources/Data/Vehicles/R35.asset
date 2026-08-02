@@ -1,0 +1,39 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bb271b0bfac1040c697ebe57c04ddde5, type: 3}
+  m_Name: R35
+  m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.VehicleDefinition
+  displayName: Dropship R35
+  vehicleId: r35
+  prefabName: Vehicle_R35
+  maxHealth: 900
+  mass: 2800
+  maxSpeed: 60
+  boostMaxSpeed: 80
+  thrustAccel: 22
+  strafeFactor: 0.6
+  vertUpAccel: 25
+  vertDownAccel: 15
+  boostAccel: 70
+  boostEnergyPerSecond: 25
+  energyCapacity: 100
+  energyRegen: 20
+  pitchYawSpeed: 70
+  maxBank: 35
+  hoverAssistFullHeight: 3
+  hoverAssistFadeHeight: 6
+  flares: 6
+  flareCooldown: 2
+  crashDamageK: 0.04
+  crashMinSpeed: 12
+  explosionDamage: 220
+  explosionRadius: 14

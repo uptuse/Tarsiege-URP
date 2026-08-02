@@ -69,7 +69,7 @@ namespace Tarsiege.Tests
             _player.transform.position =
                 new Vector3(0f, SurfaceY(30f, -800f) + 1f, -800f);
             _player.AddComponent<CharacterController>();
-            _player.AddComponent<GroundProbe>();
+            _player.AddComponent<GroundProbe>().BindWorldQuery(new OfflineWorldQuery());
             _player.AddComponent<EnergyPool>();
             _motor = _player.AddComponent<PlayerMotor>();
             _motor.ApplyArmor(armor);

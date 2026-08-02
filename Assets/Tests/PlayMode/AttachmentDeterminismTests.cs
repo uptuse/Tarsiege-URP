@@ -114,7 +114,7 @@ namespace Tarsiege.Tests
             _player = new GameObject("DeterminismPlayer") { layer = GameLayers.Player };
             _player.transform.position = position;
             _player.AddComponent<CharacterController>();
-            _player.AddComponent<GroundProbe>();
+            _player.AddComponent<GroundProbe>().BindWorldQuery(new OfflineWorldQuery());
             _energy = _player.AddComponent<EnergyPool>();
             _motor = _player.AddComponent<PlayerMotor>();
             _motor.ApplyArmor(armor);

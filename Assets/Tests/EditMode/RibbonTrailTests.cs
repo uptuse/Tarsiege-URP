@@ -62,6 +62,10 @@ namespace Tarsiege.Tests
                 var ribbon = root.AddComponent<RibbonTrail>();
                 ribbon.Configure(
                     envelopeFilter, envelopeRenderer, coreFilter, coreRenderer);
+                // Displacement off: this test pins the raw spine->mesh pipeline
+                // (registration, subdivision, colors); turbulence has its own test.
+                SetFloat(ribbon, "turbulenceAmplitude", 0f);
+                SetFloat(ribbon, "swayAmplitude", 0f);
 
                 Invoke(ribbon, "EnsureMeshes");
                 ribbon.SetTeamColor(new Color(0.05f, 4.5f, 6f));
@@ -187,11 +191,93 @@ namespace Tarsiege.Tests
             }
         }
 
+        [Test]
+        public void TurbulenceDisplacementIsBoundedSmoothAndDeterministic()
+        {
+            var root = new GameObject("RibbonTurbulenceTest");
+            try
+            {
+                var envelopeFilter = root.AddComponent<MeshFilter>();
+                var envelopeRenderer = root.AddComponent<MeshRenderer>();
+                var coreObject = new GameObject("Core");
+                coreObject.transform.SetParent(root.transform, false);
+                var coreFilter = coreObject.AddComponent<MeshFilter>();
+                var coreRenderer = coreObject.AddComponent<MeshRenderer>();
+                var ribbon = root.AddComponent<RibbonTrail>();
+                ribbon.Configure(
+                    envelopeFilter, envelopeRenderer, coreFilter, coreRenderer, 7u);
+
+                Invoke(ribbon, "EnsureMeshes");
+                ribbon.SetMotion(0f, Vector3.zero, Vector3.forward);
+                // Straight spine along +Z, high above any scene ground colliders.
+                for (int i = 0; i < 9; i++)
+                    Invoke(ribbon, "Append",
+                        new Vector3(0f, 40f, i * 0.5f), i * 0.45f);
+                Invoke(ribbon, "BuildMeshes", 4.05f);
+
+                float bound = GetFloat(ribbon, "turbulenceAmplitude") +
+                              GetFloat(ribbon, "swayAmplitude") + 0.05f;
+                Vector3[] envelope = ribbon.EnvelopeMesh.vertices;
+                float maxLateral = 0f;
+                for (int i = 0; i < envelope.Length; i += 2)
+                {
+                    Vector3 center = (envelope[i] + envelope[i + 1]) * 0.5f;
+                    Vector2 lateral = new Vector2(center.x, center.y - 40f);
+                    maxLateral = Mathf.Max(maxLateral, lateral.magnitude);
+                }
+                Assert.That(maxLateral, Is.LessThan(bound),
+                    "Displacement must stay inside its amplitude bound.");
+                Assert.That(maxLateral, Is.GreaterThan(0.02f),
+                    "Turbulence displacement is not being applied at all.");
+
+                float maxCornerAngle = 0f;
+                Vector3 previousDirection = Vector3.zero;
+                for (int i = 2; i < envelope.Length; i += 2)
+                {
+                    Vector3 previousCenter =
+                        (envelope[i - 2] + envelope[i - 1]) * 0.5f;
+                    Vector3 center = (envelope[i] + envelope[i + 1]) * 0.5f;
+                    Vector3 direction = (center - previousCenter).normalized;
+                    if (previousDirection.sqrMagnitude > 0f)
+                        maxCornerAngle = Mathf.Max(maxCornerAngle,
+                            Vector3.Angle(previousDirection, direction));
+                    previousDirection = direction;
+                }
+                Assert.That(maxCornerAngle, Is.LessThan(12f),
+                    "Displaced ribbon contains a visible polyline corner.");
+
+                Invoke(ribbon, "BuildMeshes", 4.05f);
+                Vector3[] second = ribbon.EnvelopeMesh.vertices;
+                for (int i = 0; i < envelope.Length; i++)
+                    Assert.That(Vector3.Distance(envelope[i], second[i]),
+                        Is.LessThan(0.00001f),
+                        "Displacement must be deterministic at a fixed time.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
         static void Invoke(object target, string method, params object[] arguments)
         {
             MethodInfo info = target.GetType().GetMethod(method, PrivateInstance);
             Assert.IsNotNull(info, "Missing test target method " + method);
             info.Invoke(target, arguments);
+        }
+
+        static void SetFloat(object target, string field, float value)
+        {
+            FieldInfo info = target.GetType().GetField(field, PrivateInstance);
+            Assert.IsNotNull(info, "Missing test target field " + field);
+            info.SetValue(target, value);
+        }
+
+        static float GetFloat(object target, string field)
+        {
+            FieldInfo info = target.GetType().GetField(field, PrivateInstance);
+            Assert.IsNotNull(info, "Missing test target field " + field);
+            return (float)info.GetValue(target);
         }
 
         static float ColorDistance(Color a, Color b)

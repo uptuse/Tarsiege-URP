@@ -1,0 +1,84 @@
+{
+ "name": "JetpackTwinBell",
+ "code": "JPA",
+ "target_length_m": 0.78,
+ "base": {
+  "donor": "sci-fi-shield-generator",
+  "parts": [
+   "SHLD-P05"
+  ],
+  "rot": [
+   -90,
+   0,
+   0
+  ],
+  "scale": 0.22,
+  "category": "Metal"
+ },
+ "parts": [
+  {
+   "donor": "sci-fi-shield-generator",
+   "part": "SHLD-P06",
+   "pos": [
+    0,
+    0.16,
+    -0.08
+   ],
+   "rot": [
+    -90,
+    0,
+    0
+   ],
+   "scale": 0.34,
+   "category": "Secondary"
+  },
+  {
+   "donor": "sci-fi-shield-generator",
+   "part": "SHLD-P08",
+   "pos": [
+    0.13,
+    -0.16,
+    -0.05
+   ],
+   "rot": [
+    -90,
+    0,
+    0
+   ],
+   "scale": 0.18,
+   "category": "Accent"
+  },
+  {
+   "donor": "sci-fi-shield-generator",
+   "part": "SHLD-P08",
+   "pos": [
+    -0.13,
+    -0.16,
+    -0.05
+   ],
+   "rot": [
+    -90,
+    0,
+    0
+   ],
+   "scale": 0.18,
+   "category": "Accent"
+  },
+  {
+   "donor": "sci-fi-shield-generator",
+   "part": "SHLD-P02",
+   "pos": [
+    0,
+    0.02,
+    -0.06
+   ],
+   "rot": [
+    -90,
+    0,
+    0
+   ],
+   "scale": 0.28,
+   "category": "Glow"
+  }
+ ]
+}

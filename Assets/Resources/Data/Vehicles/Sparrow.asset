@@ -1,0 +1,39 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bb271b0bfac1040c697ebe57c04ddde5, type: 3}
+  m_Name: Sparrow
+  m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.VehicleDefinition
+  displayName: Sparrow
+  vehicleId: sparrow
+  prefabName: Vehicle_Sparrow
+  maxHealth: 240
+  mass: 700
+  maxSpeed: 95
+  boostMaxSpeed: 135
+  thrustAccel: 42
+  strafeFactor: 0.6
+  vertUpAccel: 25
+  vertDownAccel: 15
+  boostAccel: 70
+  boostEnergyPerSecond: 25
+  energyCapacity: 100
+  energyRegen: 20
+  pitchYawSpeed: 140
+  maxBank: 60
+  hoverAssistFullHeight: 3
+  hoverAssistFadeHeight: 6
+  flares: 6
+  flareCooldown: 2
+  crashDamageK: 0.04
+  crashMinSpeed: 12
+  explosionDamage: 120
+  explosionRadius: 8

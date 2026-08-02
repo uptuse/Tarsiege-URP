@@ -76,6 +76,27 @@ namespace Tarsiege.EditorBuild
                 redistributable = false,
             });
 
+            // Fab-export environment kits staged under ThirdPartyStaging/Fab and
+            // imported selectively by FabForge (rock kit, brutalist base kit, cargo
+            // ship, outpost + interior props). Personal Fab licence held by the
+            // project owner; assets are never committed (ThirdPartyStaging is the
+            // refetch source of record).
+            list.Add(new CreditsEntry
+            {
+                id = "fab-environment-kits",
+                section = CreditsSection.ThirdPartyArt,
+                title = "Fab environment kits (Paradise Island, Red Echo, SF Brutalist City, "
+                      + "Sci-Fi Flying Cargo Ship, Asteroid Base, Sci-Fi Hideout)",
+                author = "Fab marketplace publisher (single-publisher stylized PBR series)",
+                role = "Hero cliffs and mesa rocks, brutalist base structure kit, cargo "
+                     + "flyover ship, outpost modules and generator-hall interior props.",
+                license = "Fab Standard License",
+                licenseUrl = "https://www.fab.com/eula",
+                sourceUrl = "https://www.fab.com/",
+                requiresAttribution = false,
+                licenseVerified = true,
+            });
+
             // ------------------------------------------------------------------- art
             // The one entry with a hard legal obligation: CC BY 4.0 requires the credit
             // string to travel with the work. `attribution` is verbatim from the itch.io

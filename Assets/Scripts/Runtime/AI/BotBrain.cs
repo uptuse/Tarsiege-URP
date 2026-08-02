@@ -22,7 +22,7 @@ namespace Tarsiege
         readonly BotRole _role;
         readonly uint _seed;
 
-        float _nextThink;
+        float _nextThink = -1f;
         BotIntent _intent;
 
         public BotBrain(PlayerAvatar avatar, BotRole role, uint seed)
@@ -36,14 +36,24 @@ namespace Tarsiege
         }
 
         public BotRole Role => _role;
+        public uint Seed => _seed;
 
         /// <summary>Returns the current intent, rethinking when due.</summary>
         public BotIntent Think(float now)
         {
+            if (_nextThink < 0f)
+            {
+                // First think lands at a seeded phase inside the interval. Without
+                // this every brain spawned in the same wave rethinks in the same
+                // frame forever, and 32 aligned perception sweeps (each a pile of
+                // LOS raycasts) turn the think rate into a recurring frame spike.
+                _nextThink = now + ThinkInterval * ((_seed & 7) / 8f);
+                return _intent;
+            }
             if (now < _nextThink) return _intent;
             _nextThink = now + ThinkInterval;
 
-            _view.Refresh();
+            _view.Refresh(now);
 
             var intent = new BotIntent();
             Vector3 destination = PickDestination(out bool breaching);

@@ -45,7 +45,9 @@ namespace Tarsiege.Tests
             go.layer = GameLayers.Player;
             go.transform.position = position;
             go.AddComponent<CharacterController>();
-            go.AddComponent<GroundProbe>();
+            // GroundProbe is fail-closed: it has no implicit static-Physics fallback, so a
+            // test-built probe must be bound like RespawnManager binds the offline one.
+            go.AddComponent<GroundProbe>().BindWorldQuery(new OfflineWorldQuery());
             _energy = go.AddComponent<EnergyPool>();
             _motor = go.AddComponent<PlayerMotor>();
             _motor.ApplyArmor(armor);

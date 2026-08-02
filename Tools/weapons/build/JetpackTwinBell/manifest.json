@@ -1,0 +1,40 @@
+{
+ "model_id": "JetpackTwinBell",
+ "variant": "JetpackTwinBell",
+ "weapon_id": "",
+ "viewmodel_id": "",
+ "parts": [
+  {
+   "label": "SHLD-P05",
+   "category": "Metal",
+   "donor": "sci-fi-shield-generator"
+  },
+  {
+   "label": "SHLD-P06",
+   "category": "Secondary",
+   "donor": "sci-fi-shield-generator"
+  },
+  {
+   "label": "SHLD-P08",
+   "category": "Accent",
+   "donor": "sci-fi-shield-generator"
+  },
+  {
+   "label": "SHLD-P08",
+   "category": "Accent",
+   "donor": "sci-fi-shield-generator"
+  },
+  {
+   "label": "SHLD-P02",
+   "category": "Glow",
+   "donor": "sci-fi-shield-generator"
+  }
+ ],
+ "empties_unity": {},
+ "textures": [
+  "sci-fi-shield-generator__ShieldGenerator_BaseColor.png",
+  "sci-fi-shield-generator__ShieldGenerator_Metallic.png",
+  "sci-fi-shield-generator__ShieldGenerator_Normal.png",
+  "sci-fi-shield-generator__ShieldGenerator_Roughness.png"
+ ]
+}

@@ -51,7 +51,11 @@ namespace Tarsiege.EditorBuild
             ("forrest_ground_01",   18f,  new Color(0.35f, 0.44f, 0.22f)),
             ("aerial_grass_rock",   512f, new Color(0.42f, 0.45f, 0.24f)),
             ("rock_face_03",        112f, new Color(0.25f, 0.24f, 0.24f)),
-            ("brown_mud_leaves_01", 96f,  new Color(0.36f, 0.28f, 0.19f)),
+            // 6 m: at the previous 96 m one leaf rendered ~2-4 m long and the base
+            // aprons read as giant wallpaper (the "weird leaf texture that is too
+            // big"). 6 m puts leaves at ~20-30 cm with the macro layer hiding the
+            // repeat at distance.
+            ("brown_mud_leaves_01", 6f,   new Color(0.36f, 0.28f, 0.19f)),
         };
 
         // Noise offsets derived once from the seed.

@@ -148,8 +148,15 @@ namespace Tarsiege
                 _lastSeenPos = _target.AimPoint;
             }
 
-            // Acquire.
-            if (_target == null && Time.time >= _reacquireBlockedUntil)
+            // Acquire. A practice dummy never holds a lock against a real raid:
+            // the forged dummies are permanently-hostile, self-reviving, and sit
+            // right next to the Alpha turrets, so distance scoring made them a
+            // permanent target sink — raiders walked into the base untouched
+            // while every turret farmed a dummy (the 16v16 soak's one-sided
+            // scoreline). While the current target is a dummy the scan keeps
+            // running, and any non-dummy candidate outscores it.
+            bool currentIsDummy = _target != null && IsPracticeDummy(_target);
+            if ((_target == null || currentIsDummy) && Time.time >= _reacquireBlockedUntil)
             {
                 // Decoy bait: a globally preferred target wins outright while eligible.
                 var bait = PreferredTarget;
@@ -172,6 +179,7 @@ namespace Tarsiege
 
                     float dist = Vector3.Distance(eye, t.AimPoint);
                     float w = 1f - dist / Mathf.Max(1f, EffectiveRange(barrel));
+                    if (IsPracticeDummy(t)) w *= 0.05f;
                     switch (barrel.preference)
                     {
                         case TargetPreference.PreferFlyers:
@@ -191,7 +199,7 @@ namespace Tarsiege
                     }
                 }
 
-                if (best != null)
+                if (best != null && best != _target)
                 {
                     _target = best;
                     _lockTimer = 0f;
@@ -199,6 +207,10 @@ namespace Tarsiege
                 }
             }
         }
+
+        /// <summary>Forged practice targets carry a TargetDummy on the same root.</summary>
+        static bool IsPracticeDummy(TargetableEntity t) =>
+            t != null && t.GetComponent<TargetDummy>() != null;
 
         float EffectiveRange(TurretBarrelDef barrel) =>
             barrel.range * Mathf.Max(0.1f, rangeMultiplier);

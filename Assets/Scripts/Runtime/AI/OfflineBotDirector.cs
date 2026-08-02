@@ -13,9 +13,19 @@ namespace Tarsiege
     ///  - binds every avatar's GroundProbe to the shared OfflineWorldQuery (the
     ///    stable-ID session cannot bind in the shipping scene yet, and an unbound
     ///    probe throws — this is also what makes the HUMAN playable offline);
-    ///  - forges runtime Team.Beta spawn points when the scene has none;
-    ///  - spawns bot avatars on both teams after the human exists, and respawns
-    ///    them on a timer.
+    ///  - tops up runtime spawn markers when the roster outgrows the authored four
+    ///    per team;
+    ///  - continuously reconciles the live roster against alphaBots/betaBots, so
+    ///    the counts are editable mid-match (DemoDirector pressure, a 16v16 menu
+    ///    option, an inspector slider) — spawns arrive in small waves, surplus
+    ///    bots retire on their next death;
+    ///  - respawns the fallen on a jittered timer, and stands everyone down when
+    ///    the match ends;
+    ///  - steps the gameplay stage (energy regen, packs, weapon discharge) for
+    ///    EVERY offline avatar, human included. The C2 refactor moved those out
+    ///    of MonoBehaviour Update into AvatarGameplaySystem, which only runs
+    ///    under a bound SimulationHostBootstrap — and the shipping scene cannot
+    ///    bind a session yet, so without this nobody offline can fire at all.
     /// Disposable by design: a bound simulation session replaces the actuator and
     /// this director wholesale; BotBrain/BotPilot/BotAim survive unchanged.
     /// </summary>
@@ -29,16 +39,38 @@ namespace Tarsiege
         public float respawnSeconds = 5f;
         public Difficulty difficulty = Difficulty.Normal;
 
+        /// <summary>Hard ceiling per team, so a bad write can't spawn until the frame dies.</summary>
+        public const int MaxTeamBots = 24;
+
+        const float RosterTickSeconds = 0.4f;
+        /// <summary>Spawns per team per roster tick. Waves keep a 16-bot fill from
+        /// instantiating 32 rigs in one frame, and let spawn-marker reservations
+        /// (1.5 s) expire between waves so the allocator rotates markers instead
+        /// of stacking bodies on the first one.</summary>
+        const int SpawnsPerTickPerTeam = 2;
+        const int MaxRuntimeMarkersPerTeam = 12;
+
         /// <summary>Read by BotAim. Static so per-bot classes need no director reference.</summary>
         public static BotSkill Skill { get; private set; } = BotSkill.Normal;
 
         public static OfflineBotDirector Instance { get; private set; }
 
         readonly OfflineWorldQuery _world = new OfflineWorldQuery();
-        readonly List<BotEntry> _bots = new List<BotEntry>(16);
+        readonly List<BotEntry> _bots = new List<BotEntry>(2 * MaxTeamBots);
+        readonly int[] _roleCursor = new int[3];   // per-team, indexes RoleOrder
+        readonly Transform[] _markerGroups = new Transform[3];
+        readonly bool[] _warnedNoStand = new bool[3];
         GameObject _playerPrefab;
-        bool _rosterSpawned;
+        bool _prefabMissingLogged;
+        bool _rosterAnnounced;
+        bool _matchOver;
+        float _nextRosterTick;
         uint _nextSeed = 1;
+
+        // Offline gameplay-stage clock (see StepOfflineGameplay).
+        double _gameplayAccumulator;
+        float _lastGameplayNow = -1f;
+        ulong _gameplayTick;
 
         sealed class BotEntry
         {
@@ -48,6 +80,10 @@ namespace Tarsiege
             public BotRole Role;
             public Team Team;
             public float RespawnAt = -1f;
+            public int Deaths;
+            /// <summary>Surplus against the current target: removed at the next
+            /// respawn boundary instead of respawning.</summary>
+            public bool Retiring;
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -103,26 +139,54 @@ namespace Tarsiege
 
             BindUnboundProbes();
 
+            float now = Time.time; // the frame's single wall-clock read (SIM001)
+
+            // Before any early return: the human's trigger must work through
+            // menu beats and match-over freezes too.
+            StepOfflineGameplay(now);
+
+            var director = MatchDirector.Instance;
+            bool matchOver = director != null && director.Core.IsOver;
+            if (matchOver != _matchOver)
+            {
+                _matchOver = matchOver;
+                // Stand down at the horn: zero held inputs so the tableau behind
+                // the victory overlay is bots standing, not bots strafing. World
+                // reset flips IsOver back and everything resumes untouched.
+                if (matchOver)
+                    for (int i = 0; i < _bots.Count; i++)
+                        if (_bots[i].Avatar != null) _bots[i].Actuator.Clear();
+            }
+            if (matchOver) return;
+
             // Bots enter only after the human is placed: keeps the human as
             // RegistryOf<PlayerAvatar>.Items[0] for the unmigrated local-player
             // inference sites, and lets match auto-start key off the human spawn.
-            if (!_rosterSpawned)
+            if (now >= _nextRosterTick && LocalPlayerContext.Avatar != null)
             {
-                if (LocalPlayerContext.Avatar == null) return;
-                EnsureBetaSpawnPoints();
-                SpawnRoster();
-                _rosterSpawned = true;
+                _nextRosterTick = now + RosterTickSeconds;
+                ReconcileRoster(now);
             }
 
-            float now = Time.time;
-            for (int i = 0; i < _bots.Count; i++)
+            for (int i = _bots.Count - 1; i >= 0; i--)
             {
                 BotEntry bot = _bots[i];
-                if (bot.Avatar == null) continue;
+
+                // Something external destroyed the avatar (world reset, future
+                // lifecycle service). Free the slot; reconcile refills it.
+                if (bot.Avatar == null)
+                {
+                    _bots.RemoveAt(i);
+                    continue;
+                }
 
                 if (bot.RespawnAt >= 0f)
                 {
-                    if (now >= bot.RespawnAt) Respawn(bot);
+                    if (now >= bot.RespawnAt)
+                    {
+                        if (bot.Retiring) RemoveBot(i);
+                        else Respawn(bot, now);
+                    }
                     continue;
                 }
 
@@ -148,6 +212,54 @@ namespace Tarsiege
         }
 
         /// <summary>
+        /// The offline stand-in for the pipeline's WeaponsAndActions stage.
+        /// Mirrors AvatarGameplaySystem.Tick — energy, packs, weapons, in that
+        /// order — at the authoritative tick rate, for every offline avatar.
+        /// Nothing else calls WeaponController.StepWeaponsAndActions offline, so
+        /// without this no trigger (human or bot) ever discharges and energy
+        /// never regenerates. Uses the director's clock (scaled time), so pause
+        /// and slow-mo beats behave like the rest of the world.
+        /// </summary>
+        void StepOfflineGameplay(float now)
+        {
+            // A bound session owns the gameplay stage; two steppers double-fire.
+            if (SimulationHostBootstrap.Instance != null) return;
+
+            if (_lastGameplayNow < 0f)
+            {
+                _lastGameplayNow = now;
+                return;
+            }
+            _gameplayAccumulator += Mathf.Min(now - _lastGameplayNow, 0.25f);
+            _lastGameplayNow = now;
+
+            const double TickSeconds = 1.0 / SimulationProtocol.AuthoritativeTickRate;
+            const int MaxTicksPerFrame = 8; // hitch guard: drop time, never spiral
+            int steps = 0;
+            while (_gameplayAccumulator >= TickSeconds && steps < MaxTicksPerFrame)
+            {
+                _gameplayAccumulator -= TickSeconds;
+                steps++;
+                _gameplayTick++;
+                var time = new SimTime(new SimTick(_gameplayTick),
+                    SimulationProtocol.AuthoritativeTickRate,
+                    SimulationProtocol.MovementSubsteps);
+                var avatars = RegistryOf<PlayerAvatar>.Items;
+                for (int i = 0; i < avatars.Count; i++)
+                {
+                    PlayerAvatar avatar = avatars[i];
+                    if (avatar == null || !avatar.isActiveAndEnabled) continue;
+                    if (avatar.energy != null)
+                        avatar.energy.Step(time.Tick, (float)time.TickSeconds);
+                    if (avatar.packs != null) avatar.packs.StepPack(time);
+                    if (avatar.weapons != null)
+                        avatar.weapons.StepWeaponsAndActions(time);
+                }
+            }
+            if (steps == MaxTicksPerFrame) _gameplayAccumulator = 0.0;
+        }
+
+        /// <summary>
         /// GroundProbe.World throws until something binds it, and nothing does
         /// offline (BindSession is blocked on the canonical collider manifest).
         /// Idempotent per instance: rebinding the same query is a no-op; a probe
@@ -167,64 +279,185 @@ namespace Tarsiege
             }
         }
 
-        void EnsureBetaSpawnPoints()
+        // ------------------------------------------------------------- roster
+
+        /// <summary>
+        /// Drives the live roster toward (alphaBots, betaBots). Reading the
+        /// targets every tick rather than once is what makes them editable
+        /// mid-match — DemoDirector thickens the defence by writing betaBots,
+        /// and before this reconcile existed that write silently did nothing.
+        /// </summary>
+        void ReconcileRoster(float now)
         {
-            var existing = FindObjectsByType<SpawnPoint>();
-            for (int i = 0; i < existing.Length; i++)
-                if (existing[i].team == Team.Beta) return;
+            ReconcileTeam(Team.Alpha, Mathf.Clamp(alphaBots, 0, MaxTeamBots), now);
+            ReconcileTeam(Team.Beta, Mathf.Clamp(betaBots, 0, MaxTeamBots), now);
 
-            // Anchor on the Beta FLAG STAND — a positioned gameplay object. The
-            // BaseLabel rides the base ROOT transform, which sits at identity
-            // (children carry the real positions), so label.position is (0,0,0):
-            // playtested spawns landed on the map-corner rim and bots fell off
-            // the world edge into the void.
-            var stand = FlagStand.For(Team.Beta);
-            if (stand == null)
+            if (!_rosterAnnounced && _bots.Count > 0 &&
+                CountFor(Team.Alpha) >= Mathf.Clamp(alphaBots, 0, MaxTeamBots) &&
+                CountFor(Team.Beta) >= Mathf.Clamp(betaBots, 0, MaxTeamBots))
             {
-                Debug.LogWarning("[Bots] No Beta FlagStand; Beta spawns unavailable.");
-                return;
-            }
-            Vector3 basePos = stand.RestPosition;
-
-            var group = new GameObject("BetaSpawnPoints_Runtime");
-            Vector2[] offsets = { new(24f, -16f), new(40f, -16f), new(24f, 4f), new(40f, 4f) };
-            Terrain terrain = Terrain.activeTerrain;
-            for (int i = 0; i < offsets.Length; i++)
-            {
-                Vector3 pos = basePos + new Vector3(offsets[i].x, 0f, offsets[i].y);
-                if (terrain != null)
-                    pos.y = terrain.SampleHeight(pos) + terrain.GetPosition().y + 0.5f;
-                var alphaStand = FlagStand.For(Team.Alpha);
-                Vector3 face = alphaStand != null
-                    ? MathsUtil.Horizontal(alphaStand.RestPosition - basePos).normalized
-                    : Vector3.forward;
-                var sp = new GameObject("SpawnPoint_Beta_" + (i + 1));
-                sp.transform.SetParent(group.transform, true);
-                sp.transform.SetPositionAndRotation(pos, Quaternion.LookRotation(face));
-                sp.AddComponent<SpawnPoint>().team = Team.Beta;
+                _rosterAnnounced = true;
+                Debug.Log($"[Bots] Roster up: {CountFor(Team.Alpha)} Alpha, " +
+                          $"{CountFor(Team.Beta)} Beta ({difficulty}).");
             }
         }
+
+        int CountFor(Team team)
+        {
+            int n = 0;
+            for (int i = 0; i < _bots.Count; i++)
+                if (_bots[i].Team == team && !_bots[i].Retiring) n++;
+            return n;
+        }
+
+        void ReconcileTeam(Team team, int target, float now)
+        {
+            int live = CountFor(team);
+
+            // Target rose while surplus was still waiting to leave: cheaper to
+            // un-retire a marked bot than to destroy and respawn a fresh one.
+            if (live < target)
+            {
+                for (int i = 0; i < _bots.Count && live < target; i++)
+                {
+                    BotEntry bot = _bots[i];
+                    if (bot.Team != team || !bot.Retiring) continue;
+                    bot.Retiring = false;
+                    live++;
+                }
+            }
+
+            if (live < target)
+            {
+                EnsureSpawnCapacity(team, target);
+                int wave = Mathf.Min(target - live, SpawnsPerTickPerTeam);
+                for (int i = 0; i < wave; i++)
+                    SpawnBot(team, now);
+                if (_rosterAnnounced)
+                    Debug.Log($"[Bots] {team} roster {live} → {live + wave} (target {target}).");
+            }
+            else if (live > target)
+            {
+                // Mark the surplus, dead first — a corpse leaves invisibly, a
+                // living bot fights on and leaves at its natural death.
+                int surplus = live - target;
+                for (int pass = 0; pass < 2 && surplus > 0; pass++)
+                {
+                    bool wantDead = pass == 0;
+                    for (int i = _bots.Count - 1; i >= 0 && surplus > 0; i--)
+                    {
+                        BotEntry bot = _bots[i];
+                        if (bot.Team != team || bot.Retiring) continue;
+                        if (wantDead != bot.RespawnAt >= 0f) continue;
+                        bot.Retiring = true;
+                        surplus--;
+                    }
+                }
+            }
+        }
+
+        void RemoveBot(int index)
+        {
+            BotEntry bot = _bots[index];
+            if (bot.Avatar != null) Destroy(bot.Avatar.gameObject);
+            _bots.RemoveAt(index);
+        }
+
+        // ------------------------------------------------------- spawn markers
+
+        /// <summary>
+        /// Authored supply is four markers per team — fine for the shipped 3v4,
+        /// starvation at 16v16 (the allocator degrades to Occupied and stacks
+        /// bodies). Tops up with runtime markers fanned on the enemy-away side of
+        /// the team's flag stand. Anchoring on the FLAG STAND — a positioned
+        /// gameplay object — matters: the BaseLabel rides the base ROOT transform,
+        /// which sits at identity, and anchoring there once put spawns on the
+        /// map-corner rim where bots fell into the void.
+        /// </summary>
+        void EnsureSpawnCapacity(Team team, int targetRoster)
+        {
+            int want = Mathf.Min(Mathf.Max(4, targetRoster), MaxRuntimeMarkersPerTeam);
+
+            int have = 0;
+            var markers = RegistryOf<SpawnPoint>.Items;
+            for (int i = 0; i < markers.Count; i++)
+            {
+                SpawnPoint p = markers[i];
+                if (p != null && p.team == team && p.isActiveAndEnabled) have++;
+            }
+            if (have >= want) return;
+
+            var stand = FlagStand.For(team);
+            if (stand == null)
+            {
+                int slot = TeamIndex(team);
+                if (!_warnedNoStand[slot])
+                {
+                    _warnedNoStand[slot] = true;
+                    Debug.LogWarning($"[Bots] No {team} FlagStand; cannot add spawn markers.");
+                }
+                return;
+            }
+
+            Vector3 basePos = stand.RestPosition;
+            var enemyStand = FlagStand.For(MatchCore.Opponent(team));
+            Vector3 toEnemy = enemyStand != null
+                ? MathsUtil.Horizontal(enemyStand.RestPosition - basePos).normalized
+                : Vector3.forward;
+            if (toEnemy.sqrMagnitude < 0.5f) toEnemy = Vector3.forward;
+            float awayYaw = Mathf.Atan2(-toEnemy.x, -toEnemy.z) * Mathf.Rad2Deg;
+
+            Transform group = _markerGroups[TeamIndex(team)];
+            if (group == null)
+            {
+                group = new GameObject($"SpawnPoints_Runtime_{team}").transform;
+                _markerGroups[TeamIndex(team)] = group;
+            }
+
+            Terrain terrain = Terrain.activeTerrain;
+            for (int i = have; i < want; i++)
+            {
+                // Deterministic fan behind the stand: 0°, ±36°, ±72° … radius
+                // varies by slot so simultaneous waves land apart.
+                float fan = ((i & 1) == 0 ? 1f : -1f) * (18f * ((i + 1) >> 1));
+                fan = Mathf.Clamp(fan, -85f, 85f);
+                float radius = 24f + 4f * (i % 3);
+                Vector3 dir = Quaternion.Euler(0f, awayYaw + fan, 0f) * Vector3.forward;
+                Vector3 pos = basePos + dir * radius;
+
+                if (terrain != null)
+                {
+                    // Keep runtime markers well inside the terrain rect — the
+                    // void-edge lesson, again.
+                    Vector3 tPos = terrain.GetPosition();
+                    Vector3 tSize = terrain.terrainData.size;
+                    pos.x = Mathf.Clamp(pos.x, tPos.x + 30f, tPos.x + tSize.x - 30f);
+                    pos.z = Mathf.Clamp(pos.z, tPos.z + 30f, tPos.z + tSize.z - 30f);
+                    pos.y = terrain.SampleHeight(pos) + tPos.y + 0.5f;
+                }
+
+                var sp = new GameObject($"SpawnPoint_Runtime_{team}_{i}");
+                sp.transform.SetParent(group, true);
+                sp.transform.SetPositionAndRotation(pos, Quaternion.LookRotation(toEnemy));
+                var marker = sp.AddComponent<SpawnPoint>();
+                marker.team = team;
+                // Same century as the forge's authored ordinals ((int)team * 100 + i),
+                // offset past any plausible authored count so identity never collides
+                // and canonical order keeps authored markers first.
+                marker.ordinal = (int)team * 100 + 50 + i;
+            }
+        }
+
+        static int TeamIndex(Team team)
+        {
+            int i = (int)team;
+            return i >= 0 && i < 3 ? i : 0;
+        }
+
+        // -------------------------------------------------------------- spawn
 
         static readonly BotRole[] RoleOrder =
             { BotRole.Capper, BotRole.Defender, BotRole.Rover, BotRole.Chaser };
-
-        void SpawnRoster()
-        {
-            _playerPrefab = Resources.Load<GameObject>(
-                TarsiegePaths.PlayerPrefabDir + "Player");
-            if (_playerPrefab == null)
-            {
-                Debug.LogError("[Bots] Player prefab missing; no bots.");
-                return;
-            }
-
-            for (int i = 0; i < alphaBots; i++)
-                SpawnBot(Team.Alpha, RoleOrder[i % RoleOrder.Length]);
-            for (int i = 0; i < betaBots; i++)
-                SpawnBot(Team.Beta, RoleOrder[i % RoleOrder.Length]);
-
-            Debug.Log($"[Bots] Roster up: {alphaBots} Alpha, {betaBots} Beta ({difficulty}).");
-        }
 
         static readonly string[] Callsigns =
         {
@@ -232,8 +465,27 @@ namespace Tarsiege
             "Krait", "Sable", "Mesa", "Quill", "Rho", "Static", "Umbra", "Verge",
         };
 
-        void SpawnBot(Team team, BotRole role)
+        void SpawnBot(Team team, float now)
         {
+            if (_playerPrefab == null)
+            {
+                _playerPrefab = Resources.Load<GameObject>(
+                    TarsiegePaths.PlayerPrefabDir + "Player");
+                if (_playerPrefab == null)
+                {
+                    if (!_prefabMissingLogged)
+                    {
+                        _prefabMissingLogged = true;
+                        Debug.LogError("[Bots] Player prefab missing; no bots.");
+                    }
+                    return;
+                }
+            }
+
+            int slot = TeamIndex(team);
+            BotRole role = RoleOrder[_roleCursor[slot] % RoleOrder.Length];
+            _roleCursor[slot]++;
+
             var go = Instantiate(_playerPrefab);
             string callsign = Callsigns[_nextSeed % (uint)Callsigns.Length] +
                               "-" + _nextSeed;
@@ -267,7 +519,7 @@ namespace Tarsiege
 
             avatar.ApplyLoadout(LoadoutFor(role), refill: true);
 
-            if (!SpawnAllocator.TryAllocate(team, Time.time, out SpawnPlacement placement))
+            if (!SpawnAllocator.TryAllocate(team, now, out SpawnPlacement placement))
                 Debug.LogWarning($"[Bots] Fallback spawn for {go.name}.");
             go.transform.SetPositionAndRotation(placement.Position, placement.Rotation);
             avatar.motor.Teleport(placement.Position, Vector3.zero);
@@ -340,7 +592,13 @@ namespace Tarsiege
 
         void OnBotDied(BotEntry bot, float now)
         {
-            bot.RespawnAt = now + respawnSeconds;
+            bot.Deaths++;
+            // Jitter respawns so a mortar that kills four bots doesn't produce a
+            // synchronized four-body wave onto the same markers 5 s later.
+            // Deterministic (§C7): keyed by bot seed and death ordinal.
+            float jitter = 1.5f * NoiseUtil.Value3D(
+                new Vector3(bot.Deaths * 3.1f, 7.7f, 0f), bot.Brain.Seed);
+            bot.RespawnAt = now + respawnSeconds + jitter;
             bot.Actuator.Clear();
             // Freeze the corpse where it fell; renderers stay for the kill to read.
             if (bot.Avatar.motor != null) bot.Avatar.motor.enabled = false;
@@ -348,7 +606,7 @@ namespace Tarsiege
             if (controller != null) controller.enabled = false;
         }
 
-        void Respawn(BotEntry bot)
+        void Respawn(BotEntry bot, float now)
         {
             bot.RespawnAt = -1f;
             if (bot.Avatar == null) return;
@@ -357,7 +615,7 @@ namespace Tarsiege
             if (controller != null) controller.enabled = true;
             if (bot.Avatar.motor != null) bot.Avatar.motor.enabled = true;
 
-            SpawnAllocator.TryAllocate(bot.Team, Time.time, out SpawnPlacement placement);
+            SpawnAllocator.TryAllocate(bot.Team, now, out SpawnPlacement placement);
             bot.Avatar.transform.SetPositionAndRotation(
                 placement.Position, placement.Rotation);
             bot.Avatar.motor.Teleport(placement.Position, Vector3.zero);

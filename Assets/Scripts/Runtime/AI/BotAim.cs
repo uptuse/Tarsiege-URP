@@ -37,6 +37,14 @@ namespace Tarsiege
         readonly PlayerAvatar _avatar;
         readonly uint _jitterSeed;
 
+        // Per-bot spread around the difficulty baseline (seeded, fixed for the
+        // bot's life). A 16-strong team with identical reaction and jitter reads
+        // as one organism; ±30% makes it read as sixteen shooters. Difficulty
+        // semantics survive: Hard's slowest reactor still beats Easy's fastest.
+        readonly float _reactionScale;
+        readonly float _jitterScale;
+        readonly float _leadScale;
+
         BotContact _current;
         float _acquiredAt = -999f;
 
@@ -44,6 +52,12 @@ namespace Tarsiege
         {
             _avatar = avatar;
             _jitterSeed = jitterSeed;
+            _reactionScale = Mathf.Lerp(0.75f, 1.3f,
+                NoiseUtil.Value3D(new Vector3(1.7f, 9.1f, 3.3f), jitterSeed));
+            _jitterScale = Mathf.Lerp(0.7f, 1.35f,
+                NoiseUtil.Value3D(new Vector3(5.9f, 2.2f, 8.4f), jitterSeed));
+            _leadScale = Mathf.Lerp(0.8f, 1.25f,
+                NoiseUtil.Value3D(new Vector3(4.4f, 6.8f, 1.2f), jitterSeed));
         }
 
         public bool HasTarget => _current.Target != null && _current.Target.IsAlive;
@@ -57,6 +71,8 @@ namespace Tarsiege
         {
             BotContact best = default;
             float bestScore = 0f;
+            BotContact held = default;
+            float heldScore = -1f;
             var contacts = view.Contacts;
             for (int i = 0; i < contacts.Count; i++)
             {
@@ -72,7 +88,21 @@ namespace Tarsiege
                     bestScore = score;
                     best = c;
                 }
+                if (c.Target == _current.Target)
+                {
+                    held = c;
+                    heldScore = score;
+                }
             }
+
+            // Stickiness: keep the tracked target unless the alternative is clearly
+            // better. At 16v16 density near-equal contacts otherwise swap on almost
+            // every think, and every swap restarts the reaction clock — the 32-bot
+            // soak deadlocked into a zero-kill match exactly this way. The flag
+            // carrier's +10 bonus clears the margin, so carrier focus still wins
+            // instantly.
+            if (heldScore > 0f && bestScore < heldScore * 1.35f)
+                best = held;
 
             if (best.Target == null)
             {
@@ -95,17 +125,27 @@ namespace Tarsiege
                 ? _avatar.cameraRig.position
                 : view.MyPosition + Vector3.up * 1.7f;
 
-            Vector3 aim = SolveAim(view, eye, best);
-            aim = ApplyJitter(view.Now, eye, aim);
+            // The trigger cone is judged against the CLEAN solution. Judging it
+            // against the jittered point chases a moving goalpost: forward tracks
+            // last think's jitter draw while the gate measures this think's, and
+            // two independent draws sit outside a 4-6° cone often enough to
+            // paralyse the trigger. Jitter still shapes where shots actually GO
+            // (LookAt), which is the miss model doing its job.
+            Vector3 solution = SolveAim(view, eye, best);
+            Vector3 aim = ApplyJitter(view.Now, eye, solution);
             intent.LookAt = aim;
 
             BotSkill skill = OfflineBotDirector.Skill;
-            bool reacted = view.Now - _acquiredAt >= skill.reactionSeconds;
-            Vector3 toAim = aim - eye;
+            bool reacted = view.Now - _acquiredAt >= skill.reactionSeconds * _reactionScale;
+            // Fire on recent sight, not this-instant sight: a one-think LOS flicker
+            // (bodies crossing, jitter clipping a wall edge) should not zero a
+            // committed trigger; the shot goes to the last-seen point.
+            bool recentlySeen = view.Now - best.LastSeenTime < 0.35f;
             float error = Vector3.Angle(
                 _avatar.cameraRig != null ? _avatar.cameraRig.forward : _avatar.transform.forward,
-                toAim);
-            intent.Fire = reacted && best.VisibleNow && error < skill.fireConeDegrees;
+                solution - eye);
+            intent.Fire = reacted && recentlySeen && error < skill.fireConeDegrees &&
+                          !FriendlyInFireLine(view.MyTeam, eye, aim);
             return true;
         }
 
@@ -132,7 +172,40 @@ namespace Tarsiege
             float error = Vector3.Angle(
                 _avatar.cameraRig != null ? _avatar.cameraRig.forward : _avatar.transform.forward,
                 dir);
-            intent.Fire = !blocked && error < 4f;
+            intent.Fire = !blocked && error < 4f &&
+                          !FriendlyInFireLine(view.MyTeam, eye, aimPoint);
+        }
+
+        /// <summary>
+        /// Friendly fire is real in this game (Health.ApplyDamage has no team
+        /// gate), and a 16-bot team converging on one objective constantly
+        /// crosses its own fire lanes. Hold fire while a living teammate stands
+        /// inside a 1.5 m corridor along the shot. Registry sweep, no physics —
+        /// runs only on ticks that would otherwise pull the trigger.
+        /// </summary>
+        bool FriendlyInFireLine(Team myTeam, Vector3 eye, Vector3 aim)
+        {
+            Vector3 line = aim - eye;
+            float len = line.magnitude;
+            if (len < 8f) return false; // point-blank duels are their own problem
+            Vector3 dir = line / len;
+
+            var avatars = RegistryOf<PlayerAvatar>.Items;
+            for (int i = 0; i < avatars.Count; i++)
+            {
+                PlayerAvatar a = avatars[i];
+                if (a == null || a == _avatar || a.team != myTeam) continue;
+                if (a.health == null || !a.health.IsAlive) continue;
+
+                Vector3 to = a.transform.position + Vector3.up * 1f - eye;
+                float along = Vector3.Dot(to, dir);
+                // A friendly close to the TARGET no longer screens the shot —
+                // splash there lands on the enemy anyway, and in a 16-a-side brawl
+                // an end-to-end corridor mutes half the team's triggers.
+                if (along < 2f || along > len * 0.85f) continue;
+                if ((to - dir * along).sqrMagnitude < 1.44f) return true;
+            }
+            return false;
         }
 
         Vector3 SolveAim(IBotWorldView view, Vector3 eye, in BotContact contact)
@@ -151,7 +224,8 @@ namespace Tarsiege
             BotSkill skill = OfflineBotDirector.Skill;
             Vector3 lead = MathsUtil.LeadPoint(
                 eye, projectile.muzzleSpeed, targetPos, targetVel);
-            return Vector3.Lerp(lead, targetPos, skill.leadError);
+            return Vector3.Lerp(lead, targetPos,
+                Mathf.Clamp01(skill.leadError * _leadScale));
         }
 
         Vector3 ApplyJitter(float now, Vector3 eye, Vector3 aim)
@@ -165,7 +239,7 @@ namespace Tarsiege
             float ny = NoiseUtil.Value3D(sample + Vector3.one * 17.3f, _jitterSeed) - 0.5f;
 
             float dist = Vector3.Distance(eye, aim);
-            float radians = skill.aimJitterDegrees * Mathf.Deg2Rad;
+            float radians = skill.aimJitterDegrees * _jitterScale * Mathf.Deg2Rad;
             Vector3 dir = (aim - eye).normalized;
             Vector3 right = Vector3.Cross(Vector3.up, dir).normalized;
             if (right.sqrMagnitude < 0.01f) right = Vector3.right;

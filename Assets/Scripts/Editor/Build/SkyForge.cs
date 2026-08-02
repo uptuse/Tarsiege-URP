@@ -34,6 +34,7 @@ namespace Tarsiege.EditorBuild
             BakeMoonAlbedo("moon_albedo_a", 211);
             BakeMoonAlbedo("moon_albedo_b", 977);
             BakeAuroraNoise();
+            BakeCloudSpriteAtlas();
             BakeCloudCoverageMaps();
             Cubemap stars = BakeStarCubemap();
 
@@ -112,6 +113,58 @@ namespace Tarsiege.EditorBuild
                 }
             }
             WriteTexture(name, W, H, px);
+        }
+
+        /// <summary>
+        /// 2x2 atlas of four distinct cumulus puff sprites, 1024^2. Each sprite is a
+        /// horizontally-elongated cluster of gaussian blobs with sun-lit tops and
+        /// shaded bellies baked in — the shape/light structure the raymarched dome
+        /// never had. Alpha is the blob field; rgb carries the top-lit shading.
+        /// </summary>
+        static void BakeCloudSpriteAtlas()
+        {
+            const int N = 1024, Cell = N / 2;
+            var px = new Color32[N * N];
+            var rng = new System.Random(9001);
+            for (int cell = 0; cell < 4; cell++)
+            {
+                int cx0 = (cell % 2) * Cell, cy0 = (cell / 2) * Cell;
+                int blobs = 9 + rng.Next(6);
+                var bx = new float[blobs]; var by = new float[blobs]; var br = new float[blobs];
+                for (int i = 0; i < blobs; i++)
+                {
+                    bx[i] = 0.5f + ((float)rng.NextDouble() - 0.5f) * 0.62f;
+                    by[i] = 0.52f + ((float)rng.NextDouble() - 0.5f) * 0.24f;
+                    br[i] = 0.10f + (float)rng.NextDouble() * 0.13f;
+                }
+                for (int y = 0; y < Cell; y++)
+                {
+                    float v = y / (float)(Cell - 1);
+                    for (int x = 0; x < Cell; x++)
+                    {
+                        float u = x / (float)(Cell - 1);
+                        float field = 0f, top = 0f;
+                        for (int i = 0; i < blobs; i++)
+                        {
+                            float dx = (u - bx[i]) / br[i];
+                            float dy = (v - by[i]) / (br[i] * 0.72f);
+                            float g = Mathf.Exp(-(dx * dx + dy * dy) * 0.9f);
+                            field += g;
+                            // how near this pixel is to a blob's upper rim
+                            top += g * Mathf.Clamp01((v - by[i]) / br[i] + 0.35f);
+                        }
+                        float a = Mathf.Clamp01(field * 0.75f - 0.18f);
+                        a = Mathf.Pow(a, 1.25f);
+                        float lit = field > 1e-4f ? Mathf.Clamp01(top / field) : 0f;
+                        float shade = Mathf.Lerp(0.58f, 1.05f, lit);
+                        byte c = (byte)Mathf.Clamp(Mathf.RoundToInt(shade * 255f), 0, 255);
+                        px[(cy0 + y) * N + (cx0 + x)] =
+                            new Color32(c, c, (byte)Mathf.Min(255, c + 5),
+                                        (byte)Mathf.RoundToInt(a * 255f));
+                    }
+                }
+            }
+            WriteTexture("cloud_sprites", N, N, px);
         }
 
         /// <summary>Tileable curtain noise for the scrolling aurora material, 512^2.</summary>
@@ -348,7 +401,10 @@ namespace Tarsiege.EditorBuild
                 Splat(faces[face], N, px, py, c);
             }
 
-            var cube = new Cubemap(N, TextureFormat.RGBAHalf, false) { name = "star_space_cube" };
+            // Bilinear is load-bearing: point sampling is what turned the gaussian
+            // splats into hard squares and the milky band into blocky noise.
+            var cube = new Cubemap(N, TextureFormat.RGBAHalf, false)
+            { name = "star_space_cube", filterMode = FilterMode.Bilinear };
             for (int f = 0; f < 6; f++)
                 cube.SetPixels(faces[f], (CubemapFace)f);
             cube.Apply(false, false); // stays readable so the asset serializes pixel data
@@ -358,12 +414,17 @@ namespace Tarsiege.EditorBuild
 
         static void Splat(Color[] buf, int n, int x, int y, Color c)
         {
-            for (int dy = -1; dy <= 1; dy++)
-            for (int dx = -1; dx <= 1; dx++)
+            // True gaussian PSF over 5x5. The old 3x3 plus-shape concentrated ~41% of
+            // the energy in one texel; at 1024 faces one texel is ~4 screen px at 1440p,
+            // so stars rendered as hard squares. Sigma 1.0, energy-normalized to keep
+            // total star brightness at the calibrated level.
+            const float sigma = 1.0f, norm = 2.44f / 6.24f; // old/new kernel energy
+            for (int dy = -2; dy <= 2; dy++)
+            for (int dx = -2; dx <= 2; dx++)
             {
                 int px = x + dx, py = y + dy;
                 if (px < 0 || px >= n || py < 0 || py >= n) continue;
-                float w = (dx == 0 && dy == 0) ? 1f : (dx != 0 && dy != 0) ? 0.08f : 0.28f;
+                float w = Mathf.Exp(-(dx * dx + dy * dy) / (2f * sigma * sigma)) * norm;
                 int i = py * n + px;
                 buf[i] += c * w;
             }
@@ -565,10 +626,20 @@ namespace Tarsiege.EditorBuild
                               + Mathf.Sin(fx * 9f + wobblePhase) * 0.03f;
                     v.Add(new Vector3(x, fy, z));
                     uv.Add(new Vector2(fx, fy));
-                    // Bright lower edge fading upward, soft ends.
-                    float aV = Step01(0f, 0.12f, fy) * (1f - Step01(0.25f, 1f, fy));
+                    // Bright lower rim, slow fade that keeps the curtain readable to
+                    // ~90% height (the old 25% cutoff rendered as a thin tape strip),
+                    // soft ends. Consumed by Tarsiege/SkyAurora via COLOR semantics.
+                    float aV = Step01(0f, 0.06f, fy) * (1f - Step01(0.55f, 0.92f, fy));
                     float aH = Step01(0f, 0.12f, fx) * (1f - Step01(0.88f, 1f, fx));
-                    col.Add(new Color(1f, 1f, 1f, aV * aH));
+                    // Altitude hue: emerald base -> teal midriff -> violet crown, the
+                    // classic oxygen/nitrogen emission stack.
+                    Color hue = fy < 0.45f
+                        ? Color.Lerp(new Color(0.20f, 1.00f, 0.42f),
+                                     new Color(0.16f, 0.75f, 0.85f), fy / 0.45f)
+                        : Color.Lerp(new Color(0.16f, 0.75f, 0.85f),
+                                     new Color(0.52f, 0.28f, 0.95f), (fy - 0.45f) / 0.55f);
+                    hue.a = aV * aH;
+                    col.Add(hue);
                 }
             }
             int stride = lengthSegs + 1;
@@ -608,11 +679,9 @@ namespace Tarsiege.EditorBuild
                 Color.white * 1.1f, additive: false, sortPriority: -60);
             CreateUnlit("M_Moon_B", TexDir + "moon_albedo_b.png",
                 Color.white * 1.0f, additive: false, sortPriority: -60);
-            // Aurora shows only at night (sun < -8°). 0.5: with the planet cut it
-            // carries the night-sky drama alongside the moons and stars.
-            CreateUnlit("M_Aurora", TexDir + "aurora_noise.png",
-                new Color(0.32f, 1f, 0.55f) * 0.5f, additive: true, sortPriority: -40,
-                doubleSided: true);
+            // Aurora shows only at night (sun < -8°); hue lives in the ribbon vertex
+            // colors, shimmer in Tarsiege/SkyAurora (URP/Unlit discarded both).
+            CreateAuroraMaterial();
             CreateUnlit("M_Contrail", null,
                 new Color(0.92f, 0.94f, 1f) * 1.5f, additive: false, sortPriority: -30,
                 alpha: 0.4f);
@@ -646,34 +715,44 @@ namespace Tarsiege.EditorBuild
             Forge.CreateAsset(mat, MatDir + "M_Stars.mat");
         }
 
+        /// <summary>Aurora curtain material (Tarsiege/SkyAurora, vertex-color driven).</summary>
+        static void CreateAuroraMaterial()
+        {
+            Shader shader = Shader.Find("Tarsiege/SkyAurora");
+            if (shader == null)
+            {
+                Debug.LogError("[SkyForge] Tarsiege/SkyAurora not found — aurora skipped.");
+                return;
+            }
+            var mat = new Material(shader) { name = "M_Aurora" };
+            var noise = AssetDatabase.LoadAssetAtPath<Texture2D>(TexDir + "aurora_noise.png");
+            if (noise != null) mat.SetTexture("_NoiseTex", noise);
+            // CALIBRATED: 2.2 clipped every visible texel past ACES white (postExposure
+            // bias +1.42 compounds); 0.4 keeps the base bright while the curtain body
+            // holds its green-teal-violet vertex hue.
+            mat.SetFloat("_Intensity", 0.55f);   // SkyDirector fades via _Fade
+            mat.SetFloat("_Fade", 1f);
+            Forge.CreateAsset(mat, MatDir + "M_Aurora.mat");
+        }
+
         /// <summary>
         /// Cloud dome material. Raymarched slab rather than billboards, so the layer holds up
         /// while the camera turns and climbs — Tarsiege's whole traversal is vertical.
         /// </summary>
         static void CreateCloudMaterial()
         {
-            Shader shader = Shader.Find("Tarsiege/SkyClouds");
+            Shader shader = Shader.Find("Tarsiege/SkyCloudSprites");
             if (shader == null)
             {
-                Debug.LogError("[SkyForge] Tarsiege/SkyClouds not found — clouds skipped.");
+                Debug.LogError("[SkyForge] Tarsiege/SkyCloudSprites not found — clouds skipped.");
                 return;
             }
             var mat = new Material(shader) { name = "M_Clouds" };
-            // Match the HDRP reference's broad, opaque cumulus masses. The first
-            // URP pass used a high-frequency translucent layer that read as haze.
-            mat.SetFloat("_Coverage", 0.50f);
-            mat.SetFloat("_Density", 1.8f);
-            // The deck sits around 200-400 m, so the base is set well above traversal height.
-            mat.SetFloat("_CloudBottom", 1100f);
-            mat.SetFloat("_CloudTop", 2400f);
-            mat.SetFloat("_Scale", 0.00027f);
-            mat.SetVector("_WindScroll", new Vector4(1f, 0.35f, 0f, 0f));
-            mat.SetColor("_CloudColor", new Color(1f, 0.99f, 0.96f, 1f));
-            // Pearl-white cloud shadow rather than storm-gray: preserve volume without
-            // turning the whole daytime deck into an overcast ceiling.
-            mat.SetColor("_ShadowColor", new Color(0.72f, 0.76f, 0.82f, 1f));
+            var atlas = AssetDatabase.LoadAssetAtPath<Texture2D>(TexDir + "cloud_sprites.png");
+            if (atlas != null) mat.SetTexture("_CloudAtlas", atlas);
+            mat.SetColor("_SunColor", new Color(1f, 0.99f, 0.96f, 1f));
             mat.SetFloat("_Intensity", 1f);
-            mat.SetFloat("_Steps", 28f);
+            mat.SetFloat("_Coverage", 0.5f);
             Forge.CreateAsset(mat, MatDir + "M_Clouds.mat");
         }
 
@@ -854,9 +933,11 @@ namespace Tarsiege.EditorBuild
             var root = new GameObject("SkyRig");
             try
             {
-                // Domes first so they sort behind the moons: stars outermost, then clouds.
+                // Star dome first so it sorts behind everything else.
                 AddDome(root, "StarDome", "sky_star_dome", "M_Stars", 5200f, sphere: true);
-                AddDome(root, "CloudDome", "sky_cloud_dome", "M_Clouds", 5000f, sphere: false);
+                // Sprite cloud field replaces the raymarched dome; the renderer keeps
+                // the CloudDome name so SkyDirector's ResolveDomes/MPB drive still binds.
+                AddCloudSprites(root);
 
                 var moonA = CelestialChild(root, "Moon_A", "moon_sphere", "M_Moon",
                     Dir(155f, 22f) * 4500f, 240f);
@@ -877,6 +958,12 @@ namespace Tarsiege.EditorBuild
                     new Vector3(2800f, 1200f, 1200f), 8f);
                 PlaceRibbon(aurora, "Ribbon_2", "aurora_ribbon_c", Dir(337f, 66f) * 4100f,
                     new Vector3(2400f, 800f, 1000f), 337f);
+                // Deeper pair pulls the display down toward the horizon band, where a
+                // horizon-framed night camera actually sees it, and layers parallax.
+                PlaceRibbon(aurora, "Ribbon_3", "aurora_ribbon_a", Dir(322f, 44f) * 4400f,
+                    new Vector3(3800f, 1300f, 1300f), 322f);
+                PlaceRibbon(aurora, "Ribbon_4", "aurora_ribbon_b", Dir(21f, 50f) * 4500f,
+                    new Vector3(3100f, 1500f, 1200f), 21f);
 
                 SetLayerRecursive(root, SkyObjectLayer);
                 Forge.EnsureFolder("Assets/Prefabs/Sky");
@@ -890,6 +977,93 @@ namespace Tarsiege.EditorBuild
             {
                 UnityEngine.Object.DestroyImmediate(root);
             }
+        }
+
+        /// <summary>
+        /// Billboard cloud field: ~26 sprite quads on a wide ring around the rig,
+        /// 900-2300 m up, 260-720 m across, each pointing at one of the four atlas
+        /// cells. All four verts of a quad sit at the cloud CENTER; TEXCOORD1
+        /// carries the corner offset the shader expands along the view axes.
+        /// Deterministic layout (fixed seed) with a clear lane straight overhead so
+        /// jetpack apex views keep open sky.
+        /// </summary>
+        static void AddCloudSprites(GameObject parent)
+        {
+            var rng = new System.Random(6202);
+            var v = new List<Vector3>();
+            var uv = new List<Vector2>();
+            var corner = new List<Vector2>();
+            var t = new List<int>();
+            // 22 cloud MASSES, each 2-4 overlapping quads: overlap is what breaks
+            // the single-sprite lenticular-UFO silhouette into cumulus complexity.
+            const int Masses = 22;
+            var centers = new List<Vector3>();
+            var widths = new List<float>();
+            for (int m = 0; m < Masses; m++)
+            {
+                float az = (m / (float)Masses) * Mathf.PI * 2f
+                           + (float)rng.NextDouble() * 0.55f;
+                float dist = 1400f + (float)rng.NextDouble() * 2600f;
+                float alt = 850f + (float)rng.NextDouble() * 1500f;
+                var baseC = new Vector3(Mathf.Sin(az) * dist, alt, Mathf.Cos(az) * dist);
+                float baseW = 420f + (float)rng.NextDouble() * 620f;
+                int puffs = 2 + rng.Next(3);
+                for (int q = 0; q < puffs; q++)
+                {
+                    float off = q == 0 ? 0f : (0.28f + 0.25f * (float)rng.NextDouble());
+                    float side = rng.Next(2) == 0 ? -1f : 1f;
+                    var c = baseC + new Vector3(
+                        Mathf.Cos(az) * off * baseW * side,
+                        ((float)rng.NextDouble() - 0.35f) * baseW * 0.16f,
+                        -Mathf.Sin(az) * off * baseW * side);
+                    centers.Add(c);
+                    widths.Add(baseW * (q == 0 ? 1f : 0.55f + 0.3f * (float)rng.NextDouble()));
+                }
+            }
+            for (int i = 0; i < centers.Count; i++)
+            {
+                Vector3 center = centers[i];
+                float w = widths[i];
+                float h = w * (0.42f + (float)rng.NextDouble() * 0.2f);
+                int cell = rng.Next(4);
+                float u0 = (cell % 2) * 0.5f, v0 = (cell / 2) * 0.5f;
+                int b = v.Count;
+                for (int c = 0; c < 4; c++) v.Add(center);
+                uv.Add(new Vector2(u0, v0));
+                uv.Add(new Vector2(u0 + 0.5f, v0));
+                uv.Add(new Vector2(u0, v0 + 0.5f));
+                uv.Add(new Vector2(u0 + 0.5f, v0 + 0.5f));
+                corner.Add(new Vector2(-w * 0.5f, -h * 0.5f));
+                corner.Add(new Vector2(w * 0.5f, -h * 0.5f));
+                corner.Add(new Vector2(-w * 0.5f, h * 0.5f));
+                corner.Add(new Vector2(w * 0.5f, h * 0.5f));
+                t.Add(b); t.Add(b + 2); t.Add(b + 3);
+                t.Add(b); t.Add(b + 3); t.Add(b + 1);
+            }
+            var mesh = new Mesh { name = "sky_cloud_sprites" };
+            mesh.SetVertices(v);
+            mesh.SetUVs(0, uv);
+            mesh.SetUVs(1, corner);
+            mesh.SetTriangles(t, 0);
+            // Bounds must span the whole ring or the camera-anchored field culls.
+            mesh.bounds = new Bounds(Vector3.zero, new Vector3(9000f, 5200f, 9000f));
+            Forge.CreateAsset(mesh, MeshDir + "sky_cloud_sprites.asset");
+
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(MatDir + "M_Clouds.mat");
+            if (mat == null)
+            {
+                Debug.LogWarning("[SkyForge] M_Clouds missing; cloud sprites skipped.");
+                return;
+            }
+            var go = new GameObject("CloudDome");
+            go.transform.SetParent(parent.transform, false);
+            go.AddComponent<MeshFilter>().sharedMesh =
+                AssetDatabase.LoadAssetAtPath<Mesh>(MeshDir + "sky_cloud_sprites.asset");
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = mat;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+            mr.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
         }
 
         /// <summary>

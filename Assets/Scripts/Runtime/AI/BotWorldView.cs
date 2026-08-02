@@ -166,13 +166,14 @@ namespace Tarsiege
             return true;
         }
 
-        /// <summary>Refreshes perception. Called at the brain's think rate, not per frame.</summary>
-        public void Refresh()
+        /// <summary>Refreshes perception. Called at the brain's think rate, not per frame.
+        /// The clock arrives as an argument (the brain already holds it) rather than
+        /// being read again here — one wall-clock read per frame, in the director.</summary>
+        public void Refresh(float now)
         {
             Vector3 eye = _self.cameraRig != null
                 ? _self.cameraRig.position
                 : MyPosition + Vector3.up * 1.7f;
-            float now = Time.time;
 
             var targets = RegistryOf<TargetableEntity>.Items;
             for (int i = 0; i < targets.Count; i++)
@@ -210,5 +211,10 @@ namespace Tarsiege
         }
 
         static readonly List<TargetableEntity> s_Expired = new List<TargetableEntity>(8);
+
+        // Domain reload is disabled; a TickScratch list must not carry entries
+        // from one play session into the next (StaticResetTests).
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() => s_Expired.Clear();
     }
 }

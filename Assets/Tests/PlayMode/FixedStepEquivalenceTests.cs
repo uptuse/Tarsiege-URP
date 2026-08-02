@@ -33,7 +33,7 @@ namespace Tarsiege.Tests
             var go = new GameObject(name) { layer = GameLayers.Player };
             go.transform.position = position;
             go.AddComponent<CharacterController>();
-            go.AddComponent<GroundProbe>();
+            go.AddComponent<GroundProbe>().BindWorldQuery(new OfflineWorldQuery());
             EnergyPool energy = go.AddComponent<EnergyPool>();
             PlayerMotor motor = go.AddComponent<PlayerMotor>();
             motor.ApplyArmor(armor);

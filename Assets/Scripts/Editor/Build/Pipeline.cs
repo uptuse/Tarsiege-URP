@@ -37,6 +37,18 @@ namespace Tarsiege.EditorBuild
         public static void BakeVfxTextures() => Guard(VfxTextureBaker.Run);
         public static void ForgeAudio() => Guard(AudioForge.Run);
         public static void ForgeSky() => Guard(SkyForge.Run);
+        /// <summary>Curated Fab-export packs (rock kit wave 1) from ThirdPartyStaging/Fab.</summary>
+        public static void ForgeFab() => Guard(FabForge.Run);
+        /// <summary>Hero cliff/mesa placement + terrain basemap distance fix.</summary>
+        public static void ForgeHeroRocks() => Guard(HeroRockForge.Run);
+        /// <summary>CGPitbull ship visuals onto vehicle rigs + Sparrow/R35 vehicles.</summary>
+        public static void ForgeShipVisuals() => Guard(ShipVisualForge.Run);
+        /// <summary>Brutalist kit dressing on both bases (towers, pillars, skyline).</summary>
+        public static void ForgeBaseDress() => Guard(BaseDressForge.Run);
+        /// <summary>Particle Pack / War FX payloads into the pooled FX prefabs.</summary>
+        public static void ForgeVfxSwap() => Guard(VfxSwapForge.Run);
+        /// <summary>Looped exhaust flames on every vehicle thrust node.</summary>
+        public static void ForgeExhaustFx() => Guard(ExhaustFxForge.Run);
         public static void ForgeMeshes() => Guard(MeshForge.Run);
         public static void ForgeGameAssets() => Guard(AssetForge.Run);
         /// <summary>Third-party attribution → Resources asset + THIRD_PARTY.md. Cheap; run before any commit that adds a third-party source.</summary>

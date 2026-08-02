@@ -36,6 +36,12 @@ namespace Tarsiege.Tests
             _player = Object.Instantiate(prefab, new Vector3(0f, 2f, 0f), Quaternion.identity);
             _avatar = _player.GetComponent<PlayerAvatar>();
             Assert.IsNotNull(_avatar, "Player prefab has no PlayerAvatar.");
+
+            // The forged prefab carries a GroundProbe but nothing binds it outside a
+            // session (RespawnManager / SimulationHostBootstrap do that at runtime), and
+            // the probe is fail-closed — unbound, every motor tick throws.
+            var probe = _player.GetComponent<GroundProbe>();
+            if (probe != null) probe.BindWorldQuery(new OfflineWorldQuery());
         }
 
         [TearDown]

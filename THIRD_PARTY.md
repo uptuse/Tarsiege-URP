@@ -20,27 +20,58 @@ actually survive — one for source distribution, one for the shipped build.
 |---|---|---|---|---|
 | Unity 6 (6000.5.3f1) | Unity Technologies | Unity Editor Software Terms | — | — |
 | Netcode for GameObjects 2.11, Transport 6.5, Cinemachine 3.1.7, Input System 1.19, ProBuilder 6.1.2, Animation Rigging 1.4.1 | Unity Technologies | Unity Companion License | — | — |
+| Fab environment kits (Paradise Island, Red Echo, SF Brutalist City, Sci-Fi Flying Cargo Ship, Asteroid Base, Sci-Fi Hideout) | Fab marketplace publisher (single-publisher stylized PBR series) | Fab Standard License | — | — |
 | Sci Fi Game UI Collection FREE Version | SunGraphica | CC BY 4.0 | `Assets/Resources/UI/Skin` | yes |
 | Poly Haven texture and model library | Poly Haven | CC0 1.0 | `Assets/Textures` | no — refetch |
 | ambientCG materials (Metal031, Metal049A, Plastic006) | ambientCG | CC0 1.0 | `Assets/ThirdParty/Textures/Weapons/ambientcg` | no — refetch |
 | FPS Sample | Unity Technologies | Unity Companion License | `Assets/ThirdParty/FPSSample` | no — refetch |
 | Sci-Fi Trooper character | Unknown — not recorded in this repository | Unverified | `Assets/ThirdParty/SciFiTrooper` | no — refetch |
 | Sci-Fi Robot Characters Pack | FaxLab3D | Unverified | `Assets/FaxLab3D` | no — refetch |
+| amk-48-lazer-gun | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/amk-48-lazer-gun/amk-48-lazer-gun.fbx` | no — refetch |
+| bloodsport-gun | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/bloodsport-gun/Bloodsport gun.fbx` | no — refetch |
 | Buster Drone | LaVADraGoN | CC-BY-4.0 | `Assets/ThirdParty/Weapons/buster-drone/BusterDrone.fbx` | no — refetch |
 | Cyberpunk Drone Concept Design | Berk Gedik | CC-BY-4.0 | `Assets/ThirdParty/Weapons/cyberpunk-drone-concept-design/model.dae` | no — refetch |
-| Heavy Assault Rifle | valerij1987 | CC-BY-4.0 | `Assets/ThirdParty/Weapons/heavy-assault-rifle/U-Rifle_Final_3_Sketchfab_Slitij.blend` | no — refetch |
+| free-fire-cobra-mp40-gun | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/free-fire-cobra-mp40-gun/mp40.obj` | no — refetch |
+| futuristic-sub-machine-gun | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/futuristic-sub-machine-gun/fustric submachine gun.obj` | no — refetch |
+| Gearbox (Propeller Turbine) | T-FLEX CAD ST (Free) | CC-BY-4.0 | `Assets/ThirdParty/Weapons/gearbox-propeller-turbine/Gearbox (Propeller Turbine).obj` | no — refetch |
+| glorious-blaze-krm | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/glorious-blaze-krm/glorious-blaze-krm.fbx` | no — refetch |
+| gun-repulzer | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/gun-repulzer/model.dae` | no — refetch |
+| gun12 | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/gun12/gun12.fbx` | no — refetch |
+| Heavy Assault Rifle | valerij1987 | CC-BY-4.0 | `Assets/ThirdParty/Weapons/heavy-assault-rifle/heavy-assault-rifle.fbx` | no — refetch |
 | Heavy VTOL gunship | Kai Xiang | CC-BY-4.0 | `Assets/ThirdParty/Weapons/heavy-vtol-gunship/luftpanzer.fbx` | no — refetch |
 | Jawbone SciFi submachine gun  - game model study | ViniRock | CC-BY-4.0 | `Assets/ThirdParty/Weapons/jawbone-scifi-submachine-gun-game-model-study/01_JawBone_18_lowpolly.obj` | no — refetch |
+| launcher-x | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/launcher-x/model.dae` | no — refetch |
 | Mech Drone | Willy Decarpentrie | CC-BY-4.0 | `Assets/ThirdParty/Weapons/mech-drone/Drone.FBX` | no — refetch |
 | mech M-6k | Comrade1280 | CC-BY-4.0 | `Assets/ThirdParty/Weapons/mech-m-6k/93d43cf18ad5406ba0176c9fae7d4927.fbx` | no — refetch |
+| mim-23-hawk-sam-air-defence-system-game-ready | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/mim-23-hawk-sam-air-defence-system-game-ready/Mim23Hawk_posed.fbx` | no — refetch |
+| nexus-rail-gun | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/nexus-rail-gun/Elite_Rail_Gun.fbx` | no — refetch |
 | P-64 Ferret | Hangar.b.productions | CC-BY-4.0 | `Assets/ThirdParty/Weapons/p-64-ferret/Ferret_bundled.obj` | no — refetch |
+| rail-gun | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/rail-gun/model.dae` | no — refetch |
+| renegade-rail-gun | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/renegade-rail-gun/Elite_Rail_Gun.fbx` | no — refetch |
+| repeater-radio-tower-updated | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/repeater-radio-tower-updated/RelayTower.FBX` | no — refetch |
+| retro-proj | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/retro-proj/retro-proj.fbx` | no — refetch |
+| rifle-gun | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/rifle-gun/rifle-gun.fbx` | no — refetch |
+| rocket-turret-and-machine-gun-turret-rig-free | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/rocket-turret-and-machine-gun-turret-rig-free/rocket turret and machine gun turret.fbx` | no — refetch |
 | S2WT "Kamdo" (Industrial Divinities) | Hansalex | CC-BY-4.0 | `Assets/ThirdParty/Weapons/s2wt-kamdo-industrial-divinities/S2WT-E___Scene_4_sketchfub.fbx` | no — refetch |
 | Sci-Fi Camera Drone | 3dsofsan | CC-BY-4.0 | `Assets/ThirdParty/Weapons/sci-fi-camera-drone/Drone_Sketchfab.fbx` | no — refetch |
+| sci-fi-fusion-plasma-gun | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/sci-fi-fusion-plasma-gun/Low_Poly_Tris.fbx` | no — refetch |
+| sci-fi-gun | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/sci-fi-gun/Sci-fi Gun.fbx` | no — refetch |
+| sci-fi-gun-2 | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/sci-fi-gun-2/model.dae` | no — refetch |
+| sci-fi-gun-3 | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/sci-fi-gun-3/gun.fbx` | no — refetch |
+| sci-fi-m254-gun-high-poly | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/sci-fi-m254-gun-high-poly/sci fi m254 gun - high poly.obj` | no — refetch |
+| Sci-Fi Shield Generator | rivetech | CC-BY-4.0 | `Assets/ThirdParty/Weapons/sci-fi-shield-generator/ShieldGeneratorAnimated.fbx` | no — refetch |
 | Sci-FI Sniper Rifle | Matija Švaco | CC-BY-4.0 | `Assets/ThirdParty/Weapons/sci-fi-sniper-rifle/sniperTSR.fbx` | no — refetch |
 | Sci-Fi Space Station: Rotor Nexus | rivetech | CC-BY-4.0 | `Assets/ThirdParty/Weapons/sci-fi-space-station-rotor-nexus/SpaceStation_RotorNexus.fbx` | no — refetch |
+| sci-fi-weapon-gameready-gun-rifle | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/sci-fi-weapon-gameready-gun-rifle/sci-fi-weapon-gameready-gun-rifle.fbx` | no — refetch |
 | Scifi Futuristic Gun, Weapon 3D Model | ezugi | CC-BY-4.0 | `Assets/ThirdParty/Weapons/scifi-futuristic-gun-weapon-3d-model/Scifi-Gun.fbx` | no — refetch |
+| SciFi Reactor Core | iedalton | CC-BY-4.0 | `Assets/ThirdParty/Weapons/scifi-reactor-core/model.dae` | no — refetch |
 | Semi sci fi assault rifle free | CharacterZone | CC-BY-4.0 | `Assets/ThirdParty/Weapons/semi-sci-fi-assault-rifle-free/Test low.FBX` | no — refetch |
+| taitanfall2-gun | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/taitanfall2-gun/taitanfall2-gun.fbx` | no — refetch |
+| tech-gun | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/tech-gun/tech-gun.fbx` | no — refetch |
 | Turbine | Turbofan Engine | Jet Engine | blenderbirb | CC-BY-4.0 | `Assets/ThirdParty/Weapons/turbine-turbofan-engine-jet-engine/turbine-01.obj` | no — refetch |
+| vesper-burst-fire-machine-gun-marine-edition | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/vesper-burst-fire-machine-gun-marine-edition/fecc38d3603248c8a5901374b6deb11e.fbx.fbx` | no — refetch |
+| viperfang-blaster-gun | Unknown — not recorded in the download | Unverified | `Assets/ThirdParty/Weapons/viperfang-blaster-gun/model.dae` | no — refetch |
+| XGS-1000 'Schnell Geist' | Vaportrash | CC-BY-4.0 | `Assets/ThirdParty/Weapons/xgs-1000-schnell-geist/XGS-1000 Schnell Geist v2.obj` | no — refetch |
 
 ## Required attribution
 
@@ -74,6 +105,14 @@ actually survive — one for source distribution, one for the shipped build.
 
 - Licence: CC-BY-4.0 — <http://creativecommons.org/licenses/by/4.0/>
 - Source and licence of record: <https://sketchfab.com/3d-models/cyberpunk-drone-concept-design-09e7406fc76248a2866209025588dad0>
+- Provides: Weapon model.
+
+### Gearbox (Propeller Turbine)
+
+> This work is based on "Gearbox (Propeller Turbine)" (https://sketchfab.com/3d-models/gearbox-propeller-turbine-9c5f775f4c4b447496c9846ce7638b4b) by T-FLEX CAD ST (Free) (https://sketchfab.com/tflexcad) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+- Licence: CC-BY-4.0 — <http://creativecommons.org/licenses/by/4.0/>
+- Source and licence of record: <https://sketchfab.com/3d-models/gearbox-propeller-turbine-9c5f775f4c4b447496c9846ce7638b4b>
 - Provides: Weapon model.
 
 ### Heavy Assault Rifle
@@ -140,6 +179,14 @@ actually survive — one for source distribution, one for the shipped build.
 - Source and licence of record: <https://sketchfab.com/3d-models/sci-fi-camera-drone-3dbf07385d1b471a96dce6de6cba97d6>
 - Provides: Weapon model.
 
+### Sci-Fi Shield Generator
+
+> This work is based on "Sci-Fi Shield Generator" (https://sketchfab.com/3d-models/sci-fi-shield-generator-e69f4eeaf4034cd2aee03b89396d1882) by rivetech (https://sketchfab.com/rivetech) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+- Licence: CC-BY-4.0 — <http://creativecommons.org/licenses/by/4.0/>
+- Source and licence of record: <https://sketchfab.com/3d-models/sci-fi-shield-generator-e69f4eeaf4034cd2aee03b89396d1882>
+- Provides: Weapon model.
+
 ### Sci-FI Sniper Rifle
 
 > This work is based on "Sci-FI Sniper Rifle" (https://sketchfab.com/3d-models/sci-fi-sniper-rifle-2d1bef3aa9ae47c5aee26cc3f032ab31) by Matija Švaco (https://sketchfab.com/svacomatija) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
@@ -164,6 +211,14 @@ actually survive — one for source distribution, one for the shipped build.
 - Source and licence of record: <https://sketchfab.com/3d-models/scifi-futuristic-gun-weapon-3d-model-8c46bb5f69ee4428a03d6279d4cb1aca>
 - Provides: Weapon model.
 
+### SciFi Reactor Core
+
+> This work is based on "SciFi Reactor Core" (https://sketchfab.com/3d-models/scifi-reactor-core-b3fe00d6b73841a0b6b3a288efc03668) by iedalton (https://sketchfab.com/iedalton) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+- Licence: CC-BY-4.0 — <http://creativecommons.org/licenses/by/4.0/>
+- Source and licence of record: <https://sketchfab.com/3d-models/scifi-reactor-core-b3fe00d6b73841a0b6b3a288efc03668>
+- Provides: Weapon model.
+
 ### Semi sci fi assault rifle free
 
 > This work is based on "Semi sci fi assault rifle free" (https://sketchfab.com/3d-models/semi-sci-fi-assault-rifle-free-56904ba019464beaa8c106f53769fda6) by CharacterZone (https://sketchfab.com/CharacterZone) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
@@ -180,6 +235,14 @@ actually survive — one for source distribution, one for the shipped build.
 - Source and licence of record: <https://sketchfab.com/3d-models/turbine-turbofan-engine-jet-engine-74c6aceed86b4a41aaad3b93afc3e262>
 - Provides: Weapon model.
 
+### XGS-1000 'Schnell Geist'
+
+> This work is based on "XGS-1000 'Schnell Geist'" (https://sketchfab.com/3d-models/xgs-1000-schnell-geist-844ff0b32ff24cffb1c523fcd03f1edc) by Vaportrash (https://sketchfab.com/vaportrash) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+
+- Licence: CC-BY-4.0 — <http://creativecommons.org/licenses/by/4.0/>
+- Source and licence of record: <https://sketchfab.com/3d-models/xgs-1000-schnell-geist-844ff0b32ff24cffb1c523fcd03f1edc>
+- Provides: Weapon model.
+
 ## Unverified licences — action required
 
 Nothing in this repository records the licence for the following. Both
@@ -189,6 +252,32 @@ from the original purchase or download page and filled in at
 
 - **Sci-Fi Trooper character** (Unknown — not recorded in this repository) — `Assets/ThirdParty/SciFiTrooper`
 - **Sci-Fi Robot Characters Pack** (FaxLab3D) — `Assets/FaxLab3D`
+- **amk-48-lazer-gun** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/amk-48-lazer-gun/amk-48-lazer-gun.fbx`
+- **bloodsport-gun** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/bloodsport-gun/Bloodsport gun.fbx`
+- **free-fire-cobra-mp40-gun** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/free-fire-cobra-mp40-gun/mp40.obj`
+- **futuristic-sub-machine-gun** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/futuristic-sub-machine-gun/fustric submachine gun.obj`
+- **glorious-blaze-krm** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/glorious-blaze-krm/glorious-blaze-krm.fbx`
+- **gun-repulzer** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/gun-repulzer/model.dae`
+- **gun12** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/gun12/gun12.fbx`
+- **launcher-x** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/launcher-x/model.dae`
+- **mim-23-hawk-sam-air-defence-system-game-ready** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/mim-23-hawk-sam-air-defence-system-game-ready/Mim23Hawk_posed.fbx`
+- **nexus-rail-gun** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/nexus-rail-gun/Elite_Rail_Gun.fbx`
+- **rail-gun** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/rail-gun/model.dae`
+- **renegade-rail-gun** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/renegade-rail-gun/Elite_Rail_Gun.fbx`
+- **repeater-radio-tower-updated** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/repeater-radio-tower-updated/RelayTower.FBX`
+- **retro-proj** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/retro-proj/retro-proj.fbx`
+- **rifle-gun** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/rifle-gun/rifle-gun.fbx`
+- **rocket-turret-and-machine-gun-turret-rig-free** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/rocket-turret-and-machine-gun-turret-rig-free/rocket turret and machine gun turret.fbx`
+- **sci-fi-fusion-plasma-gun** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/sci-fi-fusion-plasma-gun/Low_Poly_Tris.fbx`
+- **sci-fi-gun** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/sci-fi-gun/Sci-fi Gun.fbx`
+- **sci-fi-gun-2** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/sci-fi-gun-2/model.dae`
+- **sci-fi-gun-3** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/sci-fi-gun-3/gun.fbx`
+- **sci-fi-m254-gun-high-poly** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/sci-fi-m254-gun-high-poly/sci fi m254 gun - high poly.obj`
+- **sci-fi-weapon-gameready-gun-rifle** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/sci-fi-weapon-gameready-gun-rifle/sci-fi-weapon-gameready-gun-rifle.fbx`
+- **taitanfall2-gun** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/taitanfall2-gun/taitanfall2-gun.fbx`
+- **tech-gun** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/tech-gun/tech-gun.fbx`
+- **vesper-burst-fire-machine-gun-marine-edition** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/vesper-burst-fire-machine-gun-marine-edition/fecc38d3603248c8a5901374b6deb11e.fbx.fbx`
+- **viperfang-blaster-gun** (Unknown — not recorded in the download) — `Assets/ThirdParty/Weapons/viperfang-blaster-gun/model.dae`
 
 ## Restoring third-party content on a clean clone
 

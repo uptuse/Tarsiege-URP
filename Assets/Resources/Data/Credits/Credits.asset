@@ -42,6 +42,21 @@ MonoBehaviour:
     licenseVerified: 1
     assetPath: 
     redistributable: 0
+  - id: fab-environment-kits
+    section: 1
+    title: Fab environment kits (Paradise Island, Red Echo, SF Brutalist City, Sci-Fi
+      Flying Cargo Ship, Asteroid Base, Sci-Fi Hideout)
+    author: Fab marketplace publisher (single-publisher stylized PBR series)
+    role: Hero cliffs and mesa rocks, brutalist base structure kit, cargo flyover
+      ship, outpost modules and generator-hall interior props.
+    license: Fab Standard License
+    licenseUrl: https://www.fab.com/eula
+    sourceUrl: https://www.fab.com/
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 1
+    assetPath: 
+    redistributable: 1
   - id: sungraphica
     section: 1
     title: Sci Fi Game UI Collection FREE Version
@@ -122,6 +137,32 @@ MonoBehaviour:
     licenseVerified: 0
     assetPath: Assets/FaxLab3D
     redistributable: 0
+  - id: weapon-amk-48-lazer-gun
+    section: 1
+    title: amk-48-lazer-gun
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/amk-48-lazer-gun/amk-48-lazer-gun.fbx
+    redistributable: 0
+  - id: weapon-bloodsport-gun
+    section: 1
+    title: bloodsport-gun
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/bloodsport-gun/Bloodsport gun.fbx
+    redistributable: 0
   - id: weapon-buster-drone
     section: 1
     title: Buster Drone
@@ -150,6 +191,88 @@ MonoBehaviour:
     licenseVerified: 1
     assetPath: Assets/ThirdParty/Weapons/cyberpunk-drone-concept-design/model.dae
     redistributable: 0
+  - id: weapon-free-fire-cobra-mp40-gun
+    section: 1
+    title: free-fire-cobra-mp40-gun
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/free-fire-cobra-mp40-gun/mp40.obj
+    redistributable: 0
+  - id: weapon-futuristic-sub-machine-gun
+    section: 1
+    title: futuristic-sub-machine-gun
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/futuristic-sub-machine-gun/fustric submachine
+      gun.obj
+    redistributable: 0
+  - id: weapon-gearbox-propeller-turbine
+    section: 1
+    title: Gearbox (Propeller Turbine)
+    author: T-FLEX CAD ST (Free)
+    role: Weapon model.
+    license: CC-BY-4.0
+    licenseUrl: http://creativecommons.org/licenses/by/4.0/
+    sourceUrl: https://sketchfab.com/3d-models/gearbox-propeller-turbine-9c5f775f4c4b447496c9846ce7638b4b
+    attribution: This work is based on "Gearbox (Propeller Turbine)" (https://sketchfab.com/3d-models/gearbox-propeller-turbine-9c5f775f4c4b447496c9846ce7638b4b)
+      by T-FLEX CAD ST (Free) (https://sketchfab.com/tflexcad) licensed under CC-BY-4.0
+      (http://creativecommons.org/licenses/by/4.0/)
+    requiresAttribution: 1
+    licenseVerified: 1
+    assetPath: Assets/ThirdParty/Weapons/gearbox-propeller-turbine/Gearbox (Propeller
+      Turbine).obj
+    redistributable: 0
+  - id: weapon-glorious-blaze-krm
+    section: 1
+    title: glorious-blaze-krm
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/glorious-blaze-krm/glorious-blaze-krm.fbx
+    redistributable: 0
+  - id: weapon-gun-repulzer
+    section: 1
+    title: gun-repulzer
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/gun-repulzer/model.dae
+    redistributable: 0
+  - id: weapon-gun12
+    section: 1
+    title: gun12
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/gun12/gun12.fbx
+    redistributable: 0
   - id: weapon-heavy-assault-rifle
     section: 1
     title: Heavy Assault Rifle
@@ -163,7 +286,7 @@ MonoBehaviour:
       (http://creativecommons.org/licenses/by/4.0/)
     requiresAttribution: 1
     licenseVerified: 1
-    assetPath: Assets/ThirdParty/Weapons/heavy-assault-rifle/U-Rifle_Final_3_Sketchfab_Slitij.blend
+    assetPath: Assets/ThirdParty/Weapons/heavy-assault-rifle/heavy-assault-rifle.fbx
     redistributable: 0
   - id: weapon-heavy-vtol-gunship
     section: 1
@@ -195,6 +318,19 @@ MonoBehaviour:
     licenseVerified: 1
     assetPath: Assets/ThirdParty/Weapons/jawbone-scifi-submachine-gun-game-model-study/01_JawBone_18_lowpolly.obj
     redistributable: 0
+  - id: weapon-launcher-x
+    section: 1
+    title: launcher-x
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/launcher-x/model.dae
+    redistributable: 0
   - id: weapon-mech-drone
     section: 1
     title: Mech Drone
@@ -225,6 +361,32 @@ MonoBehaviour:
     licenseVerified: 1
     assetPath: Assets/ThirdParty/Weapons/mech-m-6k/93d43cf18ad5406ba0176c9fae7d4927.fbx
     redistributable: 0
+  - id: weapon-mim-23-hawk-sam-air-defence-system-game-ready
+    section: 1
+    title: mim-23-hawk-sam-air-defence-system-game-ready
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/mim-23-hawk-sam-air-defence-system-game-ready/Mim23Hawk_posed.fbx
+    redistributable: 0
+  - id: weapon-nexus-rail-gun
+    section: 1
+    title: nexus-rail-gun
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/nexus-rail-gun/Elite_Rail_Gun.fbx
+    redistributable: 0
   - id: weapon-p-64-ferret
     section: 1
     title: P-64 Ferret
@@ -239,6 +401,85 @@ MonoBehaviour:
     requiresAttribution: 1
     licenseVerified: 1
     assetPath: Assets/ThirdParty/Weapons/p-64-ferret/Ferret_bundled.obj
+    redistributable: 0
+  - id: weapon-rail-gun
+    section: 1
+    title: rail-gun
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/rail-gun/model.dae
+    redistributable: 0
+  - id: weapon-renegade-rail-gun
+    section: 1
+    title: renegade-rail-gun
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/renegade-rail-gun/Elite_Rail_Gun.fbx
+    redistributable: 0
+  - id: weapon-repeater-radio-tower-updated
+    section: 1
+    title: repeater-radio-tower-updated
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/repeater-radio-tower-updated/RelayTower.FBX
+    redistributable: 0
+  - id: weapon-retro-proj
+    section: 1
+    title: retro-proj
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/retro-proj/retro-proj.fbx
+    redistributable: 0
+  - id: weapon-rifle-gun
+    section: 1
+    title: rifle-gun
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/rifle-gun/rifle-gun.fbx
+    redistributable: 0
+  - id: weapon-rocket-turret-and-machine-gun-turret-rig-free
+    section: 1
+    title: rocket-turret-and-machine-gun-turret-rig-free
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/rocket-turret-and-machine-gun-turret-rig-free/rocket
+      turret and machine gun turret.fbx
     redistributable: 0
   - id: weapon-s2wt-kamdo-industrial-divinities
     section: 1
@@ -267,6 +508,86 @@ MonoBehaviour:
     requiresAttribution: 1
     licenseVerified: 1
     assetPath: Assets/ThirdParty/Weapons/sci-fi-camera-drone/Drone_Sketchfab.fbx
+    redistributable: 0
+  - id: weapon-sci-fi-fusion-plasma-gun
+    section: 1
+    title: sci-fi-fusion-plasma-gun
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/sci-fi-fusion-plasma-gun/Low_Poly_Tris.fbx
+    redistributable: 0
+  - id: weapon-sci-fi-gun
+    section: 1
+    title: sci-fi-gun
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/sci-fi-gun/Sci-fi Gun.fbx
+    redistributable: 0
+  - id: weapon-sci-fi-gun-2
+    section: 1
+    title: sci-fi-gun-2
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/sci-fi-gun-2/model.dae
+    redistributable: 0
+  - id: weapon-sci-fi-gun-3
+    section: 1
+    title: sci-fi-gun-3
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/sci-fi-gun-3/gun.fbx
+    redistributable: 0
+  - id: weapon-sci-fi-m254-gun-high-poly
+    section: 1
+    title: sci-fi-m254-gun-high-poly
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/sci-fi-m254-gun-high-poly/sci fi m254 gun
+      - high poly.obj
+    redistributable: 0
+  - id: weapon-sci-fi-shield-generator
+    section: 1
+    title: Sci-Fi Shield Generator
+    author: rivetech
+    role: Weapon model.
+    license: CC-BY-4.0
+    licenseUrl: http://creativecommons.org/licenses/by/4.0/
+    sourceUrl: https://sketchfab.com/3d-models/sci-fi-shield-generator-e69f4eeaf4034cd2aee03b89396d1882
+    attribution: This work is based on "Sci-Fi Shield Generator" (https://sketchfab.com/3d-models/sci-fi-shield-generator-e69f4eeaf4034cd2aee03b89396d1882)
+      by rivetech (https://sketchfab.com/rivetech) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+    requiresAttribution: 1
+    licenseVerified: 1
+    assetPath: Assets/ThirdParty/Weapons/sci-fi-shield-generator/ShieldGeneratorAnimated.fbx
     redistributable: 0
   - id: weapon-sci-fi-sniper-rifle
     section: 1
@@ -297,6 +618,19 @@ MonoBehaviour:
     licenseVerified: 1
     assetPath: Assets/ThirdParty/Weapons/sci-fi-space-station-rotor-nexus/SpaceStation_RotorNexus.fbx
     redistributable: 0
+  - id: weapon-sci-fi-weapon-gameready-gun-rifle
+    section: 1
+    title: sci-fi-weapon-gameready-gun-rifle
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/sci-fi-weapon-gameready-gun-rifle/sci-fi-weapon-gameready-gun-rifle.fbx
+    redistributable: 0
   - id: weapon-scifi-futuristic-gun-weapon-3d-model
     section: 1
     title: Scifi Futuristic Gun, Weapon 3D Model
@@ -310,6 +644,20 @@ MonoBehaviour:
     requiresAttribution: 1
     licenseVerified: 1
     assetPath: Assets/ThirdParty/Weapons/scifi-futuristic-gun-weapon-3d-model/Scifi-Gun.fbx
+    redistributable: 0
+  - id: weapon-scifi-reactor-core
+    section: 1
+    title: SciFi Reactor Core
+    author: iedalton
+    role: Weapon model.
+    license: CC-BY-4.0
+    licenseUrl: http://creativecommons.org/licenses/by/4.0/
+    sourceUrl: https://sketchfab.com/3d-models/scifi-reactor-core-b3fe00d6b73841a0b6b3a288efc03668
+    attribution: This work is based on "SciFi Reactor Core" (https://sketchfab.com/3d-models/scifi-reactor-core-b3fe00d6b73841a0b6b3a288efc03668)
+      by iedalton (https://sketchfab.com/iedalton) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+    requiresAttribution: 1
+    licenseVerified: 1
+    assetPath: Assets/ThirdParty/Weapons/scifi-reactor-core/model.dae
     redistributable: 0
   - id: weapon-semi-sci-fi-assault-rifle-free
     section: 1
@@ -326,6 +674,32 @@ MonoBehaviour:
     licenseVerified: 1
     assetPath: Assets/ThirdParty/Weapons/semi-sci-fi-assault-rifle-free/Test low.FBX
     redistributable: 0
+  - id: weapon-taitanfall2-gun
+    section: 1
+    title: taitanfall2-gun
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/taitanfall2-gun/taitanfall2-gun.fbx
+    redistributable: 0
+  - id: weapon-tech-gun
+    section: 1
+    title: tech-gun
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/tech-gun/tech-gun.fbx
+    redistributable: 0
   - id: weapon-turbine-turbofan-engine-jet-engine
     section: 1
     title: Turbine | Turbofan Engine | Jet Engine
@@ -340,4 +714,45 @@ MonoBehaviour:
     requiresAttribution: 1
     licenseVerified: 1
     assetPath: Assets/ThirdParty/Weapons/turbine-turbofan-engine-jet-engine/turbine-01.obj
+    redistributable: 0
+  - id: weapon-vesper-burst-fire-machine-gun-marine-edition
+    section: 1
+    title: vesper-burst-fire-machine-gun-marine-edition
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/vesper-burst-fire-machine-gun-marine-edition/fecc38d3603248c8a5901374b6deb11e.fbx.fbx
+    redistributable: 0
+  - id: weapon-viperfang-blaster-gun
+    section: 1
+    title: viperfang-blaster-gun
+    author: "Unknown \u2014 not recorded in the download"
+    role: Weapon model.
+    license: Unverified
+    licenseUrl: 
+    sourceUrl: 
+    attribution: 
+    requiresAttribution: 0
+    licenseVerified: 0
+    assetPath: Assets/ThirdParty/Weapons/viperfang-blaster-gun/model.dae
+    redistributable: 0
+  - id: weapon-xgs-1000-schnell-geist
+    section: 1
+    title: XGS-1000 'Schnell Geist'
+    author: Vaportrash
+    role: Weapon model.
+    license: CC-BY-4.0
+    licenseUrl: http://creativecommons.org/licenses/by/4.0/
+    sourceUrl: https://sketchfab.com/3d-models/xgs-1000-schnell-geist-844ff0b32ff24cffb1c523fcd03f1edc
+    attribution: This work is based on "XGS-1000 'Schnell Geist'" (https://sketchfab.com/3d-models/xgs-1000-schnell-geist-844ff0b32ff24cffb1c523fcd03f1edc)
+      by Vaportrash (https://sketchfab.com/vaportrash) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+    requiresAttribution: 1
+    licenseVerified: 1
+    assetPath: Assets/ThirdParty/Weapons/xgs-1000-schnell-geist/XGS-1000 Schnell
+      Geist v2.obj
     redistributable: 0

@@ -106,6 +106,17 @@ namespace Tarsiege
             if (_weapons != null) OnWeaponChanged(_weapons.Current);
         }
 
+        /// <summary>
+        /// Re-resolve and re-show the current weapon's viewmodel. For runtime
+        /// injectors (BES watcher, gun feel-test director) after they add socket
+        /// nodes or repoint a def's viewmodelId — WeaponChanged only fires on slot
+        /// changes, so without this a same-slot swap never becomes visible.
+        /// </summary>
+        public void RefreshViewmodel()
+        {
+            if (_weapons != null) OnWeaponChanged(_weapons.Current);
+        }
+
         /// <summary>Effective viewmodel id for a weapon def ("" = none).</summary>
         public static string ResolveViewmodelId(WeaponDefinition def)
         {

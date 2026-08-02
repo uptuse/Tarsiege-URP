@@ -28,6 +28,7 @@ namespace Tarsiege
         float _stormBase;
         bool _pressureHigh;
         int _betaBotsBase = -1;
+        int _betaBotsWritten = -1;
         SkyDirector _sky;
 
         void Start()
@@ -189,9 +190,17 @@ namespace Tarsiege
 
             if (bots != null)
             {
-                if (_betaBotsBase < 0) _betaBotsBase = bots.betaBots;
+                // Re-capture the base when someone else reconfigured the roster
+                // since our last write (a 16v16 setup, an inspector edit, a test).
+                // Pressure is a delta on top of the CURRENT roster, not on top of
+                // whatever the count happened to be when this component woke —
+                // holding the first-seen value silently reverted every external
+                // change once the bot director began honouring live count edits.
+                if (_betaBotsBase < 0 || bots.betaBots != _betaBotsWritten)
+                    _betaBotsBase = bots.betaBots;
                 int extra = !active ? 0 : frac < 0.25f ? 2 : frac < 0.5f ? 1 : 0;
                 bots.betaBots = _betaBotsBase + extra;
+                _betaBotsWritten = bots.betaBots;
                 if (active && frac < 0.25f &&
                     bots.difficulty == OfflineBotDirector.Difficulty.Normal)
                     bots.difficulty = OfflineBotDirector.Difficulty.Hard;

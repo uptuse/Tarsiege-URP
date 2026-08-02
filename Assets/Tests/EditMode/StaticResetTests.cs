@@ -176,6 +176,9 @@ namespace Tarsiege.Tests
         /// </summary>
         static readonly string[] ImmutableLookupTables =
         {
+            // Stateless IComparer singleton: the class has no fields, so the
+            // "mutable interior" the scanner assumes cannot exist.
+            "RaycastHitDistanceComparer.Instance",
             "GroundProbe.SampleOffsets",
             "JetpackPoleSolver.FrequencyJitter",
             "JetpackPoleSolver.ZetaJitter",

@@ -7,6 +7,11 @@ namespace Tarsiege
     /// <summary>
     /// World-space, advected jet ribbon. One point ring drives a soft envelope and
     /// a coincident additive core, keeping both layers registered as the tail curls.
+    /// The point spine advects only smooth velocities (carrier + decaying exhaust);
+    /// turbulence and sway are BOUNDED DISPLACEMENTS evaluated at build time. An
+    /// earlier model integrated noise velocity and contained the random walk with a
+    /// hard conical clamp — the straight runs and creases of that projection are
+    /// what made the streams read as electricity instead of drapery.
     /// </summary>
     [DefaultExecutionOrder(175)]
     [DisallowMultipleComponent]
@@ -41,15 +46,28 @@ namespace Tarsiege
         [SerializeField, Min(0f)] float exhaustSpeed = 7.5f;
 
         [Header("Advection")]
-        [SerializeField, Min(0f)] float curlScale = 0.42f;
-        [SerializeField, Min(0f)] float curlStrength = 0.18f;
-        [SerializeField, Min(0f)] float waveStrength = 0.06f;
-        [SerializeField, Min(0f)] float waveFrequency = 4.4f;
-        [SerializeField, Min(0f)] float waveTravelSpeed = 7.5f;
         [SerializeField, Min(0f)] float buoyancy = 0f;
         [SerializeField, Min(0f)] float drag = 1.35f;
-        [SerializeField, Min(0f)] float maxLateralDrift = 0.55f;
+        // Old points follow this EMA of the carrier rather than the live velocity,
+        // so input jinks ripple down the tail instead of whipping it rigidly.
+        [SerializeField, Min(0.01f)] float carrierSmoothing = 0.5f;
+        // Emission positions are EMA-filtered over ~2 frames: pod-gimbal jitter
+        // must never be written into the permanent point history. The rendered
+        // head is stitched to the exact live nozzle, so nothing visibly lags.
+        [SerializeField, Min(0f)] float nozzleSmoothing = 0.035f;
         [SerializeField] uint fieldSeed = 1u;
+
+        [Header("Turbulence (bounded displacement)")]
+        // Amplitudes are hard bounds by construction, which is what lets the tail
+        // live without a containment clamp. Scales are per second of emission
+        // history, not per metre, so the weave looks the same at every speed.
+        [SerializeField, Min(0f)] float turbulenceAmplitude = 0.55f;
+        [SerializeField, Min(0.01f)] float turbulenceScale = 0.33f;
+        [SerializeField, Min(0f)] float turbulenceEvolve = 0.16f;
+        [SerializeField, Min(0f)] float swayAmplitude = 0.22f;
+        [SerializeField, Min(0f)] float swayFrequency = 2.3f;
+        [SerializeField, Min(0f)] float swayTravel = 1.5f;
+        [SerializeField, Range(0.05f, 1f)] float displacementRamp = 0.38f;
 
         [Header("Terrain hugging")]
         [SerializeField, Min(0.1f)] float groundRayDistance = 4f;
@@ -76,6 +94,7 @@ namespace Tarsiege
 
         Point[] _points;
         Vector3[] _scratchPositions;
+        float[] _scratchBirths;
         Vector3[] _controlTangents;
         Vector3[] _renderPositions;
         float[] _renderBirthTimes;
@@ -99,6 +118,12 @@ namespace Tarsiege
         Vector3 _lastEmitterPosition;
         Vector3 _sourceVelocity;
         Vector3 _exhaustDirection;
+        Vector3 _smoothedCarrier;
+        bool _hasSmoothedCarrier;
+        Vector3 _smoothedEmitter;
+        bool _hasSmoothedEmitter;
+        Vector3 _liveEmitterPosition;
+        bool _liveEmitterValid;
         float _lastEmitTime = float.NegativeInfinity;
         float _speed01;
         float _groundEffect;
@@ -177,14 +202,19 @@ namespace Tarsiege
             lifetime = 1.15f;
             maxPoints = 96;
             exhaustSpeed = 2.4f;
-            curlStrength = 0.38f;
-            waveStrength = 0.11f;
-            waveFrequency = 8.2f;
-            waveTravelSpeed = 13f;
-            maxLateralDrift = 0.24f;
+            turbulenceAmplitude = 0.20f;
+            turbulenceScale = 1.1f;
+            turbulenceEvolve = 0.4f;
+            swayAmplitude = 0.10f;
+            swayFrequency = 7.5f;
+            swayTravel = 9f;
+            displacementRamp = 0.25f;
+            carrierSmoothing = 0.22f;
             envelopeWidth = 0.070f;
             coreWidth = 0.018f;
-            rollDegrees = 720f;
+            // One turn, not two: a fast-twisting flat strip strobes every time it
+            // sweeps edge-on, which read as flicker at ski speed.
+            rollDegrees = 360f;
             _points = null;
             EnsureMeshes();
         }
@@ -196,12 +226,22 @@ namespace Tarsiege
             _renderCount = 0;
             _uploadedPointCount = -1;
             _hasLastEmitterPosition = false;
+            _hasSmoothedCarrier = false;
+            _hasSmoothedEmitter = false;
+            _liveEmitterValid = false;
             _lastEmitTime = float.NegativeInfinity;
             if (_envelopeMesh != null) _envelopeMesh.Clear(false);
             if (_coreMesh != null) _coreMesh.Clear(false);
         }
 
-        void Awake() => EnsureMeshes();
+        void Awake()
+        {
+            // Prefabs baked before the displacement fields existed deserialize
+            // them at main-ribbon defaults; the vortex profile is authoritative
+            // and idempotent, so re-apply it rather than trusting stale bakes.
+            if (vortexMode) ConfigureWingtipVortex();
+            EnsureMeshes();
+        }
 
         void OnEnable() => EnsureMeshes();
 
@@ -223,14 +263,19 @@ namespace Tarsiege
             float now = Time.time;
             float dt = Mathf.Min(Time.deltaTime, 0.05f);
             Vector3 emitterPosition = transform.position;
-            Vector3 fallbackTangent = _exhaustDirection.sqrMagnitude > 0.000001f
-                ? _exhaustDirection
-                : transform.forward;
+            _liveEmitterPosition = emitterPosition;
+            _liveEmitterValid = true;
+            if (!_emitting || !_hasSmoothedEmitter || nozzleSmoothing <= 0f || dt <= 0f)
+                _smoothedEmitter = emitterPosition;
+            else
+                _smoothedEmitter = Vector3.Lerp(_smoothedEmitter, emitterPosition,
+                    1f - Mathf.Exp(-dt / nozzleSmoothing));
+            _hasSmoothedEmitter = true;
 
             RetireExpired(now);
-            Advect(now, dt, fallbackTangent, emitterPosition);
-            if (_emitting && ShouldEmit(emitterPosition, now))
-                Append(emitterPosition, now);
+            Advect(now, dt);
+            if (_emitting && ShouldEmit(_smoothedEmitter, now))
+                Append(_smoothedEmitter, now);
             BuildMeshes(now);
 
             _lastEmitterPosition = emitterPosition;
@@ -285,10 +330,25 @@ namespace Tarsiege
             }
         }
 
-        void Advect(
-            float now, float dt, Vector3 fallbackTangent, Vector3 emitterPosition)
+        /// <summary>
+        /// Spine integration: carrier + decaying exhaust only. All turbulence lives
+        /// in <see cref="Displacement"/>, so the spine stays smooth and bounded
+        /// (relative to the player it converges to nozzle + exhaustSpeed/drag).
+        /// </summary>
+        void Advect(float now, float dt)
         {
-            if (_count == 0 || dt <= 0f) return;
+            if (dt <= 0f) return;
+            if (!_hasSmoothedCarrier)
+            {
+                _smoothedCarrier = _sourceVelocity;
+                _hasSmoothedCarrier = true;
+            }
+            else
+            {
+                _smoothedCarrier = Vector3.Lerp(_smoothedCarrier, _sourceVelocity,
+                    1f - Mathf.Exp(-dt / Mathf.Max(carrierSmoothing, 0.01f)));
+            }
+            if (_count == 0) return;
             float decay = Mathf.Exp(-drag * dt);
 
             for (int i = 0; i < _count; i++)
@@ -296,17 +356,6 @@ namespace Tarsiege
                 int index = PhysicalIndex(i);
                 Point point = _points[index];
                 float age01 = Mathf.Clamp01((now - point.birthTime) / lifetime);
-                Vector3 tangent = PointTangent(i, fallbackTangent);
-                Vector3 binormal = Vector3.Cross(tangent, Vector3.up);
-                if (binormal.sqrMagnitude < 0.001f)
-                    binormal = Vector3.Cross(tangent, Vector3.right);
-                binormal.Normalize();
-
-                Vector3 curl = NoiseUtil.CurlNoise(
-                    point.worldPos * curlScale + SeedOffset(fieldSeed), fieldSeed);
-                float wavePhase = now * waveTravelSpeed - age01 * waveFrequency * Mathf.PI * 2f +
-                                  (fieldSeed & 1023u) * (Mathf.PI * 2f / 1024f);
-                Vector3 wave = binormal * (Mathf.Sin(wavePhase) * waveStrength * age01);
                 point.emitVelocity *= decay;
                 point.emitVelocity.y += buoyancy * age01 * dt;
                 float ground01 = 0f;
@@ -317,36 +366,25 @@ namespace Tarsiege
                         (1f - Mathf.Clamp01(height / hugHeight));
                     point.emitVelocity.y *= Mathf.Exp(
                         -groundVerticalDamping * ground01 * dt);
-                    Vector3 horizontalCurl = Vector3.ProjectOnPlane(curl, Vector3.up);
-                    curl = Vector3.Lerp(curl,
-                        horizontalCurl * groundCurlBoost, ground01);
                 }
 
-                Vector3 advection = _sourceVelocity + point.emitVelocity +
-                    curl * (curlStrength * age01) + wave;
+                // Young points ride the live carrier so the stream stays glued to
+                // the nozzle; old points follow the smoothed average, which is what
+                // turns jinks into arcs that travel down the tail.
+                Vector3 carrier = Vector3.Lerp(
+                    _sourceVelocity, _smoothedCarrier, age01);
+                Vector3 advection = carrier + point.emitVelocity;
                 advection.y *= Mathf.Lerp(1f, 0.08f, ground01);
                 point.worldPos += advection * dt;
-
-                // Keep the tail inside a widening corridor behind the player. Curl
-                // can still animate the old end, but can never fold the stream into
-                // loops or send it across the screen as an angular knot.
-                Vector3 fromEmitter = point.worldPos - emitterPosition;
-                float along = Mathf.Max(0f,
-                    Vector3.Dot(fromEmitter, fallbackTangent));
-                Vector3 axisPoint = emitterPosition + fallbackTangent * along;
-                Vector3 lateral = point.worldPos - axisPoint;
-                float lateralLimit = Mathf.Lerp(0.04f, maxLateralDrift, age01);
-                if (lateral.sqrMagnitude > lateralLimit * lateralLimit)
-                    point.worldPos = axisPoint + lateral.normalized * lateralLimit;
                 if (ground01 > 0f)
                     point.worldPos.y = Mathf.Max(
                         point.worldPos.y, point.groundY + groundClearance);
                 _points[index] = point;
             }
 
-            // Curl remains fully advected, but a light age-weighted Laplacian pass
-            // removes integration kinks between samples without touching the crisp
-            // nozzle end. The scratch buffer is fixed-size and Burst-friendly.
+            // A light age-weighted Laplacian pass removes historical kinks (sharp
+            // exhaust-direction changes at emission time) without touching the
+            // crisp nozzle end. The scratch buffer is fixed-size and Burst-friendly.
             if (_count > 2)
             {
                 for (int i = 0; i < _count; i++)
@@ -369,6 +407,126 @@ namespace Tarsiege
             }
         }
 
+        /// <summary>
+        /// Bounded turbulence, evaluated (never integrated). Parameterized by
+        /// emission time rather than world position, so the weave is woven into the
+        /// trail's material points and evolves slowly instead of flickering as the
+        /// player moves through a spatial field. Amplitude ramps in over
+        /// <see cref="displacementRamp"/> of the lifetime: the nozzle stays laminar
+        /// and the render head can stitch exactly onto the live emitter.
+        /// </summary>
+        Vector3 Displacement(in Point point, float now, Vector3 tangent, float ground01)
+        {
+            float age01 = Mathf.Clamp01((now - point.birthTime) / lifetime);
+            float amp = Smoothstep(0f, displacementRamp, age01);
+            if (amp <= 0f) return Vector3.zero;
+
+            float u = point.birthTime * turbulenceScale;
+            Vector3 q = new Vector3(u, 0f, 0f) + SeedOffset(fieldSeed);
+            Vector3 curl = NoiseUtil.CurlNoise(
+                q + new Vector3(0.31f, 0.47f, 0.59f) * (now * turbulenceEvolve),
+                fieldSeed);
+            Vector3 displacement =
+                Vector3.ClampMagnitude(curl * 0.8f, 1f) * turbulenceAmplitude;
+
+            // Helical sway: two detuned axes in quadrature. A single-axis sine is
+            // an oscilloscope trace; the quadrature pair draws slow figure-work.
+            Vector3 side = Vector3.Cross(tangent, Vector3.up);
+            if (side.sqrMagnitude < 0.001f)
+                side = Vector3.Cross(tangent, Vector3.right);
+            side.Normalize();
+            Vector3 lift = Vector3.Cross(tangent, side);
+            float phase = point.birthTime * swayFrequency + now * swayTravel +
+                          (fieldSeed & 1023u) * (Mathf.PI * 2f / 1024f);
+            float breathe = 0.62f + 0.38f * NoiseUtil.Value3D(
+                new Vector3(now * 0.11f, u * 0.5f, 7.3f), fieldSeed);
+            displacement += (side * Mathf.Sin(phase) +
+                             lift * (0.7f * Mathf.Cos(phase * 0.73f))) *
+                            (swayAmplitude * breathe);
+
+            // Near ground: flatten vertically and swirl horizontally instead.
+            if (ground01 > 0f)
+            {
+                Vector3 horizontal = Vector3.ProjectOnPlane(displacement, Vector3.up);
+                displacement = Vector3.Lerp(
+                    displacement, horizontal * groundCurlBoost, ground01);
+            }
+            return displacement * amp;
+        }
+
+        /// <summary>
+        /// Displaces the spine, optionally stitches a zero-age head at the exact
+        /// live nozzle, and Hermite-subdivides the result into render positions.
+        /// </summary>
+        void BuildSmoothedPath(float now)
+        {
+            Vector3 fallbackTangent = _exhaustDirection.sqrMagnitude > 0.000001f
+                ? _exhaustDirection
+                : transform.forward;
+
+            int spineCount = _count;
+            for (int i = 0; i < _count; i++)
+            {
+                Point point = PointAt(i);
+                float ground01 = 0f;
+                if (_groundEffect > 0f && !float.IsNegativeInfinity(point.groundY))
+                    ground01 = _groundEffect * (1f - Mathf.Clamp01(
+                        (point.worldPos.y - point.groundY) / hugHeight));
+                Vector3 tangent = PointTangent(i, fallbackTangent);
+                Vector3 position = point.worldPos +
+                    Displacement(point, now, tangent, ground01);
+                if (ground01 > 0f)
+                    position.y = Mathf.Max(
+                        position.y, point.groundY + groundClearance);
+                _scratchPositions[i] = position;
+                _scratchBirths[i] = point.birthTime;
+            }
+            if (_emitting && _liveEmitterValid)
+            {
+                // Zero-age displacement is zero, so the head lands exactly on the
+                // live nozzle even though emitted history is EMA-smoothed.
+                _scratchPositions[spineCount] = _liveEmitterPosition;
+                _scratchBirths[spineCount] = now;
+                spineCount++;
+            }
+
+            for (int i = 0; i < spineCount; i++)
+            {
+                Vector3 current = _scratchPositions[i];
+                Vector3 previous = _scratchPositions[Mathf.Max(0, i - 1)];
+                Vector3 next = _scratchPositions[Mathf.Min(spineCount - 1, i + 1)];
+                Vector3 tangent = i == 0 ? next - current :
+                    i == spineCount - 1 ? current - previous :
+                    (next - previous) * 0.5f;
+                float previousLength = Vector3.Distance(current, previous);
+                float nextLength = Vector3.Distance(next, current);
+                float tangentLimit = i == 0 ? nextLength :
+                    i == spineCount - 1 ? previousLength :
+                    Mathf.Min(previousLength, nextLength) * 1.5f;
+                _controlTangents[i] = Vector3.ClampMagnitude(
+                    tangent, tangentLimit);
+            }
+
+            int subdivisions = Mathf.Max(2, curveSubdivisions);
+            int write = 0;
+            for (int i = 0; i < spineCount - 1; i++)
+            {
+                for (int sample = 0; sample < subdivisions; sample++)
+                {
+                    float t = sample / (float)subdivisions;
+                    _renderPositions[write] = Hermite(
+                        _scratchPositions[i], _scratchPositions[i + 1],
+                        _controlTangents[i], _controlTangents[i + 1], t);
+                    _renderBirthTimes[write] = Mathf.Lerp(
+                        _scratchBirths[i], _scratchBirths[i + 1], t);
+                    write++;
+                }
+            }
+            _renderPositions[write] = _scratchPositions[spineCount - 1];
+            _renderBirthTimes[write] = _scratchBirths[spineCount - 1];
+            _renderCount = write + 1;
+        }
+
         void BuildMeshes(float now)
         {
             if (_count < 2)
@@ -382,7 +540,7 @@ namespace Tarsiege
                 return;
             }
 
-            BuildSmoothedPath();
+            BuildSmoothedPath(now);
 
             Matrix4x4 worldToLocal = transform.worldToLocalMatrix;
             Matrix4x4 normalWorldToLocal = transform.localToWorldMatrix.transpose;
@@ -474,48 +632,6 @@ namespace Tarsiege
             }
         }
 
-        void BuildSmoothedPath()
-        {
-            int subdivisions = Mathf.Max(2, curveSubdivisions);
-            for (int i = 0; i < _count; i++)
-            {
-                Vector3 current = PointAt(i).worldPos;
-                Vector3 previous = PointAt(Mathf.Max(0, i - 1)).worldPos;
-                Vector3 next = PointAt(Mathf.Min(_count - 1, i + 1)).worldPos;
-                Vector3 tangent = i == 0 ? next - current :
-                    i == _count - 1 ? current - previous :
-                    (next - previous) * 0.5f;
-                float previousLength = Vector3.Distance(current, previous);
-                float nextLength = Vector3.Distance(next, current);
-                float tangentLimit = i == 0 ? nextLength :
-                    i == _count - 1 ? previousLength :
-                    Mathf.Min(previousLength, nextLength) * 1.5f;
-                _controlTangents[i] = Vector3.ClampMagnitude(
-                    tangent, tangentLimit);
-            }
-
-            int write = 0;
-            for (int i = 0; i < _count - 1; i++)
-            {
-                Point from = PointAt(i);
-                Point to = PointAt(i + 1);
-                for (int sample = 0; sample < subdivisions; sample++)
-                {
-                    float t = sample / (float)subdivisions;
-                    _renderPositions[write] = Hermite(
-                        from.worldPos, to.worldPos,
-                        _controlTangents[i], _controlTangents[i + 1], t);
-                    _renderBirthTimes[write] =
-                        Mathf.Lerp(from.birthTime, to.birthTime, t);
-                    write++;
-                }
-            }
-            Point last = PointAt(_count - 1);
-            _renderPositions[write] = last.worldPos;
-            _renderBirthTimes[write] = last.birthTime;
-            _renderCount = write + 1;
-        }
-
         void WriteColors(int vertex, float arc01, float age01, float now)
         {
             float rainbow01 = Smoothstep(rainbowStart, 1f, _speed01);
@@ -523,13 +639,18 @@ namespace Tarsiege
             float hue = Mathf.Repeat(_teamHue +
                 (arc01 + travel) * dispersion * rainbow01, 1f);
             float opposingShift = edgeHueShift * rainbow01;
+            // Saturation caps at 0.85: full saturation turned the dispersion bands
+            // into neon stripes; just under full reads as spectral sheen.
+            float saturation = Mathf.Lerp(_teamSaturation, 0.85f, rainbow01);
             Color left = Color.HSVToRGB(Mathf.Repeat(hue - opposingShift, 1f),
-                Mathf.Lerp(_teamSaturation, 1f, rainbow01), _teamValue);
+                saturation, _teamValue);
             Color right = Color.HSVToRGB(Mathf.Repeat(hue + opposingShift, 1f),
-                Mathf.Lerp(_teamSaturation, 1f, rainbow01), _teamValue);
+                saturation, _teamValue);
             float fade = 1f - age01;
             float envelopeAlpha = Mathf.Pow(fade, 1.25f) * 0.78f;
-            float coreAlpha = Mathf.Pow(fade, 1.15f);
+            // The white-hot filament exists only in the fresh exhaust; a full-length
+            // bright core line is the single strongest "electric arc" cue.
+            float coreAlpha = Mathf.Pow(fade, 2.6f);
             _envelopeColors[vertex] = WithAlpha(left, envelopeAlpha);
             _envelopeColors[vertex + 1] = WithAlpha(right, envelopeAlpha);
             _coreColors[vertex] = WithAlpha(Color.Lerp(left, Color.white, 0.42f), coreAlpha);
@@ -550,13 +671,15 @@ namespace Tarsiege
         {
             maxPoints = Mathf.Max(8, maxPoints);
             curveSubdivisions = Mathf.Clamp(curveSubdivisions, 2, 8);
-            int renderCapacity = (maxPoints - 1) * curveSubdivisions + 1;
+            // +1 spine slot and +1 segment for the live-nozzle head stitch.
+            int renderCapacity = maxPoints * curveSubdivisions + 1;
             if (_points == null || _points.Length != maxPoints ||
                 _renderPositions == null || _renderPositions.Length != renderCapacity)
             {
                 _points = new Point[maxPoints];
-                _scratchPositions = new Vector3[maxPoints];
-                _controlTangents = new Vector3[maxPoints];
+                _scratchPositions = new Vector3[maxPoints + 1];
+                _scratchBirths = new float[maxPoints + 1];
+                _controlTangents = new Vector3[maxPoints + 1];
                 _renderPositions = new Vector3[renderCapacity];
                 _renderBirthTimes = new float[renderCapacity];
                 _tangents = new Vector3[renderCapacity];

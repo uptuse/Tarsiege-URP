@@ -30,9 +30,12 @@ Material:
     m_Ints: []
     m_Floats:
     - _DstBlend: 1
-    - _EmissionBoost: 6.5
+    - _EmissionBoost: 4.2
+    - _FlowScale: 7
+    - _FlowSpeed: 0.5
+    - _FlowStrength: 0.3
     - _RimPower: 2.8
-    - _RimStrength: 0.45
+    - _RimStrength: 0.3
     - _SoftParticleDistance: 0.32
     - _SrcBlend: 5
     m_Colors:
