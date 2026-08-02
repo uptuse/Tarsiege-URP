@@ -1,0 +1,173 @@
+// Target: Assets/Tests/PlayMode/AvatarRestoreReplayTests.cs
+
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using NUnit.Framework;
+using Tarsiege.Simulation;
+using UnityEngine;
+using UnityEngine.TestTools;
+
+namespace Tarsiege.Tests
+{
+    public sealed class AvatarRestoreReplayTests
+    {
+        const int CaptureTick = 100;
+        const int ReplayTicks = 240;
+        const float SubstepSeconds = 1f / 120f;
+        const float RampAngle = 22f;
+
+        GameObject _ramp;
+        GameObject _avatar;
+        PlayerMotor _motor;
+        EnergyPool _energy;
+        AvatarStateAdapterSet _set;
+
+        [SetUp]
+        public void SetUp()
+        {
+            Physics.gravity = new Vector3(0f, -20f, 0f);
+            _ramp = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            _ramp.name = "C3RestoreReplayRamp";
+            _ramp.transform.localScale = new Vector3(160f, 1f, 900f);
+            _ramp.transform.rotation = Quaternion.Euler(RampAngle, 0f, 0f);
+            _ramp.layer = GameLayers.Terrain;
+
+            float z = -300f;
+            float y = (0.5f - Mathf.Sin(RampAngle * Mathf.Deg2Rad) * z) /
+                      Mathf.Cos(RampAngle * Mathf.Deg2Rad);
+            _avatar = new GameObject("C3RestoreReplayAvatar") { layer = GameLayers.Player };
+            _avatar.transform.position = new Vector3(0f, y + 1f, z);
+            _avatar.AddComponent<CharacterController>();
+            _avatar.AddComponent<GroundProbe>();
+            _energy = _avatar.AddComponent<EnergyPool>();
+            _avatar.AddComponent<Health>();
+            _avatar.AddComponent<AmmoInventory>();
+            WeaponController weapons = _avatar.AddComponent<WeaponController>();
+            PackController packs = _avatar.AddComponent<PackController>();
+            _motor = _avatar.AddComponent<PlayerMotor>();
+
+            ArmorDefinition armor = Resources.Load<ArmorDefinition>(TarsiegePaths.ArmorDir + "Light");
+            Assert.That(armor, Is.Not.Null, "The real Light armor definition is required.");
+            _motor.ApplyArmor(armor);
+            _energy.SetFull();
+
+            // The test drives the §C3 pipeline explicitly; no frame-clock Update may also tick it.
+            _motor.enabled = false;
+            weapons.enabled = false;
+            packs.enabled = false;
+            _energy.enabled = false;
+            Physics.SyncTransforms();
+            _set = AvatarStateAdapterSet.Build(_avatar);
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (_avatar != null) Object.DestroyImmediate(_avatar);
+            if (_ramp != null) Object.DestroyImmediate(_ramp);
+        }
+
+        [UnityTest]
+        public IEnumerator RestoreThenReplayReproducesTheHashTrace()
+        {
+            RunTicks(0, CaptureTick, null);
+            AvatarStateCapture capture = _set.Capture();
+            List<TraceSample> first = new List<TraceSample>(ReplayTicks);
+            RunTicks(CaptureTick, CaptureTick + ReplayTicks, first);
+
+            _set.Restore(capture);
+            Physics.SyncTransforms();
+            List<TraceSample> replay = new List<TraceSample>(ReplayTicks);
+            RunTicks(CaptureTick, CaptureTick + ReplayTicks, replay);
+
+            AssertTrace(first, replay, "ordinary restore/replay");
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator GroundProbeVisualNormalPoisonDoesNotDivergeGameplay()
+        {
+            RunTicks(0, CaptureTick, null);
+            AvatarStateCapture capture = _set.Capture();
+            List<TraceSample> first = new List<TraceSample>(ReplayTicks);
+            RunTicks(CaptureTick, CaptureTick + ReplayTicks, first);
+
+            _set.Restore(capture);
+            GroundProbe probe = _avatar.GetComponent<GroundProbe>();
+            FieldInfo visualCache = typeof(GroundProbe).GetField(
+                "_smoothedNormal", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(visualCache, Is.Not.Null, "GroundProbe._smoothedNormal was renamed; re-audit G6.");
+            visualCache.SetValue(probe, new Vector3(-700f, 123f, 456f));
+            Assert.That(probe.VisualNormal, Is.Not.EqualTo(Vector3.up));
+
+            Physics.SyncTransforms();
+            List<TraceSample> replay = new List<TraceSample>(ReplayTicks);
+            RunTicks(CaptureTick, CaptureTick + ReplayTicks, replay);
+            AssertTrace(first, replay,
+                "presentation-only GroundProbe.VisualNormal poison (do not serialize this cache)");
+            yield return null;
+        }
+
+        void RunTicks(int firstTick, int endTickExclusive, List<TraceSample> trace)
+        {
+            WeaponController weapons = _avatar.GetComponent<WeaponController>();
+            for (int tick = firstTick; tick < endTickExclusive; tick++)
+            {
+                ApplyCommand(tick);
+                _motor.Tick(SubstepSeconds);
+                _motor.Tick(SubstepSeconds);
+                var time = new SimTime(new SimTick((ulong)tick + 1UL), 60, 2);
+                _energy.StepC3(time);
+                weapons.BeginWeaponsAndActionsC3(time);
+                if (trace != null)
+                    trace.Add(new TraceSample(
+                        _set.Registry.ExactStateHash(), _set.ComponentDigests()));
+            }
+        }
+
+        void ApplyCommand(int tick)
+        {
+            _motor.moveInput = tick < 180
+                ? new Vector2(0f, 1f)
+                : tick < 280 ? new Vector2(0.7f, 0.7f) : new Vector2(-0.7f, 0.7f);
+            _motor.spaceHeld = tick >= 120 && tick < 155;
+            _motor.skiHeld = !(tick >= 120 && tick < 190);
+        }
+
+        readonly struct TraceSample
+        {
+            public readonly ulong Hash;
+            public readonly AvatarComponentDigest[] Components;
+            public TraceSample(ulong hash, AvatarComponentDigest[] components)
+            {
+                Hash = hash; Components = components;
+            }
+        }
+
+        static void AssertTrace(
+            IReadOnlyList<TraceSample> expected, IReadOnlyList<TraceSample> actual, string scenario)
+        {
+            Assert.That(actual.Count, Is.EqualTo(expected.Count));
+            for (int tick = 0; tick < expected.Count; tick++)
+            {
+                if (expected[tick].Hash == actual[tick].Hash) continue;
+                AvatarComponentDigest[] left = expected[tick].Components;
+                AvatarComponentDigest[] right = actual[tick].Components;
+                for (int component = 0; component < left.Length; component++)
+                {
+                    if (left[component].Exact == right[component].Exact) continue;
+                    Assert.Fail(
+                        $"{scenario}: first mismatch at replay tick {tick}, " +
+                        $"ComponentTypeId {left[component].Component.Value}, schema " +
+                        $"{left[component].SchemaVersion}; exact " +
+                        $"0x{left[component].Exact:x16} != 0x{right[component].Exact:x16}; " +
+                        $"diagnostic 0x{left[component].Diagnostic:x16} != " +
+                        $"0x{right[component].Diagnostic:x16}; validation " +
+                        $"'{left[component].Validation.Code}'/'{right[component].Validation.Code}'.");
+                }
+                Assert.Fail($"{scenario}: aggregate mismatch at replay tick {tick} without a component diff.");
+            }
+        }
+    }
+}

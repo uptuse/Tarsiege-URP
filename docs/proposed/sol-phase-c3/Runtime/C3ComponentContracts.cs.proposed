@@ -1,0 +1,403 @@
+// Target: split beside the corresponding Runtime components.
+// Integration changes each original declaration to `partial`; see integration/REQUIRED_CHANGES.md.
+
+using System;
+using Tarsiege.Simulation;
+using UnityEngine;
+
+namespace Tarsiege
+{
+    public enum PackActiveEffect : byte { None = 0, Repair = 1, Jammer = 2, Cloak = 3 }
+    public enum PackDeployEffect : byte
+    {
+        None = 0, InventoryStation = 1, Turret = 2, PulseSensor = 3,
+        MotionSensor = 4, Satchel = 5
+    }
+
+    public partial class WeaponDefinition
+    {
+        [Header("Protocol identity")]
+        [SerializeField, Min(1)] uint stableContentId;
+        [Tooltip("Zero means infinite ammo. Nonzero values must be registered by AmmoTypeCatalog.")]
+        [SerializeField] uint ammoTypeStableId;
+
+        public StableContentId StableContentId => new StableContentId(stableContentId);
+        public uint RawAmmoTypeStableId => ammoTypeStableId;
+
+        public bool TryGetAmmoType(out StableContentId id)
+        {
+            if (ammoTypeStableId == 0) { id = default; return false; }
+            id = new StableContentId(ammoTypeStableId);
+            if (AmmoTypeCatalog.SlotOf(id) < 0)
+                throw new InvalidOperationException(
+                    $"Weapon '{name}' has unregistered ammo StableContentId {ammoTypeStableId}.");
+            return true;
+        }
+    }
+
+    public partial class PackDefinition
+    {
+        [Header("Protocol identity")]
+        [SerializeField, Min(1)] uint stableContentId;
+        [SerializeField] PackActiveEffect activeEffect;
+        [SerializeField] PackDeployEffect deployEffect;
+
+        public StableContentId StableContentId => new StableContentId(stableContentId);
+        public PackActiveEffect ActiveEffect => activeEffect;
+        public PackDeployEffect DeployEffect => deployEffect;
+    }
+
+    public partial class EnergyPool : IEnergyPoolStateOwner
+    {
+        [SimField(SimFieldClass.SimState)] SimTick _regenBlockedUntilTick;
+        [SimField(SimFieldClass.DerivedCache)] SimTick _c3Tick;
+        [SimField(SimFieldClass.SimConfig)] ushort _c3TickRate =
+            SimulationProtocol.AuthoritativeTickRate;
+
+        public void ConfigureC3(ushort tickRate)
+        {
+            if (tickRate == 0) throw new ArgumentOutOfRangeException(nameof(tickRate));
+            _c3TickRate = tickRate;
+        }
+
+        /// <summary>Called once at WeaponsAndActions, never from either movement substep.</summary>
+        public void StepC3(in SimTime time)
+        {
+            _c3Tick = time.Tick;
+            if (Value >= capacity || time.Tick < _regenBlockedUntilTick) return;
+            Value = Mathf.Min(capacity,
+                Value + regenPerSecond * regenMultiplier * (float)time.TickSeconds);
+            Changed?.Invoke(Value, capacity);
+        }
+
+        // Existing drain sites call this after the clock patch removes Time.time.
+        void BlockRegenC3(float seconds)
+        {
+            ulong ticks = SecondsToTicks(seconds, _c3TickRate);
+            ulong remaining = ulong.MaxValue - _c3Tick.Value;
+            SimTick deadline = new SimTick(remaining < ticks ? ulong.MaxValue : _c3Tick.Value + ticks);
+            if (deadline > _regenBlockedUntilTick) _regenBlockedUntilTick = deadline;
+        }
+
+        void MarkEmptiedC3()
+        {
+            Value = 0f;
+            ulong ticks = SecondsToTicks(emptyRegenDelay, _c3TickRate);
+            ulong remaining = ulong.MaxValue - _c3Tick.Value;
+            _regenBlockedUntilTick =
+                new SimTick(remaining < ticks ? ulong.MaxValue : _c3Tick.Value + ticks);
+        }
+
+        static ulong SecondsToTicks(float seconds, ushort rate)
+        {
+            if (seconds <= 0f) return 0UL;
+            double value = Math.Ceiling(seconds * rate);
+            return value >= ulong.MaxValue ? ulong.MaxValue : (ulong)value;
+        }
+
+        public EnergyPoolState CaptureC3State() => new EnergyPoolState
+        {
+            Value = Value,
+            Capacity = capacity,
+            RegenMultiplier = regenMultiplier,
+            RegenBlockedUntilTick = _regenBlockedUntilTick.Value
+        };
+
+        public void RestoreC3State(in EnergyPoolState state)
+        {
+            StateValidationResult valid = state.Validate();
+            if (!valid.IsValid) throw new ArgumentException(valid.Code, nameof(state));
+            Value = state.Value;
+            capacity = state.Capacity;
+            regenMultiplier = state.RegenMultiplier;
+            _regenBlockedUntilTick = new SimTick(state.RegenBlockedUntilTick);
+            // No Changed event: replay presentation is not a simulation mutation.
+        }
+    }
+
+    public partial class Health : IHealthStateOwner
+    {
+        public HealthState CaptureC3State() => new HealthState
+        {
+            Current = Current,
+            MaxHealthGuard = maxHealth
+        };
+
+        public void RestoreC3State(in HealthState state)
+        {
+            StateValidationResult valid = state.Validate();
+            if (!valid.IsValid) throw new ArgumentException(valid.Code, nameof(state));
+            if (BitConverter.SingleToInt32Bits(state.MaxHealthGuard) !=
+                BitConverter.SingleToInt32Bits(maxHealth))
+                throw new InvalidOperationException(
+                    $"Health.maxHealth changed from capture {state.MaxHealthGuard} to {maxHealth}.");
+            Current = state.Current;
+            // Deliberately bypass SetHealth: restore raises no Changed/Damaged/Died events.
+        }
+    }
+
+    public partial class WeaponController : IWeaponControllerStateOwner
+    {
+        [SimField(SimFieldClass.SimState)] SimTick _nextFireTick;
+        [SimField(SimFieldClass.DerivedCache)] SimTick _c3WeaponTick;
+
+        public void BeginWeaponsAndActionsC3(in SimTime time) => _c3WeaponTick = time.Tick;
+
+        /// <summary>Complete replacement for Update; called once at WeaponsAndActions.</summary>
+        public void StepWeaponsAndActionsC3(in SimTime time)
+        {
+            BeginWeaponsAndActionsC3(time);
+            WeaponDefinition def = Current;
+            float dt = (float)time.TickSeconds;
+
+            if (_missileLock != null)
+            {
+                var projectile = def as ProjectileWeaponDef;
+                _missileLock.seeking = projectile != null && projectile.homing;
+                _missileLock.aimTransform = muzzle != null ? muzzle : transform;
+            }
+
+            var beam = def as BeamWeaponDef;
+            if (beam != null)
+            {
+                if (_fireHeld)
+                {
+                    FireContext context = BuildContext(def);
+                    Vector3 end = beam.BeamTick(context, dt);
+                    UpdateBeamLine(beam, context.origin, end);
+                }
+                else StopBeam(beam);
+                return;
+            }
+            if (_beamLine != null && _beamLine.enabled) _beamLine.enabled = false;
+
+            var hitscan = def as HitscanWeaponDef;
+            bool spun = true;
+            if (hitscan != null && hitscan.spinupSeconds > 0f)
+            {
+                _spinupTime = _fireHeld
+                    ? Mathf.Min(hitscan.spinupSeconds, _spinupTime + dt)
+                    : Mathf.Max(0f, _spinupTime - dt);
+                spun = _spinupTime >= hitscan.spinupSeconds;
+            }
+
+            bool wantsFire = def != null &&
+                (def.IsAutomatic ? (_fireHeld && spun) : _triggerQueued);
+            bool fired = false;
+            if (wantsFire && CooldownElapsedC3())
+            {
+                fired = TryFire(def);
+                if (fired) StartCooldownC3(Mathf.Max(0.05f, def.fireInterval), time.TickRate);
+                _triggerQueued = false;
+            }
+
+            if (hitscan != null)
+            {
+                bool sustaining = hitscan.automatic && _fireHeld && spun;
+                if (sustaining || fired)
+                {
+                    float maxBloom = Mathf.Max(0f,
+                        hitscan.maxSpreadDegrees - hitscan.spreadDegrees);
+                    _bloom = Mathf.Min(maxBloom,
+                        _bloom + hitscan.spreadBloomPerSecond * dt);
+                }
+                else _bloom = Mathf.Max(0f, _bloom - hitscan.spreadDecayPerSecond * dt);
+            }
+            else _bloom = 0f;
+        }
+
+        bool CooldownElapsedC3() => _c3WeaponTick >= _nextFireTick;
+
+        void StartCooldownC3(float seconds, ushort tickRate)
+        {
+            ulong ticks = seconds <= 0f ? 0UL : (ulong)Math.Ceiling(seconds * tickRate);
+            ulong remaining = ulong.MaxValue - _c3WeaponTick.Value;
+            _nextFireTick = new SimTick(
+                remaining < ticks ? ulong.MaxValue : _c3WeaponTick.Value + ticks);
+        }
+
+        ulong LoadoutFingerprintC3()
+        {
+            if (_slots.Count == 0) return 0UL;
+            var hash = new StateHashBuilder();
+            hash.AppendUInt32((uint)_slots.Count);
+            for (int i = 0; i < _slots.Count; i++)
+            {
+                WeaponDefinition definition = _slots[i];
+                if (definition == null)
+                    throw new InvalidOperationException($"Weapon loadout slot {i} is null.");
+                hash.AppendUInt32(definition.StableContentId.Value);
+            }
+            return hash.Value;
+        }
+
+        public WeaponControllerState CaptureC3State() => new WeaponControllerState
+        {
+            Slot = _slot,
+            NextFireTick = _nextFireTick.Value,
+            SpinupSeconds = _spinupTime,
+            Bloom = _bloom,
+            FireHeld = _fireHeld,
+            TriggerQueued = _triggerQueued,
+            LoadoutFingerprint = LoadoutFingerprintC3()
+        };
+
+        public void RestoreC3State(in WeaponControllerState state)
+        {
+            StateValidationResult valid = state.Validate();
+            if (!valid.IsValid) throw new ArgumentException(valid.Code, nameof(state));
+            ulong currentLoadout = LoadoutFingerprintC3();
+            if (currentLoadout != state.LoadoutFingerprint)
+                throw new InvalidOperationException(
+                    $"Weapon loadout changed: capture=0x{state.LoadoutFingerprint:x16}, " +
+                    $"current=0x{currentLoadout:x16}.");
+            if (_slots.Count == 0 ? state.Slot != 0 : state.Slot >= _slots.Count)
+                throw new InvalidOperationException(
+                    $"Weapon slot {state.Slot} is outside loadout size {_slots.Count}.");
+            _slot = state.Slot;
+            _nextFireTick = new SimTick(state.NextFireTick);
+            _spinupTime = state.SpinupSeconds;
+            _bloom = state.Bloom;
+            _fireHeld = state.FireHeld;
+            _triggerQueued = state.TriggerQueued;
+            // Beam line/audio/viewmodel are presentation and intentionally not restored.
+        }
+    }
+
+    public partial class AmmoInventory : IAmmoInventoryStateOwner
+    {
+        [SimField(SimFieldClass.SimState)] readonly int[] _c3Current =
+            new int[AmmoTypeCatalog.Count];
+        [SimField(SimFieldClass.SimState)] readonly int[] _c3Caps =
+            new int[AmmoTypeCatalog.Count];
+
+        public void RegisterCap(StableContentId ammoType, int maxAmmo)
+        {
+            int slot = AmmoTypeCatalog.SlotOf(ammoType);
+            if (slot < 0) throw new ArgumentOutOfRangeException(nameof(ammoType));
+            if (maxAmmo > _c3Caps[slot]) _c3Caps[slot] = maxAmmo;
+        }
+
+        public int GetAmmo(StableContentId ammoType)
+        {
+            int slot = AmmoTypeCatalog.SlotOf(ammoType);
+            return slot < 0 ? 0 : _c3Current[slot];
+        }
+
+        public int GetCap(StableContentId ammoType)
+        {
+            int slot = AmmoTypeCatalog.SlotOf(ammoType);
+            if (slot < 0) return 0;
+            return Mathf.RoundToInt(_c3Caps[slot] * Mathf.Max(1f, capMultiplier));
+        }
+
+        public bool TryConsume(StableContentId ammoType, int count)
+        {
+            if (count < 0) throw new ArgumentOutOfRangeException(nameof(count));
+            int slot = AmmoTypeCatalog.SlotOf(ammoType);
+            if (slot < 0 || _c3Current[slot] < count) return false;
+            _c3Current[slot] -= count;
+            Changed?.Invoke();
+            return true;
+        }
+
+        public void Add(StableContentId ammoType, int count)
+        {
+            if (count <= 0) return;
+            int slot = AmmoTypeCatalog.SlotOf(ammoType);
+            if (slot < 0) throw new ArgumentOutOfRangeException(nameof(ammoType));
+            int cap = GetCap(ammoType);
+            _c3Current[slot] = cap > 0
+                ? Mathf.Min(cap, _c3Current[slot] + count)
+                : _c3Current[slot] + count;
+            Changed?.Invoke();
+        }
+
+        public AmmoInventoryState CaptureC3State() =>
+            AmmoInventoryState.Create(_c3Current, _c3Caps, capMultiplier, Grenades, Mines);
+
+        public void RestoreC3State(in AmmoInventoryState state)
+        {
+            StateValidationResult valid = state.Validate();
+            if (!valid.IsValid) throw new ArgumentException(valid.Code, nameof(state));
+            Array.Copy(state.Counts, _c3Current, _c3Current.Length);
+            Array.Copy(state.Caps, _c3Caps, _c3Caps.Length);
+            capMultiplier = state.CapMultiplier;
+            Grenades = state.Grenades;
+            Mines = state.Mines;
+            // No Changed event during restore.
+        }
+    }
+
+    public partial class PackController : IPackControllerStateOwner
+    {
+        [SimField(SimFieldClass.SimState)] uint _equippedPackId;
+
+        /// <summary>Complete replacement for Update; called once at WeaponsAndActions.</summary>
+        public void StepPackC3(in SimTime time)
+        {
+            if (!IsActive || Current == null || Current.kind != PackKind.ActiveToggle) return;
+            float dt = (float)time.TickSeconds;
+            float fraction = 1f;
+            if (Current.energyDrainPerSecond > 0f)
+                fraction = _energy == null
+                    ? 0f
+                    : _energy.DrainUpTo(Current.energyDrainPerSecond * dt);
+            if (fraction <= 0.001f)
+            {
+                SetActiveState(false);
+                return;
+            }
+            if (Current.ActiveEffect == PackActiveEffect.Repair && _health != null)
+            {
+                float healRate = Current.param1 > 0f ? Current.param1 : 12f;
+                _health.Repair(healRate * fraction * dt);
+            }
+        }
+
+        public PackControllerState CaptureC3State() => new PackControllerState
+        {
+            EquippedPackId = _equippedPackId,
+            IsActive = IsActive,
+            EnergyCapacityBonus = _energyCapBonus
+        };
+
+        public void RestoreC3State(
+            in PackControllerState state, IPackDefinitionResolver resolver)
+        {
+            StateValidationResult valid = state.Validate();
+            if (!valid.IsValid) throw new ArgumentException(valid.Code, nameof(state));
+
+            PackDefinition definition = null;
+            if (state.EquippedPackId != 0)
+            {
+                if (resolver == null)
+                    throw new InvalidOperationException(
+                        "A non-empty pack state requires the frozen content resolver.");
+                var id = new StableContentId(state.EquippedPackId);
+                definition = resolver.Resolve(id);
+                if (definition == null || !definition.StableContentId.Equals(id))
+                    throw new InvalidOperationException(
+                        $"Pack StableContentId {id.Value} is absent from frozen content.");
+            }
+
+            Current = definition;
+            _equippedPackId = state.EquippedPackId;
+            IsActive = state.IsActive;
+            _energyCapBonus = state.EnergyCapacityBonus;
+
+            // Rebuild only caches/links. Energy capacity, multiplier and ammo multiplier are
+            // restored by their owning adapters; reapplying the passive would double them.
+            _shieldInstalled = definition != null && definition.passiveEffect == PassiveEffect.Shield;
+            if (_health != null) _health.damageModifier = _shieldInstalled ? ShieldModifier : null;
+
+            bool cloakOn = IsActive && definition != null &&
+                           definition.ActiveEffect == PackActiveEffect.Cloak;
+            bool jammerOn = IsActive && definition != null &&
+                            definition.ActiveEffect == PackActiveEffect.Jammer;
+            if (_cloak != null) _cloak.enabled = cloakOn;
+            if (_jammer != null) _jammer.gameObject.SetActive(jammerOn);
+            // No PackChanged event during restore.
+        }
+    }
+}

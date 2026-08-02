@@ -1,0 +1,300 @@
+// Targets:
+//   Assets/Scripts/Runtime/Movement/AvatarStateAdapterSet.cs
+//   and one adapter file beside each owning component (split mechanically on integration).
+
+using System;
+using System.Collections.Generic;
+using Tarsiege.Simulation;
+using UnityEngine;
+
+namespace Tarsiege
+{
+    public interface IEnergyPoolStateOwner
+    {
+        EnergyPoolState CaptureC3State();
+        void RestoreC3State(in EnergyPoolState state);
+    }
+
+    public interface IHealthStateOwner
+    {
+        HealthState CaptureC3State();
+        void RestoreC3State(in HealthState state);
+    }
+
+    public interface IWeaponControllerStateOwner
+    {
+        WeaponControllerState CaptureC3State();
+        void RestoreC3State(in WeaponControllerState state);
+    }
+
+    public interface IAmmoInventoryStateOwner
+    {
+        AmmoInventoryState CaptureC3State();
+        void RestoreC3State(in AmmoInventoryState state);
+    }
+
+    public interface IPackDefinitionResolver
+    {
+        PackDefinition Resolve(StableContentId id);
+    }
+
+    public interface IPackControllerStateOwner
+    {
+        PackControllerState CaptureC3State();
+        void RestoreC3State(in PackControllerState state, IPackDefinitionResolver resolver);
+    }
+
+    public sealed class GroundProbeStateAdapter : IComponentStateAdapter
+    {
+        readonly GroundProbe _probe;
+        public ComponentTypeId ComponentType => AvatarComponentIds.GroundProbe;
+        public ushort SchemaVersion => GroundProbeState.CurrentSchemaVersion;
+
+        public GroundProbeStateAdapter(GroundProbe probe) =>
+            _probe = probe != null ? probe : throw new ArgumentNullException(nameof(probe));
+
+        public byte[] Capture() => GroundProbeStateCodec.Serialize(default);
+        public void Restore(ReadOnlySpan<byte> state) => GroundProbeStateCodec.Deserialize(state);
+        public void AppendExactState(ref StateHashBuilder builder) { }
+        public void AppendDiagnosticState(ref StateHashBuilder builder) { }
+        public StateValidationResult Validate() =>
+            _probe.isActiveAndEnabled
+                ? StateValidationResult.Valid
+                : StateValidationResult.Invalid("ground_probe.disabled");
+    }
+
+    public abstract class ComponentStateAdapter<TOwner> where TOwner : class
+    {
+        protected readonly TOwner Owner;
+        protected ComponentStateAdapter(TOwner owner) =>
+            Owner = owner ?? throw new ArgumentNullException(nameof(owner));
+    }
+
+    public sealed class EnergyPoolStateAdapter : ComponentStateAdapter<IEnergyPoolStateOwner>, IComponentStateAdapter
+    {
+        public ComponentTypeId ComponentType => AvatarComponentIds.EnergyPool;
+        public ushort SchemaVersion => EnergyPoolState.CurrentSchemaVersion;
+        public EnergyPoolStateAdapter(EnergyPool owner) : base(owner as IEnergyPoolStateOwner) { }
+        public byte[] Capture() => EnergyPoolStateCodec.Serialize(Owner.CaptureC3State());
+        public void Restore(ReadOnlySpan<byte> state) => Owner.RestoreC3State(EnergyPoolStateCodec.Deserialize(state));
+        public void AppendExactState(ref StateHashBuilder b) { EnergyPoolState s = Owner.CaptureC3State(); s.AppendExact(ref b); }
+        public void AppendDiagnosticState(ref StateHashBuilder b) { EnergyPoolState s = Owner.CaptureC3State(); s.AppendDiagnostic(ref b); }
+        public StateValidationResult Validate() => Owner.CaptureC3State().Validate();
+    }
+
+    public sealed class HealthStateAdapter : ComponentStateAdapter<IHealthStateOwner>, IComponentStateAdapter
+    {
+        public ComponentTypeId ComponentType => AvatarComponentIds.Health;
+        public ushort SchemaVersion => HealthState.CurrentSchemaVersion;
+        public HealthStateAdapter(Health owner) : base(owner as IHealthStateOwner) { }
+        public byte[] Capture() => HealthStateCodec.Serialize(Owner.CaptureC3State());
+        public void Restore(ReadOnlySpan<byte> state) => Owner.RestoreC3State(HealthStateCodec.Deserialize(state));
+        public void AppendExactState(ref StateHashBuilder b) { HealthState s = Owner.CaptureC3State(); s.AppendExact(ref b); }
+        public void AppendDiagnosticState(ref StateHashBuilder b) { HealthState s = Owner.CaptureC3State(); s.AppendDiagnostic(ref b); }
+        public StateValidationResult Validate() => Owner.CaptureC3State().Validate();
+    }
+
+    public sealed class WeaponControllerStateAdapter : ComponentStateAdapter<IWeaponControllerStateOwner>, IComponentStateAdapter
+    {
+        public ComponentTypeId ComponentType => AvatarComponentIds.WeaponController;
+        public ushort SchemaVersion => WeaponControllerState.CurrentSchemaVersion;
+        public WeaponControllerStateAdapter(WeaponController owner) : base(owner as IWeaponControllerStateOwner) { }
+        public byte[] Capture() => WeaponControllerStateCodec.Serialize(Owner.CaptureC3State());
+        public void Restore(ReadOnlySpan<byte> state) => Owner.RestoreC3State(WeaponControllerStateCodec.Deserialize(state));
+        public void AppendExactState(ref StateHashBuilder b) { WeaponControllerState s = Owner.CaptureC3State(); s.AppendExact(ref b); }
+        public void AppendDiagnosticState(ref StateHashBuilder b) { WeaponControllerState s = Owner.CaptureC3State(); s.AppendDiagnostic(ref b); }
+        public StateValidationResult Validate() => Owner.CaptureC3State().Validate();
+    }
+
+    public sealed class AmmoInventoryStateAdapter : ComponentStateAdapter<IAmmoInventoryStateOwner>, IComponentStateAdapter
+    {
+        public ComponentTypeId ComponentType => AvatarComponentIds.AmmoInventory;
+        public ushort SchemaVersion => AmmoInventoryState.CurrentSchemaVersion;
+        public AmmoInventoryStateAdapter(AmmoInventory owner) : base(owner as IAmmoInventoryStateOwner) { }
+        public byte[] Capture() => AmmoInventoryStateCodec.Serialize(Owner.CaptureC3State());
+        public void Restore(ReadOnlySpan<byte> state) => Owner.RestoreC3State(AmmoInventoryStateCodec.Deserialize(state));
+        public void AppendExactState(ref StateHashBuilder b) { AmmoInventoryState s = Owner.CaptureC3State(); s.AppendExact(ref b); }
+        public void AppendDiagnosticState(ref StateHashBuilder b) { AmmoInventoryState s = Owner.CaptureC3State(); s.AppendDiagnostic(ref b); }
+        public StateValidationResult Validate() => Owner.CaptureC3State().Validate();
+    }
+
+    public sealed class PackControllerStateAdapter : ComponentStateAdapter<IPackControllerStateOwner>, IComponentStateAdapter
+    {
+        readonly IPackDefinitionResolver _resolver;
+        public ComponentTypeId ComponentType => AvatarComponentIds.PackController;
+        public ushort SchemaVersion => PackControllerState.CurrentSchemaVersion;
+        public PackControllerStateAdapter(PackController owner, IPackDefinitionResolver resolver)
+            : base(owner as IPackControllerStateOwner) => _resolver = resolver;
+        public byte[] Capture() => PackControllerStateCodec.Serialize(Owner.CaptureC3State());
+        public void Restore(ReadOnlySpan<byte> state) =>
+            Owner.RestoreC3State(PackControllerStateCodec.Deserialize(state), _resolver);
+        public void AppendExactState(ref StateHashBuilder b) { PackControllerState s = Owner.CaptureC3State(); s.AppendExact(ref b); }
+        public void AppendDiagnosticState(ref StateHashBuilder b) { PackControllerState s = Owner.CaptureC3State(); s.AppendDiagnostic(ref b); }
+        public StateValidationResult Validate() => Owner.CaptureC3State().Validate();
+    }
+
+    public sealed class AvatarStateCapture
+    {
+        public readonly ulong LayoutFingerprint;
+        public readonly byte[][] Components;
+
+        public AvatarStateCapture(ulong layoutFingerprint, byte[][] components)
+        {
+            LayoutFingerprint = layoutFingerprint;
+            Components = components ?? throw new ArgumentNullException(nameof(components));
+        }
+    }
+
+    public readonly struct AvatarComponentDigest
+    {
+        public readonly ComponentTypeId Component;
+        public readonly ushort SchemaVersion;
+        public readonly ulong Exact;
+        public readonly ulong Diagnostic;
+        public readonly StateValidationResult Validation;
+
+        public AvatarComponentDigest(
+            ComponentTypeId component, ushort schemaVersion, ulong exact, ulong diagnostic,
+            StateValidationResult validation)
+        {
+            Component = component;
+            SchemaVersion = schemaVersion;
+            Exact = exact;
+            Diagnostic = diagnostic;
+            Validation = validation;
+        }
+    }
+
+    /// <summary>Seven-component, sealed avatar aggregate in ComponentTypeId order.</summary>
+    public sealed class AvatarStateAdapterSet
+    {
+        readonly IComponentStateAdapter[] _adapters;
+        readonly Component[] _components;
+
+        public ComposedStateAdapterRegistry Registry { get; }
+        public ulong LayoutFingerprint { get; }
+        public IReadOnlyList<IComponentStateAdapter> Adapters => _adapters;
+        public IReadOnlyList<Component> Components => _components;
+
+        AvatarStateAdapterSet(
+            ComposedStateAdapterRegistry registry,
+            IComponentStateAdapter[] adapters,
+            Component[] components)
+        {
+            Registry = registry;
+            _adapters = adapters;
+            _components = components;
+            LayoutFingerprint = ComputeLayoutFingerprint(adapters);
+        }
+
+        public static AvatarStateAdapterSet Build(
+            GameObject avatar, IPackDefinitionResolver packResolver = null)
+        {
+            if (avatar == null) throw new ArgumentNullException(nameof(avatar));
+            AmmoTypeCatalog.Validate();
+
+            PlayerMotor motor = Require<PlayerMotor>(avatar);
+            GroundProbe probe = Require<GroundProbe>(avatar);
+            EnergyPool energy = Require<EnergyPool>(avatar);
+            Health health = Require<Health>(avatar);
+            WeaponController weapons = Require<WeaponController>(avatar);
+            AmmoInventory ammo = Require<AmmoInventory>(avatar);
+            PackController packs = Require<PackController>(avatar);
+
+            var adapters = new IComponentStateAdapter[]
+            {
+                new PlayerMotorStateAdapter(motor),
+                new GroundProbeStateAdapter(probe),
+                new EnergyPoolStateAdapter(energy),
+                new HealthStateAdapter(health),
+                new WeaponControllerStateAdapter(weapons),
+                new AmmoInventoryStateAdapter(ammo),
+                new PackControllerStateAdapter(packs, packResolver)
+            };
+            var components = new Component[] { motor, probe, energy, health, weapons, ammo, packs };
+
+            RequireExactIds(adapters);
+            var registry = new ComposedStateAdapterRegistry();
+            for (int i = 0; i < adapters.Length; i++) registry.Register(adapters[i]);
+            registry.Seal();
+            if (registry.Count != AvatarComponentIds.AvatarAdapterCount)
+                throw new InvalidOperationException(
+                    $"AvatarStateAdapterSet registered {registry.Count}; expected " +
+                    $"{AvatarComponentIds.AvatarAdapterCount}.");
+
+            StateValidationResult valid = registry.ValidateAll();
+            if (!valid.IsValid)
+                throw new InvalidOperationException($"Avatar state invalid: {valid.Code}");
+            return new AvatarStateAdapterSet(registry, adapters, components);
+        }
+
+        public AvatarStateCapture Capture() =>
+            new AvatarStateCapture(LayoutFingerprint, Registry.CaptureAll());
+
+        public void Restore(AvatarStateCapture capture)
+        {
+            if (capture == null) throw new ArgumentNullException(nameof(capture));
+            if (capture.LayoutFingerprint != LayoutFingerprint)
+                throw new InvalidOperationException(
+                    $"Avatar capture layout 0x{capture.LayoutFingerprint:x16} does not match " +
+                    $"0x{LayoutFingerprint:x16}; no component was restored.");
+            Registry.RestoreAll(capture.Components);
+            StateValidationResult valid = Registry.ValidateAll();
+            if (!valid.IsValid) throw new InvalidOperationException($"Restored avatar invalid: {valid.Code}");
+        }
+
+        public AvatarComponentDigest[] ComponentDigests()
+        {
+            var result = new AvatarComponentDigest[_adapters.Length];
+            for (int i = 0; i < _adapters.Length; i++)
+            {
+                IComponentStateAdapter adapter = _adapters[i];
+                var exact = new StateHashBuilder();
+                exact.AppendUInt32(adapter.ComponentType.Value);
+                exact.AppendUInt16(adapter.SchemaVersion);
+                adapter.AppendExactState(ref exact);
+                var diagnostic = new StateHashBuilder();
+                diagnostic.AppendUInt32(adapter.ComponentType.Value);
+                diagnostic.AppendUInt16(adapter.SchemaVersion);
+                adapter.AppendDiagnosticState(ref diagnostic);
+                result[i] = new AvatarComponentDigest(
+                    adapter.ComponentType, adapter.SchemaVersion, exact.Value, diagnostic.Value,
+                    adapter.Validate());
+            }
+            return result;
+        }
+
+        static ulong ComputeLayoutFingerprint(IComponentStateAdapter[] adapters)
+        {
+            var hash = new StateHashBuilder();
+            hash.AppendUInt16(SimulationProtocol.Version);
+            hash.AppendUInt32((uint)adapters.Length);
+            for (int i = 0; i < adapters.Length; i++)
+            {
+                hash.AppendUInt32(adapters[i].ComponentType.Value);
+                hash.AppendUInt16(adapters[i].SchemaVersion);
+            }
+            return hash.Value;
+        }
+
+        static void RequireExactIds(IComponentStateAdapter[] adapters)
+        {
+            uint[] expected = { 1, 2, 3, 4, 5, 6, 7 };
+            if (adapters.Length != expected.Length)
+                throw new InvalidOperationException("Avatar adapter list length changed.");
+            for (int i = 0; i < expected.Length; i++)
+                if (adapters[i].ComponentType.Value != expected[i] || adapters[i].SchemaVersion == 0)
+                    throw new InvalidOperationException(
+                        $"Avatar adapter index {i} is component {adapters[i].ComponentType.Value}/" +
+                        $"schema {adapters[i].SchemaVersion}; expected component {expected[i]}/nonzero.");
+        }
+
+        static T Require<T>(GameObject avatar) where T : Component
+        {
+            T value = avatar.GetComponent<T>();
+            if (value == null)
+                throw new InvalidOperationException($"Avatar '{avatar.name}' has no {typeof(T).Name}.");
+            return value;
+        }
+    }
+}

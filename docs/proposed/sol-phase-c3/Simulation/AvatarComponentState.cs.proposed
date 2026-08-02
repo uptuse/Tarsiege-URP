@@ -1,0 +1,563 @@
+// Target: Assets/Scripts/Simulation/AvatarComponentState.cs
+// C3 proposal. Rename to .cs only during the integration sequence in README.md.
+
+using System;
+
+namespace Tarsiege.Simulation
+{
+    public static class AvatarComponentIds
+    {
+        public static readonly ComponentTypeId PlayerMotor = new ComponentTypeId(1);
+        public static readonly ComponentTypeId GroundProbe = new ComponentTypeId(2);
+        public static readonly ComponentTypeId EnergyPool = new ComponentTypeId(3);
+        public static readonly ComponentTypeId Health = new ComponentTypeId(4);
+        public static readonly ComponentTypeId WeaponController = new ComponentTypeId(5);
+        public static readonly ComponentTypeId AmmoInventory = new ComponentTypeId(6);
+        public static readonly ComponentTypeId PackController = new ComponentTypeId(7);
+        public const int AvatarAdapterCount = 7;
+    }
+
+    /// <summary>
+    /// Protocol table for ammo identity. Slot order is ascending StableContentId and is the
+    /// serialized order. Zero means "no ammo pool / infinite" and is never constructed as a
+    /// StableContentId. IDs are never reused.
+    /// </summary>
+    public static class AmmoTypeCatalog
+    {
+        public const ushort TableVersion = 1;
+        public static readonly StableContentId Disc = new StableContentId(1001);
+        public static readonly StableContentId Bullet = new StableContentId(1002);
+        public static readonly StableContentId Plasma = new StableContentId(1003);
+        public static readonly StableContentId Grenade = new StableContentId(1004);
+        public static readonly StableContentId Mortar = new StableContentId(1005);
+        public static readonly StableContentId Missile = new StableContentId(1006);
+        public static readonly StableContentId DiscBloodEagle = new StableContentId(1007);
+
+        static readonly StableContentId[] s_Ordered =
+        {
+            Disc, Bullet, Plasma, Grenade, Mortar, Missile, DiscBloodEagle
+        };
+
+        // Import-only bridge. Runtime simulation must use StableContentId.
+        static readonly string[] s_LegacyTokens =
+        {
+            "disc", "bullet", "plasma", "grenade", "mortar", "missile", "disc_be"
+        };
+
+        public static int Count => s_Ordered.Length;
+
+        public static StableContentId At(int slot)
+        {
+            if ((uint)slot >= (uint)s_Ordered.Length)
+                throw new ArgumentOutOfRangeException(nameof(slot));
+            return s_Ordered[slot];
+        }
+
+        public static int SlotOf(StableContentId id)
+        {
+            for (int i = 0; i < s_Ordered.Length; i++)
+                if (s_Ordered[i].Equals(id)) return i;
+            return -1;
+        }
+
+        public static bool TryFromLegacyToken(string token, out StableContentId id)
+        {
+            for (int i = 0; i < s_LegacyTokens.Length; i++)
+            {
+                if (!string.Equals(token, s_LegacyTokens[i], StringComparison.Ordinal)) continue;
+                id = s_Ordered[i];
+                return true;
+            }
+            id = default;
+            return false;
+        }
+
+        public static void Validate()
+        {
+            if (s_Ordered.Length != s_LegacyTokens.Length)
+                throw new InvalidOperationException("Ammo ID and legacy-token tables differ in length.");
+            for (int i = 1; i < s_Ordered.Length; i++)
+                if (s_Ordered[i - 1].Value >= s_Ordered[i].Value)
+                    throw new InvalidOperationException("Ammo StableContentId order is not strictly increasing.");
+        }
+
+        public static ulong Fingerprint()
+        {
+            var hash = new StateHashBuilder();
+            hash.AppendUInt16(TableVersion);
+            hash.AppendUInt32((uint)s_Ordered.Length);
+            for (int i = 0; i < s_Ordered.Length; i++) hash.AppendUInt32(s_Ordered[i].Value);
+            return hash.Value;
+        }
+    }
+
+    public sealed class ComponentStateSchemaException : Exception
+    {
+        public ComponentStateSchemaException(string component, ushort expected, ushort actual)
+            : base($"{component} schema {actual} is unsupported; expected {expected}.") { }
+    }
+
+    static class C3StateBytes
+    {
+        public const int HeaderSize = 2;
+
+        public static byte[] New(int size, ushort schema)
+        {
+            var bytes = new byte[size];
+            int offset = 0;
+            WriteUInt16(bytes, ref offset, schema);
+            return bytes;
+        }
+
+        public static int ReadAndRequireHeader(
+            ReadOnlySpan<byte> bytes, int expectedSize, ushort expectedSchema, string component)
+        {
+            if (bytes.Length != expectedSize)
+                throw new ArgumentException(
+                    $"{component} state is {bytes.Length} bytes; expected {expectedSize}.", nameof(bytes));
+            int offset = 0;
+            ushort actual = ReadUInt16(bytes, ref offset);
+            if (actual != expectedSchema)
+                throw new ComponentStateSchemaException(component, expectedSchema, actual);
+            return offset;
+        }
+
+        public static void Finish(int offset, int size, string component)
+        {
+            if (offset != size)
+                throw new InvalidOperationException($"{component} codec wrote {offset} of {size} bytes.");
+        }
+
+        public static void WriteByte(byte[] bytes, ref int offset, byte value) => bytes[offset++] = value;
+        public static byte ReadByte(ReadOnlySpan<byte> bytes, ref int offset) => bytes[offset++];
+
+        public static void WriteUInt16(byte[] bytes, ref int offset, ushort value)
+        {
+            bytes[offset++] = (byte)value;
+            bytes[offset++] = (byte)(value >> 8);
+        }
+
+        public static ushort ReadUInt16(ReadOnlySpan<byte> bytes, ref int offset)
+        {
+            ushort value = (ushort)(bytes[offset] | bytes[offset + 1] << 8);
+            offset += 2;
+            return value;
+        }
+
+        public static void WriteInt32(byte[] bytes, ref int offset, int value) =>
+            WriteUInt32(bytes, ref offset, unchecked((uint)value));
+
+        public static int ReadInt32(ReadOnlySpan<byte> bytes, ref int offset) =>
+            unchecked((int)ReadUInt32(bytes, ref offset));
+
+        public static void WriteUInt32(byte[] bytes, ref int offset, uint value)
+        {
+            bytes[offset++] = (byte)value;
+            bytes[offset++] = (byte)(value >> 8);
+            bytes[offset++] = (byte)(value >> 16);
+            bytes[offset++] = (byte)(value >> 24);
+        }
+
+        public static uint ReadUInt32(ReadOnlySpan<byte> bytes, ref int offset)
+        {
+            uint value = (uint)(bytes[offset] |
+                                bytes[offset + 1] << 8 |
+                                bytes[offset + 2] << 16 |
+                                bytes[offset + 3] << 24);
+            offset += 4;
+            return value;
+        }
+
+        public static void WriteUInt64(byte[] bytes, ref int offset, ulong value)
+        {
+            for (int i = 0; i < 8; i++) bytes[offset++] = (byte)(value >> (i * 8));
+        }
+
+        public static ulong ReadUInt64(ReadOnlySpan<byte> bytes, ref int offset)
+        {
+            ulong value = 0UL;
+            for (int i = 0; i < 8; i++) value |= (ulong)bytes[offset++] << (i * 8);
+            return value;
+        }
+
+        public static void WriteSingle(byte[] bytes, ref int offset, float value) =>
+            WriteInt32(bytes, ref offset, BitConverter.SingleToInt32Bits(value));
+
+        public static float ReadSingle(ReadOnlySpan<byte> bytes, ref int offset) =>
+            BitConverter.Int32BitsToSingle(ReadInt32(bytes, ref offset));
+
+        public static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
+    }
+
+    /// <summary>
+    /// GroundProbe has an explicit component/schema slot but no captured fields. Grounded,
+    /// GroundAngle, Normal and collider are DerivedCache rebuilt by Probe. VisualNormal and its
+    /// recursive smoothing cache are Presentation. The PlayMode poison replay is the evidence gate.
+    /// </summary>
+    public struct GroundProbeState
+    {
+        public const ushort CurrentSchemaVersion = 1;
+        public StateValidationResult Validate() => StateValidationResult.Valid;
+        public void AppendExact(ref StateHashBuilder builder) { }
+        public void AppendDiagnostic(ref StateHashBuilder builder) { }
+    }
+
+    public static class GroundProbeStateCodec
+    {
+        public const int ByteSize = C3StateBytes.HeaderSize;
+        public static byte[] Serialize(in GroundProbeState state) =>
+            C3StateBytes.New(ByteSize, GroundProbeState.CurrentSchemaVersion);
+
+        public static GroundProbeState Deserialize(ReadOnlySpan<byte> bytes)
+        {
+            C3StateBytes.ReadAndRequireHeader(
+                bytes, ByteSize, GroundProbeState.CurrentSchemaVersion, "GroundProbe");
+            return default;
+        }
+    }
+
+    public struct EnergyPoolState
+    {
+        public const ushort CurrentSchemaVersion = 1;
+        [SimField(SimFieldClass.SimState)] public float Value;
+        [SimField(SimFieldClass.SimState)] public float Capacity;
+        [SimField(SimFieldClass.SimState)] public float RegenMultiplier;
+        [SimField(SimFieldClass.SimState)] public ulong RegenBlockedUntilTick;
+
+        public StateValidationResult Validate()
+        {
+            if (!C3StateBytes.Finite(Value) || !C3StateBytes.Finite(Capacity) ||
+                !C3StateBytes.Finite(RegenMultiplier))
+                return StateValidationResult.Invalid("energy.non_finite");
+            if (Value < 0f) return StateValidationResult.Invalid("energy.negative_value");
+            if (Capacity < 0f) return StateValidationResult.Invalid("energy.negative_capacity");
+            if (RegenMultiplier < 0f)
+                return StateValidationResult.Invalid("energy.negative_regen_multiplier");
+            return StateValidationResult.Valid;
+        }
+
+        public void AppendExact(ref StateHashBuilder b)
+        {
+            b.AppendSingle(Value); b.AppendSingle(Capacity); b.AppendSingle(RegenMultiplier);
+            b.AppendUInt64(RegenBlockedUntilTick);
+        }
+
+        public void AppendDiagnostic(ref StateHashBuilder b)
+        {
+            b.AppendQuantized(Value, 0.01f); b.AppendQuantized(Capacity, 0.01f);
+            b.AppendQuantized(RegenMultiplier, 0.001f); b.AppendUInt64(RegenBlockedUntilTick);
+        }
+    }
+
+    public static class EnergyPoolStateCodec
+    {
+        public const int ByteSize = C3StateBytes.HeaderSize + 4 + 4 + 4 + 8;
+        public static byte[] Serialize(in EnergyPoolState state)
+        {
+            StateValidationResult valid = state.Validate();
+            if (!valid.IsValid) throw new ArgumentException(valid.Code, nameof(state));
+            byte[] bytes = C3StateBytes.New(ByteSize, EnergyPoolState.CurrentSchemaVersion);
+            int o = C3StateBytes.HeaderSize;
+            C3StateBytes.WriteSingle(bytes, ref o, state.Value);
+            C3StateBytes.WriteSingle(bytes, ref o, state.Capacity);
+            C3StateBytes.WriteSingle(bytes, ref o, state.RegenMultiplier);
+            C3StateBytes.WriteUInt64(bytes, ref o, state.RegenBlockedUntilTick);
+            C3StateBytes.Finish(o, ByteSize, "EnergyPool");
+            return bytes;
+        }
+
+        public static EnergyPoolState Deserialize(ReadOnlySpan<byte> bytes)
+        {
+            int o = C3StateBytes.ReadAndRequireHeader(
+                bytes, ByteSize, EnergyPoolState.CurrentSchemaVersion, "EnergyPool");
+            return new EnergyPoolState
+            {
+                Value = C3StateBytes.ReadSingle(bytes, ref o),
+                Capacity = C3StateBytes.ReadSingle(bytes, ref o),
+                RegenMultiplier = C3StateBytes.ReadSingle(bytes, ref o),
+                RegenBlockedUntilTick = C3StateBytes.ReadUInt64(bytes, ref o)
+            };
+        }
+    }
+
+    public struct HealthState
+    {
+        public const ushort CurrentSchemaVersion = 1;
+        [SimField(SimFieldClass.SimState)] public float Current;
+        [SimField(SimFieldClass.SimConfig)] public float MaxHealthGuard;
+
+        public StateValidationResult Validate()
+        {
+            if (!C3StateBytes.Finite(Current) || !C3StateBytes.Finite(MaxHealthGuard))
+                return StateValidationResult.Invalid("health.non_finite");
+            if (Current < 0f || MaxHealthGuard < 0f)
+                return StateValidationResult.Invalid("health.negative");
+            return StateValidationResult.Valid;
+        }
+
+        public void AppendExact(ref StateHashBuilder b) => b.AppendSingle(Current);
+        public void AppendDiagnostic(ref StateHashBuilder b) => b.AppendQuantized(Current, 0.01f);
+    }
+
+    public static class HealthStateCodec
+    {
+        public const int ByteSize = C3StateBytes.HeaderSize + 4 + 4;
+        public static byte[] Serialize(in HealthState state)
+        {
+            StateValidationResult valid = state.Validate();
+            if (!valid.IsValid) throw new ArgumentException(valid.Code, nameof(state));
+            byte[] bytes = C3StateBytes.New(ByteSize, HealthState.CurrentSchemaVersion);
+            int o = C3StateBytes.HeaderSize;
+            C3StateBytes.WriteSingle(bytes, ref o, state.Current);
+            C3StateBytes.WriteSingle(bytes, ref o, state.MaxHealthGuard);
+            return bytes;
+        }
+
+        public static HealthState Deserialize(ReadOnlySpan<byte> bytes)
+        {
+            int o = C3StateBytes.ReadAndRequireHeader(
+                bytes, ByteSize, HealthState.CurrentSchemaVersion, "Health");
+            return new HealthState
+            {
+                Current = C3StateBytes.ReadSingle(bytes, ref o),
+                MaxHealthGuard = C3StateBytes.ReadSingle(bytes, ref o)
+            };
+        }
+    }
+
+    public struct WeaponControllerState
+    {
+        public const ushort CurrentSchemaVersion = 1;
+        [SimField(SimFieldClass.SimState)] public int Slot;
+        [SimField(SimFieldClass.SimState)] public ulong NextFireTick;
+        [SimField(SimFieldClass.SimState)] public float SpinupSeconds;
+        [SimField(SimFieldClass.SimState)] public float Bloom;
+        [SimField(SimFieldClass.SimState)] public bool FireHeld;
+        [SimField(SimFieldClass.SimState)] public bool TriggerQueued;
+        [SimField(SimFieldClass.SimConfig)] public ulong LoadoutFingerprint;
+
+        public StateValidationResult Validate()
+        {
+            if (Slot < 0) return StateValidationResult.Invalid("weapon.negative_slot");
+            if (!C3StateBytes.Finite(SpinupSeconds) || !C3StateBytes.Finite(Bloom))
+                return StateValidationResult.Invalid("weapon.non_finite");
+            if (SpinupSeconds < 0f || Bloom < 0f)
+                return StateValidationResult.Invalid("weapon.negative_accumulator");
+            return StateValidationResult.Valid;
+        }
+
+        byte Flags => (byte)((FireHeld ? 1 : 0) | (TriggerQueued ? 2 : 0));
+        public void AppendExact(ref StateHashBuilder b)
+        {
+            b.AppendInt32(Slot); b.AppendUInt64(NextFireTick); b.AppendSingle(SpinupSeconds);
+            b.AppendSingle(Bloom); b.AppendByte(Flags);
+        }
+        public void AppendDiagnostic(ref StateHashBuilder b)
+        {
+            b.AppendInt32(Slot); b.AppendUInt64(NextFireTick);
+            b.AppendQuantized(SpinupSeconds, 0.001f); b.AppendQuantized(Bloom, 0.001f);
+            b.AppendByte(Flags);
+        }
+    }
+
+    public static class WeaponControllerStateCodec
+    {
+        public const int ByteSize = C3StateBytes.HeaderSize + 4 + 8 + 4 + 4 + 1 + 8;
+        public static byte[] Serialize(in WeaponControllerState state)
+        {
+            StateValidationResult valid = state.Validate();
+            if (!valid.IsValid) throw new ArgumentException(valid.Code, nameof(state));
+            byte[] bytes = C3StateBytes.New(ByteSize, WeaponControllerState.CurrentSchemaVersion);
+            int o = C3StateBytes.HeaderSize;
+            C3StateBytes.WriteInt32(bytes, ref o, state.Slot);
+            C3StateBytes.WriteUInt64(bytes, ref o, state.NextFireTick);
+            C3StateBytes.WriteSingle(bytes, ref o, state.SpinupSeconds);
+            C3StateBytes.WriteSingle(bytes, ref o, state.Bloom);
+            C3StateBytes.WriteByte(bytes, ref o,
+                (byte)((state.FireHeld ? 1 : 0) | (state.TriggerQueued ? 2 : 0)));
+            C3StateBytes.WriteUInt64(bytes, ref o, state.LoadoutFingerprint);
+            return bytes;
+        }
+
+        public static WeaponControllerState Deserialize(ReadOnlySpan<byte> bytes)
+        {
+            int o = C3StateBytes.ReadAndRequireHeader(
+                bytes, ByteSize, WeaponControllerState.CurrentSchemaVersion, "WeaponController");
+            int slot = C3StateBytes.ReadInt32(bytes, ref o);
+            ulong next = C3StateBytes.ReadUInt64(bytes, ref o);
+            float spin = C3StateBytes.ReadSingle(bytes, ref o);
+            float bloom = C3StateBytes.ReadSingle(bytes, ref o);
+            byte flags = C3StateBytes.ReadByte(bytes, ref o);
+            ulong loadout = C3StateBytes.ReadUInt64(bytes, ref o);
+            return new WeaponControllerState
+            {
+                Slot = slot,
+                NextFireTick = next,
+                SpinupSeconds = spin,
+                Bloom = bloom,
+                FireHeld = (flags & 1) != 0,
+                TriggerQueued = (flags & 2) != 0,
+                LoadoutFingerprint = loadout
+            };
+        }
+    }
+
+    public struct AmmoInventoryState
+    {
+        public const ushort CurrentSchemaVersion = 1;
+        [SimField(SimFieldClass.SimState)] public int[] Counts;
+        [SimField(SimFieldClass.SimState)] public int[] Caps;
+        [SimField(SimFieldClass.SimState)] public float CapMultiplier;
+        [SimField(SimFieldClass.SimState)] public int Grenades;
+        [SimField(SimFieldClass.SimState)] public int Mines;
+        [SimField(SimFieldClass.SimConfig)] public ushort TableVersion;
+
+        public static AmmoInventoryState Create(
+            int[] counts, int[] caps, float multiplier, int grenades, int mines)
+        {
+            if (counts == null || caps == null) throw new ArgumentNullException();
+            if (counts.Length != AmmoTypeCatalog.Count || caps.Length != AmmoTypeCatalog.Count)
+                throw new ArgumentException("Ammo state arrays do not match the protocol table.");
+            var state = new AmmoInventoryState
+            {
+                Counts = new int[counts.Length], Caps = new int[caps.Length],
+                CapMultiplier = multiplier, Grenades = grenades, Mines = mines,
+                TableVersion = AmmoTypeCatalog.TableVersion
+            };
+            Array.Copy(counts, state.Counts, counts.Length);
+            Array.Copy(caps, state.Caps, caps.Length);
+            return state;
+        }
+
+        public StateValidationResult Validate()
+        {
+            if (Counts == null || Caps == null) return StateValidationResult.Invalid("ammo.null_slots");
+            if (Counts.Length != AmmoTypeCatalog.Count || Caps.Length != AmmoTypeCatalog.Count)
+                return StateValidationResult.Invalid("ammo.slot_count");
+            if (TableVersion != AmmoTypeCatalog.TableVersion)
+                return StateValidationResult.Invalid("ammo.table_version");
+            if (!C3StateBytes.Finite(CapMultiplier) || CapMultiplier < 0f)
+                return StateValidationResult.Invalid("ammo.cap_multiplier");
+            if (Grenades < 0 || Mines < 0) return StateValidationResult.Invalid("ammo.carried_count");
+            for (int i = 0; i < Counts.Length; i++)
+                if (Counts[i] < 0 || Caps[i] < 0)
+                    return StateValidationResult.Invalid("ammo.negative_slot");
+            return StateValidationResult.Valid;
+        }
+
+        void AppendSlots(ref StateHashBuilder b)
+        {
+            b.AppendUInt16(TableVersion);
+            for (int i = 0; i < AmmoTypeCatalog.Count; i++)
+            {
+                b.AppendUInt32(AmmoTypeCatalog.At(i).Value);
+                b.AppendInt32(Counts[i]); b.AppendInt32(Caps[i]);
+            }
+            b.AppendInt32(Grenades); b.AppendInt32(Mines);
+        }
+
+        public void AppendExact(ref StateHashBuilder b)
+        {
+            AppendSlots(ref b); b.AppendSingle(CapMultiplier);
+        }
+        public void AppendDiagnostic(ref StateHashBuilder b)
+        {
+            AppendSlots(ref b); b.AppendQuantized(CapMultiplier, 0.001f);
+        }
+    }
+
+    public static class AmmoInventoryStateCodec
+    {
+        public static int ByteSize => C3StateBytes.HeaderSize + 2 + AmmoTypeCatalog.Count * 8 + 4 + 4 + 4;
+        public static byte[] Serialize(in AmmoInventoryState state)
+        {
+            StateValidationResult valid = state.Validate();
+            if (!valid.IsValid) throw new ArgumentException(valid.Code, nameof(state));
+            byte[] bytes = C3StateBytes.New(ByteSize, AmmoInventoryState.CurrentSchemaVersion);
+            int o = C3StateBytes.HeaderSize;
+            C3StateBytes.WriteUInt16(bytes, ref o, state.TableVersion);
+            for (int i = 0; i < AmmoTypeCatalog.Count; i++) C3StateBytes.WriteInt32(bytes, ref o, state.Counts[i]);
+            for (int i = 0; i < AmmoTypeCatalog.Count; i++) C3StateBytes.WriteInt32(bytes, ref o, state.Caps[i]);
+            C3StateBytes.WriteSingle(bytes, ref o, state.CapMultiplier);
+            C3StateBytes.WriteInt32(bytes, ref o, state.Grenades);
+            C3StateBytes.WriteInt32(bytes, ref o, state.Mines);
+            return bytes;
+        }
+
+        public static AmmoInventoryState Deserialize(ReadOnlySpan<byte> bytes)
+        {
+            int o = C3StateBytes.ReadAndRequireHeader(
+                bytes, ByteSize, AmmoInventoryState.CurrentSchemaVersion, "AmmoInventory");
+            ushort table = C3StateBytes.ReadUInt16(bytes, ref o);
+            if (table != AmmoTypeCatalog.TableVersion)
+                throw new ComponentStateSchemaException(
+                    "AmmoInventory.Table", AmmoTypeCatalog.TableVersion, table);
+            int[] counts = new int[AmmoTypeCatalog.Count];
+            int[] caps = new int[AmmoTypeCatalog.Count];
+            for (int i = 0; i < counts.Length; i++) counts[i] = C3StateBytes.ReadInt32(bytes, ref o);
+            for (int i = 0; i < caps.Length; i++) caps[i] = C3StateBytes.ReadInt32(bytes, ref o);
+            return AmmoInventoryState.Create(
+                counts, caps, C3StateBytes.ReadSingle(bytes, ref o),
+                C3StateBytes.ReadInt32(bytes, ref o), C3StateBytes.ReadInt32(bytes, ref o));
+        }
+    }
+
+    public struct PackControllerState
+    {
+        public const ushort CurrentSchemaVersion = 1;
+        // Zero is the explicit "none" sentinel; nonzero values construct StableContentId on use.
+        [SimField(SimFieldClass.SimState)] public uint EquippedPackId;
+        [SimField(SimFieldClass.SimState)] public bool IsActive;
+        [SimField(SimFieldClass.SimState)] public float EnergyCapacityBonus;
+
+        public StateValidationResult Validate()
+        {
+            if (!C3StateBytes.Finite(EnergyCapacityBonus) || EnergyCapacityBonus < 0f)
+                return StateValidationResult.Invalid("pack.energy_bonus");
+            if (EquippedPackId == 0 && IsActive)
+                return StateValidationResult.Invalid("pack.active_without_pack");
+            return StateValidationResult.Valid;
+        }
+
+        public void AppendExact(ref StateHashBuilder b)
+        {
+            b.AppendUInt32(EquippedPackId); b.AppendByte(IsActive ? (byte)1 : (byte)0);
+            b.AppendSingle(EnergyCapacityBonus);
+        }
+        public void AppendDiagnostic(ref StateHashBuilder b)
+        {
+            b.AppendUInt32(EquippedPackId); b.AppendByte(IsActive ? (byte)1 : (byte)0);
+            b.AppendQuantized(EnergyCapacityBonus, 0.01f);
+        }
+    }
+
+    public static class PackControllerStateCodec
+    {
+        public const int ByteSize = C3StateBytes.HeaderSize + 4 + 1 + 4;
+        public static byte[] Serialize(in PackControllerState state)
+        {
+            StateValidationResult valid = state.Validate();
+            if (!valid.IsValid) throw new ArgumentException(valid.Code, nameof(state));
+            byte[] bytes = C3StateBytes.New(ByteSize, PackControllerState.CurrentSchemaVersion);
+            int o = C3StateBytes.HeaderSize;
+            C3StateBytes.WriteUInt32(bytes, ref o, state.EquippedPackId);
+            C3StateBytes.WriteByte(bytes, ref o, state.IsActive ? (byte)1 : (byte)0);
+            C3StateBytes.WriteSingle(bytes, ref o, state.EnergyCapacityBonus);
+            return bytes;
+        }
+
+        public static PackControllerState Deserialize(ReadOnlySpan<byte> bytes)
+        {
+            int o = C3StateBytes.ReadAndRequireHeader(
+                bytes, ByteSize, PackControllerState.CurrentSchemaVersion, "PackController");
+            uint id = C3StateBytes.ReadUInt32(bytes, ref o);
+            byte flags = C3StateBytes.ReadByte(bytes, ref o);
+            return new PackControllerState
+            {
+                EquippedPackId = id,
+                IsActive = (flags & 1) != 0,
+                EnergyCapacityBonus = C3StateBytes.ReadSingle(bytes, ref o)
+            };
+        }
+    }
+}

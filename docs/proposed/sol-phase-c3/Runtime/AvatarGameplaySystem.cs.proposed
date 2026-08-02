@@ -1,0 +1,97 @@
+// Target: Assets/Scripts/Runtime/Simulation/AvatarGameplaySystem.cs
+
+using System;
+using System.Collections.Generic;
+using Tarsiege.Simulation;
+
+namespace Tarsiege
+{
+    /// <summary>
+    /// Owns the once-per-60-Hz-tick clock migration. It is deliberately not a movement-substep
+    /// actor: energy, pack drain/repair and weapon edge consumption execute once at
+    /// WeaponsAndActions in stable EntityId order.
+    /// </summary>
+    public sealed class AvatarGameplaySystem : ISimSystem
+    {
+        public const uint SystemId = 20;
+        [SimField(SimFieldClass.SimConfig)] readonly AvatarGameplayActorSet _actors;
+        public uint StableSystemId => SystemId;
+        public SimStage Stage => SimStage.WeaponsAndActions;
+        public short OrderWithinStage => 0;
+
+        public AvatarGameplaySystem(AvatarGameplayActorSet actors) =>
+            _actors = actors ?? throw new ArgumentNullException(nameof(actors));
+
+        public void Tick(in SimContext context)
+        {
+            for (int i = 0; i < _actors.Count; i++)
+            {
+                AvatarGameplayActor actor = _actors[i];
+                if (!actor.IsActive) continue;
+                actor.Energy.StepC3(context.Time);
+                actor.Packs.StepPackC3(context.Time);
+                actor.Weapons.StepWeaponsAndActionsC3(context.Time);
+            }
+        }
+    }
+
+    public sealed class AvatarGameplayActor
+    {
+        [SimField(SimFieldClass.SimConfig)] public readonly EntityId Entity;
+        [SimField(SimFieldClass.SimConfig)] public readonly PlayerAvatar Avatar;
+        [SimField(SimFieldClass.SimConfig)] public readonly EnergyPool Energy;
+        [SimField(SimFieldClass.SimConfig)] public readonly PackController Packs;
+        [SimField(SimFieldClass.SimConfig)] public readonly WeaponController Weapons;
+        public bool IsActive => Avatar != null && Avatar.isActiveAndEnabled;
+
+        public AvatarGameplayActor(EntityId entity, PlayerAvatar avatar)
+        {
+            Entity = entity;
+            Avatar = avatar != null ? avatar : throw new ArgumentNullException(nameof(avatar));
+            Energy = avatar.GetComponent<EnergyPool>();
+            Packs = avatar.GetComponent<PackController>();
+            Weapons = avatar.GetComponent<WeaponController>();
+            if (Energy == null || Packs == null || Weapons == null)
+                throw new InvalidOperationException(
+                    $"Avatar '{avatar.name}' lacks the C3 energy/pack/weapon set.");
+        }
+    }
+
+    public sealed class AvatarGameplayActorSet
+    {
+        [SimField(SimFieldClass.SimState)] readonly List<AvatarGameplayActor> _actors =
+            new List<AvatarGameplayActor>(16);
+        public int Count => _actors.Count;
+        public AvatarGameplayActor this[int index] => _actors[index];
+
+        public bool Register(EntityId entity, PlayerAvatar avatar)
+        {
+            for (int i = 0; i < _actors.Count; i++)
+                if (_actors[i].Entity.Equals(entity) || ReferenceEquals(_actors[i].Avatar, avatar))
+                    return false;
+            var actor = new AvatarGameplayActor(entity, avatar);
+            int at = _actors.Count;
+            for (int i = 0; i < _actors.Count; i++)
+                if (_actors[i].Entity.Value > entity.Value) { at = i; break; }
+            _actors.Insert(at, actor);
+            return true;
+        }
+
+        public bool Unregister(PlayerAvatar avatar)
+        {
+            for (int i = 0; i < _actors.Count; i++)
+            {
+                if (!ReferenceEquals(_actors[i].Avatar, avatar)) continue;
+                _actors.RemoveAt(i);
+                return true;
+            }
+            return false;
+        }
+
+        public void PruneDestroyed()
+        {
+            for (int i = _actors.Count - 1; i >= 0; i--)
+                if (_actors[i].Avatar == null) _actors.RemoveAt(i);
+        }
+    }
+}

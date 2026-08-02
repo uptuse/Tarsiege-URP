@@ -1,0 +1,263 @@
+// Target: Assets/Tests/EditMode/Networking/AvatarStateContractTests.cs
+
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using NUnit.Framework;
+using Tarsiege.Simulation;
+using UnityEngine;
+
+namespace Tarsiege.Tests
+{
+    public sealed class AvatarStateContractTests
+    {
+        GameObject _avatar;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _avatar = new GameObject("C3AvatarStateContract");
+            _avatar.AddComponent<CharacterController>();
+            _avatar.AddComponent<GroundProbe>();
+            _avatar.AddComponent<EnergyPool>();
+            _avatar.AddComponent<Health>();
+            _avatar.AddComponent<AmmoInventory>();
+            _avatar.AddComponent<WeaponController>();
+            _avatar.AddComponent<PackController>();
+            _avatar.AddComponent<PlayerMotor>();
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (_avatar != null) UnityEngine.Object.DestroyImmediate(_avatar);
+        }
+
+        [Test]
+        public void AggregateHasSevenExplicitOrderedComponentIds()
+        {
+            AvatarStateAdapterSet set = AvatarStateAdapterSet.Build(_avatar);
+            Assert.That(set.Registry.IsSealed, Is.True);
+            Assert.That(set.Adapters.Count, Is.EqualTo(7));
+            for (int i = 0; i < 7; i++)
+            {
+                Assert.That(set.Adapters[i].ComponentType.Value, Is.EqualTo((uint)i + 1));
+                Assert.That(set.Adapters[i].SchemaVersion, Is.GreaterThan((ushort)0));
+            }
+            Assert.That(set.Adapters[1], Is.TypeOf<GroundProbeStateAdapter>(),
+                "ComponentTypeId 2 remains explicit even though its payload has no SimState fields.");
+        }
+
+        [Test]
+        public void RoundTripReturnsExactHash()
+        {
+            AvatarStateAdapterSet set = AvatarStateAdapterSet.Build(_avatar);
+            AvatarStateCapture capture = set.Capture();
+            ulong before = set.Registry.ExactStateHash();
+            int poisoned = PoisonAllSimStateFields(set.Components, null);
+            Assert.That(poisoned, Is.GreaterThan(0), "No SimState field was poisoned.");
+            Assert.That(set.Registry.ExactStateHash(), Is.Not.EqualTo(before));
+            set.Restore(capture);
+            Assert.That(set.Registry.ExactStateHash(), Is.EqualTo(before));
+        }
+
+        [Test]
+        public void PoisonedFieldsAreAllRestoredAndFailureNamesTypeDotField()
+        {
+            AvatarStateAdapterSet set = AvatarStateAdapterSet.Build(_avatar);
+            AvatarStateCapture capture = set.Capture();
+            var expected = SnapshotSimStateFields(set.Components);
+            int poisoned = PoisonAllSimStateFields(set.Components, expected);
+            Assert.That(poisoned, Is.GreaterThan(0), "BindingFlags found zero poisonable SimState fields.");
+
+            set.Restore(capture);
+            foreach (FieldSnapshot snapshot in expected)
+            {
+                object actual = ReadComparableValue(snapshot.Field, snapshot.Component);
+                Assert.That(actual, Is.EqualTo(snapshot.Value),
+                    snapshot.Component.GetType().Name + "." + snapshot.Field.Name + " was not restored");
+            }
+        }
+
+        [Test]
+        public void EveryMutableFieldInRegistryIsClassified()
+        {
+            AvatarStateAdapterSet set = AvatarStateAdapterSet.Build(_avatar);
+            foreach (Component component in set.Components)
+            {
+                foreach (FieldInfo field in DeclaredInstanceFields(component.GetType()))
+                {
+                    if (field.IsLiteral) continue;
+                    SimFieldAttribute attribute = field.GetCustomAttribute<SimFieldAttribute>();
+                    Assert.That(attribute, Is.Not.Null,
+                        component.GetType().Name + "." + field.Name + " is unclassified");
+                }
+            }
+        }
+
+        [Test]
+        public void IncompatibleLayoutIsRejectedBeforeAnyComponentRestore()
+        {
+            AvatarStateAdapterSet set = AvatarStateAdapterSet.Build(_avatar);
+            AvatarStateCapture good = set.Capture();
+            ulong before = set.Registry.ExactStateHash();
+            var wrong = new AvatarStateCapture(good.LayoutFingerprint ^ 1UL, good.Components);
+            Assert.Throws<InvalidOperationException>(() => set.Restore(wrong));
+            Assert.That(set.Registry.ExactStateHash(), Is.EqualTo(before));
+        }
+
+        [Test]
+        public void UnknownSchemaVersionsAreRejected()
+        {
+            AssertUnknown(GroundProbeStateCodec.Serialize(default),
+                bytes => GroundProbeStateCodec.Deserialize(bytes));
+            AssertUnknown(EnergyPoolStateCodec.Serialize(default),
+                bytes => EnergyPoolStateCodec.Deserialize(bytes));
+            AssertUnknown(HealthStateCodec.Serialize(default),
+                bytes => HealthStateCodec.Deserialize(bytes));
+            AssertUnknown(WeaponControllerStateCodec.Serialize(default),
+                bytes => WeaponControllerStateCodec.Deserialize(bytes));
+            AssertUnknown(PackControllerStateCodec.Serialize(default),
+                bytes => PackControllerStateCodec.Deserialize(bytes));
+
+            AmmoInventoryState empty = AmmoInventoryState.Create(
+                new int[AmmoTypeCatalog.Count], new int[AmmoTypeCatalog.Count], 1f, 0, 0);
+            AssertUnknown(AmmoInventoryStateCodec.Serialize(empty),
+                bytes => AmmoInventoryStateCodec.Deserialize(bytes));
+        }
+
+        [Test]
+        public void DefaultConstructionBehaviorIsExplicit()
+        {
+            Assert.That(default(GroundProbeState).Validate().IsValid, Is.True);
+            Assert.That(default(EnergyPoolState).Validate().IsValid, Is.True);
+            Assert.That(default(HealthState).Validate().IsValid, Is.True);
+            Assert.That(default(WeaponControllerState).Validate().IsValid, Is.True);
+            Assert.That(default(PackControllerState).Validate().IsValid, Is.True);
+            StateValidationResult ammo = default(AmmoInventoryState).Validate();
+            Assert.That(ammo.IsValid, Is.False);
+            Assert.That(ammo.Code, Is.EqualTo("ammo.null_slots"));
+        }
+
+        [Test]
+        public void AmmoCatalogUsesTypedStableIdsAndCanonicalSlotOrder()
+        {
+            AmmoTypeCatalog.Validate();
+            for (int i = 0; i < AmmoTypeCatalog.Count; i++)
+            {
+                StableContentId id = AmmoTypeCatalog.At(i);
+                Assert.That(AmmoTypeCatalog.SlotOf(id), Is.EqualTo(i));
+                if (i > 0) Assert.That(id.Value, Is.GreaterThan(AmmoTypeCatalog.At(i - 1).Value));
+            }
+
+            AmmoInventory ammo = _avatar.GetComponent<AmmoInventory>();
+            ammo.RegisterCap(AmmoTypeCatalog.Disc, 20);
+            ammo.Add(AmmoTypeCatalog.Disc, 12);
+            Assert.That(ammo.GetAmmo(AmmoTypeCatalog.Disc), Is.EqualTo(12));
+            Assert.That(ammo.TryConsume(AmmoTypeCatalog.Disc, 3), Is.True);
+            Assert.That(ammo.GetAmmo(AmmoTypeCatalog.Disc), Is.EqualTo(9));
+        }
+
+        delegate void SpanDeserializer(ReadOnlySpan<byte> bytes);
+
+        static void AssertUnknown(byte[] payload, SpanDeserializer deserialize)
+        {
+            payload[0] = 0xFE;
+            payload[1] = 0xCA;
+            Assert.Throws<ComponentStateSchemaException>(() => deserialize(payload));
+        }
+
+        sealed class FieldSnapshot
+        {
+            public readonly Component Component;
+            public readonly FieldInfo Field;
+            public readonly object Value;
+            public FieldSnapshot(Component component, FieldInfo field, object value)
+            {
+                Component = component; Field = field; Value = value;
+            }
+        }
+
+        static List<FieldSnapshot> SnapshotSimStateFields(IReadOnlyList<Component> components)
+        {
+            var result = new List<FieldSnapshot>();
+            foreach (Component component in components)
+            foreach (FieldInfo field in DeclaredInstanceFields(component.GetType()))
+            {
+                SimFieldAttribute attribute = field.GetCustomAttribute<SimFieldAttribute>();
+                if (attribute == null || attribute.Classification != SimFieldClass.SimState) continue;
+                result.Add(new FieldSnapshot(component, field, ReadComparableValue(field, component)));
+            }
+            return result;
+        }
+
+        static int PoisonAllSimStateFields(
+            IReadOnlyList<Component> components, IReadOnlyList<FieldSnapshot> snapshots)
+        {
+            int count = 0;
+            foreach (Component component in components)
+            foreach (FieldInfo field in DeclaredInstanceFields(component.GetType()))
+            {
+                SimFieldAttribute attribute = field.GetCustomAttribute<SimFieldAttribute>();
+                if (attribute == null || attribute.Classification != SimFieldClass.SimState) continue;
+                object before = field.GetValue(component);
+                object poison = PoisonValue(field.FieldType, before, count + 1);
+                if (poison == null)
+                    Assert.Fail(component.GetType().Name + "." + field.Name +
+                                " has no poison strategy for " + field.FieldType.FullName);
+                if (field.FieldType.IsArray)
+                {
+                    Array source = (Array)poison;
+                    Array target = (Array)before;
+                    Assert.That(target, Is.Not.Null,
+                        component.GetType().Name + "." + field.Name + " array is null");
+                    Array.Copy(source, target, source.Length);
+                }
+                else
+                {
+                    field.SetValue(component, poison);
+                }
+                count++;
+            }
+            return count;
+        }
+
+        static object PoisonValue(Type type, object before, int index)
+        {
+            if (type == typeof(bool)) return !(bool)before;
+            if (type == typeof(byte)) return (byte)(0x80 + index % 0x7F);
+            if (type == typeof(int)) return int.MinValue + index;
+            if (type == typeof(uint)) return 0xF0000000U + (uint)index;
+            if (type == typeof(long)) return long.MinValue + index;
+            if (type == typeof(ulong)) return ulong.MaxValue - (ulong)index;
+            if (type == typeof(float)) return -77777.5f - index;
+            if (type == typeof(double)) return -88888.25d - index;
+            if (type == typeof(Vector2)) return new Vector2(-7f - index, -8f - index);
+            if (type == typeof(Vector3)) return new Vector3(-7f - index, -8f - index, -9f - index);
+            if (type == typeof(SimTick)) return new SimTick(ulong.MaxValue - (ulong)index);
+            if (type.IsArray)
+            {
+                Array original = (Array)before;
+                if (original == null) return null;
+                Type element = type.GetElementType();
+                Array result = Array.CreateInstance(element, original.Length);
+                for (int i = 0; i < result.Length; i++)
+                    result.SetValue(PoisonValue(element, original.GetValue(i), index + i), i);
+                return result;
+            }
+            return null;
+        }
+
+        static object ReadComparableValue(FieldInfo field, object owner)
+        {
+            object value = field.GetValue(owner);
+            if (!(value is Array array)) return value;
+            return array.Clone();
+        }
+
+        static IEnumerable<FieldInfo> DeclaredInstanceFields(Type type) =>
+            type.GetFields(BindingFlags.Instance | BindingFlags.Public |
+                           BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+    }
+}
