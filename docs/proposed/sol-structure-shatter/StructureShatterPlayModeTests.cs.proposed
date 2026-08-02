@@ -1,0 +1,126 @@
+// PROPOSED — target: Assets/Tests/PlayMode/StructureShatterPlayModeTests.cs
+
+using System.Collections;
+using System.Collections.Generic;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.TestTools;
+
+namespace Tarsiege.Tests
+{
+    public sealed class StructureShatterPlayModeTests
+    {
+        readonly List<GameObject> _roots = new List<GameObject>();
+
+        [TearDown]
+        public void TearDown()
+        {
+            SessionControl.Reset();
+            for (int i = _roots.Count - 1; i >= 0; i--)
+                if (_roots[i] != null) Object.DestroyImmediate(_roots[i]);
+            _roots.Clear();
+        }
+
+        [UnityTest]
+        public IEnumerator DebrisLifetime_ReclaimsAndHidesWithinBound()
+        {
+            Fixture fixture = CreateFixture();
+            fixture.shatter.debrisSeconds = 0.05f;
+            fixture.shatter.ApplyConfirmedHealthState(0f, 100f, 1);
+            Assert.That(fixture.shatter.ActiveDebrisCount, Is.EqualTo(1));
+
+            yield return new WaitForSeconds(0.08f);
+
+            Assert.That(fixture.shatter.ActiveDebrisCount, Is.Zero);
+            Assert.That(fixture.collider.enabled, Is.False);
+            Assert.That(fixture.renderer.enabled, Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator RepairThenRedetachBeforeDestroyFlush_HasOneReusableProxy()
+        {
+            Fixture fixture = CreateFixture();
+            fixture.shatter.reassembleSeconds = 0f;
+            fixture.shatter.ApplyConfirmedHealthState(0f, 100f, 1);
+            int proxyId = FindProxy().GetInstanceID();
+
+            fixture.shatter.ApplyConfirmedHealthState(100f, 100f, 2);
+            fixture.shatter.ApplyConfirmedHealthState(0f, 100f, 3);
+            yield return null; // this was the old deferred-Destroy failure window
+
+            Assert.That(fixture.shatter.ActiveDebrisCount, Is.EqualTo(1));
+            Assert.That(FindProxy().GetInstanceID(), Is.EqualTo(proxyId));
+            Assert.That(fixture.part.GetComponent<Rigidbody>(), Is.Null);
+            LogAssert.NoUnexpectedReceived();
+        }
+
+        [UnityTest]
+        public IEnumerator DestroyedOwner_LeavesNoLiveOrOrphanedProxy()
+        {
+            Fixture fixture = CreateFixture();
+            fixture.shatter.debrisSeconds = 10f;
+            fixture.shatter.ApplyConfirmedHealthState(0f, 100f, 1);
+            Assert.That(FindProxy(), Is.Not.Null);
+
+            Object.Destroy(fixture.root);
+            yield return null;
+            yield return null;
+
+            Assert.That(FindProxy(), Is.Null);
+        }
+
+        Fixture CreateFixture()
+        {
+            var root = new GameObject("ShatterPlayModeFixture");
+            root.SetActive(false);
+            _roots.Add(root);
+
+            GameObject part = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            part.name = "Plate";
+            part.transform.SetParent(root.transform, false);
+            part.transform.localPosition = Vector3.right;
+
+            Health health = root.AddComponent<Health>();
+            StructureShatter shatter = root.AddComponent<StructureShatter>();
+            shatter.health = health;
+            shatter.stages = new List<StructureShatter.Stage>
+            {
+                new StructureShatter.Stage
+                {
+                    partName = "Plate",
+                    detachAt = 0.8f,
+                    launchSpeed = 1f,
+                }
+            };
+            shatter.RebuildPresentation();
+            root.SetActive(true);
+
+            return new Fixture
+            {
+                root = root,
+                part = part,
+                shatter = shatter,
+                collider = part.GetComponent<Collider>(),
+                renderer = part.GetComponent<Renderer>(),
+            };
+        }
+
+        static GameObject FindProxy()
+        {
+            foreach (Transform value in Resources.FindObjectsOfTypeAll<Transform>())
+                if (value != null && value.name.StartsWith("[StructureShatter Debris] ",
+                        System.StringComparison.Ordinal))
+                    return value.gameObject;
+            return null;
+        }
+
+        struct Fixture
+        {
+            public GameObject root;
+            public GameObject part;
+            public StructureShatter shatter;
+            public Collider collider;
+            public Renderer renderer;
+        }
+    }
+}

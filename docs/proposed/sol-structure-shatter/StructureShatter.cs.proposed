@@ -1,0 +1,777 @@
+// PROPOSED FULL REPLACEMENT — intentionally outside Assets/ and not compiled here.
+// Target: Assets/Scripts/Runtime/Presentation/StructureShatter.cs
+
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Tarsiege
+{
+    /// <summary>
+    /// Local-only presentation for progressive structure damage. Authoritative state remains
+    /// Health; debris has no collider, network identity, or simulation meaning.
+    ///
+    /// A state seed changes only the durable picture (attached or hidden-at-home). A confirmed
+    /// transition may additionally play one bounded cue. Revision de-duplication prevents a
+    /// retained/duplicated transition from replaying its cue after a late-join seed.
+    /// </summary>
+    [DisallowMultipleComponent]
+    public sealed class StructureShatter : MonoBehaviour
+    {
+        [Serializable]
+        public sealed class Stage
+        {
+            [Tooltip("Stable hierarchy path written by AutoStage. Leave empty for legacy name matching.")]
+            public string partPath = "";
+
+            [Tooltip("Legacy substring match for hand-authored stages, for example ShieldPlates.")]
+            public string partName = "";
+
+            [Range(0f, 1f)] public float detachAt = 0.8f;
+            [Min(0f)] public float launchSpeed = 3.5f;
+        }
+
+        public List<Stage> stages = new List<Stage>();
+
+        [Header("Automatic staging")]
+        [Range(0f, 0.9f)] public float keepCoreFraction = 0.25f;
+        [Range(0.1f, 1f)] public float firstDetachAt = 0.9f;
+        [Range(0f, 0.9f)] public float lastDetachAt = 0.08f;
+
+        [Header("Presentation bounds")]
+        [Min(0f)] public float healthHysteresis = 0.025f;
+        [Min(0f)] public float reassembleSeconds = 0.7f;
+        [Min(0f)] public float debrisSeconds = 6f;
+        [Min(0)] public int maxActiveDebris = 12;
+
+        [Tooltip("Health to seed from. Empty searches this object and its parents.")]
+        public Health health;
+
+#if UNITY_SERVER
+        // Keep the serialized component/type present in a server player, but compile every
+        // callback and every presentation implementation detail out of that player.
+        public int PieceCount => 0;
+        public int ActiveDebrisCount => 0;
+        public bool RuntimeInitialized => false;
+        public void RebuildPresentation() { }
+        public void SeedHealthState(float current, float maximum, ulong stateRevision) { }
+        public void ApplyConfirmedHealthState(float current, float maximum, ulong stateRevision) { }
+        public void StepPresentation(float deltaTime) { }
+        public string DescribeAuthoringProblem() => null;
+#else
+        sealed class DebrisVisual
+        {
+            public Renderer source;
+            public Transform clone;
+            public SkinnedMeshRenderer skinnedSource;
+            public Mesh bakedMesh;
+        }
+
+        sealed class Piece
+        {
+            public Stage stage;
+            public Transform source;
+            public string path;
+            public Collider[] colliders;
+            public bool[] colliderWasEnabled;
+            public Renderer[] renderers;
+            public bool[] rendererWasEnabled;
+            public bool sourceSuppressed;
+            public bool detached;
+
+            public GameObject proxy;
+            public Rigidbody proxyBody;
+            public readonly List<DebrisVisual> visuals = new List<DebrisVisual>();
+            public bool proxyActive;
+            public bool returning;
+            public float debrisAge;
+            public float returnAge;
+            public Vector3 returnFromPosition;
+            public Quaternion returnFromRotation;
+        }
+
+        readonly struct Candidate
+        {
+            public readonly Transform Root;
+            public readonly string Path;
+            public readonly float Bulk;
+
+            public Candidate(Transform root, string path, float bulk)
+            {
+                Root = root;
+                Path = path;
+                Bulk = bulk;
+            }
+        }
+
+        readonly List<Piece> _pieces = new List<Piece>();
+        bool _initialized;
+        bool _healthBound;
+        int _activeDebris;
+        ulong _lastStateRevision;
+        ulong _offlineRevision;
+
+        public int PieceCount => _pieces.Count;
+        public int ActiveDebrisCount => _activeDebris;
+        public bool RuntimeInitialized => _initialized;
+
+        static bool OwnsPresentation
+        {
+            get
+            {
+                // LaunchConfig is immutable and available before scene Awake, so an ordinary
+                // player launched with -role=server is inert even before SessionControl binds.
+                if (Tarsiege.Networking.LaunchConfigProvider.Current.Role ==
+                    Tarsiege.Networking.LaunchRole.Server)
+                    return false;
+
+                return SessionControl.Role != SessionRoleKind.Server;
+            }
+        }
+
+        static bool IsNetworkPresentation
+        {
+            get
+            {
+                var launchRole = Tarsiege.Networking.LaunchConfigProvider.Current.Role;
+                return launchRole == Tarsiege.Networking.LaunchRole.Host ||
+                       launchRole == Tarsiege.Networking.LaunchRole.Client ||
+                       SessionControl.Role == SessionRoleKind.Host ||
+                       SessionControl.Role == SessionRoleKind.Client;
+            }
+        }
+
+        void Awake()
+        {
+            if (!OwnsPresentation) return;
+            EnsureInitialized();
+        }
+
+        void OnEnable()
+        {
+            if (!OwnsPresentation) return;
+            EnsureInitialized();
+            if (!_initialized) return;
+
+            // Multiplayer must call SeedHealthState/ApplyConfirmedHealthState from its
+            // snapshot/commit adapter. Raw Health.Changed has no replay context, so it is
+            // deliberately an offline-only compatibility path.
+            if (health != null && !IsNetworkPresentation)
+            {
+                health.Changed += OnOfflineHealthChanged;
+                _healthBound = true;
+            }
+
+            if (health != null)
+                SeedHealthState(health.Current, health.maxHealth, _lastStateRevision);
+        }
+
+        void OnDisable()
+        {
+            UnbindHealth();
+            if (!_initialized || !OwnsPresentation) return;
+
+            // A disabled component cannot advance timers. Settle every cue immediately into
+            // its durable state so no proxy remains live or orphaned.
+            for (int i = 0; i < _pieces.Count; i++)
+            {
+                Piece piece = _pieces[i];
+                if (piece.detached) SetDetachedHidden(piece);
+                else SetAttachedAtHome(piece);
+            }
+        }
+
+        void OnDestroy()
+        {
+            UnbindHealth();
+            for (int i = 0; i < _pieces.Count; i++)
+            {
+                Piece piece = _pieces[i];
+                if (piece.proxy != null)
+                {
+                    DeactivateProxy(piece);
+                    piece.proxy.transform.SetParent(transform, false);
+                }
+
+                for (int j = 0; j < piece.visuals.Count; j++)
+                {
+                    Mesh mesh = piece.visuals[j].bakedMesh;
+                    if (mesh != null) Destroy(mesh);
+                }
+            }
+
+            _pieces.Clear();
+            _activeDebris = 0;
+            _initialized = false;
+        }
+
+        void Update()
+        {
+            if (!OwnsPresentation || !_initialized) return;
+            StepPresentation(Time.deltaTime);
+        }
+
+        void EnsureInitialized()
+        {
+            if (_initialized || !OwnsPresentation) return;
+            if (health == null) health = GetComponentInParent<Health>();
+            RebuildPresentation();
+        }
+
+        void UnbindHealth()
+        {
+            if (!_healthBound || health == null) return;
+            health.Changed -= OnOfflineHealthChanged;
+            _healthBound = false;
+        }
+
+        void OnOfflineHealthChanged(float current, float maximum)
+        {
+            if (!OwnsPresentation || IsNetworkPresentation)
+            {
+                UnbindHealth();
+                return;
+            }
+
+            if (_offlineRevision < _lastStateRevision) _offlineRevision = _lastStateRevision;
+            ApplyConfirmedHealthState(current, maximum, ++_offlineRevision);
+        }
+
+        /// <summary>
+        /// Rebuild authoring data before play or from an editor tool. AutoStage uses only
+        /// mesh-local bulk plus an ordinal hierarchy path: no world bounds, pose, culture,
+        /// frame order, or unstable equality decides the result.
+        /// </summary>
+        public void RebuildPresentation()
+        {
+            if (!OwnsPresentation) return;
+
+            for (int i = 0; i < _pieces.Count; i++)
+            {
+                SetAttachedAtHome(_pieces[i]);
+                if (_pieces[i].proxy != null)
+                {
+                    GameObject retired = _pieces[i].proxy;
+                    retired.SetActive(false);
+                    retired.transform.SetParent(transform, false);
+                    if (Application.isPlaying) Destroy(retired);
+                    else DestroyImmediate(retired);
+                }
+            }
+
+            _pieces.Clear();
+            _activeDebris = 0;
+
+            if (stages == null) stages = new List<Stage>();
+            if (stages.Count == 0) AutoStage();
+
+            var claimed = new HashSet<Transform>();
+            Transform[] descendants = GetComponentsInChildren<Transform>(true);
+            for (int stageIndex = 0; stageIndex < stages.Count; stageIndex++)
+            {
+                Stage stage = stages[stageIndex];
+                if (stage == null) continue;
+
+                for (int i = 0; i < descendants.Length; i++)
+                {
+                    Transform directRoot = DirectChildOfRoot(descendants[i]);
+                    if (directRoot == null || claimed.Contains(directRoot)) continue;
+
+                    string path = RelativePath(directRoot);
+                    bool pathMatch = !string.IsNullOrEmpty(stage.partPath) &&
+                                     string.Equals(stage.partPath, path, StringComparison.Ordinal);
+                    bool nameMatch = string.IsNullOrEmpty(stage.partPath) &&
+                                     !string.IsNullOrEmpty(stage.partName) &&
+                                     descendants[i].name.IndexOf(stage.partName,
+                                         StringComparison.Ordinal) >= 0;
+                    if (!pathMatch && !nameMatch) continue;
+
+                    claimed.Add(directRoot); // one direct subtree, one Piece; first stage wins
+                    Collider[] colliders = directRoot.GetComponentsInChildren<Collider>(true);
+                    Renderer[] renderers = directRoot.GetComponentsInChildren<Renderer>(true);
+                    _pieces.Add(new Piece
+                    {
+                        stage = stage,
+                        source = directRoot,
+                        path = path,
+                        colliders = colliders,
+                        colliderWasEnabled = CaptureEnabled(colliders),
+                        renderers = renderers,
+                        rendererWasEnabled = CaptureEnabled(renderers),
+                    });
+                }
+            }
+
+            _initialized = true;
+        }
+
+        void AutoStage()
+        {
+            Renderer[] renderers = GetComponentsInChildren<Renderer>(true);
+            var byRoot = new Dictionary<Transform, float>();
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer renderer = renderers[i];
+                Transform directRoot = DirectChildOfRoot(renderer != null ? renderer.transform : null);
+                if (directRoot == null) continue;
+
+                // Max is aggregation-order independent. localBounds is mesh-local and is not
+                // changed by structure/world/animated pose.
+                float bulk = renderer.localBounds.extents.sqrMagnitude;
+                if (!byRoot.TryGetValue(directRoot, out float previous) || bulk > previous)
+                    byRoot[directRoot] = bulk;
+            }
+
+            var candidates = new List<Candidate>(byRoot.Count);
+            foreach (var pair in byRoot)
+                candidates.Add(new Candidate(pair.Key, RelativePath(pair.Key), pair.Value));
+
+            candidates.Sort((a, b) =>
+            {
+                int byBulk = a.Bulk.CompareTo(b.Bulk); // small detail sheds before large core
+                return byBulk != 0 ? byBulk : string.CompareOrdinal(a.Path, b.Path);
+            });
+
+            // Zero or one candidate means the entire visual is core. Otherwise at least one
+            // candidate sheds and at least one remains, for every keepCoreFraction value.
+            if (candidates.Count < 2) return;
+            int shedCount = Mathf.Clamp(
+                Mathf.RoundToInt(candidates.Count * (1f - keepCoreFraction)),
+                1,
+                candidates.Count - 1);
+
+            stages = new List<Stage>(shedCount);
+            for (int i = 0; i < shedCount; i++)
+            {
+                float t = shedCount == 1 ? 0f : i / (float)(shedCount - 1);
+                stages.Add(new Stage
+                {
+                    partPath = candidates[i].Path,
+                    partName = candidates[i].Root.name,
+                    detachAt = Mathf.Lerp(firstDetachAt, lastDetachAt, t),
+                    launchSpeed = Mathf.Lerp(4.5f, 2f, t),
+                });
+            }
+        }
+
+        /// <summary>
+        /// Applies a late-join/baseline snapshot. It never launches or returns a proxy.
+        /// Revision N also suppresses every retained confirmed transition through N.
+        /// </summary>
+        public void SeedHealthState(float current, float maximum, ulong stateRevision)
+        {
+            if (!OwnsPresentation) return;
+            EnsureInitialized();
+            if (!_initialized) return;
+
+            // An older snapshot arriving after a confirmed transition must not rewind the
+            // presentation or manufacture a fresh edge on the next confirmation.
+            if (stateRevision < _lastStateRevision) return;
+
+            if (stateRevision > _lastStateRevision) _lastStateRevision = stateRevision;
+            float fraction = Fraction(current, maximum);
+            for (int i = 0; i < _pieces.Count; i++)
+            {
+                Piece piece = _pieces[i];
+                piece.detached = fraction <= Mathf.Clamp01(piece.stage.detachAt);
+                if (piece.detached) SetDetachedHidden(piece);
+                else SetAttachedAtHome(piece);
+            }
+        }
+
+        /// <summary>
+        /// Applies a post-confirmation health revision. Revisions must be strictly increasing;
+        /// duplicates, retained history, and reordering are ignored rather than replaying cues.
+        /// </summary>
+        public void ApplyConfirmedHealthState(float current, float maximum, ulong stateRevision)
+        {
+            if (!OwnsPresentation || stateRevision == 0 || stateRevision <= _lastStateRevision) return;
+            EnsureInitialized();
+            if (!_initialized) return;
+
+            _lastStateRevision = stateRevision;
+            float fraction = Fraction(current, maximum);
+            float hysteresis = Mathf.Clamp(healthHysteresis, 0f, 0.1f);
+
+            for (int i = 0; i < _pieces.Count; i++)
+            {
+                Piece piece = _pieces[i];
+                float detachAt = Mathf.Clamp01(piece.stage.detachAt);
+                float attachAt = Mathf.Clamp01(detachAt + hysteresis);
+                bool shouldDetach = piece.detached
+                    ? fraction < attachAt
+                    : fraction <= detachAt;
+                if (shouldDetach == piece.detached) continue;
+
+                piece.detached = shouldDetach;
+                if (shouldDetach)
+                {
+                    if (!TryLaunch(piece, i, detachAt - fraction))
+                        SetDetachedHidden(piece);
+                }
+                else
+                {
+                    BeginReturn(piece);
+                }
+            }
+        }
+
+        public void StepPresentation(float deltaTime)
+        {
+            if (!OwnsPresentation || !_initialized) return;
+            float dt = float.IsNaN(deltaTime) || float.IsInfinity(deltaTime)
+                ? 0f
+                : Mathf.Max(0f, deltaTime);
+
+            for (int i = 0; i < _pieces.Count; i++)
+            {
+                Piece piece = _pieces[i];
+                if (!piece.proxyActive) continue;
+
+                if (piece.detached && !piece.returning)
+                {
+                    // Non-positive/non-finite lifetime is fail-closed: no live debris.
+                    if (!(debrisSeconds > 0f) || float.IsInfinity(debrisSeconds) ||
+                        float.IsNaN(debrisSeconds))
+                    {
+                        ReclaimDetached(piece);
+                        continue;
+                    }
+
+                    piece.debrisAge += dt;
+                    if (piece.debrisAge >= debrisSeconds)
+                        ReclaimDetached(piece);
+                    continue;
+                }
+
+                if (!piece.returning) continue;
+                if (!(reassembleSeconds > 0f) || float.IsInfinity(reassembleSeconds) ||
+                    float.IsNaN(reassembleSeconds))
+                {
+                    FinishReturn(piece);
+                    continue;
+                }
+
+                piece.returnAge += dt;
+                float t = Mathf.Clamp01(piece.returnAge / reassembleSeconds);
+                float eased = t * t * (3f - 2f * t);
+                Transform target = piece.source;
+                if (target == null)
+                {
+                    DeactivateProxy(piece);
+                    continue;
+                }
+
+                piece.proxy.transform.position = Vector3.Lerp(
+                    piece.returnFromPosition, target.position, eased);
+                piece.proxy.transform.rotation = Quaternion.Slerp(
+                    piece.returnFromRotation, target.rotation, eased);
+                if (t >= 1f) FinishReturn(piece);
+            }
+        }
+
+        bool TryLaunch(Piece piece, int index, float overshoot)
+        {
+            if (maxActiveDebris <= 0 || !(debrisSeconds > 0f) ||
+                float.IsInfinity(debrisSeconds) || float.IsNaN(debrisSeconds))
+                return false;
+
+            bool alreadyActive = piece.proxyActive;
+            if (!alreadyActive && _activeDebris >= maxActiveDebris) return false;
+            if (!BuildProxy(piece)) return false;
+
+            SuppressSource(piece);
+            PrepareProxyVisuals(piece);
+
+            Transform proxy = piece.proxy.transform;
+            if (!alreadyActive)
+            {
+                proxy.SetParent(null, false);
+                proxy.SetPositionAndRotation(piece.source.position, piece.source.rotation);
+                piece.proxy.SetActive(true);
+                piece.proxyActive = true;
+                _activeDebris++;
+            }
+
+            piece.returning = false;
+            piece.debrisAge = 0f;
+            piece.returnAge = 0f;
+
+            Rigidbody body = piece.proxyBody;
+            body.isKinematic = false;
+            body.detectCollisions = false; // the proxy intentionally has no colliders
+            body.useGravity = true;
+
+            Vector3 outward = proxy.position - transform.position;
+            if (outward.sqrMagnitude < 0.0001f) outward = Vector3.up;
+            outward.Normalize();
+
+            float h = Hash01(index);
+            var jitter = new Vector3(
+                h - 0.5f,
+                Hash01(index * 7 + 3) * 0.6f,
+                Hash01(index * 13 + 5) - 0.5f);
+            Vector3 direction = (outward + jitter * 0.7f).normalized;
+            float speed = Mathf.Max(0f, piece.stage.launchSpeed) *
+                          (0.6f + Mathf.Clamp01(overshoot * 3f));
+            body.linearVelocity = direction * speed;
+            body.angularVelocity = new Vector3(
+                h - 0.5f,
+                Hash01(index * 3 + 1) - 0.5f,
+                Hash01(index * 11 + 2) - 0.5f) * 6f;
+            return true;
+        }
+
+        bool BuildProxy(Piece piece)
+        {
+            if (piece.proxy != null) return piece.visuals.Count > 0;
+
+            piece.proxy = new GameObject("[StructureShatter Debris] " + piece.path)
+            {
+                hideFlags = HideFlags.DontSave
+            };
+            piece.proxy.transform.SetParent(transform, false);
+            piece.proxyBody = piece.proxy.AddComponent<Rigidbody>();
+            piece.proxyBody.isKinematic = true;
+            piece.proxyBody.detectCollisions = false;
+            piece.proxy.SetActive(false);
+
+            for (int i = 0; i < piece.renderers.Length; i++)
+            {
+                Renderer source = piece.renderers[i];
+                if (source == null) continue;
+
+                Mesh mesh = null;
+                SkinnedMeshRenderer skinned = source as SkinnedMeshRenderer;
+                Mesh ownedBake = null;
+                if (skinned != null)
+                {
+                    ownedBake = new Mesh { name = source.name + "_StructureShatterBake" };
+                    mesh = ownedBake;
+                }
+                else if (source is MeshRenderer)
+                {
+                    MeshFilter filter = source.GetComponent<MeshFilter>();
+                    if (filter != null) mesh = filter.sharedMesh;
+                }
+
+                if (mesh == null) continue;
+                var visualObject = new GameObject(source.name + "_Visual")
+                {
+                    hideFlags = HideFlags.DontSave
+                };
+                visualObject.transform.SetParent(piece.proxy.transform, false);
+                visualObject.AddComponent<MeshFilter>().sharedMesh = mesh;
+                visualObject.AddComponent<MeshRenderer>().sharedMaterials = source.sharedMaterials;
+                piece.visuals.Add(new DebrisVisual
+                {
+                    source = source,
+                    clone = visualObject.transform,
+                    skinnedSource = skinned,
+                    bakedMesh = ownedBake,
+                });
+            }
+
+            return piece.visuals.Count > 0;
+        }
+
+        void PrepareProxyVisuals(Piece piece)
+        {
+            for (int i = 0; i < piece.visuals.Count; i++)
+            {
+                DebrisVisual visual = piece.visuals[i];
+                if (visual.source == null || visual.clone == null) continue;
+                if (visual.skinnedSource != null)
+                {
+                    visual.bakedMesh.Clear(false);
+                    visual.skinnedSource.BakeMesh(visual.bakedMesh, true);
+                }
+
+                visual.clone.SetPositionAndRotation(
+                    visual.source.transform.position,
+                    visual.source.transform.rotation);
+                SetWorldScale(visual.clone, visual.source.transform.lossyScale);
+            }
+        }
+
+        void BeginReturn(Piece piece)
+        {
+            if (!piece.proxyActive)
+            {
+                SetAttachedAtHome(piece);
+                return;
+            }
+
+            Rigidbody body = piece.proxyBody;
+            body.isKinematic = true;
+            body.detectCollisions = false;
+            body.linearVelocity = Vector3.zero;
+            body.angularVelocity = Vector3.zero;
+            piece.returning = true;
+            piece.returnAge = 0f;
+            piece.returnFromPosition = piece.proxy.transform.position;
+            piece.returnFromRotation = piece.proxy.transform.rotation;
+
+            // Source colliders/renderers intentionally remain suppressed until FinishReturn.
+            if (!(reassembleSeconds > 0f) || float.IsInfinity(reassembleSeconds) ||
+                float.IsNaN(reassembleSeconds))
+                FinishReturn(piece);
+        }
+
+        void FinishReturn(Piece piece)
+        {
+            if (piece.source != null && piece.proxy != null)
+                piece.proxy.transform.SetPositionAndRotation(
+                    piece.source.position, piece.source.rotation);
+            DeactivateProxy(piece);
+            RestoreSource(piece); // only after the visible proxy is exactly home
+        }
+
+        void ReclaimDetached(Piece piece)
+        {
+            DeactivateProxy(piece);
+            SuppressSource(piece); // detached durable state is hidden-at-home
+        }
+
+        void SetDetachedHidden(Piece piece)
+        {
+            piece.detached = true;
+            DeactivateProxy(piece);
+            SuppressSource(piece);
+        }
+
+        void SetAttachedAtHome(Piece piece)
+        {
+            piece.detached = false;
+            DeactivateProxy(piece);
+            RestoreSource(piece);
+        }
+
+        void DeactivateProxy(Piece piece)
+        {
+            if (piece.proxyBody != null)
+            {
+                piece.proxyBody.isKinematic = true;
+                piece.proxyBody.detectCollisions = false;
+                piece.proxyBody.linearVelocity = Vector3.zero;
+                piece.proxyBody.angularVelocity = Vector3.zero;
+            }
+
+            if (piece.proxy != null)
+            {
+                piece.proxy.SetActive(false);
+                piece.proxy.transform.SetParent(transform, false);
+            }
+
+            if (piece.proxyActive)
+            {
+                piece.proxyActive = false;
+                _activeDebris = Mathf.Max(0, _activeDebris - 1);
+            }
+
+            piece.returning = false;
+            piece.debrisAge = 0f;
+            piece.returnAge = 0f;
+        }
+
+        static void SuppressSource(Piece piece)
+        {
+            if (piece.sourceSuppressed) return;
+            for (int i = 0; i < piece.colliders.Length; i++)
+                if (piece.colliders[i] != null) piece.colliders[i].enabled = false;
+            for (int i = 0; i < piece.renderers.Length; i++)
+                if (piece.renderers[i] != null) piece.renderers[i].enabled = false;
+            piece.sourceSuppressed = true;
+        }
+
+        static void RestoreSource(Piece piece)
+        {
+            if (!piece.sourceSuppressed) return;
+            for (int i = 0; i < piece.colliders.Length; i++)
+                if (piece.colliders[i] != null)
+                    piece.colliders[i].enabled = piece.colliderWasEnabled[i];
+            for (int i = 0; i < piece.renderers.Length; i++)
+                if (piece.renderers[i] != null)
+                    piece.renderers[i].enabled = piece.rendererWasEnabled[i];
+            piece.sourceSuppressed = false;
+        }
+
+        public string DescribeAuthoringProblem()
+        {
+            if (!OwnsPresentation) return null;
+            if (stages == null || stages.Count == 0)
+                return "fewer than two distinct top-level rendered parts; the whole visual is core";
+            if (_initialized && _pieces.Count == 0)
+                return "no stage matched a distinct top-level child";
+            return null;
+        }
+
+        Transform DirectChildOfRoot(Transform descendant)
+        {
+            if (descendant == null || descendant == transform) return null;
+            Transform current = descendant;
+            while (current.parent != null && current.parent != transform)
+                current = current.parent;
+            return current.parent == transform ? current : null;
+        }
+
+        string RelativePath(Transform child)
+        {
+            var segments = new List<string>();
+            Transform current = child;
+            while (current != null && current != transform)
+            {
+                segments.Add(current.GetSiblingIndex().ToString("D4") + ":" + current.name);
+                current = current.parent;
+            }
+            segments.Reverse();
+            return string.Join("/", segments);
+        }
+
+        static bool[] CaptureEnabled(Collider[] values)
+        {
+            var result = new bool[values.Length];
+            for (int i = 0; i < values.Length; i++)
+                result[i] = values[i] != null && values[i].enabled;
+            return result;
+        }
+
+        static bool[] CaptureEnabled(Renderer[] values)
+        {
+            var result = new bool[values.Length];
+            for (int i = 0; i < values.Length; i++)
+                result[i] = values[i] != null && values[i].enabled;
+            return result;
+        }
+
+        static float Fraction(float current, float maximum) =>
+            maximum > 0f && !float.IsNaN(maximum) && !float.IsInfinity(maximum)
+                ? Mathf.Clamp01(current / maximum)
+                : 0f;
+
+        static void SetWorldScale(Transform target, Vector3 worldScale)
+        {
+            Vector3 parentScale = target.parent != null ? target.parent.lossyScale : Vector3.one;
+            target.localScale = new Vector3(
+                SafeDivide(worldScale.x, parentScale.x),
+                SafeDivide(worldScale.y, parentScale.y),
+                SafeDivide(worldScale.z, parentScale.z));
+        }
+
+        static float SafeDivide(float value, float divisor) =>
+            Mathf.Abs(divisor) > 0.00001f ? value / divisor : value;
+
+        static float Hash01(int value)
+        {
+            unchecked
+            {
+                uint x = (uint)value * 2654435761u;
+                x ^= x >> 15;
+                x *= 2246822519u;
+                x ^= x >> 13;
+                return (x & 0xFFFFFF) / (float)0x1000000;
+            }
+        }
+#endif
+    }
+}

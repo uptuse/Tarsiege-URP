@@ -1,0 +1,321 @@
+// PROPOSED — target: Assets/Tests/EditMode/StructureShatterTests.cs
+
+using System;
+using System.Collections.Generic;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace Tarsiege.Tests
+{
+    public sealed class StructureShatterTests
+    {
+        readonly List<GameObject> _roots = new List<GameObject>();
+
+        sealed class SessionStub : ISessionControl
+        {
+            public SessionStatus Status { get; }
+            public SessionRoleKind Role { get; }
+            public string LastError => "";
+            public string Address => "127.0.0.1";
+            public ushort Port => 7979;
+            public string DefaultAddress => Address;
+            public ushort DefaultPort => Port;
+            public bool IsSupported => true;
+            public event Action<SessionStatus, SessionRoleKind> StatusChanged { add { } remove { } }
+
+            public SessionStub(SessionRoleKind role)
+            {
+                Role = role;
+                Status = role == SessionRoleKind.None
+                    ? SessionStatus.Offline
+                    : SessionStatus.Connected;
+            }
+
+            public bool StartHost(ushort port) => false;
+            public bool StartClient(string address, ushort port) => false;
+            public void Shutdown() { }
+        }
+
+        [SetUp]
+        public void SetUp() => SessionControl.Reset();
+
+        [TearDown]
+        public void TearDown()
+        {
+            SessionControl.Reset();
+            for (int i = _roots.Count - 1; i >= 0; i--)
+                if (_roots[i] != null) UnityEngine.Object.DestroyImmediate(_roots[i]);
+            _roots.Clear();
+
+            // A failed assertion may have interrupted normal proxy reclamation.
+            foreach (Transform value in Resources.FindObjectsOfTypeAll<Transform>())
+                if (value != null && value.name.StartsWith("[StructureShatter Debris] ",
+                        StringComparison.Ordinal))
+                    UnityEngine.Object.DestroyImmediate(value.gameObject);
+        }
+
+        [Test]
+        public void ServerRole_IsCompletelyInert()
+        {
+            SessionControl.Set(new SessionStub(SessionRoleKind.Server));
+            Fixture fixture = CreateFixture(1, configureStage: true, activate: false);
+            fixture.root.SetActive(true);
+
+            fixture.health.SetHealth(0f);
+            fixture.shatter.RebuildPresentation();
+            fixture.shatter.SeedHealthState(0f, 100f, 7);
+            fixture.shatter.ApplyConfirmedHealthState(0f, 100f, 8);
+            fixture.shatter.StepPresentation(60f);
+
+            Assert.That(fixture.shatter.RuntimeInitialized, Is.False);
+            Assert.That(fixture.shatter.PieceCount, Is.Zero);
+            Assert.That(fixture.shatter.ActiveDebrisCount, Is.Zero);
+            Assert.That(fixture.colliders[0].enabled, Is.True);
+            Assert.That(fixture.renderers[0].enabled, Is.True);
+            Assert.That(CountDebrisProxies(), Is.Zero);
+            Assert.That(fixture.parts[0].GetComponent<Rigidbody>(), Is.Null);
+        }
+
+        [Test]
+        public void LateJoinSeed_HidesAtHome_AndNeverReplaysCue()
+        {
+            Fixture fixture = CreateFixture(1, configureStage: true);
+
+            fixture.shatter.SeedHealthState(0f, 100f, 40);
+            Assert.That(fixture.shatter.ActiveDebrisCount, Is.Zero);
+            Assert.That(fixture.colliders[0].enabled, Is.False);
+            Assert.That(fixture.renderers[0].enabled, Is.False);
+            Assert.That(CountDebrisProxies(), Is.Zero, "seed must not even allocate a cue proxy");
+
+            fixture.shatter.ApplyConfirmedHealthState(0f, 100f, 40); // retained duplicate
+            fixture.shatter.ApplyConfirmedHealthState(0f, 100f, 41); // new state, no edge
+            Assert.That(fixture.shatter.ActiveDebrisCount, Is.Zero);
+            Assert.That(CountDebrisProxies(), Is.Zero);
+        }
+
+        [Test]
+        public void Repair_RestoresColliderOnlyAfterProxyIsHome()
+        {
+            Fixture fixture = CreateFixture(1, configureStage: true);
+            fixture.shatter.reassembleSeconds = 1f;
+            fixture.shatter.debrisSeconds = 10f;
+
+            fixture.shatter.ApplyConfirmedHealthState(0f, 100f, 1);
+            Assert.That(fixture.shatter.ActiveDebrisCount, Is.EqualTo(1));
+            Assert.That(fixture.colliders[0].enabled, Is.False);
+
+            fixture.shatter.ApplyConfirmedHealthState(100f, 100f, 2);
+            fixture.shatter.StepPresentation(0.5f);
+            Assert.That(fixture.colliders[0].enabled, Is.False,
+                "returning debris is not at home yet");
+
+            fixture.shatter.StepPresentation(0.5f);
+            Assert.That(fixture.shatter.ActiveDebrisCount, Is.Zero);
+            Assert.That(fixture.colliders[0].enabled, Is.True);
+            Assert.That(fixture.renderers[0].enabled, Is.True);
+        }
+
+        [Test]
+        public void NonPositiveLifetime_ReclaimsImmediately_NeverMeansInfinite()
+        {
+            Fixture fixture = CreateFixture(1, configureStage: true);
+            fixture.shatter.debrisSeconds = 10f;
+            fixture.shatter.ApplyConfirmedHealthState(0f, 100f, 1);
+            Assert.That(fixture.shatter.ActiveDebrisCount, Is.EqualTo(1));
+
+            fixture.shatter.debrisSeconds = 0f;
+            fixture.shatter.StepPresentation(0f);
+
+            Assert.That(fixture.shatter.ActiveDebrisCount, Is.Zero);
+            Assert.That(fixture.colliders[0].enabled, Is.False);
+            Assert.That(fixture.renderers[0].enabled, Is.False);
+        }
+
+        [Test]
+        public void ActiveDebris_IsCapped_WhileEveryDetachedSourceIsHidden()
+        {
+            Fixture fixture = CreateFixture(3, configureStage: true);
+            fixture.shatter.maxActiveDebris = 1;
+
+            fixture.shatter.ApplyConfirmedHealthState(0f, 100f, 1);
+
+            Assert.That(fixture.shatter.ActiveDebrisCount, Is.EqualTo(1));
+            for (int i = 0; i < fixture.parts.Count; i++)
+            {
+                Assert.That(fixture.colliders[i].enabled, Is.False);
+                Assert.That(fixture.renderers[i].enabled, Is.False);
+            }
+        }
+
+        [Test]
+        public void Hysteresis_PreventsThresholdFlapping()
+        {
+            Fixture fixture = CreateFixture(1, configureStage: true);
+            fixture.shatter.stages[0].detachAt = 0.5f;
+            fixture.shatter.healthHysteresis = 0.05f;
+            fixture.shatter.RebuildPresentation();
+
+            fixture.shatter.ApplyConfirmedHealthState(50f, 100f, 1);
+            Assert.That(fixture.colliders[0].enabled, Is.False);
+
+            fixture.shatter.ApplyConfirmedHealthState(54f, 100f, 2);
+            Assert.That(fixture.colliders[0].enabled, Is.False,
+                "repair inside the dead band must remain detached");
+
+            fixture.shatter.ApplyConfirmedHealthState(55f, 100f, 3);
+            fixture.shatter.StepPresentation(fixture.shatter.reassembleSeconds);
+            Assert.That(fixture.colliders[0].enabled, Is.True);
+        }
+
+        [TestCase(1, 0)]
+        [TestCase(2, 1)]
+        [TestCase(5, 4)]
+        public void AutoStage_AlwaysKeepsAtLeastOneCore(int partCount, int maximumStages)
+        {
+            Fixture fixture = CreateFixture(partCount, configureStage: false, activate: false);
+            fixture.shatter.keepCoreFraction = 0f;
+            fixture.shatter.RebuildPresentation();
+
+            Assert.That(fixture.shatter.stages.Count, Is.LessThanOrEqualTo(maximumStages));
+            Assert.That(fixture.shatter.stages.Count, Is.LessThan(partCount));
+        }
+
+        [Test]
+        public void AutoStage_IsStableAcrossWorldAndChildPose()
+        {
+            Fixture fixture = CreateFixture(4, configureStage: false, activate: false);
+            fixture.shatter.RebuildPresentation();
+            string[] first = Paths(fixture.shatter.stages);
+
+            fixture.root.transform.SetPositionAndRotation(
+                new Vector3(71f, -4f, 19f), Quaternion.Euler(13f, 97f, 31f));
+            for (int i = 0; i < fixture.parts.Count; i++)
+            {
+                fixture.parts[i].transform.localPosition = new Vector3(i * 9f, i, -i * 3f);
+                fixture.parts[i].transform.localRotation = Quaternion.Euler(i * 23f, i * 41f, 0f);
+            }
+
+            fixture.shatter.stages.Clear();
+            fixture.shatter.RebuildPresentation();
+            CollectionAssert.AreEqual(first, Paths(fixture.shatter.stages));
+        }
+
+        [Test]
+        public void Collection_CanonicalizesNestedMatches_ToOneDirectPiece()
+        {
+            GameObject root = NewRoot("NestedRoot");
+            GameObject outer = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            outer.name = "PlateOuter";
+            outer.transform.SetParent(root.transform, false);
+            GameObject inner = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            inner.name = "PlateInner";
+            inner.transform.SetParent(outer.transform, false);
+
+            root.AddComponent<Health>();
+            StructureShatter shatter = root.AddComponent<StructureShatter>();
+            shatter.stages = new List<StructureShatter.Stage>
+            {
+                new StructureShatter.Stage { partName = "Plate", detachAt = 0.8f },
+                new StructureShatter.Stage { partName = "Inner", detachAt = 0.4f },
+            };
+            shatter.RebuildPresentation();
+
+            Assert.That(shatter.PieceCount, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void SameFrameRepairAndRedetach_ReusesProxyWithoutDestroyRace()
+        {
+            Fixture fixture = CreateFixture(1, configureStage: true);
+            fixture.shatter.ApplyConfirmedHealthState(0f, 100f, 1);
+            int proxyCount = CountDebrisProxies();
+
+            fixture.shatter.ApplyConfirmedHealthState(100f, 100f, 2);
+            fixture.shatter.ApplyConfirmedHealthState(0f, 100f, 3);
+
+            Assert.That(fixture.shatter.ActiveDebrisCount, Is.EqualTo(1));
+            Assert.That(CountDebrisProxies(), Is.EqualTo(proxyCount));
+            Assert.That(fixture.parts[0].GetComponent<Rigidbody>(), Is.Null,
+                "the authored source never receives a body");
+        }
+
+        struct Fixture
+        {
+            public GameObject root;
+            public Health health;
+            public StructureShatter shatter;
+            public List<GameObject> parts;
+            public List<Collider> colliders;
+            public List<Renderer> renderers;
+        }
+
+        Fixture CreateFixture(int partCount, bool configureStage, bool activate = true)
+        {
+            GameObject root = NewRoot("Structure");
+            var parts = new List<GameObject>();
+            var colliders = new List<Collider>();
+            var renderers = new List<Renderer>();
+            for (int i = 0; i < partCount; i++)
+            {
+                GameObject part = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                part.name = "Part_" + i;
+                part.transform.SetParent(root.transform, false);
+                part.transform.localPosition = new Vector3(i + 1f, 0f, 0f);
+                part.transform.localScale = Vector3.one * (i + 1f);
+                parts.Add(part);
+                colliders.Add(part.GetComponent<Collider>());
+                renderers.Add(part.GetComponent<Renderer>());
+            }
+
+            Health health = root.AddComponent<Health>();
+            StructureShatter shatter = root.AddComponent<StructureShatter>();
+            if (configureStage)
+            {
+                shatter.stages = new List<StructureShatter.Stage>();
+                for (int i = 0; i < partCount; i++)
+                    shatter.stages.Add(new StructureShatter.Stage
+                    {
+                        partName = "Part_" + i,
+                        detachAt = 0.8f,
+                    });
+            }
+
+            shatter.RebuildPresentation();
+            if (activate) root.SetActive(true);
+            return new Fixture
+            {
+                root = root,
+                health = health,
+                shatter = shatter,
+                parts = parts,
+                colliders = colliders,
+                renderers = renderers,
+            };
+        }
+
+        GameObject NewRoot(string name)
+        {
+            var root = new GameObject(name);
+            root.SetActive(false);
+            _roots.Add(root);
+            return root;
+        }
+
+        static string[] Paths(List<StructureShatter.Stage> stages)
+        {
+            var values = new string[stages.Count];
+            for (int i = 0; i < stages.Count; i++) values[i] = stages[i].partPath;
+            return values;
+        }
+
+        static int CountDebrisProxies()
+        {
+            int count = 0;
+            foreach (Transform value in Resources.FindObjectsOfTypeAll<Transform>())
+                if (value != null && value.name.StartsWith("[StructureShatter Debris] ",
+                        StringComparison.Ordinal))
+                    count++;
+            return count;
+        }
+    }
+}
