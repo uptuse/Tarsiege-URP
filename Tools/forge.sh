@@ -169,6 +169,11 @@ gpu_flag=""
 [[ "$needs_gpu" == "1" ]] && gpu_flag="--gpu"
 
 echo "forge: running [$to_run] in one boot" >&2
+# Drop any previous run's report first. unity-batch.sh can bail BEFORE Unity starts
+# (held lease, missing editor), and a stale forge-run.json then gets summarised below
+# as {"verdict":"pass"} for steps that never ran this invocation — a green line after
+# a refused run, which is how a failed re-forge reads as success.
+rm -f "$run_json"
 TARSIEGE_STEPS="$to_run" "$script_dir/unity-batch.sh" $gpu_flag --timeout "$timeout_secs" RunSteps
 batch_exit=$?
 
@@ -206,5 +211,19 @@ print(json.dumps({"verdict": run.get("verdict"),
                                     if any(p["step"] == s and p["hash"]
                                            for p in plan["detail"]))}))
 PY
+
+# --- forged-scene durability (the wipe tripwire) --------------------------------
+# ForgeScene rebuilds TarsiegeSandbox.unity from EMPTY, so any scene contribution not
+# chained from the tail of SceneForge.Run is silently destroyed. Checking here, right
+# after the boot that rebuilt it, is the only place the loss is still attributable to
+# the run that caused it. Read-only YAML parse, no Unity, ~instant.
+if ((batch_exit == 0)) && [[ ",$to_run," == *",ForgeScene,"* ]]; then
+  if ! python3 "$script_dir/forge/scene_durability.py"; then
+    echo "forge: FORGED-SCENE DURABILITY GATE FAILED — the re-forge dropped scene" >&2
+    echo "forge: content listed in Tools/forge/scene-inventory.tsv. Chain the forge" >&2
+    echo "forge: that authors it from the tail of SceneForge.Run (see CLAUDE.md)." >&2
+    exit 1
+  fi
+fi
 
 exit "$batch_exit"

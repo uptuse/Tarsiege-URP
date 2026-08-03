@@ -1,0 +1,4 @@
+%YAML 1.1
+# PLANTED FIXTURE — APV left switched ON with no scene data, the "enabled and empty" bug.
+MonoBehaviour:
+  m_LightProbeSystem: 1

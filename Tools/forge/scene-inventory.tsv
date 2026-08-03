@@ -1,0 +1,40 @@
+# Tarsiege forged-scene inventory — what TarsiegeSandbox.unity MUST still contain
+# after ForgeScene has rebuilt it from an empty scene.
+#
+# Why this file exists: SceneForge.Run rebuilds the scene from EMPTY, so anything a
+# separate forge adds to the scene is destroyed on the next re-forge unless that forge
+# is chained from the tail of SceneForge.Run. That failure is SILENT — it has already
+# eaten the APV probe rig (ProbeVolumes, per-scene data, the LightingData link), the
+# hero rocks, the base dressing and the interior lights, and nobody found out until a
+# playtest. Each row here is a tripwire for one such contributor.
+#
+# Consumed by Tools/forge/scene_durability.py (exit 0 pass / 1 fail / 2 could-not-run).
+#
+# ADDING A SCENE-AUTHORING FORGE? Add a row for whatever it puts in the scene, in the
+# same change. If a re-forge would drop it, the gate goes red and tells you to chain
+# the forge from SceneForge.Run rather than leaving it to callers.
+#
+# Columns (tab-separated):
+#   name     short id, appears in the finding
+#   kind     min = pattern must match at least <count> times
+#            max = pattern must match at most <count> times (sentinels for "unlinked")
+#   count    the threshold
+#   pattern  python regex, matched per line against the scene YAML (no tabs)
+#   why      what breaks when this goes missing, and who restores it
+#
+# name	kind	count	pattern	why
+# NOTE: ProbeVolumePerSceneData and the m_LightingDataAsset link are deliberately
+# NOT absolute rows. A headless ForgeScene legitimately leaves both absent until a
+# GPU BakeApv runs; what must never happen is APV being ENABLED while they are
+# absent. That is the apv_coherence rule inside scene_durability.py, which is
+# conditional on the URP tier assets. Making them absolute here would paint every
+# headless re-forge red and teach everyone to ignore the gate.
+apv_volume_alpha	min	1	^  m_Name: APV_AlphaBase$	Alpha base probe volume. Restored by ApvForge.EnsureScaffold/PlaceProbeVolumes.
+apv_volume_beta	min	1	^  m_Name: APV_BetaBase$	Beta base probe volume. Restored by ApvForge.EnsureScaffold/PlaceProbeVolumes.
+lighting_settings_unlinked	max	0	^  m_LightingSettings: \{fileID: 0\}$	No LightingSettings asset bound, so bakedGI/lightmapper settings are whatever the editor last had. ApvForge.ConfigureLighting binds TarsiegeLighting.lighting.
+reflection_probes	min	4	^--- !u!215 	Base and interior reflection probes are the interiors' specular fill. Authored by SceneForge.CreateReflectionProbe.
+sky_directionals	min	4	^--- !u!108 	Sun / Moon / Fill / Lightning directionals that SkyDirector drives. Authored by SceneForge.CreateSunAndVolume.
+spawn_alpha	min	4	^  m_Name: SpawnPoint_Alpha_\d+$	Alpha spawn markers; SpawnAllocator falls back to a hardcoded position without them. SceneForge.BuildAlphaBase + PatchSpawnPoints.
+spawn_beta	min	4	^  m_Name: SpawnPoint_Beta_\d+$	Beta spawn markers. SceneForge.BuildBetaBase + PatchSpawnPoints.
+bunker_alpha	min	1	^      value: Alpha Bunker$	The enterable BunkerHall_A instance; without it the base degrades to the v1 solid bunker. SceneForge.BuildAlphaBase.
+bunker_beta	min	1	^      value: Beta Bunker$	The enterable BunkerHall_B instance. SceneForge.BuildBetaBase.

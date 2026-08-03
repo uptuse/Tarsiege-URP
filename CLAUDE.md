@@ -21,6 +21,9 @@ are build outputs: hand-edits are destroyed by the next forge run.
 > Wrong: edit `Assets/Prefabs/…`. Right: edit the forge, then `Tools/forge.sh ForgeCharacter`.
 
 (Escape hatch for scene work: the overlay ledger / `PatchSpawnPoints`, not direct scene edits.)
+**A forge that adds to the scene or a rebuilt prefab must be chained from the tail of the forge
+that rebuilds it** (`SceneForge.Run` / `PrefabForge.Run`) — otherwise the next re-forge silently
+eats it, reporting OK. Declare what it adds in `Tools/forge/scene-inventory.tsv` in the same change.
 Generated files self-declare — a `<!-- GENERATED …` header, a `.g.cs` suffix, or a `<name:auto>`
 region. **Read the first five lines of any file before your first edit to it**, and edit the
 generator named there instead.
@@ -96,7 +99,7 @@ Layout and asmdef rules → `Assets/Tests/CLAUDE.md`.
 |---|---|
 | `Assets/Scripts/Simulation*/**` | sim boundary (A2) + Roslyn ratchet + Simulation EditMode tests |
 | `Runtime/**` or `Networking/**` | Roslyn ratchet vs baseline + EditMode/PlayMode |
-| `Assets/Scripts/Editor/Build/**` | affected forge re-run (verify the emitted asset) + smoke + tsv lint if the graph changed |
+| `Assets/Scripts/Editor/Build/**` | affected forge re-run (verify the emitted asset) + smoke + scene-durability gate + tsv lint if the graph changed |
 | Content (`Resources/Data`, prefabs, specs) | affected forges + smoke + a2 lint + sync doctor |
 | Protocol surface (messages/enums/`SimulationConfig`) | A2-006: version bump + human-blessed goldens → see *Stop and escalate* |
 | Docs with generated numbers | status drift check |

@@ -79,9 +79,6 @@ namespace Tarsiege.EditorBuild
             EnsureBakingSet(scene);
             ConfigureLighting();
 
-            bool haveCells = HasBakedCellData();
-            UrpSetup.SetProbeVolumesEnabled(haveCells);
-
             // LightingData is gone with the old scene either way, so the baked probes
             // have nothing to sample until BakeApv runs. Realtime/OnAwake is what
             // ArchitectureForge authors its interior probes as, and costs nothing at
@@ -104,14 +101,40 @@ namespace Tarsiege.EditorBuild
             EditorSceneManager.MarkSceneDirty(scene);
             if (!EditorSceneManager.SaveScene(scene))
                 throw new InvalidOperationException("[ApvForge] scaffold scene save failed");
+
+            // Fail closed on what the SCENE ended up carrying, not on what is on disk.
+            // The cell payloads survive a rebuild, so an "are the .bytes there" test says
+            // yes and leaves APV enabled — but OnSceneSaving only emits the per-scene data
+            // during a bake, so a headless re-forge lands exactly in the enabled-and-empty
+            // state this method exists to prevent (caught by the scene-durability gate on
+            // a real re-forge, after the disk-level test shipped). Cells AND per-scene data
+            // are both required before APV is worth switching on.
+            bool usable = HasBakedCellData() && HasPerSceneData(scene);
+            UrpSetup.SetProbeVolumesEnabled(usable);
             AssetDatabase.SaveAssets();
 
-            Forge.Ok("APV scaffold restored (APV " + (haveCells ? "on, existing cells" : "OFF, no cells") +
+            Forge.Ok("APV scaffold restored (APV " + (usable ? "on, existing cells" : "OFF, no usable data") +
                      "; " + realtimed + " reflection probes to Realtime). " +
                      "Run BakeApv on a GPU editor to refresh bounce + reflections.");
-            if (!haveCells)
-                Debug.LogWarning("[ApvForge] No baked cell data — APV disabled on all tiers. " +
-                                 "Interiors run on the legacy sky-ambient path until BakeApv runs.");
+            if (!usable)
+                Debug.LogWarning("[ApvForge] No usable probe data in the scene — APV disabled on " +
+                                 "all tiers. Interiors run on the legacy sky-ambient path until " +
+                                 "BakeApv runs.");
+        }
+
+        /// <summary>
+        /// Whether the saved scene actually carries ProbeVolumePerSceneData — the object
+        /// ProbeVolumeBakingSet.OnSceneSaving emits, and the thing APV streams cells through.
+        /// Without it the ProbeVolumes are inert no matter how much cell data sits on disk.
+        /// Matched by type name because the type is internal to the SRP core assembly.
+        /// </summary>
+        static bool HasPerSceneData(Scene scene)
+        {
+            foreach (GameObject root in scene.GetRootGameObjects())
+                foreach (Component c in root.GetComponentsInChildren<Component>(true))
+                    if (c != null && c.GetType().Name == "ProbeVolumePerSceneData")
+                        return true;
+            return false;
         }
 
         /// <summary>
