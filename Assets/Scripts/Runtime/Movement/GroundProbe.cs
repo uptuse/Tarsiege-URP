@@ -89,6 +89,42 @@ public float normalSampleRadius = 0.7f;
             _world = world;
         }
 
+        /// <summary>
+        /// How far below the cast origin a hit still counts as ground.
+        ///
+        /// <see cref="probeDistance"/> alone is not enough, because a resting
+        /// CharacterController does not touch the surface: it floats by roughly
+        /// stepOffset + skinWidth. Measured 2026-08-03 on dead-flat ground, a Medium
+        /// rig (stepOffset 0.45, skin 0.06) settles with its feet 0.46 m ABOVE the
+        /// collider it is standing on, with nothing in between.
+        ///
+        /// The cast starts a little above the feet as well, so the distance a
+        /// spherecast reports against a surface the controller is resting on is
+        /// float + lead, where lead is how far the sphere's lowest point sits above
+        /// the feet (0.1 m for the standard feet-at-origin capsule). Against the old
+        /// fixed 0.55 that came to 0.56 for Medium and 0.61 for Heavy — both OVER, so
+        /// those two armors reported airborne while standing still on flat ground,
+        /// and only Light (0.51) squeaked under. That is why the flat-ground movement
+        /// tests failed for Medium and the forged prefab and passed for Light, and it
+        /// is the likely mechanism behind F0031 (Heavy jet-hopping 2 m in 48 s: a
+        /// Heavy that is never grounded gets no ground accel and no ski).
+        ///
+        /// Deriving the reach from the controller keeps the two in step when armor
+        /// changes stepOffset — the failure mode this replaces was a hand-tuned
+        /// constant silently falling behind the capsule it was tuned against.
+        /// probeDistance stays the floor, so nothing gets a SHORTER reach than before.
+        /// </summary>
+        float GroundedReach(float castRadius)
+        {
+            // How high the controller can come to rest above what it stands on.
+            float restFloat = _controller.stepOffset + _controller.skinWidth;
+            // How far the sphere's lowest point starts above the feet, read off the
+            // same origin expression Probe uses rather than assumed.
+            float sphereLead = _controller.center.y -
+                               _controller.height * 0.5f + 0.1f;
+            return Mathf.Max(probeDistance, restFloat + sphereLead + 0.05f);
+        }
+
         public void Probe(float dt)
         {
             if (_controller == null)
@@ -101,11 +137,12 @@ public float normalSampleRadius = 0.7f;
             Vector3 origin = transform.position + _controller.center -
                              Vector3.up *
                              (_controller.height * 0.5f - radius - 0.1f);
+            float reach = GroundedReach(radius);
             var query = new SimSphereCastQuery(
                 SimVectors.ToSim(origin),
                 SimVectors.ToSim(Vector3.down),
                 radius,
-                probeDistance + 0.1f,
+                reach + 0.1f,
                 unchecked((uint)GameLayers.GroundMask),
                 QueryResultLimit,
                 SimInitialOverlapPolicy.Exclude);
@@ -113,7 +150,7 @@ public float normalSampleRadius = 0.7f;
 
             bool hitGround = outcome.Count > 0;
             SimQueryHit hit = hitGround ? _sphereHits[0] : default;
-            Grounded = hitGround && hit.Distance <= probeDistance;
+            Grounded = hitGround && hit.Distance <= reach;
             GroundColliderId = Grounded ? hit.ColliderId : default;
             GroundEntityId = Grounded ? hit.EntityId : default;
 

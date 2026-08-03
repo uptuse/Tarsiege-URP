@@ -5,7 +5,7 @@
      Sequence and gates live in docs/MULTIPLAYER_PLAN.md.
      This file is the only place volatile status is recorded. -->
 
-**Commit:** `bbf3a32` (working tree dirty)
+**Commit:** `425da08` (working tree dirty)
 **Unity:** 6000.5.3f1
 
 ## Multiplayer packages
@@ -24,23 +24,21 @@ Measured by `Tools/boundary/boundary` — Roslyn over 220 files, semantic model 
 
 | Role | Files |
 |---|---:|
-| simulation | 93 |
+| simulation | 92 |
 | presentation | 59 |
-| harness | 43 |
-| infrastructure | 22 |
-| unclassified | 3 |
+| harness | 44 |
+| infrastructure | 25 |
 
 | Rule | Violation | Findings | Files | Baseline |
 |---|---|---:|---:|---:|
-| `BND001` | File has no boundary classification | 3 | 3 | 0 |
-| `SIM001` | Wall-clock time in simulation | 67 | 30 | 76 |
+| `SIM001` | Wall-clock time in simulation | 65 | 28 | 76 |
 | `SIM002` | Unseeded randomness in simulation | 2 | 2 | 2 |
-| `SIM003` | Direct Instantiate/Destroy in simulation | 18 | 9 | 13 |
+| `SIM003` | Direct Instantiate/Destroy in simulation | 13 | 8 | 13 |
 | `SIM004` | Static GameEvents from simulation | 28 | 9 | 28 |
-| `SIM005` | Direct Physics query in simulation | 24 | 19 | 24 |
+| `SIM005` | Direct Physics query in simulation | 21 | 17 | 24 |
 | `SIM007` | Live input read in simulation | 1 | 1 | 1 |
 
-**Above baseline by 10.** New gameplay is bypassing the boundary.
+**At or below baseline.**
 
 Track the trend, not the absolute: a rising count between two commits means new gameplay is
 bypassing the architecture faster than it is being brought inside. That rule is now enforced

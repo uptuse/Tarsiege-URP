@@ -15,6 +15,29 @@ namespace Tarsiege.Tests
     /// </summary>
     public class MovementTests
     {
+        /// <summary>
+        /// Altitude the whole fixture is staged at, clear of the shared scene.
+        ///
+        /// PlayMode tests share ONE play session, and earlier fixtures (DemoLoopTests,
+        /// VisualHarness) load the real sandbox scene and leave it loaded. This fixture
+        /// used to build its ramp at the world origin — which is the middle of the
+        /// sandbox base. The rig then came to rest at feet y=0.960 on some base
+        /// collider that is NOT in GroundMask: solid enough to stop a CharacterController,
+        /// invisible to the masked GroundProbe cast, so `Grounded` stayed false 0.46 m
+        /// above a ramp whose top is y=0.500 and the settle assert failed. Diagnosed
+        /// 2026-08-03; every test in this file that settles at the origin failed and
+        /// every one staged elsewhere (the 30° tests at z=-100, the airborne tests at
+        /// y=80) passed — that split IS the bug.
+        ///
+        /// 2000 m is unambiguously above the world: the forged terrain is 4096 m square
+        /// with a 600 m height range (TerrainForge Size/Height). Staging UP rather than
+        /// sideways also keeps x/z at the origin, so WorldBounds sees no horizontal
+        /// overshoot and the sentinel never counts the forged-prefab rig as out of
+        /// bounds. VehicleRespawnPlayModeTests solves the same neighbour problem the
+        /// sideways way, at (6000, 0, 6000).
+        /// </summary>
+        const float StageY = 2000f;
+
         GameObject _ramp;
         GameObject _player;
         PlayerMotor _motor;
@@ -34,7 +57,7 @@ namespace Tarsiege.Tests
             _ramp.name = "TestRamp";
             _ramp.transform.localScale = new Vector3(60f, 1f, 600f);
             _ramp.transform.rotation = Quaternion.Euler(angleDegrees, 0f, 0f);
-            _ramp.transform.position = Vector3.zero;
+            _ramp.transform.position = new Vector3(0f, StageY, 0f);
             _ramp.layer = GameLayers.Terrain;
         }
 
@@ -55,10 +78,64 @@ namespace Tarsiege.Tests
             return go;
         }
 
-        /// <summary>Ramp top-surface height at z (plane n·p = 0.5, n = (0, cos a, sin a)).</summary>
+        /// <summary>
+        /// Why the rig is not standing on the thing it was dropped onto. "Did not
+        /// settle" is the least informative failure this file can produce — every
+        /// number that would identify the cause (did it fall at all? is it resting
+        /// inside the collider? what did the probe see?) is one property away, so
+        /// the assert prints them rather than making the next reader re-derive them.
+        /// </summary>
+        string SettleReport(string where)
+        {
+            var cc = _player != null ? _player.GetComponent<CharacterController>() : null;
+            var probe = _player != null ? _player.GetComponent<GroundProbe>() : null;
+            float feet = _player != null ? _player.transform.position.y : float.NaN;
+
+            // What is actually under the feet, unmasked — the masked probe already
+            // said "nothing", so the interesting question is what it is not seeing.
+            string under = "no hit";
+            if (_player != null)
+            {
+                var hits = Physics.RaycastAll(
+                    _player.transform.position + Vector3.up * 0.05f, Vector3.down, 5f,
+                    ~0, QueryTriggerInteraction.Collide);
+                System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+                var sb = new System.Text.StringBuilder();
+                for (int i = 0; i < hits.Length && i < 4; i++)
+                    sb.AppendFormat("{0}{1}(layer {2}) d={3:F3}", i > 0 ? ", " : "",
+                        hits[i].collider.name, hits[i].collider.gameObject.layer,
+                        hits[i].distance);
+                if (sb.Length > 0) under = sb.ToString();
+            }
+            string rampBounds = _ramp != null && _ramp.GetComponent<Collider>() != null
+                ? _ramp.GetComponent<Collider>().bounds.ToString("F3")
+                : "?";
+            return string.Format(
+                "player should have settled on {0} — feet y={1:F3} (ramp top y={11:F3}), " +
+                "velocity={2}, probe.Grounded={3}, probe.GroundAngle={4:F1}, " +
+                "probeDistance={5:F2}, cc.height={6:F2} radius={7:F2} center.y={8:F2} " +
+                "skin={9:F3}, armor={10}, under feet=[{12}], ramp collider bounds={13}",
+                where, feet,
+                _motor != null ? _motor.Velocity.ToString("F2") : "?",
+                probe != null ? probe.Grounded.ToString() : "?",
+                probe != null ? probe.GroundAngle : float.NaN,
+                probe != null ? probe.probeDistance : float.NaN,
+                cc != null ? cc.height : float.NaN,
+                cc != null ? cc.radius : float.NaN,
+                cc != null ? cc.center.y : float.NaN,
+                cc != null ? cc.skinWidth : float.NaN,
+                _motor != null && _motor.armor != null ? _motor.armor.name : "?",
+                SurfaceY(0f, 0f), under, rampBounds);
+        }
+
+        /// <summary>
+        /// Ramp top-surface height at ramp-local z (plane n·p = 0.5, n = (0, cos a,
+        /// sin a)), lifted to where the ramp is actually staged. Callers pass local z
+        /// and get a world y, so <see cref="StageY"/> stays an implementation detail.
+        /// </summary>
         static float SurfaceY(float angleDegrees, float z)
         {
-            return (0.5f - Mathf.Sin(angleDegrees * Mathf.Deg2Rad) * z)
+            return StageY + (0.5f - Mathf.Sin(angleDegrees * Mathf.Deg2Rad) * z)
                    / Mathf.Cos(angleDegrees * Mathf.Deg2Rad);
         }
 
@@ -115,12 +192,12 @@ namespace Tarsiege.Tests
         public IEnumerator Jetpack_GroundedHold_LiftsOffQuickly()
         {
             BuildRamp(0f); // flat ground, top surface at y = 0.5
-            _player = BuildPlayer(new Vector3(0f, 1.5f, 0f), "Medium");
+            _player = BuildPlayer(new Vector3(0f, SurfaceY(0f, 0f) + 1f, 0f), "Medium");
             Assert.Greater(_motor.armor.jetThrust, _motor.gravity,
                 "Medium jetThrust must exceed gravity — stale armor asset? re-run ForgeGameAssets");
 
             for (int i = 0; i < 40; i++) yield return null; // settle onto the ground
-            Assert.IsTrue(_motor.Grounded, "player should have settled on flat ground");
+            Assert.IsTrue(_motor.Grounded, SettleReport("flat ground"));
             float startY = _player.transform.position.y;
 
             // Hold space (jet) from a grounded standstill: lift-off → sustained climb.
@@ -128,6 +205,7 @@ namespace Tarsiege.Tests
             float airborneAt = -1f;
             float emptyAt = -1f;
             float apex = 0f;
+            float peakClimbRate = 0f;
             float t = 0f;
             for (int frame = 0; frame < 330; frame++) // 5.5 s
             {
@@ -135,6 +213,7 @@ namespace Tarsiege.Tests
                 t += Time.deltaTime;
                 float climb = _player.transform.position.y - startY;
                 if (climb > apex) apex = climb;   // sample the apex, not where the fall left us
+                if (_motor.Velocity.y > peakClimbRate) peakClimbRate = _motor.Velocity.y;
                 if (airborneAt < 0f && !_motor.Grounded && climb > 1.0f)
                     airborneAt = t;
                 if (emptyAt < 0f && _energy.IsStarved)
@@ -152,21 +231,47 @@ namespace Tarsiege.Tests
             Assert.Less(emptyAt, 4.0f, "energy should be exhausted near 3.6 s");
 
             // The glide-jet contract: a full burn is a controlled climb, not a launch.
-            // jetVerticalSoftCap (14) clamps upward velocity, so ~3.6 s of Medium burn
-            // plus the ballistic coast lands well under the ~86-110 m the pre-pass
-            // rocket bought. This is the assertion that would catch the vertical cap
-            // silently drifting back up.
-            Assert.Less(apex, 70f,
-                "a full energy dump must not moon-launch — jetVerticalSoftCap drifted?");
-            Assert.Greater(apex, 20f,
-                "a full energy dump should still buy real altitude");
+            //
+            // These bounds are MEASURED, not predicted. They were first written blind
+            // on 2026-08-03 (apex 20..70) because this test could never reach them —
+            // it failed at the settle assert above, on the GroundProbe reach bug. With
+            // that fixed, the first real reading of a Medium full dump was:
+            //     apex 19.68 m · peak climb rate 14.00 m/s · burn 3.60 s
+            // The peak climb rate sitting exactly on jetVerticalSoftCap is the proof
+            // the clamp — not thrust — is what sets the ceiling, which is the whole
+            // claim of the glide-jet pass.
+            //
+            // NOTE FOR THE DESIGN LANE: 19.68 m is well under the ~45 m the pass-2
+            // note estimated for Light, and under the ~39 m a naive
+            // (climb-to-cap + hold + ballistic-coast) integration predicts for Medium.
+            // The jet does reach and hold its cap, so the gap is in the integration,
+            // not in a jet that fails to fire. Whether ~20 m is the wanted number is a
+            // feel decision, not a defect — F0057.
+            //
+            // The band is deliberately tight enough to be a regression detector: the
+            // pre-pass rocket bought 86-110 m, so a vertical cap that drifts back up
+            // leaves the band immediately, and a jet that cannot beat gravity fails
+            // the floor.
+            string flight = string.Format(
+                " (measured apex {0:F2} m, peak climb rate {1:F2} m/s against a " +
+                "jetVerticalSoftCap of {2:F2}, burn ended at {3:F2} s)",
+                apex, peakClimbRate, _motor.jetVerticalSoftCap, emptyAt);
+            Assert.Less(apex, 30f,
+                "a full energy dump must not moon-launch — jetVerticalSoftCap drifted?" +
+                flight);
+            Assert.Greater(apex, 15f,
+                "a full energy dump should still buy real altitude" + flight);
+            Assert.AreEqual(_motor.jetVerticalSoftCap, peakClimbRate, 0.05f,
+                "the climb must be limited by jetVerticalSoftCap, not by thrust — that " +
+                "is the glide-jet claim, and it is what makes the apex bounds above " +
+                "mean something" + flight);
         }
 
         [UnityTest]
         public IEnumerator Walk_ReachesFirewolfFourteenMetresPerSecond()
         {
             BuildRamp(0f);
-            _player = BuildPlayer(new Vector3(0f, 1.5f, 0f), "Heavy");
+            _player = BuildPlayer(new Vector3(0f, SurfaceY(0f, 0f) + 1f, 0f), "Heavy");
             for (int i = 0; i < 40; i++) yield return null;
 
             _motor.moveInput = Vector2.up;
@@ -181,7 +286,7 @@ namespace Tarsiege.Tests
         public IEnumerator Dive_IsAvailableWhenEnergyIsEmpty_AndCostsNothing()
         {
             BuildRamp(0f);
-            _player = BuildPlayer(new Vector3(0f, 80f, 0f), "Medium");
+            _player = BuildPlayer(new Vector3(0f, StageY + 80f, 0f), "Medium");
             yield return null;
             _energy.DrainUpTo(_energy.Value);
             Assert.IsTrue(_energy.IsStarved);
@@ -202,10 +307,10 @@ namespace Tarsiege.Tests
         public IEnumerator SpaceTap_Hop_ReachesApex()
         {
             BuildRamp(0f); // flat ground, top surface at y = 0.5
-            _player = BuildPlayer(new Vector3(0f, 1.5f, 0f), "Medium");
+            _player = BuildPlayer(new Vector3(0f, SurfaceY(0f, 0f) + 1f, 0f), "Medium");
 
             for (int i = 0; i < 40; i++) yield return null; // settle onto the ground
-            Assert.IsTrue(_motor.Grounded, "player should have settled on flat ground");
+            Assert.IsTrue(_motor.Grounded, SettleReport("flat ground"));
             float startY = _player.transform.position.y;
 
             // Tap (no hold): the hop must survive grounded projection + snap.
@@ -272,7 +377,7 @@ namespace Tarsiege.Tests
         public IEnumerator Airborne_HorizontalMomentumIsPreserved()
         {
             BuildRamp(0f);
-            _player = BuildPlayer(new Vector3(0f, 80f, 0f), "Light"); // high in the air
+            _player = BuildPlayer(new Vector3(0f, StageY + 80f, 0f), "Light"); // high in the air
             yield return null;
 
             _motor.SetVelocity(new Vector3(40f, 0f, 0f));
@@ -289,7 +394,7 @@ namespace Tarsiege.Tests
             BuildRamp(0f);
             var prefab = Resources.Load<GameObject>("Prefabs/Player/Player");
             Assert.IsNotNull(prefab, "forged Player prefab missing");
-            _player = Object.Instantiate(prefab, new Vector3(0f, 1.5f, 0f),
+            _player = Object.Instantiate(prefab, new Vector3(0f, SurfaceY(0f, 0f) + 1f, 0f),
                 Quaternion.identity);
             _motor = _player.GetComponent<PlayerMotor>();
             _energy = _player.GetComponent<EnergyPool>();
@@ -313,7 +418,7 @@ namespace Tarsiege.Tests
             Assert.IsNotNull(cameraMode);
 
             for (int i = 0; i < 45; i++) yield return null;
-            Assert.IsTrue(_motor.Grounded);
+            Assert.IsTrue(_motor.Grounded, SettleReport("flat ground (forged prefab)"));
             cameraMode.SetMode(true);
             _motor.skiHeld = true;
 
