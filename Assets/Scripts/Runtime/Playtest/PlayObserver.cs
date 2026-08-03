@@ -60,7 +60,16 @@ namespace Tarsiege
             string victimName = victim != null
                 ? (string.IsNullOrEmpty(victim.displayName) ? victim.name : victim.displayName)
                 : "?";
-            string killer = info.selfInflicted
+            // Not every self-kill sets the flag: FlyerMotor's crash damage names the
+            // craft itself as the source with selfInflicted = false, and the victim
+            // prints by displayName while the killer prints by object name, so one
+            // Shrike read as two and a solo crash looked like a team kill. Compare
+            // the roots as well, so the feed's own-team lines mean friendly fire and
+            // nothing else. Display only — the damage itself is untouched.
+            bool self = info.selfInflicted ||
+                        (info.source != null && victim != null &&
+                         info.source.transform.root == victim.transform.root);
+            string killer = self
                 ? "self"
                 : info.source != null ? info.source.name : "?";
             Add("kill", $"{victimName} ({(victim != null ? victim.team.ToString() : "?")}) " +
