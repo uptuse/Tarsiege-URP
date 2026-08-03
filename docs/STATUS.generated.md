@@ -5,7 +5,7 @@
      Sequence and gates live in docs/MULTIPLAYER_PLAN.md.
      This file is the only place volatile status is recorded. -->
 
-**Commit:** `eef4809` (working tree dirty)
+**Commit:** `29d2e50` (working tree dirty)
 **Unity:** 6000.5.3f1
 
 ## Multiplayer packages
@@ -20,27 +20,27 @@
 
 ## Simulation-boundary debt (§C9)
 
-Measured by `Tools/boundary/boundary` — Roslyn over 198 files, semantic model from UnityEngine modules + Library/ScriptAssemblies. Comments, strings, doc blocks, `nameof` and shadowed identifiers are excluded, so these are references the compiler agrees exist.
+Measured by `Tools/boundary/boundary` — Roslyn over 220 files, semantic model from UnityEngine modules + Library/ScriptAssemblies. Comments, strings, doc blocks, `nameof` and shadowed identifiers are excluded, so these are references the compiler agrees exist.
 
 | Role | Files |
 |---|---:|
-| simulation | 88 |
-| presentation | 54 |
-| harness | 35 |
-| infrastructure | 20 |
-| unclassified | 1 |
+| simulation | 93 |
+| presentation | 59 |
+| harness | 43 |
+| infrastructure | 22 |
+| unclassified | 3 |
 
 | Rule | Violation | Findings | Files | Baseline |
 |---|---|---:|---:|---:|
-| `BND001` | File has no boundary classification | 1 | 1 | 0 |
-| `SIM001` | Wall-clock time in simulation | 70 | 30 | 76 |
+| `BND001` | File has no boundary classification | 3 | 3 | 0 |
+| `SIM001` | Wall-clock time in simulation | 67 | 30 | 76 |
 | `SIM002` | Unseeded randomness in simulation | 2 | 2 | 2 |
-| `SIM003` | Direct Instantiate/Destroy in simulation | 17 | 9 | 13 |
+| `SIM003` | Direct Instantiate/Destroy in simulation | 18 | 9 | 13 |
 | `SIM004` | Static GameEvents from simulation | 28 | 9 | 28 |
 | `SIM005` | Direct Physics query in simulation | 24 | 19 | 24 |
 | `SIM007` | Live input read in simulation | 1 | 1 | 1 |
 
-**Above baseline by 12.** New gameplay is bypassing the boundary.
+**Above baseline by 10.** New gameplay is bypassing the boundary.
 
 Track the trend, not the absolute: a rising count between two commits means new gameplay is
 bypassing the architecture faster than it is being brought inside. That rule is now enforced

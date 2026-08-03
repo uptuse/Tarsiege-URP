@@ -96,3 +96,6 @@
 !/.claude/hooks/
 !/.claude/skills/
 !/.claude/commands/
+
+# ---- Playtest bridge arming marker (local switch, never shared).
+/Tools/playtest/ENABLE
