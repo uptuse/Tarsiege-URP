@@ -41,6 +41,101 @@ namespace Tarsiege.EditorBuild
         static readonly Vector3 VolumeSize = new Vector3(260f, 70f, 260f);
         const float VolumeSink = 5f;
 
+        /// <summary>
+        /// Headless-safe repair of everything the bake needs but ForgeScene destroys.
+        ///
+        /// ForgeScene rebuilds TarsiegeSandbox.unity from an EMPTY scene, which silently
+        /// took the whole probe rig with it: the APV_* ProbeVolumes, the
+        /// ProbeVolumePerSceneData the bake writes on save, the m_LightingDataAsset link,
+        /// and — because SceneForge.ConfigureLighting news up a fresh asset — the
+        /// bakedGI/ProgressiveGPU/IndirectOnly settings on TarsiegeLighting.lighting.
+        /// What survived was m_LightProbeSystem=1 on the URP tier assets, so the game
+        /// shipped with APV *enabled and empty*: black indirect on every static renderer,
+        /// which is the state ApvForge.Run's catch block exists to prevent and could not
+        /// catch, because nothing threw. Measured symptom: interiors lit only by skybox
+        /// SH — bright floors, black walls and ceilings.
+        ///
+        /// Two different lifetimes are at play, and only one can be repaired without a GPU:
+        /// - APV cell data lives in Assets/Settings/TarsiegeApvBakingSet*.bytes and
+        ///   SURVIVES a scene rebuild. Re-placing the volumes and saving re-creates the
+        ///   per-scene data, and the existing bounce loads again with no bake.
+        /// - The baked reflection probes and ambient probe live in the scene-side
+        ///   LightingData.asset, which the rebuild orphans. Its renderer/probe indices
+        ///   refer to the destroyed scene, so relinking the stale asset is not safe —
+        ///   it has to be re-baked. Until then the scene's Baked probes would sample
+        ///   nothing and render black, so they are put back to Realtime/OnAwake here
+        ///   (Run flips them back to Baked as part of baking).
+        ///
+        /// Fails closed the same way Run does: no cell data => APV off on the tier assets
+        /// rather than enabled-and-empty.
+        /// </summary>
+        internal static void EnsureScaffold()
+        {
+            Scene scene = EditorSceneManager.GetActiveScene();
+            if (scene.path != ScenePath)
+                scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+
+            PlaceProbeVolumes();
+            EnsureBakingSet(scene);
+            ConfigureLighting();
+
+            bool haveCells = HasBakedCellData();
+            UrpSetup.SetProbeVolumesEnabled(haveCells);
+
+            // LightingData is gone with the old scene either way, so the baked probes
+            // have nothing to sample until BakeApv runs. Realtime/OnAwake is what
+            // ArchitectureForge authors its interior probes as, and costs nothing at
+            // steady state (one refresh on awake, no per-frame work).
+            int realtimed = 0;
+            foreach (ReflectionProbe rp in UnityEngine.Object.FindObjectsByType<ReflectionProbe>(
+                         FindObjectsInactive.Include))
+            {
+                if (rp.mode != UnityEngine.Rendering.ReflectionProbeMode.Baked) continue;
+                rp.mode = UnityEngine.Rendering.ReflectionProbeMode.Realtime;
+                rp.refreshMode = UnityEngine.Rendering.ReflectionProbeRefreshMode.OnAwake;
+                rp.timeSlicingMode =
+                    UnityEngine.Rendering.ReflectionProbeTimeSlicingMode.AllFacesAtOnce;
+                realtimed++;
+            }
+
+            // The save is what makes ProbeVolumeBakingSet.OnSceneSaving emit
+            // ProbeVolumePerSceneData; without it the volumes are inert and the bake
+            // refuses the scene.
+            EditorSceneManager.MarkSceneDirty(scene);
+            if (!EditorSceneManager.SaveScene(scene))
+                throw new InvalidOperationException("[ApvForge] scaffold scene save failed");
+            AssetDatabase.SaveAssets();
+
+            Forge.Ok("APV scaffold restored (APV " + (haveCells ? "on, existing cells" : "OFF, no cells") +
+                     "; " + realtimed + " reflection probes to Realtime). " +
+                     "Run BakeApv on a GPU editor to refresh bounce + reflections.");
+            if (!haveCells)
+                Debug.LogWarning("[ApvForge] No baked cell data — APV disabled on all tiers. " +
+                                 "Interiors run on the legacy sky-ambient path until BakeApv runs.");
+        }
+
+        /// <summary>
+        /// Whether the baking set has actual cell payload on disk. File-level on purpose:
+        /// ProbeVolumeBakingSet's per-scene cell tables are internal, and this has to work
+        /// in a headless boot where no probe volume has been streamed in. It answers
+        /// "is there data at all", never "is the data still current" — geometry that moved
+        /// since the last bake needs BakeApv regardless, which is why the graph keeps
+        /// BakeApv downstream of ForgeScene.
+        /// </summary>
+        static bool HasBakedCellData()
+        {
+            if (AssetDatabase.LoadAssetAtPath<ProbeVolumeBakingSet>(BakingSetPath) == null)
+                return false;
+            // FileInfo rather than LoadAssetAtPath<TextAsset>: the cell payloads are tens
+            // of megabytes each and this only needs their length.
+            foreach (string suffix in new[] { "-Default.CellData.bytes", ".CellSharedData.bytes" })
+            {
+                var fi = new System.IO.FileInfo("Assets/Settings/TarsiegeApvBakingSet" + suffix);
+                if (!fi.Exists || fi.Length == 0) return false;
+            }
+            return true;
+        }
+
         internal static void Run()
         {
             if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
