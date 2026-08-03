@@ -293,6 +293,14 @@ namespace Tarsiege.Tests
                 Quaternion.identity);
             _motor = _player.GetComponent<PlayerMotor>();
             _energy = _player.GetComponent<EnergyPool>();
+            // The forged prefab carries a GroundProbe that only a session binds
+            // (RespawnManager / SimulationHostBootstrap). Unbound, the probe is
+            // fail-closed and every motor tick throws — and because PlayMode tests
+            // share one play session, that exception was being attributed to whichever
+            // test ran next (VehicleRespawn*, VisualHarness, WorldQuerySharedScene).
+            // Bind it here exactly as ArmorTierTests does with the same prefab.
+            var probe = _player.GetComponent<GroundProbe>();
+            if (probe != null) probe.BindWorldQuery(new OfflineWorldQuery());
             var relay = _player.GetComponent<PlayerInputRelay>();
             // PlayerMotor intentionally reads the relay even while that component is
             // disabled, so remove it to give this deterministic test direct input.

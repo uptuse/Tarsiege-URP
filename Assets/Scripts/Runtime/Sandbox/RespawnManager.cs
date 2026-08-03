@@ -92,13 +92,22 @@ namespace Tarsiege
                 // BEFORE the first motor tick. OfflineBotDirector binds registry-wide
                 // but only from its own Update — one frame too late for a freshly
                 // spawned avatar (the race the play-mode suite exposed). This closes
-                // that race at the spawn site, and ONLY when the director itself is
-                // present: the director self-installs exclusively in live sandbox
-                // scenes, so simulation fixtures (which must find the probe unbound —
-                // rebinding throws by design) and future host-composed scenes never
-                // see this fallback.
+                // that race at the spawn site.
+                //
+                // The only thing that may withhold the binding is a live session: a
+                // bound SimulationHostBootstrap owns the world query and binds the
+                // probes it registers, and rebinding throws by design. The condition
+                // used to also require OfflineBotDirector.Instance, on the theory that
+                // the director is what marks "live sandbox scene" — but the director
+                // is destroyable (DemoLoopTests tears it down) and is never installed
+                // in batch mode, so an avatar spawned after that point got NO binding
+                // and threw from every motor tick for the rest of the process. That is
+                // the ambient "GroundProbe has no ISimWorldQuery binding" exception the
+                // PlayMode suite has been routing around fixture by fixture. A spawn
+                // this manager performs is by definition an offline spawn; it owns the
+                // binding unconditionally.
                 var probe = go.GetComponent<GroundProbe>();
-                if (probe != null && OfflineBotDirector.Instance != null &&
+                if (probe != null &&
                     FindAnyObjectByType<SimulationHostBootstrap>(FindObjectsInactive.Include) == null)
                 {
                     try { probe.BindWorldQuery(new OfflineWorldQuery()); }
