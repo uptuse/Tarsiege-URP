@@ -82,6 +82,11 @@ namespace Tarsiege
         /// <summary>Current smoothed chase distance (3P) — HUD/tools may read it.</summary>
         public float CurrentChaseDistance => _chaseDistance;
 
+        static bool? s_sessionPreference;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() => s_sessionPreference = null;
+
         PlayerAvatar _avatar;
         CameraDirector _director;
         CinemachineFollow _chaseFollow;
@@ -146,7 +151,7 @@ namespace Tarsiege
             _fpZoom = _fpZoomTarget = 0f;
 
             _blendDoneTime = 0f; // spawn is a cut, not a toggle: show immediately
-            SetMode(thirdPersonDefault);
+            SetMode(s_sessionPreference ?? SettingsStore.Current.thirdPersonDefault);
             ApplyZoom();
         }
 
@@ -231,6 +236,7 @@ namespace Tarsiege
             // Blend is in flight from here: hide the avatar for its duration.
             _blendDoneTime = Time.time + Mathf.Max(0f, toggleBlendSeconds);
             SetMode(!IsThirdPerson);
+            s_sessionPreference = IsThirdPerson;
         }
 
         /// <summary>Scroll notch while the zoom modifier is held. +1 = in, -1 = out.</summary>
