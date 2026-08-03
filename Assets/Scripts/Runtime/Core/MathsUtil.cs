@@ -58,6 +58,53 @@ namespace Tarsiege
             return true;
         }
 
+        /// <summary>
+        /// Launch direction that puts a ballistic projectile on <paramref name="target"/>,
+        /// matching how ProjectileWeaponDef actually fires: the shot leaves at
+        /// <c>dir * speed + inherited</c> and then takes gravity on Y only.
+        ///
+        /// Because the inherited velocity is constant over the flight (projectiles carry
+        /// no drag), a shot that hits <c>target</c> is exactly a plain shot — no inherit —
+        /// that hits <c>target - inherited * flightTime</c>. Flight time depends on the
+        /// solution, so the drift-compensated target is iterated to a fixed point.
+        ///
+        /// Each pass cuts the error roughly four-fold, so the count is not cosmetic: a
+        /// stationary shooter is exact on the first pass, but a mortarman skiing at
+        /// ~40 m/s is still ~1 m out after four and only settles by eight. Under-iterating
+        /// is worse than it sounds — where the drift is too large to cancel at all, a
+        /// short run returns a confident bogus direction instead of correctly reporting
+        /// that no solution exists.
+        ///
+        /// Returns false when no low arc exists (target out of range, drift too large to
+        /// cancel, or the point is directly overhead).
+        /// </summary>
+        public static bool BallisticAimDirection(Vector3 origin, Vector3 target,
+            Vector3 inherited, float speed, float gravity,
+            out Vector3 dir, out float flightTime, out float pitchRad)
+        {
+            dir = Vector3.forward;
+            flightTime = 0f;
+            pitchRad = 0f;
+            if (speed <= 1e-3f || gravity <= 1e-3f) return false;
+
+            Vector3 aimAt = target;
+            for (int i = 0; i < 8; i++)
+            {
+                Vector3 delta = aimAt - origin;
+                Vector3 flat = Horizontal(delta);
+                float d = flat.magnitude;
+                if (!BallisticLowArc(d, delta.y, speed, gravity, out pitchRad)) return false;
+
+                float horizontalSpeed = speed * Mathf.Cos(pitchRad);
+                if (horizontalSpeed <= 1e-3f) return false;
+
+                flightTime = d / horizontalSpeed;
+                dir = flat / d * Mathf.Cos(pitchRad) + Vector3.up * Mathf.Sin(pitchRad);
+                aimAt = target - inherited * flightTime;
+            }
+            return true;
+        }
+
         /// <summary>Frame-rate independent exponential damping factor.</summary>
         public static float ExpDamp(float lambda, float dt) => 1f - Mathf.Exp(-lambda * dt);
 

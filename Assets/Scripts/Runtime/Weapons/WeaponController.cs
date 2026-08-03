@@ -297,8 +297,10 @@ public void StepWeaponsAndActions(in SimTime time)
                 if (_fireHeld)
                 {
                     FireContext ctx = BuildContext(def);
-                    Vector3 end = beam.BeamTick(ctx, dt);
+                    Vector3 end = beam.BeamTick(ctx, dt, out bool paintedSurface);
                     UpdateBeamLine(beam, ctx.origin, end);
+                    _beamPainting = paintedSurface;
+                    _beamPaintPoint = end;
                     if ((end - ctx.origin).sqrMagnitude > 0.000001f)
                         NotifyPackWeaponFired(time);
                 }
@@ -308,6 +310,9 @@ public void StepWeaponsAndActions(in SimTime time)
                 }
                 return;
             }
+            // Belt and braces: slot changes already stop the beam, but a designation
+            // left latched here would have SpotSystem refresh a spot forever.
+            _beamPainting = false;
             if (_beamLine != null && _beamLine.enabled) _beamLine.enabled = false;
 
             var hs = def as HitscanWeaponDef;
@@ -563,6 +568,19 @@ bool TryFire(WeaponDefinition def, uint ammoTypeRaw)
 
         // --- Beam line ---
 
+        bool _beamPainting;
+        Vector3 _beamPaintPoint;
+
+        /// <summary>
+        /// True while a held targeting laser is landing on solid geometry. Read-only
+        /// state pulled by SpotSystem (harness) — the simulation layer never reaches
+        /// into the spotting feature, so the dependency only ever points inward.
+        /// </summary>
+        public bool BeamPainting => _beamPainting;
+
+        /// <summary>World point the laser is designating; only meaningful while <see cref="BeamPainting"/>.</summary>
+        public Vector3 BeamPaintPoint => _beamPaintPoint;
+
         void CreateBeamLine()
         {
             var go = new GameObject("BeamLine");
@@ -599,7 +617,7 @@ bool TryFire(WeaponDefinition def, uint ammoTypeRaw)
 
         void StopBeam(BeamWeaponDef beam)
         {
-            if (beam != null) beam.BeamStop();
+            _beamPainting = false;
             if (_beamLine != null) _beamLine.enabled = false;
         }
 

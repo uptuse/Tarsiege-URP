@@ -34,6 +34,8 @@ namespace Tarsiege
         const float DamageAggregateWindow = 0.25f;
         /// <summary>Element name of the kill-feed column (test query handle).</summary>
         public const string FeedElementName = "hud-feed";
+        const float SpotEdgeMarginPx = 46f;
+        const float MortarUnreachableDropPx = 54f;
         const int ToastMax = 3;
         const float ToastLifetime = 2.6f;
         const float ToastFadeTime = 0.6f;
@@ -56,6 +58,35 @@ namespace Tarsiege
         VisualElement _teamMarkerLayer;
         readonly List<TeamMarkerElement> _teamMarkerPool = new List<TeamMarkerElement>(16);
         List<TeamMarkerInfo> _teamMarkers; // owned by TeamMarkers; re-pushed every frame
+
+        // Laser-designated spots + the mortar firing cue (pushed per frame by SpotHud).
+        /// <summary>One team-visible laser spot for this frame.</summary>
+        public struct SpotCueInfo
+        {
+            public Vector3 worldPos;
+            public float remaining01; // 1 while lased, decaying across the linger
+            public bool held;         // laser still on it this frame (pulses)
+            public float distance;    // metres from the viewer
+        }
+
+        /// <summary>
+        /// Where to put the crosshair so a lofted mortar shell lands on the spot.
+        /// SpotHud solves the arc; the HUD only projects and draws it.
+        /// </summary>
+        public struct MortarCueInfo
+        {
+            public bool active;         // a mortar is out and a spot exists
+            public bool solvable;       // false = spot out of mortar range
+            public Vector3 aimWorldPos; // point along the solved launch direction
+            public float pitchDegrees;  // loft angle, for the readout
+            public float rangeMetres;
+        }
+
+        VisualElement _spotLayer, _spotMarkerLayer;
+        readonly List<SpotMarkerElement> _spotPool = new List<SpotMarkerElement>(8);
+        List<SpotCueInfo> _spotCues;   // owned by SpotHud; re-pushed every frame
+        MortarCueElement _mortarCue;
+        MortarCueInfo _mortarCueInfo;
 
         // Top-left: minimap circle (RT pushed by the features layer) + icon overlay.
         VisualElement _minimapRoot, _minimapImage, _minimapIconLayer;
@@ -221,6 +252,7 @@ namespace Tarsiege
             // z-order bottom -> top follows Add order.
             BuildSpeedLines();
             BuildTeamMarkerLayer();
+            BuildSpotLayer();
             BuildMinimap();
             BuildCourseLine();
             BuildCompass();
@@ -365,6 +397,23 @@ namespace Tarsiege
             _teamMarkers = markers;
         }
 
+        /// <summary>
+        /// Per-frame laser-spot set from SpotHud (already filtered to the viewer's team).
+        /// The HUD keeps the list reference and projects it during Update; pass null to
+        /// clear. Unlike waypoints these are drawn through walls and clamped to the
+        /// screen edge when off-view, so a spot is always findable.
+        /// </summary>
+        public void SetSpotCues(List<SpotCueInfo> cues)
+        {
+            _spotCues = cues;
+        }
+
+        /// <summary>Per-frame mortar firing cue from SpotHud; pass default to clear.</summary>
+        public void SetMortarCue(MortarCueInfo cue)
+        {
+            _mortarCueInfo = cue;
+        }
+
         // Settings toggles (SettingsScreen wiring).
         public void SetSpeedLinesEnabled(bool enabled) => _speedLinesEnabled = enabled;
         public void SetHitMarkersEnabled(bool enabled) => _hitMarkersEnabled = enabled;
@@ -383,6 +432,22 @@ namespace Tarsiege
             _teamMarkerLayer = new VisualElement { pickingMode = PickingMode.Ignore };
             Styles.AbsoluteFill(_teamMarkerLayer);
             _root.Add(_teamMarkerLayer);
+        }
+
+        void BuildSpotLayer()
+        {
+            _spotLayer = new VisualElement { pickingMode = PickingMode.Ignore };
+            Styles.AbsoluteFill(_spotLayer);
+            _root.Add(_spotLayer);
+
+            // Spots go in their own sub-layer so the mortar cue, added after it, always
+            // draws on top — the firing solution is the element being acted on.
+            _spotMarkerLayer = new VisualElement { pickingMode = PickingMode.Ignore };
+            Styles.AbsoluteFill(_spotMarkerLayer);
+            _spotLayer.Add(_spotMarkerLayer);
+
+            _mortarCue = new MortarCueElement();
+            _spotLayer.Add(_mortarCue);
         }
 
         void BuildMinimap()
@@ -1200,6 +1265,7 @@ namespace Tarsiege
             UpdateMatch();
             UpdatePips(now);
             UpdateTeamMarkers();
+            UpdateSpotCues(now);
             UpdateWaypoints(now);
             UpdateCompass();
             UpdateMinimap();
@@ -1693,6 +1759,136 @@ namespace Tarsiege
                 _teamMarkerPool[i].style.display = DisplayStyle.None;
         }
 
+        /// <summary>
+        /// Projects the team's laser spots and the mortar cue. Spots are deliberately
+        /// not routed through the waypoint label path: that layer is already the source
+        /// of the centre-screen label pile-up (F0004), and a designation has to stay
+        /// legible on top of it. On-screen a spot is a compact amber reticle with a
+        /// draining ring; off-screen it collapses to an edge chevron pointing at it, so
+        /// a spotter's call is findable without adding another text label.
+        /// </summary>
+        void UpdateSpotCues(float now)
+        {
+            int used = 0;
+            var cam = Camera.main;
+            float panelW = _root.resolvedStyle.width;
+            float panelH = _root.resolvedStyle.height;
+            if (float.IsNaN(panelW) || panelW <= 0f) panelW = Screen.width;
+            if (float.IsNaN(panelH) || panelH <= 0f) panelH = Screen.height;
+
+            if (cam != null && _spotCues != null)
+            {
+                for (int i = 0; i < _spotCues.Count; i++)
+                {
+                    var cue = _spotCues[i];
+                    if (!ProjectClamped(cam, cue.worldPos, panelW, panelH,
+                            SpotEdgeMarginPx, out Vector2 screen, out bool offscreen,
+                            out float edgeAngleDeg))
+                        continue;
+
+                    if (used >= _spotPool.Count)
+                    {
+                        var made = new SpotMarkerElement();
+                        _spotMarkerLayer.Add(made);
+                        _spotPool.Add(made);
+                    }
+                    var e = _spotPool[used++];
+                    e.style.display = DisplayStyle.Flex;
+                    e.style.left = screen.x;
+                    e.style.top = screen.y;
+                    e.SetState(cue.remaining01, cue.held, offscreen, edgeAngleDeg,
+                        Mathf.RoundToInt(cue.distance), now);
+                }
+            }
+            for (int i = used; i < _spotPool.Count; i++)
+                _spotPool[i].style.display = DisplayStyle.None;
+
+            UpdateMortarCue(cam, panelW, panelH);
+        }
+
+        void UpdateMortarCue(Camera cam, float panelW, float panelH)
+        {
+            if (_mortarCue == null) return;
+            var info = _mortarCueInfo;
+            if (!info.active || cam == null)
+            {
+                _mortarCue.style.display = DisplayStyle.None;
+                return;
+            }
+
+            if (!info.solvable)
+            {
+                // Still worth drawing: "the spot exists but you cannot reach it" is the
+                // answer a mortarman needs, and silence reads as a broken cue.
+                _mortarCue.style.display = DisplayStyle.Flex;
+                _mortarCue.style.left = panelW * 0.5f;
+                _mortarCue.style.top = panelH * 0.5f + MortarUnreachableDropPx;
+                _mortarCue.SetUnreachable(Mathf.RoundToInt(info.rangeMetres));
+                return;
+            }
+
+            if (!ProjectClamped(cam, info.aimWorldPos, panelW, panelH,
+                    SpotEdgeMarginPx, out Vector2 screen, out bool offscreen,
+                    out float edgeAngleDeg))
+            {
+                _mortarCue.style.display = DisplayStyle.None;
+                return;
+            }
+
+            _mortarCue.style.display = DisplayStyle.Flex;
+            _mortarCue.style.left = screen.x;
+            _mortarCue.style.top = screen.y;
+            _mortarCue.SetSolution(info.pitchDegrees, Mathf.RoundToInt(info.rangeMetres),
+                offscreen, edgeAngleDeg);
+        }
+
+        /// <summary>
+        /// World point to panel pixels, clamped into the viewport with a margin when it
+        /// falls outside. <paramref name="edgeAngleDeg"/> is the screen-space bearing
+        /// from centre to the point, for pointing an off-screen chevron at it.
+        ///
+        /// Points behind the camera project with an inverted viewport position, so they
+        /// are mirrored through centre before clamping — otherwise a spot directly
+        /// behind the player pins the chevron to the wrong edge.
+        /// </summary>
+        static bool ProjectClamped(Camera cam, Vector3 worldPos, float panelW, float panelH,
+            float marginPx, out Vector2 screen, out bool offscreen, out float edgeAngleDeg)
+        {
+            Vector3 vp = cam.WorldToViewportPoint(worldPos);
+            bool behind = vp.z <= 0f;
+            Vector2 v = new Vector2(vp.x, vp.y);
+            if (behind) v = new Vector2(0.5f, 0.5f) - (v - new Vector2(0.5f, 0.5f));
+
+            offscreen = behind || v.x < 0f || v.x > 1f || v.y < 0f || v.y > 1f;
+
+            float x = v.x * panelW;
+            float y = (1f - v.y) * panelH;
+            edgeAngleDeg = 0f;
+
+            if (offscreen)
+            {
+                float cx = panelW * 0.5f;
+                float cy = panelH * 0.5f;
+                Vector2 d = new Vector2(x - cx, y - cy);
+                if (d.sqrMagnitude < 1e-4f) d = new Vector2(0f, 1f);
+                edgeAngleDeg = Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg;
+
+                // Slide out along the centre→target ray to the inset border. Clamping
+                // x and y independently would bunch every off-screen spot into the
+                // corners instead of sitting on the edge it actually lies past.
+                float halfW = Mathf.Max(1f, panelW * 0.5f - marginPx);
+                float halfH = Mathf.Max(1f, panelH * 0.5f - marginPx);
+                float tx = Mathf.Abs(d.x) > 1e-4f ? halfW / Mathf.Abs(d.x) : float.MaxValue;
+                float ty = Mathf.Abs(d.y) > 1e-4f ? halfH / Mathf.Abs(d.y) : float.MaxValue;
+                float t = Mathf.Min(tx, ty);
+                x = cx + d.x * t;
+                y = cy + d.y * t;
+            }
+
+            screen = new Vector2(x, y);
+            return true;
+        }
+
         Label MakeWaypointLabel()
         {
             var l = Styles.HudText("", 11, Styles.Accent, false);
@@ -1995,6 +2191,221 @@ namespace Tarsiege
                     _prompt.text = prompt;
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// A laser-designated spot. On screen it is a hollow amber diamond inside a ring
+    /// that drains as the designation ages, with corner ticks; off screen it becomes a
+    /// chevron on the viewport border pointing at the spot. Amber and diamond-shaped so
+    /// it cannot be confused with the green/red team chevrons, the yellow ping, or the
+    /// accent-coloured waypoint text.
+    /// </summary>
+    public class SpotMarkerElement : VisualElement
+    {
+        static readonly Color Amber = new Color32(0xFF, 0x8C, 0x1A, 0xFF);
+        static readonly Color AmberDim = new Color32(0x8A, 0x46, 0x08, 0xFF);
+        static readonly Color Shadow = new Color(0f, 0f, 0f, 0.45f);
+
+        readonly Label _distance;
+        float _remaining01 = 1f;
+        bool _held, _offscreen;
+        float _angleDeg;
+        float _pulse = 1f;
+
+        public SpotMarkerElement()
+        {
+            pickingMode = PickingMode.Ignore;
+            style.position = Position.Absolute;
+            style.width = 30f;
+            style.height = 30f;
+            style.translate = new Translate(Length.Percent(-50), Length.Percent(-50));
+            style.display = DisplayStyle.None;
+            generateVisualContent += OnGenerateVisualContent;
+
+            _distance = Styles.HudText("", 10, Amber);
+            _distance.style.position = Position.Absolute;
+            _distance.style.top = 30f;
+            _distance.style.left = Length.Percent(50);
+            _distance.style.translate = new Translate(Length.Percent(-50), 0f);
+            _distance.pickingMode = PickingMode.Ignore;
+            Add(_distance);
+        }
+
+        public void SetState(float remaining01, bool held, bool offscreen,
+            float angleDeg, int distanceMetres, float now)
+        {
+            _remaining01 = Mathf.Clamp01(remaining01);
+            _held = held;
+            _offscreen = offscreen;
+            _angleDeg = angleDeg;
+            // A held designation breathes so the spotter can see their own laser is
+            // still on target; a lingering one sits still and just drains.
+            _pulse = held ? 0.82f + 0.18f * Mathf.Sin(now * 7f) : 1f;
+            style.opacity = _held ? 1f : Mathf.Lerp(0.35f, 1f, _remaining01);
+            _distance.text = distanceMetres + "m";
+            MarkDirtyRepaint();
+        }
+
+        void OnGenerateVisualContent(MeshGenerationContext ctx)
+        {
+            var p = ctx.painter2D;
+            Rect r = contentRect;
+            Vector2 c = r.center;
+
+            if (_offscreen)
+            {
+                DrawChevron(p, c, _angleDeg, Shadow, 1.4f);
+                DrawChevron(p, c, _angleDeg, Amber, 0f);
+                return;
+            }
+
+            float ringR = Mathf.Min(r.width, r.height) * 0.42f * _pulse;
+
+            // Drain ring: full circle at full life, sweeping away as the spot ages.
+            p.lineWidth = 2f;
+            p.strokeColor = AmberDim;
+            p.BeginPath();
+            p.Arc(c, ringR, 0f, 360f);
+            p.Stroke();
+
+            if (_remaining01 > 0.001f)
+            {
+                p.strokeColor = Amber;
+                p.BeginPath();
+                p.Arc(c, ringR, -90f, -90f + 360f * _remaining01);
+                p.Stroke();
+            }
+
+            // Centre diamond.
+            float d = ringR * 0.46f;
+            p.fillColor = Amber;
+            p.BeginPath();
+            p.MoveTo(new Vector2(c.x, c.y - d));
+            p.LineTo(new Vector2(c.x + d, c.y));
+            p.LineTo(new Vector2(c.x, c.y + d));
+            p.LineTo(new Vector2(c.x - d, c.y));
+            p.ClosePath();
+            p.Fill();
+        }
+
+        static void DrawChevron(Painter2D p, Vector2 c, float angleDeg, Color color, float offset)
+        {
+            float rad = angleDeg * Mathf.Deg2Rad;
+            Vector2 fwd = new Vector2(Mathf.Cos(rad), Mathf.Sin(rad));
+            Vector2 side = new Vector2(-fwd.y, fwd.x);
+            Vector2 o = c + fwd * offset + new Vector2(0f, offset);
+
+            p.fillColor = color;
+            p.BeginPath();
+            p.MoveTo(o + fwd * 11f);
+            p.LineTo(o - fwd * 5f + side * 8f);
+            p.LineTo(o - fwd * 1f);
+            p.LineTo(o - fwd * 5f - side * 8f);
+            p.ClosePath();
+            p.Fill();
+        }
+    }
+
+    /// <summary>
+    /// Where to put the crosshair for a mortar shell to land on the current spot: a
+    /// cyan ring with a loft readout, or an edge chevron when the solution sits off
+    /// screen (a high loft usually does). Cyan separates "your firing solution" from
+    /// the amber "someone painted this".
+    /// </summary>
+    public class MortarCueElement : VisualElement
+    {
+        static readonly Color Cyan = new Color32(0x4F, 0xE3, 0xFF, 0xFF);
+        static readonly Color CyanDim = new Color32(0x16, 0x6E, 0x84, 0xFF);
+        static readonly Color Warn = new Color32(0xFF, 0x6B, 0x4A, 0xFF);
+
+        readonly Label _readout;
+        bool _offscreen, _solvable = true;
+        float _angleDeg;
+
+        public MortarCueElement()
+        {
+            pickingMode = PickingMode.Ignore;
+            style.position = Position.Absolute;
+            style.width = 34f;
+            style.height = 34f;
+            style.translate = new Translate(Length.Percent(-50), Length.Percent(-50));
+            style.display = DisplayStyle.None;
+            generateVisualContent += OnGenerateVisualContent;
+
+            _readout = Styles.HudText("", 11, Cyan, true);
+            _readout.style.position = Position.Absolute;
+            _readout.style.top = 34f;
+            _readout.style.left = Length.Percent(50);
+            _readout.style.translate = new Translate(Length.Percent(-50), 0f);
+            _readout.pickingMode = PickingMode.Ignore;
+            Add(_readout);
+        }
+
+        public void SetSolution(float pitchDegrees, int rangeMetres, bool offscreen, float angleDeg)
+        {
+            _solvable = true;
+            _offscreen = offscreen;
+            _angleDeg = angleDeg;
+            _readout.style.color = Cyan;
+            _readout.text = "LOFT " + Mathf.RoundToInt(pitchDegrees) + "°  " + rangeMetres + "m";
+            MarkDirtyRepaint();
+        }
+
+        public void SetUnreachable(int rangeMetres)
+        {
+            _solvable = false;
+            _offscreen = false;
+            _readout.style.color = Warn;
+            _readout.text = "SPOT OUT OF RANGE  " + rangeMetres + "m";
+            MarkDirtyRepaint();
+        }
+
+        void OnGenerateVisualContent(MeshGenerationContext ctx)
+        {
+            var p = ctx.painter2D;
+            Rect r = contentRect;
+            Vector2 c = r.center;
+            if (!_solvable) return; // text-only warning
+
+            if (_offscreen)
+            {
+                p.fillColor = Cyan;
+                float rad = _angleDeg * Mathf.Deg2Rad;
+                Vector2 fwd = new Vector2(Mathf.Cos(rad), Mathf.Sin(rad));
+                Vector2 side = new Vector2(-fwd.y, fwd.x);
+                p.BeginPath();
+                p.MoveTo(c + fwd * 13f);
+                p.LineTo(c - fwd * 6f + side * 9f);
+                p.LineTo(c - fwd * 6f - side * 9f);
+                p.ClosePath();
+                p.Fill();
+                return;
+            }
+
+            float ringR = Mathf.Min(r.width, r.height) * 0.38f;
+            p.lineWidth = 2f;
+            p.strokeColor = CyanDim;
+            p.BeginPath();
+            p.Arc(c, ringR + 1.5f, 0f, 360f);
+            p.Stroke();
+
+            p.strokeColor = Cyan;
+            p.BeginPath();
+            p.Arc(c, ringR, 0f, 360f);
+            p.Stroke();
+
+            // Cross ticks: put the crosshair here.
+            p.BeginPath();
+            p.MoveTo(new Vector2(c.x - ringR - 6f, c.y));
+            p.LineTo(new Vector2(c.x - ringR + 2f, c.y));
+            p.MoveTo(new Vector2(c.x + ringR - 2f, c.y));
+            p.LineTo(new Vector2(c.x + ringR + 6f, c.y));
+            p.MoveTo(new Vector2(c.x, c.y - ringR - 6f));
+            p.LineTo(new Vector2(c.x, c.y - ringR + 2f));
+            p.MoveTo(new Vector2(c.x, c.y + ringR - 2f));
+            p.LineTo(new Vector2(c.x, c.y + ringR + 6f));
+            p.Stroke();
         }
     }
 

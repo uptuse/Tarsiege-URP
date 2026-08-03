@@ -33,35 +33,20 @@ namespace Tarsiege
         [Header("ELF")]
         public float targetEnergyDrainPerSecond = 30f;
 
-        /// <summary>World point currently painted by any targeting laser, if any.</summary>
-        public static Vector3? PaintedPoint { get; private set; }
-        public static event Action<Vector3?> PaintedPointChanged;
-
-        /// <summary>
-        /// Domain reload is disabled. A painted point left set from the previous play
-        /// session makes the next one open with a laser designation nobody is holding —
-        /// mortar turrets and the HUD both read this — and the event keeps last session's
-        /// subscribers.
-        /// </summary>
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        static void ResetStatics()
-        {
-            PaintedPoint = null;
-            PaintedPointChanged = null;
-        }
-
-        static void SetPainted(Vector3? point)
-        {
-            PaintedPoint = point;
-            PaintedPointChanged?.Invoke(point);
-        }
-
         /// <summary>
         /// One frame of held-beam behaviour. Returns the beam end point in world space
         /// (== ctx.origin when the beam has no energy and is inert).
+        ///
+        /// <paramref name="paintedSurface"/> is true only for a targeting laser that is
+        /// landing on solid geometry this frame — that is the designation SpotSystem
+        /// turns into a team-visible spot. A definition is a ScriptableObject shared by
+        /// every wielder of the weapon, so the paint deliberately leaves here as a
+        /// per-call result rather than being stored on the asset: the previous static
+        /// PaintedPoint could only ever describe one laser and nothing consumed it.
         /// </summary>
-        public Vector3 BeamTick(in FireContext ctx, float dt)
+        public Vector3 BeamTick(in FireContext ctx, float dt, out bool paintedSurface)
         {
+            paintedSurface = false;
             Vector3 dir = ctx.direction.sqrMagnitude > 1e-6f ? ctx.direction.normalized : Vector3.forward;
             Vector3 end = ctx.origin + dir * range;
 
@@ -69,10 +54,7 @@ namespace Tarsiege
             if (energyDrainPerSecond > 0f && ctx.energyPool != null)
                 fraction = ctx.energyPool.DrainUpTo(energyDrainPerSecond * dt);
             if (fraction <= 0.0001f)
-            {
-                if (mode == BeamMode.TargetingLaser) SetPainted(null);
                 return ctx.origin;
-            }
 
             switch (mode)
             {
@@ -111,22 +93,12 @@ namespace Tarsiege
                             GameLayers.SolidMask, QueryTriggerInteraction.Ignore))
                     {
                         end = hit.point;
-                        SetPainted(hit.point);
-                    }
-                    else
-                    {
-                        SetPainted(null);
+                        paintedSurface = true;
                     }
                     break;
                 }
             }
             return end;
-        }
-
-        /// <summary>Called by WeaponController when the beam stops (release / weapon switch).</summary>
-        public void BeamStop()
-        {
-            if (mode == BeamMode.TargetingLaser) SetPainted(null);
         }
 
         bool FindBeamHit(in FireContext ctx, Vector3 dir, out RaycastHit bestHit, out Health health)

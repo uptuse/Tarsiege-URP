@@ -760,6 +760,11 @@ namespace Tarsiege.EditorBuild
 
             AddFeature("PingSystem", () => m.AddComponent<PingSystem>());
 
+            // Laser spotting: SpotSystem owns the painted markers, SpotHud draws them
+            // and the mortar firing solution.
+            AddFeature("SpotSystem", () => m.AddComponent<SpotSystem>());
+            AddFeature("SpotHud", () => m.AddComponent<SpotHud>());
+
             AddFeature("SkiFlowFeedback", () =>
             {
                 var flow = m.AddComponent<SkiFlowFeedback>();
@@ -2301,6 +2306,10 @@ namespace Tarsiege.EditorBuild
                 failures.Add("MinimapSystem missing");
             if (UnityEngine.Object.FindAnyObjectByType<PingSystem>() == null)
                 failures.Add("PingSystem missing");
+            if (UnityEngine.Object.FindAnyObjectByType<SpotSystem>() == null)
+                failures.Add("SpotSystem missing");
+            if (UnityEngine.Object.FindAnyObjectByType<SpotHud>() == null)
+                failures.Add("SpotHud missing");
             if (UnityEngine.Object.FindAnyObjectByType<SkiFlowFeedback>() == null)
                 failures.Add("SkiFlowFeedback missing");
             if (UnityEngine.Object.FindAnyObjectByType<GhostRecorder>() == null)
