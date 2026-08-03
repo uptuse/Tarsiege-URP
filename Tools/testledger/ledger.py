@@ -70,17 +70,32 @@ def parse_nunit(path):
 
 def parse_mcp(payload):
     """Accept the get_test_job response at any nesting level."""
-    node = payload
-    for key in ("data", "result"):
-        if isinstance(node, dict) and key in node and isinstance(node[key], dict):
-            inner = node[key]
-            # {success, data:{...}} or {..., result:{mode, summary, results}}
-            if "summary" in inner or "results" in inner or "result" in inner:
-                node = inner
-            elif key == "data":
-                node = inner
-    if isinstance(node, dict) and "result" in node and isinstance(node["result"], dict):
-        node = node["result"]
+    # Descend through envelope wrappers to a fixpoint. The single pass this
+    # replaced stopped one level short of mcp get_test_job's real shape,
+    # {result:{success, data:{mode, status, progress}}}, and handed the parser
+    # below an envelope with no test fields in it — the first half of the false
+    # green. Stop as soon as the node looks like a run, not after a fixed depth.
+    # A payload can carry BOTH shapes at different depths — the runner's own
+    # fixture has data.progress (counts only) wrapping data.result.summary
+    # (per-test detail). Collect every envelope level, then prefer real per-test
+    # detail over a bare progress node; never stop at the first level that merely
+    # looks plausible.
+    def envelopes(node, depth=0):
+        if not isinstance(node, dict) or depth > 6:
+            return
+        yield node
+        for key in ("data", "result"):
+            inner = node.get(key)
+            if isinstance(inner, dict):
+                for deeper in envelopes(inner, depth + 1):
+                    yield deeper
+
+    levels = list(envelopes(payload))
+    node = next((n for n in levels if "summary" in n or "results" in n), None)
+    if node is None:
+        node = next((n for n in levels if "progress" in n), None)
+    if node is None:
+        node = payload
     if not isinstance(node, dict):
         raise ValueError("unrecognized MCP payload shape")
 
@@ -105,6 +120,53 @@ def parse_mcp(payload):
         "failed": summary.get("failed"),
         "skipped": summary.get("skipped"),
     }
+
+    # The shape mcp get_test_job actually returns. It has no `summary`/`results`
+    # pair at all: the counts live under `progress.completed`/`progress.total` and
+    # the red set under `progress.failures_so_far`. Read as the block above reads
+    # it, such a payload parses to zero tests and zero totals — which then records
+    # a green ledger and makes reddiff say SAME no matter what broke. That false
+    # green is a documented trap; this branch is what closes it.
+    progress = node.get("progress")
+    if not tests and not any(totals.values()) and isinstance(progress, dict):
+        status = str(node.get("status") or "").lower()
+        if status in ("running", "queued", "pending"):
+            raise ValueError(
+                "test job is still %r — poll get_test_job until it finishes "
+                "before recording it" % status)
+        declared = progress.get("total") or progress.get("completed")
+        completed = progress.get("completed") or declared
+        failures = progress.get("failures_so_far") or []
+        if progress.get("failures_capped"):
+            raise ValueError(
+                "failures_so_far was capped by the runner — the red set is "
+                "incomplete and must not be recorded as a ledger record")
+        if declared and completed and completed < declared:
+            raise ValueError(
+                "job reports %s of %s tests complete — partial run, refusing to "
+                "record" % (completed, declared))
+        for f in failures:
+            if not isinstance(f, dict):
+                continue
+            name = f.get("full_name") or f.get("fullName") or f.get("name") or "?"
+            tests.append({"id": name, "outcome": "failed", "duration_ms": 0})
+        failed = len(tests)
+        totals = {
+            "total": declared,
+            "passed": (declared - failed) if declared is not None else None,
+            "failed": failed,
+            # This shape never reports skips separately; they are folded into the
+            # completed count. Claiming 0 would be inventing a number.
+            "skipped": None,
+        }
+
+    # A payload that yields neither per-test detail nor a total did not describe a
+    # test run, whatever it described. Recording it writes a green record for a run
+    # that never happened — exit 2 (could-not-run) is the honest answer.
+    if not tests and not (totals.get("total") or 0):
+        raise ValueError(
+            "payload carried no test results and no totals — refusing to record "
+            "a run that would read as green")
     return tests, mode, totals
 
 
@@ -189,6 +251,42 @@ def self_test():
     rec = build_record(tests, mode, "mcp-job", totals)
     if rec["summary"]["total"] != 368 or rec["detail_complete"]:
         failures.append("summary trust logic broken: %r" % rec["summary"])
+
+    # --- the false-green fixtures -------------------------------------------
+    # These are planted failures: each payload below USED to parse as an empty
+    # green record. If any of them ever records cleanly again, the trap is back.
+    def progress_payload(**over):
+        p = {"completed": 436, "total": 436, "failures_capped": False,
+             "failures_so_far": [
+                 {"full_name": "Tarsiege.Tests.AlphaTests.One"},
+                 {"full_name": "Tarsiege.Tests.BetaTests.Two"},
+             ]}
+        p.update(over.pop("progress", {}))
+        node = {"mode": "EditMode", "status": "failed", "progress": p}
+        node.update(over)
+        return {"result": {"success": True, "data": node}}
+
+    tests, mode, totals = parse_mcp(progress_payload())
+    if mode != "EditMode" or totals["total"] != 436 or totals["failed"] != 2 \
+            or totals["passed"] != 434 or len(tests) != 2:
+        failures.append("progress-shape parse mismatch: mode=%r totals=%r tests=%d"
+                        % (mode, totals, len(tests)))
+    if [t["id"] for t in tests] != ["Tarsiege.Tests.AlphaTests.One",
+                                    "Tarsiege.Tests.BetaTests.Two"]:
+        failures.append("progress-shape lost the red set: %r" % (tests,))
+
+    for label, payload in (
+        ("empty payload", {"result": {"data": {"mode": "EditMode"}}}),
+        ("still running", progress_payload(status="running")),
+        ("partial run", progress_payload(progress={"completed": 100})),
+        ("capped red set", progress_payload(progress={"failures_capped": True})),
+    ):
+        try:
+            parse_mcp(payload)
+            failures.append("%s must not parse — it would record a false green"
+                            % label)
+        except ValueError:
+            pass
 
     print(json.dumps({"verdict": "pass" if not failures else "fail",
                       "failures": failures}))
