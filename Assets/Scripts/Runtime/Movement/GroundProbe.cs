@@ -67,6 +67,14 @@ public float normalSampleRadius = 0.7f;
         public ISimWorldQuery World => _world ?? throw new InvalidOperationException(
             "GroundProbe has no ISimWorldQuery binding.");
 
+        /// <summary>
+        /// The binding without the fail-closed throw, for callers that legitimately
+        /// run before one exists and have their own answer for that (bot perception
+        /// treats "no world" as no line of sight). <see cref="World"/> stays the
+        /// default: anything that needs geometry to be correct should still fail.
+        /// </summary>
+        public ISimWorldQuery WorldOrNull => _world;
+
         void Awake()
         {
             _controller = GetComponent<CharacterController>();

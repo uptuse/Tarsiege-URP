@@ -1,3 +1,5 @@
+using Tarsiege.Simulation;
+using Tarsiege.SimulationUnity;
 using UnityEngine;
 
 namespace Tarsiege
@@ -36,6 +38,9 @@ namespace Tarsiege
 
         readonly PlayerAvatar _avatar;
         readonly uint _jitterSeed;
+
+        /// <summary>Reused LOS cast buffer — one hit is all the check reads.</summary>
+        readonly SimQueryHit[] _losHits = new SimQueryHit[1];
 
         // Per-bot spread around the difficulty baseline (seeded, fixed for the
         // bot's life). A 16-strong team with identical reaction and jitter reads
@@ -167,9 +172,7 @@ namespace Tarsiege
             }
 
             Vector3 dir = (aimPoint - eye).normalized;
-            bool blocked = Physics.Raycast(eye + dir, dir, out RaycastHit hit, dist - 2f,
-                GameLayers.LosBlockMask, QueryTriggerInteraction.Ignore) &&
-                Vector3.Distance(hit.point, aimPoint) > 4f;
+            bool blocked = StructureLineBlocked(view, eye + dir, dir, dist - 2f, aimPoint);
             float error = Vector3.Angle(
                 _avatar.cameraRig != null ? _avatar.cameraRig.forward : _avatar.transform.forward,
                 dir);
@@ -181,6 +184,38 @@ namespace Tarsiege
             intent.Fire = !blocked && error < 4f &&
                           !TargetFilter.FriendlyInFireLane(view.MyTeam,
                               _avatar.transform.root, eye, aimPoint);
+        }
+
+        /// <summary>
+        /// Line of sight to a structure, cast through the bot's own bound world query
+        /// rather than a bare <c>Physics.Raycast</c> (§C9 SIM005: a bare Physics call
+        /// binds the default scene, which defeats rewind and shadow simulation). Same
+        /// geometry as before — a hit that lands more than 4 m short of the aim point
+        /// is cover, a hit on the structure itself is not.
+        ///
+        /// Fail-closed: with nothing bound there is no world to see through, so the
+        /// line reads as blocked. Falling back to Physics would put the violation
+        /// straight back, and firing blind would let bots shoot through walls in
+        /// exactly the configuration where we know least about the world.
+        /// </summary>
+        bool StructureLineBlocked(
+            IBotWorldView view, Vector3 origin, Vector3 direction, float distance,
+            Vector3 aimPoint)
+        {
+            ISimWorldQuery world = view.World;
+            if (world == null || distance <= 0f) return world == null;
+
+            var query = new SimRaycastQuery(
+                SimVectors.ToSim(origin),
+                SimVectors.ToSim(direction),
+                distance,
+                unchecked((uint)GameLayers.LosBlockMask),
+                (ushort)_losHits.Length);
+            SimQueryResult result = world.Raycast(query, _losHits);
+            if (result.Count == 0) return false;
+
+            Vector3 point = SimVectors.ToUnity(_losHits[0].Point);
+            return Vector3.Distance(point, aimPoint) > 4f;
         }
 
         Vector3 SolveAim(IBotWorldView view, Vector3 eye, in BotContact contact)

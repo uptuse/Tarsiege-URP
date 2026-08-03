@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Tarsiege.Simulation;
 using UnityEngine;
 
 namespace Tarsiege
@@ -44,6 +45,16 @@ namespace Tarsiege
         IReadOnlyList<BotContact> Contacts { get; }
         float Now { get; }
 
+        /// <summary>
+        /// The world this bot may cast against. Brains never touch Physics directly
+        /// (§C9 SIM005: a bare Physics call binds the default scene and defeats
+        /// rewind and shadow simulation); they ask the view, and the view hands back
+        /// whatever query the avatar is bound to. Null when nothing is bound yet —
+        /// callers treat that as "no line of sight", never as a reason to fall back
+        /// to Physics.
+        /// </summary>
+        ISimWorldQuery World { get; }
+
         /// <summary>Enemy generator to breach (position + liveness), if one exists.</summary>
         bool TryGetEnemyGenerator(out Vector3 position, out bool alive);
     }
@@ -62,6 +73,14 @@ namespace Tarsiege
         readonly List<BotContact> _contacts = new List<BotContact>(16);
         readonly Dictionary<TargetableEntity, BotContact> _memory =
             new Dictionary<TargetableEntity, BotContact>(16);
+
+        /// <summary>
+        /// The clock the director pushed in at the last <see cref="Refresh"/>. Held
+        /// rather than re-read: see <see cref="Now"/>.
+        /// </summary>
+        float _now;
+
+        GroundProbe _probe;
 
         public OfflineBotWorldView(PlayerAvatar self)
         {
@@ -131,7 +150,33 @@ namespace Tarsiege
         }
 
         public IReadOnlyList<BotContact> Contacts => _contacts;
-        public float Now => Time.time;
+
+        /// <summary>
+        /// The perception clock, which is the clock <see cref="Refresh"/> was handed
+        /// — not a fresh read. This used to be <c>Time.time</c>, which contradicted
+        /// this file's own stated contract ("one wall-clock read per frame, in the
+        /// director") and let Now drift ahead of the LastSeenTime stamps written in
+        /// the same think: reaction latency and the 0.35 s recently-seen window were
+        /// measured against a different instant than the one that produced them.
+        /// Holding the pushed value also satisfies §C9 SIM001 — the tick supplies dt,
+        /// simulation does not read the frame clock.
+        /// </summary>
+        public float Now => _now;
+
+        /// <summary>
+        /// The avatar's own bound query — the same one its GroundProbe casts through,
+        /// so a bot perceives the world the motor is standing on. Null before anything
+        /// binds it; brains read that as no line of sight.
+        /// </summary>
+        public ISimWorldQuery World
+        {
+            get
+            {
+                if (_probe == null && _self != null)
+                    _probe = _self.GetComponent<GroundProbe>();
+                return _probe != null ? _probe.WorldOrNull : null;
+            }
+        }
 
         Health _enemyGenerator;
 
@@ -171,6 +216,7 @@ namespace Tarsiege
         /// being read again here — one wall-clock read per frame, in the director.</summary>
         public void Refresh(float now)
         {
+            _now = now;
             Vector3 eye = _self.cameraRig != null
                 ? _self.cameraRig.position
                 : MyPosition + Vector3.up * 1.7f;

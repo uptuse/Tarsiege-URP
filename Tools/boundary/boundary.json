@@ -18,7 +18,31 @@
     "",
     "MATCHING IS FIRST-MATCH-WINS, in the order written below. Groups are therefore ordered",
     "most-specific first: the presentation filename overrides have to be able to pull a",
-    "*VisualController out of the Movement directory without restating the whole directory."
+    "*VisualController out of the Movement directory without restating the whole directory.",
+    "",
+    "REVIEWED 2026-08-03 — two files pulled out of Runtime/AI/**, which the directory-name",
+    "inference had swept in wholesale. Both are argued below; the rest of Runtime/AI stays",
+    "simulation, and TurretBrain/FlyerAI in particular must, because Runtime/Match and",
+    "Runtime/Weapons reference them directly — they run inside a match.",
+    "",
+    "  OfflineWorldQuery.cs → infrastructure. It is an ISimWorldQuery IMPLEMENTATION: the",
+    "  adapter simulation queries THROUGH. SIM005 says 'query the world's own PhysicsScene'",
+    "  and this class is that seam, so its two Physics casts are the rule being obeyed, not",
+    "  broken. Its own docstring: 'Replaced wholesale by UnityPhysicsWorldQuery when a",
+    "  session binds.' Same role family as Runtime/Net/**.",
+    "",
+    "  OfflineBotDirector.cs → harness. It self-installs only in offline sandbox scenes",
+    "  (OnSceneLoaded, gated on LaunchRole.None and !isBatchMode) and every gameplay path in",
+    "  it early-returns when SimulationHostBootstrap.Instance exists. It never runs in a",
+    "  match; it is the acknowledged stand-in until the authority-owned roster (BOT_PLAN.md",
+    "  T1.4). Its Instantiate/Destroy of bot rigs and its single Time.time read per frame are",
+    "  harness behaviour. WHEN AUTHORITATIVE BOTS LAND, THIS LINE COMES OUT and the spawn",
+    "  path has to satisfy §C11 replicated lifetime for real.",
+    "",
+    "Deliberately NOT reclassified: BotAim.cs and BotWorldView.cs. Brains are simulation and",
+    "stay simulation — their SIM005/SIM001 findings were fixed in the code instead (the LOS",
+    "cast now goes through IBotWorldView.World; the perception clock is the value the director",
+    "pushes in, not a fresh Time.time read)."
   ],
   "roots": [
     "Assets/Scripts/Runtime",
@@ -52,14 +76,17 @@
         "Assets/Scripts/Runtime/Core/Registry.cs",
         "Assets/Scripts/Runtime/Core/TarsiegePaths.cs",
         "Assets/Scripts/Runtime/Simulation/CanonicalManifestSource.cs",
-        "Assets/Scripts/Runtime/Simulation/ContentManifestIds.g.cs"
+        "Assets/Scripts/Runtime/Simulation/ContentManifestIds.g.cs",
+        "Assets/Scripts/Runtime/AI/OfflineWorldQuery.cs",
+        "Assets/Scripts/Networking/Simulation/**"
       ]
     },
     {
       "role": "harness",
       "patterns": [
         "Assets/Scripts/Runtime/Sandbox/**",
-        "Assets/Scripts/Runtime/Playtest/**"
+        "Assets/Scripts/Runtime/Playtest/**",
+        "Assets/Scripts/Runtime/AI/OfflineBotDirector.cs"
       ]
     },
     {
@@ -79,6 +106,7 @@
         "Assets/Scripts/Runtime/Core/DamageInfo.cs",
         "Assets/Scripts/Runtime/Core/DeterministicRng.cs",
         "Assets/Scripts/Runtime/Core/Health.cs",
+        "Assets/Scripts/Runtime/Core/HealthStateAdapter.cs",
         "Assets/Scripts/Runtime/Core/InteractionProbe.cs",
         "Assets/Scripts/Runtime/Core/Loadout.cs",
         "Assets/Scripts/Runtime/Core/MathsUtil.cs",
