@@ -36,6 +36,7 @@ MonoBehaviour:
   projectileRadius: 0.2
   sticky: 0
   damageType: 1
+  bonusVsStructures: 0
   projectilePrefabName: Proj_TurretMortar
   automatic: 0
   homing: 0

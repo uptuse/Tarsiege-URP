@@ -127,23 +127,39 @@ namespace Tarsiege.Tests
             _motor.spaceHeld = true;
             float airborneAt = -1f;
             float emptyAt = -1f;
+            float apex = 0f;
             float t = 0f;
             for (int frame = 0; frame < 330; frame++) // 5.5 s
             {
                 yield return null;
                 t += Time.deltaTime;
-                if (airborneAt < 0f && !_motor.Grounded &&
-                    _player.transform.position.y - startY > 1.0f)
+                float climb = _player.transform.position.y - startY;
+                if (climb > apex) apex = climb;   // sample the apex, not where the fall left us
+                if (airborneAt < 0f && !_motor.Grounded && climb > 1.0f)
                     airborneAt = t;
                 if (emptyAt < 0f && _energy.IsStarved)
                     emptyAt = t;
             }
 
             Assert.Greater(airborneAt, 0f, "holding space on flat ground should lift off");
-            Assert.Less(airborneAt, 0.75f,
-                "Firewolf's 40 m/s² jet should clear one metre promptly");
+            // Glide-jet pass (2026-08-03): thrust 26 vs gravity 20 is a net +6 m/s²
+            // airborne, so one metre from a standstill is ~0.6 s rather than the ~0.35 s
+            // the old 40 m/s² rocket took. The bound still fails a jet that cannot beat
+            // gravity at all — it just no longer encodes the retired thrust number.
+            Assert.Less(airborneAt, 1.0f,
+                "the jet must still clear one metre promptly from a standstill");
             Assert.Greater(emptyAt, 3.3f, "90 energy / 25 drain ≈ 3.6 s burn");
             Assert.Less(emptyAt, 4.0f, "energy should be exhausted near 3.6 s");
+
+            // The glide-jet contract: a full burn is a controlled climb, not a launch.
+            // jetVerticalSoftCap (14) clamps upward velocity, so ~3.6 s of Medium burn
+            // plus the ballistic coast lands well under the ~86-110 m the pre-pass
+            // rocket bought. This is the assertion that would catch the vertical cap
+            // silently drifting back up.
+            Assert.Less(apex, 70f,
+                "a full energy dump must not moon-launch — jetVerticalSoftCap drifted?");
+            Assert.Greater(apex, 20f,
+                "a full energy dump should still buy real altitude");
         }
 
         [UnityTest]

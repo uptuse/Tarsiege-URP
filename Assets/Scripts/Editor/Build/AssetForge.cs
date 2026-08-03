@@ -59,22 +59,49 @@ namespace Tarsiege.EditorBuild
             //   (~45 m/s, shallow angle) stop shredding hp; steep 60+ m/s pancakes
             //   still pay. Traversal alone once took a player 150 → 19 hp.
             // - Energy economy unchanged: jetDrain 25, regen untouched.
+            //
+            // Physics pass 2 — "glide-jet" (direction A, 2026-08-03). Pass 1 did NOT
+            // fix F0009: vertical velocity is hard-clamped to PlayerMotor's
+            // jetVerticalSoftCap, which pass 1 left at 30 m/s, so thrust only set how
+            // FAST you reached the ceiling, never the ceiling itself. A full 4 s dump
+            // still bought ~110 m of apex (32 m of burn-climb + 56 m at the clamp +
+            // 22.5 m of ballistic coast) against ~120 m before the pass — an 8 % cut
+            // for a 15 % thrust cut. Meanwhile the directional fix nearly doubled
+            // horizontal authority, so the jet became a stronger rocket on BOTH axes
+            // than the build that was actually played.
+            //
+            // The lever is the vertical clamp and the burn budget, not thrust. This
+            // pass makes the jet a glide/sustain verb: altitude comes from terrain and
+            // ski speed, the jet carries you across it.
+            // - jetThrust 34 → 26 (net +6 m/s² over gravity 20, was +14).
+            // - PlayerMotor jetVerticalSoftCap 30 → 14, jetForwardSoftCap 46 → 50.
+            // - jetDirectionalFactor 0.5 → 0.75 (directional accel 26 * 0.75 =
+            //   19.5 m/s², up from 17): the jet trades climb for reach.
+            // Net effect, full energy dump from a standstill: Light apex ~45 m (was
+            // ~110), Heavy ~36 m (was ~86); horizontal 0 → 50 m/s in ~2.6 s, which is
+            // what finally gives Heavy an exit from a flat flag yard (F0031: 2 m of
+            // horizontal progress per 48 s of jet-hopping).
+            // - Energy economy still unchanged: jetDrain 25, regen untouched, so the
+            //   jet does not compete differently with energy weapons than it did.
             Armor("Light", mass: 75f, hp: 100f, energy: 100f, regen: 22f,
-                jetThrust: 34f /* was 40f */, jetDrain: 25f, jetDirectional: 0.5f /* was 0.28f */,
+                jetThrust: 26f /* 40 → 34 → 26 */, jetDrain: 25f,
+                jetDirectional: 0.75f /* 0.28 → 0.5 → 0.75 */,
                 runSpeed: 14f, groundAccel: 120f, airAccel: 31.5f,
                 skiFriction: 0.010f, speedCap: 120f, radius: 0.40f, height: 1.90f, eye: 1.70f,
                 step: 0.40f, slots: 3, landingSoftCap: 40f /* was 22f */,
                 forbidden: new[] { "Mortar", "MissileLauncher" });
 
             Armor("Medium", mass: 100f, hp: 150f, energy: 90f, regen: 18f,
-                jetThrust: 34f /* was 40f */, jetDrain: 25f, jetDirectional: 0.5f /* was 0.28f */,
+                jetThrust: 26f /* 40 → 34 → 26 */, jetDrain: 25f,
+                jetDirectional: 0.75f /* 0.28 → 0.5 → 0.75 */,
                 runSpeed: 14f, groundAccel: 120f, airAccel: 31.5f,
                 skiFriction: 0.012f, speedCap: 110f, radius: 0.45f, height: 2.00f, eye: 1.80f,
                 step: 0.45f, slots: 4, landingSoftCap: 40f /* was 20f */,
                 forbidden: new[] { "Mortar" });
 
             Armor("Heavy", mass: 130f, hp: 220f, energy: 80f, regen: 15f,
-                jetThrust: 34f /* was 40f */, jetDrain: 25f, jetDirectional: 0.5f /* was 0.28f */,
+                jetThrust: 26f /* 40 → 34 → 26 */, jetDrain: 25f,
+                jetDirectional: 0.75f /* 0.28 → 0.5 → 0.75 */,
                 runSpeed: 14f, groundAccel: 120f, airAccel: 31.5f,
                 skiFriction: 0.015f, speedCap: 100f, radius: 0.55f, height: 2.20f, eye: 1.95f,
                 step: 0.50f, slots: 5, landingSoftCap: 35f /* was 18f */,

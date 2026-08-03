@@ -26,7 +26,7 @@ MonoBehaviour:
   fireSound: {fileID: 0}
   mode: 2
   range: 300
-  energyDrainPerSecond: 0
+  energyDrainPerSecond: 10
   beamRadius: 0.2
   beamColor: {r: 1, g: 0.25, b: 0.2, a: 1}
   healPerSecond: 0

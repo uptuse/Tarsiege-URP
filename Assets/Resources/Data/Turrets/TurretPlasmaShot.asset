@@ -36,6 +36,7 @@ MonoBehaviour:
   projectileRadius: 0.3
   sticky: 0
   damageType: 3
+  bonusVsStructures: 0
   projectilePrefabName: Proj_TurretPlasma
   automatic: 0
   homing: 0

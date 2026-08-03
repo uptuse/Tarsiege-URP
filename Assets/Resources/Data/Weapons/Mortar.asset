@@ -36,7 +36,7 @@ MonoBehaviour:
   projectileRadius: 0.2
   sticky: 0
   damageType: 1
-  bonusVsStructures: 0
+  bonusVsStructures: 2
   projectilePrefabName: Proj_Mortar
   automatic: 0
   homing: 0

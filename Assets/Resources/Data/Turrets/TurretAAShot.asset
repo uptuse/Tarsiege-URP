@@ -36,6 +36,7 @@ MonoBehaviour:
   projectileRadius: 0.12
   sticky: 0
   damageType: 0
+  bonusVsStructures: 0
   projectilePrefabName: Proj_TurretAA
   automatic: 0
   homing: 0

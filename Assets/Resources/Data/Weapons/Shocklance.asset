@@ -27,7 +27,7 @@ MonoBehaviour:
   damage: 60
   damageType: 2
   impulseNs: 800
-  range: 6
+  range: 8
   pelletCount: 1
   automatic: 0
   spinupSeconds: 0

@@ -176,10 +176,18 @@ public float skiFloorSpeed = 26f;
         [Header("Firewolf flight")]
         [SimField(SimFieldClass.SimConfig)]
         public float jetForwardAccel = 9f;
+        [Tooltip("Ceiling on the along-wish horizontal speed the jet itself will build. " +
+                 "Sits just under dragFreeSpeed (50) so the jet is a strong way to travel " +
+                 "but never a better one than a good ski line.")]
         [SimField(SimFieldClass.SimConfig)]
-        public float jetForwardSoftCap = 46f;
+        public float jetForwardSoftCap = 50f;   // glide-jet pass: was 46
+        [Tooltip("Hard clamp on upward velocity while thrusting — THIS is what sets how " +
+                 "high a full energy dump goes, not jetThrust. Thrust only sets how fast " +
+                 "you reach this ceiling. At 14 m/s a full Light dump apexes ~45 m " +
+                 "(was ~110 m at 30); altitude is meant to come from terrain and ski " +
+                 "speed, with the jet carrying you across it.")]
         [SimField(SimFieldClass.SimConfig)]
-        public float jetVerticalSoftCap = 30f;
+        public float jetVerticalSoftCap = 14f;  // glide-jet pass: was 30
         [SimField(SimFieldClass.SimConfig)]
         public float airControlSpeed = 16f;
         [SimField(SimFieldClass.SimConfig)]
@@ -848,8 +856,8 @@ void Update()
                         {
                             // Physics pass 2026-08 ("jetpack is a vertical rocket"):
                             // directional authority now comes from the armor row —
-                            // jetThrust * jetDirectionalFactor (34 * 0.5 = 17 m/s²
-                            // after the AssetForge pass) instead of the fixed
+                            // jetThrust * jetDirectionalFactor (26 * 0.75 = 19.5 m/s²
+                            // after the glide-jet pass) instead of the fixed
                             // jetForwardAccel = 9 m/s²; the armor's 0.28 factor was
                             // never read by the motor at all. The jet should glide
                             // you forward across country, not only pogo you upward.

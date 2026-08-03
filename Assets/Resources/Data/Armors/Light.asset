@@ -21,9 +21,9 @@ MonoBehaviour:
   stepOffset: 0.4
   energyCapacity: 100
   energyRegen: 22
-  jetThrust: 40
+  jetThrust: 26
   jetEnergyDrain: 25
-  jetDirectionalFactor: 0.28
+  jetDirectionalFactor: 0.75
   diveEnergyDrain: 0
   runSpeed: 14
   groundAccel: 120
@@ -31,7 +31,7 @@ MonoBehaviour:
   airAccel: 31.5
   skiFriction: 0.01
   absoluteSpeedCap: 120
-  landingSoftCap: 22
+  landingSoftCap: 40
   weaponSlots: 3
   forbiddenWeapons:
   - Mortar

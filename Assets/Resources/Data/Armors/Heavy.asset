@@ -21,9 +21,9 @@ MonoBehaviour:
   stepOffset: 0.5
   energyCapacity: 80
   energyRegen: 15
-  jetThrust: 40
+  jetThrust: 26
   jetEnergyDrain: 25
-  jetDirectionalFactor: 0.28
+  jetDirectionalFactor: 0.75
   diveEnergyDrain: 0
   runSpeed: 14
   groundAccel: 120
@@ -31,6 +31,6 @@ MonoBehaviour:
   airAccel: 31.5
   skiFriction: 0.015
   absoluteSpeedCap: 100
-  landingSoftCap: 18
+  landingSoftCap: 35
   weaponSlots: 5
   forbiddenWeapons: []

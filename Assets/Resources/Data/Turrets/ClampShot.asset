@@ -36,6 +36,7 @@ MonoBehaviour:
   projectileRadius: 0.08
   sticky: 0
   damageType: 2
+  bonusVsStructures: 0
   projectilePrefabName: Proj_Blaster
   automatic: 0
   homing: 0
