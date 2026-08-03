@@ -8,55 +8,8 @@ using EntityId = Tarsiege.Simulation.EntityId;
 
 namespace Tarsiege.Networking
 {
-    /// <summary>
-    /// Stable simulation identity carried by every backend-spawned instance. The
-    /// identity lives here, stamped fresh on every pooled rent, so pooled
-    /// <see cref="GameObject"/> reuse never leaks a previous entity's identity — the
-    /// §C6 "integrates pooling without changing network identity" requirement made
-    /// concrete.
-    /// </summary>
-    [DisallowMultipleComponent]
-    public sealed class LifecycleEntityTag : MonoBehaviour, IEntityLifecycleInstance, IPredictedArtifact
-    {
-        [SimField(SimFieldClass.Presentation)]
-        EntityId _entity;
-        [SimField(SimFieldClass.Presentation)]
-        PredictionId _prediction;
-        [SimField(SimFieldClass.Presentation)]
-        StableContentId _content;
-        [SimField(SimFieldClass.Presentation)]
-        bool _alive;
-
-        public EntityId EntityId => _entity;
-        public PredictionId PredictionId => _prediction;
-        public StableContentId ContentId => _content;
-        public bool IsAlive => _alive && this != null;
-
-        internal void BindAuthoritative(EntityId entity, StableContentId content)
-        {
-            _entity = entity;
-            _prediction = default;
-            _content = content;
-            _alive = true;
-        }
-
-        internal void BindPredicted(PredictionId prediction, StableContentId content)
-        {
-            _entity = default;
-            _prediction = prediction;
-            _content = content;
-            _alive = true;
-        }
-
-        internal void PromoteToAuthoritative(EntityId entity) => _entity = entity;
-
-        internal void MarkDead()
-        {
-            _alive = false;
-            _entity = default;
-            _prediction = default;
-        }
-    }
+    // LifecycleEntityTag moved to LifecycleEntityTag.cs — a MonoBehaviour needs a file
+    // of its own name or it gets no MonoScript and cannot survive serialization.
 
     /// <summary>
     /// C4 checkpoint item 5: the production <see cref="IEntityLifecycleBackend"/> over

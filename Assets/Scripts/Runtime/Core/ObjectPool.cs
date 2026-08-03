@@ -17,10 +17,7 @@ namespace Tarsiege
     /// </summary>
     public static class ObjectPool
     {
-        class PooledTag : MonoBehaviour
-        {
-            public GameObject sourcePrefab;
-        }
+        // PooledTag moved to PooledTag.cs — a nested MonoBehaviour never gets a MonoScript.
 
         static readonly Dictionary<GameObject, Stack<GameObject>> Pools =
             new Dictionary<GameObject, Stack<GameObject>>();
@@ -84,39 +81,6 @@ namespace Tarsiege
         }
     }
 
-    public class PoolRunner : MonoBehaviour
-    {
-        static PoolRunner _instance;
-
-        /// <summary>
-        /// The runner is <c>DontDestroyOnLoad</c>, so it outlives scene changes by design —
-        /// but not a play session. With domain reload disabled the static reference would
-        /// survive into the next session pointing at a destroyed GameObject, and every
-        /// <see cref="ObjectPool.ReturnAfter"/> would then start a coroutine on a corpse.
-        /// Nulling it makes the next access rebuild the runner, which is what the lazy
-        /// getter is already written to do.
-        /// </summary>
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        static void ResetStatics() => _instance = null;
-
-        public static PoolRunner Instance
-        {
-            get
-            {
-                if (_instance == null)
-                {
-                    var go = new GameObject("~PoolRunner");
-                    DontDestroyOnLoad(go);
-                    _instance = go.AddComponent<PoolRunner>();
-                }
-                return _instance;
-            }
-        }
-
-        public static System.Collections.IEnumerator ReturnLater(GameObject go, float seconds)
-        {
-            yield return new WaitForSeconds(seconds);
-            ObjectPool.Return(go);
-        }
-    }
+    // PoolRunner moved to PoolRunner.cs — a MonoBehaviour needs a file of its own name
+    // or it gets no MonoScript and cannot survive serialization.
 }

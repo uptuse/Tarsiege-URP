@@ -151,22 +151,6 @@ namespace Tarsiege
             if (!string.IsNullOrEmpty(reason)) GameEvents.Notify(reason);
         }
 
-        /// <summary>
-        /// Per-gate trigger relay. The forge builds a trigger collider on each gate child
-        /// and this component (added by the forge or by PracticeCourse.Start) reports
-        /// player pass-throughs to the parent course.
-        /// </summary>
-        public class CourseGate : MonoBehaviour
-        {
-            public int index;
-            public PracticeCourse course;
-
-            void OnTriggerEnter(Collider other)
-            {
-                if (course == null) return;
-                if (other.GetComponentInParent<PlayerAvatar>() == null) return;
-                course.OnGatePassed(index);
-            }
-        }
+        // CourseGate moved to CourseGate.cs — a nested MonoBehaviour never gets a MonoScript.
     }
 }

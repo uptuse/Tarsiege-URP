@@ -41,14 +41,7 @@ namespace Tarsiege
             }
         }
 
-        /// <summary>Forwards trigger events when the pad collider lives on a child object.</summary>
-        public class PadRelay : MonoBehaviour
-        {
-            public InventoryStation owner;
-            void OnTriggerEnter(Collider other) { if (owner != null) owner.HandlePadEnter(other); }
-            void OnTriggerStay(Collider other) { if (owner != null) owner.HandlePadStay(other); }
-            void OnTriggerExit(Collider other) { if (owner != null) owner.HandlePadExit(other); }
-        }
+        // PadRelay moved to PadRelay.cs — a nested MonoBehaviour never gets a MonoScript.
 
         void OnTriggerEnter(Collider other) => HandlePadEnter(other);
         void OnTriggerStay(Collider other) => HandlePadStay(other);

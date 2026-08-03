@@ -73,6 +73,8 @@
         "Assets/Scripts/Runtime/Core/GameLayers.cs",
         "Assets/Scripts/Runtime/Core/LocalPlayerContext.cs",
         "Assets/Scripts/Runtime/Core/ObjectPool.cs",
+        "Assets/Scripts/Runtime/Core/PoolRunner.cs",
+        "Assets/Scripts/Runtime/Core/PooledTag.cs",
         "Assets/Scripts/Runtime/Core/Registry.cs",
         "Assets/Scripts/Runtime/Core/TarsiegePaths.cs",
         "Assets/Scripts/Runtime/Simulation/CanonicalManifestSource.cs",
