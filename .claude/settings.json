@@ -1,0 +1,104 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(rg *)",
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(git show*)",
+      "Bash(python3 Tools/*)",
+      "Bash(Tools/boundary/boundary check*)",
+      "Bash(Tools/boundary/boundary report*)",
+      "Bash(Tools/boundary/boundary explain*)",
+      "Bash(Tools/check-simulation-boundary.sh*)",
+      "Bash(Tools/generate-status.sh --check*)",
+      "Bash(Tools/session/lease.sh*)",
+      "Bash(Tools/session/state_of_world.sh*)",
+      "mcp__unityMCP__read_console",
+      "mcp__unityMCP__run_tests",
+      "mcp__unityMCP__get_test_job",
+      "mcp__unityMCP__refresh_unity",
+      "mcp__unityMCP__validate_script",
+      "mcp__unityMCP__find_in_file",
+      "mcp__unityMCP__get_sha",
+      "mcp__unityMCP__find_gameobjects",
+      "mcp__unityMCP__unity_docs",
+      "mcp__unityMCP__unity_reflect",
+      "mcp__unityMCP__debug_request_context"
+    ],
+    "deny": [
+      "Edit(Tools/boundary/baseline.json)",
+      "Edit(Tools/boundary/a2/golden/**)",
+      "Edit(Tools/boundary/a2/protocol-history.tsv)",
+      "Edit(Tools/boundary/a2/evidence-baseline.tsv)",
+      "Edit(Tools/release/*-baseline.tsv)",
+      "Edit(ProjectSettings/**)",
+      "Edit(Packages/manifest.json)",
+      "Edit(Packages/packages-lock.json)",
+      "Edit(.claude/worktrees/**)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit|mcp__unityMCP__apply_text_edits|mcp__unityMCP__script_apply_edits|mcp__unityMCP__create_script|mcp__unityMCP__delete_script",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/protected_paths.py\"",
+            "timeout": 10,
+            "statusMessage": "Checking Tarsiege protected paths"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|mcp__unityMCP__apply_text_edits|mcp__unityMCP__script_apply_edits|mcp__unityMCP__create_script",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/post_edit.py\"",
+            "timeout": 10,
+            "statusMessage": "Journaling edit"
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/precompact_save.py\"",
+            "timeout": 10,
+            "statusMessage": "Saving Tarsiege session snapshot"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/stop_check.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/session_start.py\"",
+            "timeout": 30,
+            "statusMessage": "Loading Tarsiege state-of-world"
+          }
+        ]
+      }
+    ]
+  }
+}

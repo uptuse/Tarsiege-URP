@@ -85,4 +85,14 @@
 /Artifacts/
 
 # ---- Claude Code local state.
-/.claude/
+# Ignore the CONTENTS (not the directory itself) so the shared AI harness below
+# can be re-included — git cannot un-ignore a file inside an excluded directory.
+# Everything unlisted stays ignored: worktrees (1 GB+ of checkouts),
+# session-state, editor-lease.json, and settings.local.json (personal overrides).
+/.claude/*
+# The shared harness: permission policy, guard hooks, skills, commands. This is
+# project config every session should inherit, and git is its only copy.
+!/.claude/settings.json
+!/.claude/hooks/
+!/.claude/skills/
+!/.claude/commands/
