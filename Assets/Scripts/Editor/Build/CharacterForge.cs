@@ -92,21 +92,19 @@ namespace Tarsiege.EditorBuild
 
         internal static readonly BodyTier[] BodyTiers =
         {
-            // Hunter, humanized + slimmed in Blender (Tools/blender/slim_body.py
-            // --humanize): rest pose and proportions retargeted onto Tactical's
-            // frames (plantigrade legs, upright neck, human arm hang), rear cranium
-            // squashed + chin tucked, Tactical's boots AND gloves transplanted with
-            // seam stitching, then girth 0.95. Hunter's earlier rejection
-            // (digitigrade legs, insect head) is what the humanize pass exists to
-            // reverse. The girth/VisualScale split is deliberate: girth makes it
-            // LEANER, VisualScale makes it SMALLER — girth alone at 0.75 looked
-            // starved. 0.94 keeps the previous Light tier's effective height:
-            // 0.95 * (UtilityBot_Light 1.728 m / Hunter_Light 1.738 m).
+            // Sci-Fi Trooper de-glossed to match the robot pack's satin industrial
+            // finish via MatchRobotFinish + neutral body materials. The Trooper's
+            // geometry reads as armored soldier out of the box (built-in chest plates,
+            // structured limbs) — unlike the Hunter robot, whose body/legs/midsection
+            // still read alien even after the humanize pass. The prior rejection was
+            // on art direction ("glossy Halo-hero look"), addressed here by clamping
+            // smoothness/metallic into the robot pack's range and neutralizing the
+            // albedo tint. 0.94 preserves the previous Light tier's height delta.
             //
-            // The Sci-Fi Trooper was also tried here and rejected on art direction:
-            // its glossy Halo-hero look sits apart from the robots' satin industrial
-            // family. UtilityBot (the previous Light) is back to dressing dummies.
-            new BodyTier("Light",  "Hunter", DerivedModelDir + "SK_Hunter_Codex.fbx", 0.94f),
+            // Path C (Tools/blender/humanize_hunter.py) is the parallel track for
+            // fixing the Hunter body proportions directly; if the Hunter passes art
+            // review, swap this back.
+            new BodyTier("Light",  "Trooper", TrooperPaths.CharacterFbx, 0.94f),
             new BodyTier("Medium", "Tactical", null, 1.000f),   // the reference height
             // 1.818 m raw -> 2.145 m: about 17% taller than Medium, with the
             // Exterminator's much broader native frame making the visual jump
@@ -385,6 +383,19 @@ namespace Tarsiege.EditorBuild
             MatchRobotFinish("M_Trooper_Top");
             MatchRobotFinish("M_Trooper_Bottom");
 
+            // ---- neutral Trooper body materials: same PBR as the 1P arms but with
+            // a grey albedo tint that kills the hero colors and drops the Trooper
+            // into the robot pack's neutral-paint family. Team colour comes from
+            // ApplyTeamPaint's _BaseColor path at runtime.
+            CharLit("M_Trooper_Body_Top", tt + "top_a", tt + "top_n",
+                tt + "top_RGBA", tt + "top_emissive", emissiveIntensity: 60f);
+            CharLit("M_Trooper_Body_Bottom", tt + "bottom_a", tt + "bottom_n",
+                tt + "bottom_RGBA", tt + "bottom_emissive", emissiveIntensity: 60f);
+            MatchRobotFinish("M_Trooper_Body_Top");
+            MatchRobotFinish("M_Trooper_Body_Bottom");
+            NeutralizeTrooperBody("M_Trooper_Body_Top");
+            NeutralizeTrooperBody("M_Trooper_Body_Bottom");
+
             // ---- the Terraformer set. Only its four M_TF_Weapon* materials are built
             // now — they still dress the FPSSample weapon models on both sockets. The
             // Terraformer's own character materials (Body/Head/Helmet/Backpack/Hair/
@@ -421,6 +432,19 @@ namespace Tarsiege.EditorBuild
             mat.SetFloat("_MetallicRemapMin", 0.00f);
             mat.SetFloat("_MetallicRemapMax", 0.85f);
             mat.SetFloat("_CoatMask", 0f);
+            EditorUtility.SetDirty(mat);
+        }
+
+        /// <summary>
+        /// Desaturates and grey-shifts a Trooper body material so its albedo sits
+        /// in the same neutral-paint band as the robot pack. The hero colors are
+        /// the single loudest thing that makes the Trooper look out of family.
+        /// </summary>
+        static void NeutralizeTrooperBody(string matName)
+        {
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(MatDir + matName + ".mat");
+            if (mat == null) return;
+            mat.SetColor("_BaseColor", new Color(0.62f, 0.62f, 0.64f));
             EditorUtility.SetDirty(mat);
         }
 
@@ -552,6 +576,32 @@ namespace Tarsiege.EditorBuild
             {
                 Debug.LogWarning("[Forge] ForgeCharacter: Trooper materials missing — " +
                                  "model keeps its imported (non-HDRP) materials.");
+                return;
+            }
+
+            foreach (var r in root.GetComponentsInChildren<Renderer>(true))
+            {
+                Material[] mats = r.sharedMaterials;
+                for (int i = 0; i < mats.Length; i++)
+                {
+                    string slot = mats[i] != null ? mats[i].name : "";
+                    mats[i] = slot.Contains(TrooperPaths.BottomSlot) ? bottom : top;
+                }
+                r.sharedMaterials = mats;
+            }
+        }
+
+        static void AssignTrooperBodyMaterials(GameObject root)
+        {
+            var top = AssetDatabase.LoadAssetAtPath<Material>(
+                MatDir + "M_Trooper_Body_Top.mat");
+            var bottom = AssetDatabase.LoadAssetAtPath<Material>(
+                MatDir + "M_Trooper_Body_Bottom.mat");
+            if (top == null || bottom == null)
+            {
+                Debug.LogWarning("[Forge] ForgeCharacter: Trooper body materials missing — " +
+                                 "falling back to 1P materials.");
+                AssignTrooperMaterials(root);
                 return;
             }
 
@@ -1317,7 +1367,7 @@ namespace Tarsiege.EditorBuild
                         // truth. See TeamUtil.BodyPaintColor.
                         if (ch == "Trooper")
                             BuildTierUnder(tierRoot.transform, fbx, robot, ac3p, weapon3p, ch,
-                                AssignTrooperMaterials);
+                                AssignTrooperBodyMaterials);
                         else
                             BuildTierUnder(tierRoot.transform, fbx, robot, ac3p, weapon3p, ch,
                                 go => AssignRobotMaterials(go, ch, "Base"));
@@ -1327,7 +1377,7 @@ namespace Tarsiege.EditorBuild
                         Debug.LogWarning("[Forge] Tier " + t.Tier + " (" + ch +
                                          ") has no humanoid avatar — falling back to the Trooper.");
                         BuildTierUnder(tierRoot.transform, TrooperPaths.CharacterFbx, trooper,
-                            ac3p, weapon3p, "Trooper", AssignTrooperMaterials);
+                            ac3p, weapon3p, "Trooper", AssignTrooperBodyMaterials);
                     }
 
                     // Uniform scale also scales WeaponSocket_R and therefore the 3P
