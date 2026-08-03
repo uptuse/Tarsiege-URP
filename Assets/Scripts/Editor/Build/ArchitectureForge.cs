@@ -782,12 +782,20 @@ namespace Tarsiege.EditorBuild
             // ---- interior lighting budget (v3): 2 shadowed spots + 10 shadowless
             // points = 12 (MaxLightsPerBuilding). New rooms get one point each;
             // contact shadows ground the props where the shadow-map budget is spent.
+            // CALIBRATED: 8000 lm / range 25 / 70 deg left the generator hall reading
+            // as a black void — two spots is all this room gets (the other ten budget
+            // lights live in the corridor, side rooms, annex, barracks and storage),
+            // and that output spread over a 47x31 m floor from 16 m up lit only the
+            // generator tops. Raised for actual room fill; still 2 lights, so the
+            // per-building (12) and scene (32) budgets are untouched. Emissive trim
+            // nits are deliberately NOT raised — that is what blew out the doorways
+            // previously; readability comes from these lights.
             void Spot(string lightName, Vector3 pos)
             {
                 p.lights.Add(new LightSpec
                 {
                     name = lightName, pos = pos, euler = new Vector3(90f, 0f, 0f),
-                    spot = true, shadows = true, lumen = 8000f, range = 25f, angle = 70f,
+                    spot = true, shadows = true, lumen = 34000f, range = 40f, angle = 105f,
                 });
             }
             void Point(string lightName, Vector3 pos)

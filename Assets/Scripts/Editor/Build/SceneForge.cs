@@ -78,6 +78,21 @@ namespace Tarsiege.EditorBuild
                 throw new InvalidOperationException("[SceneForge] Failed saving scene " + ScenePath);
             Forge.Ok(ScenePath);
             AddToBuildSettings();
+
+            // NOTE: no scene-dressing chain here. Interior hall lighting lives in
+            // ArchitectureForge's per-building light plan (inside the 12-light
+            // per-building / 32 scene budget the smoke gate enforces) rather than as
+            // a bolt-on scene pass — an earlier InteriorLightForge added 10 extra
+            // lights on top and blew the scene budget to 42. Hero rocks and brutalist
+            // base dressing were cut by art direction (2026-08-03); the terrain's own
+            // basemapDistance (ConfigureTerrain) carries the distant-splat fix.
+
+            // Last, because it has to see the final scene: the rebuild also destroys the
+            // probe rig (APV volumes, per-scene data, the LightingData link) while leaving
+            // APV switched ON in the URP tier assets — enabled and empty, which renders
+            // black indirect rather than degrading to the legacy path. This restores the
+            // scaffold and fails closed; BakeApv (GPU) still owns the actual bounce.
+            ApvForge.EnsureScaffold();
         }
 
         // ==================================================================== helpers

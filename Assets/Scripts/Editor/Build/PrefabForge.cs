@@ -39,6 +39,18 @@ namespace Tarsiege.EditorBuild
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
             Validate();
+
+            // Imported-content re-application, chained INSIDE Run rather than at a
+            // call site: this method rebuilds the FX and vehicle prefabs from
+            // primitives, so the imported ship hulls and Particle-Pack/War-FX
+            // payloads are destroyed on every re-forge. Chaining it in Pipeline.cs
+            // alone was not enough — PipelineSteps.Table (the live-editor path)
+            // calls PrefabForge.Run directly and silently bypassed it, which is how
+            // the FX payloads were lost. Order follows Tools/forge-graph.tsv:
+            // ship visuals → VFX swap → exhaust flames.
+            ShipVisualForge.Run();
+            VfxSwapForge.Run();
+            ExhaustFxForge.Run();
         }
 
         // ==================================================================== helpers

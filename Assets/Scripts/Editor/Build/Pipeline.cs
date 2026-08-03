@@ -39,12 +39,8 @@ namespace Tarsiege.EditorBuild
         public static void ForgeSky() => Guard(SkyForge.Run);
         /// <summary>Curated Fab-export packs (rock kit wave 1) from ThirdPartyStaging/Fab.</summary>
         public static void ForgeFab() => Guard(FabForge.Run);
-        /// <summary>Hero cliff/mesa placement + terrain basemap distance fix.</summary>
-        public static void ForgeHeroRocks() => Guard(HeroRockForge.Run);
         /// <summary>CGPitbull ship visuals onto vehicle rigs + Sparrow/R35 vehicles.</summary>
         public static void ForgeShipVisuals() => Guard(ShipVisualForge.Run);
-        /// <summary>Brutalist kit dressing on both bases (towers, pillars, skyline).</summary>
-        public static void ForgeBaseDress() => Guard(BaseDressForge.Run);
         /// <summary>Particle Pack / War FX payloads into the pooled FX prefabs.</summary>
         public static void ForgeVfxSwap() => Guard(VfxSwapForge.Run);
         /// <summary>Looped exhaust flames on every vehicle thrust node.</summary>
@@ -71,24 +67,17 @@ namespace Tarsiege.EditorBuild
         public static void ForgeCollisionProxies() => Guard(CollisionProxyForge.Run);
         /// <summary>Optional SunGraphica UI skin. Exits cleanly (with an actionable warning) when the source archive is absent.</summary>
         public static void ForgeUiSkin() => Guard(UiSkinForge.Run);
-        // PrefabForge rebuilds the vehicle prefabs from scratch, which strips the
-        // imported ship visuals + exhaust FX. Re-apply them in the same step so no
-        // caller can end up with reverted greybox vehicles.
-        public static void ForgePrefabs() => Guard(() =>
-        {
-            PrefabForge.Run();
-            ShipVisualForge.Run();
-            ExhaustFxForge.Run();
-        });
+        // PrefabForge.Run itself re-applies the imported ship visuals, VFX payloads
+        // and exhaust flames it would otherwise destroy (see the chain at the end of
+        // its Run) — every entry point inherits that, so nothing is chained here.
+        public static void ForgePrefabs() => Guard(PrefabForge.Run);
 
         [MenuItem("Tarsiege/Pipeline/Forge Prefabs")]
         public static void ForgePrefabsInEditor()
         {
             PrefabForge.Run();
-            ShipVisualForge.Run();
-            ExhaustFxForge.Run();
             AssetDatabase.SaveAssets();
-            Debug.Log("[Forge] Prefabs (+ship visuals/exhaust) completed cleanly in the active Editor.");
+            Debug.Log("[Forge] Prefabs (+imported visuals/FX) completed cleanly in the active Editor.");
         }
         public static void ForgeArchitecture() => Guard(ArchitectureForge.Run);
         public static void ForgeCliffs() => Guard(CliffForge.Run);
