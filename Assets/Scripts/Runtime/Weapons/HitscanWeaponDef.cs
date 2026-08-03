@@ -104,7 +104,7 @@ namespace Tarsiege
                 }
 
                 Vector3 impulse = dir * impulseNs;
-                if (health != null)
+                if (health != null && !FriendlyFire.BlocksDamage(ctx.owner, ctx.team, health))
                 {
                     health.ApplyDamage(new DamageInfo
                     {

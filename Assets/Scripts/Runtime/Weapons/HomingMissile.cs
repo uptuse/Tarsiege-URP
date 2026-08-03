@@ -176,7 +176,7 @@ namespace Tarsiege
             else if (hitCollider != null)
             {
                 var health = hitCollider.GetComponentInParent<Health>();
-                if (health != null)
+                if (health != null && !FriendlyFire.BlocksDamage(_owner, _team, health))
                 {
                     Vector3 vdir = _velocity.sqrMagnitude > 1e-4f ? _velocity.normalized : transform.forward;
                     bool self = _ownerRoot != null && health.transform.root == _ownerRoot;

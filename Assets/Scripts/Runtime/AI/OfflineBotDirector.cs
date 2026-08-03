@@ -498,6 +498,9 @@ namespace Tarsiege
             // race deferred destruction of its dependents (console errors), and
             // it is inert offline with no listening NetworkManager.
             DestroyByTypeName(go, "NetworkPlayerOwnership", "NetworkTransform");
+            // Human organs are gone; mark what is left as AI so damage-time rules
+            // (FriendlyFire) can tell this shot from a player's.
+            if (go.GetComponent<AiControlled>() == null) go.AddComponent<AiControlled>();
 
             var avatar = go.GetComponent<PlayerAvatar>();
             avatar.SetTeam(team);

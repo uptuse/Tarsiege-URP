@@ -233,6 +233,13 @@ namespace Tarsiege
         /// the impact point, or an impact so close the turret sits in its own
         /// blast. Ballistic barrels loft over the battlefield, so only the
         /// splash checks apply to them.
+        ///
+        /// This predicts the impact, so it can never be exact: lead error, travel
+        /// time and an arc clipping the turret's own parapet all put shells
+        /// somewhere other than where this looked. <see cref="FriendlyFire"/> is
+        /// the damage-time backstop that makes own-team kills impossible rather
+        /// than unlikely; this guard stays because not firing beats firing and
+        /// dealing zero.
         /// </summary>
         bool FriendlyFireRisk(TurretBarrelDef barrel)
         {

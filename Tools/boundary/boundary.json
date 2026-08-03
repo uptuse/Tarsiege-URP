@@ -75,6 +75,7 @@
         "Assets/Scripts/Runtime/AI/**",
         "Assets/Scripts/Runtime/Base/**",
         "Assets/Scripts/Runtime/World/**",
+        "Assets/Scripts/Runtime/Core/AiControlled.cs",
         "Assets/Scripts/Runtime/Core/DamageInfo.cs",
         "Assets/Scripts/Runtime/Core/DeterministicRng.cs",
         "Assets/Scripts/Runtime/Core/Health.cs",

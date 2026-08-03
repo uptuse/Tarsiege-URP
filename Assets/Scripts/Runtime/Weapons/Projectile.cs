@@ -194,7 +194,7 @@ namespace Tarsiege
                 Vector3 impulse = vdir * _def.impulseNs;
 
                 var health = hitCollider.GetComponentInParent<Health>();
-                if (health != null)
+                if (health != null && !FriendlyFire.BlocksDamage(_owner, _team, health))
                 {
                     bool self = _ownerRoot != null && health.transform.root == _ownerRoot;
                     health.ApplyDamage(new DamageInfo

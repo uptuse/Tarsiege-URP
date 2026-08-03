@@ -8,6 +8,10 @@ namespace Tarsiege
     /// LOS occlusion ×0.25, up-biased impulse. Type multipliers and the ×0.5
     /// self-damage rule are applied inside Health.ApplyDamage (do not double-apply);
     /// impulse is always full regardless of self.
+    ///
+    /// Splash is otherwise team-blind by design — players can and do splash their
+    /// own side. The one exception is <see cref="FriendlyFire"/>: an AI shooter's
+    /// blast deals no damage to its own team (it still shoves them).
     /// </summary>
     public static class Explosion
     {
@@ -41,6 +45,8 @@ namespace Tarsiege
 
             Transform sourceRoot = source != null ? source.transform.root : null;
             Vector3 losOrigin = center + Vector3.up * 0.1f;
+            // Resolved once for the whole blast, not per victim (see FriendlyFire).
+            bool aiSource = FriendlyFire.IsAiControlled(source);
 
             foreach (var kv in targets)
             {
@@ -70,17 +76,22 @@ namespace Tarsiege
                     : Vector3.up;
                 Vector3 impulse = dir * impulseNs * falloff;
 
-                health.ApplyDamage(new DamageInfo
+                // An AI shooter's blast never damages its own team (impulse still
+                // lands, so the physics of the shove are unchanged).
+                if (!FriendlyFire.BlocksDamage(aiSource, team, health))
                 {
-                    amount = damage * falloff,
-                    type = type,
-                    impulse = impulse,
-                    hitPoint = targetCenter,
-                    source = source,
-                    sourceTeam = team,
-                    selfInflicted = selfInflicted,
-                    bonusVsStructures = bonusVsStructures
-                });
+                    health.ApplyDamage(new DamageInfo
+                    {
+                        amount = damage * falloff,
+                        type = type,
+                        impulse = impulse,
+                        hitPoint = targetCenter,
+                        source = source,
+                        sourceTeam = team,
+                        selfInflicted = selfInflicted,
+                        bonusVsStructures = bonusVsStructures
+                    });
+                }
 
                 // Primary impulse path; DamageInfo.impulse covers Health-routed receivers.
                 var receiver = col.GetComponentInParent<IImpulseReceiver>();
