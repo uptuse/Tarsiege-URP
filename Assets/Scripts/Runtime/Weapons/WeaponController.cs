@@ -568,7 +568,11 @@ bool TryFire(WeaponDefinition def, uint ammoTypeRaw)
 
         // --- Beam line ---
 
+        // Recomputed from the beam raycast every tick and read only by the client-side
+        // spot layer — never authoritative, never replicated. Same class as _beamLine.
+        [SimField(SimFieldClass.Presentation)]
         bool _beamPainting;
+        [SimField(SimFieldClass.Presentation)]
         Vector3 _beamPaintPoint;
 
         /// <summary>
