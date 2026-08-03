@@ -107,7 +107,13 @@ namespace Tarsiege
             if (mode == LoadSceneMode.Single) CaptureSceneVehicles();
         }
 
-        static void CaptureSceneVehicles()
+        /// <summary>
+        /// Re-snapshots the scene-authored vehicles. Driven by scene load in a real
+        /// session; public for the same reason <see cref="Despawn"/> is settable — a test
+        /// stages its vehicles *after* the scene is already up, so without a way to
+        /// re-capture, the snapshot the reset restores from would always be empty.
+        /// </summary>
+        public static void CaptureSceneVehicles()
         {
             SceneVehicles.Clear();
             foreach (var root in Object.FindObjectsByType<VehicleRoot>())
