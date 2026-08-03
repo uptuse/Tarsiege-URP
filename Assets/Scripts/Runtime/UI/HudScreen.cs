@@ -32,6 +32,8 @@ namespace Tarsiege
         const float DamageNumberLifetime = 0.7f;
         const float DamageNumberRisePx = 40f;
         const float DamageAggregateWindow = 0.25f;
+        /// <summary>Element name of the kill-feed column (test query handle).</summary>
+        public const string FeedElementName = "hud-feed";
         const int ToastMax = 3;
         const float ToastLifetime = 2.6f;
         const float ToastFadeTime = 0.6f;
@@ -121,7 +123,8 @@ namespace Tarsiege
         readonly Label[] _sbAlphaCells = new Label[5];
         readonly Label[] _sbBetaCells = new Label[5];
         float _sbNextFill;
-        class FeedLine { public Label label; public float time; }
+        // message/count carry the collapse state for repeated lines (see AddFeedLine).
+        class FeedLine { public Label label; public float time; public string message; public int count; }
         readonly List<FeedLine> _feedLines = new List<FeedLine>();
 
         // Center: reticle (carries the hit-marker flash).
@@ -480,6 +483,7 @@ namespace Tarsiege
         void BuildFeed()
         {
             _feed = Styles.Column();
+            _feed.name = FeedElementName;   // query handle for HudFeedTests
             Styles.Absolute(_feed, right: 24f, top: 24f);
             _feed.pickingMode = PickingMode.Ignore;
             _feed.style.alignItems = Align.FlexEnd;
@@ -1137,9 +1141,31 @@ namespace Tarsiege
             pip.root.style.opacity = 1f;
         }
 
+        /// <summary>
+        /// Append a feed line, collapsing repeats into a ×N counter on the line that
+        /// is already showing them (playtest: turrets farming the training dummies
+        /// pinned the feed at permanent spam and pushed every real event off-screen).
+        /// Scans every live line rather than only the newest — the farm alternated
+        /// two victims, so last-line-only matching would never catch A/B/A/B. Lines
+        /// already fading out are skipped, so a repeat after the beat has visually
+        /// ended reads as a fresh event rather than resurrecting an old one.
+        /// </summary>
         void AddFeedLine(string message, bool highlight = false)
         {
             if (_feed == null || string.IsNullOrEmpty(message)) return;
+
+            float t = Time.time;
+            for (int i = 0; i < _feedLines.Count; i++)
+            {
+                FeedLine live = _feedLines[i];
+                if (live.message != message || t - live.time > FeedLifetime) continue;
+                live.count++;
+                live.time = t;
+                live.label.text = message + "  ×" + live.count;
+                live.label.style.opacity = 1f; // insurance if the window ever outgrows the fade point
+                return;
+            }
+
             var l = Styles.Label(message, 13, highlight ? Styles.Accent : Styles.Text,
                 highlight);
             l.style.backgroundColor = Styles.Bg;
@@ -1150,7 +1176,7 @@ namespace Tarsiege
             l.style.paddingBottom = 3f;
             l.style.marginTop = 3f;
             _feed.Add(l);
-            _feedLines.Add(new FeedLine { label = l, time = Time.time });
+            _feedLines.Add(new FeedLine { label = l, time = t, message = message, count = 1 });
             while (_feedLines.Count > FeedMax)
             {
                 _feedLines[0].label.RemoveFromHierarchy();
@@ -1205,15 +1231,41 @@ namespace Tarsiege
             ClearVehicle();
         }
 
+        /// <summary>
+        /// Bind the readouts for whatever the avatar is sitting in.
+        ///
+        /// Asking transform.root was wrong twice over: VehicleSeat only reparents
+        /// avatars WITHOUT a NetworkObject and pose-follows the rest, so a seated
+        /// player's root stays "Player(Clone)"; and vehicles live under a scene
+        /// organizer, so even a reparented avatar roots at "Vehicles" rather than the
+        /// rig. Both cases missed every GetComponent below — aboard a fully-built
+        /// Shrike the panel read "VEHICLE" with empty HULL/BOOST bars and FLARES "—",
+        /// while the ALT fallback raycast quietly measured the PLAYER's height and
+        /// looked plausible (playtest F0027). The seat knows what it is; ask it, and
+        /// keep the old root walk for rigs that expose no seat.
+        /// </summary>
         void ResolveVehicle(PlayerAvatar avatar)
         {
-            Transform root = avatar.transform.root;
+            Transform root;
+            bool seated;
+            if (avatar.CurrentSeat is VehicleSeat seat)
+            {
+                var vr = seat.GetComponentInParent<VehicleRoot>();
+                root = vr != null ? vr.transform : seat.transform.root;
+                seated = true;
+            }
+            else
+            {
+                root = avatar.transform.root;
+                seated = root != avatar.transform;
+            }
+
             if (root == _vehRoot) return;
             _vehRoot = root;
             _vehRb = avatar.GetComponentInParent<Rigidbody>();
-            _vehHealth = root != avatar.transform ? root.GetComponent<Health>() : null;
-            _vehEnergy = root != avatar.transform ? root.GetComponent<EnergyPool>() : null;
-            _vehFlares = root != avatar.transform ? root.GetComponentInChildren<FlareDispenser>() : null;
+            _vehHealth = seated ? root.GetComponent<Health>() : null;
+            _vehEnergy = seated ? root.GetComponent<EnergyPool>() : null;
+            _vehFlares = seated ? root.GetComponentInChildren<FlareDispenser>() : null;
             _vehVr = root.GetComponent<VehicleRoot>();
             _vehFlyer = root.GetComponent<FlyerMotor>();
             _lastVehName = null;
