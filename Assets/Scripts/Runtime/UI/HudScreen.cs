@@ -106,7 +106,7 @@ namespace Tarsiege
 
         // Top-center, under the alert banner: live match objective + tally/clock.
         VisualElement _matchStrip;
-        Label _matchObjective, _matchTally;
+        Label _matchObjective, _matchTally, _matchStage, _matchLock;
         // Compass pip following whichever flag currently matters. Re-issued when the
         // target changes so a stale handle can never point at a returned flag.
         int _flagPip = -1;
@@ -533,15 +533,46 @@ namespace Tarsiege
             _matchStrip.style.display = DisplayStyle.None;
             _matchStrip.pickingMode = PickingMode.Ignore;
 
+            // The strip sits over open sky and pale base hulls, where shadowed text
+            // alone still washed out (F0011 is the same failure on the reticle). A
+            // dark plate behind it makes every line legible regardless of backdrop,
+            // and it is the cheapest fix available: one background colour.
+            var plate = Styles.Column();
+            plate.style.alignItems = Align.Center;
+            plate.style.backgroundColor = Styles.Bg;
+            Styles.Border(plate, 1f, Styles.OutlineDim, 4f);
+            plate.style.paddingLeft = 16f;
+            plate.style.paddingRight = 16f;
+            plate.style.paddingTop = 5f;
+            plate.style.paddingBottom = 5f;
+            plate.pickingMode = PickingMode.Ignore;
+
+            // Where the raid is: BREACH -> STEAL -> RUN IT HOME. The transition gets a
+            // one-shot alert (MatchDirector.PublishStageChanges); this is the standing
+            // answer for a player who looks up mid-fight having missed it.
+            _matchStage = Styles.HudText("", 11, Styles.TextDim, true);
+            _matchStage.style.letterSpacing = 2f;
+            plate.Add(_matchStage);
+
             _matchObjective = Styles.HudText("", 14, Styles.Accent, true);
             _matchObjective.style.letterSpacing = 1f;
-            _matchStrip.Add(_matchObjective);
+            plate.Add(_matchObjective);
 
-            // Readable tally (playtest F: "CAPTURES 0/3" was near-invisible gray).
-            _matchTally = Styles.HudText("", 14, Styles.Text, true);
-            _matchTally.style.letterSpacing = 1f;
-            _matchStrip.Add(_matchTally);
+            // The lock, stated in words. The dimmed compass pip alone was too subtle
+            // to read as "you cannot pick this up" (F0029).
+            _matchLock = Styles.HudText("", 12, Styles.Warn, true);
+            _matchLock.style.letterSpacing = 2f;
+            _matchLock.style.display = DisplayStyle.None;
+            plate.Add(_matchLock);
 
+            // Readable tally (playtest F0029: "CAPTURES 0/3" was near-invisible gray).
+            // Bigger and brighter than the objective above it — the score is the thing
+            // players glance at, so it should not be the quietest line on the plate.
+            _matchTally = Styles.HudText("", 18, Color.white, true);
+            _matchTally.style.letterSpacing = 2f;
+            plate.Add(_matchTally);
+
+            _matchStrip.Add(plate);
             _root.Add(_matchStrip);
         }
 
@@ -1574,6 +1605,7 @@ namespace Tarsiege
             TeamStats stats = core.Stats(view);
 
             _matchStrip.style.display = DisplayStyle.Flex;
+            _matchStage.text = MatchCore.StageLabel(stage);
             _matchObjective.text = MatchCore.ObjectiveText(stage, enemy);
             // Carrying is the moment that matters; colour it like the alert it is.
             _matchObjective.style.color =
@@ -1602,6 +1634,48 @@ namespace Tarsiege
                 SetFlagPip(flag != null ? flag.transform : null,
                     locked ? Styles.TextDim : TeamUtil.AccentColor(enemy));
             }
+
+            UpdateFlagStatusLine(core, view, enemy);
+        }
+
+        /// <summary>
+        /// The one-line status of whichever flag the player currently has a stake in:
+        /// the enemy's lock while raiding it, or a loose flag's contest countdown.
+        ///
+        /// Both were invisible in the 2026-08-02 playtest. The lock was carried only by
+        /// a dimmed compass pip, and the dropped window (F0034) by nothing at all — the
+        /// tester concluded the flag insta-returned on carrier death because a state
+        /// with no readout is indistinguishable from a state that never happened.
+        /// </summary>
+        void UpdateFlagStatusLine(MatchCore core, Team view, Team enemy)
+        {
+            // A loose flag outranks the lock: it is on a clock, and either side can
+            // decide it. Own flag first — losing it is the more urgent of the two.
+            for (int i = 0; i < 2; i++)
+            {
+                Team side = i == 0 ? view : enemy;
+                CarryableFlag loose = CarryableFlag.For(side);
+                if (loose == null || loose.State != FlagCarryState.Dropped) continue;
+
+                bool ours = side == view;
+                _matchLock.text = (ours ? "YOUR FLAG DOWN — RETURN IT  " : "ENEMY FLAG LOOSE  ") +
+                                  Mathf.CeilToInt(Mathf.Max(0f, loose.ReturnCountdown)) + "s";
+                _matchLock.style.color = ours ? Styles.Danger : Styles.Positive;
+                _matchLock.style.display = DisplayStyle.Flex;
+                return;
+            }
+
+            if (!core.CanTakeFlagOf(enemy) &&
+                core.FlagOf(enemy) == FlagCarryState.AtStand)
+            {
+                _matchLock.text = "◇ " + enemy.ToString().ToUpperInvariant() +
+                                  " FLAG LOCKED";
+                _matchLock.style.color = Styles.Warn;
+                _matchLock.style.display = DisplayStyle.Flex;
+                return;
+            }
+
+            _matchLock.style.display = DisplayStyle.None;
         }
 
         void SetFlagPip(Transform target, Color color)

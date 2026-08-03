@@ -181,6 +181,41 @@ namespace Tarsiege.Tests
                         "Briefing must not advertise an objective.");
             Assert.That(MatchCore.ObjectiveText(core.StageFor(Team.Alpha), Team.Beta),
                         Is.Empty);
+            Assert.That(MatchCore.StageLabel(core.StageFor(Team.Alpha)), Is.Empty);
+            Assert.That(MatchCore.StageBeatText(core.StageFor(Team.Alpha), Team.Beta),
+                        Is.Empty);
+        }
+
+        /// <summary>
+        /// The stage beat must not be a re-run of the objective sentence. Alerting the
+        /// identical words on top of the objective strip is what made stage changes
+        /// invisible in the 2026-08-02 playtest, so this is the regression guard on the
+        /// wording actually being different.
+        /// </summary>
+        [Test]
+        public void EveryLiveStageHasADistinctBeatLabelAndObjective()
+        {
+            var stages = new[]
+            {
+                RaidStage.BreachPower, RaidStage.TakeFlag, RaidStage.ReturnFlag
+            };
+
+            foreach (RaidStage stage in stages)
+            {
+                string objective = MatchCore.ObjectiveText(stage, Team.Beta);
+                string beat = MatchCore.StageBeatText(stage, Team.Beta);
+                string label = MatchCore.StageLabel(stage);
+
+                Assert.That(objective, Is.Not.Empty, stage + " needs an objective line.");
+                Assert.That(beat, Is.Not.Empty, stage + " needs a transition beat.");
+                Assert.That(label, Is.Not.Empty, stage + " needs a short stage label.");
+                Assert.That(beat, Is.Not.EqualTo(objective),
+                            stage + " beat must not restate the objective verbatim.");
+            }
+
+            Assert.That(MatchCore.StageLabel(RaidStage.BreachPower),
+                        Is.Not.EqualTo(MatchCore.StageLabel(RaidStage.TakeFlag)),
+                        "the stage chip must actually change between stages.");
         }
 
         [Test]

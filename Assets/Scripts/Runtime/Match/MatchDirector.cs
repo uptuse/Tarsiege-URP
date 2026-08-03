@@ -404,9 +404,15 @@ namespace Tarsiege
             _lastViewTeam = view;
             GameEvents.RaiseMatchStageChanged(view, stage);
 
+            // The beat, not the objective sentence: the strip already carries the
+            // sentence, and alerting the same words on top of it read as a redraw
+            // rather than as a transition (playtest F0029 "surface stage progression").
+            // Reaching the flag is the payoff moment of the mode, so it rings positive
+            // rather than in the default warning amber.
             if (stage != RaidStage.Done)
                 UIRouter.Instance?.Hud?.ShowAlert(
-                    MatchCore.ObjectiveText(stage, MatchCore.Opponent(view)), 4f);
+                    MatchCore.StageBeatText(stage, MatchCore.Opponent(view)), 4f,
+                    stage == RaidStage.BreachPower ? Styles.Warn : Styles.Positive);
         }
     }
 }

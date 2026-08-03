@@ -529,27 +529,68 @@ namespace Tarsiege.EditorBuild
         /// owning team's accent at runtime via MaterialPropertyBlock, so one asset
         /// serves both teams. Double-sided, because a raider who slips inside the
         /// dome must still see they are standing in a locked zone.
+        ///
+        /// The 2026-08-02 playtest re-opened F0029 against this asset: the dome WAS
+        /// in the scene, enabled and bound, but at 0.16 alpha of untinted white with
+        /// no working emission it was imperceptible against a bright sky — the player
+        /// stood on a shielded flag and reported "no force field anywhere". Two fixes:
+        /// alpha carries a real silhouette, and the emission actually survives the
+        /// forge (see below).
         /// </summary>
         static void CreateFlagShield()
         {
             var mat = new Material(LitShader()) { name = "M_FlagShield" };
             UrpMaterialCompat.SetFloat(mat, "_SurfaceType", 1f); // Transparent
             SafeSetFloat(mat, "_Blend", 0f); // Alpha
-            UrpMaterialCompat.SetColor(mat, "_BaseColor", new Color(1f, 1f, 1f, 0.16f));
+            UrpMaterialCompat.SetColor(mat, "_BaseColor", new Color(1f, 1f, 1f, 0.30f));
             UrpMaterialCompat.SetFloat(mat, "_Metallic", 0f);
-            UrpMaterialCompat.SetFloat(mat, "_Smoothness", 0.85f);
+            // Low smoothness: a near-mirror dome mostly reflected the skybox it had to
+            // stand out against. Matte reads as a surface, not as more sky.
+            UrpMaterialCompat.SetFloat(mat, "_Smoothness", 0.25f);
             SafeSetFloat(mat, "_ZWrite", 0f);
             SafeSetFloat(mat, "_Cull", 0f); // double-sided
             // Emission enabled so the runtime _EmissionColor pulse actually renders.
+            // NOTE: UrpMaterialCompat.SetColor treats an _EmissionColor argument as
+            // HDRP nits and scales it by EmissiveNitsToUrp (~1/4000) — passing an LDR
+            // 0.5 grey here baked 0.000125, i.e. black. SetEmissive is the correct
+            // door: it takes (colorLinear, nits) and does the conversion once.
             SafeSetFloat(mat, "_UseEmissiveIntensity", 1f);
-            SafeSetFloat(mat, "_EmissiveIntensity", 1f);
-            SafeSetColor(mat, "_EmissiveColorLDR", new Color(0.5f, 0.5f, 0.5f));
-            UrpMaterialCompat.SetColor(mat, "_EmissionColor", new Color(0.5f, 0.5f, 0.5f));
-            try { mat.EnableKeyword("_EMISSION"); }
-            catch (Exception e) { Debug.LogWarning("[Forge] flag shield emission keyword: " + e.Message); }
+            SafeSetFloat(mat, "_EmissiveIntensity", 1400f);
+            SafeSetColor(mat, "_EmissiveColorLDR", Color.white);
+            UrpMaterialCompat.SetEmissive(mat, Color.white, 1400f);
             mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
             Validate(mat);
             Forge.CreateAsset(mat, MatDir + "M_FlagShield.mat");
+            CreateFlagShieldEdge();
+        }
+
+        /// <summary>
+        /// The shield's hard edges: the ground ring around the stand and the beacon
+        /// beam up its axis (SceneForge.BuildFlagArea). A dome alone fails in the two
+        /// views that matter most — standing inside it, where there is no silhouette
+        /// against the sky, and from across the map, where 9 m of soft alpha vanishes.
+        /// A ring gives the lock a footprint you cannot stand on without seeing, and
+        /// the beam is legible from the far base. Brighter and more opaque than the
+        /// dome because both are thin slivers on screen; FlagShieldVisual tints them
+        /// with the same team accent and collapses them on the same power signal.
+        /// </summary>
+        static void CreateFlagShieldEdge()
+        {
+            var mat = new Material(LitShader()) { name = "M_FlagShieldEdge" };
+            UrpMaterialCompat.SetFloat(mat, "_SurfaceType", 1f); // Transparent
+            SafeSetFloat(mat, "_Blend", 0f); // Alpha
+            UrpMaterialCompat.SetColor(mat, "_BaseColor", new Color(1f, 1f, 1f, 0.65f));
+            UrpMaterialCompat.SetFloat(mat, "_Metallic", 0f);
+            UrpMaterialCompat.SetFloat(mat, "_Smoothness", 0.2f);
+            SafeSetFloat(mat, "_ZWrite", 0f);
+            SafeSetFloat(mat, "_Cull", 0f); // double-sided: readable from inside the ring
+            SafeSetFloat(mat, "_UseEmissiveIntensity", 1f);
+            SafeSetFloat(mat, "_EmissiveIntensity", 4200f);
+            SafeSetColor(mat, "_EmissiveColorLDR", Color.white);
+            UrpMaterialCompat.SetEmissive(mat, Color.white, 4200f);
+            mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            Validate(mat);
+            Forge.CreateAsset(mat, MatDir + "M_FlagShieldEdge.mat");
         }
 
         /// <summary>

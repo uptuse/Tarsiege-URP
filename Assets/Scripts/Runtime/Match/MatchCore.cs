@@ -380,6 +380,35 @@ namespace Tarsiege
             _ => ""
         };
 
+        /// <summary>
+        /// Short stage name for the persistent HUD chip — "where am I in the raid",
+        /// readable at a glance without parsing the objective sentence.
+        /// </summary>
+        public static string StageLabel(RaidStage stage) => stage switch
+        {
+            RaidStage.BreachPower => "STAGE 1 — BREACH",
+            RaidStage.TakeFlag => "STAGE 2 — STEAL",
+            RaidStage.ReturnFlag => "STAGE 3 — RUN IT HOME",
+            _ => ""
+        };
+
+        /// <summary>
+        /// The transition announcement, as distinct from <see cref="ObjectiveText"/>.
+        /// The 2026-08-02 playtest showed the objective sentence being re-alerted on
+        /// every stage change directly above the identical sentence in the objective
+        /// strip — two copies of the same words read as a redraw, not as a beat, and
+        /// the player never registered that anything had changed. This is the short,
+        /// loud version: what just HAPPENED, then what to do about it.
+        /// </summary>
+        public static string StageBeatText(RaidStage stage, Team enemy) => stage switch
+        {
+            RaidStage.BreachPower => "FLAG SHIELDED — KILL THE " +
+                                     enemy.ToString().ToUpperInvariant() + " GENERATORS",
+            RaidStage.TakeFlag => "FORCE FIELD DOWN — TAKE THE FLAG",
+            RaidStage.ReturnFlag => "FLAG TAKEN — RUN IT HOME",
+            _ => ""
+        };
+
         public static string GradeLabel(RaidGrade grade) => grade switch
         {
             RaidGrade.Gold => "GOLD",

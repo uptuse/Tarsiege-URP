@@ -463,6 +463,11 @@ namespace Tarsiege.EditorBuild
                 markStatic: false);
             var flag = flagRoot.AddComponent<CarryableFlag>();
             flag.team = team;
+            // Contest window for a flag dropped in the field (F0034). Set explicitly
+            // rather than left to the component default: the scene serializes whatever
+            // the default was on the day AddComponent ran, so a later change to the
+            // field default would silently never reach the built scene.
+            flag.returnDelay = 15f;
 
             var marker = Group("Flag Marker", area.transform);
             marker.transform.localPosition = new Vector3(0f, 6.9f, 0f);
@@ -471,22 +476,74 @@ namespace Tarsiege.EditorBuild
             // owner's power still shields the flag).
             var lockStatus = marker.AddComponent<FlagLockStatus>();
             lockStatus.team = team;
+            // The "you cannot take this yet" sting. Left null by the first pass, which
+            // is half of why touching a locked flag felt like touching nothing.
+            lockStatus.shieldDeniedSound = OptionalClip("lock_warn");
 
-            // The lock made visible (F0029): a team-colored energy dome over the
+            // The lock made visible (F0029): a team-colored energy shield over the
             // stand while this team's generators keep it powered. Presentation only —
             // no collider; the authoritative gate stays MatchCore.CanTakeFlagOf,
-            // which reads the same POWER state FlagShieldVisual mirrors. Sphere r4.5
-            // centred at y 3.4 wraps platform, pole and banner with air to spare.
+            // which reads the same POWER state FlagShieldVisual mirrors.
+            //
+            // Three parts, because a dome alone already shipped once and still read as
+            // "no force field anywhere" in the 2026-08-02 playtest. Each covers a view
+            // the others lose:
+            //   Dome — sphere r4.5 at y3.4, wrapping platform, pole and banner. The
+            //          silhouette from outside, at approach range.
+            //   Ring — the line where that sphere meets the ground (r ~2.95). The only
+            //          part visible to a player STANDING on the flag looking down,
+            //          which is exactly the moment the playtest reported as confusing.
+            //   Beam — a column up the stand axis, poking out above the dome. Legible
+            //          from the far side of the map: which base is still locked.
             var shieldMat = AssetDatabase.LoadAssetAtPath<Material>(
                 "Assets/Materials/M_FlagShield.mat");
             if (shieldMat == null)
                 shieldMat = AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/M_Glass.mat");
-            var dome = FlagPart(PrimitiveType.Sphere, "Flag Shield Dome", area.transform,
-                new Vector3(0f, 3.4f, 0f), new Vector3(9f, 9f, 9f), shieldMat, false,
+            var edgeMat = AssetDatabase.LoadAssetAtPath<Material>(
+                "Assets/Materials/M_FlagShieldEdge.mat");
+            if (edgeMat == null) edgeMat = shieldMat;
+
+            // One group so FlagShieldVisual drives every part off a single power
+            // signal — they must never disagree about whether the flag is locked.
+            var shield = Group("Flag Shield", area.transform);
+            shield.transform.localPosition = Vector3.zero;
+            shield.transform.localRotation = Quaternion.identity;
+
+            FlagPart(PrimitiveType.Sphere, "Flag Shield Dome", shield.transform,
+                new Vector3(0f, DomeCentreY, 0f),
+                new Vector3(DomeRadius * 2f, DomeRadius * 2f, DomeRadius * 2f),
+                shieldMat, false,
                 markStatic: false); // renderer toggles + MPB pulse — must not batch
-            var shieldVis = dome.AddComponent<FlagShieldVisual>();
+
+            // Segmented ring rather than a flat cylinder: a cylinder's end caps would
+            // lay a translucent disc over the whole flag yard, and at 0.65 alpha that
+            // reads as fog on the floor instead of a boundary line.
+            float ringRadius = Mathf.Sqrt(Mathf.Max(
+                0.01f, DomeRadius * DomeRadius - DomeCentreY * DomeCentreY));
+            const int ringSegments = 24;
+            float segLength = 2f * Mathf.PI * ringRadius / ringSegments * 1.06f; // 6% overlap
+            for (int i = 0; i < ringSegments; i++)
+            {
+                float angle = i * (360f / ringSegments);
+                var seg = FlagPart(PrimitiveType.Cube, "Flag Shield Ring " + i,
+                    shield.transform,
+                    Quaternion.Euler(0f, angle, 0f) * new Vector3(ringRadius, 0.45f, 0f),
+                    new Vector3(0.14f, 0.9f, segLength), edgeMat, false,
+                    markStatic: false);
+                seg.transform.localRotation = Quaternion.Euler(0f, angle, 0f);
+            }
+
+            FlagPart(PrimitiveType.Cylinder, "Flag Shield Beam", shield.transform,
+                new Vector3(0f, 6f, 0f), new Vector3(0.6f, 6f, 0.6f), edgeMat, false,
+                markStatic: false);
+
+            var shieldVis = shield.AddComponent<FlagShieldVisual>();
             shieldVis.team = team;
         }
+
+        /// <summary>Flag shield dome geometry, shared with the ground-ring solve.</summary>
+        const float DomeRadius = 4.5f;
+        const float DomeCentreY = 3.4f;
 
         static List<Transform> FindAnchorsByPrefix(GameObject building, string prefix)
         {

@@ -72,7 +72,14 @@ namespace Tarsiege
 
             if (state == FlagCarryState.Carried && flag != null &&
                 flag.Carrier != null)
-                ShowBeacon(flag.Carrier.transform, flagTeam);
+                ShowBeacon(flag.Carrier.transform, flagTeam, false);
+            else if (state == FlagCarryState.Dropped && flag != null)
+                // F0034: a dropped flag is contestable by BOTH sides for
+                // CarryableFlag.returnDelay seconds, and the 2026-08-02 playtest
+                // reported never seeing a Dropped state at all — a flag lying in
+                // long grass 200 m out is invisible, so the window may as well not
+                // exist. Same beacon, planted on the flag itself.
+                ShowBeacon(flag.transform, flagTeam, true);
             else
                 HideBeacon();
 
@@ -120,7 +127,12 @@ namespace Tarsiege
                 FxUtil.Spawn("FX_FlagBurst", fxPos, Quaternion.identity, 2f);
         }
 
-        void ShowBeacon(Transform carrier, Team flagTeam)
+        /// <summary>
+        /// Plants the beacon column on <paramref name="anchor"/>. A dropped flag gets
+        /// a brighter, taller column than a carried one: nobody is moving it, so it
+        /// has to advertise itself across the field to draw a contest.
+        /// </summary>
+        void ShowBeacon(Transform anchor, Team flagTeam, bool dropped)
         {
             if (_beacon == null)
             {
@@ -140,7 +152,8 @@ namespace Tarsiege
             Color c = TeamUtil.AccentColor(flagTeam);
             if (_beaconMat != null)
             {
-                _beaconMat.SetColor("_BaseColor", new Color(c.r, c.g, c.b, 0.30f));
+                _beaconMat.SetColor("_BaseColor",
+                    new Color(c.r, c.g, c.b, dropped ? 0.55f : 0.30f));
                 // URP/Unlit transparent surface: 1 = Transparent.
                 _beaconMat.SetFloat("_Surface", 1f);
                 _beaconMat.SetOverrideTag("RenderType", "Transparent");
@@ -151,9 +164,11 @@ namespace Tarsiege
                     (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
                 _beaconMat.SetInt("_ZWrite", 0);
             }
-            _beacon.transform.SetParent(carrier, false);
-            _beacon.transform.localPosition = new Vector3(0f, 9f, 0f);
-            _beacon.transform.localScale = new Vector3(0.55f, 7f, 0.55f);
+            _beacon.transform.SetParent(anchor, false);
+            _beacon.transform.localPosition = new Vector3(0f, dropped ? 11f : 9f, 0f);
+            _beacon.transform.localScale = dropped
+                ? new Vector3(0.75f, 10f, 0.75f)
+                : new Vector3(0.55f, 7f, 0.55f);
             _beacon.SetActive(true);
         }
 
