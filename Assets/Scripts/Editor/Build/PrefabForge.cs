@@ -51,6 +51,12 @@ namespace Tarsiege.EditorBuild
             ShipVisualForge.Run();
             VfxSwapForge.Run();
             ExhaustFxForge.Run();
+
+            // Last, because ShipVisualForge clones Vehicle_R35 / Vehicle_Sparrow off
+            // the Shrike above and they carry entity policies too. Stamping the §C11
+            // policy from the a2 ledger is what stops it being a hand-edit this method
+            // destroys on every run (F0053).
+            NetworkPolicyForge.Run();
         }
 
         // ==================================================================== helpers

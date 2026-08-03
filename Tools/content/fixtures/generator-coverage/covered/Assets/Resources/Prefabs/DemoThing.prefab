@@ -1,0 +1,5 @@
+%YAML 1.1
+--- !u!114 &114
+MonoBehaviour:
+  m_Script: {fileID: 11500000, guid: ffffffffffffffffffffffffffffffff, type: 3}
+  m_EditorClassIdentifier: Demo::Demo.DemoPolicy
