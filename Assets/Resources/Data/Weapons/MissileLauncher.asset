@@ -36,6 +36,7 @@ MonoBehaviour:
   projectileRadius: 0.15
   sticky: 0
   damageType: 1
+  bonusVsStructures: 0
   projectilePrefabName: Proj_Missile
   automatic: 0
   homing: 1

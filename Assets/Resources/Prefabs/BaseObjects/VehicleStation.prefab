@@ -193,6 +193,9 @@ MonoBehaviour:
   m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.VehicleStation
   team: 1
   spawnAnchor: {fileID: 2678029033206361057}
+  defaultVehicleId: Shrike
+  respawnSeconds: 30
+  adoptRadius: 60
 --- !u!114 &2958320120796178629
 MonoBehaviour:
   m_ObjectHideFlags: 0
