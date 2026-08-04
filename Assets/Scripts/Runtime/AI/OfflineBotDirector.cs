@@ -490,7 +490,11 @@ namespace Tarsiege
             DestroyAll<CameraDirector>(go);
             DestroyAll<CameraModeController>(go);
             DestroyAll<ViewmodelController>(go);
-            DestroyAll<JetpackMotionState>(go);
+            // JetpackMotionState is NOT a human organ — it is a presentation driver
+            // that self-ticks off this bot's own PlayerMotor (speed01, posture, jerk).
+            // Stripping it left every bot's jet trails and vapor-snap/afterburner FX
+            // dead on the field; distant bots are already culled by the ribbon's
+            // maxRibbonDistance, so keeping it is cheap and makes the battlefield live.
             DestroyAll<CinemachineCamera>(go);
             // Netcode components by name: Tarsiege.Runtime cannot reference the
             // Networking assembly or Unity.Netcode (the dependency is one-way).

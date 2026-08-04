@@ -522,9 +522,10 @@ namespace Tarsiege
                 displacement = Vector3.Lerp(
                     displacement, horizontal * groundCurlBoost, ground01);
             }
-            // Afterburner: exhaust goes laminar — suppress turbulence
-            float laminar = 1f - _afterburner01 * 0.7f;
-            return displacement * amp * laminar;
+            // Afterburner: the plume billows out like smoke — keep turbulence alive
+            // (a wider, wobblier envelope reads as churning exhaust, not a laser).
+            float billow = 1f + _afterburner01 * 0.8f;
+            return displacement * amp * billow;
         }
 
         /// <summary>
@@ -684,8 +685,13 @@ namespace Tarsiege
                 float arc01 = traveled / totalLength;
                 int vertex = i * 2;
 
-                Vector3 envelopeOffset = across * (envelopeWidth * width * 0.5f);
-                Vector3 coreOffset = across * (coreWidth * width * 0.5f);
+                // Afterburner: the soft envelope balloons into a wide smoke plume,
+                // AND the bright core swells from a thin filament into a thick,
+                // white-hot band — the core is the part that actually reads at range.
+                float envBurst = 1f + _afterburner01 * 3f;
+                float coreBurst = 1f + _afterburner01 * 5f;
+                Vector3 envelopeOffset = across * (envelopeWidth * envBurst * width * 0.5f);
+                Vector3 coreOffset = across * (coreWidth * coreBurst * width * 0.5f);
                 _envelopeVertices[vertex] = worldToLocal.MultiplyPoint3x4(
                     pointPosition - envelopeOffset);
                 _envelopeVertices[vertex + 1] = worldToLocal.MultiplyPoint3x4(
@@ -759,17 +765,25 @@ namespace Tarsiege
             float altitude01 = 1f - _groundEffect;
             float coreWhiten = Mathf.Lerp(0.42f, 0.68f, altitude01 * _speed01);
 
-            // Afterburner overdrive: fresh exhaust goes white-hot, core blooms HDR
+            // Afterburner overdrive: the core blooms white-hot while the widened
+            // envelope desaturates into a pale, lingering smoke plume.
             float burnCore = _afterburner01 * Mathf.Pow(fade, 1.5f);
             coreWhiten = Mathf.Lerp(coreWhiten, 1f, burnCore);
             coreAlpha *= 1f + burnCore * 2.5f;
-            envelopeAlpha *= 1f + burnCore * 0.4f;
+
+            Color envColor = baseColor;
+            Color smoke = new Color(0.82f, 0.84f, 0.9f);
+            envColor = Color.Lerp(envColor, smoke, _afterburner01 * 0.7f);
+            // Hold the smoke opacity up so the extra width reads as body, not haze.
+            envelopeAlpha = Mathf.Lerp(
+                envelopeAlpha, Mathf.Max(envelopeAlpha, 0.5f * fade), _afterburner01);
 
             envelopeAlpha *= cameraFade;
             coreAlpha *= cameraFade;
-            _envelopeColors[vertex] = WithAlpha(baseColor, envelopeAlpha);
-            _envelopeColors[vertex + 1] = WithAlpha(baseColor, envelopeAlpha);
             Color coreColor = Color.Lerp(baseColor, Color.white, coreWhiten);
+
+            _envelopeColors[vertex] = WithAlpha(envColor, envelopeAlpha);
+            _envelopeColors[vertex + 1] = WithAlpha(envColor, envelopeAlpha);
             _coreColors[vertex] = WithAlpha(coreColor, coreAlpha);
             _coreColors[vertex + 1] = WithAlpha(coreColor, coreAlpha);
         }

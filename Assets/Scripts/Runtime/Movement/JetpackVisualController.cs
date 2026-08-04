@@ -24,6 +24,7 @@ namespace Tarsiege
         [SerializeField] ParticleSystem[] heatParticles = new ParticleSystem[4];
         [SerializeField] ParticleSystem[] groundWashParticles = new ParticleSystem[4];
         [SerializeField] ParticleSystem vaporSnap;
+        [SerializeField] VaporRing vaporRing;
         [SerializeField] RibbonTrail[] ribbons = new RibbonTrail[4];
         [SerializeField] RibbonTrail[] wingtipVortices = new RibbonTrail[4];
         [SerializeField] Renderer[] teamPaint = new Renderer[0];
@@ -142,6 +143,7 @@ namespace Tarsiege
         }
 
         public void SetVaporSnap(ParticleSystem ps) => vaporSnap = ps;
+        public void SetVaporRing(VaporRing ring) => vaporRing = ring;
 
         void Awake()
         {
@@ -412,17 +414,19 @@ namespace Tarsiege
             Vector3 velocity = _motor != null ? _motor.Velocity : Vector3.zero;
             float jerkMag = motionState != null ? motionState.Current.jerk.magnitude : 0f;
 
-            // Vapor snap: conical shockwave burst on speed threshold crossing
-            const float snapThreshold = 0.55f;
-            bool aboveThreshold = speed01 >= snapThreshold && emitting;
+            // Vapor snap: expanding smoke-ring shockwave on threshold crossing
+            const float snapThreshold = 0.42f;
+            bool aboveThreshold = speed01 >= snapThreshold;
             if (aboveThreshold && !_wasAboveSnapThreshold && _vaporSnapCooldown <= 0f)
             {
+                Vector3 travel = velocity.sqrMagnitude > 0.01f
+                    ? velocity.normalized : transform.forward;
+                if (vaporRing != null)
+                    vaporRing.Trigger(transform.position, travel);
                 if (vaporSnap != null)
                 {
                     vaporSnap.transform.position = transform.position;
-                    vaporSnap.transform.rotation = Quaternion.LookRotation(
-                        velocity.sqrMagnitude > 0.01f
-                            ? velocity.normalized : transform.forward);
+                    vaporSnap.transform.rotation = Quaternion.LookRotation(travel);
                     vaporSnap.Play(true);
                 }
                 for (int i = 0; i < ribbons.Length; i++)
@@ -433,8 +437,7 @@ namespace Tarsiege
             _vaporSnapCooldown = Mathf.Max(0f, _vaporSnapCooldown - Time.deltaTime);
 
             // Afterburner: continuous ramp at high speed
-            float afterburnerTarget = emitting
-                ? Smoothstep01(0.45f, 0.72f, speed01) : 0f;
+            float afterburnerTarget = Smoothstep01(0.32f, 0.62f, speed01);
             _afterburnerBlend = Mathf.MoveTowards(
                 _afterburnerBlend, afterburnerTarget, Time.deltaTime * 4f);
 

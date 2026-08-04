@@ -274,6 +274,18 @@ namespace Tarsiege.EditorBuild
             return Forge.CreateAsset(mat, MatDir + matName + ".mat");
         }
 
+        static Material VaporShellMaterial(string matName)
+        {
+            Shader shader = Shader.Find("Tarsiege/VaporShell");
+            if (shader == null)
+                throw new InvalidOperationException(
+                    "[PrefabForge] Tarsiege/VaporShell shader not found.");
+            var mat = new Material(shader) { name = matName };
+            // Colour/rim are driven by vertex colour in the shader; no material tint.
+            mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            return Forge.CreateAsset(mat, MatDir + matName + ".mat");
+        }
+
         static void ForgeParticleMaterials()
         {
             ParticleMaterial("M_Particle_Add", Color.white, additive: true);
@@ -281,6 +293,7 @@ namespace Tarsiege.EditorBuild
             RibbonMaterial("M_JetRibbon_Core", additive: true);
             RibbonMaterial("M_JetRibbon_Envelope", additive: false);
             HeatDistortionMaterial("M_JetRibbon_Distortion");
+            VaporShellMaterial("M_VaporShell");
             ForgeJetpackMaterials();
         }
 
@@ -829,6 +842,7 @@ namespace Tarsiege.EditorBuild
             }
 
             var snapPs = BuildVaporSnapParticles(root);
+            var vaporRing = BuildVaporRing(root);
 
             var motionState = player.AddComponent<JetpackMotionState>();
             motionState.Configure(root.transform, nozzleTransforms);
@@ -861,6 +875,22 @@ namespace Tarsiege.EditorBuild
                     "Assets/Resources/Data/Presentation/ArtDirection.asset"),
                 anchors, attaches, barrels, pistons);
             controller.SetVaporSnap(snapPs);
+            controller.SetVaporRing(vaporRing);
+        }
+
+        static VaporRing BuildVaporRing(GameObject parent)
+        {
+            var go = Child(parent, "VaporRing", Vector3.zero);
+            var filter = go.AddComponent<MeshFilter>();
+            var renderer = go.AddComponent<MeshRenderer>();
+            // Dedicated rim-lit vapour shell; disabled until the cone is fired.
+            renderer.sharedMaterial = LoadMat("M_VaporShell");
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            renderer.enabled = false;
+            var ring = go.AddComponent<VaporRing>();
+            ring.Configure(filter, renderer);
+            return ring;
         }
 
         static void BuildJetpackBaseModel(
