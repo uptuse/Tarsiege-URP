@@ -23,6 +23,7 @@ namespace Tarsiege
         [SerializeField] ParticleSystem[] smokeParticles = new ParticleSystem[4];
         [SerializeField] ParticleSystem[] heatParticles = new ParticleSystem[4];
         [SerializeField] ParticleSystem[] groundWashParticles = new ParticleSystem[4];
+        [SerializeField] ParticleSystem vaporSnap;
         [SerializeField] RibbonTrail[] ribbons = new RibbonTrail[4];
         [SerializeField] RibbonTrail[] wingtipVortices = new RibbonTrail[4];
         [SerializeField] Renderer[] teamPaint = new Renderer[0];
@@ -46,7 +47,7 @@ namespace Tarsiege
 
         [Header("Beauty smoke")]
         [SerializeField, Min(0.1f)] float smokeLifetime = 5f;
-        [SerializeField, Range(0.05f, 1f)] float smokeOpacity = 0.72f;
+        [SerializeField, Range(0.05f, 1f)] float smokeOpacity = 0.88f;
         [SerializeField, Min(0f)] float smokeRate = 42f;
 
         [Header("Ribbon performance")]
@@ -72,6 +73,9 @@ namespace Tarsiege
         int[] _nozzleGlowPodIndices;
         Color _accentHdr = new Color(0.04f, 0.75f, 1f, 1f);
         Color _displayAccent = new Color(0.04f, 0.75f, 1f, 1f);
+        float _vaporSnapCooldown;
+        bool _wasAboveSnapThreshold;
+        float _afterburnerBlend;
 
         public int PodCount => podPivots != null ? podPivots.Length : 0;
         public float SmokeLifetime => smokeLifetime;
@@ -136,6 +140,8 @@ namespace Tarsiege
             CacheRestPose();
             CacheGroundEffectBindings();
         }
+
+        public void SetVaporSnap(ParticleSystem ps) => vaporSnap = ps;
 
         void Awake()
         {
@@ -404,31 +410,83 @@ namespace Tarsiege
             if (ribbons == null) return;
             float speed01 = motionState != null ? motionState.Current.speed01 : 0f;
             Vector3 velocity = _motor != null ? _motor.Velocity : Vector3.zero;
-            Vector3 exhaustDirection = FlatDirectionTowardCamera();
+            float jerkMag = motionState != null ? motionState.Current.jerk.magnitude : 0f;
+
+            // Vapor snap: conical shockwave burst on speed threshold crossing
+            const float snapThreshold = 0.55f;
+            bool aboveThreshold = speed01 >= snapThreshold && emitting;
+            if (aboveThreshold && !_wasAboveSnapThreshold && _vaporSnapCooldown <= 0f)
+            {
+                if (vaporSnap != null)
+                {
+                    vaporSnap.transform.position = transform.position;
+                    vaporSnap.transform.rotation = Quaternion.LookRotation(
+                        velocity.sqrMagnitude > 0.01f
+                            ? velocity.normalized : transform.forward);
+                    vaporSnap.Play(true);
+                }
+                for (int i = 0; i < ribbons.Length; i++)
+                    if (ribbons[i] != null) ribbons[i].SetJerk(200f);
+                _vaporSnapCooldown = 3f;
+            }
+            _wasAboveSnapThreshold = aboveThreshold;
+            _vaporSnapCooldown = Mathf.Max(0f, _vaporSnapCooldown - Time.deltaTime);
+
+            // Afterburner: continuous ramp at high speed
+            float afterburnerTarget = emitting
+                ? Smoothstep01(0.45f, 0.72f, speed01) : 0f;
+            _afterburnerBlend = Mathf.MoveTowards(
+                _afterburnerBlend, afterburnerTarget, Time.deltaTime * 4f);
+
             bool ribbonsInRange = RibbonsInRange();
             bool ribbonEmission = ribbonsInRange &&
                 (emitting || (_motor != null && _motor.Skiing));
-            foreach (RibbonTrail ribbon in ribbons)
+            for (int i = 0; i < ribbons.Length; i++)
             {
+                RibbonTrail ribbon = ribbons[i];
                 if (ribbon == null) continue;
-                Transform emitter = ribbon.transform.parent;
-                if (emitter != null)
-                    emitter.rotation = Quaternion.LookRotation(
-                        exhaustDirection, Vector3.up);
-                ribbon.SetMotion(speed01, velocity, exhaustDirection);
+                ribbon.SetMotion(speed01, velocity, PodExhaustDirection(i));
+                ribbon.SetJerk(jerkMag);
+                ribbon.SetAfterburner(_afterburnerBlend);
                 ribbon.SetEmitting(ribbonEmission, clear || !ribbonsInRange);
             }
 
             if (wingtipVortices == null) return;
             bool vortexEmission = motionState != null &&
                 motionState.Current.posture == JetpackPosture.Ski &&
-                speed01 >= 0.72f && ribbonsInRange;
-            foreach (RibbonTrail vortex in wingtipVortices)
+                speed01 >= 0.40f && ribbonsInRange;
+            Vector3 wake = -velocity;
+            if (wake.sqrMagnitude < 0.01f) wake = -transform.forward;
+            wake.Normalize();
+            for (int i = 0; i < wingtipVortices.Length; i++)
             {
+                RibbonTrail vortex = wingtipVortices[i];
                 if (vortex == null) continue;
-                vortex.SetMotion(speed01, velocity, exhaustDirection);
+                vortex.SetMotion(speed01, velocity, wake);
+                vortex.SetRollPhaseOffset(i * 90f);
                 vortex.SetEmitting(vortexEmission, clear);
             }
+        }
+
+        static float Smoothstep01(float edge0, float edge1, float x)
+        {
+            float t = Mathf.Clamp01((x - edge0) / (edge1 - edge0));
+            return t * t * (3f - 2f * t);
+        }
+
+        /// <summary>
+        /// World exhaust axis of one gimballed pod. Pods thrust along their local
+        /// -Y (see JetpackPoleSolver.CounterVectorLayer), and PrefabForge mounts the
+        /// emitter to match, so the stream leaves where the flame is drawn.
+        /// </summary>
+        Vector3 PodExhaustDirection(int pod)
+        {
+            Transform pivot = podPivots != null && pod < podPivots.Length
+                ? podPivots[pod] : null;
+            Vector3 direction = pivot != null ? -pivot.up : -transform.up;
+            return direction.sqrMagnitude > 0.000001f
+                ? direction.normalized
+                : Vector3.down;
         }
 
         bool RibbonsInRange()
@@ -519,6 +577,7 @@ namespace Tarsiege
                 if (glow == null || pod < 0 || pod >= proximity.Length) continue;
                 float multiplier = GroundGlowMultiplier(
                     proximity[pod], carve01, pod);
+                multiplier += _afterburnerBlend * 8f;
                 glow.GetPropertyBlock(_propertyBlock);
                 _propertyBlock.SetColor("_BaseColor", _displayAccent);
                 _propertyBlock.SetColor("_EmissionColor", _accentHdr * multiplier);
@@ -533,21 +592,6 @@ namespace Tarsiege
             float inboard = Mathf.Max(0f,
                 side * Mathf.Clamp(normalizedCarve, -1f, 1f));
             return 3.5f + Mathf.Clamp01(proximity) * 5f + inboard * 1.8f;
-        }
-
-        Vector3 FlatDirectionTowardCamera()
-        {
-            if (_viewCamera == null) _viewCamera = Camera.main;
-            Vector3 towardCamera = _viewCamera != null
-                ? _viewCamera.transform.position - transform.position
-                : -transform.forward;
-            towardCamera.y = 0f;
-            if (towardCamera.sqrMagnitude < 0.0001f)
-            {
-                towardCamera = -transform.forward;
-                towardCamera.y = 0f;
-            }
-            return towardCamera.normalized;
         }
 
         static void DriveParticles(
@@ -662,9 +706,9 @@ namespace Tarsiege
                 new[]
                 {
                     new GradientAlphaKey(opacity, 0f),
-                    new GradientAlphaKey(opacity * 0.68f, 0.28f),
-                    new GradientAlphaKey(opacity * 0.26f, 0.72f),
-                    new GradientAlphaKey(0f, 1f),
+                    new GradientAlphaKey(opacity * 0.62f, 0.18f),
+                    new GradientAlphaKey(opacity * 0.18f, 0.52f),
+                    new GradientAlphaKey(0f, 0.82f),
                 });
             return gradient;
         }

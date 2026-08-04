@@ -254,11 +254,23 @@ namespace Tarsiege.EditorBuild
             mat.SetFloat("_RimStrength", additive ? 0.45f : 0.8f);
             mat.SetFloat("_RimPower", additive ? 2.8f : 1.8f);
             mat.SetFloat("_SoftParticleDistance", additive ? 0.32f : 0.85f);
+            mat.SetFloat("_FlowStrength", additive ? 0.40f : 0.55f);
             mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
             mat.SetFloat("_DstBlend", additive
                 ? (float)UnityEngine.Rendering.BlendMode.One
                 : (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
             mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            return Forge.CreateAsset(mat, MatDir + matName + ".mat");
+        }
+
+        static Material HeatDistortionMaterial(string matName)
+        {
+            Shader shader = Shader.Find("Tarsiege/HeatDistortion");
+            if (shader == null)
+                throw new InvalidOperationException(
+                    "[PrefabForge] Tarsiege/HeatDistortion shader not found.");
+            var mat = new Material(shader) { name = matName };
+            mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent - 100;
             return Forge.CreateAsset(mat, MatDir + matName + ".mat");
         }
 
@@ -268,6 +280,7 @@ namespace Tarsiege.EditorBuild
             ParticleMaterial("M_Particle_Smoke", Color.white, additive: false);
             RibbonMaterial("M_JetRibbon_Core", additive: true);
             RibbonMaterial("M_JetRibbon_Envelope", additive: false);
+            HeatDistortionMaterial("M_JetRibbon_Distortion");
             ForgeJetpackMaterials();
         }
 
@@ -815,6 +828,8 @@ namespace Tarsiege.EditorBuild
                 wingtipVortices[i].ConfigureWingtipVortex();
             }
 
+            var snapPs = BuildVaporSnapParticles(root);
+
             var motionState = player.AddComponent<JetpackMotionState>();
             motionState.Configure(root.transform, nozzleTransforms);
 
@@ -837,13 +852,15 @@ namespace Tarsiege.EditorBuild
                 actuatorKeys, actuatorPistons, "piston");
             LayoutActuators(anchors, attaches, barrels, pistons, root.transform);
 
-            player.AddComponent<JetpackVisualController>().Configure(
+            var controller = player.AddComponent<JetpackVisualController>();
+            controller.Configure(
                 root.transform, pivots, smoke, heat, groundWash, ribbons,
                 wingtipVortices, paint.ToArray(), accents.ToArray(),
                 nozzleGlows.ToArray(), motionState, postures,
                 AssetDatabase.LoadAssetAtPath<ArtDirectionProfile>(
                     "Assets/Resources/Data/Presentation/ArtDirection.asset"),
                 anchors, attaches, barrels, pistons);
+            controller.SetVaporSnap(snapPs);
         }
 
         static void BuildJetpackBaseModel(
@@ -1350,10 +1367,11 @@ namespace Tarsiege.EditorBuild
             size.enabled = true;
             size.size = new ParticleSystem.MinMaxCurve(1f, smoke
                 ? new AnimationCurve(
-                    new Keyframe(0f, 0.45f),
-                    new Keyframe(0.22f, 0.92f),
-                    new Keyframe(0.72f, 1.55f),
-                    new Keyframe(1f, 0.25f))
+                    new Keyframe(0f, 0.50f),
+                    new Keyframe(0.12f, 1.2f),
+                    new Keyframe(0.40f, 3.0f),
+                    new Keyframe(0.70f, 4.5f),
+                    new Keyframe(1f, 5.0f))
                 : AnimationCurve.EaseInOut(0f, 1f, 1f, 0.25f));
 
             if (smoke)
@@ -1436,6 +1454,73 @@ namespace Tarsiege.EditorBuild
             return ps;
         }
 
+        static ParticleSystem BuildVaporSnapParticles(GameObject parent)
+        {
+            var go = Child(parent, "VaporSnap", Vector3.zero);
+            var ps = go.AddComponent<ParticleSystem>();
+            var main = ps.main;
+            main.duration = 0.15f;
+            main.loop = false;
+            main.playOnAwake = false;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.maxParticles = 48;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.25f, 0.45f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(35f, 65f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.4f, 0.9f);
+            main.startColor = new ParticleSystem.MinMaxGradient(
+                new Color(1f, 1f, 1f, 0.85f),
+                new Color(0.85f, 0.92f, 1f, 0.7f));
+            main.gravityModifier = 0f;
+
+            var emission = ps.emission;
+            emission.rateOverTime = 0f;
+            emission.SetBursts(new[]
+            {
+                new ParticleSystem.Burst(0f, 32, 40, 1, 0.01f)
+            });
+
+            var shape = ps.shape;
+            shape.enabled = true;
+            shape.shapeType = ParticleSystemShapeType.Cone;
+            shape.angle = 87f;
+            shape.radius = 0.25f;
+
+            var size = ps.sizeOverLifetime;
+            size.enabled = true;
+            size.size = new ParticleSystem.MinMaxCurve(1f,
+                new AnimationCurve(
+                    new Keyframe(0f, 0.3f),
+                    new Keyframe(0.15f, 1f),
+                    new Keyframe(0.5f, 2.5f),
+                    new Keyframe(1f, 3.5f)));
+
+            var color = ps.colorOverLifetime;
+            color.enabled = true;
+            var grad = new Gradient();
+            grad.SetKeys(
+                new[]
+                {
+                    new GradientColorKey(Color.white, 0f),
+                    new GradientColorKey(new Color(0.8f, 0.88f, 1f), 0.4f),
+                    new GradientColorKey(new Color(0.6f, 0.7f, 0.85f), 1f),
+                },
+                new[]
+                {
+                    new GradientAlphaKey(0.9f, 0f),
+                    new GradientAlphaKey(0.55f, 0.3f),
+                    new GradientAlphaKey(0f, 1f),
+                });
+            color.color = new ParticleSystem.MinMaxGradient(grad);
+
+            var renderer = go.GetComponent<ParticleSystemRenderer>();
+            renderer.sharedMaterial = LoadMat("M_Particle_Add");
+            renderer.renderMode = ParticleSystemRenderMode.Billboard;
+            renderer.sortMode = ParticleSystemSortMode.YoungestInFront;
+            renderer.shadowCastingMode =
+                UnityEngine.Rendering.ShadowCastingMode.Off;
+            return ps;
+        }
+
         static RibbonTrail BuildJetRibbon(GameObject parent, string suffix)
         {
             var go = Child(parent, "RibbonTrail_" + suffix, Vector3.zero);
@@ -1455,12 +1540,21 @@ namespace Tarsiege.EditorBuild
             coreRenderer.receiveShadows = false;
             coreRenderer.sortingOrder = 1;
 
+            var distortion = Child(go, "Distortion", Vector3.zero);
+            var distortionFilterComp = distortion.AddComponent<MeshFilter>();
+            var distortionRendererComp = distortion.AddComponent<MeshRenderer>();
+            distortionRendererComp.sharedMaterial = LoadMat("M_JetRibbon_Distortion");
+            distortionRendererComp.shadowCastingMode =
+                UnityEngine.Rendering.ShadowCastingMode.Off;
+            distortionRendererComp.receiveShadows = false;
+
             var ribbon = go.AddComponent<RibbonTrail>();
             uint seed = suffix == "UL" ? 0x1f123bb5u :
                         suffix == "UR" ? 0x5a71c3e9u :
                         suffix == "LL" ? 0x9d482ac7u : 0xd3468f21u;
             ribbon.Configure(
                 envelopeFilter, envelopeRenderer, coreFilter, coreRenderer, seed);
+            ribbon.ConfigureDistortion(distortionFilterComp, distortionRendererComp);
             ribbon.SetEmitting(false, true);
             return ribbon;
         }

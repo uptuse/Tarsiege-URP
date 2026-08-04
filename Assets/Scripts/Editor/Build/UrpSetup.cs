@@ -26,6 +26,13 @@ namespace Tarsiege.EditorBuild
         const string QualityDir = "Assets/Resources/Data/Presentation";
         const string SkyboxPath = SettingsDir + "/TarsiegeSky.mat";
 
+        /// <summary>
+        /// Compass azimuth of the forged sun: SkyDirector.SunYawDeg(bootTimeOfDay01 0.638) = 30.
+        /// The HDRI is rotated onto this, not the other way round. Kept literal so this forge
+        /// does not depend on the runtime assembly's private curve.
+        /// </summary>
+        const float ForgedSunAzimuthDeg = 30f;
+
         struct Tier
         {
             public string name;
@@ -74,26 +81,18 @@ namespace Tarsiege.EditorBuild
         }
 
         /// <summary>
-        /// URP has no PhysicallyBasedSky. The stock procedural skybox stands in, and SkyDirector
-        /// drives its exposure/tint/atmosphere plus ambient intensity from sun elevation so night
-        /// actually gets dark. Ambient is sourced from the skybox so it follows automatically.
+        /// URP has no PhysicallyBasedSky. A photographic HDRI cubemap stands in when SkyForge has
+        /// baked one, and the stock procedural sky is the fallback when it has not. SkyDirector
+        /// drives exposure (and, on the procedural path, tint/atmosphere) plus ambient intensity
+        /// from sun elevation. Ambient is sourced from the skybox so it follows automatically.
+        ///
+        /// Both paths expose <c>_Exposure</c>, which is load-bearing beyond the day/night curve:
+        /// ApvForge blacks the sky through it to bake bounce without a sky term.
         /// </summary>
         static void CreateSkybox()
         {
-            Shader shader = Shader.Find("Skybox/Procedural");
-            if (shader == null)
-            {
-                Debug.LogWarning("[UrpSetup] Skybox/Procedural not found; sky left at default");
-                return;
-            }
-            var mat = new Material(shader) { name = "TarsiegeSky" };
-            mat.SetFloat("_SunSize", 0.035f);
-            mat.SetFloat("_SunSizeConvergence", 3f);
-            mat.SetFloat("_AtmosphereThickness", 1.0f);
-            mat.SetColor("_SkyTint", new Color(0.62f, 0.66f, 0.72f, 1f));
-            mat.SetColor("_GroundColor", new Color(0.28f, 0.26f, 0.22f, 1f));
-            mat.SetFloat("_Exposure", 1.15f);
-            Forge.CreateAsset(mat, SkyboxPath);
+            Material mat = CreateHdriSkybox() ?? CreateProceduralSkybox();
+            if (mat == null) return;
 
             RenderSettings.skybox = mat;
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Skybox;
@@ -107,6 +106,73 @@ namespace Tarsiege.EditorBuild
             Forge.Ok(SkyboxPath);
         }
 
+        /// <summary>
+        /// Photographic sky from the HDRI cubemap SkyForge bakes. Returns null when the cubemap is
+        /// absent (no staged source on this machine), which is the fresh-clone case, not an error.
+        ///
+        /// The panorama is ROTATED to the sun rather than the sun being moved to the panorama.
+        /// SkyDirector's whole lighting calibration — sun elevation 46.2 / yaw 30, fog colour,
+        /// ambient level, APV intensity, contact-shadow strength — was tuned against the forged
+        /// sun angle, and the APV bounce is baked at it. Rotating the sky is free; moving the sun
+        /// invalidates all of that. See SkyForge.HdriSunAzimuthDeg for the measurement.
+        ///
+        /// ⚠ The _Rotation OFFSET is a computed starting value, not a verified one. The sun's
+        /// position in the source EXR was measured directly (equirect longitude 214.26), but where
+        /// the importer's Cylindrical conversion lands longitude 0 in cube space is a convention
+        /// this was not able to test. If the painted sun does not sit on the directional light
+        /// after the first forge run, the fix is one number: spin _Rotation on TarsiegeSky.mat
+        /// until the disk lands on the light, then write that offset into ForgedSunAzimuthDeg's
+        /// subtraction here. ELEVATION is convention-independent and needs no such check.
+        /// </summary>
+        static Material CreateHdriSkybox()
+        {
+            var cube = AssetDatabase.LoadAssetAtPath<Cubemap>(SkyForge.SkyCubemapPath);
+            if (cube == null) return null;
+
+            Shader shader = Shader.Find("Skybox/Cubemap");
+            if (shader == null)
+            {
+                Debug.LogWarning("[UrpSetup] Skybox/Cubemap not found; falling back to procedural.");
+                return null;
+            }
+
+            var mat = new Material(shader) { name = "TarsiegeSky" };
+            mat.SetTexture("_Tex", cube);
+            // Skybox/Cubemap multiplies by unity_ColorSpaceDouble (2 in linear), so 0.5 grey is
+            // the NEUTRAL tint here. White would silently double the sky's brightness.
+            mat.SetColor("_Tint", new Color(0.5f, 0.5f, 0.5f, 1f));
+            // Cosmetic on the asset: SkyDirector overwrites _Exposure every apply with its
+            // day/night curve (DaySkyExposure 0.68 at the frozen midday the clock now holds).
+            mat.SetFloat("_Exposure", 1f);
+            mat.SetFloat("_Rotation",
+                Mathf.Repeat(SkyForge.HdriSunAzimuthDeg - ForgedSunAzimuthDeg, 360f));
+            // Take the return value — see CreateTierAsset. Returning the passed-in instance hands
+            // back a DESTROYED object, and a destroyed UnityEngine.Object compares == null, so
+            // CreateSkybox's null-guard would silently swallow the whole ambient/reflection/fog
+            // wiring on every re-run while the .mat on disk looked perfectly correct.
+            return Forge.CreateAsset(mat, SkyboxPath);
+        }
+
+        /// <summary>Stock procedural gradient — the fallback when no HDRI is staged.</summary>
+        static Material CreateProceduralSkybox()
+        {
+            Shader shader = Shader.Find("Skybox/Procedural");
+            if (shader == null)
+            {
+                Debug.LogWarning("[UrpSetup] Skybox/Procedural not found; sky left at default");
+                return null;
+            }
+            var mat = new Material(shader) { name = "TarsiegeSky" };
+            mat.SetFloat("_SunSize", 0.035f);
+            mat.SetFloat("_SunSizeConvergence", 3f);
+            mat.SetFloat("_AtmosphereThickness", 1.0f);
+            mat.SetColor("_SkyTint", new Color(0.62f, 0.66f, 0.72f, 1f));
+            mat.SetColor("_GroundColor", new Color(0.28f, 0.26f, 0.22f, 1f));
+            mat.SetFloat("_Exposure", 1.15f);
+            // Take the return value — see CreateHdriSkybox.
+            return Forge.CreateAsset(mat, SkyboxPath);
+        }
+
         static UniversalRenderPipelineAsset CreateTierAsset(Tier tier)
         {
             string rendererPath = $"{SettingsDir}/URP_{tier.name}_Renderer.asset";
@@ -115,7 +181,12 @@ namespace Tarsiege.EditorBuild
             var rendererData = ScriptableObject.CreateInstance<UniversalRendererData>();
             rendererData.name = $"URP_{tier.name}_Renderer";
             AssignPostProcessData(rendererData);
-            Forge.CreateAsset(rendererData, rendererPath);
+            // MUST take the return value. Forge.CreateAsset preserves the GUID by copy-serializing
+            // into the EXISTING asset and DestroyImmediate-ing the instance passed in — so on any
+            // re-run (the asset already exists) `rendererData` is a destroyed object and every
+            // AddX below throws MissingReferenceException. Only the first-ever run, where there is
+            // nothing to copy into and the instance survives, worked.
+            rendererData = Forge.CreateAsset(rendererData, rendererPath);
 
             AddDecals(rendererData);
             AddAtmosphere(rendererData, tier);
@@ -138,12 +209,15 @@ namespace Tarsiege.EditorBuild
             asset.renderScale = tier.renderScale;
             asset.shadowDistance = tier.shadowDistance;
             asset.shadowCascadeCount = tier.cascades;
-            // Opaque texture costs a full colour copy per frame and nothing in Tarsiege
-            // samples it; depth is kept because SSAO and soft particles need it.
-            asset.supportsCameraOpaqueTexture = false;
+            // Heat distortion (Tarsiege/HeatDistortion) samples the opaque texture for
+            // screen-space refraction behind jet exhaust.
+            asset.supportsCameraOpaqueTexture = true;
             asset.supportsCameraDepthTexture = true;
 
-            Forge.CreateAsset(asset, assetPath);
+            // Same contract as the renderer above: take the return value or ApplyLightSettings
+            // writes to a destroyed instance and the pipeline asset handed back to
+            // WireQualityProfiles/AssignPipeline is dead.
+            asset = Forge.CreateAsset(asset, assetPath);
             // URP 17 exposes light/shadow config as read-only properties; they are only
             // writable through the serialised backing fields.
             ApplyLightSettings(asset, tier);
@@ -386,7 +460,9 @@ namespace Tarsiege.EditorBuild
         static void CreateVolumeProfile()
         {
             var profile = ScriptableObject.CreateInstance<VolumeProfile>();
-            Forge.CreateAsset(profile, VolumeProfilePath);
+            // Take the return value — see CreateTierAsset. On a re-run the instance passed in is
+            // destroyed and every AddComponent below throws MissingReferenceException.
+            profile = Forge.CreateAsset(profile, VolumeProfilePath);
 
             var tonemap = AddComponent<Tonemapping>(profile);
             tonemap.mode.Override(TonemappingMode.ACES);
@@ -451,7 +527,8 @@ namespace Tarsiege.EditorBuild
         static void CreateStormProfile()
         {
             var profile = ScriptableObject.CreateInstance<VolumeProfile>();
-            Forge.CreateAsset(profile, StormProfilePath);
+            // Take the return value — see CreateTierAsset.
+            profile = Forge.CreateAsset(profile, StormProfilePath);
 
             // HDRP leaned on volumetric fog for storms. URP has none, so the storm reads
             // through grading and vignette instead. NEEDS ART DIRECTION: this is a stand-in.

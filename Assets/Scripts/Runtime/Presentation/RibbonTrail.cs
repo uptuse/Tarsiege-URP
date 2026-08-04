@@ -7,11 +7,18 @@ namespace Tarsiege
     /// <summary>
     /// World-space, advected jet ribbon. One point ring drives a soft envelope and
     /// a coincident additive core, keeping both layers registered as the tail curls.
-    /// The point spine advects only smooth velocities (carrier + decaying exhaust);
-    /// turbulence and sway are BOUNDED DISPLACEMENTS evaluated at build time. An
-    /// earlier model integrated noise velocity and contained the random walk with a
-    /// hard conical clamp — the straight runs and creases of that projection are
-    /// what made the streams read as electricity instead of drapery.
+    /// The point spine advects only smooth velocities (inherited carrier + decaying
+    /// exhaust); turbulence and sway are BOUNDED DISPLACEMENTS evaluated at build
+    /// time. An earlier model integrated noise velocity and contained the random walk
+    /// with a hard conical clamp — the straight runs and creases of that projection
+    /// are what made the streams read as electricity instead of drapery.
+    ///
+    /// Exhaust is LEFT IN THE WORLD: a point inherits the emitter velocity it was
+    /// born with and then sheds it to drag, so it can only ever fall behind the
+    /// nozzle. An earlier model advected every live point by the emitter's CURRENT
+    /// velocity, which inverted the trail under any deceleration — and gravity
+    /// decelerates every climb, so jetting upward drew the stream upward, ahead of
+    /// the player. Never reintroduce a live-velocity term here.
     /// </summary>
     [DefaultExecutionOrder(175)]
     [DisallowMultipleComponent]
@@ -23,6 +30,7 @@ namespace Tarsiege
             public Vector3 worldPos;
             public float birthTime;
             public Vector3 emitVelocity;
+            public Vector3 carrierVelocity;
             public float groundY;
             public uint seed;
         }
@@ -37,20 +45,23 @@ namespace Tarsiege
         [SerializeField] MeshRenderer envelopeRenderer;
         [SerializeField] MeshFilter coreFilter;
         [SerializeField] MeshRenderer coreRenderer;
+        [SerializeField] MeshFilter distortionFilter;
+        [SerializeField] MeshRenderer distortionRenderer;
 
         [Header("Emission")]
-        [SerializeField, Min(8)] int maxPoints = 192;
-        [SerializeField, Min(0.1f)] float lifetime = 5f;
-        [SerializeField, Min(0.001f)] float minVertexDistance = 0.03f;
+        [SerializeField, Min(8)] int maxPoints = 384;
+        [SerializeField, Min(0.1f)] float lifetime = 8f;
+        [SerializeField, Min(0.001f)] float minVertexDistance = 0.06f;
         [SerializeField, Min(0.005f)] float maxInterval = 0.033f;
         [SerializeField, Min(0f)] float exhaustSpeed = 7.5f;
 
         [Header("Advection")]
         [SerializeField, Min(0f)] float buoyancy = 0f;
         [SerializeField, Min(0f)] float drag = 1.35f;
-        // Old points follow this EMA of the carrier rather than the live velocity,
-        // so input jinks ripple down the tail instead of whipping it rigidly.
-        [SerializeField, Min(0.01f)] float carrierSmoothing = 0.5f;
+        // Rate at which a point sheds the emitter velocity it inherited at birth.
+        // Lower = the plume coasts further before the air takes it; it can never
+        // coast faster than the emitter, which is what keeps the trail behind.
+        [SerializeField, Min(0f)] float carrierDrag = 1.6f;
         // Emission positions are EMA-filtered over ~2 frames: pod-gimbal jitter
         // must never be written into the permanent point history. The rendered
         // head is stitched to the exact live nozzle, so nothing visibly lags.
@@ -78,19 +89,36 @@ namespace Tarsiege
         [SerializeField] bool vortexMode;
 
         [Header("Shape")]
-        [SerializeField] float envelopeWidth = 0.51f;
-        [SerializeField] float coreWidth = 0.0825f;
+        [SerializeField] float envelopeWidth = 0.6375f;
+        [SerializeField] float coreWidth = 0.103f;
         [SerializeField, Range(2, 8)] int curveSubdivisions = 6;
         [SerializeField] AnimationCurve widthOverAge = new AnimationCurve(
-            new Keyframe(0f, 0.34f), new Keyframe(0.12f, 0.95f),
+            new Keyframe(0f, 0.15f), new Keyframe(0.05f, 0.34f),
+            new Keyframe(0.12f, 0.95f),
             new Keyframe(0.58f, 1.22f), new Keyframe(1f, 0f));
         [SerializeField] float rollDegrees = 0f;
+
+        [Header("Heat distortion")]
+        [SerializeField] float distortionWidth = 1.8f;
+
+        [Header("Camera proximity fade")]
+        [SerializeField, Min(0f)] float cameraFadeNear = 3f;
+        [SerializeField, Min(0f)] float cameraFadeFar = 8f;
 
         [Header("Spectral dispersion")]
         [SerializeField, Range(0f, 1f)] float rainbowStart = 0.45f;
         [SerializeField, Range(0f, 2f)] float dispersion = 1.05f;
         [SerializeField, Range(0f, 0.25f)] float edgeHueShift = 0.055f;
         [SerializeField] Color teamColor = new Color(0.04f, 0.75f, 1f, 1f);
+
+        // Per-instance, not static: a static would survive the disabled domain
+        // reload and leak a dead camera from one play session into the next.
+        Camera _viewCamera;
+        float _exhaustKick;
+        float _rollPhaseOffset;
+        float _afterburner01;
+        int _lodSubdivisions;
+        bool _lodSkipDisplacement;
 
         Point[] _points;
         Vector3[] _scratchPositions;
@@ -102,13 +130,16 @@ namespace Tarsiege
         Vector3[] _frames;
         Vector3[] _envelopeVertices;
         Vector3[] _coreVertices;
+        Vector3[] _distortionVertices;
         Vector3[] _normals;
         Color[] _envelopeColors;
         Color[] _coreColors;
+        Color[] _distortionColors;
         Vector2[] _uvs;
         int[] _triangles;
         Mesh _envelopeMesh;
         Mesh _coreMesh;
+        Mesh _distortionMesh;
         int _head;
         int _count;
         int _uploadedPointCount = -1;
@@ -118,8 +149,6 @@ namespace Tarsiege
         Vector3 _lastEmitterPosition;
         Vector3 _sourceVelocity;
         Vector3 _exhaustDirection;
-        Vector3 _smoothedCarrier;
-        bool _hasSmoothedCarrier;
         Vector3 _smoothedEmitter;
         bool _hasSmoothedEmitter;
         Vector3 _liveEmitterPosition;
@@ -195,23 +224,47 @@ namespace Tarsiege
             _groundEffect = Mathf.Clamp01(proximity);
         }
 
+        public void SetJerk(float jerkMagnitude)
+        {
+            _exhaustKick = Mathf.Max(_exhaustKick, Mathf.Clamp01(jerkMagnitude / 120f));
+        }
+
+        public void SetRollPhaseOffset(float degrees)
+        {
+            _rollPhaseOffset = degrees;
+        }
+
+        public void SetAfterburner(float intensity)
+        {
+            _afterburner01 = Mathf.Clamp01(intensity);
+        }
+
+        public void ConfigureDistortion(MeshFilter filter, MeshRenderer renderer)
+        {
+            distortionFilter = filter;
+            distortionRenderer = renderer;
+            if (Application.isPlaying) EnsureMeshes();
+        }
+
         /// <summary>Applies the short, tight helical profile used at ski speed.</summary>
         public void ConfigureWingtipVortex()
         {
             vortexMode = true;
-            lifetime = 1.15f;
-            maxPoints = 96;
-            exhaustSpeed = 2.4f;
-            turbulenceAmplitude = 0.20f;
+            lifetime = 1.1f;
+            maxPoints = 128;
+            exhaustSpeed = 3.2f;
+            turbulenceAmplitude = 0.35f;
             turbulenceScale = 1.1f;
             turbulenceEvolve = 0.4f;
-            swayAmplitude = 0.10f;
+            swayAmplitude = 0.18f;
             swayFrequency = 7.5f;
             swayTravel = 9f;
             displacementRamp = 0.25f;
-            carrierSmoothing = 0.22f;
-            envelopeWidth = 0.070f;
-            coreWidth = 0.018f;
+            // A shed vortex loses the wing's speed fast; it is a mark in the air,
+            // not a plume that coasts.
+            carrierDrag = 2.8f;
+            envelopeWidth = 0.18f;
+            coreWidth = 0.045f;
             // One turn, not two: a fast-twisting flat strip strobes every time it
             // sweeps edge-on, which read as flicker at ski speed.
             rollDegrees = 360f;
@@ -226,12 +279,12 @@ namespace Tarsiege
             _renderCount = 0;
             _uploadedPointCount = -1;
             _hasLastEmitterPosition = false;
-            _hasSmoothedCarrier = false;
             _hasSmoothedEmitter = false;
             _liveEmitterValid = false;
             _lastEmitTime = float.NegativeInfinity;
             if (_envelopeMesh != null) _envelopeMesh.Clear(false);
             if (_coreMesh != null) _coreMesh.Clear(false);
+            if (_distortionMesh != null) _distortionMesh.Clear(false);
         }
 
         void Awake()
@@ -255,6 +308,7 @@ namespace Tarsiege
         {
             DestroyMesh(_envelopeMesh);
             DestroyMesh(_coreMesh);
+            DestroyMesh(_distortionMesh);
         }
 
         void LateUpdate()
@@ -272,12 +326,38 @@ namespace Tarsiege
                     1f - Mathf.Exp(-dt / nozzleSmoothing));
             _hasSmoothedEmitter = true;
 
+            if (TryGetViewPosition(out Vector3 lodCamPos))
+            {
+                float lodDistSq = (lodCamPos - emitterPosition).sqrMagnitude;
+                if (lodDistSq > 150f * 150f)
+                {
+                    _lodSubdivisions = 2;
+                    _lodSkipDisplacement = true;
+                }
+                else if (lodDistSq > 50f * 50f)
+                {
+                    _lodSubdivisions = 3;
+                    _lodSkipDisplacement = false;
+                }
+                else
+                {
+                    _lodSubdivisions = curveSubdivisions;
+                    _lodSkipDisplacement = false;
+                }
+            }
+            else
+            {
+                _lodSubdivisions = curveSubdivisions;
+                _lodSkipDisplacement = false;
+            }
+
             RetireExpired(now);
             Advect(now, dt);
             if (_emitting && ShouldEmit(_smoothedEmitter, now))
                 Append(_smoothedEmitter, now);
             BuildMeshes(now);
 
+            _exhaustKick *= Mathf.Exp(-12f * dt);
             _lastEmitterPosition = emitterPosition;
             _hasLastEmitterPosition = true;
         }
@@ -310,10 +390,11 @@ namespace Tarsiege
             {
                 worldPos = worldPosition,
                 birthTime = now,
-                // Carrier motion is applied uniformly during advection. Keeping it
-                // separate from this relative exhaust velocity prevents old points
-                // from decelerating away from the player into hundred-metre scribbles.
-                emitVelocity = _exhaustDirection * exhaustSpeed,
+                // Two velocities, both frozen at birth and both shed to drag: the
+                // nozzle-relative exhaust, and the emitter velocity this puff was
+                // thrown with. Neither is ever refreshed from the live emitter.
+                emitVelocity = _exhaustDirection * (exhaustSpeed * (1f + _exhaustKick * 0.6f)),
+                carrierVelocity = new Vector3(_sourceVelocity.x, _sourceVelocity.y * 0.15f, _sourceVelocity.z),
                 groundY = groundY,
                 seed = HashSequence(_sequence++),
             };
@@ -331,25 +412,17 @@ namespace Tarsiege
         }
 
         /// <summary>
-        /// Spine integration: carrier + decaying exhaust only. All turbulence lives
-        /// in <see cref="Displacement"/>, so the spine stays smooth and bounded
-        /// (relative to the player it converges to nozzle + exhaustSpeed/drag).
+        /// Spine integration: each point coasts on the two velocities it was born
+        /// with, both decaying to drag — nothing here reads the live emitter, which
+        /// is what guarantees the trail trails. All turbulence lives in
+        /// <see cref="Displacement"/>, so the spine stays smooth and bounded.
         /// </summary>
         void Advect(float now, float dt)
         {
             if (dt <= 0f) return;
-            if (!_hasSmoothedCarrier)
-            {
-                _smoothedCarrier = _sourceVelocity;
-                _hasSmoothedCarrier = true;
-            }
-            else
-            {
-                _smoothedCarrier = Vector3.Lerp(_smoothedCarrier, _sourceVelocity,
-                    1f - Mathf.Exp(-dt / Mathf.Max(carrierSmoothing, 0.01f)));
-            }
             if (_count == 0) return;
             float decay = Mathf.Exp(-drag * dt);
+            float carrierDecay = Mathf.Exp(-carrierDrag * dt);
 
             for (int i = 0; i < _count; i++)
             {
@@ -358,22 +431,20 @@ namespace Tarsiege
                 float age01 = Mathf.Clamp01((now - point.birthTime) / lifetime);
                 point.emitVelocity *= decay;
                 point.emitVelocity.y += buoyancy * age01 * dt;
+                point.carrierVelocity *= carrierDecay;
                 float ground01 = 0f;
                 if (!float.IsNegativeInfinity(point.groundY))
                 {
                     float height = point.worldPos.y - point.groundY;
                     ground01 = _groundEffect *
                         (1f - Mathf.Clamp01(height / hugHeight));
-                    point.emitVelocity.y *= Mathf.Exp(
+                    float groundDecay = Mathf.Exp(
                         -groundVerticalDamping * ground01 * dt);
+                    point.emitVelocity.y *= groundDecay;
+                    point.carrierVelocity.y *= groundDecay;
                 }
 
-                // Young points ride the live carrier so the stream stays glued to
-                // the nozzle; old points follow the smoothed average, which is what
-                // turns jinks into arcs that travel down the tail.
-                Vector3 carrier = Vector3.Lerp(
-                    _sourceVelocity, _smoothedCarrier, age01);
-                Vector3 advection = carrier + point.emitVelocity;
+                Vector3 advection = point.carrierVelocity + point.emitVelocity;
                 advection.y *= Mathf.Lerp(1f, 0.08f, ground01);
                 point.worldPos += advection * dt;
                 if (ground01 > 0f)
@@ -451,7 +522,9 @@ namespace Tarsiege
                 displacement = Vector3.Lerp(
                     displacement, horizontal * groundCurlBoost, ground01);
             }
-            return displacement * amp;
+            // Afterburner: exhaust goes laminar — suppress turbulence
+            float laminar = 1f - _afterburner01 * 0.7f;
+            return displacement * amp * laminar;
         }
 
         /// <summary>
@@ -474,7 +547,8 @@ namespace Tarsiege
                         (point.worldPos.y - point.groundY) / hugHeight));
                 Vector3 tangent = PointTangent(i, fallbackTangent);
                 Vector3 position = point.worldPos +
-                    Displacement(point, now, tangent, ground01);
+                    (_lodSkipDisplacement ? Vector3.zero
+                        : Displacement(point, now, tangent, ground01));
                 if (ground01 > 0f)
                     position.y = Mathf.Max(
                         position.y, point.groundY + groundClearance);
@@ -507,7 +581,7 @@ namespace Tarsiege
                     tangent, tangentLimit);
             }
 
-            int subdivisions = Mathf.Max(2, curveSubdivisions);
+            int subdivisions = Mathf.Max(2, _lodSubdivisions);
             int write = 0;
             for (int i = 0; i < spineCount - 1; i++)
             {
@@ -535,6 +609,7 @@ namespace Tarsiege
                 {
                     _envelopeMesh.Clear(false);
                     _coreMesh.Clear(false);
+                    if (_distortionMesh != null) _distortionMesh.Clear(false);
                     _uploadedPointCount = _count;
                 }
                 return;
@@ -562,6 +637,16 @@ namespace Tarsiege
                 firstFrame = Vector3.ProjectOnPlane(Vector3.up, _tangents[0]);
             _frames[0] = firstFrame.normalized;
 
+            // A flat strip left in the world goes edge-on and vanishes. Untwisted
+            // ribbons therefore billboard to the viewer; only the rolled vortex
+            // profile needs the transported frame, whose twist is the whole point.
+            Vector3 viewPosition = Vector3.zero;
+            bool hasView = TryGetViewPosition(out viewPosition);
+            bool viewAligned = Mathf.Abs(rollDegrees) <= 0.001f && hasView;
+            float fadeNearSq = cameraFadeNear * cameraFadeNear;
+            float fadeFarSq = cameraFadeFar * cameraFadeFar;
+            float fadeRangeSq = Mathf.Max(fadeFarSq - fadeNearSq, 0.0001f);
+
             float traveled = 0f;
             Bounds bounds = new Bounds(
                 worldToLocal.MultiplyPoint3x4(_renderPositions[0]), Vector3.zero);
@@ -584,8 +669,16 @@ namespace Tarsiege
                     (now - _renderBirthTimes[i]) / lifetime);
                 Vector3 across = Mathf.Abs(rollDegrees) > 0.001f
                     ? Quaternion.AngleAxis(
-                        rollDegrees * age01, _tangents[i]) * _frames[i]
+                        rollDegrees * age01 + _rollPhaseOffset,
+                        _tangents[i]) * _frames[i]
                     : _frames[i];
+                if (viewAligned)
+                {
+                    Vector3 billboard = Vector3.Cross(
+                        _tangents[i], pointPosition - viewPosition);
+                    if (billboard.sqrMagnitude > 0.000001f)
+                        across = billboard.normalized;
+                }
                 Vector3 normal = Vector3.Cross(_tangents[i], across).normalized;
                 float width = Mathf.Max(0f, widthOverAge.Evaluate(age01));
                 float arc01 = traveled / totalLength;
@@ -605,7 +698,25 @@ namespace Tarsiege
                 _normals[vertex] = _normals[vertex + 1] = localNormal;
                 _uvs[vertex] = new Vector2(arc01, 0f);
                 _uvs[vertex + 1] = new Vector2(arc01, 1f);
-                WriteColors(vertex, arc01, age01, now);
+                float cameraFade = 1f;
+                if (hasView)
+                {
+                    float sqDist = (pointPosition - viewPosition).sqrMagnitude;
+                    cameraFade = Mathf.Clamp01((sqDist - fadeNearSq) / fadeRangeSq);
+                    cameraFade = cameraFade * cameraFade * (3f - 2f * cameraFade);
+                }
+                if (_distortionMesh != null)
+                {
+                    Vector3 distOffset = across * (distortionWidth * width * 0.5f);
+                    _distortionVertices[vertex] = worldToLocal.MultiplyPoint3x4(
+                        pointPosition - distOffset);
+                    _distortionVertices[vertex + 1] = worldToLocal.MultiplyPoint3x4(
+                        pointPosition + distOffset);
+                    float distAlpha = Mathf.Pow(1f - age01, 2f) * cameraFade;
+                    _distortionColors[vertex] = new Color(1f, 1f, 1f, distAlpha);
+                    _distortionColors[vertex + 1] = new Color(1f, 1f, 1f, distAlpha);
+                }
+                WriteColors(vertex, arc01, age01, now, cameraFade);
                 bounds.Encapsulate(_envelopeVertices[vertex]);
                 bounds.Encapsulate(_envelopeVertices[vertex + 1]);
             }
@@ -614,47 +725,53 @@ namespace Tarsiege
             bool pointCountChanged = _uploadedPointCount != _renderCount;
             if (pointCountChanged)
             {
-                // Unity validates every retained channel when vertexCount changes.
-                // Drop the previous frame's larger index/normal/color buffers first,
-                // then upload the new coherent set below.
                 _envelopeMesh.Clear(false);
                 _coreMesh.Clear(false);
+                if (_distortionMesh != null) _distortionMesh.Clear(false);
             }
             UploadLayer(_envelopeMesh, _envelopeVertices, _envelopeColors, bounds);
             UploadLayer(_coreMesh, _coreVertices, _coreColors, bounds);
+            if (_distortionMesh != null)
+                UploadLayer(_distortionMesh, _distortionVertices, _distortionColors, bounds);
 
             if (pointCountChanged)
             {
                 int triangleCount = (_renderCount - 1) * 6;
                 _envelopeMesh.SetTriangles(_triangles, 0, triangleCount, 0, false);
                 _coreMesh.SetTriangles(_triangles, 0, triangleCount, 0, false);
+                if (_distortionMesh != null)
+                    _distortionMesh.SetTriangles(_triangles, 0, triangleCount, 0, false);
                 _uploadedPointCount = _renderCount;
             }
         }
 
-        void WriteColors(int vertex, float arc01, float age01, float now)
+        void WriteColors(int vertex, float arc01, float age01, float now, float cameraFade = 1f)
         {
-            float rainbow01 = Smoothstep(rainbowStart, 1f, _speed01);
-            float travel = now * 0.06f * rainbow01;
-            float hue = Mathf.Repeat(_teamHue +
-                (arc01 + travel) * dispersion * rainbow01, 1f);
-            float opposingShift = edgeHueShift * rainbow01;
-            // Saturation caps at 0.85: full saturation turned the dispersion bands
-            // into neon stripes; just under full reads as spectral sheen.
-            float saturation = Mathf.Lerp(_teamSaturation, 0.85f, rainbow01);
-            Color left = Color.HSVToRGB(Mathf.Repeat(hue - opposingShift, 1f),
-                saturation, _teamValue);
-            Color right = Color.HSVToRGB(Mathf.Repeat(hue + opposingShift, 1f),
-                saturation, _teamValue);
+            Color baseColor = teamColor;
+            float atmosphericBlend = Smoothstep(0.35f, 0.85f, age01);
+            Color atmospheric = new Color(0.72f, 0.78f, 0.88f);
+            baseColor = Color.Lerp(baseColor, atmospheric, atmosphericBlend);
+
             float fade = 1f - age01;
-            float envelopeAlpha = Mathf.Pow(fade, 1.25f) * 0.78f;
-            // The white-hot filament exists only in the fresh exhaust; a full-length
-            // bright core line is the single strongest "electric arc" cue.
+            float envelopeAlpha = Mathf.Pow(fade, 1.25f) *
+                Mathf.Lerp(0.78f, 0.92f, _speed01);
             float coreAlpha = Mathf.Pow(fade, 2.6f);
-            _envelopeColors[vertex] = WithAlpha(left, envelopeAlpha);
-            _envelopeColors[vertex + 1] = WithAlpha(right, envelopeAlpha);
-            _coreColors[vertex] = WithAlpha(Color.Lerp(left, Color.white, 0.42f), coreAlpha);
-            _coreColors[vertex + 1] = WithAlpha(Color.Lerp(right, Color.white, 0.42f), coreAlpha);
+            float altitude01 = 1f - _groundEffect;
+            float coreWhiten = Mathf.Lerp(0.42f, 0.68f, altitude01 * _speed01);
+
+            // Afterburner overdrive: fresh exhaust goes white-hot, core blooms HDR
+            float burnCore = _afterburner01 * Mathf.Pow(fade, 1.5f);
+            coreWhiten = Mathf.Lerp(coreWhiten, 1f, burnCore);
+            coreAlpha *= 1f + burnCore * 2.5f;
+            envelopeAlpha *= 1f + burnCore * 0.4f;
+
+            envelopeAlpha *= cameraFade;
+            coreAlpha *= cameraFade;
+            _envelopeColors[vertex] = WithAlpha(baseColor, envelopeAlpha);
+            _envelopeColors[vertex + 1] = WithAlpha(baseColor, envelopeAlpha);
+            Color coreColor = Color.Lerp(baseColor, Color.white, coreWhiten);
+            _coreColors[vertex] = WithAlpha(coreColor, coreAlpha);
+            _coreColors[vertex + 1] = WithAlpha(coreColor, coreAlpha);
         }
 
         void UploadLayer(Mesh mesh, Vector3[] vertices, Color[] colors, Bounds bounds)
@@ -687,9 +804,11 @@ namespace Tarsiege
                 int vertexCapacity = renderCapacity * 2;
                 _envelopeVertices = new Vector3[vertexCapacity];
                 _coreVertices = new Vector3[vertexCapacity];
+                _distortionVertices = new Vector3[vertexCapacity];
                 _normals = new Vector3[vertexCapacity];
                 _envelopeColors = new Color[vertexCapacity];
                 _coreColors = new Color[vertexCapacity];
+                _distortionColors = new Color[vertexCapacity];
                 _uvs = new Vector2[vertexCapacity];
                 _triangles = new int[(renderCapacity - 1) * 6];
                 for (int i = 0; i < renderCapacity - 1; i++)
@@ -716,6 +835,11 @@ namespace Tarsiege
                 _coreMesh = NewMesh(name + "_Core");
                 if (coreFilter != null) coreFilter.sharedMesh = _coreMesh;
             }
+            if (_distortionMesh == null && distortionFilter != null)
+            {
+                _distortionMesh = NewMesh(name + "_Distortion");
+                distortionFilter.sharedMesh = _distortionMesh;
+            }
         }
 
         Mesh NewMesh(string meshName)
@@ -723,6 +847,18 @@ namespace Tarsiege
             var mesh = new Mesh { name = meshName };
             mesh.MarkDynamic();
             return mesh;
+        }
+
+        bool TryGetViewPosition(out Vector3 position)
+        {
+            if (_viewCamera == null) _viewCamera = Camera.main;
+            if (_viewCamera == null)
+            {
+                position = Vector3.zero;
+                return false;
+            }
+            position = _viewCamera.transform.position;
+            return true;
         }
 
         Point LastPoint() => PointAt(_count - 1);
