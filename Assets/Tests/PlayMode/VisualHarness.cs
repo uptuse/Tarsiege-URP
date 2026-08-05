@@ -2,6 +2,8 @@ using System.Collections;
 using System.IO;
 using System.Text;
 using NUnit.Framework;
+using Tarsiege.Networking;
+using Tarsiege.SimulationUnity;
 using Unity.Cinemachine;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -40,6 +42,42 @@ namespace Tarsiege.Tests
         PlayerAvatar _avatar;
         CameraModeController _mode;
         CinemachineBrain _brain;
+
+        /// <summary>
+        /// Since manifest closure step 3 the sandbox scene IS a bound simulation session,
+        /// and the process permits exactly one serial host. This harness loads that scene,
+        /// so it owns putting the world back: leaving the session up made PhaseC1 and the
+        /// vehicle/world-query fixtures fail for something the harness did. The three
+        /// assertions below are the tripwire — a future leak fails HERE rather than
+        /// somewhere downstream in a test that did nothing wrong.
+        /// </summary>
+        [UnityTearDown]
+        public IEnumerator TearDown()
+        {
+            _avatar = null;
+            _mode = null;
+            _brain = null;
+
+            SandboxSimulationSessionInstaller.Teardown();
+            if (SimulationHostBootstrap.Instance != null)
+                Object.DestroyImmediate(SimulationHostBootstrap.Instance.gameObject);
+
+            Scene sandbox = SceneManager.GetSceneByName(SceneName);
+            if (sandbox.IsValid() && sandbox.isLoaded)
+            {
+                SceneManager.SetActiveScene(
+                    SceneManager.CreateScene("HarnessTeardown" + Time.frameCount));
+                yield return SceneManager.UnloadSceneAsync(sandbox);
+            }
+            yield return null;
+
+            Assert.That(SimulationHost.IsBoundInProcess, Is.False,
+                "the harness left a serial SimulationHost bound in the process");
+            Assert.That(SimulationHostBootstrap.Instance, Is.Null,
+                "the harness left a live SimulationHostBootstrap behind");
+            Assert.That(SandboxSimulationSessionInstaller.Bootstrap, Is.Null,
+                "the harness left the installer's static host handle set");
+        }
 
         [UnityTest]
         public IEnumerator CameraModes_CaptureFramingAndVisibility()

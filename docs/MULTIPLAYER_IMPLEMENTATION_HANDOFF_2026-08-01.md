@@ -826,6 +826,129 @@ editor is open; it is scene-destructive) — the sandbox play-through claim is
 UNVERIFIED, and with the session now binding, `OfflineBotDirector` is expected to stand
 down in favour of `AvatarGameplaySystem`.
 
+**Step 3 attempt 3 — STOP 2's diagnosis was WRONG, and the corrected one is a design
+question (2026-08-05).** The coordinator authorized a third attempt on the stated
+hypothesis (a leaked `SimulationHostBootstrap.Instance` surviving scene unload).
+Implemented exactly as directed: `SandboxSimulationSessionInstaller.OnDestroy` now nulls
+both statics synchronously before the deferred `Destroy`, a new
+`SandboxSimulationSessionInstaller.Teardown()` tears the composition down with
+`DestroyImmediate` so the next line sees a clean world, and the fixture's teardown
+destroys every installer component, calls `Teardown()`, force-destroys any surviving
+bootstrap, unloads the sandbox, and then **asserts both statics are null by name** so a
+future leak fails in the fixture that caused it.
+
+**The hypothesis is disproven.** Those teardown assertions PASS — the fixture provably
+leaves the world clean — and the same 10 tests are still red (job
+`011cf619009846a29ef518172e2bddd6`, PlayMode 54 / 43 / 11). The real cause is not
+isolation, it is the product change itself:
+`Assets/Tests/PlayMode/DemoLoopTests.cs:58` loads `TarsiegeSandbox` and plays the full
+menu→play→death→respawn→replay loop, and `VisualHarness.cs:52` loads it too. **Any code
+that loads the shipping scene now gets a bound simulation session**, because that is
+precisely what deliverable 1 put in the scene. `DemoLoopTests` runs alphabetically before
+`PhaseC1…`, passes, and leaves a live session behind; everything after it inherits one.
+The failures are the honest consequence: `PhaseC1…` composes a second host
+("A process may bind exactly one serial `SimulationHost`" — `SimulationHost.cs:114`, a
+process-level static, NOT the bootstrap singleton I was sent after), and
+`VehicleRespawn`/`VisualHarness`/`WorldQuerySharedScene` hit "GroundProbe has no
+ISimWorldQuery binding" because `RespawnManager.cs:111` branches on whether a bootstrap
+exists.
+
+So the open question is a DESIGN one, and it is not mine to rule on: **when may the
+shipping scene compose a session?** Three shapes, none of them free — (a) compose only
+when the world actually begins play (`GameBootstrap.BeginPlay`/`PlayStarted`) rather than
+when the scene deserializes, which does not obviously help since `DemoLoopTests` and
+`VisualHarness` DO begin play; (b) make every scene-loading fixture tear the session down,
+which spreads the burden across tests that predate this feature and one of which
+(`PhaseC1…`) is protected; (c) accept that a loaded sandbox owns the process's one host
+and rewrite those tests to compose against it instead of beside it — arguably the honest
+end state, since after this step "the sandbox scene" and "a bound session" are the same
+thing. **PlayMode remains REGRESSED and must not be called green.** No fourth attempt
+was made.
+
+*Coordinator item 5 — forge durability and smoke, both CLOSED and both green.* A full
+`ForgeScene` rebuild-from-empty (in-editor via `PipelineSteps.RunOne`; `forge.sh` refuses
+with the editor open) leaves `scene_durability` clean with
+**`sandbox_simulation_session`: 1** — the installer survives a re-forge, so the chaining
+added in `SceneForge.CreateFeatureSystems` works and this is not a scene edit that lives
+until the next rebuild. The chained `ForgeColliderIdentity` restored all **623** stamps
+and the generated table came back **byte-identical**
+(`15c6ca9b51c2c8c83a7ff42edf63a3bc`) — a stronger determinism result than F2's, because
+this time the scene was rebuilt from empty and the ids still landed on the same values.
+`RunSmoke` in-editor: **Ok**, console 0 errors and 0 warnings afterwards. EditMode
+re-run AFTER the rebuild: **454 / 423 / 30 / 1**, job `124df95178be484c81bb7c7682c2db56`,
+reddiff still exactly the inherited baseline (24 blessed + the same 6 unblessed).
+
+*On the OfflineBotDirector stand-down delta:* not observable from `RunSmoke`, which does
+not play. The real evidence is that `DemoLoopTests.MenuPlayDeathRespawnReturnReplay`
+PASSES with the installer live — the sandbox still boots and plays the full loop with a
+bound session — and that the new `TheShippingSceneBindsTheProductionBundleAndTicks`
+passes against the real scene. A human play-through is still owed.
+
+**Step 3 attempt 4 — fixture-hygiene ruling APPLIED; the 10 victims are green, two
+order-dependent fixtures were exposed (2026-08-05).** Coordinator ruling on the design
+question: **option (b), narrowed**. The scene composition stays (after step 3 "the
+sandbox scene" and "a bound session" are the same thing — that was the point) and the
+one-serial-host process invariant stays; therefore the burden falls on **fixtures that
+load the shipping scene and walk away**. Option (c) rejected — the protected fixtures
+are the invariant's proof and must not be rewritten to tolerate a pre-existing host.
+Option (a) rejected — restricting when the scene composes would make it not-bind in
+exactly the cases it was built to bind.
+
+*Applied.* `SimulationHost.IsBoundInProcess` (new public static read of the existing
+`s_BoundHost`) so a fixture can assert the process invariant BY NAME instead of leaving
+the next fixture to discover it by throwing. `DemoLoopTests` (was a plain `[TearDown]`,
+now `[UnityTearDown]`) and `VisualHarness` (had NO teardown at all) each now tear down
+the session they caused — `SandboxSimulationSessionInstaller.Teardown()`, force-destroy
+any surviving bootstrap, fresh active scene, `UnloadSceneAsync` the sandbox — and then
+assert all three statics are clear. Inlined in both rather than shared: this suite
+deliberately has no test-helper library and one was not invented here. No protected file
+was touched; the victims recover purely from upstream hygiene.
+
+*Result.* PlayMode **54 / 51 / 3**, job `505e78bc5a244780aa04f8c9ef6aff23` (identical
+run `84387949994a45818b937b1ef4aef7e0`). **All ten victims are GREEN** — `PhaseC1…` ×3,
+`VehicleRespawnPlayModeTests` ×4, `VisualHarness` ×2, `WorldQuerySharedSceneTests` ×1 —
+along with all four shipping-scene tests and `DemoLoopTests`.
+
+*Two fixtures newly red, and they are NOT collateral — they are a latent order
+dependency this hygiene exposed.* `FlagLockPresentationPlayModeTests.ShieldRaisesAnd
+CollapsesWithPowerAcrossEveryPart` and `…ShieldPreservesPerPartAlphaFromTheMaterial`,
+deterministic across two consecutive runs. That fixture's own `SetUp` documents its
+dependence in prose — it parks "a RespawnManager an earlier scene-loading fixture left
+behind" and disables "the sandbox's own Alpha and Beta flags" that "a scene-loading
+fixture leaves registered". It was green **because** `DemoLoopTests` leaked the sandbox
+scene into it; with the leak gone its world is the bare test scene and the shield never
+raises. Per the standing rule — never fix unrelated failures drive-by — it was NOT
+touched, NOT blessed, and no `expected-failures.tsv` row was added. It needs a fixture
+that builds its own world, and that is a separate, self-contained job.
+
+*Coordinator item 3 — canonical batch, editor genuinely closed.* The editor was exited
+via `EditorApplication.Exit(0)` and absence verified with `pgrep` BEFORE the run (the
+known trap is `forge.sh` refusing against a live editor and still printing a pass line).
+The lease read `free` after the editor exited and was re-`ensure`d under the same lane
+owner, never stolen. `Tools/forge.sh --force ForgeScene RunSmoke`: **exit 0**, one boot,
+`ForgeScene` 1902 ms + `RunSmoke` 439 ms, both `ok: true, skipped: false`, `stamped:
+["ForgeScene"]`, log `RunSteps-20260805-193512.log`. `[Smoke] ALL CHECKS PASSED`, 169
+`[Smoke] OK` lines, no error in the log but the usual headless licensing notice.
+`scene_durability` **clean** with `sandbox_simulation_session: 1` and
+`stable_collider_identity: 623`, and the generated table is still
+**`15c6ca9b51c2c8c83a7ff42edf63a3bc`** after a batch rebuild-from-empty — the collider
+ids are now proven stable across an in-editor re-forge, a full in-editor rebuild, and a
+cold batch rebuild.
+
+*Gates at this tree.* EditMode **454 / 423 / 30 / 1**, job
+`4e8df1f9604042c1839e188b97872f27`, reddiff still exactly the inherited baseline (24
+blessed + the same 6 unblessed; the `SimulationHost` edit moved nothing). A2: seven rules
+ZERO, **A2-006 still red at the SAME fingerprint `c89aff4d6b09354c ->
+8174119ecb1e4f8a`** — the new public property is not a const and did not move it further.
+Roslyn ratchet: the same 2 pre-existing user-WIP `Time.time` findings, nothing new.
+
+*Two named residuals carried forward.* (1) **A human play-through of the bound sandbox
+is still owed** — R7 item 4: live bot combat exercising `ConvertOrThrow` over registered
+dynamics, which no automated gate here covers. (2) **A2-006 is red awaiting the staged
+v4 ritual**; it is an honest finding, not a defect to work around, and nothing in this
+lane may touch goldens, `protocol-history.tsv` or `SimulationProtocol.Version` until that
+ritual runs.
+
 *Named residuals.* A backend composed without a registry registers nothing and cannot
 tell that apart from having nothing to register. A collider destroyed under a live
 registration leaves an unreachable stale entry. The installer was added to the live

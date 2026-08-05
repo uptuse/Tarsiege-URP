@@ -1,6 +1,8 @@
 using System.Collections;
 using System.IO;
 using NUnit.Framework;
+using Tarsiege.Networking;
+using Tarsiege.SimulationUnity;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
@@ -31,8 +33,8 @@ namespace Tarsiege.Tests
             ProfileStore.ResetCache();
         }
 
-        [TearDown]
-        public void TearDown()
+        [UnityTearDown]
+        public IEnumerator TearDown()
         {
             // PlayMode tests share one play session and this test leaves the sandbox
             // scene loaded. Anything with a bound GroundProbe MUST NOT survive into
@@ -44,6 +46,32 @@ namespace Tarsiege.Tests
                 if (avatar != null) Object.DestroyImmediate(avatar.gameObject);
             if (OfflineBotDirector.Instance != null)
                 Object.DestroyImmediate(OfflineBotDirector.Instance.gameObject);
+
+            // Since manifest closure step 3 the sandbox scene IS a bound simulation
+            // session, and the process permits exactly one serial host. A fixture that
+            // loads the shipping scene therefore owns tearing it down; leaving it up
+            // made PhaseC1 and six other fixtures fail for something this test did.
+            // (Inlined rather than shared: this suite deliberately has no test helper
+            // library, and one is not being invented here.)
+            SandboxSimulationSessionInstaller.Teardown();
+            if (SimulationHostBootstrap.Instance != null)
+                Object.DestroyImmediate(SimulationHostBootstrap.Instance.gameObject);
+
+            Scene sandbox = SceneManager.GetSceneByName("TarsiegeSandbox");
+            if (sandbox.IsValid() && sandbox.isLoaded)
+            {
+                SceneManager.SetActiveScene(
+                    SceneManager.CreateScene("DemoLoopTeardown" + Time.frameCount));
+                yield return SceneManager.UnloadSceneAsync(sandbox);
+            }
+            yield return null;
+
+            Assert.That(SimulationHost.IsBoundInProcess, Is.False,
+                "this fixture left a serial SimulationHost bound in the process");
+            Assert.That(SimulationHostBootstrap.Instance, Is.Null,
+                "this fixture left a live SimulationHostBootstrap behind");
+            Assert.That(SandboxSimulationSessionInstaller.Bootstrap, Is.Null,
+                "this fixture left the installer's static host handle set");
 
             SettingsStore.OverridePath = null;
             ProfileStore.OverridePath = null;

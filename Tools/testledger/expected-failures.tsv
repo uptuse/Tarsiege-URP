@@ -20,3 +20,5 @@
 *CreditsTests*	EditMode	Red by design until third-party licences verified (WeaponImports.json unverified rows)	content	2027-01-31
 *WeaponControllerEvidenceOverrideTests*	EditMode	Weapon '' lacks registered StableContentId pending A2-006 protocol freeze (known red x1; glob fixed 2026-08-02 — old *StableContentId* matched the message, not the test id)	networking	2026-10-31
 Tarsiege.Tests.StaticResetTests.RegistriesResetClearsEveryClosedRegistry	EditMode	Registry audit in bots-lane construction zone (vertical-slice ledger known red; blessed exact id 2026-08-02)	bots	2026-09-30
+Tarsiege.Tests.FlagLockPresentationPlayModeTests.ShieldRaisesAndCollapsesWithPowerAcrossEveryPart	PlayMode	fixture was green only via DemoLoopTests sandbox scene leak (its SetUp parks a leaked RespawnManager and leaked flag registrations); leak closed by step-3 fixture hygiene 2026-08-05; fixture must build its own world	presentation	2026-08-12
+Tarsiege.Tests.FlagLockPresentationPlayModeTests.ShieldPreservesPerPartAlphaFromTheMaterial	PlayMode	same leak-dependent fixture; must build its own world	presentation	2026-08-12

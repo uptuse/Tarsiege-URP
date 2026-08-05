@@ -145,3 +145,33 @@ instance `Tarsiege-URP@47449e40`.
    starting population, not just its geometry. It cannot be answered before the per-entity late-join
    policy says what a joiner is told about entities that already exist, and it must be answered
    before step 4's connection-approval comparison treats the hash as authoritative.
+
+## Demo-path re-sequencing — 2026-08-05 (user direction)
+
+The user re-prioritized: **fastest path to a playable demo with friends**; the remaining phases
+continue afterwards at lower priority. Nothing is cancelled — deferred items keep their queue
+rows and their preconditions; they are re-ordered, not weakened. Coordinator: Claude Fable
+(session lease `claude-fable-multiplayer`); Opus-tier executors; frontier tier reserved for
+adversarial review seats and D-3/D-4 per the handoff's ratified routing.
+
+**Demo path, in order:**
+
+1. Finish manifest step 3 (in flight 2026-08-05: fixture-hygiene fix + canonical batch
+   ForgeScene/RunSmoke evidence), then the staged v3→4 bump (`apply-v4-history.sh`, user
+   keystroke — frontier-reviewed R5/R6, identity constants joined the locked surface).
+2. **Step-4-minimal:** connection approval compares `SimulationProtocol.Version` ONLY. The
+   content-hash comparison is deferred with items 7/8 + step 5 — the hash is not §C8-complete
+   and MUST NOT gate a live connection yet. [AR] required only if the approval payload/wire
+   surface moves.
+3. **DEMO GATE:** produce builds (mac/ per convention), run a real two-instance host/join
+   playtest of the bound sandbox (live bot combat exercising the dynamic-collider path — the
+   R7 item-4 evidence), fix what breaks. Exit = two clients complete a CTF loop without a
+   latched fatal. This gate outranks C5 polish: server-authoritative play without prediction
+   is acceptable demo quality at LAN/low ping.
+4. **C5** (projectile/death deterministic migration, `docs/proposed/phase-c5/MIGRATION_PLAN.md`).
+5. **D ingress + B2/D prediction** (net feel; frontier escalation for D-3/D-4).
+
+**Deferred (recorded, not cancelled):** step 5 player-field audit; full hash gating at
+connection approval (items 7/8 are its preconditions and travel with it); C6 analyzer
+graduation (the divergence harness half rides with B2/D when prediction starts);
+StructureShatter hardening (queue row 4); E/F/G scale/strip/release evidence (queue row 6).

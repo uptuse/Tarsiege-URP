@@ -54,6 +54,15 @@ namespace Tarsiege.SimulationUnity
         [SimField(SimFieldClass.DerivedCache)]
         static SimulationHost s_BoundHost;
 
+        /// <summary>
+        /// Whether ANY serial host is currently bound in this process. Exposed so a test
+        /// fixture that loads the shipping scene can assert, by name, that it left the
+        /// world as it found it — the alternative is that the next fixture discovers the
+        /// leak by throwing "A process may bind exactly one serial SimulationHost" and
+        /// the failure lands on innocent code.
+        /// </summary>
+        public static bool IsBoundInProcess => s_BoundHost != null;
+
         public SimPipeline Pipeline => _pipeline;
         public SimCommandQueue Commands => _commands;
         public SimContextFactory Contexts => _contexts;
