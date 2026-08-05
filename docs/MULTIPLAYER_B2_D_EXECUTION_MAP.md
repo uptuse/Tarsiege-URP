@@ -1031,6 +1031,19 @@ One holder at a time (§G2). Each row is exactly one `protocol-history.tsv` appe
 > Bumps are executed via the staged-script pattern (see the handoff doc:
 > `apply-c4-freeze.sh` / `apply-v3-history.sh` precedents).
 
+> **Renumbered again 2026-08-05 (ADR-0007, dynamic collider and scene-entity identity).**
+> Version 4 was consumed before Phase D began: the scene-authored entity namespace
+> (bit 49) and the collider-id space partition (bit 31) constants joined the surface,
+> and compile-time constants in `Assets/Scripts/Simulation` ARE surface atoms
+> (protocol-history row 4, staged by `apply-v4-history.sh`). **Every slot in the table
+> below shifts +1 again** — read D-0 as 4 → 5, D-1 as 5 → 6, D-3 as 6 → 7, D-4 as
+> 7 → 8, D-6 as 8 → 9, D-5 as 9 → 10, and D-9 as 10 → 11. The original rows are left
+> as written on purpose: silently renumbering them would destroy the evidence that the
+> reservation moved, and an executor must trust this annotation over the table's own
+> numbers. The general lesson, worth more than the arithmetic: a slot reservation is a
+> forecast, not a booking — any change that adds a constant to the Simulation assembly
+> spends a version, whether or not a byte moves on the wire.
+
 | Slot | Bundle | Version | What moves the surface |
 |:-:|---|:-:|---|
 | 1 | **D-0** | 3 → 4 | `SimDiagnosticCode` — a protocol-visible enum |

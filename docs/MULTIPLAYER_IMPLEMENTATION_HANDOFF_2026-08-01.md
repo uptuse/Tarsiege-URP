@@ -949,6 +949,69 @@ v4 ritual**; it is an honest finding, not a defect to work around, and nothing i
 lane may touch goldens, `protocol-history.tsv` or `SimulationProtocol.Version` until that
 ritual runs.
 
+**Protocol v4 STAGED, not applied (2026-08-05).** Resolves the A2-006 STOP above per the
+frontier reviewer's binding transaction shape (R5/R6). The append itself is the user's
+keystroke; nothing in this lane touched `protocol-history.tsv` or the goldens.
+
+*Agent-side, exactly two lines:* `SimulationPrimitives.cs:219` `Version = 3` → `4`, and
+the pin in `Assets/Tests/EditMode/Networking/TarsiegeProtocolTests.cs` `Is.EqualTo(3)` →
+`(4)` in the same change — `TarsiegeProtocol.Version` aliases
+`SimulationProtocol.Version`, so one bump moves both and one pin edit covers it. The pin's
+comment now records what row 4 is for.
+
+*`Tools/session/apply-v4-history.sh`* mirrors `apply-v3-history.sh` structurally: `set -u`,
+`--check` mode, `void()` exiting 2, the same four numbered sections. Freshness pin =
+`git diff --name-only` vs **BASE_COMMIT `76e59d0`** plus untracked, against an
+ALLOWED_PATHS set holding ONLY this stretch's five files; anything else is `void`, exit 2,
+zero writes. Preconditions: `Version = 4;`, the three exact const declarations
+(`SceneAuthoredNamespace = 1UL << 49`, `LifecycleBit = 1U << 31`,
+`ForgeMask = LifecycleBit - 1U`), golden sha pinned at
+`7ec064c4b13009f4c582f72c9a00c57fb8037ceb85f358239be7e12f4ff24d4c`, last history row
+`== 3`. **The v4 fingerprint is computed under the operator's hand** at run time via
+`--print-fingerprint`; the v3-era value appears NOWHERE in the script, because it was
+computed at `Version = 3` and the Version const is itself a surface atom — the true v4
+fingerprint is **`94dafcc9f1aa41ea`**, and it differs, which is the whole reason the stale
+value must not be written down anywhere. Post-append the script re-runs the full checker
+and exits 1 unless A2-005 and A2-006 are both 0.
+
+*Void path PROVEN, twice, one planted and one real.* Planted: an untracked
+`Tools/session/void-probe-unreviewed.txt` → both `--check` and the apply path returned
+`{"verdict":"void", …}` exit 2, and the history file's sha256 was **byte-identical before
+and after** (`c68fe941926bda57…`) — zero writes on the refusal path. Real: the PlayMode
+runs rewrote two committed screenshot binaries
+(`Assets/Screenshots/JetpackPhase4/phase4_{left,right}_carve.png`, 381394→392970 and
+299816→296449 bytes), and the pin voided on them unprompted. That is the mechanism doing
+its job on drift nobody planted — **but it means the script will refuse until those two
+files are restored** (`git checkout -- <the two paths>`) or `TARSIEGE_V4_BASE` is
+re-pointed at a commit that includes them. Before they were dirtied, `--check` was green:
+`{"verdict":"ready","protocol_version":4,"surface_fingerprint":"94dafcc9f1aa41ea",…}`.
+
+*Verification at this tree.* EditMode **454 / 423 / 30 / 1**, job
+`1c3917fa71e5489ca29383b01583f7c9` —
+`TarsiegeProtocolTests.CompatibilityVersions_ArePositiveAndPinned` **fired and PASSED** on
+the moved pin (confirmed per-test, not inferred from a green total), reddiff the inherited
+baseline (24 blessed + 6 unblessed). PlayMode **54 / 51 / 3**, job
+`859542489efe4b59bfee31343e2779a9` — 2 now-blessed FlagLock + the inherited
+`Jetpack_GroundedHold_LiftsOffQuickly`. A2 shows the single expected pre-append finding, in
+exactly the v3 staged shape: *"the surface changed and the version moved to 4, but the
+golden vectors are byte-identical — §C6 requires vectors for the new schema"* — which is
+precisely what the appended row's note answers, as row 3 did before it. All other seven
+rules ZERO. Roslyn ratchet unchanged (the same 2 pre-existing user-WIP `Time.time`
+findings). Editor was opened for the suites and is **CLOSED** again; lease re-ensured under
+`claude-fable-multiplayer`, never stolen. No commits.
+
+*`docs/MULTIPLAYER_B2_D_EXECUTION_MAP.md` §5 renumbered again* in the established
+2026-08-02 note style: v4 is consumed before Phase D begins, so **every slot shifts +1**
+(D-0 now 4 → 5 … D-9 now 10 → 11). The original rows are deliberately NOT rewritten —
+silently renumbering them would destroy the evidence that the reservation moved — and the
+note states the general lesson: a slot reservation is a forecast, not a booking, and any
+change that adds a constant to the Simulation assembly spends a version whether or not a
+byte moves on the wire.
+
+*Ordering note:* this record's older "Then: StructureShatter → C5 → C6 → B2" line is
+SUPERSEDED by `docs/MULTIPLAYER_PARALLEL_BOARD.md` § "Demo-path re-sequencing —
+2026-08-05 (user direction)". Read that section, not the line below.
+
 *Named residuals.* A backend composed without a registry registers nothing and cannot
 tell that apart from having nothing to register. A collider destroyed under a live
 registration leaves an unreachable stale entry. The installer was added to the live
