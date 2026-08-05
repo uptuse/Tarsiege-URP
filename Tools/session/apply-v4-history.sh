@@ -28,11 +28,20 @@ BASE_COMMIT="${TARSIEGE_V4_BASE:-76e59d0}"
 EXPECT_GOLDEN_SHA="${TARSIEGE_V4_GOLDEN_SHA:-7ec064c4b13009f4c582f72c9a00c57fb8037ceb85f358239be7e12f4ff24d4c}"
 
 # Reviewed scope: the tree may differ from the base commit only in these paths.
+# Extended 2026-08-05 by the coordinator with the accepted step-4-minimal set
+# (committed 32193ca; wire surface proven unmoved, --print-surface diff empty).
 ALLOWED_PATHS="Assets/Scripts/Simulation/SimulationPrimitives.cs
 Assets/Tests/EditMode/Networking/TarsiegeProtocolTests.cs
 Tools/session/apply-v4-history.sh
 docs/MULTIPLAYER_B2_D_EXECUTION_MAP.md
-docs/MULTIPLAYER_IMPLEMENTATION_HANDOFF_2026-08-01.md"
+docs/MULTIPLAYER_IMPLEMENTATION_HANDOFF_2026-08-01.md
+Assets/Scripts/Networking/Bootstrap/ConnectionApprovalGate.cs
+Assets/Scripts/Networking/Bootstrap/ConnectionApprovalGate.cs.meta
+Assets/Scripts/Networking/Bootstrap/NetworkSessionController.cs
+Assets/Tests/EditMode/Networking/ConnectionApprovalGateTests.cs
+Assets/Tests/EditMode/Networking/ConnectionApprovalGateTests.cs.meta
+Tools/boundary/a2/reason-codes.tsv
+Tools/boundary/a2/trace-events.tsv"
 
 void() { echo "{\"verdict\":\"void\",\"message\":\"$1\"}"; exit 2; }
 
