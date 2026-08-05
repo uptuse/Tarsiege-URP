@@ -16,11 +16,14 @@ namespace Tarsiege
     /// payloads — so a protocol-table divergence still moves the hash, and the two id
     /// spaces cannot collide.
     ///
-    /// <para>The map/collider revision row (6101) is deliberately ABSENT until the
-    /// authored collider identity of step 2 exists; the exact-set coverage test pins
-    /// that absence. A hash from this source is therefore NOT yet §C8-complete and
-    /// must not gate a live connection. Also still open (step 5): player-component
-    /// serialized tuning that lives outside ArmorDefinition.</para>
+    /// <para>The map/collider revision row (6101) is PRESENT as of step 2: it hashes
+    /// the forge-authored static collider id set and their quantized transforms from
+    /// the generated <c>MapColliderRevision.g.cs</c> table, and fails closed on an
+    /// empty, unsorted or unidentified table. Named residuals that keep this hash from being §C8-complete — it
+    /// still must not gate a live connection — are collider SHAPE/geometry (6101
+    /// pins which colliders exist, their class and where they are, not their mesh),
+    /// the dynamic in-mask colliders whose identity only exists at spawn (step 3),
+    /// and player-component serialized tuning outside ArmorDefinition (step 5).</para>
     /// </summary>
     public static class CanonicalManifestSource
     {
@@ -83,6 +86,11 @@ namespace Tarsiege
                 SimulationContentKind.PhysicsSettings,
                 PayloadSchemaVersion,
                 EncodeTimeSettings(Time.fixedDeltaTime, Time.maximumDeltaTime)));
+            entries.Add(new SimulationContentEntry(
+                new StableContentId(ContentManifestIds.MapRevisionId),
+                SimulationContentKind.MapColliderRevision,
+                PayloadSchemaVersion,
+                EncodeMapColliderRevision(MapColliderRevision.Entries())));
 
             // §C8 serializes in stable-ID order regardless of Resources enumeration.
             entries.Sort((left, right) => left.Id.Value.CompareTo(right.Id.Value));
@@ -346,7 +354,77 @@ namespace Tarsiege
             return writer.ToArray();
         }
 
+        /// <summary>
+        /// Manifest closure step 2 — row 6101, the map/collider revision.
+        ///
+        /// <para>Encoding (tag 10, little-endian throughout, same
+        /// <see cref="CanonicalWriter"/> as every other row):</para>
+        /// <list type="number">
+        /// <item>uint32 entry count</item>
+        /// <item>per entry, ASCENDING by stable collider id:
+        ///   uint32 stableColliderId; byte colliderClass (the numeric
+        ///   <see cref="SimColliderClass"/>); int32 x/y/z position in MILLIMETRES;
+        ///   int32 x/y/z/w rotation in MICRO-units of the sign-canonicalized unit
+        ///   quaternion; int32 x/y/z lossy scale in MILLIMETRES (i.e. milli-units).</item>
+        /// </list>
+        /// <para>Position/scale use the same millimetre quantum as
+        /// <c>SimulationEventPayloads</c>; rotation uses micro because a unit
+        /// quaternion component spans [-1,1] and a millimetre quantum there would be
+        /// ~0.06° of slop — coarse enough to hide a real map edit. Quaternion sign is
+        /// canonicalized (w &lt; 0 negates all four) because q and -q are the same
+        /// rotation and must not produce two hashes.</para>
+        /// <para>DELIBERATELY EXCLUDED: the generated table's <c>SourceScene</c>
+        /// (string identity; the row id IS the identity) and collider shape/extent.
+        /// Shape is a named
+        /// residual — this row pins WHICH colliders exist, their class and where they
+        /// are, not their geometry; geometry closure needs a mesh digest and is not
+        /// part of step 2.</para>
+        /// </summary>
+        public static byte[] EncodeMapColliderRevision(
+            IReadOnlyList<MapColliderRevisionEntry> entries)
+        {
+            if (entries == null) throw new ArgumentNullException(nameof(entries));
+            if (entries.Count == 0)
+                throw new InvalidOperationException(
+                    "The map collider revision is empty; a map with no authored " +
+                    "collider identity may not hash as a valid revision.");
+
+            var writer = new CanonicalWriter(10);
+            writer.UInt((uint)entries.Count);
+            for (int i = 0; i < entries.Count; i++)
+            {
+                MapColliderRevisionEntry entry = entries[i];
+                if (entry.StableColliderId == 0U)
+                    throw new InvalidOperationException(
+                        $"Map collider revision entry {i} has no stable collider id.");
+                if (i > 0 && entry.StableColliderId <= entries[i - 1].StableColliderId)
+                    throw new InvalidOperationException(
+                        "Map collider revision entries must be strictly ascending by " +
+                        $"stable collider id; entry {i} is {entry.StableColliderId} " +
+                        $"after {entries[i - 1].StableColliderId}.");
+                if (!Enum.IsDefined(typeof(SimColliderClass), entry.ColliderClass))
+                    throw new InvalidOperationException(
+                        $"Map collider {entry.StableColliderId} has invalid class " +
+                        $"{entry.ColliderClass}.");
+
+                writer.UInt(entry.StableColliderId);
+                writer.Byte(entry.ColliderClass);
+                writer.Int(entry.PositionXMillimetres);
+                writer.Int(entry.PositionYMillimetres);
+                writer.Int(entry.PositionZMillimetres);
+                writer.Int(entry.RotationXMicro);
+                writer.Int(entry.RotationYMicro);
+                writer.Int(entry.RotationZMicro);
+                writer.Int(entry.RotationWMicro);
+                writer.Int(entry.ScaleXMillimetres);
+                writer.Int(entry.ScaleYMillimetres);
+                writer.Int(entry.ScaleZMillimetres);
+            }
+            return writer.ToArray();
+        }
+
         // ----------------------------------------------------------------- internals
+
 
         static List<WeaponDefinition> LoadAllWeapons()
         {

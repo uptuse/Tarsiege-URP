@@ -54,8 +54,8 @@ namespace Tarsiege
             float pulse = Mathf.Pow(1f - t, 3.5f);
             _flashLight.intensity = _peakLumens * pulse;
             _flashLight.color = Color.Lerp(
-                new Color(1f, 0.84f, 0.58f),
-                new Color(1f, 0.28f, 0.055f),
+                new Color(1f, 0.96f, 0.92f),
+                new Color(0.7f, 0.75f, 0.82f),
                 Mathf.SmoothStep(0f, 1f, t));
             _flashLight.enabled = t < 1f;
         }
@@ -65,8 +65,11 @@ namespace Tarsiege
             float scale = _scale == Scale.Small ? 0.62f :
                           _scale == Scale.Large ? 1.55f : 1f;
 
-            _peakLumens = _scale == Scale.Small ? 650f :
-                          _scale == Scale.Large ? 2500f : 1400f;
+            // Retuned once the flash actually reached the screen: VfxSwapForge used to
+            // delete the Light child, so 650/1400/2500 had never been seen. At those
+            // values the pulse floods the frame now that no fireball masks it.
+            _peakLumens = _scale == Scale.Small ? 250f :
+                          _scale == Scale.Large ? 900f : 500f;
             _lightDuration = _scale == Scale.Large ? 0.34f : 0.26f;
             _age = 0f;
 
@@ -78,7 +81,7 @@ namespace Tarsiege
                 _flashLight.range = _scale == Scale.Small ? 7f :
                                     _scale == Scale.Large ? 20f : 12f;
                 _flashLight.intensity = _peakLumens;
-                _flashLight.color = new Color(1f, 0.84f, 0.58f);
+                _flashLight.color = new Color(1f, 0.96f, 0.92f);
                 _flashLight.enabled = true;
             }
 

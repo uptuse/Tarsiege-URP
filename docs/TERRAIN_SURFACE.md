@@ -1,9 +1,10 @@
-# Terrain surface: rock and cliffs
+# Terrain surface: rock, cliffs and the whole world
 
-How Tarsiege gets cliff relief, and how to reproduce or change it.
+How Tarsiege gets surface relief, and how to reproduce or change it.
 
 Status: working, **not tuned**. Rock amplitude is a diagnostic value and frame time
-has never been measured. See [Open questions](#open-questions).
+has never been measured — and the parallax pass below adds per-pixel cost to the largest
+surface in frame. See [Open questions](#open-questions).
 
 ---
 
@@ -15,6 +16,28 @@ the heightmap from that same depth map and the ground agrees with the paint by
 construction — instead of being an unrelated noise field the texture happens to sit on.
 
 That is the whole technique. Everything below is consequence.
+
+## Two mechanisms, split at 4 metres
+
+There is one hard number behind the whole design: **the heightmap has a post every 2 m**,
+so nothing finer than roughly 4 m can exist as geometry at any amplitude. Relief therefore
+comes from two separate places, and knowing which one you are changing matters:
+
+| | Macro, >4 m | Micro, <4 m |
+|---|---|---|
+| Where | `TerrainSurfaceForge` — offline, C#, editor | `Tarsiege/TerrainTriplanar` — per-pixel, runtime |
+| Writes | `TerrainData.SetHeights` | nothing; shifts a UV |
+| **Collision** | **YES — this is the surface you ski on** | **No. Cannot be.** |
+| Cost | forge time, 243 MB asset | GPU, every terrain pixel in the fade band |
+
+**The macro pass is not visual-only and never was.** `SceneForge` puts a `TerrainCollider`
+on the same `TerrainData` that `TerrainSurfaceForge` writes, and `GroundProbe` spherecasts
+against it. Every cliff facet is physical. Changing `LayerAmplitude` changes how skiing
+plays, and `PlayerMotor` is tuned around heightfield triangle seams — treat it as a
+gameplay change, not a lighting one.
+
+The micro pass is the opposite: it moves no vertex and writes no height, so skiing is
+bit-identical with it on or off. That is why close-range facets live there.
 
 ---
 
@@ -35,7 +58,17 @@ TerrainSurfaceForge.BiasSplat  ← vegetation into hollows, rock onto ridges
 TerrainSurfaceForge.BakeOcclusion → Assets/Settings/TarsiegeTerrainAO.png
   ↓
 PaintDetails → WriteRockScatter
+  ↓
+MaterialForge.CreateTerrainTriplanar   ← chained at the TAIL, see below
 ```
+
+**The material is re-derived at the tail of `ForgeTerrain`.** `ForgeMaterials` runs *before*
+`ForgeTerrain` in the canonical chain, so the terrain material would otherwise always trail
+one forge behind — missing the AO map this run just baked, and carrying a `_TriplanarScale`
+from the previous layer table. The documented workaround used to be "remember to run
+`ForgeMaterials` again afterwards", which is exactly the manual step that gets forgotten.
+It is chained inside `TerrainForge.Run`, not in `Pipeline.cs`, because `PipelineSteps`
+bypasses `Pipeline` entirely.
 
 **Why splats are painted twice.** The surface pass needs a painted map to know which
 material is where. But displacing changes the slopes the paint is derived from. Paint,
@@ -45,15 +78,21 @@ replaces rather than accumulates.
 ### Reproducing
 
 ```bash
-# Editor must be CLOSED (batch mode needs the project lock).
-Unity -batchmode -quit -projectPath . -executeMethod Tarsiege.EditorBuild.Pipeline.ForgeTerrain
-Unity -batchmode -quit -projectPath . -executeMethod Tarsiege.EditorBuild.Pipeline.ForgeMaterials
-Unity -batchmode -quit -projectPath . -executeMethod Tarsiege.EditorBuild.Pipeline.ForgeScene
+python3 Tools/terrain/disp_coverage.py && Tools/forge.sh --force ForgeTerrain ForgeScene
 ```
 
-`ForgeMaterials` must follow `ForgeTerrain` — it attaches the AO map that `ForgeTerrain`
-bakes. On a clean project the first `ForgeMaterials` runs before any AO exists, logs that
-it skipped, and the shader falls back to white (no shadowing). Run it again afterwards.
+Check depth-map coverage first — a missing `_disp.png` is silent, and forging without it
+just bakes a flat map you then have to diagnose. Never hand-write a `-batchmode
+-executeMethod` incantation; `Tools/forge.sh` is dependency-aware and runs N steps in one
+boot, `Tools/unity-batch.sh <Step>` is the single-step wrapper. Both need the editor closed
+(batch mode takes the project lock) and the editor lease held.
+
+`--force` matters: dirty-tracking keys off the input globs in `Tools/forge-graph.tsv`, so
+changing a forge's *behaviour* without touching a declared input skips the step as clean and
+reports a false pass.
+
+`ForgeMaterials` no longer needs a second run — `ForgeTerrain` re-derives the terrain
+material at its tail.
 
 Deterministic: seed 1337. Same inputs give the same terrain every time.
 
@@ -99,6 +138,27 @@ This is how "grass in the crevices" is expressed. **Geometry grass is disabled i
 project** — `PaintDetails` clears `detailPrototypes` and keeps a material meadow — so
 there are no detail instances to bias. Doing it in the splat gets the same read for free.
 
+### Which material goes where — `TerrainForge.PaintSplats`
+
+Displacement is weighted by splat share, so the paint decides where shape lands. The paint
+itself is slope, curvature, aspect, distance-to-valley, distance-to-site, two FBM fields —
+and a **geological province field**, which is what supplies large-scale variety.
+
+**Elevation does not weight the splat, deliberately.** It used to: base cover thinned with
+height and the macro layer's weight rose with it. That paints the same material at the same
+height all the way around every hill — contour stripes, a snowline without snow — and it was
+the single biggest reason the world read as repetitive.
+
+FBM alone is not the replacement either; it produces soft blobs. Real geology changes in
+**regions with definite boundaries**, so provinces are a cellular field: ~700 m cells, jitter
+from the existing `Hash01`, parameters interpolated between the two nearest cells so crossing
+a border is gradual with no separate feather pass. The lookup is domain-warped ±180 m, or the
+edges read as recognizably Voronoi — straight segments meeting at vertices.
+
+Each province carries a rock / worn / macro bias in −1..+1. A rocky province breaks into
+cliff at a shallower angle than a vegetated one (`rockEdge` is *subtracted* from the slope
+thresholds), sheds more scree, and carries thinner cover.
+
 ### 3. Baked occlusion — `TerrainSurfaceForge.BakeOcclusion`
 
 Horizon sampling: from each point, look out in 8 directions and record how high the land
@@ -127,6 +187,35 @@ the face normal. Only layer 2 — it is what gets painted on cliffs, and doing a
 would quadruple the sample count for surfaces that are never steep.
 
 **Baked occlusion.** One texture read with the main terrain UV, multiplied into occlusion.
+
+**Per-pixel parallax** (`_TARSIEGE_PARALLAX`). Ray-marches the splat-blended surface height
+— the mask map's B channel, i.e. the same `_disp.png` the offline pass uses — and shifts the
+sampling UV along the view ray before any layer is read. This is where close-range facets
+come from, since the 2 m heightmap cannot hold them.
+
+Three things worth knowing before touching it:
+
+- **The tangent frame is exact**, unlike the swizzle that sank triplanar normals. Terrain
+  UVs parameterise a heightfield over world XZ, and for `h(x,z)` the normal is proportional
+  to `(-dh/dx, 1, -dh/dz)` — so both tangents fall straight out of the normal, with no
+  per-vertex tangent needed.
+- **It fades out as the ground steepens**, handing off to triplanar. That parameterisation
+  degenerates as `ny → 0`, which is exactly the band triplanar covers, so the two do not
+  fight over the same pixels. Cliffs keep displacement + triplanar; the ground gets parallax.
+- **The distance fade is load-bearing, not a nicety.** `basemapDistance` is 4000, so there
+  is no cheap distant path anywhere on this map and every visible terrain pixel would
+  otherwise pay for the march. Default band is 35 → 70 m.
+
+| property | default | note |
+|---|---|---|
+| `_ParallaxAmplitude` | `0.45 / 4096` | depth in TERRAIN UV = metres ÷ terrain size. **float, not half** — 1.2e-4 quantises visibly in half |
+| `_ParallaxMinSteps` / `MaxSteps` | 4 / 12 | fewer looking down, more at grazing angles |
+| `_ParallaxFadeStart` / `End` | 35 / 70 m | shorten before reaching for anything else if it is slow |
+
+Cost dial, in order: it samples **all four** mask maps per step, because after the mossy-rock
+layer swap every layer carries real relief and restricting the march to the dominant layer
+leaves a seam wherever dominance flips. If frame time needs it, dominant-layer-only is the
+4× saving to reach for first, ahead of shortening the fade.
 
 Material defaults (`MaterialForge.CreateTerrainTriplanar`):
 
@@ -197,14 +286,26 @@ tangent frame plumbed into `SplatmapMix`.
 
 ## Gotchas
 
-**Layer slugs must be fetched.** `AssetFetcher.TerrainSlugs` and `TerrainForge.LayerDefs`
-drifted apart historically — the fetcher pulled six slugs, only one of which the terrain
-actually paints. Three layers had **no depth map at all**, so displacement silently ran
-on one layer. If `[TerrainSurface] Displaced from N/4` reads less than 4/4, that is the
-cause; run `Pipeline.FetchAssets`.
+**A layer with no `_disp.png` fails silently, and it has happened twice.** Nothing errors:
+`GetOrBakeTerrainMask` substitutes diffuse luminance into the mask's height channel and
+`TerrainSurfaceForge` contributes no shape for that layer. The forge reports OK and the map
+is quietly flat.
 
-**Two texture roots.** Layers are built from `Assets/ThirdParty/Textures/Terrain/`, but
-`AssetFetcher` writes to `Assets/Textures/Terrain/`. `TerrainSurfaceForge` tries both.
+```bash
+python3 Tools/terrain/disp_coverage.py      # 0 pass · 1 fail · 2 could-not-run
+```
+
+Run it *before* a forge — it is a filesystem pre-flight and needs no Unity. Pass `--log` to
+additionally assert a run reached `[TerrainSurface] Displaced from N/N`. Anything less than
+N/N and the premise is not under test. Fix by adding the slug to `AssetFetcher.TerrainSlugs`
+and running `Pipeline.FetchAssets`.
+
+**Two texture roots, resolved per FILE.** Layers were historically built from
+`Assets/ThirdParty/Textures/Terrain/` while `AssetFetcher` wrote to
+`Assets/Textures/Terrain/`, and resolving the *folder* once meant three of four layers took
+the luminance fallback above — their colour was under one root and their depth under the
+other. All three consumers now go through `TerrainTextures.Resolve(slug, suffix)`, which
+searches both roots for each file independently. Do not reintroduce a folder-level lookup.
 
 **Textures are gitignored.** Both roots are excluded (re-fetchable, ~2.8 GB), as is
 `TarsiegeTerrain.asset` (179 MB, rewritten every forge). A fresh clone needs fetch +
@@ -224,9 +325,20 @@ If it is slow, the cheap A/B is: swap the terrain to stock `M_Terrain`, rebuild,
 Same geometry, no triplanar, no AO — the gap is exactly the shader cost, which separates
 "shader too expensive" from "craggy geometry too expensive".
 
+**Parallax frame cost is unmeasured and is the biggest open risk here.** It runs on the
+largest surface in frame, with no cheap distant path, sampling four mask maps per march
+step. Measure the in-game HUD at the cliff before and after — and the A/B is now a material
+keyword (`_TARSIEGE_PARALLAX`) rather than a rebuild, so it is one toggle apart.
+
 **Rock amplitude 62 is not a settled value.** It was reached by cranking to an absurd
 setting to prove the mechanism was working at all, then partially backing off. It has
-never been judged on foot, and craggy terrain changes how skiing plays.
+never been judged on foot, and craggy terrain changes how skiing plays. It is now also a
+candidate to come *down*: parallax carries the close-range read that 62 was compensating
+for, and every metre of it is collision.
+
+**Ground-layer amplitudes are still at their pre-swap values** (1.2 / 2.0 / 2.5 m), chosen
+when those layers were grass and mud. With mossy rock painted there they are candidates to
+rise — but each step changes the ski surface, so raise incrementally and re-test.
 
 **Ground layers are unjudged.** Forest floor, grass macro and mud displace at 1.2–2.5 m,
 which is invisible from any distance. Only a walk will show whether they help.

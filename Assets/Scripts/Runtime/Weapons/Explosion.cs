@@ -22,7 +22,8 @@ namespace Tarsiege
         }
 
         public static void Apply(Vector3 center, float damage, float radius, float impulseNs,
-            DamageType type, Team team, GameObject source, float bonusVsStructures = 0f)
+            DamageType type, Team team, GameObject source, float bonusVsStructures = 0f,
+            bool skipSelf = false)
         {
             if (radius <= 0f) return;
 
@@ -69,6 +70,7 @@ namespace Tarsiege
                 }
 
                 bool selfInflicted = sourceRoot != null && health.transform.root == sourceRoot;
+                if (selfInflicted && skipSelf) continue;
 
                 Vector3 away = targetCenter - center;
                 Vector3 dir = away.sqrMagnitude > 1e-4f

@@ -151,6 +151,10 @@ namespace Tarsiege.EditorBuild
             BuildArmsPrefab(ac1p, weapon1p, trooper);
             BuildBodyPrefab(ac3p, weapon3p, trooper);
             SpinfusorVisualForge.InjectExistingCharacterPrefabs();
+            // Same reason, same place: the arms/body prefabs were just delete-recreated
+            // above, so the locked feel-test guns have to be re-injected here or they
+            // last exactly until the next character re-forge.
+            LockedGunForge.Run();
 
             AssetDatabase.SaveAssets();
             Debug.Log("[Forge] ForgeCharacter: materials, controllers and character prefabs built.");

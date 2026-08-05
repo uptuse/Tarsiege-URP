@@ -42,6 +42,7 @@ namespace Tarsiege
         public event Action Interacted;
         public event Action FlarePopped;
         public event Action RespawnRequested;
+        public event Action NightVisionToggled;
         public event Action MenuToggled;
         public event Action MapToggled;
         public event Action ExitVehicleRequested;
@@ -140,6 +141,7 @@ namespace Tarsiege
             Bind("Pack", "<Keyboard>/f", () => PackActivated?.Invoke(), "<Gamepad>/buttonEast");
             Bind("Interact", "<Keyboard>/e", () => Interacted?.Invoke(), "<Gamepad>/buttonWest");
             Bind("Flare", "<Keyboard>/h", () => FlarePopped?.Invoke(), "<Gamepad>/dpad/left");
+            Bind("NightVision", "<Keyboard>/n", () => NightVisionToggled?.Invoke());
             Bind("Respawn", "<Keyboard>/k", () => RespawnRequested?.Invoke());
             Bind("Menu", "<Keyboard>/escape", () => MenuToggled?.Invoke(), "<Gamepad>/start");
             Bind("Map", "<Keyboard>/m", () => MapToggled?.Invoke());
@@ -170,6 +172,7 @@ namespace Tarsiege
             ("EQUIPMENT", "Flare", "H", "D-pad left"),
             ("EQUIPMENT", "Interact / Stations", "E", "X"),
             ("EQUIPMENT", "Exit vehicle", "X", "D-pad right"),
+            ("EQUIPMENT", "Night vision", "N", ""),
             ("INTERFACE", "Scoreboard", "Tab (hold)", "Select"),
             ("INTERFACE", "Command map", "M", ""),
             ("INTERFACE", "Camera zoom", "Alt + Scroll", ""),

@@ -38,3 +38,10 @@ spawn_alpha	min	4	^  m_Name: SpawnPoint_Alpha_\d+$	Alpha spawn markers; SpawnAll
 spawn_beta	min	4	^  m_Name: SpawnPoint_Beta_\d+$	Beta spawn markers. SceneForge.BuildBetaBase + PatchSpawnPoints.
 bunker_alpha	min	1	^      value: Alpha Bunker$	The enterable BunkerHall_A instance; without it the base degrades to the v1 solid bunker. SceneForge.BuildAlphaBase.
 bunker_beta	min	1	^      value: Beta Bunker$	The enterable BunkerHall_B instance. SceneForge.BuildBetaBase.
+# Managers feature components are identified by their MonoScript guid — the scene
+# YAML carries no type name for a MonoBehaviour. The guids are pinned in the two
+# .cs.meta files next to the sources; changing either means changing the row.
+night_vision_controller	min	1	^  m_Script: \{fileID: 11500000, guid: 97afd93c3a4b42e5a8648a443918e38e, type: 3\}$	Night vision goggles (N key) on Managers; without it the NVG renderer feature is never driven and the key does nothing. SceneForge.CreateFeatureSystems.
+night_mode_controller	min	1	^  m_Script: \{fileID: 11500000, guid: f3207397814a4ea984e8900fd313295c, type: 3\}$	Settings night-mode glide + meteor showers on Managers; without it the night sky content is unreachable in normal play. SceneForge.CreateFeatureSystems.
+sandbox_simulation_session	min	1	^  m_Script: \{fileID: 11500000, guid: e8dceeb94fcc043ba80fffe5b48297d1, type: 3\}$	SandboxSimulationSessionInstaller on Managers: the shipping scene's only path to a BOUND simulation session (canonical manifest, production C4 bundle, five handlers, cue pump, commit adapter, row-6101 map claim). Without it the sandbox falls back to OfflineBotDirector's partial stepping and C1's shipping-scene gate stays open. SceneForge.CreateFeatureSystems.
+stable_collider_identity	min	500	^  m_Script: \{fileID: 11500000, guid: 4e416e1b3b8e84798b9675c7956210d8, type: 3\}$	SimColliderAuthoring stamps: permanent StableColliderId + SimColliderClass on every static map collider. Without them SimColliderRegistry fails closed on the whole map and no session can bind, and manifest row 6101 has nothing to hash. Restored by ColliderIdentityForge.Run, chained from the tail of SceneForge.Run.

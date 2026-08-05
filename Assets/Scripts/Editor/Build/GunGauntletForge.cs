@@ -852,7 +852,10 @@ namespace Tarsiege.EditorBuild
             sb.AppendLine();
             sb.AppendLine("Prefabs in `" + PrefabRoot + "` (gitignored, re-forgeable). " +
                           "In the sandbox: `]`/`[` cycle guns, `\\` stock, `P` steps " +
-                          "animation states, `-`/`=` nudge the 1P forward offset.");
+                          "animation states. The 1P mount is live-tunable and persisted — " +
+                          "`-`/`=` forward/back, `↑`/`↓` pitch, `←`/`→` yaw, `,`/`.` roll, " +
+                          "`0` reset; hold any of them to sweep. The settled numbers are " +
+                          "logged as a pasteable `PreEuler` line for the Gun table above.");
             sb.AppendLine();
             sb.AppendLine("The harness is dev-gated (playtest F0002: its banner leaked " +
                           "into the player HUD): set `TARSIEGE_DEV_HUD=1` (or launch " +

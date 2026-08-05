@@ -14,7 +14,20 @@ namespace Tarsiege
         public float sfxVolume = 1f;           // 0..1
         public float musicVolume = 1f;         // 0..1
         public float todSpeed = 0f;            // sun degrees/min, 0..8; 0 = frozen forged look
+        // Glides the clock to midnight and holds it there (NightModeController). Ignored
+        // while todSpeed > 0 — a running clock owns the time of day.
+        public bool nightMode = false;
         public bool thirdPersonDefault = false;
+
+        // Third-person add-ons. All default OFF: stock V is Starsiege: Tribes (1998)
+        // exactly — camera rigidly behind on body yaw + view pitch, no orbit, no
+        // reticle, no zoom. Each toggle below re-enables something Tribes 1 refused,
+        // and none of them changes what the server sees.
+        public bool tpFreeLook = false;   // Tribes 2 hold-Z view swing, +/-171.9 deg
+        public bool tpOrbitCamera = false; // Shift+Z latched free orbit, unclamped
+        public bool tpCrosshair = false;  // T1 hid the reticle outside first person
+        public bool tpZoom = false;       // T1 forced FOV 90 and refused sniper zoom
+
         public bool hitMarkers = true;
         public bool damageNumbers = true;
         // First-launch presentation should reflect the authored target. This remains

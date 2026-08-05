@@ -79,8 +79,11 @@ namespace Tarsiege.EditorBuild
                 if (h.team == Team.Alpha) alphaGens++;
                 if (h.team == Team.Beta) betaGens++;
             }
-            Check(alphaGens >= 2, "≥2 Alpha generators (found " + alphaGens + ")");
-            Check(betaGens >= 2, "≥2 Beta generators (found " + betaGens + ")");
+            // One per base (SceneForge.PlaceGenerator). Exact, not a floor: a second
+            // generator can only come from a duplicate placement, and that is the bug
+            // this check is here to catch.
+            Check(alphaGens == 1, "exactly 1 Alpha generator (found " + alphaGens + ")");
+            Check(betaGens == 1, "exactly 1 Beta generator (found " + betaGens + ")");
 
             foreach (var t in UnityEngine.Object.FindObjectsByType<BaseTurret>(
                          FindObjectsInactive.Include))
@@ -393,7 +396,7 @@ namespace Tarsiege.EditorBuild
                 Vector3 l = bt.InverseTransformPoint(g.transform.position);
                 if (Mathf.Abs(l.x) <= 20f && l.z >= 4f && l.z <= 31.6f) gensInside++;
             }
-            Check(gensInside >= 2, "≥2 generators inside the '" + alphaHall.name +
+            Check(gensInside >= 1, "the generator inside the '" + alphaHall.name +
                                    "' generator hall (found " + gensInside + ")");
 
             // Per-building light budget.

@@ -39,6 +39,8 @@ namespace Tarsiege
         const int ToastMax = 3;
         const float ToastLifetime = 2.6f;
         const float ToastFadeTime = 0.6f;
+        /// <summary>P43 tube green, matching Tarsiege/NightVision's body colour.</summary>
+        static readonly Color NvgPhosphor = new Color(0.42f, 0.95f, 0.52f, 1f);
 
         readonly VisualElement _root;
         bool _visible = true;
@@ -208,7 +210,7 @@ namespace Tarsiege
 
         // Bottom-left: thin bars + numerals + armor tag.
         VisualElement _barsCluster, _healthFill, _energyFill;
-        Label _healthValue, _energyValue, _armorTag;
+        Label _healthValue, _energyValue, _armorTag, _nvgTag;
 
         // Bottom-center: speedometer + XP toasts above it.
         Label _speedLabel, _moveTag;
@@ -351,6 +353,31 @@ namespace Tarsiege
             _alertColor = color;
             _alertShownAt = Time.time;
             _alertUntil = Time.time + Mathf.Max(0.1f, duration);
+        }
+
+        /// <summary>Goggle state tag, pushed by NightVisionController on every toggle.</summary>
+        public void SetNightVision(bool on)
+        {
+            if (_nvgTag == null) return;
+            _nvgTag.style.display = on ? DisplayStyle.Flex : DisplayStyle.None;
+        }
+
+        /// <summary>
+        /// Queue a toast in the column above the speedometer — the same lane XP awards use, so
+        /// feature systems never build their own transient labels.
+        /// </summary>
+        public void ShowToast(string text, Color color)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            var l = Styles.HudText(text, 13, color, true);
+            l.style.letterSpacing = 1f;
+            _toastColumn.Add(l);
+            _toasts.Add(new Toast { label = l, time = Time.time });
+            while (_toasts.Count > ToastMax)
+            {
+                _toasts[0].label.RemoveFromHierarchy();
+                _toasts.RemoveAt(0);
+            }
         }
 
         /// <summary>Persistent drone status line (e.g. "DRONE ▸ SCOUT"). Null/empty hides it.</summary>
@@ -867,6 +894,15 @@ namespace Tarsiege
             _armorTag.style.marginLeft = 26f;
             _barsCluster.Add(_armorTag);
 
+            // Goggles state, in the phosphor colour of the effect itself so it reads as the
+            // same piece of kit. Hidden until NightVisionController pushes it.
+            _nvgTag = Styles.HudText("NVG", 10, NvgPhosphor, true);
+            _nvgTag.style.letterSpacing = 3f;
+            _nvgTag.style.marginTop = 2f;
+            _nvgTag.style.marginLeft = 26f;
+            _nvgTag.style.display = DisplayStyle.None;
+            _barsCluster.Add(_nvgTag);
+
             _root.Add(_barsCluster);
         }
 
@@ -1162,16 +1198,8 @@ namespace Tarsiege
 
         void OnXpGained(int amount, string reason)
         {
-            string text = "+" + amount + " XP" + (string.IsNullOrEmpty(reason) ? "" : " — " + reason);
-            var l = Styles.HudText(text, 13, Styles.XpGold, true);
-            l.style.letterSpacing = 1f;
-            _toastColumn.Add(l);
-            _toasts.Add(new Toast { label = l, time = Time.time });
-            while (_toasts.Count > ToastMax)
-            {
-                _toasts[0].label.RemoveFromHierarchy();
-                _toasts.RemoveAt(0);
-            }
+            ShowToast("+" + amount + " XP" +
+                      (string.IsNullOrEmpty(reason) ? "" : " — " + reason), Styles.XpGold);
         }
 
         void OnLevelUp(int newLevel)
@@ -2195,6 +2223,24 @@ namespace Tarsiege
         void UpdateReticle(bool hasAvatar, bool inVehicle)
         {
             if (!hasAvatar)
+            {
+                _reticle.style.display = DisplayStyle.None;
+                _reticleSubText.style.display = DisplayStyle.None;
+                return;
+            }
+
+            // Tribes 1 drew no reticle outside first person at all — fearGuiCrosshair
+            // hard-returns on !isFirstPerson — which is why it never had to answer for
+            // the parallax between a screen-centred crosshair and an offset muzzle.
+            // Stock third person matches that; the settings toggle opts back in.
+            //
+            // Free look is hidden unconditionally on top of that: it swings the VIEW
+            // while the gun keeps firing along body facing (Tribes 2 did the same —
+            // getMuzzleTransform excluded free-look yaw), so a centred reticle would be
+            // an outright lie. Aim is unaffected either way; only the promise is.
+            bool swung = Mathf.Abs(_avatar.FreeLookYawDegrees) > 0.5f;
+            bool hideFor3P = _avatar.IsThirdPerson && !SettingsStore.Current.tpCrosshair;
+            if (swung || hideFor3P)
             {
                 _reticle.style.display = DisplayStyle.None;
                 _reticleSubText.style.display = DisplayStyle.None;

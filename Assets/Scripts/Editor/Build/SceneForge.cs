@@ -93,6 +93,12 @@ namespace Tarsiege.EditorBuild
             // black indirect rather than degrading to the legacy path. This restores the
             // scaffold and fails closed; BakeApv (GPU) still owns the actual bounce.
             ApvForge.EnsureScaffold();
+
+            // Chained, not left to callers: the rebuild above destroyed every
+            // SimColliderAuthoring stamp, and without them SimColliderRegistry fails
+            // closed on the whole map (manifest closure step 2). Re-derives the stable
+            // ids from the final hierarchy and re-emits the row-6101 revision asset.
+            ColliderIdentityForge.Run();
         }
 
         // ==================================================================== helpers
@@ -894,8 +900,22 @@ namespace Tarsiege.EditorBuild
             AddFeature("PhotoMode", () => m.AddComponent<PhotoMode>());
             AddFeature("TeamMarkers", () => m.AddComponent<TeamMarkers>());
 
+            // Night: the goggles (N) and the settings-driven glide to midnight. Both drive
+            // presentation-only state (a renderer feature and SkyDirector.TimeOfDay01).
+            AddFeature("NightVisionController", () => m.AddComponent<NightVisionController>());
+            AddFeature("NightModeController", () => m.AddComponent<NightModeController>());
+
+            // Manifest closure step 3: the shipping-scene simulation session. It builds
+            // its own SimulationHost at Awake (sibling Awake order is undefined, and a
+            // bootstrap that starts unbound disables itself), so all the scene carries is
+            // this installer. Offline only — a launched role composes through
+            // NetworkSessionController.
+            AddFeature("SandboxSimulationSessionInstaller",
+                () => m.AddComponent<Networking.SandboxSimulationSessionInstaller>());
+
             Forge.Ok("Feature systems (events, alarm, minimap, pings, flow, ghost, " +
-                     "progression, match, drone, trail, photo, team markers)");
+                     "progression, match, drone, trail, photo, team markers, night, " +
+                     "simulation session)");
         }
 
         /// <summary>Beta base ↔ mid-valley patrol loop consumed by PatrolWaveEvent.</summary>
@@ -940,6 +960,19 @@ namespace Tarsiege.EditorBuild
         {
             var go = new GameObject("SkyDirector");
             var director = go.AddComponent<SkyDirector>();
+
+            // Time of day is DEPRECATED (2026-08-03). The sky is now a fixed photographic HDRI
+            // whose sun is baked into the pixels, so a running clock would slide the lit terrain
+            // out from under a sky that cannot follow. dayLengthMinutes 0 freezes the clock at
+            // bootTimeOfDay01 (elevation 46.2, yaw 30) — the exact angle every lighting constant
+            // in SkyDirector was calibrated against and the angle the APV bounce is baked at.
+            //
+            // Frozen, not deleted, and deliberately so: at that elevation day01 saturates to 1, so
+            // exposure, ambient, reflection, fog colour, APV intensity and contact-shadow strength
+            // all sit at precisely their existing tuned midday values, and the night dressing
+            // (stars, moons, aurora, shooting stars) fades itself out through the same curve
+            // instead of needing to be torn out of the forge. Restoring the cycle is one field.
+            director.dayLengthMinutes = 0f;
 
             // Moon: faint directional, managed (enabled/oriented) by SkyDirector.
             var moonGo = new GameObject("Moon");
@@ -1530,6 +1563,37 @@ namespace Tarsiege.EditorBuild
             }
         }
 
+        /// <summary>
+        /// The base's single generator, on the hall's left generator pad.
+        ///
+        /// One per base, not two: with a pair, killing either one changed nothing a player
+        /// could feel, so a generator raid had no moment. It sits ON a pad rather than
+        /// centred between the two — centring reads better but puts a 3.6 m collider on the
+        /// hall's centre line, which is the traversal route through the room. The smoke gate
+        /// caught exactly that (waypoint 6 blocked, segment 5→6 impassable). The opposite pad
+        /// is deliberately left bare; it is a floor decal, not a missing object.
+        /// </summary>
+        static GameObject PlaceGenerator(BaseFrame f, GameObject hall, Transform parent,
+            Team team, string display, Vector3 fallback)
+        {
+            // The EAST pad (GenR), not the west one. Both are legal floor pads, but the
+            // main traversal route leaves the hall through its WEST door — waypoint 7 is
+            // at local (-10, 0.6, 29) and Anchor_GenL sits at (-8, ., 18), right on that
+            // diagonal. Standing the generator there put a 3.6 m collider across the exit
+            // and the smoke gate failed segment 6→7. GenR is off the route entirely.
+            Transform pad = hall != null ? FindAnchor(hall, "Anchor_GenR") : null;
+            if (pad == null && hall != null) pad = FindAnchor(hall, "Anchor_GenL");
+
+            Vector3 pos = pad != null ? pad.position : fallback;
+            float yaw = pad != null ? pad.eulerAngles.y : f.YawOf(180f);
+
+            var gen = Place("Prefabs/BaseObjects/Generator", pos, yaw, parent);
+            SetTeam(gen, team);
+            SetDisplayName(gen, display);
+            if (team == Team.Beta) ApplyTeamMaterials(gen, team);
+            return gen;
+        }
+
         static GameObject PlaceTurret(BaseFrame f, float rx, float fz, float localYaw,
             Transform parent, string barrelName, Team team, string display)
         {
@@ -1709,8 +1773,41 @@ namespace Tarsiege.EditorBuild
                 basePos + Vector3.up * 25.8f, 0f, landmark, "SpireBeacon",
                 collider: false).transform.localScale = Vector3.one * 1.8f;
 
+            // Relay tower as skyline landmark — imported art if staged, otherwise
+            // the spire beacon carries the 25 m read.
+            TryPlaceRelayTower(f.At(-36f, 26f), f.YawOf(15f), landmark, Team.Alpha, "Alpha Relay Tower");
+
             CreateReflectionProbe("Alpha Base Reflection Probe", f.At(0f, 0f, 8f),
                 f.YawOf(0f), new Vector3(190f, 40f, 190f), landmark, 12f);
+        }
+
+        static void TryPlaceRelayTower(Vector3 pos, float yaw, Transform parent, Team team, string name)
+        {
+            // BaseStructureForge output: Resources/Structures/RelayTower/RelayTower.prefab
+            var prefab = Resources.Load<GameObject>("Structures/RelayTower/RelayTower");
+            if (prefab == null) return;
+            var go = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+            go.transform.SetParent(parent, true);
+            go.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f));
+            go.name = name;
+            SetTeam(go, team);
+            ApplyTeamMaterials(go, team);
+        }
+
+        static void CreateBaseFoundation(BaseFrame f, Transform parent)
+        {
+            // Large flat disc that kills the floating-on-grass read — replaces the
+            // disabled grime_radial decal with geometry that survives batching.
+            var disc = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            disc.name = "BaseFoundation";
+            disc.layer = GameLayers.BaseObject;
+            disc.transform.SetParent(parent, true);
+            disc.transform.SetPositionAndRotation(f.At(0f, 0f, 0.06f), Quaternion.Euler(0f, f.yaw, 0f));
+            disc.transform.localScale = new Vector3(38f, 0.12f, 38f);
+            disc.GetComponent<Renderer>().sharedMaterial =
+                AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/M_Floor.mat");
+            UnityEngine.Object.DestroyImmediate(disc.GetComponent<Collider>());
+            disc.isStatic = true;
         }
 
         static ReflectionProbe CreateReflectionProbe(string name, Vector3 position, float yaw,
@@ -1755,24 +1852,9 @@ namespace Tarsiege.EditorBuild
                 StaticMesh("bunker_hall", "M_HullAlpha", f.At(0f, 0f), f.YawOf(0f),
                     root.transform, "Alpha Bunker");
 
-            // Generators: inside the generator hall (anchors) or the v1 door yard.
-            Transform[] genAnchors =
-            {
-                FindAnchor(hall, "Anchor_GenL"),
-                FindAnchor(hall, "Anchor_GenR"),
-            };
-            for (int i = 0; i < 2; i++)
-            {
-                Vector3 pos = genAnchors[i] != null
-                    ? genAnchors[i].position
-                    : f.At(i == 0 ? -6f : 6f, -14f);
-                float yaw = genAnchors[i] != null
-                    ? genAnchors[i].eulerAngles.y
-                    : f.YawOf(180f);
-                var gen = Place("Prefabs/BaseObjects/Generator", pos, yaw, root.transform);
-                SetTeam(gen, Team.Alpha);
-                SetDisplayName(gen, "Alpha Generator " + (i + 1));
-            }
+            // One generator per base, in the middle of the generator hall.
+            PlaceGenerator(f, hall, root.transform, Team.Alpha, "Alpha Generator",
+                fallback: f.At(0f, -14f));
 
             // Force field on the main door: ArchitectureForge's ForceField_Large
             // (10.2x6 pane) when present, else the v1 field instance-scaled to span
@@ -1839,6 +1921,7 @@ namespace Tarsiege.EditorBuild
             WallRing(f, Group("Walls", root.transform).transform,
                 radius: v2 ? 95f : 46f, count: wallCount,
                 team: Team.Alpha, gapCenterDeg: 0f, gapHalfWidthDeg: v2 ? 12f : 20f);
+            CreateBaseFoundation(f, root.transform);
 
             // ---- AAA dressing: decals, greebles, pad furniture.
             var rng = new System.Random(77);
@@ -1911,24 +1994,13 @@ namespace Tarsiege.EditorBuild
                     f.At(0f, 16f, 8f), f.YawOf(0f), new Vector3(84f, 22f, 54f),
                     hallB.transform, 6f);
 
-            Transform[] genAnchorsB =
-            {
-                FindAnchor(hallB, "Anchor_GenL"),
-                FindAnchor(hallB, "Anchor_GenR"),
-            };
-            for (int i = 0; i < 2; i++)
-            {
-                float rx = i == 0 ? -12f : 12f;
-                if (!v2)
-                    StaticMesh("bunker_small", "M_HullBeta", f.At(rx, 6f), f.YawOf(0f),
-                        root.transform, "Beta Bunker " + (i + 1));
-                Vector3 gpos = genAnchorsB[i] != null ? genAnchorsB[i].position : f.At(rx, 13f);
-                float gyaw = genAnchorsB[i] != null ? genAnchorsB[i].eulerAngles.y : f.YawOf(180f);
-                var gen = Place("Prefabs/BaseObjects/Generator", gpos, gyaw, root.transform);
-                SetTeam(gen, Team.Beta);
-                SetDisplayName(gen, "Beta Generator " + (i + 1));
-                ApplyTeamMaterials(gen, Team.Beta);
-            }
+            if (!v2)
+                for (int i = 0; i < 2; i++)
+                    StaticMesh("bunker_small", "M_HullBeta", f.At(i == 0 ? -12f : 12f, 6f),
+                        f.YawOf(0f), root.transform, "Beta Bunker " + (i + 1));
+
+            PlaceGenerator(f, hallB, root.transform, Team.Beta, "Beta Generator",
+                fallback: f.At(0f, 13f));
 
             if (v2)
             {
@@ -1975,6 +2047,8 @@ namespace Tarsiege.EditorBuild
             var gwR = StaticMesh(gateWallMesh, "M_HullBeta", f.At(6.5f, -45f), f.YawOf(90f),
                 walls.transform, "Gate Wall R");
             TrimTop(gwR, Team.Beta, gateTrim);
+            CreateBaseFoundation(f, root.transform);
+            TryPlaceRelayTower(f.At(34f, 44f), f.YawOf(-20f), root.transform, Team.Beta, "Beta Relay Tower");
 
             // Raidable inventory station: side-room anchor when the hall carries one,
             // else behind the hall (v2) / mid-yard (v1).
@@ -2256,6 +2330,35 @@ namespace Tarsiege.EditorBuild
 
         static void ConfigureLighting()
         {
+            // Skybox + environment are SCENE RenderSettings, so they only persist if written into
+            // THIS scene before it saves. SetupUrp.CreateSkybox sets RenderSettings.skybox in
+            // memory, but that write lands on whatever transient scene was open during SetupUrp and
+            // is discarded when SceneForge rebuilds TarsiegeSandbox from an empty scene. The result
+            // was invisible for the scene's whole life: an empty scene defaults to Unity's built-in
+            // procedural skybox, which looks almost identical to the forged procedural TarsiegeSky —
+            // so nobody noticed the scene never actually referenced our material until it became a
+            // photographic HDRI and the built-in gradient showed through instead. This is the
+            // wipe-rule fix: the forge that owns the scene assigns the environment.
+            var sky = AssetDatabase.LoadAssetAtPath<Material>("Assets/Settings/TarsiegeSky.mat");
+            if (sky != null)
+            {
+                RenderSettings.skybox = sky;
+                RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Skybox;
+                RenderSettings.ambientIntensity = 1f;
+                RenderSettings.defaultReflectionMode =
+                    UnityEngine.Rendering.DefaultReflectionMode.Skybox;
+                // Built-in fog stays OFF — TarsiegeAtmosphereFeature owns the height fog; running
+                // both doubles the haze (same reason UrpSetup.CreateSkybox sets it).
+                RenderSettings.fog = false;
+                DynamicGI.UpdateEnvironment();
+                Forge.Ok("RenderSettings.skybox → TarsiegeSky.mat");
+            }
+            else
+            {
+                Debug.LogWarning("[SceneForge] TarsiegeSky.mat not found — scene keeps the built-in " +
+                                 "skybox. Run SetupUrp before ForgeScene.");
+            }
+
             try
             {
                 var ls = new LightingSettings
@@ -2299,8 +2402,10 @@ namespace Tarsiege.EditorBuild
                 else if (h.team == Team.Beta) betaGens++;
                 else failures.Add("Generator '" + g.name + "' has neutral team");
             }
-            if (alphaGens < 2) failures.Add("Expected ≥2 Alpha generators, found " + alphaGens);
-            if (betaGens < 2) failures.Add("Expected ≥2 Beta generators, found " + betaGens);
+            // Exactly one per base (PlaceGenerator). A second would be a silent duplicate
+            // placement, and zero means the hall lost its anchors — both are failures.
+            if (alphaGens != 1) failures.Add("Expected exactly 1 Alpha generator, found " + alphaGens);
+            if (betaGens != 1) failures.Add("Expected exactly 1 Beta generator, found " + betaGens);
 
             foreach (var p in UnityEngine.Object.FindObjectsByType<PoweredObject>(
                          FindObjectsInactive.Include))

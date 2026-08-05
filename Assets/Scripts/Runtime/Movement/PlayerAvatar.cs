@@ -45,6 +45,21 @@ public object CurrentSeat { get; set; }
         float _externalPitch;
 float _pitch;
 
+        // Tribes 2 PlayerData: maxFreelookAngle = 3.0 rad. Deliberately just short of
+        // a full 180° — you can check your six, but never quite see straight back.
+        const float MaxFreeLookAngle = 171.9f;
+        // T2 recentred by halving the view offset each 32 ms tick.
+        const float FreeLookRecenterTick = 0.032f;
+
+        float _freeLookYaw;
+        CameraModeController _cameraMode;
+
+        /// <summary>View-only yaw offset from body facing, degrees. Presentation.</summary>
+        public float FreeLookYawDegrees => _freeLookYaw;
+
+        /// <summary>True while the chase camera owns the view. Presentation.</summary>
+        public bool IsThirdPerson => _cameraMode != null && _cameraMode.IsThirdPerson;
+
 void Awake()
         {
             motor = GetComponent<PlayerMotor>();
@@ -56,6 +71,7 @@ void Awake()
             ammo = GetComponent<AmmoInventory>();
             interaction = GetComponent<InteractionProbe>();
             targetable = GetComponent<TargetableEntity>();
+            _cameraMode = GetComponent<CameraModeController>();
 
             _yaw = transform.eulerAngles.y;
             if (cameraRig != null)
@@ -115,13 +131,47 @@ void Update()
             }
 
             // Look: yaw on root, pitch on camera rig.
+            //
+            // Free look follows the Tribes 2 model (Player::updateMove): while held,
+            // mouse yaw is diverted to a VIEW-ONLY offset and the body does not turn,
+            // so heading and trajectory are preserved — that is the entire point of
+            // the feature in a momentum game. Released, the offset decays back to
+            // centre and yaw returns to the body, which turns instantly (T2 applied
+            // mRot.z directly; there was no lerp and no turn-in-place animation).
+            //
+            // The offset is presentation-only: it never reaches moveInput, the motor's
+            // yaw reference, or the muzzle, so it stays off the wire and out of the
+            // frozen command protocol.
             Vector2 look = relay != null ? relay.Look : Vector2.zero;
-            _yaw = Mathf.Repeat(_yaw + look.x, 360f);
+            bool freeLook = _cameraMode != null && _cameraMode.FreeLookActive;
+
+            if (freeLook)
+            {
+                _freeLookYaw += look.x;
+                // Latched orbit is a free camera: full 360°, no recentre. Held free
+                // look keeps T2's clamp just shy of straight back.
+                _freeLookYaw = _cameraMode.FreeLookUnclamped
+                    ? Mathf.Repeat(_freeLookYaw + 180f, 360f) - 180f
+                    : Mathf.Clamp(_freeLookYaw, -MaxFreeLookAngle, MaxFreeLookAngle);
+            }
+            else
+            {
+                _yaw = Mathf.Repeat(_yaw + look.x, 360f);
+                // T2 halved the view offset every 32 ms tick on release (~0.2 s to
+                // settle). Framerate-independent form of the same curve.
+                _freeLookYaw *= Mathf.Pow(0.5f, Time.deltaTime / FreeLookRecenterTick);
+                if (Mathf.Abs(_freeLookYaw) < 0.01f) _freeLookYaw = 0f;
+            }
+
             transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
             _pitch = Mathf.Clamp(_pitch - look.y, -89f, 89f);
             if (cameraRig != null)
                 cameraRig.localRotation = Quaternion.Euler(_pitch, 0f, 0f);
+            if (_cameraMode != null) _cameraMode.FreeLookYaw = _freeLookYaw;
 
+            // Movement is BODY-relative in every camera mode — the motor's yaw
+            // reference is the camera rig, which carries body yaw and pitch only.
+            // Making it camera-relative would defeat free look entirely.
             if (motor != null && relay != null)
             {
                 motor.moveInput = relay.Move;

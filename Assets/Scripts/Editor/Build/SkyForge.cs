@@ -24,6 +24,37 @@ namespace Tarsiege.EditorBuild
         const string StarCubemapPath = TexDir + "star_space_cube.asset";
         const string VolumeProfilePath = "Assets/Settings/TarsiegeVolumeProfile.asset";
 
+        // Sky HDRI. Staged (not committed — 290 MB) and imported as a cubemap that
+        // UrpSetup.CreateSkybox binds to Skybox/Cubemap. See SkyHdri* below.
+        const string HdriStagingDir = "ThirdPartyStaging/Sky";
+        const string HdriSourceName = "kloofendal_48d_partly_cloudy_puresky_8k.exr";
+        internal const string SkyCubemapPath = TexDir + "sky_puresky_cube.exr";
+
+        // Night HDRI, same staging contract as the day sky. UrpSetup builds
+        // TarsiegeSky.mat on Tarsiege/SkyboxBlend when BOTH cubes exist and
+        // SkyDirector cross-fades them on sun elevation; one cube alone keeps the
+        // stock Skybox/Cubemap path.
+        const string NightHdriSourceName = "moonless_golf_4k.exr";
+        internal const string NightSkyCubemapPath = TexDir + "sky_night_cube.exr";
+
+        /// <summary>
+        /// Compass azimuth (deg) of the HDRI's sun at skybox _Rotation 0, measured off
+        /// the source EXR: the brightest-texel centroid sits at equirect longitude
+        /// 214.26 deg, which Skybox/Cubemap's mapping puts at azimuth 124.26.
+        /// UrpSetup rotates the panorama by (this - forged sun yaw) so the painted sun
+        /// lands on the directional light instead of the light moving to meet it.
+        /// </summary>
+        internal const float HdriSunAzimuthDeg = 124.26f;
+
+        /// <summary>
+        /// Sun elevation (deg) baked into the HDRI, measured the same way. The forged
+        /// sun sits at 46.2 (SkyDirector.SunElevationDeg(0.638)), so the painted disk
+        /// is 1.7 deg above the light that casts the shadows — below the threshold
+        /// where anyone can see the disagreement, and far cheaper than re-tuning every
+        /// lighting constant that was calibrated against 46.2.
+        /// </summary>
+        internal const float HdriSunElevationDeg = 47.88f;
+
         // GameLayers.SkyObject. Kept literal so this forge has no dependency on the
         // runtime layer table landing first; ProjectConfigurator names layer 15.
         const int SkyObjectLayer = 15;
@@ -31,6 +62,8 @@ namespace Tarsiege.EditorBuild
         internal static void Run()
         {
             DeleteLegacyPlanetAssets();
+            BakeSkyHdri();
+            BakeNightSkyHdri();
             BakeMoonAlbedo("moon_albedo_a", 211);
             BakeMoonAlbedo("moon_albedo_b", 977);
             BakeAuroraNoise();
@@ -42,6 +75,172 @@ namespace Tarsiege.EditorBuild
             BuildMaterials();
             AssignSpaceEmission(stars);
             BuildSkyRigPrefab();
+        }
+
+        // ===================================================================== hdri
+
+        /// <summary>
+        /// Stage the sky HDRI and import it as a cubemap.
+        ///
+        /// The sky was a bare Skybox/Procedural gradient with no structure at all —
+        /// the largest untextured surface on screen in a game whose camera spends half
+        /// its time pointed up at jetpack apex. This replaces the gradient with a
+        /// photographic sky; UrpSetup.CreateSkybox binds the result.
+        ///
+        /// The source is CC0 (polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky,
+        /// 8K EXR) and 290 MB, so it is staged like every other heavy third-party
+        /// input rather than committed, and the imported copy lands under the
+        /// gitignored Assets/ThirdParty tree. <b>Missing staging is not an error</b>:
+        /// the forge warns and returns, and CreateSkybox falls back to the procedural
+        /// sky, so a fresh clone without the fetch still builds a working scene.
+        ///
+        /// 8192 equirect gives a 2048 cube face, which is 1:1 with screen pixels at
+        /// 1440p for this project's 75 deg vertical FOV (~107 deg horizontal) and
+        /// over-provisioned at 1080p. BC6H keeps it HDR — the sun disk peaks at 75,264
+        /// nits-equivalent against a 0.68 sky mean, and an LDR import would clip that
+        /// to white and take the reflection highlights with it.
+        /// </summary>
+        static void BakeSkyHdri()
+        {
+            // MEASURED, twice: for a cubemap maxTextureSize caps the FACE, not the source width.
+            // An 8192 equirect converts to a natural 4096 face, so both 8192 and 4096 clamped to
+            // the same 4096 face (~134 MB with mips). 2048 is the face this project actually
+            // wants — 1:1 with screen pixels at 1440p for a 107 deg horizontal FOV, ~33 MB — and
+            // is only soft on a native-4K display. Raise to 4096 if 4K sharpness is worth ~100 MB.
+            ImportSkyCube(HdriSourceName, SkyCubemapPath, 2048,
+                TextureImporterFormat.BC6H,
+                "skybox falls back to Skybox/Procedural",
+                "Fetch the 8K EXR from " +
+                "https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky (CC0).");
+        }
+
+        /// <summary>
+        /// Stage the NIGHT HDRI and import it as a second cubemap.
+        ///
+        /// The "night sky" up to now was this same daytime panorama dimmed to exposure
+        /// 0.035 and tinted dark blue — the source of the muddy night look, because a
+        /// crushed daylight sky has a daylight horizon gradient and no airglow.
+        /// moonless_golf (polyhaven.com/a/moonless_golf, CC0) is a true moonless night
+        /// capture: natural horizon airglow, and only faint baked stars that vanish at a
+        /// 1024 face, so it cannot double up with the procedural star dome that owns the
+        /// twinkle.
+        ///
+        /// 1024 faces (~8 MB with mips): a night sky has almost no high-frequency
+        /// structure to resolve, and the procedural dome supplies every point source.
+        /// <b>Missing staging is not an error</b> — the forge warns and returns, and
+        /// UrpSetup keeps the single-cubemap skybox.
+        /// </summary>
+        static void BakeNightSkyHdri()
+        {
+            // RGBAHalf, not BC6H: this cube is a near-black smooth airglow gradient that
+            // SkyDirector exposure-boosts at night, which is BC6H's pathological case —
+            // its per-4x4-block endpoints quantize the gradient into visible mosaics.
+            // 1024 faces at half float are ~48 MB of VRAM, paid only at night, at the
+            // gain of a perfectly smooth sky.
+            ImportSkyCube(NightHdriSourceName, NightSkyCubemapPath, 1024,
+                TextureImporterFormat.RGBAHalf,
+                "skybox keeps the day-only Skybox/Cubemap path",
+                "Fetch the 4K EXR from https://polyhaven.com/a/moonless_golf (CC0).");
+        }
+
+        /// <summary>
+        /// Copy a staged equirect EXR into Assets/ and import it as an HDR cubemap.
+        /// Shared by the day and night skies: same staging contract, same copy-if-changed
+        /// and reimport-on-drift guards, only the face size and the warning text differ.
+        /// </summary>
+        static void ImportSkyCube(string sourceName, string assetPath, int faceSize,
+                                  TextureImporterFormat format,
+                                  string fallbackNote, string fetchHint)
+        {
+            string staged = System.IO.Path.Combine(Forge.ProjectRoot, HdriStagingDir, sourceName);
+            if (!System.IO.File.Exists(staged))
+            {
+                Debug.LogWarning("[SkyForge] Sky HDRI not staged at " + HdriStagingDir + "/" +
+                                 sourceName + " — " + fallbackNote + ". " + fetchHint);
+                return;
+            }
+
+            Forge.EnsureFolder(TexDir.TrimEnd('/'));
+            string dst = Forge.ToAbsolute(assetPath);
+
+            // Copy only when the source actually changed. The copy plus a BC6H reimport
+            // of an 8K HDR cubemap is by far the slowest thing in this forge (minutes),
+            // and ForgeSky runs at the head of the full chain — paying it on every run
+            // would tax every unrelated re-forge. Length is a coarse change test, but
+            // the alternative (hashing 290 MB) costs more than it saves.
+            bool copied = false;
+            if (!System.IO.File.Exists(dst) ||
+                new System.IO.FileInfo(dst).Length != new System.IO.FileInfo(staged).Length)
+            {
+                System.IO.File.Copy(staged, dst, overwrite: true);
+                AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceSynchronousImport);
+                copied = true;
+            }
+
+            if (!(AssetImporter.GetAtPath(assetPath) is TextureImporter ti))
+            {
+                Debug.LogWarning("[SkyForge] " + assetPath + " has no TextureImporter; " +
+                                 fallbackNote + ".");
+                return;
+            }
+
+            // Reimport only on real drift, for the same reason the copy is guarded.
+            bool dirty = copied;
+            if (ti.textureShape != TextureImporterShape.TextureCube)
+            { ti.textureShape = TextureImporterShape.TextureCube; dirty = true; }
+            // Equirectangular (latitude-longitude) source — Unity calls this layout
+            // "Cylindrical". Getting it wrong does not fail, it just maps the panorama
+            // onto the cube as if it were a cross layout and produces garbage.
+            if (ti.generateCubemap != TextureImporterGenerateCubemap.Cylindrical)
+            { ti.generateCubemap = TextureImporterGenerateCubemap.Cylindrical; dirty = true; }
+            // cubemapConvolution is not on TextureImporter in Unity 6 — it is only
+            // reachable through the settings block. Read-modify-write keeps the intent:
+            // no convolution, this is a skybox source, not a reflection probe.
+            TextureImporterSettings tis = new TextureImporterSettings();
+            ti.ReadTextureSettings(tis);
+            if (tis.cubemapConvolution != TextureImporterCubemapConvolution.None)
+            {
+                tis.cubemapConvolution = TextureImporterCubemapConvolution.None;
+                ti.SetTextureSettings(tis);
+                dirty = true;
+            }
+            // Linear: EXR carries scene-referred radiance, not sRGB-encoded colour.
+            if (ti.sRGBTexture) { ti.sRGBTexture = false; dirty = true; }
+            if (!ti.mipmapEnabled) { ti.mipmapEnabled = true; dirty = true; }
+            // maxTextureSize caps the FACE here, not the source width — see the callers.
+            if (ti.maxTextureSize != faceSize) { ti.maxTextureSize = faceSize; dirty = true; }
+            if (ti.wrapMode != TextureWrapMode.Clamp)
+            { ti.wrapMode = TextureWrapMode.Clamp; dirty = true; }
+
+            // Shape and HDR-ness must be COMMITTED before the format override is legal. Setting
+            // both in one pass logged "format 'RGB HDR Compressed BC6H' ... is not valid with the
+            // current texture type 'Default'" — the validity check runs against the serialized
+            // state, which at that point was still a plain 2D LDR texture. Unity's own default
+            // pick happened to land on BC6H anyway, so this is about determinism, not rescue.
+            if (dirty) { ti.SaveAndReimport(); dirty = false; }
+
+            // Compare FORMAT only. `overridden` is meaningless on the default platform settings
+            // and does not round-trip, so gating on it would report drift on every single run and
+            // trigger the multi-minute BC6H reimport this guard exists to avoid.
+            TextureImporterPlatformSettings ps = ti.GetDefaultPlatformTextureSettings();
+            if (ps.format != format || ps.maxTextureSize != faceSize)
+            {
+                ps.format = format;
+                ps.maxTextureSize = faceSize;
+                ti.SetPlatformTextureSettings(ps);
+                dirty = true;
+            }
+
+            if (dirty) ti.SaveAndReimport();
+
+            var cube = AssetDatabase.LoadAssetAtPath<Cubemap>(assetPath);
+            if (cube == null)
+            {
+                Debug.LogWarning("[SkyForge] " + assetPath + " did not import as a Cubemap; " +
+                                 fallbackNote + ".");
+                return;
+            }
+            Forge.Ok(assetPath + " (cube face " + cube.width + ", " + cube.format + ")");
         }
 
         // ================================================================= textures
@@ -167,26 +366,49 @@ namespace Tarsiege.EditorBuild
             WriteTexture("cloud_sprites", N, N, px);
         }
 
-        /// <summary>Tileable curtain noise for the scrolling aurora material, 512^2.</summary>
+        /// <summary>
+        /// Curtain noise for Tarsiege/SkyAurora, 512^2 RGBA32 — FOUR uncorrelated tileable
+        /// fields, not one greyscale mask. The single field baked before forced every
+        /// aurora feature to be a scaled read of the same pattern, which is why the
+        /// curtains read as one blurry arc: rays, folds and the lower border all moved
+        /// together. Each channel is now an independent term the shader composes:
+        ///   R  fine ray fbm  48x2  — extreme X:Y anisotropy, i.e. vertical filaments
+        ///   G  coarse rays   12x2  — ray bundles / brightness patches over the filaments
+        ///   B  folds          4x3  — domain warp: the curtain's plan-view folding
+        ///   A  edge           6x1  — height variation of the lower border
+        /// </summary>
         static void BakeAuroraNoise()
         {
             const int W = 512, H = 512;
             var px = new Color32[W * H];
             for (int y = 0; y < H; y++)
             {
-                float v = y / (float)(H - 1);
+                // No -1: the shader wraps this texture, so the last row must not repeat
+                // the first (the old bake did, and seamed at the wrap).
+                float v = y / (float)H;
                 for (int x = 0; x < W; x++)
                 {
-                    float u = x / (float)(W - 1);
-                    // Vertical striations (high x frequency) modulated by broad folds.
-                    float streaks = TileableFbm(u, v, 24, 3, 2, 311);
-                    float folds = TileableFbm(u, v, 4, 2, 2, 419);
-                    float g = Mathf.Clamp01(Mathf.Pow(streaks, 1.6f) * (0.45f + 0.9f * folds));
-                    byte b = (byte)Mathf.RoundToInt(g * 255f);
-                    px[y * W + x] = new Color32(b, b, b, 255);
+                    float u = x / (float)W;
+                    // Contrast stretch on the ray field only: a 2-octave lattice fbm spans
+                    // roughly [0.2, 0.8], and the shader's pow() sharpening needs the tails
+                    // to reach 0 and 1 or every filament resolves to the same mid-grey.
+                    float rays = TileableFbm(u, v, 48, 2, 2, 311);
+                    rays = Mathf.Clamp01((rays - 0.5f) * 1.7f + 0.5f);
+                    float bundles = TileableFbm(u, v, 12, 2, 2, 419);
+                    float folds = TileableFbm(u, v, 4, 3, 3, 577);
+                    float edge = TileableFbm(u, v, 6, 1, 2, 733);
+                    px[y * W + x] = new Color32(
+                        (byte)Mathf.RoundToInt(rays * 255f),
+                        (byte)Mathf.RoundToInt(Mathf.Clamp01(bundles) * 255f),
+                        (byte)Mathf.RoundToInt(Mathf.Clamp01(folds) * 255f),
+                        (byte)Mathf.RoundToInt(Mathf.Clamp01(edge) * 255f));
                 }
             }
             WriteTexture("aurora_noise", W, H, px);
+            // Same import policy as the cloud coverage maps, and for the same reasons plus
+            // one: block compression on ADDITIVE filaments shows up as visible banding
+            // across the curtain, where a coverage mask only stair-steps its edges.
+            ConfigureCoverageImport(TexDir + "aurora_noise.png");
         }
 
         // ===================================================== cloud coverage maps
@@ -341,7 +563,7 @@ namespace Tarsiege.EditorBuild
         {
             if (!(AssetImporter.GetAtPath(path) is TextureImporter ti))
             {
-                Debug.LogWarning("[Forge] No TextureImporter at " + path + "; cloud map left at defaults.");
+                Debug.LogWarning("[Forge] No TextureImporter at " + path + "; left at import defaults.");
                 return;
             }
             ti.textureType = TextureImporterType.Default;
@@ -354,9 +576,15 @@ namespace Tarsiege.EditorBuild
         }
 
         /// <summary>
-        /// ~3200 gaussian-splatted point stars in 3 brightness tiers + a faint milky
-        /// band, baked into an HDR cubemap asset assigned to
-        /// PhysicallyBasedSky.spaceEmissionTexture (here and in HdrpSetup).
+        /// Star cubemap: ~4500 point stars drawn from a REAL magnitude distribution plus a
+        /// milky band with a dust lane and its own resolved granularity, baked into an HDR
+        /// cubemap the star dome (Tarsiege/SkyStars) samples.
+        ///
+        /// The old 85/13/2 brightness tiers are what made the night sky read as uniform
+        /// snow: 85% of stars sat inside one narrow band, so the eye found no hierarchy
+        /// and no constellations. Real star counts are cumulative in magnitude —
+        /// N(&lt; m) ∝ 10^(0.5m) — which puts almost everything at the invisible faint end
+        /// and leaves a handful of genuinely bright anchors, for free, at the right ratio.
         /// </summary>
         static Cubemap BakeStarCubemap()
         {
@@ -366,7 +594,7 @@ namespace Tarsiege.EditorBuild
                 faces[f] = new Color[N * N];
 
             // Milky band: gaussian falloff around a tilted great circle, modulated
-            // by seam-free 3D value noise.
+            // by seam-free 3D value noise, with a dark dust lane cut through it.
             Vector3 bandNormal = new Vector3(0.35f, 0.85f, 0.4f).normalized;
             for (int f = 0; f < 6; f++)
             {
@@ -379,26 +607,35 @@ namespace Tarsiege.EditorBuild
                     float band = Mathf.Exp(-d * d);
                     if (band < 0.01f) continue;
                     float n = ValueNoise3(dir * 9f) * 0.7f + ValueNoise3(dir * 23f) * 0.3f;
-                    float i = band * (0.015f + 0.08f * n * n);
+                    // 0.16 rather than 0.08: at the old multiplier the band was below the
+                    // threshold where ACES leaves it distinguishable from black.
+                    float i = band * (0.015f + 0.16f * n * n);
+                    // Dust lane. The Milky Way's defining feature at naked eye is not its
+                    // glow but the Great Rift splitting it — an even glowing band reads as
+                    // a rendering artifact. Offset from the band centre and ragged.
+                    float lane = Mathf.Exp(-Mathf.Pow((d - 0.35f) / 0.55f, 2f));
+                    i *= 1f - 0.70f * lane * (0.55f + 0.45f * ValueNoise3(dir * 5f));
                     buf[y * N + x] = new Color(i * 0.75f, i * 0.82f, i, 0f);
                 }
             }
 
             var rng = new System.Random(4242);
-            const int starCount = 3200;
+            const int starCount = 4500;
             for (int s = 0; s < starCount; s++)
+                PlaceStar(faces, N, RandomOnSphere(rng), SampleMagnitude(rng), rng);
+
+            // Band granularity: ~1500 faint stars rejection-sampled INSIDE the band, so the
+            // milky way resolves into points near its core instead of staying a smooth
+            // smear. Only the faint end — anything brighter would be a catalogue star and
+            // the isotropic pass above already places those.
+            int placed = 0;
+            for (int guard = 0; placed < 1500 && guard < 200000; guard++)
             {
                 Vector3 dir = RandomOnSphere(rng);
-                double tier = rng.NextDouble();
-                float intensity = tier < 0.85 ? 0.4f + (float)rng.NextDouble() * 0.8f
-                    : tier < 0.98 ? 1.2f + (float)rng.NextDouble() * 1.8f
-                    : 3f + (float)rng.NextDouble() * 5f;
-                // Slight temperature variation: cool blue-white to warm.
-                float warm = (float)rng.NextDouble();
-                var c = new Color(Mathf.Lerp(0.75f, 1f, warm), Mathf.Lerp(0.85f, 0.95f, warm),
-                                  Mathf.Lerp(1f, 0.75f, warm)) * intensity;
-                DirToPixel(dir, N, out int face, out int px, out int py);
-                Splat(faces[face], N, px, py, c);
+                float d = Vector3.Dot(dir, bandNormal) / 0.16f;
+                if (rng.NextDouble() > Mathf.Exp(-d * d)) continue;
+                PlaceStar(faces, N, dir, 4.5f + (float)rng.NextDouble() * 2.0f, rng);
+                placed++;
             }
 
             // Bilinear is load-bearing: point sampling is what turned the gaussian
@@ -412,13 +649,76 @@ namespace Tarsiege.EditorBuild
             return AssetDatabase.LoadAssetAtPath<Cubemap>(StarCubemapPath);
         }
 
+        /// <summary>
+        /// Inverse-CDF sample of apparent magnitude over m ∈ [-1.5, 6.5] (Sirius to the
+        /// naked-eye limit) for the cumulative law N(&lt; m) ∝ 10^(0.5m). Inverting it is
+        /// one log: 10^(0.5m) is uniform between the endpoints' values.
+        /// </summary>
+        static float SampleMagnitude(System.Random rng)
+        {
+            const float lo = 0.17783f;   // 10^(0.5 * -1.5)
+            const float hi = 1778.28f;   // 10^(0.5 *  6.5)
+            float k = lo + (float)rng.NextDouble() * (hi - lo);
+            return 2f * Mathf.Log10(k);
+        }
+
+        /// <summary>
+        /// Splat one star of apparent magnitude <paramref name="m"/>. Intensity is the
+        /// photometric relation 6 * 10^(-0.4m) — a five-magnitude span is exactly a
+        /// factor of 100, which is the dynamic range the old three tiers flattened away.
+        /// Hero stars additionally get the halo and diffraction spikes a real camera (and
+        /// a real eye, through lashes) produces on the brightest few.
+        /// </summary>
+        static void PlaceStar(Color[][] faces, int n, Vector3 dir, float m, System.Random rng)
+        {
+            float intensity = 6f * Mathf.Pow(10f, -0.4f * m);
+            // Slight temperature variation: cool blue-white to warm.
+            float warm = (float)rng.NextDouble();
+            var c = new Color(Mathf.Lerp(0.75f, 1f, warm), Mathf.Lerp(0.85f, 0.95f, warm),
+                              Mathf.Lerp(1f, 0.75f, warm)) * intensity;
+            DirToPixel(dir, n, out int face, out int px, out int py);
+            Color[] buf = faces[face];
+            Splat(buf, n, px, py, c);
+            if (intensity <= HeroIntensity) return;
+
+            // Wide faint halo: ~15% of the core's energy spread over sigma 2.2. This is
+            // what separates "bright star" from "brighter dot" — the core alone saturates
+            // and stops reading as brighter past a point, the halo keeps scaling.
+            SplatGaussian(buf, n, px, py, c, 2.2f, 5, 0.15f * SplatEnergy);
+            // Diffraction spikes along the two axes. Single-texel wide, exponential
+            // falloff; c already carries the star's intensity.
+            for (int d = 1; d <= 5; d++)
+            {
+                float w = 0.25f * Mathf.Exp(-d / 1.8f);
+                AddTexel(buf, n, px + d, py, c * w);
+                AddTexel(buf, n, px - d, py, c * w);
+                AddTexel(buf, n, px, py + d, c * w);
+                AddTexel(buf, n, px, py - d, c * w);
+            }
+        }
+
+        /// <summary>
+        /// Intensity above which a star gets a halo and spikes. DERIVED, not chosen: the
+        /// cumulative law puts ~10 of 4500 stars brighter than m = 1.23, and
+        /// 6 * 10^(-0.4 * 1.23) = 1.93. (The design note's "intensity &gt; 8" is the same
+        /// idea with the arithmetic run against a different constant — 8 lands ~1 star,
+        /// which is not a sky with hero anchors in it.)
+        /// </summary>
+        const float HeroIntensity = 2.0f;
+
+        /// <summary>Total energy the core PSF deposits per unit colour — the historical
+        /// calibration every star brightness downstream was tuned against.</summary>
+        const float SplatEnergy = 2.44f;
+
         static void Splat(Color[] buf, int n, int x, int y, Color c)
         {
             // True gaussian PSF over 5x5. The old 3x3 plus-shape concentrated ~41% of
             // the energy in one texel; at 1024 faces one texel is ~4 screen px at 1440p,
-            // so stars rendered as hard squares. Sigma 1.0, energy-normalized to keep
-            // total star brightness at the calibrated level.
-            const float sigma = 1.0f, norm = 2.44f / 6.24f; // old/new kernel energy
+            // so stars rendered as hard squares. Sigma 0.6 (was 1.0): 1-2 texel cores
+            // rather than blobs, which is the other half of the uniform-snow look. The
+            // normalization is re-derived for it — the 5x5 kernel sums to 2.27 at this
+            // sigma, so total deposited energy stays at the calibrated SplatEnergy.
+            const float sigma = 0.6f, norm = SplatEnergy / 2.27f;
             for (int dy = -2; dy <= 2; dy++)
             for (int dx = -2; dx <= 2; dx++)
             {
@@ -428,6 +728,35 @@ namespace Tarsiege.EditorBuild
                 int i = py * n + px;
                 buf[i] += c * w;
             }
+        }
+
+        /// <summary>
+        /// Gaussian splat of arbitrary sigma/radius that deposits exactly
+        /// <paramref name="energy"/> * c. The kernel is summed first rather than assumed:
+        /// at sigma 2.2 a radius-5 window truncates enough tail that a closed-form
+        /// normalization would be visibly wrong.
+        /// </summary>
+        static void SplatGaussian(Color[] buf, int n, int x, int y, Color c,
+                                  float sigma, int radius, float energy)
+        {
+            float sum = 0f;
+            for (int dy = -radius; dy <= radius; dy++)
+            for (int dx = -radius; dx <= radius; dx++)
+                sum += Mathf.Exp(-(dx * dx + dy * dy) / (2f * sigma * sigma));
+            if (sum <= 0f) return;
+            float k = energy / sum;
+            for (int dy = -radius; dy <= radius; dy++)
+            for (int dx = -radius; dx <= radius; dx++)
+                AddTexel(buf, n, x + dx, y + dy,
+                         c * (Mathf.Exp(-(dx * dx + dy * dy) / (2f * sigma * sigma)) * k));
+        }
+
+        /// <summary>Additive write with bounds rejection. Cube faces do not wrap — a
+        /// spike that runs off an edge is dropped rather than wrapping to the far side.</summary>
+        static void AddTexel(Color[] buf, int n, int x, int y, Color c)
+        {
+            if (x < 0 || x >= n || y < 0 || y >= n) return;
+            buf[y * n + x] += c;
         }
 
         // Standard cubemap face conventions (kept consistent with DirToPixel below;
@@ -604,11 +933,14 @@ namespace Tarsiege.EditorBuild
 
         /// <summary>
         /// Unit aurora curtain: X = length [-0.5, 0.5], Y = height [0, 1], bowed in Z.
-        /// 40x8 grid; vertex alpha fades the top, bottom edge, and both ends.
+        /// 96x16 grid (was 40x8): the shader now derives its shape from height above a
+        /// noisy lower border, and a 40-segment ribbon quantises that border into visible
+        /// steps. 1649 verts per ribbon, five ribbons — still nothing.
+        /// Vertex alpha fades the top, bottom edge, and both ends.
         /// </summary>
         static Mesh AuroraRibbon(int seed, float bow)
         {
-            const int lengthSegs = 40, heightSegs = 8;
+            const int lengthSegs = 96, heightSegs = 16;
             var rng = new System.Random(seed);
             float wobblePhase = (float)rng.NextDouble() * 10f;
             var v = new List<Vector3>();
@@ -622,7 +954,13 @@ namespace Tarsiege.EditorBuild
                 {
                     float fx = l / (float)lengthSegs;
                     float x = fx - 0.5f;
+                    // Second S-curve term at ~half a period across the ribbon: the single
+                    // arc bowed the curtain uniformly, so it presented the same silhouette
+                    // from every angle. Two incommensurate arcs fold it in PLAN view, which
+                    // is what produces parallax between the near and far halves when the
+                    // player strafes — the strongest cue that the curtain has depth.
                     float z = Mathf.Sin(fx * Mathf.PI) * bow
+                              + Mathf.Sin(fx * 3.1f + wobblePhase) * bow * 1.6f
                               + Mathf.Sin(fx * 9f + wobblePhase) * 0.03f;
                     v.Add(new Vector3(x, fy, z));
                     uv.Add(new Vector2(fx, fy));
@@ -679,8 +1017,10 @@ namespace Tarsiege.EditorBuild
                 Color.white * 1.1f, additive: false, sortPriority: -60);
             CreateUnlit("M_Moon_B", TexDir + "moon_albedo_b.png",
                 Color.white * 1.0f, additive: false, sortPriority: -60);
-            // Aurora shows only at night (sun < -8°); hue lives in the ribbon vertex
-            // colors, shimmer in Tarsiege/SkyAurora (URP/Unlit discarded both).
+            // Aurora shows only at night (sun < -8°). Hue, rays, folds and the lower
+            // border are all fragment-derived in Tarsiege/SkyAurora off the four-channel
+            // noise bake — Metal binds the ribbon vertex colors as white regardless of
+            // what the mesh carries, so nothing may depend on them.
             CreateAuroraMaterial();
             CreateUnlit("M_Contrail", null,
                 new Color(0.92f, 0.94f, 1f) * 1.5f, additive: false, sortPriority: -30,
@@ -957,11 +1297,7 @@ namespace Tarsiege.EditorBuild
             {
                 // Star dome first so it sorts behind everything else.
                 AddDome(root, "StarDome", "sky_star_dome", "M_Stars", 5200f, sphere: true);
-                // Clouds removed per art direction (2026-08-02): the raymarch was cut,
-                // and the sprite-cloud replacement is parked until it clears the
-                // beauty bar. Re-enable by restoring this call; SkyDirector
-                // null-tolerates the missing dome.
-                // AddCloudSprites(root);
+                AddCloudSprites(root);
 
                 var moonA = CelestialChild(root, "Moon_A", "moon_sphere", "M_Moon",
                     Dir(155f, 22f) * 4500f, 240f);
@@ -972,22 +1308,32 @@ namespace Tarsiege.EditorBuild
                 moonB.transform.rotation =
                     Quaternion.LookRotation(-moonB.transform.position.normalized);
 
-                // Aurora curtains high in the northern sky; SkyDirector toggles and
-                // scrolls them (active when sun < -8 deg).
+                // Aurora curtains in the northern sky; SkyDirector toggles and animates
+                // them (active when sun < -8 deg). TALLER AND LOWER than the first pass:
+                // Y scale 1800-2600 (was 800-1500) and base elevations dropped 8-10 deg,
+                // so the curtains tower from near the horizon toward the zenith instead of
+                // sitting as short bands overhead where a horizon-framed camera clips them.
+                //
+                // The placement RADII come in with the height (4100-4500 -> 3500-4000)
+                // because the ribbon's origin is its BASE: world distance to the top vertex
+                // is sqrt((r cos e)^2 + (r sin e + Y)^2), and at the old radii the tallest
+                // curtain reached 6509 m — past the 6000 m far clip, which silently clips
+                // the top of the curtain rather than failing. Every entry below tops out
+                // between 4700 and 5750 m.
                 var aurora = new GameObject("Aurora");
                 aurora.transform.SetParent(root.transform, false);
-                PlaceRibbon(aurora, "Ribbon_0", "aurora_ribbon_a", Dir(352f, 62f) * 4200f,
-                    new Vector3(3400f, 950f, 1200f), 352f);
-                PlaceRibbon(aurora, "Ribbon_1", "aurora_ribbon_b", Dir(8f, 70f) * 4300f,
-                    new Vector3(2800f, 1200f, 1200f), 8f);
-                PlaceRibbon(aurora, "Ribbon_2", "aurora_ribbon_c", Dir(337f, 66f) * 4100f,
-                    new Vector3(2400f, 800f, 1000f), 337f);
+                PlaceRibbon(aurora, "Ribbon_0", "aurora_ribbon_a", Dir(352f, 52f) * 3800f,
+                    new Vector3(3400f, 2000f, 1200f), 352f);
+                PlaceRibbon(aurora, "Ribbon_1", "aurora_ribbon_b", Dir(8f, 60f) * 3600f,
+                    new Vector3(2800f, 2300f, 1200f), 8f);
+                PlaceRibbon(aurora, "Ribbon_2", "aurora_ribbon_c", Dir(337f, 56f) * 3500f,
+                    new Vector3(2400f, 1800f, 1000f), 337f);
                 // Deeper pair pulls the display down toward the horizon band, where a
                 // horizon-framed night camera actually sees it, and layers parallax.
-                PlaceRibbon(aurora, "Ribbon_3", "aurora_ribbon_a", Dir(322f, 44f) * 4400f,
-                    new Vector3(3800f, 1300f, 1300f), 322f);
-                PlaceRibbon(aurora, "Ribbon_4", "aurora_ribbon_b", Dir(21f, 50f) * 4500f,
-                    new Vector3(3100f, 1500f, 1200f), 21f);
+                PlaceRibbon(aurora, "Ribbon_3", "aurora_ribbon_a", Dir(322f, 36f) * 4000f,
+                    new Vector3(3800f, 2400f, 1300f), 322f);
+                PlaceRibbon(aurora, "Ribbon_4", "aurora_ribbon_b", Dir(21f, 41f) * 3600f,
+                    new Vector3(3100f, 2600f, 1200f), 21f);
 
                 SetLayerRecursive(root, SkyObjectLayer);
                 Forge.EnsureFolder("Assets/Prefabs/Sky");
@@ -1044,17 +1390,24 @@ namespace Tarsiege.EditorBuild
                     widths.Add(baseW * (q == 0 ? 1f : 0.55f + 0.3f * (float)rng.NextDouble()));
                 }
             }
-            // Per-cell aspect of the 4x3 photo atlas (10 used cells).
-            float[] aspects = { 0.446f, 0.652f, 0.545f, 0.606f, 0.481f,
-                                0.506f, 0.424f, 0.705f, 0.697f, 0.579f };
+            // Atlas layout adapts to whichever atlas CreateCloudMaterial selected:
+            // 4x3 photo atlas (10 used cells) when staged, 2x2 procedural fallback.
+            bool photoAtlas = AssetDatabase.LoadAssetAtPath<Texture2D>(
+                TexDir + "cloud_photo_atlas.png") != null;
+            int atlasCols = photoAtlas ? 4 : 2;
+            int atlasRows = photoAtlas ? 3 : 2;
+            float[] aspects = photoAtlas
+                ? new[] { 0.446f, 0.652f, 0.545f, 0.606f, 0.481f,
+                          0.506f, 0.424f, 0.705f, 0.697f, 0.579f }
+                : new[] { 0.65f, 0.70f, 0.60f, 0.68f };
+            float du = 1f / atlasCols, dv = 1f / atlasRows;
             for (int i = 0; i < centers.Count; i++)
             {
                 Vector3 center = centers[i];
                 float w = widths[i];
                 int cell = rng.Next(aspects.Length);
                 float h = w * aspects[cell];
-                float u0 = (cell % 4) * 0.25f, v0 = (cell / 4) * (1f / 3f);
-                const float du = 0.25f, dv = 1f / 3f;
+                float u0 = (cell % atlasCols) * du, v0 = (cell / atlasCols) * dv;
                 int b = v.Count;
                 for (int c = 0; c < 4; c++) v.Add(center);
                 uv.Add(new Vector2(u0, v0));

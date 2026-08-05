@@ -1,5 +1,6 @@
 // Star dome. HDRP got stars free via PhysicallyBasedSky.spaceEmissionTexture, which URP has no
-// equivalent for — SkyForge still bakes the cubemap (3200 splatted stars + a milky-way band) but
+// equivalent for — SkyForge still bakes the cubemap (~6000 splatted stars on a real magnitude
+// distribution + a milky-way band with its dust lane) but
 // nothing consumed it, so night skies were empty. This samples that same cubemap on an inverted
 // sphere parented to the SkyRig, so no new art is needed.
 Shader "Tarsiege/SkyStars"
@@ -81,10 +82,24 @@ Shader "Tarsiege/SkyStars"
                 // Atmospheric scintillation: stronger near the horizon, where a real line of
                 // sight passes through far more air.
                 float horizon = saturate(1.0 - abs(dir.y));
-                float t = _Time.y * 1.7 + hash13(floor(dir * 220.0)) * 6.2831;
-                float flicker = 1.0 + sin(t) * _Twinkle * (0.35 + 0.65 * horizon);
+                float hs = hash13(floor(dir * 220.0));
+                // PER-STAR rate. One global rate made the entire dome breathe in lockstep,
+                // which is the tell that the twinkle is a shader and not the atmosphere.
+                float tw = _Time.y * (1.1 + 1.8 * hs) + hs * 6.2831;
+                // Two-sine beat at an incommensurate harmonic: a single sine is visibly
+                // periodic on any star held in view for more than a second or two.
+                float beat = 0.6 * sin(tw) + 0.4 * sin(tw * 2.63);
+                float amp = _Twinkle * (0.35 + 0.65 * horizon);
+                float flicker = 1.0 + beat * amp;
+                // Chromatic scintillation. Real low-altitude twinkling is colour-split —
+                // the atmosphere disperses the star and the red and blue images arrive
+                // out of phase — so the flicker separates into red/blue near the horizon
+                // and stays achromatic overhead.
+                float chroma = 0.35 * amp * horizon;
+                half3 disperse = half3(1.0 + chroma * sin(tw + 1.7), 1.0,
+                                       1.0 + chroma * sin(tw + 4.2));
 
-                return half4(stars * _Tint.rgb * _Intensity * flicker, 1.0);
+                return half4(stars * _Tint.rgb * _Intensity * flicker * disperse, 1.0);
             }
             ENDHLSL
         }

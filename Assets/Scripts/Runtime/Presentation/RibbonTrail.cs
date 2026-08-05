@@ -51,8 +51,8 @@ namespace Tarsiege
         [Header("Emission")]
         [SerializeField, Min(8)] int maxPoints = 384;
         [SerializeField, Min(0.1f)] float lifetime = 8f;
-        [SerializeField, Min(0.001f)] float minVertexDistance = 0.06f;
-        [SerializeField, Min(0.005f)] float maxInterval = 0.033f;
+        [SerializeField, Min(0.001f)] float minVertexDistance = 0.35f;
+        [SerializeField, Min(0.005f)] float maxInterval = 0.06f;
         [SerializeField, Min(0f)] float exhaustSpeed = 7.5f;
 
         [Header("Advection")]
@@ -65,7 +65,7 @@ namespace Tarsiege
         // Emission positions are EMA-filtered over ~2 frames: pod-gimbal jitter
         // must never be written into the permanent point history. The rendered
         // head is stitched to the exact live nozzle, so nothing visibly lags.
-        [SerializeField, Min(0f)] float nozzleSmoothing = 0.035f;
+        [SerializeField, Min(0f)] float nozzleSmoothing = 0.10f;
         [SerializeField] uint fieldSeed = 1u;
 
         [Header("Turbulence (bounded displacement)")]
@@ -469,7 +469,7 @@ namespace Tarsiege
                     Vector3 smooth = (_scratchPositions[i - 1] +
                         _scratchPositions[i] * 2f + _scratchPositions[i + 1]) * 0.25f;
                     point.worldPos = Vector3.LerpUnclamped(
-                        point.worldPos, smooth, response * age01);
+                        point.worldPos, smooth, response * Mathf.Max(age01, 0.15f));
                     if (!float.IsNegativeInfinity(point.groundY))
                         point.worldPos.y = Mathf.Max(
                             point.worldPos.y, point.groundY + groundClearance);

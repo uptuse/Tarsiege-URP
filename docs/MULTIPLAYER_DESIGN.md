@@ -261,6 +261,13 @@ client. Each dynamic collider class declares one of:
 | Vehicles, moving platforms | Predicted only if their transform is itself deterministic under §C2; otherwise server-only |
 | Deployables, doors, force fields | Declared per entity policy (§C11) |
 
+**Who owns dynamic collider identity.** Dynamic collider registration is owned by the entity
+lifecycle service: a collider gains query identity at the authoritative spawn or scene adoption that
+creates its entity, loses it at despawn, and replays coherently under rollback because registration
+is a function of the lifecycle journal rather than a second bookkeeping mechanism beside it. A
+collider with no registered identity remains a named query failure — never a substituted result, a
+skipped hit, or a guess (ADR-0007).
+
 **Canonical result ordering.** Unity documents `Physics.RaycastAll` result order as undefined, and
 overlap queries provide no stable gameplay ordering. Sorting by float distance alone still needs a
 tie-breaker. Results are ordered by **quantized distance, then stable entity/collider role ID**.
@@ -319,7 +326,10 @@ serialized canonically and concatenated in stable-ID order.
 
 The contract must also define how **map and collider revision** is produced, and the validator must
 prevent a nominally presentation-only prefab change from altering a collider, a gameplay layer, or a
-physics material — otherwise "presentation-only" becomes a hole in compatibility.
+physics material — otherwise "presentation-only" becomes a hole in compatibility. That revision
+covers **`StaticLevel` colliders only**: dynamic entity instances are never hashed, and the collider
+id space is partitioned at bit 31 between forge-authored static ids (hashed) and lifecycle-derived
+dynamic ids (never hashed), so the two can never be confused for one another (ADR-0007).
 
 ---
 

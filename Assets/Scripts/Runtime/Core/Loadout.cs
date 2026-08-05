@@ -11,7 +11,22 @@ namespace Tarsiege
     public class Loadout
     {
         public string armor = "Medium";
-        public List<string> weapons = new List<string> { "Spinfusor", "Chaingun", "SpinfusorBE", "RepairTool" };
+        public List<string> weapons = new List<string> { "Spinfusor", "Chaingun", "RepairTool" };
+
+        /// <summary>
+        /// Weapons withdrawn from play, mapped to what replaces them in a saved loadout.
+        ///
+        /// Retiring a weapon from the default list is not enough on its own: loadouts are
+        /// JSON on disk and survive sessions, so anyone who ever equipped one keeps it
+        /// forever and never sees the replacement. LoadoutStore.Load applies this on the
+        /// way in. The simulation's StableContentId for a retired weapon is deliberately
+        /// NOT reclaimed — ids are protocol, and reusing one would silently reinterpret
+        /// old replays and mismatched clients.
+        /// </summary>
+        public static readonly Dictionary<string, string> Retired = new Dictionary<string, string>
+        {
+            { "SpinfusorBE", "Spinfusor" },
+        };
         public string pack = "EnergyPack";
         public int grenades = 4;
         public int mines = 3;

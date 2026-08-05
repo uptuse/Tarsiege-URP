@@ -20,7 +20,7 @@ MonoBehaviour:
   ammoType: plasma
   maxAmmo: 30
   ammoPerShot: 1
-  viewmodelId: weapon_generic
+  viewmodelId: gun_plasma
   inheritFactor: 0.75
   muzzleFlashPrefab: {fileID: 2641233577360727392, guid: 97b2e3ea4b7004294a61d4aa0fa5e27c, type: 3}
   fireSound: {fileID: 8300000, guid: fc0686211a4fc49c0a8ccfe4a65bceb2, type: 3}

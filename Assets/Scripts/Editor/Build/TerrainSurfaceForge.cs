@@ -36,19 +36,72 @@ namespace Tarsiege.EditorBuild
     internal static class TerrainSurfaceForge
     {
         /// <summary>
-        /// Peak displacement per layer, in metres, indexed to TerrainForge.LayerDefs:
-        /// forest floor / aerial macro / rock / mud-scree.
+        /// Peak GEOMETRY displacement per layer, in metres, indexed to
+        /// TerrainForge.LayerDefs: base ground / aerial macro / rock cliffs / worn path.
         ///
-        /// Rock is at the diagnostic 40 m carried over from the cliff work — it is under
-        /// evaluation, not settled. The ground layers are deliberately small: they run
-        /// across terrain the player walks and builds on, and metre-scale bumps under a
-        /// base read as broken rather than natural.
+        /// This pass moves the heightmap, which IS the collider. It is not where
+        /// close-range detail belongs — that is the shader's per-pixel parallax, which
+        /// pops the texture's own features (stones, cracks, moss) without touching
+        /// geometry. The division of labour is deliberate: parallax makes the TEXTURE
+        /// pop, this pass shapes the TERRAIN, and the two are tuned independently.
+        ///
+        /// 2026-08-03 tuning history:
+        ///   {1.2, 2.0, 62, 2.5}  original — ground invisible, cliffs good.
+        ///   {62, 62, 62, 62}     diagnostic push — proved the mechanism, but the small
+        ///                        ground tiles (26 m base, 9 m path) quilted the whole
+        ///                        surface into aggressive mini-waves. Confirmed on foot:
+        ///                        too much terrain, not enough texture.
+        ///   {6, 12, 62, 3}       lowered amplitude — wrong lever. Shrinking the waves
+        ///                        kept their MACRO character (26-49 m swells), just
+        ///                        smaller. The complaint was scale, not height.
+        ///   {9,12,62,6}+FS 0.32  over-corrected: FeatureScale 0.32 put base features at
+        ///                        ~8 m, right at the 2 m-post floor where they resolve to
+        ///                        no information and come out FLATTER than coarser. "All
+        ///                        the height went away." The documented 13/31 m failure.
+        ///   {20,12,62,10}+FS0.65 ↓ here. Middle band: base features ~17 m — finer than
+        ///                        the 26-49 m waves, but well clear of the vanish-floor —
+        ///                        with amplitude back up so the relief is clearly there.
+        static readonly float[] LayerAmplitude = { 20f, 12f, 62f, 34f };
+
+        /// <summary>
+        /// Displacement MODE per layer — the fix for "the technique makes mini-hills".
+        ///
+        /// TRUE = raise-only: the heightmap lifts ONLY where this material's depth rises
+        /// above its ground level (LiftBaseline). Rocks and artifacts protrude from flat
+        /// ground like a dropped mesh; the gaps between them stay at the base terrain
+        /// height. FALSE = centred: the old symmetric push, which digs the gaps DOWN as
+        /// much as it raises the rock — on flat ground that rolls the whole surface into
+        /// hills, but on a steep cliff the recesses read as craggy strata, so cliffs keep
+        /// it. Ground/rock layers raise; cliffs and the broad macro layer stay centred.
         /// </summary>
-        /// Rock reads 62 rather than the 40 that was tuned under the old slope gate.
-        /// Displacement is now weighted by SPLAT SHARE, and rock is rarely the whole
-        /// mix — typically 0.6-0.8 alongside grass — so the same number delivered
-        /// noticeably less relief (25.3 m of movement fell to 15.2 m). 62 restores it.
-        static readonly float[] LayerAmplitude = { 1.2f, 2.0f, 62f, 2.5f };
+        static readonly bool[] RaiseOnly = { true, false, false, true };
+
+        /// <summary>
+        /// For raise-only layers, sampled depth at or below this is flat ground and
+        /// contributes no lift; above it the feature stands up. Higher = only the tallest
+        /// rock protrudes and more of the surface stays flat.
+        /// </summary>
+        static readonly float[] LiftBaseline = { 0.45f, 0.5f, 0.5f, 0.42f };
+
+        /// <summary>
+        /// Multiplies the sampling scale PER LAYER, decoupling displacement wavelength
+        /// from the visual tile size. This is the fix for "displaced, but not so macro".
+        ///
+        /// The displacement reads the depth map at tile × ScaleRatios. For the 26 m base
+        /// that is 26/11/49 m — so one bump in the texture becomes a 26-49 m terrain
+        /// swell, which on flat ground reads as corrugation. The cliff layer WANTS that
+        /// (112 m tile → 50-100 m facets read as rock strata), but the ground does not.
+        ///
+        /// Shrinking the ground layers here samples the SAME depth map at ~8-15 m, so the
+        /// heightmap follows the texture's medium features — the parts worth elevating —
+        /// rather than tiling its overall shape into waves. Kept at 1.0 for cliffs (big
+        /// facets stay) and the 512 m macro layer (broad swells are not the problem).
+        ///
+        /// Hard floor: the heightmap has a 2 m post, so nothing finer than ~4 m survives
+        /// as geometry no matter how small this goes. Individual-stone pop is the
+        /// shader's per-pixel parallax, a separate pass; this only reaches down to the
+        /// coarse-clump scale the heightmap can actually hold.
+        static readonly float[] FeatureScale = { 0.50f, 1.0f, 1.0f, 0.25f };
 
         /// <summary>Sample each layer at its own tile size plus two harmonics.</summary>
         static readonly float[] ScaleRatios = { 1.0f, 0.42f, 1.9f };
@@ -68,22 +121,33 @@ namespace Tarsiege.EditorBuild
         static readonly int[] HollowLayers = { 0, 1 };  // forest floor, grass macro
         static readonly int[] RidgeLayers = { 2, 3 };   // rock, mud-scree
 
-        // ---- Occlusion bake.
+        // ---- Occlusion bake. This is the terrain's "contact shadow": crevices and the
+        // feet of raised rock go dark REGARDLESS of sun direction, so raised rock reads as
+        // raised even at high noon when the sun casts almost no cast-shadow. Sharpened for
+        // exactly that on 2026-08-03 (was 1024 / 35 m / 0.3): a raised rock at midday was
+        // invisible because nothing shadowed its base.
+        // 1024 (4 m/texel), NOT 2048: the horizon bake is O(res² × dirs × steps), and
+        // 2048×16 (~540 M height samples) was SIGKILLed mid-bake. The rock clusters are
+        // 10 m+, so 4 m/texel still resolves their contact ring; the darkening READ comes
+        // from strength and reach below, not from texel count.
         const int AoResolution = 1024;
         const int AoDirections = 8;
         const int AoSteps = 12;
 
         /// <summary>
-        /// How far to look for occluders. Kept SHORT on purpose. A first pass used 90 m,
-        /// which meant every point inside a cliff bowl saw rising land in most
-        /// directions and the entire face went muddy. Long-range darkening is also
-        /// duplicated work — the sun already casts real shadows at that scale. This
-        /// wants to catch gullies and the foot of a wall, nothing bigger.
+        /// How far to look for occluders. SHORT on purpose — this catches the foot of a
+        /// raised rock and the lip of a gully, not broad terrain (the sun handles that at
+        /// its own scale, and 90 m once muddied whole cliff bowls). Pulled in from 35 m to
+        /// concentrate the darkening right at the rock base, where contact shadow reads.
         /// </summary>
-        const float AoReachMetres = 35f;
+        const float AoReachMetres = 26f;
 
-        /// <summary>0 = no darkening, 1 = full horizon occlusion. 0.75 was far too much.</summary>
-        const float AoStrength = 0.3f;
+        /// <summary>
+        /// 0 = no darkening, 1 = full horizon occlusion. 0.75 was far too much (muddy);
+        /// 0.3 was too weak to seat rock at high sun. 0.5 darkens the rock foot enough to
+        /// read as contact without crushing the open ground.
+        /// </summary>
+        const float AoStrength = 0.5f;
         internal const string AoPath = "Assets/Settings/TarsiegeTerrainAO.png";
 
         /// <summary>
@@ -129,9 +193,10 @@ namespace Tarsiege.EditorBuild
             {
                 if (pyramids[i] == null) continue;
                 levels[i] = new int[ScaleRatios.Length];
+                float featureScale = i < FeatureScale.Length ? FeatureScale[i] : 1f;
                 for (int s = 0; s < ScaleRatios.Length; s++)
                     levels[i][s] = PickMip(pyramids[i].Count, baseSizes[i],
-                                           layers[i].tile * ScaleRatios[s], spacing);
+                                           layers[i].tile * ScaleRatios[s] * featureScale, spacing);
             }
 
             float biggest = 0f;
@@ -157,15 +222,32 @@ namespace Tarsiege.EditorBuild
                         if (share <= 0.002f) continue;
 
                         float sum = 0f;
+                        float featureScale = i < FeatureScale.Length ? FeatureScale[i] : 1f;
                         for (int s = 0; s < ScaleRatios.Length; s++)
                         {
-                            float scale = layers[i].tile * ScaleRatios[s];
+                            float scale = layers[i].tile * ScaleRatios[s] * featureScale;
                             int level = levels[i][s];
                             sum += ScaleWeights[s] * SampleBilinear(
                                 pyramids[i][level], baseSizes[i] >> level, wx / scale, wz / scale);
                         }
-                        // Centre on zero so ground moves both ways, not only down.
-                        push += share * (sum - 0.5f) * 2f * LayerAmplitude[i];
+                        // How sampled depth becomes displacement — see RaiseOnly.
+                        float disp;
+                        if (RaiseOnly[i])
+                        {
+                            // Lift ONLY where the material rises above its ground level, so
+                            // rock forms stand up and the gaps stay flat (the dropped-mesh
+                            // hack). LINEAR, not squared: squaring only lifted the very
+                            // peaks and left the rock reading flat (~3-5 m). Linear puts the
+                            // whole rock form up; the baseline still holds the gaps flat.
+                            float bl = LiftBaseline[i];
+                            disp = Mathf.Clamp01((sum - bl) / Mathf.Max(1e-3f, 1f - bl));
+                        }
+                        else
+                        {
+                            // Centred: symmetric in/out, for cliff faceting.
+                            disp = (sum - 0.5f) * 2f;
+                        }
+                        push += share * disp * LayerAmplitude[i];
                     }
 
                     push *= protect;
@@ -381,26 +463,16 @@ namespace Tarsiege.EditorBuild
         }
 
         /// <summary>
-        /// Terrain textures live under two roots in this project: TerrainForge builds
-        /// its layers from ThirdParty, while AssetFetcher downloads into Assets/Textures.
-        /// Depth maps are not reliably present in both, so try each rather than making
-        /// the caller guess which one a given slug landed in.
+        /// Terrain textures live under two roots in this project. Resolution is shared
+        /// with TerrainForge via TerrainTextures so a slug can never resolve to a depth
+        /// map here and to nothing there — that divergence is exactly what left three of
+        /// four layers shaping the ground from a depth map the mask bake never saw.
         /// </summary>
-        static readonly string[] TextureRoots =
-        {
-            "Assets/ThirdParty/Textures/Terrain/",
-            "Assets/Textures/Terrain/",
-        };
-
         static List<float[]> LoadFirstAvailable(string slug, out int baseSize)
         {
-            foreach (string root in TextureRoots)
-            {
-                var mips = LoadMips(root + slug + "/" + slug + "_disp.png", out baseSize);
-                if (mips != null) return mips;
-            }
             baseSize = 0;
-            return null;
+            string path = TerrainTextures.Resolve(slug, "_disp.png");
+            return path == null ? null : LoadMips(path, out baseSize);
         }
 
         /// <summary>

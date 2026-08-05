@@ -95,7 +95,7 @@ namespace Tarsiege
             info.amount *= TypeMultiplier(info.type);
             if (category == HealthCategory.BaseObject && info.bonusVsStructures > 0f)
                 info.amount *= 1f + info.bonusVsStructures;
-            if (info.selfInflicted) info.amount *= 0.5f;
+            if (info.selfInflicted) info.amount *= 0.3f;
             if (damageModifier != null) info = damageModifier(info);
 
             Current = Mathf.Max(0f, Current - info.amount);

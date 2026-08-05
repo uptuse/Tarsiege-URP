@@ -5,7 +5,7 @@
      Sequence and gates live in docs/MULTIPLAYER_PLAN.md.
      This file is the only place volatile status is recorded. -->
 
-**Commit:** `425da08` (working tree dirty)
+**Commit:** `cc6b174` (working tree dirty)
 **Unity:** 6000.5.3f1
 
 ## Multiplayer packages
@@ -20,25 +20,25 @@
 
 ## Simulation-boundary debt (§C9)
 
-Measured by `Tools/boundary/boundary` — Roslyn over 220 files, semantic model from UnityEngine modules + Library/ScriptAssemblies. Comments, strings, doc blocks, `nameof` and shadowed identifiers are excluded, so these are references the compiler agrees exist.
+Measured by `Tools/boundary/boundary` — Roslyn over 232 files, semantic model from UnityEngine modules + Library/ScriptAssemblies. Comments, strings, doc blocks, `nameof` and shadowed identifiers are excluded, so these are references the compiler agrees exist.
 
 | Role | Files |
 |---|---:|
-| simulation | 92 |
-| presentation | 59 |
-| harness | 44 |
-| infrastructure | 25 |
+| simulation | 95 |
+| presentation | 62 |
+| harness | 47 |
+| infrastructure | 28 |
 
 | Rule | Violation | Findings | Files | Baseline |
 |---|---|---:|---:|---:|
-| `SIM001` | Wall-clock time in simulation | 65 | 28 | 76 |
+| `SIM001` | Wall-clock time in simulation | 67 | 28 | 76 |
 | `SIM002` | Unseeded randomness in simulation | 2 | 2 | 2 |
 | `SIM003` | Direct Instantiate/Destroy in simulation | 13 | 8 | 13 |
 | `SIM004` | Static GameEvents from simulation | 28 | 9 | 28 |
 | `SIM005` | Direct Physics query in simulation | 21 | 17 | 24 |
 | `SIM007` | Live input read in simulation | 1 | 1 | 1 |
 
-**At or below baseline.**
+**Above baseline by 2.** New gameplay is bypassing the boundary.
 
 Track the trend, not the absolute: a rising count between two commits means new gameplay is
 bypassing the architecture faster than it is being brought inside. That rule is now enforced

@@ -109,6 +109,8 @@ namespace Tarsiege.EditorBuild
         /// <summary>
         /// Photographic sky from the HDRI cubemap SkyForge bakes. Returns null when the cubemap is
         /// absent (no staged source on this machine), which is the fresh-clone case, not an error.
+        /// When the NIGHT cubemap is baked too, the same asset is built on Tarsiege/SkyboxBlend,
+        /// which carries both cubes and cross-fades them under SkyDirector's _Blend.
         ///
         /// The panorama is ROTATED to the sun rather than the sun being moved to the panorama.
         /// SkyDirector's whole lighting calibration — sun elevation 46.2 / yaw 30, fog colour,
@@ -129,7 +131,16 @@ namespace Tarsiege.EditorBuild
             var cube = AssetDatabase.LoadAssetAtPath<Cubemap>(SkyForge.SkyCubemapPath);
             if (cube == null) return null;
 
-            Shader shader = Shader.Find("Skybox/Cubemap");
+            // Day + night cubes -> the blend shader; day alone -> the stock one. Both write
+            // the SAME asset path, so the GUID (and every scene/profile reference to it)
+            // survives a machine that has only the day HDRI staged.
+            var nightCube = AssetDatabase.LoadAssetAtPath<Cubemap>(SkyForge.NightSkyCubemapPath);
+            Shader blend = nightCube != null ? Shader.Find("Tarsiege/SkyboxBlend") : null;
+            if (nightCube != null && blend == null)
+                Debug.LogWarning("[UrpSetup] Tarsiege/SkyboxBlend not found; night cubemap " +
+                                 "ignored and the sky stays on Skybox/Cubemap.");
+
+            Shader shader = blend ?? Shader.Find("Skybox/Cubemap");
             if (shader == null)
             {
                 Debug.LogWarning("[UrpSetup] Skybox/Cubemap not found; falling back to procedural.");
@@ -138,6 +149,19 @@ namespace Tarsiege.EditorBuild
 
             var mat = new Material(shader) { name = "TarsiegeSky" };
             mat.SetTexture("_Tex", cube);
+            if (blend != null)
+            {
+                mat.SetTexture("_NightTex", nightCube);
+                // Starts fully on the day cube: SkyDirector.ApplySkyAmbient drives _Blend
+                // from sun elevation every apply, and the forged clock is frozen at midday.
+                mat.SetFloat("_Blend", 0f);
+                // No sun to align the night panorama to, so it inherits the day rotation:
+                // any horizon feature in either sky then keeps the same compass bearing
+                // across the cross-fade. Retune by eye exactly like _Rotation if the night
+                // HDRI's baked horizon lights land somewhere they should not.
+                mat.SetFloat("_NightRotation",
+                    Mathf.Repeat(SkyForge.HdriSunAzimuthDeg - ForgedSunAzimuthDeg, 360f));
+            }
             // Skybox/Cubemap multiplies by unity_ColorSpaceDouble (2 in linear), so 0.5 grey is
             // the NEUTRAL tint here. White would silently double the sky's brightness.
             mat.SetColor("_Tint", new Color(0.5f, 0.5f, 0.5f, 1f));
@@ -190,6 +214,7 @@ namespace Tarsiege.EditorBuild
 
             AddDecals(rendererData);
             AddAtmosphere(rendererData, tier);
+            AddNightVision(rendererData);
             if (tier.ssao)
                 AddSsao(rendererData);
             if (tier.name == "Showcase")
@@ -340,6 +365,25 @@ namespace Tarsiege.EditorBuild
             AssignShader(so, "contactShadowShader", "Tarsiege/ContactShadows");
             SetBool(so, "enableHeightFog", true);
             SetBool(so, "enableContactShadows", tier.contactShadows);
+            so.ApplyModifiedPropertiesWithoutUndo();
+            EditorUtility.SetDirty(rendererData);
+        }
+
+        /// <summary>
+        /// Night vision goggles. On every tier, not just Showcase: the pass is one fullscreen
+        /// blit that is not even enqueued while the goggles are off, and a player who switches
+        /// quality tiers must not lose a piece of kit.
+        /// </summary>
+        static void AddNightVision(UniversalRendererData rendererData)
+        {
+            var nvg = ScriptableObject.CreateInstance<TarsiegeNightVisionFeature>();
+            nvg.name = "TarsiegeNightVision";
+            nvg.hideFlags = HideFlags.HideInHierarchy;
+            AssetDatabase.AddObjectToAsset(nvg, rendererData);
+            rendererData.rendererFeatures.Add(nvg);
+
+            var so = new SerializedObject(nvg);
+            AssignShader(so, "shader", "Tarsiege/NightVision");
             so.ApplyModifiedPropertiesWithoutUndo();
             EditorUtility.SetDirty(rendererData);
         }

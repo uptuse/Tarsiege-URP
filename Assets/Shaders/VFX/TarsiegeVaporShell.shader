@@ -3,8 +3,12 @@ Shader "Tarsiege/VaporShell"
     // No per-material colour properties on purpose: an earlier version tinted from a
     // _BaseColor CBUFFER and the SRP Batcher bled a neighbouring material's red into
     // it. The shell is driven entirely by vertex colour (set per-instance by
-    // VaporRing), so there is no material constant left to misread.
-    Properties { }
+    // VaporRing), so there is no material constant left to misread. _SoftFade is a
+    // scalar (not a colour) so the same batcher hazard does not apply.
+    Properties
+    {
+        _SoftFade ("Soft Fade Distance", Range(0.05, 4)) = 1.2
+    }
 
     SubShader
     {
@@ -30,6 +34,9 @@ Shader "Tarsiege/VaporShell"
             #pragma fragment frag
             #pragma target 3.0
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+
+            float _SoftFade;
 
             struct Attributes
             {
@@ -46,6 +53,8 @@ Shader "Tarsiege/VaporShell"
                 half4 color : COLOR;
                 float3 normalWS : TEXCOORD1;
                 float3 viewDirWS : TEXCOORD2;
+                float4 screenPos : TEXCOORD3;
+                float eyeDepth : TEXCOORD4;
             };
 
             Varyings vert(Attributes input)
@@ -57,6 +66,8 @@ Shader "Tarsiege/VaporShell"
                 output.color = input.color;
                 output.normalWS = TransformObjectToWorldNormal(input.normalOS);
                 output.viewDirWS = GetWorldSpaceViewDir(pos.positionWS);
+                output.screenPos = ComputeScreenPos(pos.positionCS);
+                output.eyeDepth = -TransformWorldToView(pos.positionWS).z;
                 return output;
             }
 
@@ -71,7 +82,14 @@ Shader "Tarsiege/VaporShell"
                 half along = saturate(input.uv.y);
                 half body = smoothstep(0.0h, 0.25h, along);
 
-                half alpha = input.color.a * body * (0.35h + rim * 1.9h);
+                // Soft-particle fade: dissolve the shell as it approaches solid
+                // geometry so the cone reads as vapour hugging surfaces, not a
+                // membrane punching through walls.
+                float2 screenUv = input.screenPos.xy / input.screenPos.w;
+                float sceneEye = LinearEyeDepth(SampleSceneDepth(screenUv), _ZBufferParams);
+                half depthFade = saturate((sceneEye - input.eyeDepth) / _SoftFade);
+
+                half alpha = input.color.a * body * depthFade * (0.35h + rim * 1.9h);
                 // Bright cool-white vapour, tinted only by the vertex colour.
                 half3 rgb = input.color.rgb * half3(1.6h, 1.7h, 1.85h);
                 return half4(rgb, saturate(alpha));

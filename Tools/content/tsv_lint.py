@@ -146,8 +146,20 @@ def lint_forge_graph(path, findings, _ids, root):
     for n, cols in rows_of(path):
         if cols[0].strip() == "name":
             continue
-        while len(cols) < 7:
-            cols.append("")
+        if len(cols) != 7:
+            # Consumers (forge.sh, and this lint until 2026-08-03) pad short rows to 7,
+            # so a lost tab parses fine and stays invisible. That tolerance belongs in
+            # the RUNNER, not in authoring: a dropped tab is exactly how a chain loses
+            # its members, which the heuristic further down could only catch after the
+            # fact. Report it here where it is cheap to fix.
+            findings.append("%s:%d: expected 7 columns, got %d (a lost tab; consumers "
+                            "pad so it parses, but the row is out of schema)"
+                            % (path, n, len(cols)))
+            # Pad and keep parsing rather than `continue` — dropping the row would
+            # unregister the step and cascade into bogus after-edge findings that bury
+            # the one real problem.
+            while len(cols) < 7:
+                cols.append("")
         name, kind, gpu = cols[0].strip(), cols[1].strip(), cols[2].strip()
         if kind not in ("step", "chain"):
             findings.append("%s:%d: kind %r not step|chain" % (path, n, kind))
@@ -216,6 +228,10 @@ def self_test():
         "duplicate stable_id", "outside Weapon block", "source path missing",
         "chain 'broken' has no members", "unknown step 'Ghost'",
         "step 'NotInCsTable' has no PipelineSteps.Table entry",
+        # A short row must be reported, not silently padded. The live ForgeGrass row
+        # sat at 5 columns for as long as this lint claimed to enforce 7, because the
+        # check padded first and compared never.
+        "expected 7 columns, got 5",
     ]
     missing = [s for s in expected_substrings
                if not any(s in f for f in findings)]

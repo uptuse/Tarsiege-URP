@@ -66,6 +66,9 @@ namespace Tarsiege.Tests
                 // (registration, subdivision, colors); turbulence has its own test.
                 SetFloat(ribbon, "turbulenceAmplitude", 0f);
                 SetFloat(ribbon, "swayAmplitude", 0f);
+                // Pinned so the retirement step below expires exactly one point
+                // whatever the shipped trail length is tuned to.
+                SetFloat(ribbon, "lifetime", 5f);
 
                 Invoke(ribbon, "EnsureMeshes");
                 ribbon.SetTeamColor(new Color(0.05f, 4.5f, 6f));
@@ -184,6 +187,67 @@ namespace Tarsiege.Tests
                 Assert.That(ribbon.Buoyancy, Is.EqualTo(0f).Within(0.0001f));
                 Assert.That(ribbon.EnvelopeWidth, Is.EqualTo(0.51f).Within(0.0001f));
                 Assert.That(ribbon.CoreWidth, Is.EqualTo(0.0825f).Within(0.0001f));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// The trail must trail. A climbing player is decelerating every frame
+        /// (gravity), and the earlier model advected live points by the emitter's
+        /// current velocity — so the tail outran the head and the streams drew
+        /// upward, ahead of a player flying up. Exhaust speed is zeroed here to
+        /// isolate the inherited carrier, which is the term that inverted.
+        /// </summary>
+        [Test]
+        public void ExhaustFallsBehindAClimbingEmitterInsteadOfLeadingIt()
+        {
+            var root = new GameObject("RibbonClimbTest");
+            try
+            {
+                var envelopeFilter = root.AddComponent<MeshFilter>();
+                var envelopeRenderer = root.AddComponent<MeshRenderer>();
+                var coreObject = new GameObject("Core");
+                coreObject.transform.SetParent(root.transform, false);
+                var coreFilter = coreObject.AddComponent<MeshFilter>();
+                var coreRenderer = coreObject.AddComponent<MeshRenderer>();
+                var ribbon = root.AddComponent<RibbonTrail>();
+                ribbon.Configure(
+                    envelopeFilter, envelopeRenderer, coreFilter, coreRenderer);
+                SetFloat(ribbon, "exhaustSpeed", 0f);
+                Invoke(ribbon, "EnsureMeshes");
+
+                Vector3 position = new Vector3(0f, 60f, 0f);
+                Vector3 velocity = new Vector3(0f, 32f, 0f);
+                const float dt = 1f / 60f;
+                for (int step = 0; step < 90; step++)
+                {
+                    float now = step * dt;
+                    ribbon.SetMotion(0.5f, velocity, Vector3.down);
+                    Invoke(ribbon, "RetireExpired", now);
+                    Invoke(ribbon, "Advect", now, dt);
+                    Invoke(ribbon, "Append", position, now);
+                    velocity.y -= 9.81f * dt;
+                    position += velocity * dt;
+                }
+
+                Assert.Greater(ribbon.LivePointCount, 2);
+                var points = (RibbonTrail.Point[])typeof(RibbonTrail)
+                    .GetField("_points", PrivateInstance).GetValue(ribbon);
+                float lowest = float.PositiveInfinity;
+                foreach (RibbonTrail.Point point in points)
+                {
+                    if (point.birthTime <= 0f && point.worldPos == Vector3.zero)
+                        continue;
+                    Assert.LessOrEqual(point.worldPos.y, position.y + 0.001f,
+                        "A live point overtook the climbing nozzle: the stream is " +
+                        "leading the player instead of trailing.");
+                    lowest = Mathf.Min(lowest, point.worldPos.y);
+                }
+                Assert.Less(lowest, position.y - 5f,
+                    "The tail is glued to the nozzle — it must lag in world space.");
             }
             finally
             {

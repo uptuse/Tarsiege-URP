@@ -421,14 +421,18 @@ namespace Tarsiege
             {
                 Vector3 travel = velocity.sqrMagnitude > 0.01f
                     ? velocity.normalized : transform.forward;
-                if (vaporRing != null)
-                    vaporRing.Trigger(transform.position, travel);
+                // VaporRing (the procedural cone) is retired in favour of the Vefects
+                // shockwave below: at peakAlpha 0.85 the hard-edged 4.8 m shell read as
+                // solid plastic rather than condensation. Component and SetVaporRing
+                // are left in place so this is a one-line revert.
                 if (vaporSnap != null)
                 {
                     vaporSnap.transform.position = transform.position;
                     vaporSnap.transform.rotation = Quaternion.LookRotation(travel);
                     vaporSnap.Play(true);
                 }
+                FxUtil.Spawn("FX_SonicBoom", transform.position,
+                    Quaternion.LookRotation(travel), 1f);
                 for (int i = 0; i < ribbons.Length; i++)
                     if (ribbons[i] != null) ribbons[i].SetJerk(200f);
                 _vaporSnapCooldown = 3f;

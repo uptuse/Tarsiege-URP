@@ -16,15 +16,23 @@ namespace Tarsiege.EditorBuild
     /// </summary>
     internal static class AssetFetcher
     {
+        /// <summary>
+        /// Every slug must carry a _disp.png. Both the offline heightmap displacement and
+        /// the shader's parallax pass read it; a layer without one is flat at any
+        /// amplitude, and the mask bake silently substitutes diffuse luminance. Downloads
+        /// skip files already present, so listing a slug only pulls what is missing.
+        /// </summary>
         static readonly string[] TerrainSlugs =
         {
-            "snow_02", "snow_field_aerial", "rock_face_03",
-            "rocks_ground_02", "gravel_road", "rocky_terrain",
-            // The four slugs TerrainForge.LayerDefs actually paints. Three of them were
-            // never in this list — they arrived by some other route without a _disp map,
-            // so TerrainSurfaceForge could shape rock and nothing else. Downloads skip
-            // files already present, so adding them here only pulls what is missing.
-            "forrest_ground_01", "aerial_grass_rock", "brown_mud_leaves_01"
+            // The four slugs TerrainForge.LayerDefs actually paints. Keep in sync.
+            "rocky_terrain_02", "aerial_grass_rock", "rock_face_03", "grass_path_2",
+            // Fetched but unpainted: the alternate cliff candidate. Held in reserve
+            // because it is an aerial (top-down) capture and smears on vertical faces
+            // even through triplanar, which is what rock_face_03 exists to avoid.
+            "aerial_rocks_04",
+            // Legacy sets, still on disk and referenced by orphaned Layer_*.asset files.
+            "snow_02", "snow_field_aerial", "rocks_ground_02", "gravel_road",
+            "rocky_terrain", "forrest_ground_01", "brown_mud_leaves_01"
         };
 
         static readonly string[] MetalSlugs =
@@ -70,6 +78,20 @@ namespace Tarsiege.EditorBuild
         const string HdriFallbackUrl =
             "https://dl.polyhaven.org/file/ph-assets/HDRIs/exr/2k/horn_koppe_snow_2k.exr";
 
+        /// <summary>
+        /// Night sky panorama for SkyForge.BakeNightSkyHdri. moonless_golf is the darkest
+        /// night HDRI Poly Haven publishes: natural horizon airglow and only faint baked
+        /// stars, which vanish at the 1024 face SkyForge imports — so it cannot double up
+        /// with the procedural star dome that owns the twinkle.
+        ///
+        /// Staged OUTSIDE Assets/ like the day sky (SkyForge.HdriStagingDir), because the
+        /// forge owns the cubemap conversion and the raw equirect has no other consumer.
+        /// </summary>
+        const string NightHdriSlug = "moonless_golf";
+        const string NightHdriDest = "ThirdPartyStaging/Sky/moonless_golf_4k.exr";
+        const string NightHdriFallbackUrl =
+            "https://dl.polyhaven.org/file/ph-assets/HDRIs/exr/4k/moonless_golf_4k.exr";
+
         static readonly Regex UrlRegex = new Regex("\"url\"\\s*:\\s*\"([^\"]+)\"", RegexOptions.Compiled);
 
         static HttpClient _client;
@@ -90,6 +112,7 @@ namespace Tarsiege.EditorBuild
                     TryFetchTextureSet(slug, "Assets/Textures/Metal/" + slug);
 
                 TryFetchHdri();
+                TryFetchNightHdri();
 
                 foreach (string slug in ModelSlugs)
                 {
@@ -180,6 +203,32 @@ namespace Tarsiege.EditorBuild
             catch (Exception e)
             {
                 Debug.LogWarning("[Forge] HDRI fetch failed (continuing): " + e.Message);
+            }
+        }
+
+        static void TryFetchNightHdri()
+        {
+            try
+            {
+                string url = null;
+                try
+                {
+                    List<string> urls = DiscoverUrls(NightHdriSlug, "4k");
+                    url = urls.FirstOrDefault(u => u.Contains("/exr/4k/") && u.EndsWith(".exr")) ??
+                          urls.FirstOrDefault(u => u.Contains("_4k.exr"));
+                }
+                catch (Exception e)
+                {
+                    Debug.LogWarning("[Forge] Night HDRI api discovery failed, using fallback url: " +
+                                     e.Message);
+                }
+                Download(url ?? NightHdriFallbackUrl, NightHdriDest);
+            }
+            catch (Exception e)
+            {
+                // Not fatal: SkyForge warns and skips the night cubemap, UrpSetup keeps the
+                // day-only skybox, and the night sky stays at the pre-blend look.
+                Debug.LogWarning("[Forge] Night HDRI fetch failed (continuing): " + e.Message);
             }
         }
 

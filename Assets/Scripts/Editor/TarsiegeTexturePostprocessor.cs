@@ -102,6 +102,26 @@ namespace Tarsiege.EditorBuild
 
             string lower = path.ToLowerInvariant();
 
+            // Forge-baked sky DATA textures (SkyForge.BakeAuroraNoise / BakeCloudCoverageMaps).
+            // Sampled additively at heavy magnification, where BC block compression renders
+            // as a 4x4 mosaic across the whole aurora curtain. SkyForge.ConfigureCoverageImport
+            // writes linear/repeat/no-mips/uncompressed onto these importers, but its
+            // SaveAndReimport re-enters THIS postprocessor — so unless the rule lives here
+            // too, the generic /Textures/ block below silently re-compresses them on every
+            // import (it did exactly that to the cloud coverage maps).
+            if (lower.Contains("/textures/sky/") &&
+                (lower.EndsWith("aurora_noise.png") || lower.Contains("/cloud_cumul") ||
+                 lower.EndsWith("/cloud_altostratus.png")))
+            {
+                importer.textureType = TextureImporterType.Default;
+                importer.sRGBTexture = false;
+                importer.wrapMode = UnityEngine.TextureWrapMode.Repeat;
+                importer.filterMode = UnityEngine.FilterMode.Bilinear;
+                importer.mipmapEnabled = false;
+                importer.textureCompression = TextureImporterCompression.Uncompressed;
+                return true;
+            }
+
             // Sci-Fi Trooper naming: "<base>_n" normal, "<base>_RGBA" packed
             // metal/AO/smoothness (already in HDRP mask-map channel order),
             // "<base>_a" albedo, "<base>_emissive" emissive.

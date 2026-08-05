@@ -171,7 +171,8 @@ namespace Tarsiege.EditorBuild
             spin.projectilePrefabName = "Proj_Disc";
             spin.automatic = false;
             spin.homing = false;
-            spin.viewmodelId = "weapon_spinfusor";
+            // Locked from the feel-test gauntlet (LockedGunForge owns the models).
+            spin.viewmodelId = "gun_spinfusor";
             Save(spin, TarsiegePaths.WeaponDir, "Spinfusor");
 
             // ---- Chaingun: spinup + blooming spread hitscan.
@@ -260,7 +261,7 @@ namespace Tarsiege.EditorBuild
             plasma.damageType = DamageType.Plasma;
             plasma.projectilePrefabName = "Proj_Plasma";
             plasma.automatic = true;
-            plasma.viewmodelId = "weapon_generic";
+            plasma.viewmodelId = "gun_plasma";
             Save(plasma, TarsiegePaths.WeaponDir, "Plasma");
 
             // ---- Grenade Launcher: arcing timed bouncer.
@@ -289,7 +290,7 @@ namespace Tarsiege.EditorBuild
             gl.damageType = DamageType.Explosive;
             gl.projectilePrefabName = "Proj_Grenade";
             gl.automatic = false;
-            gl.viewmodelId = "weapon_spinfusor";
+            gl.viewmodelId = "gun_grenade";
             Save(gl, TarsiegePaths.WeaponDir, "GrenadeLauncher");
 
             // ---- Laser Rifle: energy-scaled hitscan sniper (dmg = 20 + 0.8 × energy).
@@ -320,7 +321,7 @@ namespace Tarsiege.EditorBuild
             laser.backstab = false;
             laser.tracerFxName = "FX_Tracer";
             laser.impactFxName = "FX_Impact";
-            laser.viewmodelId = "tf_sniper_a";
+            laser.viewmodelId = "gun_sniper";
             Save(laser, TarsiegePaths.WeaponDir, "LaserRifle");
 
             // ---- Mortar: heavy-only long lob, impact detonation.
@@ -353,7 +354,7 @@ namespace Tarsiege.EditorBuild
             mortar.bonusVsStructures = 2f;
             mortar.projectilePrefabName = "Proj_Mortar";
             mortar.automatic = false;
-            mortar.viewmodelId = "weapon_generic";
+            mortar.viewmodelId = "gun_mortar";
             Save(mortar, TarsiegePaths.WeaponDir, "Mortar");
 
             // ---- Missile Launcher: homing when MissileLock has a target
@@ -410,7 +411,7 @@ namespace Tarsiege.EditorBuild
             elf.healPerSecond = 0f;
             elf.selfHealPerSecond = 0f;
             elf.targetEnergyDrainPerSecond = 30f;
-            elf.viewmodelId = "weapon_generic";
+            elf.viewmodelId = "gun_elf";
             Save(elf, TarsiegePaths.WeaponDir, "Elf");
 
             // ---- Shocklance: short-range energy stab, ×2 from behind.
@@ -516,7 +517,7 @@ namespace Tarsiege.EditorBuild
             repair.healPerSecond = 25f;
             repair.selfHealPerSecond = 10f;
             repair.targetEnergyDrainPerSecond = 0f;
-            repair.viewmodelId = "weapon_generic";
+            repair.viewmodelId = "gun_repair";
             Save(repair, TarsiegePaths.WeaponDir, "RepairTool");
 
             // ---- Targeting Laser: paints a point for the HUD / future fire support.
@@ -541,7 +542,7 @@ namespace Tarsiege.EditorBuild
             tl.healPerSecond = 0f;
             tl.selfHealPerSecond = 0f;
             tl.targetEnergyDrainPerSecond = 0f;
-            tl.viewmodelId = "weapon_generic";
+            tl.viewmodelId = "gun_targeting";
             Save(tl, TarsiegePaths.WeaponDir, "TargetingLaser");
 
             // ---- Vehicle weapons.

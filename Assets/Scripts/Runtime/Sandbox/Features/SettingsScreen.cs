@@ -201,9 +201,30 @@ namespace Tarsiege
             AddSlider("Visual quality", 0f, 2f, _edit.visualQuality,
                 v => { _edit.visualQuality = Mathf.RoundToInt(v); Commit(); },
                 v => ((VisualQualityTier)Mathf.RoundToInt(v)).ToString());
-            AddSlider("Time-of-day speed", 0f, 8f, _edit.todSpeed,
-                v => { _edit.todSpeed = v; Commit(); },
+            // Night mode and a running time-of-day clock are mutually exclusive
+            // (NightModeController defers to the clock), and that rule must be VISIBLE:
+            // a stale slider silently swallowing the toggle read as "settings are
+            // broken" in playtest. Each control therefore snaps the other through its
+            // own callback so readouts and _edit stay in sync from one source of truth.
+            Toggle nightToggle = null;
+            Slider todSlider = null;
+            todSlider = AddSlider("Time-of-day speed", 0f, 8f, _edit.todSpeed,
+                v =>
+                {
+                    _edit.todSpeed = v;
+                    if (v >= 0.05f && _edit.nightMode && nightToggle != null)
+                        nightToggle.value = false;   // fires its callback; see below
+                    Commit();
+                },
                 v => v < 0.05f ? "frozen" : v.ToString("0.0") + " deg/min");
+            nightToggle = AddToggle("Night mode", _edit.nightMode,
+                v =>
+                {
+                    _edit.nightMode = v;
+                    if (v && _edit.todSpeed >= 0.05f && todSlider != null)
+                        todSlider.value = 0f;        // fires its callback; updates readout
+                    Commit();
+                });
 
             Section("AUDIO");
             AddSlider("Master volume", 0f, 1f, _edit.masterVolume,
@@ -227,6 +248,16 @@ namespace Tarsiege
                 v => { _edit.guidedIntro = v; Commit(); });
             AddToggle("Third-person camera by default", _edit.thirdPersonDefault,
                 v => { _edit.thirdPersonDefault = v; Commit(); });
+
+            Section("THIRD PERSON");
+            AddToggle("Free look — hold Z (Tribes 2)", _edit.tpFreeLook,
+                v => { _edit.tpFreeLook = v; Commit(); });
+            AddToggle("Orbit camera — Shift+Z", _edit.tpOrbitCamera,
+                v => { _edit.tpOrbitCamera = v; Commit(); });
+            AddToggle("Show crosshair in third person", _edit.tpCrosshair,
+                v => { _edit.tpCrosshair = v; Commit(); });
+            AddToggle("Allow zoom in third person", _edit.tpZoom,
+                v => { _edit.tpZoom = v; Commit(); });
 
             Section("HUD");
             AddToggle("Hit markers", _edit.hitMarkers,
@@ -340,7 +371,7 @@ namespace Tarsiege
 
         void Commit() => SettingsStore.Save(_edit);
 
-        void AddSlider(string label, float lo, float hi, float value,
+        Slider AddSlider(string label, float lo, float hi, float value,
             System.Action<float> onChange, System.Func<float, string> format)
         {
             var row = Styles.Row();
@@ -366,9 +397,10 @@ namespace Tarsiege
             row.Add(readout);
 
             _content.Add(row);
+            return slider;
         }
 
-        void AddToggle(string label, bool value, System.Action<bool> onChange)
+        Toggle AddToggle(string label, bool value, System.Action<bool> onChange)
         {
             var row = Styles.Row();
             row.style.alignItems = Align.Center;
@@ -383,6 +415,7 @@ namespace Tarsiege
             row.Add(toggle);
 
             _content.Add(row);
+            return toggle;
         }
 
         /// <summary>

@@ -61,7 +61,8 @@ namespace Tarsiege.Tests
                     continue;
                 }
                 exhaustRibbonCount++;
-                Assert.That(ribbon.Lifetime, Is.EqualTo(5f).Within(0.001f));
+                // Exhaust is left in the world, so lifetime is trail length.
+                Assert.That(ribbon.Lifetime, Is.EqualTo(1.8f).Within(0.001f));
                 Assert.That(ribbon.EnvelopeWidth, Is.EqualTo(0.51f).Within(0.0001f));
                 Assert.That(ribbon.CoreWidth, Is.EqualTo(0.0825f).Within(0.0001f));
                 Assert.That(ribbon.Buoyancy, Is.EqualTo(0f).Within(0.0001f));

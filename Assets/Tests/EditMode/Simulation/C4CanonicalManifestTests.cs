@@ -73,21 +73,22 @@ namespace Tarsiege.Tests.Lifecycle
         }
 
         [Test]
-        public void CoverageIsTheExactInventoryMinusTheMapRevision()
+        public void CoverageIsTheExactInventory()
         {
             var built = new HashSet<uint>();
             foreach (SimulationContentEntry entry in CanonicalManifestSource.Build().Entries)
                 built.Add(entry.Id.Value);
 
             var expected = new HashSet<uint>(InventoryRows().Keys);
-            expected.Remove(ContentManifestIds.MapRevisionId); // absent until step 2.
 
             Assert.That(built.Count, Is.GreaterThan(0));
             Assert.That(built.SetEquals(expected), Is.True,
-                "the built id set must equal the frozen inventory exactly (minus 6101) " +
-                "— a partial or padded manifest may not masquerade as canonical");
-            Assert.That(built.Contains(ContentManifestIds.MapRevisionId), Is.False,
-                "6101 must stay absent until authored collider identity exists");
+                "the built id set must equal the frozen inventory EXACTLY — a partial " +
+                "or padded manifest may not masquerade as canonical");
+            // Step 2 landed the authored collider identity behind row 6101; the pin
+            // flipped from "absent" to "required" in the same change.
+            Assert.That(built.Contains(ContentManifestIds.MapRevisionId), Is.True,
+                "6101 must be built now that authored collider identity exists");
         }
 
         [Test]

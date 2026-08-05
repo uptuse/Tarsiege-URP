@@ -1,4 +1,5 @@
 using System;
+using Unity.Cinemachine;
 using UnityEngine;
 using Tarsiege.Simulation;
 using Tarsiege.SimulationUnity;
@@ -98,12 +99,12 @@ public float detachLookahead = 0.08f;
                  "look-ahead, to count as a real crest launch.")]
         [SimField(SimFieldClass.SimConfig)]
 
-public float detachClearance = 0.05f;
+public float detachClearance = 0.20f;
         [Tooltip("Seconds after a detach before re-attaching, so the boundary can't " +
                  "oscillate.")]
         [SimField(SimFieldClass.SimConfig)]
 
-public float reattachLockout = 0.1f;
+public float reattachLockout = 0.04f;
         [Tooltip("Largest gap the surface snap will close in one tick. Beyond this we " +
                  "are genuinely off a ledge, not drifting off the surface.")]
         [SimField(SimFieldClass.SimConfig)]
@@ -128,17 +129,17 @@ public float surfaceSnapDeadband = 0.02f;
 public float skiGripSteep = 0.5f;
         [SimField(SimFieldClass.SimConfig)]
 
-public float skiGripFlat = 12f;
+public float skiGripFlat = 8f;
         [SimField(SimFieldClass.SimConfig)]
 
-public float skiGripCurve = 5f;
+public float skiGripCurve = 3f;
         [SimField(SimFieldClass.SimConfig)]
 
-public float skiFloorSpeed = 26f;
+public float skiFloorSpeed = 40f;
         [SimField(SimFieldClass.SimConfig)]
-        public float skiFloorWidth = 10f;
+        public float skiFloorWidth = 20f;
         [SimField(SimFieldClass.SimConfig)]
-        public float skiGravResidual = 0.05f;
+        public float skiGravResidual = 0.40f;
         [SimField(SimFieldClass.SimConfig)]
         public float skiGravResidualSteep = 0.95f;
         [SimField(SimFieldClass.SimConfig)]
@@ -176,6 +177,10 @@ public float skiFloorSpeed = 26f;
         [Header("Firewolf flight")]
         [SimField(SimFieldClass.SimConfig)]
         public float jetForwardAccel = 9f;
+        [Tooltip("One-shot upward impulse (m/s) when jetting begins while skiing uphill. " +
+                 "Pops the player off the slope so the jet feels responsive, not sluggish.")]
+        [SimField(SimFieldClass.SimConfig)]
+        public float jetUphillKick = 5f;
         [Tooltip("Ceiling on the along-wish horizontal speed the jet itself will build. " +
                  "Sits just under dragFreeSpeed (50) so the jet is a strong way to travel " +
                  "but never a better one than a good ski line.")]
@@ -193,7 +198,7 @@ public float skiFloorSpeed = 26f;
         [SimField(SimFieldClass.SimConfig)]
         public float airControlMultiplier = 2.25f;
         [SimField(SimFieldClass.SimConfig)]
-        public float dragFreeSpeed = 50f;
+        public float dragFreeSpeed = 75f;
         [SimField(SimFieldClass.SimConfig)]
         public float airDrag = 0.03f;
 
@@ -201,7 +206,7 @@ public float skiFloorSpeed = 26f;
         [Tooltip("Gravity multiplier at full dive commit. Kills the dead airtime that " +
                  "makes ballistic arcs feel floaty.")]
         [SimField(SimFieldClass.SimConfig)]
-        public float diveGravityMult = 2f;
+        public float diveGravityMult = 2.5f;
         [Tooltip("Seconds to ramp the multiplier in. Stepping it at apex reads as a snap.")]
         [SimField(SimFieldClass.SimConfig)]
         public float diveRampTime = 0.15f;
@@ -222,7 +227,7 @@ public float skiFloorSpeed = 26f;
         [Tooltip("Fraction of into-surface speed converted to slope-tangent speed on a " +
                  "clean landing, instead of being deleted outright.")]
         [SimField(SimFieldClass.SimConfig)]
-        public float landingRedirectEfficiency = 0.7f;
+        public float landingRedirectEfficiency = 1.0f;
         [Tooltip("sin(entry angle) at which landing quality hits zero. 0.7 ≈ 45°: " +
                  "graze the slope and you keep your speed, belly-flop it and you don't.")]
         [SimField(SimFieldClass.SimConfig)]
@@ -234,7 +239,25 @@ public float skiFloorSpeed = 26f;
                  "collects the full rate, which turns ground chatter into a speed ratchet " +
                  "and a free bunny-hop exploit.")]
         [SimField(SimFieldClass.SimConfig)]
-        public float landingRedirectMinImpact = 4f;
+        public float landingRedirectMinImpact = 3f;
+
+        [Header("Ground pound — shockwave on heavy impact")]
+        [Tooltip("Impact force (impact * mass) threshold to trigger a ground pound. " +
+                 "Heavy (130 mass) clears this at ~20 m/s impact, Light (75) needs ~35.")]
+        [SimField(SimFieldClass.SimConfig)]
+        public float groundPoundForceThreshold = 2600f;
+        [Tooltip("Max damage at the epicenter, scaled by how far above threshold.")]
+        [SimField(SimFieldClass.SimConfig)]
+        public float groundPoundMaxDamage = 80f;
+        [Tooltip("Blast radius at full force.")]
+        [SimField(SimFieldClass.SimConfig)]
+        public float groundPoundMaxRadius = 12f;
+        [Tooltip("Knockback impulse (N·s) at the epicenter.")]
+        [SimField(SimFieldClass.SimConfig)]
+        public float groundPoundImpulse = 600f;
+        [Tooltip("Force value at which damage and radius reach their max.")]
+        [SimField(SimFieldClass.SimConfig)]
+        public float groundPoundForceCap = 6000f;
 
         [SimField(SimFieldClass.DerivedCache)]
         CharacterController _controller;
@@ -271,6 +294,8 @@ public float skiFloorSpeed = 26f;
         float _appliedStepOffset = float.NaN; // native setter is not free; write on change
         [SimField(SimFieldClass.DerivedCache)]
         float _walkableCos = -2f;             // cos(walkableAngle), refreshed per tick
+        [SimField(SimFieldClass.DerivedCache)]
+        CinemachineImpulseSource _groundPoundImpulse;
 
         // Fixed-step simulation + render interpolation.
         [SimField(SimFieldClass.Presentation)]
@@ -694,6 +719,36 @@ void Update()
                         // death. The corpse stays where it hit.
                         if (!enabled || !_controller.enabled) return;
                     }
+
+                    float poundForce = impact * Mass;
+                    if (poundForce > groundPoundForceThreshold && _health != null)
+                    {
+                        float t = Mathf.Clamp01(
+                            (poundForce - groundPoundForceThreshold) /
+                            (groundPoundForceCap - groundPoundForceThreshold));
+                        float dmg = groundPoundMaxDamage * t;
+                        float rad = Mathf.Lerp(4f, groundPoundMaxRadius, t);
+                        Explosion.Apply(
+                            transform.position, dmg, rad, groundPoundImpulse * t,
+                            DamageType.Explosive, _health.team, gameObject,
+                            skipSelf: true);
+
+                        // Sized in a live match, not in edit mode — real bloom/HDR make
+                        // the ring read far larger than an offline render suggests.
+                        // Scale 6 whited out the whole screen in game; 3.5 reads as a
+                        // burst around the player.
+                        float fxScale = Mathf.Lerp(1.5f, 3.5f, t);
+                        var fx = FxUtil.Spawn("FX_GroundPound",
+                            transform.position, Quaternion.identity, 2f);
+                        if (fx != null)
+                            fx.transform.localScale = Vector3.one * fxScale;
+
+                        if (_groundPoundImpulse == null)
+                            _groundPoundImpulse = GetComponentInChildren<CinemachineImpulseSource>();
+                        if (_groundPoundImpulse != null)
+                            _groundPoundImpulse.GenerateImpulseWithVelocity(
+                                Vector3.up * Mathf.Lerp(0.3f, 1.2f, t));
+                    }
                 }
             }
 
@@ -706,7 +761,7 @@ void Update()
             if (_attached) { if (!effectiveGrounded || !skiHeld) _attached = false; }
             else if (effectiveGrounded && skiHeld) _attached = true;
 
-            _skiing = _attached;
+            _skiing = _attached || (skiHeld && effectiveGrounded && _skiExitTimer > 0f);
             _skiExitTimer = _skiing
                 ? skiExitGrace
                 : Mathf.Max(0f, _skiExitTimer - dt);
@@ -737,7 +792,7 @@ void Update()
                     float overFloor = Mathf.Clamp01(
                         (hSpeed - skiFloorSpeed) / Mathf.Max(skiFloorWidth, 0.1f));
                     float gravScale = Mathf.Lerp(1f, residual, overFloor);
-                    float slopeBoost = 1f + Mathf.Max((1f - nyAbs) - 0.15f, 0f) * 1.2f;
+                    float slopeBoost = Mathf.Min(1f + (1f - nyAbs) * 2f, 2.5f);
                     _velocity += (g - n * Vector3.Dot(g, n)) *
                                  (dt * slopeBoost * gravScale * skiAccelScale);
 
@@ -828,8 +883,7 @@ void Update()
                 float gMult = Mathf.Lerp(1f, diveGravityMult, _diveRamp);
                 _velocity += g * gMult * dt;
 
-                if (_diving) ApplyDiveSteer(wishDir, dt);
-                else ApplyAirControl(wishDir, armor.airAccel, dt);
+                ApplyAirControl(wishDir, armor.airAccel, dt);
             }
 
             // Jetpack (Space held): airborne always; grounded only where skiing can't
@@ -837,13 +891,14 @@ void Update()
             // The gate reads RAW grounded — the latch must never open it mid-ski.
             // Diving owns the descent: ski-held airborne suppresses thrust so the two
             // legs of the loop can't fight each other on the same energy pool.
+            bool wasJetting = _jetting;
             _jetting = false;
             if (spaceHeld && !_diving && _energy != null && !_energy.IsStarved)
             {
                 Vector3 downhill = (g - n * Vector3.Dot(g, n));
                 bool movingUphill = downhill.sqrMagnitude > 0.01f &&
                     Vector3.Dot(MathsUtil.Horizontal(_velocity), MathsUtil.Horizontal(downhill).normalized) < -0.5f;
-                bool groundedJetAllowed = groundAngle < 8f || movingUphill;
+                bool groundedJetAllowed = !_skiing || groundAngle < 8f || movingUphill;
 
                 if (!grounded || groundedJetAllowed)
                 {
@@ -851,6 +906,8 @@ void Update()
                     if (fraction > 0f)
                     {
                         _jetting = true;
+                        if (!wasJetting && _skiing && movingUphill && jetUphillKick > 0f)
+                            _velocity += Vector3.up * jetUphillKick;
                         _velocity += Vector3.up * armor.jetThrust * fraction * dt;
                         if (wishDir != Vector3.zero)
                         {
@@ -864,12 +921,8 @@ void Update()
                             float dirAccel = armor.jetDirectionalFactor > 0f
                                 ? armor.jetThrust * armor.jetDirectionalFactor
                                 : jetForwardAccel; // legacy armor assets: old feel
-                            float along = Vector3.Dot(MathsUtil.Horizontal(_velocity), wishDir);
-                            float room = Mathf.Max(jetForwardSoftCap - along, 0f);
-                            _velocity += wishDir * Mathf.Min(dirAccel * fraction * dt, room);
+                            _velocity += wishDir * dirAccel * fraction * dt;
                         }
-                        if (_velocity.y > jetVerticalSoftCap)
-                            _velocity.y = jetVerticalSoftCap;
                         // Time-based detach: while lifting off the ground, keep the
                         // exemption alive so thrust integrates frame-rate independently
                         // until the probe naturally reports airborne.
@@ -879,9 +932,7 @@ void Update()
                 }
             }
 
-            // Terminal + soft speed cap.
-            if (_velocity.y < -verticalTerminal)
-                _velocity.y = Mathf.Lerp(_velocity.y, -verticalTerminal, MathsUtil.ExpDamp(5f, dt));
+            // Air drag — the only speed governor. No artificial caps.
             float speed = _velocity.magnitude;
             float overDragFree = speed - dragFreeSpeed;
             if (overDragFree > 0f && airDrag > 0f)
@@ -891,8 +942,6 @@ void Update()
                 _velocity *= newSpeed / speed;
                 speed = newSpeed;
             }
-            if (speed > armor.absoluteSpeedCap)
-                _velocity *= Mathf.Lerp(speed, armor.absoluteSpeedCap, MathsUtil.ExpDamp(2f, dt)) / speed;
 
             // stepOffset teleports the capsule upward INSIDE each Move() call, and the
             // substep loop below can call Move sixteen times in a single tick. Those

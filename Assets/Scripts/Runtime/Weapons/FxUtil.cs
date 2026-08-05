@@ -74,6 +74,8 @@ namespace Tarsiege
                 case "FX_Explosion_S": return 2.8f;
                 case "FX_Explosion_M": return 3.2f;
                 case "FX_Explosion_L": return 3.8f;
+                case "FX_GroundPound": return 2f;
+                case "FX_SonicBoom": return 1f;
                 default: return 0f;
             }
         }

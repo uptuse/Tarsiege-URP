@@ -28,16 +28,42 @@ namespace Tarsiege
     /// back at the eye). Without that gate the body pops to solid on frame 0 of the
     /// 1P->3P blend while the camera is still inside the head.
     ///
+    /// STOCK 3P IS STARSIEGE: TRIBES (1998), and deliberately so — verified against
+    /// the Darkstar engine source, not recollection:
+    ///  - The boom is rigidly behind on the AIMED frame. T1 built its camera as
+    ///    EulerF(viewPitch,0,0) x getTransform(), so it swings with mouse Y; the orbit
+    ///    pivot carries that pitch and the follow binding is LockToTarget, NOT
+    ///    LockToTargetWithWorldUp (which would zero the tilt and ignore pitch outright).
+    ///  - Distance is the engine constant CAM_MAX_DIST 4.0, centred, zero lateral offset.
+    ///  - No view yaw exists. T1's player had viewPitch only — no orbit, no free look.
+    ///  - No reticle: fearGuiCrosshair hard-returns on !isFirstPerson. See HudScreen.
+    ///  - No zoom: entering 3P clamped FOV to DefaultFov 90, overriding the FOV pref.
+    ///  - Dolly at CAM_SPEED 15, about 0.27 s.
+    ///
+    /// Everything past that is opt-in via SettingsData (all default false), because
+    /// each one re-enables something Tribes 1 refused:
+    ///  - tpFreeLook: hold Z for Tribes 2's view swing, +/-171.9 deg (maxFreelookAngle
+    ///    3.0 rad), recentring by halving per 32 ms. Body keeps heading and trajectory.
+    ///  - tpOrbitCamera: Shift+Z latches that swing unclamped, for screenshots/flying.
+    ///  - tpCrosshair / tpZoom: restore the reticle and the zoom T1 withheld.
+    ///
+    /// The view offset is PRESENTATION ONLY. It never reaches moveInput, the motor's
+    /// yaw reference, or the muzzle, so movement stays body-relative (which is the
+    /// entire point of free look in a momentum game) and nothing touches the frozen
+    /// command protocol. While swung, the gun still fires along body facing — Tribes 2
+    /// did the same, its getMuzzleTransform excluding free-look yaw — which is why the
+    /// reticle hides whenever the offset is non-zero.
+    ///
     /// Zoom (Left Alt or Left Ctrl + scroll — plain scroll stays weapon cycling):
     ///  - 3P: chase distance between <see cref="chaseDistanceMin"/> and
-    ///    <see cref="chaseDistanceMax"/>.
+    ///    <see cref="chaseDistanceMax"/>, only when tpZoom is on.
     ///  - 1P: FOV pulled in by up to <see cref="firstPersonZoomMax"/> degrees via
     ///    CameraDirector.zoomFovOffset (so the speed-FOV kick and the Settings screen
     ///    FOV slider keep working).
     ///
-    /// Owns its own <Keyboard>/v action (PlayerInputRelay untouched). Default mode is
-    /// the public field below; a settings system can set it later via SetMode.
-    /// Degrades gracefully: with no character/chase-cam present it simply no-ops.
+    /// Owns its own <Keyboard>/v, /z and Shift+/z actions (PlayerInputRelay untouched).
+    /// Default mode is the public field below; a settings system can set it later via
+    /// SetMode. Degrades gracefully: with no character/chase-cam present it no-ops.
     /// </summary>
     public class CameraModeController : MonoBehaviour
     {
@@ -48,15 +74,23 @@ namespace Tarsiege
         [Header("Blend")]
         [Tooltip("1P<->3P blend seconds (EaseInOut). Installed as a Cinemachine custom " +
                  "blend for FpsCamera<->PlayerChaseCam only; the brain default (used by " +
-                 "the vehicle cameras) is left alone.")]
-        public float toggleBlendSeconds = 0.2f;
+                 "the vehicle cameras) is left alone. Tribes 1 dollied at CAM_SPEED 15, " +
+                 "about 0.27 s.")]
+        public float toggleBlendSeconds = 0.27f;
 
         [Header("3P chase")]
         [Tooltip("Chase-cam height above the player pivot (local +Y).")]
         public float chaseHeight = 1.85f;
-        [Tooltip("Resting chase distance behind the player.")]
-        public float chaseDistance = 4.2f;
-        public float chaseDistanceMin = 2.5f;
+        [Tooltip("Resting chase distance behind the player. Half of Starsiege: Tribes' " +
+                 "CAM_MAX_DIST 4.0 — a deliberate divergence for a tighter, more " +
+                 "readable model. Still centred with zero lateral offset.")]
+        public float chaseDistance = 2f;
+        [Tooltip("Distance ahead at which the aim target sits. The boom looks at this " +
+                 "point, so it also sets the range at which a centred reticle converges.")]
+        public float aimTargetDistance = 60f;
+        // Must sit below chaseDistance: Start() clamps the resting distance into this
+        // range, so a floor above it would silently push the camera back out again.
+        public float chaseDistanceMin = 1.2f;
         public float chaseDistanceMax = 9f;
         [Tooltip("Metres of chase distance per scroll notch.")]
         public float chaseZoomStep = 0.6f;
@@ -70,6 +104,19 @@ namespace Tarsiege
         [Tooltip("Exponential damping toward the zoom target (higher = snappier).")]
         public float zoomDamping = 10f;
 
+        [Header("3P speed height")]
+        [Tooltip("Extra height added at full speed so the camera looks down at the model.")]
+        public float chaseHeightBoost = 0.6f;
+        [Tooltip("Speed (m/s) at which the full height boost is reached.")]
+        public float chaseHeightBoostSpeed = 80f;
+        [Tooltip("Damping for the speed-based height boost (higher = snappier).")]
+        public float chaseHeightBoostDamping = 4f;
+        [Tooltip("Fraction of the boom pulled in at full speed. The height boost alone " +
+                 "grows the 3D camera distance (sqrt(h^2+d^2)) and tilts the view down, " +
+                 "which shrinks the player exactly when the action is fastest; this " +
+                 "shortens the boom on the same curve to hold their on-screen size.")]
+        [Range(0f, 0.75f)] public float chaseSpeedPullIn = 0.25f;
+
         [Tooltip("3P body root. Auto-resolved by name when left empty.")]
         public Transform thirdPersonBody;
         [Tooltip("1P arms rig root (under CameraRig). Auto-resolved when left empty.")]
@@ -82,6 +129,34 @@ namespace Tarsiege
         /// <summary>Current smoothed chase distance (3P) — HUD/tools may read it.</summary>
         public float CurrentChaseDistance => _chaseDistance;
 
+        /// <summary>
+        /// View-only yaw offset from body facing, written by PlayerAvatar each frame.
+        /// Presentation only — never reaches movement, the muzzle, or the wire.
+        /// </summary>
+        public float FreeLookYaw { get; set; }
+
+        /// <summary>
+        /// Orbit mode: free look latched on, unclamped, no auto-recentre. Distinct
+        /// from the held free look, which is Tribes 2's momentary check-your-six.
+        /// </summary>
+        public bool FreeLookLatched { get; private set; }
+
+        /// <summary>
+        /// True while mouse yaw should be diverted to the view instead of the body.
+        /// Tribes 2 gated free look to third person (or piloting a vehicle) in the
+        /// engine — holding it in 1P on foot did nothing. Same rule here, plus the
+        /// opt-in: Tribes 1 had no view yaw at all, so stock V never diverts.
+        /// </summary>
+        public bool FreeLookActive =>
+            IsThirdPerson &&
+            (FreeLookLatched || (_freeLookHeld && SettingsStore.Current.tpFreeLook));
+
+        /// <summary>Orbit mode drops the ±172° clamp and the recentre.</summary>
+        public bool FreeLookUnclamped => FreeLookLatched;
+
+        /// <summary>Darkstar's DefaultFov, which Tribes 1 clamped to on entering 3P.</summary>
+        const float TribesOneThirdPersonFov = 90f;
+
         static bool? s_sessionPreference;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -89,6 +164,7 @@ namespace Tarsiege
 
         PlayerAvatar _avatar;
         CameraDirector _director;
+        PlayerMotor _motor;
         CinemachineFollow _chaseFollow;
         InputAction _toggle;
         bool _wasInVehicle;
@@ -107,30 +183,73 @@ namespace Tarsiege
         float _chaseDistanceTarget;
         float _fpZoom;
         float _fpZoomTarget;
+        float _heightBoost;
+        float _speedPull;
+
+        Transform _orbitPivot;
+        Transform _aimTarget;
+        Transform _originalFollow;
+        Transform _originalLookAt;
+        InputAction _freeLook;
+        InputAction _orbitToggle;
+        bool _freeLookHeld;
 
         void Awake()
         {
             _avatar = GetComponent<PlayerAvatar>();
+            _motor = GetComponent<PlayerMotor>();
             _director = GetComponentInChildren<CameraDirector>(true);
             _toggle = new InputAction("CameraToggle", InputActionType.Button, "<Keyboard>/v");
             _toggle.performed += _ => OnToggle();
+
+            // Z = free look (hold), matching Tribes 2's default bind. Left Shift + Z
+            // latches it as the orbit camera.
+            _freeLook = new InputAction("FreeLook", InputActionType.Button, "<Keyboard>/z");
+            _freeLook.started += _ => _freeLookHeld = true;
+            _freeLook.canceled += _ => _freeLookHeld = false;
+
+            _orbitToggle = new InputAction("OrbitToggle", InputActionType.Button);
+            _orbitToggle.AddCompositeBinding("OneModifier")
+                .With("Modifier", "<Keyboard>/leftShift")
+                .With("Binding", "<Keyboard>/z");
+            _orbitToggle.performed += _ => ToggleOrbit();
         }
 
         void OnEnable()
         {
             _toggle.Enable();
+            _freeLook.Enable();
+            _orbitToggle.Enable();
             SubscribeZoom(); // PlayerAvatar.relay may not exist yet — retried in Start
         }
 
         void OnDisable()
         {
             _toggle.Disable();
+            _freeLook.Disable();
+            _orbitToggle.Disable();
+            _freeLookHeld = false;
             if (_zoomSubscribed && _avatar != null && _avatar.relay != null)
                 _avatar.relay.CameraZoomed -= OnZoom;
             _zoomSubscribed = false;
         }
 
-        void OnDestroy() => _toggle.Dispose();
+        void OnDestroy()
+        {
+            _toggle.Dispose();
+            _freeLook.Dispose();
+            _orbitToggle.Dispose();
+            if (_orbitPivot != null) Destroy(_orbitPivot.gameObject);
+            if (_aimTarget != null) Destroy(_aimTarget.gameObject);
+        }
+
+        /// <summary>Latch/unlatch the orbit camera. Public for tests and tools.</summary>
+        public void ToggleOrbit()
+        {
+            if (!IsThirdPerson) return; // orbit is a 3P camera, same gate as free look
+            if (!FreeLookLatched && !SettingsStore.Current.tpOrbitCamera) return;
+            FreeLookLatched = !FreeLookLatched;
+        }
 
         void SubscribeZoom()
         {
@@ -149,6 +268,21 @@ namespace Tarsiege
             _chaseDistance = _chaseDistanceTarget =
                 Mathf.Clamp(chaseDistance, chaseDistanceMin, chaseDistanceMax);
             _fpZoom = _fpZoomTarget = 0f;
+
+            // Runtime-only rig: the pivot carries the full aim frame (pitch + body yaw
+            // + any view offset), and the boom looks at a point along that aim ray
+            // rather than at the player's chest — a chest look-at pins the model over
+            // the screen centre, which is the occlusion Hi-Rez patched out of Tribes:
+            // Ascend in v1.1 by raising the camera per armour class.
+            _orbitPivot = new GameObject("OrbitPivot").transform;
+            _orbitPivot.gameObject.hideFlags = HideFlags.HideAndDontSave;
+            _aimTarget = new GameObject("ChaseAimTarget").transform;
+            _aimTarget.gameObject.hideFlags = HideFlags.HideAndDontSave;
+            if (chaseCam != null)
+            {
+                _originalFollow = chaseCam.Follow;
+                _originalLookAt = chaseCam.LookAt;
+            }
 
             _blendDoneTime = 0f; // spawn is a cut, not a toggle: show immediately
             SetMode(s_sessionPreference ?? SettingsStore.Current.thirdPersonDefault);
@@ -170,6 +304,19 @@ namespace Tarsiege
             }
             _wasInVehicle = inVehicle;
             if (inVehicle) return;
+
+            // Pivot carries the full aim frame. Pitch always comes from aim — Tribes 2
+            // kept pitch body-relative even while free-looking; only yaw ever swung.
+            if (IsThirdPerson && _orbitPivot != null)
+            {
+                float pitch = _avatar != null ? _avatar.PitchDegrees : 0f;
+                _orbitPivot.position = transform.position;
+                _orbitPivot.rotation = Quaternion.Euler(
+                    pitch, transform.eulerAngles.y + FreeLookYaw, 0f);
+                if (_aimTarget != null)
+                    _aimTarget.position = _orbitPivot.position +
+                        _orbitPivot.forward * Mathf.Max(1f, aimTargetDistance);
+            }
 
             ApplyZoom();
             ApplyVisibility();
@@ -193,15 +340,20 @@ namespace Tarsiege
             if (_director == null) _director = GetComponentInChildren<CameraDirector>(true);
             if (chaseCam != null) _chaseFollow = chaseCam.GetComponent<CinemachineFollow>();
 
-            // The chase offset is meaningful in the PLAYER'S yawed frame, never world
+            // The chase offset is meaningful in the PLAYER'S AIMED frame, never world
             // space (WorldSpace parks the camera at world -Z regardless of facing).
-            // Enforced here as well as in PrefabForge so a stale forged prefab still
-            // trails correctly.
+            //
+            // LockToTarget, not LockToTargetWithWorldUp: the world-up variant zeroes
+            // tilt, which pins the boom to a fixed height and makes the 3P view ignore
+            // mouse Y entirely. Tribes 1 built its camera as viewPitch x bodyTransform
+            // — the boom swings down as you look up — and the orbit pivot below now
+            // carries that pitch. Enforced here rather than in PrefabForge so the
+            // vehicle chase cams, which share that helper, keep the world-up binding.
             if (_chaseFollow != null &&
                 _chaseFollow.TrackerSettings.BindingMode !=
-                    Unity.Cinemachine.TargetTracking.BindingMode.LockToTargetWithWorldUp)
+                    Unity.Cinemachine.TargetTracking.BindingMode.LockToTarget)
                 _chaseFollow.TrackerSettings.BindingMode =
-                    Unity.Cinemachine.TargetTracking.BindingMode.LockToTargetWithWorldUp;
+                    Unity.Cinemachine.TargetTracking.BindingMode.LockToTarget;
         }
 
         /// <summary>
@@ -244,9 +396,15 @@ namespace Tarsiege
         {
             if (_avatar != null && _avatar.InVehicle) return;
             if (IsThirdPerson)
+            {
+                // Tribes 1 exposed no third-person zoom at all — the boom distance was
+                // an engine constant and switching to 3P clamped FOV to DefaultFov,
+                // overriding the player's own FOV pref.
+                if (!SettingsStore.Current.tpZoom) return;
                 _chaseDistanceTarget = Mathf.Clamp(
                     _chaseDistanceTarget - direction * chaseZoomStep,
                     chaseDistanceMin, chaseDistanceMax);
+            }
             else
                 _fpZoomTarget = Mathf.Clamp(
                     _fpZoomTarget + direction * firstPersonZoomStep,
@@ -259,17 +417,63 @@ namespace Tarsiege
             if (chaseCam == null) return;
             chaseCam.gameObject.SetActive(IsThirdPerson);
             chaseCam.Priority = IsThirdPerson ? chasePriority : 0;
+
+            if (_orbitPivot != null)
+            {
+                if (IsThirdPerson)
+                {
+                    chaseCam.Follow = _orbitPivot;
+                    if (_aimTarget != null) chaseCam.LookAt = _aimTarget;
+                }
+                else
+                {
+                    // Leaving 3P drops both the offset and the latch, so 1P can never
+                    // inherit a swung view and returning to 3P starts centred.
+                    FreeLookYaw = 0f;
+                    FreeLookLatched = false;
+                    if (_originalFollow != null) chaseCam.Follow = _originalFollow;
+                    if (_originalLookAt != null) chaseCam.LookAt = _originalLookAt;
+                }
+            }
         }
 
         void ApplyZoom()
         {
             float k = MathsUtil.ExpDamp(zoomDamping, Time.deltaTime);
+            // Stock 3P holds the boom at the engine constant; opting into zoom lets the
+            // scroll target move it.
+            if (IsThirdPerson && !SettingsStore.Current.tpZoom)
+                _chaseDistanceTarget = chaseDistance;
             _chaseDistance = Mathf.Lerp(_chaseDistance, _chaseDistanceTarget, k);
             // 1P zoom releases while in 3P so a mode swap never lands zoomed.
             _fpZoom = Mathf.Lerp(_fpZoom, IsThirdPerson ? 0f : _fpZoomTarget, k);
 
+            // Tribes 1 forced DefaultFov (90) in third person, overriding $pref::PlayerFov.
+            if (IsThirdPerson && chaseCam != null)
+            {
+                float fov = SettingsStore.Current.tpZoom
+                    ? SettingsStore.Current.fov
+                    : TribesOneThirdPersonFov;
+                if (!Mathf.Approximately(chaseCam.Lens.FieldOfView, fov))
+                    chaseCam.Lens.FieldOfView = fov;
+            }
+
+            // One speed curve drives both the height boost and the pull-in, so they
+            // move together instead of fighting each other mid-ski.
+            float speed01 = 0f;
+            if (_motor != null && chaseHeightBoostSpeed > 0f)
+                speed01 = Mathf.Clamp01(_motor.Speed / chaseHeightBoostSpeed);
+            float speedCurve = speed01 * speed01;
+
+            float boostK = MathsUtil.ExpDamp(chaseHeightBoostDamping, Time.deltaTime);
+            _heightBoost = Mathf.Lerp(_heightBoost, chaseHeightBoost * speedCurve, boostK);
+            _speedPull = Mathf.Lerp(_speedPull, chaseSpeedPullIn * speedCurve, boostK);
+
             if (_chaseFollow != null)
-                _chaseFollow.FollowOffset = new Vector3(0f, chaseHeight, -_chaseDistance);
+                _chaseFollow.FollowOffset = new Vector3(
+                    0f,
+                    chaseHeight + _heightBoost,
+                    -_chaseDistance * (1f - _speedPull));
             if (_director != null)
                 _director.zoomFovOffset = _fpZoom;
         }

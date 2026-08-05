@@ -224,6 +224,13 @@ namespace Tarsiege.Tests
             // actively reworked in another workstream and this is additive-only work.
             "TarsiegeAtmosphereFeature.Instances",
 
+            // Same shape, same reason: one entry per tier renderer asset, added in Create and
+            // removed in Dispose, both of which Unity drives around the render pipeline rather
+            // than around play sessions. A SubsystemRegistration reset would clear the list
+            // BEFORE the pipeline's Create repopulates it in some orders, which is worse than
+            // the leak — the goggles would silently have nothing to drive.
+            "TarsiegeNightVisionFeature.Instances",
+
             // A bool with no reference to leak. Same workstream as above.
             "VisualQualityProfile.CloudsEnabled",
 

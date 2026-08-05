@@ -12,6 +12,19 @@ Shader "Tarsiege/TerrainTriplanar"
         _TriplanarSlopeEnd("Triplanar Slope End", Range(0, 1)) = 0.55
         _TriplanarSharpness("Triplanar Blend Sharpness", Range(1, 16)) = 5.0
 
+        // --- Tarsiege per-pixel parallax (ground; cliffs stay on triplanar).
+        // Depth is in TERRAIN UV units — metres divided by terrain size — because the
+        // march runs in terrain UV and shares one offset across all four layers.
+        // MaterialForge derives it; 0.00011 is ~0.45 m over this map's 4096 m.
+        _ParallaxAmplitude("Parallax Depth (terrain UV)", Float) = 0.00011
+        _ParallaxMinSteps("Parallax Min Steps (looking down)", Range(2, 32)) = 4
+        _ParallaxMaxSteps("Parallax Max Steps (grazing)", Range(2, 32)) = 12
+        // The fade is load-bearing, not a nicety: basemapDistance is 4000 on this
+        // terrain, so there is no cheap distant path and every pixel would otherwise
+        // pay for the march. Keep the band short and measure before widening it.
+        _ParallaxFadeStart("Parallax Fade Start (m)", Float) = 35.0
+        _ParallaxFadeEnd("Parallax Fade End (m)", Float) = 70.0
+
         // Terrain-wide occlusion baked by TerrainSurfaceForge from the heightmap.
         // White default means an unassigned map leaves lighting untouched.
         [NoScaleOffset] _TarsiegeOcclusionMap("Baked Terrain Occlusion", 2D) = "white" {}
@@ -69,7 +82,11 @@ Shader "Tarsiege/TerrainTriplanar"
             Name "ForwardLit"
             Tags { "LightMode" = "UniversalForward" }
             HLSLPROGRAM
-            #pragma target 3.0
+            // 3.5, not the stock 3.0: the parallax march is a dynamic fragment loop with
+            // gradient-explicit sampling. 3.5 is the GLES3.0+ tier, which every platform
+            // this project targets already meets. NOT tessellation — the renderer is
+            // Forward and the primary target is Metal, which has no hull/domain stages.
+            #pragma target 3.5
 
             #pragma vertex SplatmapVert
             #pragma fragment SplatmapFragment
@@ -119,6 +136,11 @@ Shader "Tarsiege/TerrainTriplanar"
             #pragma shader_feature_local_fragment _MASKMAP
             // Sample normal in pixel shader when doing instancing
             #pragma shader_feature_local _TERRAIN_INSTANCED_PERPIXEL_NORMAL
+            // Tarsiege per-pixel depth. A keyword rather than a constant so the A/B that
+            // separates "shader too expensive" from "geometry too expensive" is a
+            // material toggle, not a rebuild. Requires _MASKMAP — height is the mask B
+            // channel — and compiles out entirely when off.
+            #pragma shader_feature_local_fragment _TARSIEGE_PARALLAX
 
             #if USE_DYNAMIC_BRANCH_FOG_KEYWORD && SHADER_API_VULKAN && SHADER_API_MOBILE
             #define SKIP_SHADOWS_LIGHT_INDEX_CHECK 1

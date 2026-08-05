@@ -20,7 +20,7 @@ MonoBehaviour:
   ammoType: 
   maxAmmo: 0
   ammoPerShot: 1
-  viewmodelId: weapon_generic
+  viewmodelId: gun_elf
   inheritFactor: 0
   muzzleFlashPrefab: {fileID: 0}
   fireSound: {fileID: 8300000, guid: 78ad1b302c015482ba2b75492f5ca531, type: 3}

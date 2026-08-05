@@ -208,6 +208,123 @@ half4 TarsiegeTriplanarAlbedo(float3 positionWS, half3 blend)
 // into the mix function; until then normals stay on the stock planar path, which is
 // merely stretched rather than wrong.
 
+// ---------------------------------------------------------------- Tarsiege parallax
+//
+// Per-pixel depth for the ground — the close-range facets the heightmap cannot hold.
+//
+// Why it has to be per-pixel: the terrain heightmap carries one post every 2 m, so no
+// feature finer than roughly 4 m can exist as geometry at ANY amplitude. An attempt at
+// 13 m and 31 m bump sizes came out flatter than larger ones, because at that size the
+// source depth map resolved to 4x4 and 8x8 pixels — no information — while still
+// spending half the height budget. Close-range detail is therefore a shading problem,
+// not a displacement problem.
+//
+// The consequence that matters for this game: TerrainSurfaceForge's offline
+// displacement writes the same TerrainData the TerrainCollider uses, so it changes the
+// surface PlayerMotor skis on. This pass cannot. It moves no vertex and writes no
+// height; skiing is bit-identical with it on or off.
+//
+// THE TANGENT FRAME HERE IS EXACT — unlike the swizzle that sank triplanar normals
+// above. Terrain UVs parameterise a heightfield over world XZ, and for h(x,z) the
+// surface normal is proportional to (-dh/dx, 1, -dh/dz). That inverts: both tangents
+// fall straight out of the normal, with no per-vertex tangent plumbing.
+//
+// It fades out as the ground steepens, deliberately. That parameterisation degenerates
+// as ny -> 0, and near-vertical is precisely the band triplanar takes over, so the two
+// hand off to each other rather than fighting over the same pixels.
+
+#if defined(_TARSIEGE_PARALLAX) && defined(_MASKMAP)
+
+// Splat-weighted surface height at a terrain UV. Height is the mask map's B channel
+// (TerrainForge bakes _disp.png there). Explicit gradients: inside the march the UV is
+// a loop variable, so implicit derivatives would be meaningless and would also drop the
+// sampler to full rate.
+half TarsiegeSurfaceHeight(float2 uvMain, half4 splatControl, half4 hasMask,
+                           float2 dUVdx, float2 dUVdy)
+{
+    half4 h;
+    h.x = SAMPLE_TEXTURE2D_GRAD(_Mask0, sampler_Mask0, uvMain * _Splat0_ST.xy + _Splat0_ST.zw,
+                                dUVdx * _Splat0_ST.xy, dUVdy * _Splat0_ST.xy).b;
+    h.y = SAMPLE_TEXTURE2D_GRAD(_Mask1, sampler_Mask0, uvMain * _Splat1_ST.xy + _Splat1_ST.zw,
+                                dUVdx * _Splat1_ST.xy, dUVdy * _Splat1_ST.xy).b;
+    h.z = SAMPLE_TEXTURE2D_GRAD(_Mask2, sampler_Mask0, uvMain * _Splat2_ST.xy + _Splat2_ST.zw,
+                                dUVdx * _Splat2_ST.xy, dUVdy * _Splat2_ST.xy).b;
+    h.w = SAMPLE_TEXTURE2D_GRAD(_Mask3, sampler_Mask0, uvMain * _Splat3_ST.xy + _Splat3_ST.zw,
+                                dUVdx * _Splat3_ST.xy, dUVdy * _Splat3_ST.xy).b;
+    // A layer with no mask map contributes flat mid-height rather than a hole.
+    h = lerp(half4(0.5h, 0.5h, 0.5h, 0.5h), h, hasMask);
+    return dot(splatControl, h);
+}
+
+// Terrain-UV offset along the view ray. Returns zero wherever the effect is faded out,
+// which is the common case and costs one branch instead of a march.
+//
+// COST NOTE: this samples all four mask maps per step, because after the mossy-rock
+// layer swap every layer carries real relief and restricting it to the dominant layer
+// leaves a seam wherever dominance flips. That makes the step count the expensive dial.
+// If frame time needs it, marching only the dominant layer is the 4x saving to reach
+// for first, ahead of shortening the fade.
+float2 TarsiegeParallaxOffset(float2 uvMain, half4 splatControl, half4 hasMask,
+                              float3 positionWS, half3 geoNormalWS)
+{
+    float3 viewVec = GetWorldSpaceViewDir(positionWS);
+    float viewDist = length(viewVec);
+
+    float fade = 1.0 - saturate((viewDist - _ParallaxFadeStart) /
+                                max(_ParallaxFadeEnd - _ParallaxFadeStart, 1e-3));
+    // Hand off to triplanar as the ground goes vertical, where terrain UVs stop meaning
+    // anything useful and this parameterisation degenerates.
+    fade *= 1.0 - TarsiegeSteepMask(geoNormalWS);
+    if (fade <= 0.01)
+        return float2(0.0, 0.0);
+
+    half ny = max(geoNormalWS.y, 1e-3h);
+    half3 tangentWS = normalize(half3(1.0h, -geoNormalWS.x / ny, 0.0h));
+    half3 bitangentWS = normalize(half3(0.0h, -geoNormalWS.z / ny, 1.0h));
+    half3 viewWS = (half3)(viewVec / max(viewDist, 1e-4));
+    half3 viewTS = half3(dot(viewWS, tangentWS), dot(viewWS, bitangentWS),
+                         dot(viewWS, geoNormalWS));
+
+    // Clamped so a grazing view cannot drive the offset to infinity and smear.
+    half nz = max(viewTS.z, 0.05h);
+    float2 maxOffset = (float2)(viewTS.xy / nz) * _ParallaxAmplitude * fade;
+
+    float2 dUVdx = ddx(uvMain);
+    float2 dUVdy = ddy(uvMain);
+
+    // More steps when looking along the surface (where parallax is most visible and
+    // most prone to stepping), fewer when looking straight down at it.
+    int steps = (int)clamp(lerp(_ParallaxMaxSteps, _ParallaxMinSteps, saturate(nz)), 2.0h, 32.0h);
+    float stepDepth = 1.0 / steps;
+    float2 stepOffset = maxOffset * stepDepth;
+
+    float prevDepth = 0.0, currDepth = 0.0;
+    float2 prevUV = uvMain, currUV = uvMain;
+    half prevHeight, currHeight;
+    currHeight = TarsiegeSurfaceHeight(currUV, splatControl, hasMask, dUVdx, dUVdy);
+    prevHeight = currHeight;
+
+    [loop]
+    for (int i = 0; i < steps; i++)
+    {
+        if (currDepth >= 1.0 - currHeight)
+            break;
+        prevDepth = currDepth; prevUV = currUV; prevHeight = currHeight;
+        currDepth += stepDepth;
+        currUV -= stepOffset;
+        currHeight = TarsiegeSurfaceHeight(currUV, splatControl, hasMask, dUVdx, dUVdy);
+    }
+
+    // One linear refinement across the straddled interval. Without it the step count
+    // shows up directly as terracing on shallow gradients.
+    float after = (1.0 - currHeight) - currDepth;
+    float before = (1.0 - prevHeight) - prevDepth;
+    float t = saturate(before / max(before - after, 1e-5));
+    return lerp(prevUV, currUV, t) - uvMain;
+}
+
+#endif // _TARSIEGE_PARALLAX && _MASKMAP
+
 void NormalMapMix(float4 uvSplat01, float4 uvSplat23, inout half4 splatControl, inout half3 mixedNormal,
                   float3 positionWS, half3 geoNormalWS)
 {
@@ -496,11 +613,32 @@ void SplatmapFragment(
 #else
 
     half4 hasMask = half4(_LayerHasMask0, _LayerHasMask1, _LayerHasMask2, _LayerHasMask3);
-    half4 masks[4];
-    ComputeMasks(masks, hasMask, IN);
 
+    // Control map is read BEFORE the masks now: the parallax march needs to know the
+    // layer mix to blend their heights, and every subsequent layer read has to happen
+    // at the shifted UV. Reordering is safe — splatUV depends only on uvMainAndLM.
     float2 splatUV = (IN.uvMainAndLM.xy * (_Control_TexelSize.zw - 1.0f) + 0.5f) * _Control_TexelSize.xy;
     half4 splatControl = SAMPLE_TEXTURE2D(_Control, sampler_Control, splatUV);
+
+#if defined(_TARSIEGE_PARALLAX) && defined(_MASKMAP)
+    // Shift the sampling point along the view ray before ANY layer is read, so masks,
+    // albedo and normals all agree on where the surface is. The control map itself is
+    // deliberately NOT re-sampled: it is 1024 texels across 4096 m — 4 m per texel —
+    // while this offset is centimetres, so it would return the same value for the cost
+    // of another fetch.
+    {
+        float2 parallaxUV = TarsiegeParallaxOffset(
+            IN.uvMainAndLM.xy, splatControl, hasMask,
+            IN.positionWS, normalize(half3(IN.normal.xyz)));
+        IN.uvSplat01.xy += parallaxUV * _Splat0_ST.xy;
+        IN.uvSplat01.zw += parallaxUV * _Splat1_ST.xy;
+        IN.uvSplat23.xy += parallaxUV * _Splat2_ST.xy;
+        IN.uvSplat23.zw += parallaxUV * _Splat3_ST.xy;
+    }
+#endif
+
+    half4 masks[4];
+    ComputeMasks(masks, hasMask, IN);
 
     half alpha = dot(splatControl, 1.0h);
 #ifdef _TERRAIN_BLEND_HEIGHT

@@ -25,7 +25,8 @@ namespace Tarsiege.Networking
     /// artifact, an NGO refusal, or a partial session reset are stable §C13 codes,
     /// never a plausible success.</para>
     /// </summary>
-    public sealed class PooledEntityLifecycleBackend : IEntityLifecycleBackend, IEntityInstanceResolver
+    public sealed class PooledEntityLifecycleBackend
+        : IEntityLifecycleBackend, IEntityInstanceResolver, IDynamicColliderRegistrar
     {
         struct Slot
         {
@@ -33,6 +34,7 @@ namespace Tarsiege.Networking
             [SimField(SimFieldClass.Presentation)] public LifecycleEntityTag Tag;
             [SimField(SimFieldClass.Presentation)] public bool NgoSpawned;
             [SimField(SimFieldClass.Presentation)] public bool Predicted;
+            [SimField(SimFieldClass.Presentation)] public Collider[] Colliders;
         }
 
         [SimField(SimFieldClass.SimConfig)]
@@ -41,6 +43,10 @@ namespace Tarsiege.Networking
         readonly Slot[] _slots;
         [SimField(SimFieldClass.Presentation)]
         SimTick _baseline;
+        [SimField(SimFieldClass.SimConfig)]
+        SimColliderRegistry _colliderRegistry;
+        [SimField(SimFieldClass.SimConfig)]
+        SimColliderRegistrationToken _colliderToken;
 
         public PooledEntityLifecycleBackend(
             IReadOnlyDictionary<uint, GameObject> prefabsByContent,
@@ -164,6 +170,12 @@ namespace Tarsiege.Networking
 
             tag.BindAuthoritative(request.Entity, request.Content);
 
+            if (!TryRegisterColliders(slot, request.Entity, out rejectionCode))
+            {
+                ReleaseSlot(slot);
+                return false;
+            }
+
             // The NGO leg runs exactly when a server session is live and the prefab is a
             // network object. An offline host (no listening NetworkManager) is the
             // explicit local-only composition, not a silent downgrade.
@@ -226,6 +238,15 @@ namespace Tarsiege.Networking
 
             tag.PromoteToAuthoritative(authoritativeEntity);
             _slots[slot].Predicted = false;
+
+            // A predicted artifact is layer-2a local-only and carries no authoritative
+            // collider identity; it gains one exactly when it becomes authoritative.
+            if (!TryRegisterColliders(slot, authoritativeEntity, out rejectionCode))
+            {
+                ReleaseSlot(slot);
+                return false;
+            }
+
             merged = tag;
             rejectionCode = string.Empty;
             return true;
@@ -293,6 +314,87 @@ namespace Tarsiege.Networking
             return false;
         }
 
+        // --------------------------------------------- dynamic collider registration
+
+        /// <summary>
+        /// Takes the registry's one registration door from the session composition
+        /// (ADR-0007 R2). After this, every authoritative spawn registers the instance's
+        /// colliders and every release unregisters them, so the registry's dynamic
+        /// contents are a pure function of this backend's spawn/despawn journal — no
+        /// second bookkeeping mechanism, and nothing for a rollback to desynchronise.
+        ///
+        /// <para>A backend composed WITHOUT a registry (focused tests) registers nothing
+        /// and behaves exactly as it did before dynamic identity existed; the shipping
+        /// composition always binds one.</para>
+        /// </summary>
+        public void BindColliderRegistry(
+            SimColliderRegistry registry, SimColliderRegistrationToken token)
+        {
+            if (registry == null) throw new ArgumentNullException(nameof(registry));
+            if (token == null) throw new ArgumentNullException(nameof(token));
+            if (_colliderRegistry != null)
+                throw new InvalidOperationException(
+                    "The collider registration door is already bound; one backend " +
+                    "serves one session.");
+            _colliderRegistry = registry;
+            _colliderToken = token;
+        }
+
+        /// <summary>
+        /// Registers every collider of a live authoritative instance under
+        /// <see cref="SimColliderClass.ServerOnlyDynamic"/>. Ids are derived from
+        /// (entity, collider ordinal), so a re-rent for the same entity re-derives the
+        /// same ids. A registration failure is NOT absorbed: the caller releases the slot
+        /// and the spawn fails by name, because a live collider a query cannot attribute
+        /// is a latched fatal later.
+        /// </summary>
+        bool TryRegisterColliders(int slot, EntityId entity, out string rejectionCode)
+        {
+            rejectionCode = string.Empty;
+            if (_colliderRegistry == null) return true;
+
+            LifecycleEntityTag tag = _slots[slot].Tag;
+            if (tag == null) return Fail("lifecycle.instance_missing", out rejectionCode);
+
+            Collider[] colliders = tag.GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < colliders.Length; i++)
+            {
+                try
+                {
+                    _colliderRegistry.RegisterDynamic(
+                        _colliderToken,
+                        colliders[i],
+                        new SimColliderBinding(
+                            new StableColliderId(
+                                SimColliderIdSpace.DeriveDynamic(entity, i)),
+                            entity,
+                            SimColliderClass.ServerOnlyDynamic));
+                }
+                catch (InvalidOperationException)
+                {
+                    UnregisterColliders(slot, colliders, i);
+                    return Fail("lifecycle.collider_registration_failed", out rejectionCode);
+                }
+            }
+
+            _slots[slot].Colliders = colliders;
+            return true;
+        }
+
+        void UnregisterColliders(int slot, Collider[] colliders, int count)
+        {
+            _slots[slot].Colliders = null;
+            if (_colliderRegistry == null || colliders == null) return;
+            for (int i = 0; i < count && i < colliders.Length; i++)
+            {
+                // A destroyed collider can never be returned by a PhysX query, so its
+                // stale entry is unreachable rather than dangerous; the registry dies
+                // with the session. Named residual, not a silent skip.
+                if (colliders[i] == null) continue;
+                _colliderRegistry.UnregisterDynamic(_colliderToken, colliders[i]);
+            }
+        }
+
         // ----------------------------------------------------------------- internals
 
         bool TryRent(
@@ -352,6 +454,10 @@ namespace Tarsiege.Networking
 
         void ReleaseSlot(int slot)
         {
+            Collider[] colliders = _slots[slot].Colliders;
+            if (colliders != null)
+                UnregisterColliders(slot, colliders, colliders.Length);
+
             LifecycleEntityTag tag = _slots[slot].Tag;
             _slots[slot] = default;
             if (tag == null) return;

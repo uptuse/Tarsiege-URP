@@ -490,6 +490,348 @@ generated hash freezes):
   `SimStateBytes`-style little-endian writes; enums as their numeric values; arrays
   length-prefixed and sorted where order is not gameplay-meaningful.
 
+**Step 2 LANDED — permanent collider identity, manifest row 6101 (2026-08-05,
+uncommitted; see "not committed" below).**
+
+*What already existed:* C2 had shipped `SimColliderAuthoring` (uint id + `EntityId` +
+`SimColliderClass`) and a `SimColliderRegistry` that ALREADY fails closed on an
+in-mask collider without exactly one authoring component and exactly one collider.
+Deliverables 1–2 of the map's step 2 were therefore half-done: the component existed
+and nothing emitted it, so the fail-closed path was unsatisfiable for the whole map.
+The executor reused that component rather than adding the map's proposed
+`StableColliderAuthoring` — a second authoring component for the same contract would
+have been a competing source of truth. [AR: confirm that substitution.]
+
+*What landed:*
+- `Assets/Scripts/Editor/Build/ColliderIdentityForge.cs` — new step
+  `ForgeColliderIdentity` (Pipeline + `PipelineSteps.Table` + `Tools/forge-graph.tsv`;
+  `ValidateStepTable` 0 findings, `tsv_lint` clean), **chained from the tail of
+  `SceneForge.Run`** after `ApvForge.EnsureScaffold` (the rebuild-from-empty would
+  otherwise eat every stamp), and declared in `Tools/forge/scene-inventory.tsv` as
+  `stable_collider_identity` (min 500; actual 623).
+- `Assets/Scripts/Runtime/Simulation/MapColliderIdentity.cs` — the id/quantization
+  rules plus `MapColliderRevisionEntry`. It lives in Runtime because
+  `Tarsiege.Editor` deliberately does NOT reference `Tarsiege.Simulation.Unity`; the
+  forge reaches `SimColliderAuthoring` through this seam rather than widening the
+  asmdef ladder.
+- `Assets/Scripts/Runtime/Simulation/MapColliderRevision.g.cs` — GENERATED, 623
+  entries, 82 KB. A generated C# table and **not** a ScriptableObject: an asset would
+  have forced a second a2 inventory row for the thing row 6101 already covers
+  (verified — the asset version tripped A2-005 twice). It exposes a construction
+  METHOD, not a static array, so the Runtime assembly gains no mutable static
+  (`StaticResetTests` confirms: still exactly one, the pre-existing `Loadout.Retired`).
+  Written only when the content changes, so an idempotent re-forge triggers no domain
+  reload mid-boot.
+- `PrefabForge` fix, forced by the forge failing closed: `InventoryStation` and
+  `VehicleStation` each carried TWO solid BoxColliders on the prefab root, which one
+  stable id cannot address. The second collider moved to a child at local origin
+  (same layer, world-identical shape). Four scene objects were affected.
+
+*Row 6101 encoding* — `CanonicalManifestSource.EncodeMapColliderRevision`, class tag
+**10**, schema_version 1 (unchanged; the TSV row already said 1), little-endian
+through the same `CanonicalWriter`: `uint32 count`, then per entry ASCENDING by id —
+`uint32 stableColliderId`, `byte colliderClass` (numeric `SimColliderClass`),
+`int32 x/y/z position in MILLIMETRES`, `int32 x/y/z/w rotation in MICRO-units of the
+SIGN-CANONICALIZED unit quaternion` (w<0 negates all four; q and -q must not hash
+apart), `int32 x/y/z lossyScale in milli-units`. Millimetres match
+`SimulationEventPayloads`; rotation is micro because a milli quantum on a unit
+quaternion is ~0.06° of slop. Rounding is `Math.Round(double, AwayFromZero)` on the
+WRITE side, so the shipped table carries the exact integers hashed. EXCLUDED: the
+table's `SourceScene` (string identity) and collider SHAPE/geometry — a named
+residual; 6101 pins which colliders exist, their class and where they are, not their
+meshes. Payload 28 040 B = 5 + 623×45.
+
+*Ids are derived, not allocated:* FNV-1a-32 over the collider's stable scene key
+(hierarchy path with per-parent duplicate-name disambiguation, `name#occurrence`),
+zero remapped to 1, collision = named forge failure. Not `GetInstanceID`, not random,
+not run order; insertion does not renumber neighbours. Artifact-level proof: a second
+`ForgeColliderIdentity` run produced a byte-identical generated file.
+
+*Scope:* static level colliders only — layers Default/BaseObject/Terrain, class
+`StaticLevel`. The forge reported 10 in-mask DYNAMIC scene colliders it will not stamp
+(2 force fields, 6 target dummies, Havoc, Shrike): they need a spawn-time entity id,
+which is step 3's shipping-scene binding. Until then they remain an honest registry
+failure at bind, not a guess.
+
+*Coverage pin flipped:* `C4CanonicalManifestTests.CoverageIsTheExactInventoryMinusThe
+MapRevision` → `CoverageIsTheExactInventory`; built set now equals the TSV set
+EXACTLY, and 6101 is asserted PRESENT. New fixture `C4MapColliderRevisionTests` (11
+tests): forged table present/sorted/static, row present with the right kind and
+schema, encoder determinism, id derivation + stability, rotation sign canonicalization,
+mm-move / rotate / rescale each move the hash, id-set changes move the hash, and
+fail-closed on null/empty/zero-id/duplicate/unsorted/undefined-class, on a
+two-collider object, and — still — on an unstamped collider at registry build.
+
+*Evidence.* EditMode 448 tests / 417 passed / 30 failed, job
+`5b643135a3c143a7896e204c83dd327f`; PlayMode 47 / 46 / 1, job
+`3cf38e24afc84afa8ea2b2dd2132542f`; all 11 new tests and all 8 existing C4 manifest
+tests green. Manifest hash at this tree:
+`eb23920e8af80af0aad706b667492d403328f2018947f70b57e450f6190e5896` (still NOT
+§C8-complete — do not gate a connection on it). **Full A2 gate exit 0, all eight rules
+at ZERO findings, A2-006 unmoved: `SimulationProtocol.Version` stays 3, no goldens, no
+protocol-history row.** `tsv_lint` clean · `sync_doctor` consistent · `scene_durability`
+clean (623 stamps) · `ValidateStepTable` 0 · `RunSmoke` Ok · console 0 errors (13
+pre-existing Netcode/memoryless warnings).
+
+*Pre-existing failures observed and deliberately NOT absorbed:* reddiff is REGRESSED
+in both modes, entirely from reds that predate this lane — EditMode 24 blessed +
+6 unblessed (`JetpackVisualTests` ×2, `RibbonTrailTests` ×3 from the jet-FX WIP, and
+`StaticResetTests.EveryMutableStatic…` naming `Loadout.Retired`, which comes from the
+user's uncommitted `Loadout.cs`); PlayMode 1 (`Jetpack_GroundedHold_LiftsOffQuickly`).
+The Roslyn ratchet is also 2 above baseline, both `Time.time` in files this step never
+touched (`PlayerAvatar.cs:338`, `SkyDirector.cs:1053`), likewise uncommitted user work.
+Nothing here was fixed or blessed by the executor.
+
+*NOT committed.* `Pipeline.cs`, `PipelineSteps.cs`, `SceneForge.cs` and
+`PrefabForge.cs` are simultaneously carrying the user's uncommitted work, and both red
+verdicts above are dirty for reasons outside this change — so staging them would sweep
+in unrelated work and launder a REGRESSED verdict. The integration owner should commit
+the step-2 file set deliberately.
+
+*Deliberately NOT in this step:* collider geometry in the hash; dynamic collider
+identity (step 3); a runtime cross-check that the bound registry's static id set
+equals the generated table (a real drift hole if someone hand-edits either build
+output — recommended for step 3); and any change to `expected-failures.tsv`.
+
+**Step 2 review conditions CLOSED, and step 3 PARTIAL — shipping-scene binding is
+BLOCKED on a design gap, see the STOP below (2026-08-05, uncommitted).**
+
+*Review conditions (F1–F3) closed:*
+- **F1** — `Tools/forge-graph.tsv`'s `ForgeColliderIdentity` row said it emits
+  `Resources/Data/Map/MapColliderRevision.asset`, stale from the abandoned
+  ScriptableObject route. Corrected to the real output,
+  `Assets/Scripts/Runtime/Simulation/MapColliderRevision.g.cs`, with the reason the
+  asset route was abandoned (a second a2 inventory row; A2-005) kept next to the data.
+  `tsv_lint` clean.
+- **F2** — byte identity RE-PROVEN at the current tree, and this time against the
+  WRITE path rather than the forge's own skip-if-unchanged branch. Pre-state md5
+  `0b01342377b07080745816944ad2188c`. Run 1 (`Tools/forge.sh --force
+  ForgeColliderIdentity`, batch, editor closed, lease `claude-fable-multiplayer`):
+  exit 0, log `RunSteps-20260805-182122.log`, "623 static map collider(s) authored;
+  generated table unchanged", md5 unchanged. The file was then PERTURBED (md5
+  `982fcc1f14d28b79dfbbbf6863067534`) to force the write branch; run 2
+  (`RunSteps-20260805-182206.log`, exit 0) regenerated it to md5
+  `0b01342377b07080745816944ad2188c` — byte-identical to the pre-state.
+- **F3** — the collider SHAPE/geometry exclusion is now a tracked item, not prose:
+  `docs/MULTIPLAYER_PARALLEL_BOARD.md` Acceptance queue **item 7**, "6101 shape
+  completeness: hash collider shape params before the content hash gates
+  connections", naming the excluded params (box center/size, sphere/capsule
+  radius/height/direction, mesh geometry + convexity, physics material) and §C8
+  (`MULTIPLAYER_DESIGN.md:320`). It must close before step 4 treats the hash as
+  authoritative.
+- Reviewer nits recorded, no code change: quaternion sign canonicalization is
+  incomplete at exactly `w == 0` (both signs are then legal; rebuild-churn risk only,
+  never a cross-peer disagreement at a fixed tree); and `ForgeColliderIdentity`'s
+  declared input globs do not include the scene, so a standalone re-run needs
+  `--force` or the dirty-tracker silently skips it (a false pass).
+
+*Step 3 deliverable 3 LANDED — the row-6101 drift cross-check at the bind seam:*
+- `Assets/Scripts/Runtime/Simulation/MapColliderRevisionGuard.cs` (new) —
+  `MapColliderRevisionDriftException` plus `VerifyStaticIdsOrThrow(ids)` and a
+  `VerifyOrThrow(SimColliderRegistry)` overload that reads only `StaticLevel`
+  bindings. Compares the SET of static ids the session actually bound against the
+  generated table row 6101 hashes, and names both directions (hashed-but-not-bound /
+  bound-but-not-hashed) with a bounded sample. Transforms are deliberately NOT
+  re-compared: re-quantizing at bind would reintroduce the runtime float rounding
+  step 2 removed.
+- `SimColliderRegistry.Bindings` (new read-only enumeration, composition-time only —
+  the query path still goes through `ResolveOrThrow`).
+- `SimulationHostBootstrap.RequireMapColliderRevisionMatch()` (new, one-shot like
+  `ConfigureWorldQueries`) — the check is an explicit CLAIM a call site makes, and
+  `BindSessionCore` enforces it only when claimed. **Keying it off the loaded scene
+  path was tried first and is wrong**: PlayMode enters play in whatever scene the
+  editor has open, so `PhaseC1SimulationHostPlayModeTests.RuntimeComposition…`
+  inherited a 623-entry claim it never made and went red (job
+  `3932ea0be4134ae595ab271fc7b9e16d`). That red is also this guard's planted-failure
+  proof — it fires on real drift before it fires on nothing.
+- Coverage, both NEW files (no protected test edited): `C4MapColliderRegistryDriftTests`
+  (EditMode, 6) — the generated table's own id set verifies, each drift direction is
+  named, a wholesale mismatch truncates instead of printing 623 ids, zero/duplicate
+  ids fail closed, and the registry overload ignores dynamic bindings;
+  `C4MapRevisionBindGuardPlayModeTests` (PlayMode, 3) — a claimed-but-false revision
+  REFUSES to bind and leaves no half-bound session, an unclaimed composition binds and
+  ticks unaffected, and the claim cannot be made after binding.
+
+***STOP — step 3 deliverables 1, 2 and 4 are NOT landed. The shipping scene cannot
+bind today, and the reason is larger than the ten dynamic colliders.*** The map's
+step 3 assumed those ten needed only a spawn-time entity id. They do not divide that
+way:
+1. **Six of the ten are in the MOVEMENT query path.** The target dummies are on the
+   **Deployable** layer (`PrefabForge.cs:2332`), and `GroundProbe` queries with
+   `GameLayers.GroundMask` = Default|Terrain|BaseObject|**Deployable**
+   (`GroundProbe.cs:146,206`). The other four are not: force fields (ForceField) and
+   Havoc/Shrike (Vehicle) are outside `GroundMask` entirely.
+2. **Therefore no layer mask exists that binds today.** With a mask that includes
+   Deployable, `SimColliderRegistry.Build` fails closed on six unauthored colliders at
+   bind. With the static-map mask (Default|Terrain|BaseObject — exactly what
+   `ColliderIdentityForge` stamps), bind succeeds, but
+   `UnityPhysicsWorldQuery.ConvertOrThrow` resolves EVERY PhysX hit through the sealed
+   registry (`UnityPhysicsWorldQuery.cs:153`) and throws `SimWorldQueryException` on an
+   unknown collider — so the first ground query that touches a dummy is a latched
+   fatal, not a miss.
+3. **And the registry is SEALED at bind, while deployables are spawned after it.**
+   Every pack deployable — turret, inventory/vehicle station, pulse/motion sensor,
+   satchel, mine, drone (`PrefabForge.cs:1799–1897`, `CompanionDroneManager.cs:112`) —
+   is on the Deployable layer and carries no `SimColliderAuthoring`. Even with all ten
+   scene colliders authored, ski-landing on a deployed turret would fatal the session.
+   Binding the sandbox today would REGRESS a playable sandbox into a guaranteed crash,
+   and `OfflineBotDirector` stands down as soon as `SimulationHostBootstrap.Instance`
+   exists (`OfflineBotDirector.cs:219`), so the failure would not degrade gracefully.
+
+The minimal identity path the map hoped for does not exist either. `SimColliderAuthoring`
+already accepts a dynamic class but REQUIRES a nonzero `EntityId`, and nothing in the
+project gives a SCENE-PLACED gameplay object an entity id: `LifecycleEntityTag` is for
+pooled spawned instances, `SimulationSpawnedEntityIds` reserves bit 50 for
+simulation-spawned entities, avatars allocate upward from bit 48. Supplying one means
+reserving a THIRD namespace for scene-authored entities plus a rule for how a sealed
+registry admits dynamics at all — a genuinely new identity scheme, exactly the
+"stop and report" case in this executor's brief. **It needs adversarial review before
+any code.** Two questions for that review: (a) does a scene-entity id band belong in
+the content hash, and (b) does the sealed-registry contract change (late registration
+for spawned colliders) or does the movement query mask shrink to the static map, which
+is a gameplay decision about what you can stand on.
+
+*Guard honoured:* nothing here wires a connection-approval comparison. The manifest
+hash remains NOT §C8-complete (shape residual + step 5 player fields) and gates nothing.
+
+*Evidence (all at the final tree, live editor, lease `claude-fable-multiplayer`).*
+EditMode **454 / 423 passed / 30 failed / 1 skipped**, job
+`1cb399a5d7bf438dbefd4083018e69f5` (earlier identical run
+`51dd61f127284c819d0f4acac4c1bb9b`); PlayMode **50 / 49 / 1**, job
+`c380cb719cb747688fd429ced5f72b2c`. All 9 new tests green; `PhaseC1SimulationHost
+PlayModeTests` green. Counts moved 448→454 EditMode and 47→50 PlayMode — the 9 new
+tests, no other delta. Both reddiff verdicts read REGRESSED and both are the SAME red
+set this lane inherited: EditMode 24 blessed + the 6 unblessed pre-existing
+(`JetpackVisualTests` ×2, `RibbonTrailTests` ×3, `StaticResetTests.EveryMutableStatic…`
+naming the user's uncommitted `Loadout.Retired`), PlayMode 1
+(`Jetpack_GroundedHold_LiftsOffQuickly`). Nothing fixed, nothing blessed, no
+`expected-failures.tsv` row added. **Full A2 gate exit 0, all eight rules at ZERO
+findings; A2-006 unmoved — `SimulationProtocol.Version` stays 3, no goldens, no
+protocol-history row.** Roslyn ratchet: REGRESSION of exactly the 2 pre-existing
+user-WIP findings (`PlayerAvatar.cs:338`, `SkyDirector.cs:1053`, both `Time.time`),
+unchanged by this step, 14 findings below baseline elsewhere. `tsv_lint` clean ·
+`scene_durability` clean (623 stamps) · `RunSmoke` batch exit 0
+(`RunSmoke-20260805-182904.log`) · console after the suites: 0 unexpected errors — one
+expected `[SimulationHostBootstrap] No canonical…` from the drift test's refused bind
+(asserted with `LogAssert.Expect`) and the 4 pre-existing memoryless depth-surface
+messages.
+
+*NOT committed*, same reasoning as step 2: `SimulationHostBootstrap.cs`,
+`SimColliderRegistry.cs` and the two docs sit beside the user's uncommitted work and
+both reddiff verdicts are dirty for unrelated reasons. The integration owner should
+commit deliberately: `MapColliderRevisionGuard.cs`, `C4MapColliderRegistryDriftTests.cs`,
+`C4MapRevisionBindGuardPlayModeTests.cs`, the `SimColliderRegistry.Bindings` accessor,
+the `SimulationHostBootstrap` claim + guard call, `Tools/forge-graph.tsv`,
+`docs/MULTIPLAYER_PARALLEL_BOARD.md`, and this record.
+
+*Deliberately NOT in this step:* the sandbox `SessionCapabilitiesInstaller` call site
+(it would be speculative until the identity question above is answered, and wiring it
+half-way would put a fail-closed component in a shipping scene); any scene or forge
+change; collider shape in the hash (board item 7); step 4's approval comparison.
+
+**Step 3 continued — ADR-0007 IMPLEMENTED, then TWO STOPS (2026-08-05, uncommitted).**
+Ruling: frontier-tier adversarial design review on the STOP above, binding under the
+user's 2026-08-02 delegation. R1 instance identity never enters the hash · R2 one
+token-gated registry mutation door owned by the lifecycle backend · R3 bit-49
+scene-entity namespace + bit-31 collider-id partition · R4 the ten adopted as
+`ServerOnlyDynamic`. Recorded as **ADR-0007**, indexed in `docs/adr/README.md`, with
+DESIGN §C6 (dynamic registration is lifecycle-owned; an unregistered collider stays a
+named query failure) and §C8 (revision is StaticLevel-only; id space partitioned at bit
+31) amended, and board acceptance-queue **item 8** (map spawn seed) appended.
+
+*What landed.* `Assets/Scripts/Simulation/SceneAuthoredEntityIds.cs` (bit 49, FNV over
+the stable scene key) and `SimColliderIdSpace.cs` (bit-31 partition, `ToForgeAuthored`,
+`DeriveDynamic(entity, ordinal)`). `SimColliderRegistry` gains
+`SimColliderRegistrationToken` (constructible only inside `Simulation.Unity`, issued
+ONCE by `AcquireRegistrationToken`), `IDynamicColliderRegistrar`, and
+`RegisterDynamic`/`UnregisterDynamic` failing closed on static class, zero entity id,
+forge-half id, duplicate id and double registration; `Build` now also rejects a
+`StaticLevel` id with bit 31 set. `PooledEntityLifecycleBackend` implements the
+registrar and registers/unregisters an instance's colliders on the authoritative
+spawn / merge / release paths, so the registry's dynamic contents are a function of the
+lifecycle journal. `SimulationHostBootstrap` partitions loaded colliders, builds the
+static registry, takes the one token, adopts the scene-authored dynamics through it, and
+hands the same token on to the backend; `MapColliderIdentity` now owns the shared scene-key
+walk (the forge delegates to it) so both sides derive identity from one definition.
+`SandboxSimulationSessionInstaller` (Networking) is the shipping composition root —
+canonical manifest, `PooledEntityLifecycleBackend.FromNetworkPrefabs` +
+`PackDeployableCatalog`, `SessionCapabilitiesInstaller.Build`, `ServerAuthorityCueSink`
+(ready, refuses by name — authority never predicts), the row-6101 claim, 5-arg
+`BindSession` at Server/Live. It builds its own host in `Start` (sibling Awake order is
+undefined; `NetworkManager` publishes its singleton in Awake), is emitted by
+`SceneForge.CreateFeatureSystems`, and is declared in `scene-inventory.tsv` as
+`sandbox_simulation_session` (scene_durability green, 1 found).
+
+*R3 consequence, as the ruling predicted.* The 623 static ids all changed once when the
+forge began masking to 31 bits. Table md5 **`0b01342377b07080745816944ad2188c` →
+`15c6ca9b51c2c8c83a7ff42edf63a3bc`**; 623 entries, all ids < 2³¹, unique, ascending.
+Byte idempotence re-proven at the new table the F2 way (perturb, re-forge):
+`dc17dffd5a7fa68fee9bdc920137322e` → `15c6ca9b51c2c8c83a7ff42edf63a3bc`. Manifest hash
+**`eb23920e8af80af0aad706b667492d403328f2018947f70b57e450f6190e5896` →
+`eca4991b9811916be1faea839baff776f94be313e3d8b91a012f17f8c9e5a3cf`** (48 entries; still
+NOT §C8-complete, still gates nothing). Forge runs were in-editor via
+`PipelineSteps.RunOne` (the editor is open, so `forge.sh` would refuse).
+
+***STOP 1 — A2-006 IS RED. The ruling's protocol guard rests on a false premise.***
+`A2-006 … 1 FAIL: the protocol surface changed (fingerprint c89aff4d6b09354c ->
+8174119ecb1e4f8a) while SimulationProtocol.Version is still 3`. The ruling stated
+"nothing here moves A2-006"; measurement says otherwise, and the checker is right.
+`protocol_surface()` (`check-simulation-boundary.sh:1526`) locks **every compile-time
+constant declared in `Assets/Scripts/Simulation/**`**, not only wire-visible ones — so
+`SceneAuthoredEntityIds.SceneAuthoredNamespace`, `SimColliderIdSpace.LifecycleBit` and
+`ForgeMask` entered the fingerprint the moment they were declared, exactly as the
+existing `SimulationSpawnedEntityIds.SpawnedNamespace` already sits inside it.
+**Nothing was done about it**: no version bump, no golden, no history row, no
+`static readonly` re-shaping to slip the constants out of the CONST surface — that last
+one would be laundering a real surface change past a gate that correctly caught it, and
+would leave the new namespace constant classified differently from its own sibling. The
+other seven rules are at ZERO. This needs the human bump ritual or an explicit ruling
+that these identity constants belong outside the locked surface.
+
+***STOP 2 — the shipping-scene PlayMode fixture contaminates the shared run; two
+attempts spent, handing back.*** The four new tests in
+`C4ShippingSceneBindPlayModeTests` (NEW file; `PhaseC1SimulationHostPlayModeTests`
+untouched) PASS: the shipping scene binds the production bundle, carries the real
+canonical hash, ticks, adopts its scene dynamics with bit-49 entities and bit-31 collider
+ids, and binds exactly 623 statics + the adopted dynamics and nothing else. But proving
+"the shipping scene binds" requires LOADING it, and a PlayMode run is one process: the
+loaded sandbox leaves a live singleton bootstrap behind, and **10 previously-green tests
+go red** — `PhaseC1…` ×3 ("A process may bind exactly one serial SimulationHost" /
+"only one SimulationHostBootstrap"), `VehicleRespawnPlayModeTests` ×4, `VisualHarness`
+×2, `WorldQuerySharedSceneTests` ×1 (all "GroundProbe has no ISimWorldQuery binding",
+because `RespawnManager.cs:111` branches on whether a bootstrap exists). Attempt 1
+(bind in Start + refuse-by-name instead of throwing when `NetworkManager` is absent)
+fixed the four new tests and the exception cascade's origin; attempt 2 (fresh empty
+scene + `UnloadSceneAsync` of the sandbox in teardown) did not clear the leak. The
+remaining suspect is the singleton itself surviving teardown — `SimulationHostBootstrap.
+Instance` is not force-cleared, and `SandboxSimulationSessionInstaller.Bootstrap` is a
+static that `Destroy`s deferred. That is a one-line fix I did NOT attempt, because two
+attempts at one gate is the stop rule. **PlayMode is REGRESSED by this change and must
+not be called green.**
+
+*Evidence.* EditMode **454 / 423 / 30 / 1 skipped**, job
+`437fdb9ecfce491b8dfb62bd55c8cdda` — reddiff REGRESSED but **identical to the inherited
+baseline** (24 blessed + the 6 unblessed: JetpackVisual ×2, RibbonTrail ×3,
+StaticReset/`Loadout.Retired`), all 6 drift tests green. PlayMode **54 / 43 / 11**, job
+`2d9d6cbd7fc5419d89014a881ea43f43` — 1 inherited (`Jetpack_GroundedHold_LiftsOffQuickly`)
++ the 10 above; **a real regression, owned by this change**. One of my own EditMode
+fixtures went red mid-stretch and was fixed, not blessed
+(`AnIdBoundButNotHashedIsANamedFailure` used `0xFEEDBEEF`, whose bit 31 now trips the
+partition rule before the set comparison; moved to `0x7EEDBEEF`). Roslyn ratchet:
+REGRESSION of exactly the 2 pre-existing user-WIP `Time.time` findings
+(`PlayerAvatar.cs:338`, `SkyDirector.cs:1053`), unchanged by this step. `tsv_lint`
+clean · `scene_durability` clean (623 stamps + the new installer row). **A2: seven rules
+zero, A2-006 red — see STOP 1.** `RunSmoke` NOT re-run after the scene change (the
+editor is open; it is scene-destructive) — the sandbox play-through claim is
+UNVERIFIED, and with the session now binding, `OfflineBotDirector` is expected to stand
+down in favour of `AvatarGameplaySystem`.
+
+*Named residuals.* A backend composed without a registry registers nothing and cannot
+tell that apart from having nothing to register. A collider destroyed under a live
+registration leaves an unreachable stale entry. The installer was added to the live
+scene through the editor rather than by a full `ForgeScene` rebuild — the generator is
+the source of truth and now emits it, but a rebuild-from-empty has not been exercised.
+
 Standing constraints for the next executor: editor lease before ANY editor mutation;
 full suites only (MCP filters are ignored); reddiff SAME/IMPROVED or a blessed row;
 never touch `Tools/boundary/a2/golden/**` / `protocol-history.tsv` directly — bumps

@@ -133,6 +133,17 @@ namespace Tarsiege
             set { _t01 = Mathf.Repeat(value, 1f); _sunDriven = true; }
         }
 
+        /// <summary>
+        /// EV100 this director wants the frame exposed at, published every apply (edit mode
+        /// included, where the volume itself is deliberately not driven). NightVisionController
+        /// derives tube gain from the gap between this and <see cref="dayExposureEV"/>, which is
+        /// what makes goggles useless at noon and useful at midnight without a rule saying so.
+        /// </summary>
+        public float CurrentExposureEV { get; private set; }
+
+        /// <summary>Sun elevation in degrees for the current time of day; negative after dusk.</summary>
+        public float CurrentSunElevationDeg { get; private set; }
+
         /// <summary>Current storm blend; setting pins both current and target weight.</summary>
         public float StormWeight01
         {
@@ -207,6 +218,14 @@ namespace Tarsiege
         // instead of lifting the whole URP skybox uniformly.
         const float DaySkyExposure = 0.68f;
         const float NightSkyExposure = 0.035f;
+        /// <summary>
+        /// Night skybox exposure on the Tarsiege/SkyboxBlend path. The 0.035 floor above
+        /// exists to crush a DAYTIME panorama into something that reads as night; applied
+        /// to a real night cubemap it throws away the airglow, horizon and dust structure
+        /// the night HDRI was fetched for and leaves the same black dome as before.
+        /// Only the MATERIAL uses this — see the skyExposure note in ApplySkyAmbient.
+        /// </summary>
+        const float NightSkyExposureHdri = 0.45f;
         // Keep enough sky fill for combat readability without erasing the key-light
         // modeling that gives terrain, armor, and architecture their material read.
         const float DayAmbient = 0.94f;
@@ -252,12 +271,32 @@ namespace Tarsiege
         static readonly int CloudSunColorId = Shader.PropertyToID("_SunColor");
         static readonly int CloudCoverageId = Shader.PropertyToID("_Coverage");
         static readonly int CloudIntensityId = Shader.PropertyToID("_Intensity");
+        static readonly int CloudWindScrollId = Shader.PropertyToID("_WindScroll");
+        static readonly int CloudWindJitterId = Shader.PropertyToID("_WindJitter");
 
         static readonly int SkyExposureId = Shader.PropertyToID("_Exposure");
         static readonly int SkyTintId = Shader.PropertyToID("_SkyTint");
         static readonly int SkyAtmosphereId = Shader.PropertyToID("_AtmosphereThickness");
+        static readonly int SkyRotationId = Shader.PropertyToID("_Rotation");
+        // Tarsiege/SkyboxBlend only: day->night cubemap cross-fade, and the cubemap tint
+        // (_Tint, not the procedural sky's _SkyTint — different shader, different name).
+        static readonly int SkyBlendId = Shader.PropertyToID("_Blend");
+        static readonly int SkyCubeTintId = Shader.PropertyToID("_Tint");
+        // A cubemap skybox multiplies _Tint by unity_ColorSpaceDouble, so 0.5 grey is
+        // NEUTRAL and white would double the sky. The cool bias is for twilight on the
+        // DAY cube; the night cube is already night-coloured and gets neutral.
+        static readonly Color NeutralCubeTint = new Color(0.5f, 0.5f, 0.5f, 1f);
+        static readonly Color NightCubeTint = new Color(0.30f, 0.34f, 0.44f, 1f);
         Material _skyboxInstance;
         float _lastSkyExposure = -1f;
+        float _lastSkyBlend = -1f;
+
+        const float SkyDriftRate = 0.5f;
+        static readonly Vector2 CloudWindDir = new Vector2(1f, 0.3f).normalized;
+        const float CloudDriftSpeed = 0.44f;
+        const float ForgedSkyboxRotation = 94.26f;
+        float _skyDriftDeg;
+        Vector2 _cloudWindScroll;
 
         float _nextFlybyIn;
         float _nextStreakIn;
@@ -281,11 +320,15 @@ namespace Tarsiege
         readonly List<Mover> _streakPool = new List<Mover>();
 
         static readonly int UnlitColorId = Shader.PropertyToID("_BaseColor");
-        // Tarsiege/SkyAurora: hue is baked into ribbon vertex color; the director
-        // only drives visibility and the two counter-scrolling noise offsets.
+        // Tarsiege/SkyAurora: the shader owns hue, rays, folds and the lower border;
+        // the director only drives visibility, the clock, and the substorm envelope.
         static readonly int AuroraFadeId = Shader.PropertyToID("_Fade");
-        static readonly int AuroraScrollAId = Shader.PropertyToID("_ScrollA");
-        static readonly int AuroraScrollBId = Shader.PropertyToID("_ScrollB");
+        // Tarsiege/SkyAurora derives its own scrolling from the clock, so the two scroll
+        // offsets the first pass drove are gone: they could only translate one shared
+        // noise field, which is exactly why the curtains read as sliding wallpaper.
+        static readonly int AuroraTimeId = Shader.PropertyToID("_AuroraTime");
+        static readonly int AuroraPhaseId = Shader.PropertyToID("_Phase");
+        static readonly int AuroraActivityId = Shader.PropertyToID("_Activity");
         // URP/Unlit tiles through _BaseMap_ST; the HDRP name set nothing, so the scroll was dead.
         static readonly int UnlitColorMapStId = Shader.PropertyToID("_BaseMap_ST");
         const int SkyObjectLayer = 15; // GameLayers.SkyObject
@@ -360,6 +403,9 @@ namespace Tarsiege
                 _sunDriven = true;
             }
 
+            _skyDriftDeg += dt * SkyDriftRate / 60f;
+            _cloudWindScroll += CloudWindDir * (CloudDriftSpeed * dt);
+
             UpdateWeather(dt);
             UpdateLightning(dt);
             UpdateWind(dt);
@@ -411,6 +457,7 @@ namespace Tarsiege
         {
             float t = TimeOfDay01;
             float sunElev = SunElevationDeg(t);
+            CurrentSunElevationDeg = sunElev;
             float stormDim = Mathf.Lerp(1f, 0.35f, _storm);
             float cloudSunDim = CloudLightingDim(CloudSunDimStrength);
 
@@ -489,12 +536,41 @@ namespace Tarsiege
             // Storm floor: a full storm at midday used to render a ~95% black frame
             // (storm.png). Day01-scaled so nights stay genuinely dark.
             exposure = Mathf.Max(exposure, 0.16f * day01);
+
+            // Night cubemap cross-fade. Only Tarsiege/SkyboxBlend has _Blend; the stock
+            // Skybox/Cubemap and the procedural fallback keep the legacy dimmed-day path
+            // untouched, which is also what a machine with no staged night HDRI gets.
+            bool blendSky = _skyboxInstance.HasProperty(SkyBlendId);
+            float nightBlend = blendSky ? Mathf.Clamp01((-sunElev - 2f) / 10f) : 0f;
+            if (blendSky) _skyboxInstance.SetFloat(SkyBlendId, nightBlend);
+
+            // The MATERIAL's exposure diverges from the lighting-side value once the real
+            // night sky is under the blend (see NightSkyExposureHdri). Everything
+            // downstream — fog colour, cloud lighting, sky dressing — still keys off
+            // `exposure`, because every one of those constants was calibrated against it;
+            // re-pointing them at a 13x brighter night value would light the clouds at
+            // midnight, not fix the sky.
+            float skyExposure = blendSky
+                ? Mathf.Lerp(exposure, NightSkyExposureHdri * stormDim * cloudSkyDim, nightBlend)
+                : exposure;
+
             if (_skyboxInstance.HasProperty(SkyExposureId))
-                _skyboxInstance.SetFloat(SkyExposureId, exposure);
+                _skyboxInstance.SetFloat(SkyExposureId, skyExposure);
             if (_skyboxInstance.HasProperty(SkyTintId))
                 _skyboxInstance.SetColor(SkyTintId, Color.Lerp(nightSkyTint, daySkyTint, day01));
+            if (blendSky && _skyboxInstance.HasProperty(SkyCubeTintId))
+            {
+                // Twilight keeps a cool bias on the day panorama as it dims; the tint then
+                // returns to neutral as the night cube takes over. Tinting a night sky
+                // blue a second time is what made the old night read muddy rather than dark.
+                Color dusk = Color.Lerp(NightCubeTint, NeutralCubeTint, day01);
+                _skyboxInstance.SetColor(SkyCubeTintId,
+                    Color.Lerp(dusk, NeutralCubeTint, nightBlend));
+            }
             if (_skyboxInstance.HasProperty(SkyAtmosphereId))
                 _skyboxInstance.SetFloat(SkyAtmosphereId, Mathf.Lerp(0.4f, 1.0f, day01));
+            if (_skyboxInstance.HasProperty(SkyRotationId))
+                _skyboxInstance.SetFloat(SkyRotationId, ForgedSkyboxRotation + _skyDriftDeg);
 
             float ambient = Mathf.Lerp(NightAmbient, DayAmbient, day01) * stormDim * cloudSkyDim;
             float reflection = Mathf.Lerp(0.15f, 1f, day01) * cloudReflectionDim;
@@ -519,10 +595,15 @@ namespace Tarsiege
             ApplyAtmosphere(day01, exposure);
             ApplySkyDressing(sunElev, day01, exposure);
 
-            // Ambient probe only needs refreshing while the sky is actually changing.
-            if (Mathf.Abs(exposure - _lastSkyExposure) > 0.01f)
+            // Ambient probe only needs refreshing while the sky is actually changing — and
+            // the CROSS-FADE changes it without moving exposure at all, so a blend-only
+            // drift (dusk holding a steady exposure while the night cube slides in) would
+            // otherwise leave the ambient probe on the day sky for the whole transition.
+            if (Mathf.Abs(skyExposure - _lastSkyExposure) > 0.01f ||
+                Mathf.Abs(nightBlend - _lastSkyBlend) > 0.02f)
             {
-                _lastSkyExposure = exposure;
+                _lastSkyExposure = skyExposure;
+                _lastSkyBlend = nightBlend;
                 DynamicGI.UpdateEnvironment();
             }
         }
@@ -572,6 +653,8 @@ namespace Tarsiege
                 // Storms overcast the sky; clear weather keeps scattered cumulus.
                 _mpb.SetFloat(CloudCoverageId, Mathf.Lerp(ClearCoverage, StormCoverage, _storm));
                 _mpb.SetFloat(CloudIntensityId, Mathf.Max(0.05f, skyLevel));
+                _mpb.SetVector(CloudWindScrollId, new Vector4(_cloudWindScroll.x, _cloudWindScroll.y, 0f, 0f));
+                _mpb.SetFloat(CloudWindJitterId, Application.isPlaying ? Time.time : 0f);
                 cloudDome.SetPropertyBlock(_mpb);
             }
         }
@@ -708,13 +791,17 @@ namespace Tarsiege
         /// </summary>
         void ApplyExposure(float sunElev)
         {
-            if (!driveExposure || !Application.isPlaying) return;
-            if (_exposure == null && !CreateExposureVolume()) return;
-
             float t = Mathf.Clamp01((sunElev + 12f) / 27f);
             // Storms dim the sun hard; open up 1.4 stops so overcast
             // and heavy weather stay readable rather than going muddy.
             float ev = Mathf.Lerp(nightExposureEV, dayExposureEV, t) - _storm * 1.4f;
+            // Published before the guards below: the EV curve is the sky's opinion of the light
+            // level whether or not this director owns the volume this frame, and NVG gain reads
+            // it in edit mode too.
+            CurrentExposureEV = ev;
+
+            if (!driveExposure || !Application.isPlaying) return;
+            if (_exposure == null && !CreateExposureVolume()) return;
 
             // UrpExposure owns the EV -> postExposure mapping so the runtime curve and the
             // deterministic screenshot pins stay in agreement. See that class for calibration.
@@ -861,13 +948,21 @@ namespace Tarsiege
                 if (r == null) continue;
                 r.enabled = on;
                 if (!on) continue;
-                float pulse = 0.75f + 0.25f * Mathf.Sin(clock * 0.6f + i * 2.1f);
-                float scrollA = clock * (0.008f + 0.004f * i);
-                float scrollB = clock * (0.013f + 0.003f * i);
+                // Whole-curtain throb, softened from 0.75+0.25: once the shader resolves
+                // individual filaments, a 25% brightness swing across the entire sheet is
+                // the one motion that reads as an effect rather than as aurora.
+                float pulse = 0.85f + 0.15f * Mathf.Sin(clock * 0.6f + i * 2.1f);
+                // Substorm envelope: a ~209 s cycle that only clears the smoothstep window
+                // for a few seconds, so the curtains are majestic almost always and break
+                // into fast shimmer occasionally. Per-ribbon phase keeps them out of sync.
+                float activity = Mathf.SmoothStep(0f, 1f,
+                    Mathf.Clamp01(((0.5f + 0.5f * Mathf.Sin(clock * 0.03f + i * 1.3f)) - 0.55f)
+                                  / 0.40f));
                 _mpb.Clear();
                 _mpb.SetFloat(AuroraFadeId, strength * pulse);
-                _mpb.SetVector(AuroraScrollAId, new Vector4(scrollA, clock * 0.002f, 0f, 0f));
-                _mpb.SetVector(AuroraScrollBId, new Vector4(scrollB, clock * 0.0015f, 0f, 0f));
+                _mpb.SetFloat(AuroraTimeId, clock);
+                _mpb.SetFloat(AuroraPhaseId, i * 2.1f);
+                _mpb.SetFloat(AuroraActivityId, activity);
                 r.SetPropertyBlock(_mpb);
             }
         }

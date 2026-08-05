@@ -77,11 +77,26 @@ namespace Tarsiege
         [SimField(SimFieldClass.SimConfig)]
         bool _worldQueryConfigured;
 
+        [SimField(SimFieldClass.SimConfig)]
+        bool _requireMapRevisionMatch;
+
+        [SimField(SimFieldClass.DerivedCache)]
+        int _adoptedSceneColliders;
+
+        [SimField(SimFieldClass.SimConfig)]
+        SimColliderRegistry _registry;
+
         public static SimulationHostBootstrap Instance => s_Instance;
         public bool IsSessionBound => _sessionBound;
         public SimulationHost Host => _host;
         public SimCommandQueue Commands => _commands;
         public RuntimeSimDiagnostics Diagnostics => _diagnostics;
+
+        /// <summary>
+        /// The session's sealed collider registry. Exposed for composition-time
+        /// verification and gates; the query path reaches it through the world query.
+        /// </summary>
+        public SimColliderRegistry Registry => _registry;
 
         /// <summary>Null exactly when the session was bound with the no-event overload.</summary>
         public SimulationSessionCapabilities SessionCapabilities => _sessionCapabilities;
@@ -128,6 +143,25 @@ namespace Tarsiege
             distanceQuantumMillimetres = distanceQuantum;
             simulationQueryLayerMask = queryLayerMask;
             _worldQueryConfigured = true;
+        }
+
+        /// <summary>
+        /// Declares that this session composes the AUTHORED MAP: at bind, the static
+        /// collider identity the registry actually carries must equal the generated
+        /// <see cref="MapColliderRevision"/> table that manifest row 6101 hashes, or the
+        /// bind fails by name (<see cref="MapColliderRevisionDriftException"/>).
+        ///
+        /// <para>Only the shipping-scene call site may assert this, and only at the full
+        /// static-map layer mask — a partial mask legitimately binds fewer colliders and
+        /// would read as drift. One-shot, like
+        /// <see cref="ConfigureWorldQueries"/>: a session cannot drop the claim later.</para>
+        /// </summary>
+        public void RequireMapColliderRevisionMatch()
+        {
+            if (_sessionBound)
+                throw new InvalidOperationException(
+                    "The map-revision claim must be made before the session binds.");
+            _requireMapRevisionMatch = true;
         }
 
         /// <summary>
@@ -218,8 +252,26 @@ namespace Tarsiege
             _gameplayActors = new AvatarGameplayActorSet();
 
 
-            SimColliderRegistry registry =
-                SimColliderRegistry.BuildFromLoadedObjects(simulationQueryLayerMask);
+            SimColliderRegistry registry = BuildRegistryAndAdoptSceneEntities(
+                capabilities, out int adoptedSceneColliders);
+            _adoptedSceneColliders = adoptedSceneColliders;
+            _registry = registry;
+
+            // Manifest-closure step 3, deliverable 3: the registry is built from the
+            // LOADED SCENE while row 6101 hashes the GENERATED table. Both are outputs
+            // of one forge run, so a disagreement means one is stale or hand-edited —
+            // a session that hashes a map it is not simulating is exactly the desync
+            // this manifest exists to prevent, so it is a named bind failure.
+            //
+            // Opt-in rather than inferred: only a call site that KNOWS it is composing
+            // the authored map at the full static-map layer mask may make that claim.
+            // Keying it off the loaded scene path instead was tried and is wrong —
+            // PlayMode tests enter play in whatever scene the editor has open, so an
+            // unrelated 4-argument composition with its own one-bit mask inherited a
+            // 623-entry claim it never made.
+            if (_requireMapRevisionMatch)
+                MapColliderRevisionGuard.VerifyOrThrow(registry);
+
             _world = new UnityPhysicsWorldQuery(
                 registry,
                 _diagnostics,
@@ -263,6 +315,117 @@ namespace Tarsiege
             _sessionCapabilities = capabilities;
             _sessionBound = true;
             enabled = true;
+        }
+
+        /// <summary>
+        /// How many scene-authored dynamic colliders this bind adopted (ADR-0007 R2).
+        /// Diagnostic only — the registry is the authority.
+        /// </summary>
+        public int AdoptedSceneColliderCount => _adoptedSceneColliders;
+
+        /// <summary>
+        /// Builds the collider registry in the one order that is honest about what the
+        /// world contains (ADR-0007 R2/R3):
+        ///
+        /// <list type="number">
+        /// <item>partition the loaded in-mask colliders into FORGE-AUTHORED (they carry
+        /// <see cref="SimColliderAuthoring"/>) and SCENE-AUTHORED DYNAMIC (they do
+        /// not — the force fields, target dummies and parked vehicles the map forge
+        /// deliberately never stamped, because they are entities, not map);</item>
+        /// <item>build the sealed static registry from the authored set, which keeps its
+        /// fail-closed rule intact for anything genuinely missing identity;</item>
+        /// <item>take the registry's ONE registration token, adopt the scene-authored
+        /// dynamics through it with ids derived from their permanent scene keys, and
+        /// hand the same token on to the entity lifecycle backend, which owns every
+        /// subsequent registration.</item>
+        /// </list>
+        ///
+        /// <para>The adopted entities are permanent: they are registered once and never
+        /// unregistered, because a dummy dying disables its collider, it does not cease
+        /// to be that dummy. Nothing here rides the wire — adoption is a pure function of
+        /// the loaded scene, so every peer performs it identically without a message.</para>
+        /// </summary>
+        SimColliderRegistry BuildRegistryAndAdoptSceneEntities(
+            SimulationSessionCapabilities capabilities, out int adopted)
+        {
+            Collider[] loaded = UnityEngine.Object.FindObjectsByType<Collider>(
+                FindObjectsInactive.Include);
+            var authored = new List<Collider>(loaded.Length);
+            var sceneDynamic = new List<Collider>();
+            for (int i = 0; i < loaded.Length; i++)
+            {
+                Collider collider = loaded[i];
+                if (collider == null) continue;
+                if ((simulationQueryLayerMask & (1u << collider.gameObject.layer)) == 0)
+                {
+                    authored.Add(collider);
+                    continue;
+                }
+                if (collider.GetComponents<SimColliderAuthoring>().Length == 0)
+                    sceneDynamic.Add(collider);
+                else
+                    authored.Add(collider);
+            }
+
+            SimColliderRegistry registry =
+                SimColliderRegistry.Build(authored, simulationQueryLayerMask);
+            SimColliderRegistrationToken token = registry.AcquireRegistrationToken();
+            adopted = AdoptSceneAuthoredColliders(registry, token, sceneDynamic);
+
+            capabilities?.ColliderRegistrar?.BindColliderRegistry(registry, token);
+            return registry;
+        }
+
+        int AdoptSceneAuthoredColliders(
+            SimColliderRegistry registry,
+            SimColliderRegistrationToken token,
+            List<Collider> sceneDynamic)
+        {
+            if (sceneDynamic.Count == 0) return 0;
+
+            var keysByObject = new Dictionary<GameObject, string>();
+            foreach ((string key, GameObject go) in
+                     MapColliderIdentity.EnumerateColliderObjects(
+                         UnityEngine.SceneManagement.SceneManager.GetActiveScene()))
+                keysByObject[go] = key;
+
+            var ordinals = new Dictionary<GameObject, int>();
+            var entitiesByKey = new Dictionary<ulong, string>();
+            int adopted = 0;
+            for (int i = 0; i < sceneDynamic.Count; i++)
+            {
+                Collider collider = sceneDynamic[i];
+                GameObject owner = collider.gameObject;
+                if (!keysByObject.TryGetValue(owner, out string key))
+                    throw new SimColliderRegistryException(
+                        owner.name + ": an in-mask collider with no SimColliderAuthoring " +
+                        "and no stable key in the active scene cannot be given identity. " +
+                        "Missing identity is a scene-registration failure, never a " +
+                        "runtime guess — forge the object into the scene or stamp it.");
+
+                EntityId entity = SceneAuthoredEntityIds.Derive(key);
+                if (entitiesByKey.TryGetValue(entity.Value, out string previous) &&
+                    !string.Equals(previous, key, StringComparison.Ordinal))
+                    throw new SimColliderRegistryException(
+                        "Scene-authored entity id " + entity.Value + " collides: " +
+                        previous + " and " + key + ".");
+                entitiesByKey[entity.Value] = key;
+
+                ordinals.TryGetValue(owner, out int ordinal);
+                ordinals[owner] = ordinal + 1;
+
+                registry.RegisterDynamic(
+                    token,
+                    collider,
+                    new SimColliderBinding(
+                        new StableColliderId(
+                            SimColliderIdSpace.DeriveDynamic(entity, ordinal)),
+                        entity,
+                        SimColliderClass.ServerOnlyDynamic));
+                adopted++;
+            }
+
+            return adopted;
         }
 
         public SimCommandEnqueueResult EnqueueCommand(

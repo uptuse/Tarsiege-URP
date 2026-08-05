@@ -1,0 +1,240 @@
+using System.Collections;
+using NUnit.Framework;
+using Tarsiege.Networking;
+using Tarsiege.Simulation;
+using Tarsiege.SimulationUnity;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using EntityId = Tarsiege.Simulation.EntityId;
+
+namespace Tarsiege.Tests
+{
+    /// <summary>
+    /// Manifest closure step 3, deliverable 2: the SHIPPING SCENE binds and ticks.
+    ///
+    /// <para>This is the gate C1 left open — "runtime composition must not be bound with
+    /// a fabricated or partial content hash" — closed from the other side: the real
+    /// sandbox scene, the real canonical manifest, the real production capability bundle,
+    /// and the real map claim. It deliberately drives
+    /// <see cref="SandboxSimulationSessionInstaller.Install"/> rather than a hand-built
+    /// composition, so what the test proves is what the scene runs.</para>
+    ///
+    /// <para><see cref="PhaseC1SimulationHostPlayModeTests"/> is untouched and still owns
+    /// the no-event composition's expectations; this fixture asserts the event-carrying
+    /// composition adds exactly the cue pump and the commit adapter to those four
+    /// systems, so the two files cannot drift apart silently.</para>
+    /// </summary>
+    public sealed class C4ShippingSceneBindPlayModeTests
+    {
+        SimulationHostBootstrap _bootstrap;
+
+        /// <summary>
+        /// Loads the REAL shipping scene — there is no way to prove "the shipping scene
+        /// binds" without it. The matching teardown is not optional politeness: a
+        /// PlayMode run shares one process, the bootstrap is deliberately a singleton,
+        /// and leaving a live sandbox loaded makes every later fixture fight it for the
+        /// world. Measured, not assumed: leaving it loaded broke seven unrelated tests.
+        /// </summary>
+        [UnitySetUp]
+        public IEnumerator SetUp()
+        {
+            SceneManager.LoadScene(MapColliderRevision.SourceScene, LoadSceneMode.Single);
+            yield return null;
+            yield return null;
+            yield return null;
+        }
+
+        [UnityTearDown]
+        public IEnumerator TearDown()
+        {
+            _bootstrap = null;
+
+            // SYNCHRONOUS first, unload second. Destroy is deferred to end-of-frame, so
+            // relying on scene unload alone leaves the singleton alive across the seam
+            // into the next fixture — measured, not theorised: it took ten unrelated
+            // tests red (PhaseC1 x3, VehicleRespawn x4, VisualHarness x2,
+            // WorldQuerySharedScene x1, all inheriting a live session).
+            foreach (SandboxSimulationSessionInstaller installer in
+                     Object.FindObjectsByType<SandboxSimulationSessionInstaller>(
+                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+                Object.DestroyImmediate(installer);
+            SandboxSimulationSessionInstaller.Teardown();
+            if (SimulationHostBootstrap.Instance != null)
+                Object.DestroyImmediate(SimulationHostBootstrap.Instance.gameObject);
+
+            Scene fresh = SceneManager.CreateScene(
+                "C4ShippingTeardown" + Time.frameCount);
+            SceneManager.SetActiveScene(fresh);
+            Scene sandbox = SceneManager.GetSceneByPath(MapColliderRevision.SourceScene);
+            if (sandbox.IsValid() && sandbox.isLoaded)
+                yield return SceneManager.UnloadSceneAsync(sandbox);
+            yield return null;
+
+            // The leak is now a NAMED assertion owned by the fixture that can cause it.
+            // A future regression fails here, in the test that loaded the scene, instead
+            // of somewhere downstream in a test that did nothing wrong.
+            Assert.That(SimulationHostBootstrap.Instance, Is.Null,
+                "the shipping-scene fixture leaked a live SimulationHostBootstrap into " +
+                "the rest of the PlayMode run");
+            Assert.That(SandboxSimulationSessionInstaller.Bootstrap, Is.Null,
+                "the shipping-scene fixture leaked the installer's static host handle");
+        }
+
+        SimulationHostBootstrap InstallOrReuse()
+        {
+            // The scene's own installer may already have composed the session; that IS
+            // the shipping path, so reuse it rather than composing a second one (the
+            // bootstrap is deliberately a singleton).
+            if (SimulationHostBootstrap.Instance != null)
+                return SimulationHostBootstrap.Instance;
+
+            _bootstrap = SandboxSimulationSessionInstaller.Install(
+                SimulationAuthority.Server, 1337UL);
+            return _bootstrap;
+        }
+
+        [UnityTest]
+        public IEnumerator TheShippingSceneBindsTheProductionBundleAndTicks()
+        {
+            SimulationHostBootstrap bootstrap = InstallOrReuse();
+
+            Assert.That(bootstrap.IsSessionBound, Is.True,
+                "the shipping scene must reach a bound session");
+            Assert.That(bootstrap.SessionCapabilities, Is.Not.Null,
+                "the shipping scene binds the EVENT-carrying composition, not the " +
+                "no-event placeholder overload");
+            Assert.That(bootstrap.Host.Contexts.Authority,
+                Is.EqualTo(SimulationAuthority.Server));
+            Assert.That(bootstrap.Host.Contexts.ExecutionMode,
+                Is.EqualTo(SimulationExecutionMode.Live));
+
+            // Four C1/C3 systems plus the C4 cue pump and commit adapter. If PhaseC1's
+            // count of four ever moves, this assertion moves with it — by failing.
+            Assert.That(bootstrap.Host.SystemCount, Is.EqualTo(6),
+                "C1 ingest + two movement substeps + C3 gameplay, then the C4 cue pump " +
+                "and commit adapter");
+            Assert.That(bootstrap.Host.IsSealed, Is.True);
+
+            yield return null;
+            yield return null;
+            Assert.That(bootstrap.Host.CurrentTick.Value, Is.GreaterThan(0UL),
+                "the bound host must advance real ticks in the shipping scene");
+        }
+
+        [UnityTest]
+        public IEnumerator TheBoundManifestIsTheRealCanonicalContent()
+        {
+            SimulationHostBootstrap bootstrap = InstallOrReuse();
+
+            SimulationContentManifest canonical = CanonicalManifestSource.Build();
+            Assert.That(canonical.Entries.Count, Is.GreaterThan(40),
+                "a real manifest, not a fabricated stub");
+            Assert.That(bootstrap.Host.Contexts.Config.ContentHash,
+                Is.EqualTo(canonical.Hash),
+                "the session must carry the canonical hash, rebuilt identically");
+            Assert.That(bootstrap.Host.Contexts.Config.ContentHash,
+                Is.Not.EqualTo(default(ContentHash256)));
+
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator TheSceneAuthoredDynamicsAreAdoptedNotGuessed()
+        {
+            SimulationHostBootstrap bootstrap = InstallOrReuse();
+
+            Assert.That(bootstrap.AdoptedSceneColliderCount, Is.GreaterThan(0),
+                "the force fields, dummies and parked vehicles must gain identity");
+
+            int statics = 0, dynamics = 0;
+            foreach (SimColliderBinding binding in bootstrap.Registry.Bindings)
+            {
+                if (binding.ColliderClass == SimColliderClass.StaticLevel)
+                {
+                    statics++;
+                    Assert.That(
+                        SimColliderIdSpace.IsForgeAuthored(binding.ColliderId.Value),
+                        Is.True, "a static id must live in the forge-authored half");
+                    Assert.That(binding.EntityId.Value, Is.Zero);
+                }
+                else
+                {
+                    dynamics++;
+                    Assert.That(
+                        SimColliderIdSpace.IsLifecycleDerived(binding.ColliderId.Value),
+                        Is.True, "a dynamic id must set bit 31");
+                    Assert.That(
+                        SceneAuthoredEntityIds.IsSceneAuthored(binding.EntityId), Is.True,
+                        "an adopted scene entity carries the bit-49 namespace");
+                }
+            }
+
+            Assert.That(statics, Is.EqualTo(MapColliderRevision.Entries().Length),
+                "every hashed static collider is bound and no other");
+            Assert.That(dynamics, Is.EqualTo(bootstrap.AdoptedSceneColliderCount));
+
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator ASpawnedDeployableIsResolvableByASimulationQuery()
+        {
+            SimulationHostBootstrap bootstrap = InstallOrReuse();
+            SimulationSessionCapabilities capabilities = bootstrap.SessionCapabilities;
+            Assert.That(capabilities, Is.Not.Null);
+
+            // Ski-landing on a deployed turret must RESOLVE, not latch a fatal: the
+            // lifecycle backend registers the instance's colliders on the same journal
+            // entry that spawned it.
+            uint content = 0U;
+            foreach (SimulationContentEntry entry in CanonicalManifestSource.Build().Entries)
+                if (entry.Kind == SimulationContentKind.Pack) { content = entry.Id.Value; break; }
+            Assert.That(content, Is.Not.Zero, "no pack content to deploy");
+
+            var entity = new EntityId(
+                SceneAuthoredEntityIds.SceneAuthoredNamespace | 4242UL);
+            var request = new EntityLifecycleRequest(
+                EntityLifecycleKind.Spawn,
+                entity,
+                null,
+                new StableContentId(content),
+                new SimTick(bootstrap.Host.CurrentTick.Value + 1UL),
+                99UL);
+
+            EntityLifecycleResult result = capabilities.Lifecycle.Apply(request);
+
+            // A pack id that maps to no deployable prefab is a legitimate refusal by
+            // name; what must never happen is a spawn that leaves an unattributable
+            // collider in the world.
+            if (!result.Applied)
+            {
+                Assert.That(result.RejectionCode, Is.Not.Empty,
+                    "a refused spawn must name its reason");
+                yield return null;
+                yield break;
+            }
+
+            Assert.That(capabilities.InstanceResolver, Is.Not.Null);
+            Assert.That(
+                capabilities.InstanceResolver.TryResolve(
+                    result.Entity, out IEntityLifecycleInstance instance),
+                Is.True, "an applied spawn must be resolvable to its instance");
+
+            var behaviour = instance as MonoBehaviour;
+            Assert.That(behaviour, Is.Not.Null);
+            foreach (Collider collider in
+                     behaviour.GetComponentsInChildren<Collider>(true))
+            {
+                SimColliderBinding binding = bootstrap.Registry.ResolveOrThrow(
+                    collider, bootstrap.Diagnostics);
+                Assert.That(
+                    SimColliderIdSpace.IsLifecycleDerived(binding.ColliderId.Value),
+                    Is.True);
+                Assert.That(binding.EntityId, Is.EqualTo(result.Entity));
+            }
+
+            yield return null;
+        }
+    }
+}

@@ -22,6 +22,33 @@ namespace Tarsiege
             }
         }
 
+        /// <summary>
+        /// Swap retired weapons for their replacements in a loadout read off disk, and
+        /// re-save when anything changed so the migration happens once rather than on
+        /// every load. A save that ends up with no weapons at all falls back to defaults —
+        /// spawning empty-handed is worse than losing a slot choice.
+        /// </summary>
+        static void Migrate(Loadout loadout)
+        {
+            bool changed = false;
+            for (int i = loadout.weapons.Count - 1; i >= 0; i--)
+            {
+                string name = loadout.weapons[i];
+                if (name == null || !Loadout.Retired.TryGetValue(name, out string replacement))
+                    continue;
+                if (string.IsNullOrEmpty(replacement) || loadout.weapons.Contains(replacement))
+                    loadout.weapons.RemoveAt(i);
+                else
+                    loadout.weapons[i] = replacement;
+                changed = true;
+                Debug.Log("[LoadoutStore] retired '" + name + "' -> '" + replacement + "'");
+            }
+            if (!changed) return;
+            if (loadout.weapons.Count == 0)
+                loadout.weapons = new Loadout().weapons;
+            Save(loadout);
+        }
+
         /// <summary>Returns the saved loadout, or defaults if missing/corrupt.</summary>
         public static Loadout Load()
         {
@@ -34,6 +61,7 @@ namespace Tarsiege
                     {
                         if (loadout.weapons == null)
                             loadout.weapons = new System.Collections.Generic.List<string>();
+                        Migrate(loadout);
                         return loadout;
                     }
                 }

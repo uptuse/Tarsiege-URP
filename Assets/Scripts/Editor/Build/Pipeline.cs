@@ -50,8 +50,11 @@ namespace Tarsiege.EditorBuild
         /// <summary>Third-party attribution → Resources asset + THIRD_PARTY.md. Cheap; run before any commit that adds a third-party source.</summary>
         public static void ForgeCredits() => Guard(CreditsForge.Run);
 
-        /// <summary>Imported base structures (shield generator, relay tower) -> Resources prefabs.</summary>
+        /// <summary>Imported base structures (shield generator, relay tower, turret rig) -> Resources prefabs.</summary>
         public static void ForgeBaseStructures() => Guard(BaseStructureForge.Run);
+
+        /// <summary>Fits the imported base art onto Generator / BaseTurret. Also chained from PrefabForge.Run.</summary>
+        public static void ForgeBaseVisuals() => Guard(BaseVisualForge.Run);
 
         // Triage first, credits second: WeaponImportForge writes the licence records that
         // CreditsForge merges, so running them the other way round credits the previous batch.
@@ -63,6 +66,9 @@ namespace Tarsiege.EditorBuild
 
         /// <summary>Feel-test gun gauntlet (assumes staging already triaged).</summary>
         public static void ForgeGunGauntlet() => Guard(GunGauntletForge.Run);
+
+        /// <summary>Locked-in feel-test guns as real viewmodels. Also chained from CharacterForge.Run.</summary>
+        public static void ForgeLockedGuns() => Guard(LockedGunForge.Run);
         /// <summary>Smooth decimated collision proxies for heavy imported colliders.</summary>
         public static void ForgeCollisionProxies() => Guard(CollisionProxyForge.Run);
         /// <summary>Optional SunGraphica UI skin. Exits cleanly (with an actionable warning) when the source archive is absent.</summary>
@@ -83,6 +89,14 @@ namespace Tarsiege.EditorBuild
         public static void ForgeCliffs() => Guard(CliffForge.Run);
         public static void ForgeAesthetics() => Guard(AestheticForge.Run);
         public static void ForgeScene() => Guard(SceneForge.Run);
+
+        /// <summary>
+        /// Manifest closure step 2: stamps permanent stable ids onto the scene's
+        /// static map colliders and re-emits the map collider revision asset that
+        /// manifest row 6101 hashes. Chained from SceneForge.Run's tail, so this
+        /// entry point exists for a targeted re-run, not for the normal chain.
+        /// </summary>
+        public static void ForgeColliderIdentity() => Guard(ColliderIdentityForge.Run);
 
         /// <summary>
         /// Adds missing spawn markers to the saved scene in place. ForgeScene rebuilds

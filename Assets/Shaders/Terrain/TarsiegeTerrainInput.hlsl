@@ -35,6 +35,23 @@ CBUFFER_START(_Terrain)
     half _TriplanarSlopeStart;
     half _TriplanarSlopeEnd;
     half _TriplanarSharpness;
+
+    // Tarsiege parallax. The heightmap has a post every 2 m, so nothing finer than
+    // ~4 m can exist as geometry at any amplitude — this is where close-range facets
+    // live instead, and being per-pixel it never touches the TerrainCollider that the
+    // ski movement reads.
+    //
+    // _ParallaxAmplitude is a depth in TERRAIN UV units, i.e. metres / terrain size.
+    // MUST be float, not half: half a metre over a 4096 m terrain is 1.2e-4, which sits
+    // at the bottom of half's normal range and quantises into visible banding.
+    float _ParallaxAmplitude;
+    half _ParallaxMinSteps;
+    half _ParallaxMaxSteps;
+    // Fade is NOT optional. basemapDistance is 4000 on this terrain, so the full
+    // shader runs across the whole 4 km map with no cheap distant path; without a
+    // fade every terrain pixel on screen pays for the ray march.
+    float _ParallaxFadeStart;
+    float _ParallaxFadeEnd;
     half _Metallic0, _Metallic1, _Metallic2, _Metallic3;
     half _Smoothness0, _Smoothness1, _Smoothness2, _Smoothness3;
     half4 _DiffuseRemapScale0, _DiffuseRemapScale1, _DiffuseRemapScale2, _DiffuseRemapScale3;

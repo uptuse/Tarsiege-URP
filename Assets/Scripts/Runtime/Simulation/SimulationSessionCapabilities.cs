@@ -45,6 +45,8 @@ namespace Tarsiege
         readonly LocalCuePumpSystem _cuePump;
         [SimField(SimFieldClass.SimConfig)]
         readonly IEntityInstanceResolver _instanceResolver;
+        [SimField(SimFieldClass.SimConfig)]
+        readonly IDynamicColliderRegistrar _colliderRegistrar;
 
         public CommittedEventLog Log => _log;
 
@@ -77,6 +79,15 @@ namespace Tarsiege
         /// to it so deployables carry durable identity.
         /// </summary>
         public IEntityInstanceResolver InstanceResolver => _instanceResolver;
+
+        /// <summary>
+        /// The backend's dynamic-collider registration seam, or null when the injected
+        /// backend does not register colliders (test fakes). The bootstrap hands it the
+        /// registry's single registration token at bind (ADR-0007 R2), so a spawned
+        /// entity's colliders gain query identity on the same journal entry that created
+        /// the entity.
+        /// </summary>
+        public IDynamicColliderRegistrar ColliderRegistrar => _colliderRegistrar;
 
         public SimulationSessionCapabilities(
             SimulationAuthority authority,
@@ -120,6 +131,7 @@ namespace Tarsiege
                 CommittedEventProtocol.LocalCueRetentionTicks);
             _cuePump = new LocalCuePumpSystem(_router, _cues);
             _instanceResolver = lifecycleBackend as IEntityInstanceResolver;
+            _colliderRegistrar = lifecycleBackend as IDynamicColliderRegistrar;
 
             if (baseline.Value != 0UL)
                 _log.ResetToBaseline(baseline);

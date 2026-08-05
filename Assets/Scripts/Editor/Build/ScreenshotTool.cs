@@ -110,6 +110,16 @@ namespace Tarsiege.EditorBuild
                 heightOffset = 1.2f, lookHeight = 2.4f,
                 frameObjectName = "Alpha AA Turret", frameCamOffset = TurretCamOffset,
             },
+            // Alpha generator close-up: the turret_hero of the generator hall. 6 m out on
+            // the door side at eye height, EV pinned a stop and a half brighter than
+            // interior_hall — that bookmark frames the whole room and leaves the machine
+            // itself a silhouette, which is no use for judging imported art.
+            ["generator_hero"] = new Bookmark
+            {
+                pos = AlphaLocal(0f, 16f), lookAt = AlphaLocal(0f, 10f),
+                heightOffset = 1.7f, lookHeight = 1.4f, fixedEV = 4.0f,
+                frameObjectName = "Alpha Generator", frameCamOffset = AlphaFwd * -6f,
+            },
             // Alpha base from ~75 m out on the sun side, 22 m up, vista behind
             // (high + far enough that near-wall trims/shadows stay out of frame).
             ["base_wide"] = new Bookmark { pos = new Vector2(852f, 941f), lookAt = new Vector2(900f, 1000f), heightOffset = 22f, lookHeight = 4f },

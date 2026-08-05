@@ -63,6 +63,8 @@ namespace Tarsiege.Editor
                 Remove<MinimapSystem>(root);
                 Remove<PingSystem>(root);
                 Remove<SkiFlowFeedback>(root);
+                Remove<NightVisionController>(root);
+                Remove<NightModeController>(root);
                 Remove<BESViewmodelWatcher>(root);
                 Remove<SkiTrailController>(root);
                 Remove<PhotoMode>(root);

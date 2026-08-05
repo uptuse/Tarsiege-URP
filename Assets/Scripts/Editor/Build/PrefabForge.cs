@@ -51,6 +51,10 @@ namespace Tarsiege.EditorBuild
             ShipVisualForge.Run();
             VfxSwapForge.Run();
             ExhaustFxForge.Run();
+            // Same rule for the base objects: ForgeBaseObjects above rebuilds Generator and
+            // BaseTurret from primitives, so the imported shield generator and turret rig
+            // have to be re-fitted here or they last exactly until the next re-forge.
+            BaseVisualForge.Run();
 
             // Last, because ShipVisualForge clones Vehicle_R35 / Vehicle_Sparrow off
             // the Shrike above and they carry entity policies too. Stamping the §C11
@@ -106,6 +110,14 @@ namespace Tarsiege.EditorBuild
             var c = AssetDatabase.LoadAssetAtPath<AudioClip>(AudioDir + clipName + ".wav");
             if (c == null)
                 Debug.LogWarning("[Forge] AudioClip missing: " + AudioDir + clipName + ".wav");
+            return c;
+        }
+
+        static AudioClip LoadClipAtPath(string assetPath)
+        {
+            var c = AssetDatabase.LoadAssetAtPath<AudioClip>(assetPath);
+            if (c == null)
+                Debug.LogWarning("[Forge] AudioClip missing: " + assetPath);
             return c;
         }
 
@@ -383,12 +395,14 @@ namespace Tarsiege.EditorBuild
 
         static void ForgeFx()
         {
+            // Light intensities match ExplosionVfxController._peakLumens, which is the
+            // runtime authority; keep the two in step.
             ExplosionFx("FX_Explosion_S", burst: 14, speed: 8f, size: 1.2f,
-                lightIntensity: 650f, lightRange: 7f, life: 2.8f, clip: "explosion_small");
+                lightIntensity: 250f, lightRange: 7f, life: 2.8f, clip: "explosion_small");
             ExplosionFx("FX_Explosion_M", burst: 26, speed: 15f, size: 2.2f,
-                lightIntensity: 1400f, lightRange: 12f, life: 3.2f, clip: "explosion_medium");
+                lightIntensity: 500f, lightRange: 12f, life: 3.2f, clip: "explosion_medium");
             ExplosionFx("FX_Explosion_L", burst: 44, speed: 25f, size: 3.5f,
-                lightIntensity: 2500f, lightRange: 20f, life: 3.8f, clip: "explosion_large");
+                lightIntensity: 900f, lightRange: 20f, life: 3.8f, clip: "explosion_large");
 
             // Looping damage sparks — RepairableSwitch Instantiates + Destroys this
             // directly (not pooled), so the huge FxAutoReturn lifetime never fires.
@@ -479,6 +493,51 @@ namespace Tarsiege.EditorBuild
             mLight.range = 2.2f;
             mLight.shadows = LightShadows.None;
             Save(muzzle, TarsiegePaths.FxPrefabDir, "FX_MuzzleFlash");
+
+            // Ground-pound shockwave — scaled at runtime by landing impact force.
+            // VfxSwapForge replaces the placeholder particle with a Vefects shockwave.
+            const string VefectsAudio = "Assets/Vefects/Easy Shockwaves VFX URP/Audio/WAV/";
+            var gp = new GameObject("FX_GroundPound");
+            gp.AddComponent<FxAutoReturn>().lifetime = 2f;
+            Ps(gp, "Ring", "M_Particle_Add", Color.white, Color.white,
+                burst: 1, rate: 0f, speed: 0f, size: 1f, particleLife: 1f,
+                duration: 1f, loop: false);
+            var gpLight = Child(gp, "Light", Vector3.up * 0.3f).AddComponent<Light>();
+            gpLight.type = LightType.Point;
+            gpLight.color = new Color(1f, 0.96f, 0.92f);
+            // 450 washed the ground white in a live match; halved after seeing it there.
+            gpLight.intensity = 220f;
+            gpLight.range = 10f;
+            gpLight.shadows = LightShadows.None;
+            var gpAudio = gp.AddComponent<AudioSource>();
+            gpAudio.clip = LoadClipAtPath(VefectsAudio + "SFX_Vefects_Shockwave_03_1s.wav");
+            gpAudio.loop = false;
+            gpAudio.playOnAwake = true;
+            gpAudio.spatialBlend = 1f;
+            gpAudio.volume = 0.8f;
+            gpAudio.maxDistance = 300f;
+            gpAudio.rolloffMode = AudioRolloffMode.Logarithmic;
+            gpAudio.dopplerLevel = 0.3f;
+            if (gp.GetComponent<SfxSourceTag>() == null) gp.AddComponent<SfxSourceTag>();
+            Save(gp, TarsiegePaths.FxPrefabDir, "FX_GroundPound");
+
+            // Sonic boom — fired when a jetpacking player crosses the vapor-snap threshold.
+            var sb = new GameObject("FX_SonicBoom");
+            sb.AddComponent<FxAutoReturn>().lifetime = 1f;
+            Ps(sb, "Ring", "M_Particle_Add", Color.white, Color.white,
+                burst: 1, rate: 0f, speed: 0f, size: 1f, particleLife: 0.5f,
+                duration: 0.5f, loop: false);
+            var sbAudio = sb.AddComponent<AudioSource>();
+            sbAudio.clip = LoadClipAtPath(VefectsAudio + "SFX_Vefects_Shockwave_01_500ms.wav");
+            sbAudio.loop = false;
+            sbAudio.playOnAwake = true;
+            sbAudio.spatialBlend = 1f;
+            sbAudio.volume = 0.6f;
+            sbAudio.maxDistance = 400f;
+            sbAudio.rolloffMode = AudioRolloffMode.Logarithmic;
+            sbAudio.dopplerLevel = 0.3f;
+            if (sb.GetComponent<SfxSourceTag>() == null) sb.AddComponent<SfxSourceTag>();
+            Save(sb, TarsiegePaths.FxPrefabDir, "FX_SonicBoom");
         }
 
         static void SurfaceImpactFx(string name, Color hot, Color smoke, int burst,
@@ -523,7 +582,8 @@ namespace Tarsiege.EditorBuild
 
             var light = Child(go, "Light", Vector3.up * 0.5f).AddComponent<Light>();
             light.type = LightType.Point;
-            light.color = new Color(1f, 0.55f, 0.2f);
+            // Cool white, matching the shockwave aesthetic — not the old fireball amber.
+            light.color = new Color(1f, 0.96f, 0.92f);
             light.intensity = lightIntensity;
             light.range = lightRange;
             light.shadows = LightShadows.None;
@@ -842,7 +902,9 @@ namespace Tarsiege.EditorBuild
             }
 
             var snapPs = BuildVaporSnapParticles(root);
-            var vaporRing = BuildVaporRing(root);
+            // No BuildVaporRing: the procedural vapour cone is retired in favour of the
+            // pooled FX_SonicBoom shockwave. BuildVaporRing/VaporRing.cs are kept so
+            // restoring it is a two-line change.
 
             var motionState = player.AddComponent<JetpackMotionState>();
             motionState.Configure(root.transform, nozzleTransforms);
@@ -875,7 +937,6 @@ namespace Tarsiege.EditorBuild
                     "Assets/Resources/Data/Presentation/ArtDirection.asset"),
                 anchors, attaches, barrels, pistons);
             controller.SetVaporSnap(snapPs);
-            controller.SetVaporRing(vaporRing);
         }
 
         static VaporRing BuildVaporRing(GameObject parent)
@@ -1700,8 +1761,15 @@ namespace Tarsiege.EditorBuild
             // so the reticle reads. Distance is live-driven by CameraModeController's
             // zoom, which rewrites FollowOffset as (0, chaseHeight, -chaseDistance):
             // the two must agree or the camera jumps on the first frame.
+            // These are PUBLIC fields, so whatever is set here is serialized into the
+            // prefab and BEATS the C# field initialisers — changing a default in
+            // CameraModeController alone silently does nothing. Set every tuned value
+            // explicitly here, or it does not ship.
             camMode.chaseHeight = 1.85f;
-            camMode.chaseDistance = 4.2f;
+            camMode.chaseDistance = 2.52f;   // 40% closer than the original 4.2
+            camMode.chaseSpeedPullIn = 0.25f; // 25% closer again at full speed
+            camMode.chaseDistanceMin = 1.2f; // must stay below chaseDistance (Start clamps)
+            camMode.toggleBlendSeconds = 0.27f; // Tribes 1 dollied at CAM_SPEED 15
             camMode.chaseCam = ChaseCam(player,
                 new Vector3(0f, camMode.chaseHeight, -camMode.chaseDistance),
                 "PlayerChaseCam", lookAtHeight: 1.5f);
@@ -1875,17 +1943,19 @@ namespace Tarsiege.EditorBuild
             gen.AddComponent<Generator>();
             var genPowered = gen.AddComponent<PoweredObject>();
             gen.AddComponent<RepairableSwitch>();
-            AddTargetable(gen, TargetKind.BaseStructure, Team.Alpha, Vector3.up * 1.3f);
+            AddTargetable(gen, TargetKind.BaseStructure, Team.Alpha, Vector3.up * 2.6f);
             var genCol = gen.AddComponent<BoxCollider>();
-            genCol.center = new Vector3(0f, 1.3f, 0f);
-            genCol.size = new Vector3(3.6f, 2.7f, 3.6f);
+            genCol.center = new Vector3(0f, 2.6f, 0f);
+            genCol.size = new Vector3(7.2f, 5.4f, 7.2f);
             genPowered.hum = Audio(gen, "generator_hum_loop", loop: true, playOnAwake: true,
                 spatialBlend: 1f, volume: 0.8f, maxDistance: 60f);
             // Hull plate (not floor plate): dense diamond tiling on the lathe profile
             // read as wicker basket; blue plate + emissive ring reads as machinery.
-            MeshChild(gen, "Core", "generator_core", "M_HullAlpha", Vector3.zero);
+            MeshChild(gen, "Core", "generator_core", "M_BaseHullAlpha", Vector3.zero);
             PrimChild(gen, "Trim", PrimitiveType.Cylinder, "M_Emissive_Alpha",
-                new Vector3(0f, 2.05f, 0f), new Vector3(2.2f, 0.06f, 2.2f));
+                new Vector3(0f, 4.1f, 0f), new Vector3(4.4f, 0.12f, 4.4f));
+            PrimChild(gen, "Foundation", PrimitiveType.Cylinder, "M_Floor",
+                new Vector3(0f, 0.05f, 0f), new Vector3(3.6f, 0.05f, 3.6f));
             Save(gen, TarsiegePaths.BasePrefabDir, "Generator");
 
             // --- Inventory station.
@@ -1902,7 +1972,12 @@ namespace Tarsiege.EditorBuild
             var invPillar = inv.AddComponent<BoxCollider>();
             invPillar.center = new Vector3(0f, 1.4f, 0.85f);
             invPillar.size = new Vector3(0.7f, 2.5f, 0.4f);
-            var invPad = inv.AddComponent<BoxCollider>();
+            // ONE collider per GameObject: a stable collider id addresses an object,
+            // so two solid shapes on the same object cannot be told apart by a hit
+            // (SimColliderRegistry rejects it). The child sits at local origin and
+            // inherits the layer, so the shape is world-identical to before.
+            var invPadGo = Child(inv, "PadCollider", Vector3.zero);
+            var invPad = invPadGo.AddComponent<BoxCollider>();
             invPad.center = new Vector3(0f, 0.1f, 0f);
             invPad.size = new Vector3(2f, 0.2f, 2f);
             var invTrigGo = Child(inv, "PadTrigger", new Vector3(0f, 1.1f, 0f));
@@ -1921,6 +1996,13 @@ namespace Tarsiege.EditorBuild
             vs.AddComponent<RepairableSwitch>();
             AddTargetable(vs, TargetKind.BaseStructure, Team.Alpha, Vector3.up);
             MeshChild(vs, "Pad", "vehicle_pad", "M_Floor", Vector3.zero);
+            // Team landing chevrons — legible at 300 m, replaces invisible pad at range.
+            PrimChild(vs, "PadMark_C", PrimitiveType.Cube, "M_Emissive_Alpha",
+                new Vector3(0f, 0.32f, 0f), new Vector3(5f, 0.04f, 0.18f));
+            PrimChild(vs, "PadMark_L", PrimitiveType.Cube, "M_Emissive_Alpha",
+                new Vector3(-2.2f, 0.32f, 4.2f), new Vector3(1.6f, 0.04f, 0.14f));
+            PrimChild(vs, "PadMark_R", PrimitiveType.Cube, "M_Emissive_Alpha",
+                new Vector3(2.2f, 0.32f, 4.2f), new Vector3(1.6f, 0.04f, 0.14f));
             var pillar = PrimChild(vs, "ControlPillar", PrimitiveType.Cube, "M_HullAlpha",
                 new Vector3(4.6f, 1.2f, -5.2f), new Vector3(0.7f, 2.4f, 0.7f));
             PrimChild(pillar, "Screen", PrimitiveType.Cube, "M_Screen_Alpha",
@@ -1928,7 +2010,9 @@ namespace Tarsiege.EditorBuild
             var padCol = vs.AddComponent<BoxCollider>();
             padCol.center = new Vector3(0f, 0.15f, 0f);
             padCol.size = new Vector3(8f, 0.3f, 12f);
-            var pillarCol = vs.AddComponent<BoxCollider>();
+            // One collider per GameObject — see the inventory station above.
+            var pillarColGo = Child(vs, "PillarCollider", Vector3.zero);
+            var pillarCol = pillarColGo.AddComponent<BoxCollider>();
             pillarCol.center = new Vector3(4.6f, 1.2f, -5.2f);
             pillarCol.size = new Vector3(0.7f, 2.4f, 0.7f);
             var anchor = Child(vs, "SpawnAnchor", new Vector3(0f, 3f, 6f));
@@ -1950,20 +2034,20 @@ namespace Tarsiege.EditorBuild
             AddTargetable(turret, TargetKind.BaseStructure, Team.Beta, Vector3.up * 1.2f);
             Audio(turret, "turret_fire", loop: false, playOnAwake: false, spatialBlend: 1f,
                 volume: 0.9f, maxDistance: 300f);
-            MeshChild(turret, "Base", "turret_base", "M_Floor", Vector3.zero);
+            MeshChild(turret, "Base", "turret_base", "M_BaseHullBeta", Vector3.zero);
             var baseCol = turret.AddComponent<BoxCollider>();
             baseCol.center = new Vector3(0f, 0.6f, 0f);
             baseCol.size = new Vector3(2.5f, 1.2f, 2.5f);
             var yaw = Child(turret, "Yaw", new Vector3(0f, 1.12f, 0f));
-            MeshChild(yaw, "Yoke", "turret_yoke", "M_HullBeta", Vector3.zero);
+            MeshChild(yaw, "Yoke", "turret_yoke", "M_BaseHullBeta", Vector3.zero);
             var pitch = Child(yaw, "Pitch", new Vector3(0f, 0.45f, 0f));
-            MeshChild(pitch, "Barrel_AA", "turret_barrel_aa", "M_HullBeta", Vector3.zero)
+            MeshChild(pitch, "Barrel_AA", "turret_barrel_aa", "M_BaseHullBeta", Vector3.zero)
                 .SetActive(false);
-            MeshChild(pitch, "Barrel_Plasma", "turret_barrel_plasma", "M_HullBeta", Vector3.zero)
+            MeshChild(pitch, "Barrel_Plasma", "turret_barrel_plasma", "M_BaseHullBeta", Vector3.zero)
                 .SetActive(false);
-            MeshChild(pitch, "Barrel_Mortar", "turret_barrel_mortar", "M_HullBeta", Vector3.zero)
+            MeshChild(pitch, "Barrel_Mortar", "turret_barrel_mortar", "M_BaseHullBeta", Vector3.zero)
                 .SetActive(false);
-            MeshChild(pitch, "Barrel_Missile", "turret_barrel_missile", "M_HullBeta", Vector3.zero)
+            MeshChild(pitch, "Barrel_Missile", "turret_barrel_missile", "M_BaseHullBeta", Vector3.zero)
                 .SetActive(false);
             var tm = Child(pitch, "Muzzle", new Vector3(0f, 0f, 2f));
             bt.yawPivot = yaw.transform;

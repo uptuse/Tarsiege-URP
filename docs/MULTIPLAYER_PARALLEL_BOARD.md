@@ -129,3 +129,19 @@ instance `Tarsiege-URP@47449e40`.
 4. `StructureShatter` hardening through Unity MCP and focused tests.
 5. C5 then C6; B2/D prediction only after the aggregate and experiment gates.
 6. E/F/G runtime integration, real native/scale evidence, server-strip zero, and final adversarial audit.
+7. **6101 shape completeness: hash collider shape params before the content hash gates connections.**
+   Manifest row 6101 (landed 2026-08-05) pins which colliders exist, their class, and their
+   quantized world transform — it does NOT hash collider SHAPE: `BoxCollider` center/size,
+   `SphereCollider`/`CapsuleCollider` radius/height/direction, `MeshCollider` mesh geometry and
+   convexity, or physics material. `MULTIPLAYER_DESIGN.md` §C8 (line 320) requires the validator to
+   catch collider changes, so a resized box today moves no hash and two peers would disagree about
+   the world while comparing equal. Must be closed before step 4's connection-approval comparison
+   treats the manifest hash as authoritative.
+8. **Map spawn seed row — decide after per-entity late-join policy, before step 4 gates
+   connections.** ADR-0007 R1 ruled that scene-entity INSTANCE identity never enters the content
+   hash: row 6101 stays `StaticLevel`-only with no sibling row. What is still open is whether the
+   map needs a *spawn seed* row — the deterministic seed from which scene-authored entities and
+   their initial state are derived — so that two peers can prove they agree about the world's
+   starting population, not just its geometry. It cannot be answered before the per-entity late-join
+   policy says what a joiner is told about entities that already exist, and it must be answered
+   before step 4's connection-approval comparison treats the hash as authoritative.

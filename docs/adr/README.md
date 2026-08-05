@@ -25,3 +25,4 @@ status is generated into `../STATUS.generated.md` and is never hand-written.
 | [0004](0004-design-for-64-ship-what-passes.md) | Design for 64 players, ship what passes the gates | Decided |
 | [0005](0005-relevancy-anticheat-tradeoff.md) | Relevancy visibility policy and its wallhack exposure | **Proposed** |
 | [0006](0006-bots-enter-through-the-simulation-boundary.md) | Bots enter through the simulation boundary, not beside it | Decided |
+| [0007](0007-dynamic-collider-and-scene-entity-identity.md) | Dynamic collider and scene-entity identity | Decided |

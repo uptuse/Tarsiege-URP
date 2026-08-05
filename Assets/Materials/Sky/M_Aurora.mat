@@ -42,10 +42,11 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _Activity: 0
+    - _AuroraTime: 0
     - _Fade: 1
     - _Intensity: 0.55
-    m_Colors:
-    - _ScrollA: {r: 0, g: 0, b: 0, a: 0}
-    - _ScrollB: {r: 0, g: 0, b: 0, a: 0}
+    - _Phase: 0
+    m_Colors: []
   m_BuildTextureStacks: []
   m_AllowLocking: 1

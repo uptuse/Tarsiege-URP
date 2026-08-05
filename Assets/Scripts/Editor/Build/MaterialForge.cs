@@ -456,14 +456,11 @@ namespace Tarsiege.EditorBuild
             var shader = Shader.Find(UrpMaterialCompat.TerrainLitShader);
             if (shader == null)
             {
-                Debug.LogWarning("[Forge] HDRP/TerrainLit shader not found; M_Terrain skipped.");
+                Debug.LogWarning("[Forge] URP TerrainLit shader not found; M_Terrain skipped.");
                 return;
             }
             var mat = new Material(shader) { name = "M_Terrain" };
-            SafeSetFloat(mat, "_EnableHeightBlend", 1f);
-            SafeSetFloat(mat, "_HeightTransition", 0.06f);
-            try { mat.EnableKeyword("_TERRAIN_BLEND_HEIGHT"); }
-            catch (Exception e) { Debug.LogWarning("[Forge] height-blend keyword: " + e.Message); }
+            ApplyTerrainHeightBlend(mat);
             Forge.CreateAsset(mat, MatDir + "M_Terrain.mat");
             CreateTerrainTriplanar();
         }
@@ -477,8 +474,12 @@ namespace Tarsiege.EditorBuild
         /// Kept as a SEPARATE asset from M_Terrain deliberately: if the forked shader
         /// ever fails to compile, SceneForge falls back to the stock material rather
         /// than rendering all 4 km of terrain pink.
+        ///
+        /// Also carries the per-pixel parallax pass — the close-range facet detail the
+        /// 2 m heightmap cannot hold. That one is collision-free by construction, unlike
+        /// TerrainSurfaceForge's offline displacement.
         /// </summary>
-        static void CreateTerrainTriplanar()
+        internal static void CreateTerrainTriplanar()
         {
             var shader = Shader.Find("Tarsiege/TerrainTriplanar");
             if (shader == null)
@@ -488,14 +489,30 @@ namespace Tarsiege.EditorBuild
                 return;
             }
             var mat = new Material(shader) { name = "M_TerrainTriplanar" };
-            SafeSetFloat(mat, "_EnableHeightBlend", 1f);
-            SafeSetFloat(mat, "_HeightTransition", 0.06f);
-            // 1/112 — must track TerrainForge.LayerDefs' rock_face_03 tileSize.
-            SafeSetFloat(mat, "_TriplanarScale", 1f / 112f);
+            ApplyTerrainHeightBlend(mat);
+            // DERIVED, not hardcoded. This was 1f/112f in three separate places with no
+            // check that any of them still matched the layer table; changing the cliff
+            // layer's tile size silently drifted the world-projected sample out of step
+            // with the planar one it blends against.
+            float rockTile = TerrainForge.LayerTile(TerrainForge.RockLayer);
+            SafeSetFloat(mat, "_TriplanarScale", 1f / rockTile);
             SafeSetFloat(mat, "_TriplanarStrength", 1f);
             SafeSetFloat(mat, "_TriplanarSlopeStart", 0.25f);
             SafeSetFloat(mat, "_TriplanarSlopeEnd", 0.55f);
             SafeSetFloat(mat, "_TriplanarSharpness", 5f);
+
+            // Parallax depth is a world quantity expressed in terrain UV, so it is
+            // metres over terrain size — independent of any layer's tiling. Start
+            // conservative: this is the one addition here that costs per-pixel work, on
+            // the largest surface in frame, and frame time has not been measured since
+            // triplanar and per-pixel AO landed.
+            SafeSetFloat(mat, "_ParallaxAmplitude",
+                         TerrainParallaxDepthMetres / TerrainForge.WorldSize);
+            SafeSetFloat(mat, "_ParallaxMinSteps", 4f);
+            SafeSetFloat(mat, "_ParallaxMaxSteps", 12f);
+            SafeSetFloat(mat, "_ParallaxFadeStart", 35f);
+            SafeSetFloat(mat, "_ParallaxFadeEnd", 70f);
+
             // Baked by TerrainSurfaceForge during ForgeTerrain. Absent on a first run
             // (materials are forged before terrain), and the shader defaults to white,
             // so the map simply appears on the next ForgeMaterials pass.
@@ -503,9 +520,40 @@ namespace Tarsiege.EditorBuild
             if (ao != null) mat.SetTexture("_TarsiegeOcclusionMap", ao);
             else Debug.Log("[Forge] Terrain occlusion map not baked yet; " +
                            "re-run ForgeMaterials after ForgeTerrain to attach it.");
+            // Parallax reads the mask map's B channel, so it is inert without _MASKMAP.
+            // Unity sets that keyword from the TerrainLayers; enabling this one is safe
+            // either way because the shader guards on both.
+            try { mat.EnableKeyword("_TARSIEGE_PARALLAX"); }
+            catch (Exception e) { Debug.LogWarning("[Forge] parallax keyword: " + e.Message); }
+            Forge.CreateAsset(mat, MatDir + "M_TerrainTriplanar.mat");
+        }
+
+        /// <summary>
+        /// Peak parallax depth, metres. Deliberately modest — this buys surface facets,
+        /// not silhouette, and an over-driven value reads as swimming texture at grazing
+        /// angles rather than as deeper rock.
+        /// </summary>
+        const float TerrainParallaxDepthMetres = 0.45f;
+
+        /// <summary>
+        /// Turns on per-pixel height blending, so layers interlock by depth instead of
+        /// crossfading. Sets the two floats DIRECTLY rather than through SafeSetFloat.
+        ///
+        /// Why the bypass: `UrpMaterialCompat.Unsupported` lists `_EnableHeightBlend` and
+        /// `_HeightTransition` because HDRP's Lit exposes them and URP's Lit does not.
+        /// That is correct for Lit and wrong for TerrainLit, which has both — so every
+        /// call routed through the compat layer was silently dropped. The keyword was
+        /// being enabled directly and therefore looked fine, but the shader ran
+        /// `max(_HeightTransition, 1e-5)` against a transition of 0: a hard binary
+        /// select rather than the intended crisp 0.06 m. Both materials shipped that way.
+        /// `HasProperty` still guards, so this is safe if the shader ever drops them.
+        /// </summary>
+        static void ApplyTerrainHeightBlend(Material mat)
+        {
+            if (mat.HasProperty("_EnableHeightBlend")) mat.SetFloat("_EnableHeightBlend", 1f);
+            if (mat.HasProperty("_HeightTransition")) mat.SetFloat("_HeightTransition", 0.06f);
             try { mat.EnableKeyword("_TERRAIN_BLEND_HEIGHT"); }
             catch (Exception e) { Debug.LogWarning("[Forge] height-blend keyword: " + e.Message); }
-            Forge.CreateAsset(mat, MatDir + "M_TerrainTriplanar.mat");
         }
 
         static void CreateGlass()

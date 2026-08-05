@@ -157,19 +157,19 @@ namespace Tarsiege.EditorBuild
             b.Lathe(Matrix4x4.identity, new[]
             {
                 new Vector2(0f, 0f),
-                new Vector2(1.8f, 0f),
-                new Vector2(1.8f, 0.3f),
-                new Vector2(1.5f, 0.35f),
-                new Vector2(1.55f, 0.8f),   // ring
-                new Vector2(1.48f, 1.0f),
-                new Vector2(1.58f, 1.2f),   // ring
-                new Vector2(1.48f, 1.4f),
-                new Vector2(1.55f, 1.6f),   // ring
-                new Vector2(1.45f, 1.8f),
-                new Vector2(1.35f, 2.3f),
-                new Vector2(1.0f, 2.5f),
-                new Vector2(0.5f, 2.6f),
-                new Vector2(0f, 2.65f),
+                new Vector2(3.6f, 0f),
+                new Vector2(3.6f, 0.6f),
+                new Vector2(3.0f, 0.7f),
+                new Vector2(3.1f, 1.6f),   // ring
+                new Vector2(2.96f, 2.0f),
+                new Vector2(3.16f, 2.4f),   // ring
+                new Vector2(2.96f, 2.8f),
+                new Vector2(3.1f, 3.2f),   // ring
+                new Vector2(2.9f, 3.6f),
+                new Vector2(2.7f, 4.6f),
+                new Vector2(2.0f, 5.0f),
+                new Vector2(1.0f, 5.2f),
+                new Vector2(0f, 5.3f),
             }, 24);
             return b;
         }

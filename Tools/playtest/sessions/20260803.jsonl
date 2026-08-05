@@ -130,3 +130,25 @@
 {"ts":"2026-08-03T15:42:34Z","req":"ping","resp":{"ok":true,"version":"1","scene":"TarsiegeSandbox","avatar":false,"port":47015}}
 {"ts":"2026-08-03T15:42:34Z","req":"events max=200","resp":{"ok":true,"events":[{"seq":1,"t":0.0,"kind":"stage","msg":"Alpha raid stage -> Done"},{"seq":2,"t":0.02,"kind":"warning","msg":"<b><color=#cc7a00>MCP-FOR-UNITY</color></b>: Cannot verify connection: Bridge is not running"},{"seq":3,"t":2.63,"kind":"kill","msg":"Static Dummy 3 (Beta) destroyed by Alpha Plasma Turret (Alpha) [Plasma]"}],"remaining":0}}
 {"ts":"2026-08-03T15:42:46Z","req":"events max=50","resp":{"ok":true,"events":[{"seq":4,"t":4.56,"kind":"kill","msg":"Static Dummy 1 (Beta) destroyed by Alpha Plasma Turret (Alpha) [Plasma]"},{"seq":5,"t":7.13,"kind":"kill","msg":"Static Dummy 2 (Beta) destroyed by Alpha Plasma Turret (Alpha) [Plasma]"},{"seq":6,"t":10.18,"kind":"kill","msg":"Static Dummy 3 (Beta) destroyed by Alpha Plasma Turret (Alpha) [Plasma]"},{"seq":7,"t":10.48,"kind":"kill","msg":"Beta Patrol Shrike (Beta) destroyed by self (Beta) [Kinetic]"},{"seq":8,"t":10.48,"kind":"kill","msg":"Static-13 (Alpha) destroyed by Bot_Beta_Defender_Rho-12 (Beta) [Explosive]"},{"seq":9,"t":12.97,"kind":"kill","msg":"Static Dummy 1 (Beta) destroyed by Alpha AA Turret (Alpha) [Kinetic]"}],"remaining":0}}
+{"ts":"2026-08-03T22:57:55Z","req":"ping","resp":{"ok":true,"version":"1","scene":"TarsiegeSandbox","avatar":false,"port":47015}}
+{"ts":"2026-08-03T22:58:03Z","req":"respawn","resp":{"ok":true}}
+{"ts":"2026-08-03T22:58:05Z","req":"intent jet=1 move=0,1","resp":{"ok":true}}
+{"ts":"2026-08-03T22:58:08Z","req":"screenshot path=Tools/playtest/shots/jet-hover.png","resp":{"ok":true,"path":"Tools/playtest/shots/jet-hover.png","note":"written asynchronously, ~1 frame"}}
+{"ts":"2026-08-03T22:58:17Z","req":"intent jet=0 ski=1 move=0,1","resp":{"ok":true}}
+{"ts":"2026-08-03T22:58:20Z","req":"screenshot path=Tools/playtest/shots/ski-speed.png","resp":{"ok":true,"path":"Tools/playtest/shots/ski-speed.png","note":"written asynchronously, ~1 frame"}}
+{"ts":"2026-08-03T22:58:21Z","req":"intent jet=1 ski=0 move=0,1","resp":{"ok":true}}
+{"ts":"2026-08-03T22:58:22Z","req":"screenshot path=Tools/playtest/shots/jet-kick.png","resp":{"ok":true,"path":"Tools/playtest/shots/jet-kick.png","note":"written asynchronously, ~1 frame"}}
+{"ts":"2026-08-03T23:04:24Z","req":"ping","resp":{"ok":true,"version":"1","scene":"TarsiegeSandbox","avatar":true,"port":47015}}
+{"ts":"2026-08-03T23:04:33Z","req":"intent jet=1 move=0,1","resp":{"ok":true}}
+{"ts":"2026-08-03T23:04:37Z","req":"screenshot path=Tools/playtest/shots/jet-climb.png","resp":{"ok":true,"path":"Tools/playtest/shots/jet-climb.png","note":"written asynchronously, ~1 frame"}}
+{"ts":"2026-08-03T23:04:38Z","req":"intent jet=0 ski=1 move=0,1","resp":{"ok":true}}
+{"ts":"2026-08-03T23:04:42Z","req":"screenshot path=Tools/playtest/shots/ski-vortex.png","resp":{"ok":true,"path":"Tools/playtest/shots/ski-vortex.png","note":"written asynchronously, ~1 frame"}}
+{"ts":"2026-08-03T23:04:43Z","req":"intent jet=1 ski=0 move=0,1","resp":{"ok":true}}
+{"ts":"2026-08-03T23:04:44Z","req":"screenshot path=Tools/playtest/shots/jet-punch.png","resp":{"ok":true,"path":"Tools/playtest/shots/jet-punch.png","note":"written asynchronously, ~1 frame"}}
+{"ts":"2026-08-03T23:05:25Z","req":"intent jet=1 move=0,1","resp":{"ok":true}}
+{"ts":"2026-08-03T23:05:28Z","req":"intent jet=0 move=0,0 yaw=180","resp":{"ok":true}}
+{"ts":"2026-08-03T23:05:29Z","req":"screenshot path=Tools/playtest/shots/trails-behind.png","resp":{"ok":true,"path":"Tools/playtest/shots/trails-behind.png","note":"written asynchronously, ~1 frame"}}
+{"ts":"2026-08-03T23:05:30Z","req":"intent jet=1 move=0,0 pitch=-30","resp":{"ok":true}}
+{"ts":"2026-08-03T23:05:33Z","req":"intent jet=0","resp":{"ok":true}}
+{"ts":"2026-08-03T23:05:33Z","req":"intent yaw=180 pitch=20","resp":{"ok":true}}
+{"ts":"2026-08-03T23:05:34Z","req":"screenshot path=Tools/playtest/shots/trails-below.png","resp":{"ok":true,"path":"Tools/playtest/shots/trails-below.png","note":"written asynchronously, ~1 frame"}}
