@@ -1012,6 +1012,79 @@ byte moves on the wire.
 SUPERSEDED by `docs/MULTIPLAYER_PARALLEL_BOARD.md` § "Demo-path re-sequencing —
 2026-08-05 (user direction)". Read that section, not the line below.
 
+**STEP-4-MINIMAL LANDED — connection approval on protocol version only (2026-08-05).**
+Per the demo-path re-sequencing (board, user direction 2026-08-05). Scoped first, then
+implemented.
+
+*SCOPING VERDICT: the wire did NOT move.* Approval carries its payload in NGO's own
+`NetworkConfig.ConnectionData` — the client-supplied blob on the existing connect
+handshake — so no `[Rpc]`, `NetworkVariable`, message struct or serialized protocol shape
+was added or changed. Proven, not asserted: `--print-surface` was captured before and
+after the change and **diffs empty**, and the fingerprint is still `94dafcc9f1aa41ea`
+(288 surface lines, 4 message rows, unchanged). Because the surface held, implementation
+proceeded without escalating.
+
+*Worth knowing for step 4-full:* `NetworkSessionController.Awake` ALREADY sets
+`NetworkConfig.ProtocolVersion = TarsiegeProtocol.Version`, and NGO refuses a mismatched
+peer natively during its own handshake. So what this stretch adds is not the refusal — it
+is the **named §C13 refusal** and the payload seam the content hash will use. Anyone
+measuring "does a v3 client get in" should expect NGO to have already said no, in its own
+words, without a code.
+
+*Landed.* `Assets/Scripts/Networking/Bootstrap/ConnectionApprovalGate.cs` — the decision
+half, free of NGO types so it is testable without a session: `BuildLocalPayload()`,
+`Decide(payload)`, and an `ApprovalDecision` struct with **no public constructor**, so a
+rejection without a registered code is unrepresentable rather than merely discouraged.
+`NetworkSessionController` gains `ApplyConnectionApproval()` (installed on host, client
+and server — a host is a server with a local client, and that client's payload must
+satisfy the same gate, or the check only ever runs against strangers), the approval
+callback, and `LastRejectionReasonCode`. A refusal sets `response.Reason` to the CODE
+itself, not a sentence, and records `connection_approval_rejected` through the trace
+recorder's existing `RecordEvidence` seam when one is present.
+
+*Payload layout is the seam.* Version is a little-endian `ushort` at offset 0 and stays
+there; the §C8 hash is APPENDED at `HashOffset` (2) when it is complete, growing
+`PayloadBytes` to 34. Adding it is an extension, never a reshape. The length is checked
+EXACTLY rather than loosely on purpose: any change to this payload is itself a protocol
+change that spends a version, so "accept a longer payload and ignore the tail" would be
+forgiving precisely where the contract is strict.
+
+*Content-hash comparison deliberately NOT implemented*, per POSTURE and board items 7/8:
+the hash excludes collider shape, the map spawn-seed question is open, and step 5's player
+fields have not landed. Rejecting on an incomplete hash would refuse COMPATIBLE clients —
+worse than not checking yet. `content_hash_mismatch` stays registered and `planned`, and a
+test asserts the seam exists rather than the comparison.
+
+*Reason codes (append-only; `id_alloc.py` does NOT govern this TSV — verified — so the
+ritual is append + `tsv_lint`).* `protocol_version_mismatch` flipped `planned` → `emitted`
+with its real owner; **new row `approval_payload_malformed`** (compatibility, failure,
+emitted, `connection_approval_rejected`) — registered separately on purpose, because "we
+disagree about the protocol" and "you sent something unreadable" are different operator
+problems and folding the second into the first would report a version war during what is
+actually a client that never populated `ConnectionData`. The `connection_approval_rejected`
+trace event moved `planned` → `emitted` to satisfy the registry's own rule that an emitted
+code may not name a planned event. `tsv_lint` clean · `sync_doctor` consistent.
+
+*Discrepancy worth recording:* the execution map cites `approval_audit.py` as the enforcer
+of "never an inline string". **No such tool exists** — the closest is
+`Tools/services/identity/approval.py`, an unrelated identity service. What actually
+enforces the contract is the reason-codes/trace-events closure inside the checker, plus
+review. The house pattern for emitted codes is a literal matching a registered row
+(`NetworkTraceRecorder` does this); this change tightens it to named constants on the gate.
+
+*Evidence.* EditMode **460 / 429 / 30 / 1**, job `86915dfa8d814039a5b624e7498172f4` — the
+6 new `ConnectionApprovalGateTests` all green (counted per-test, not inferred), reddiff
+the inherited baseline (24 blessed + 6 unblessed). PlayMode **54 / 51 / 3**, job
+`ca0131b8e11f4d22a0c6e2cdde87b655` — the 2 blessed FlagLock + the inherited
+`Jetpack_GroundedHold_LiftsOffQuickly`, nothing new; `DemoLoopTests` still passes, which
+is the cheap host-loop evidence that enabling approval did not break host start. No new
+PlayMode multiplayer scaffolding was built, per scope. Roslyn ratchet: the same 2
+pre-existing user-WIP `Time.time` findings, nothing from `Networking/**`. A2: the single
+expected pre-append A2-006 finding (awaiting the user's v4 keystroke), other seven rules
+ZERO. Console: the expected fail-closed bootstrap log from the drift test plus the 4
+pre-existing memoryless depth-surface messages. Editor closed; lease ensured under
+`claude-fable-multiplayer`; no commits.
+
 *Named residuals.* A backend composed without a registry registers nothing and cannot
 tell that apart from having nothing to register. A collider destroyed under a live
 registration leaves an unreachable stale entry. The installer was added to the live

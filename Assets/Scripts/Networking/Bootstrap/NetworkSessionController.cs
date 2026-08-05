@@ -59,6 +59,7 @@ public const ushort DefaultPort = LaunchConfig.DefaultPort;
 
         NetworkManager _manager;
         UnityTransport _transport;
+        NetworkTraceRecorder _traceRecorder;
         LaunchConfig _launchConfig;
         Coroutine _initialClientRetryRoutine;
         int _initialClientRetryCount;
@@ -71,6 +72,13 @@ public const ushort DefaultPort = LaunchConfig.DefaultPort;
         public LaunchRole ConfiguredRole => _launchConfig.Role;
         public LaunchRole EffectiveRole { get; private set; } = LaunchRole.None;
         public string LastError { get; private set; } = "";
+
+        /// <summary>
+        /// The registered §C13 code from the most recent approval refusal this server
+        /// issued, or empty. A code, never a sentence — an operator counting refusals
+        /// needs a value that aggregates.
+        /// </summary>
+        public string LastRejectionReasonCode { get; private set; } = "";
         public NetworkManager Manager => _manager;
         public LaunchConfig LaunchConfiguration => _launchConfig;
 
@@ -82,6 +90,7 @@ public const ushort DefaultPort = LaunchConfig.DefaultPort;
         {
             _manager = GetComponent<NetworkManager>();
             _transport = GetComponent<UnityTransport>();
+            _traceRecorder = GetComponent<NetworkTraceRecorder>();
 
             _launchConfig = LaunchConfigProvider.Current;
             IReadOnlyList<string> diagnostics = LaunchConfigProvider.Diagnostics;
@@ -189,6 +198,7 @@ void OnDisable()
         {
             if (!CanStart(SessionRole.Host)) return false;
             ApplyEndpoint(listenOnAllInterfaces: true);
+            ApplyConnectionApproval();
             return CompleteStart(_manager.StartHost(), "NGO failed to start the host.");
         }
 
@@ -198,6 +208,7 @@ public bool StartClient()
 
             _explicitShutdown = false;
             ApplyEndpoint(listenOnAllInterfaces: false);
+            ApplyConnectionApproval();
             ApplyCommandLineClientConnectionPolicy();
             return CompleteStart(_manager.StartClient(), "NGO failed to start the client.");
         }
@@ -206,6 +217,7 @@ public bool StartClient()
         {
             if (!CanStart(SessionRole.Server)) return false;
             ApplyEndpoint(listenOnAllInterfaces: true);
+            ApplyConnectionApproval();
             return CompleteStart(_manager.StartServer(), "NGO failed to start the server.");
         }
 
@@ -261,6 +273,45 @@ public void Shutdown()
                 address,
                 port,
                 listenOnAllInterfaces ? serverListenAddress : null);
+        }
+
+        /// <summary>
+        /// Step 4-minimal: §C8 connection approval on PROTOCOL VERSION. Both halves are
+        /// installed on every role — a host is a server with a local client, and the
+        /// local client's payload has to satisfy the same gate as anyone else's, or the
+        /// check would be one that only ever runs against strangers.
+        ///
+        /// <para>This touches no <c>[Rpc]</c>, no <c>NetworkVariable</c> and no message
+        /// struct: <c>NetworkConfig.ConnectionData</c> is NGO's own client-supplied blob
+        /// on the existing connect handshake, so the Tarsiege message surface — and with
+        /// it the A2-006 fingerprint — is unmoved. That was verified by diffing
+        /// <c>--print-surface</c> across this change, not assumed.</para>
+        /// </summary>
+        void ApplyConnectionApproval()
+        {
+            _manager.NetworkConfig.ConnectionApproval = true;
+            _manager.NetworkConfig.ConnectionData = ConnectionApprovalGate.BuildLocalPayload();
+            _manager.ConnectionApprovalCallback = OnConnectionApproval;
+        }
+
+        void OnConnectionApproval(
+            NetworkManager.ConnectionApprovalRequest request,
+            NetworkManager.ConnectionApprovalResponse response)
+        {
+            ApprovalDecision decision = ConnectionApprovalGate.Decide(request.Payload);
+            response.Approved = decision.Approved;
+            response.CreatePlayerObject = decision.Approved;
+            response.Pending = false;
+            if (decision.Approved) return;
+
+            // The disconnect reason IS the registered §C13 code, not a sentence about it:
+            // an aggregator counts codes, and a peer that was refused should be able to
+            // say why in the same vocabulary the trace uses.
+            response.Reason = decision.ReasonCode;
+            LastRejectionReasonCode = decision.ReasonCode;
+            if (_traceRecorder != null)
+                _traceRecorder.RecordEvidence(
+                    "connection_approval_rejected", ("reason", decision.ReasonCode));
         }
 
         void OnServerStarted()
@@ -350,6 +401,7 @@ void ApplyCommandLineClientConnectionPolicy()
                 yield break;
 
             ApplyEndpoint(listenOnAllInterfaces: false);
+            ApplyConnectionApproval();
             ApplyCommandLineClientConnectionPolicy();
             SetState(SessionState.Starting, SessionRole.Client);
             CompleteStart(_manager.StartClient(), "NGO failed to restart the client.");

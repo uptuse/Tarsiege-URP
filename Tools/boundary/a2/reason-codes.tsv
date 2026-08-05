@@ -74,7 +74,8 @@ correction_hard_snap	correction	Owner reconciliation (Phase D)	warning	planned	c
 # --- compatibility (§C13) — content or protocol mismatch.
 
 content_hash_mismatch	compatibility	Networking connection approval (§C8)	failure	planned	connection_approval_rejected	SimulationContentHash disagreed at approval. §C8: identity is never a path, a name, or an incidental prefab hash, so this rejection names the hash and not the file that differed.
-protocol_version_mismatch	compatibility	Networking connection approval (§C8)	failure	planned	connection_approval_rejected	SimulationProtocol.Version disagreed. G8's version gate refuses the build before a fleet ever sees this, but the runtime path must still exist and must still be named.
+protocol_version_mismatch	compatibility	Networking/Bootstrap/ConnectionApprovalGate.cs	failure	emitted	connection_approval_rejected	SimulationProtocol.Version disagreed. G8's version gate refuses the build before a fleet ever sees this, but the runtime path must still exist and must still be named.
+approval_payload_malformed	compatibility	Networking/Bootstrap/ConnectionApprovalGate.cs	failure	emitted	connection_approval_rejected	The approval payload was absent, truncated or over-long, so no version could be read. Registered separately from protocol_version_mismatch on purpose: "we disagree about the protocol" and "you sent something unreadable" are different operator problems, and a gate that folded the second into the first would report a version war during what is actually a client that never populated ConnectionData. Fail-closed — an unreadable payload is never approved by default.
 
 # --- predicted_artifact (§C13) — merge or cancel timeout.
 
