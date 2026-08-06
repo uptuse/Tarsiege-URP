@@ -54,18 +54,25 @@ namespace Tarsiege.Tests
         [Test]
         public void HealthStateRoundTripsBitExactly()
         {
+            // C5 schema 2: the death pair rides after the three v1 fields.
             var expected = new HealthState
             {
                 Current = 72.5f,
                 Team = 2,
-                MaxHealthAtCapture = 100f
+                MaxHealthAtCapture = 100f,
+                DeathTick = 4242UL,
+                DespawnCommitTick = 4300UL
             };
             HealthState actual =
                 HealthStateCodec.Deserialize(HealthStateCodec.Serialize(expected));
             Assert.That(actual.Validate().IsValid, Is.True);
             Assert.That(ExactHash(actual), Is.EqualTo(ExactHash(expected)));
             Assert.That(actual.MaxHealthAtCapture, Is.EqualTo(100f));
-            Assert.That(HealthStateCodec.ByteSize, Is.EqualTo(11));
+            Assert.That(actual.DeathTick, Is.EqualTo(4242UL));
+            Assert.That(actual.DespawnCommitTick, Is.EqualTo(4300UL));
+            Assert.That(HealthStateCodec.ByteSize, Is.EqualTo(27),
+                "header 2 + current 4 + team 1 + max 4 + death 8 + commit 8");
+            Assert.That(HealthState.CurrentSchemaVersion, Is.EqualTo(2));
         }
 
         [Test]

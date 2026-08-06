@@ -61,6 +61,7 @@ protocol_version_const	Version
 # at the version ritual — not in bulk. Adding a struct here without a golden vector is an
 # A2-006 finding by design (rule 6q), and appending goldens mid-bundle is forbidden.
 state_struct	PlayerMovementState	PlayerMovementStateCodec	ByteSize
+state_struct	HealthState	HealthStateCodec	ByteSize
 
 # --- A2-007: sizing model. A declared maximum must cover the parameters actually on
 # the wire plus a fixed framing allowance, and must still fit inside one datagram.

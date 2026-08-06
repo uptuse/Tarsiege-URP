@@ -80,7 +80,7 @@ can be checked against it at the v6 ritual.
 | Milestone (plan §6) | Proposal | Expected atoms |
 |---|---|---:|
 | 0 | `LAYOUT_CLAUSE_WIDENING.md` | every instance field of 6 landed state structs — large, additive, **pure coverage: no struct content changes** |
-| 1a | `simulation/HealthState.cs.proposed` | **2 consts + 2 layout lines** — schema 1→2 and ByteSize 11→27 (both CHANGED, not added), plus `DeathTick` and `DespawnCommitTick` becoming visible once this struct has its R19 row [C3] |
+| 1a | `simulation/HealthState.cs.proposed` | **2 consts + 5 layout lines** — schema 1→2, ByteSize 11→27, and the struct's WHOLE field list entering the clause: 2 new fields (CHANGE) + 3 landed fields (COVERAGE). [C3 amended 2026-08-06 — "2 layout lines" was impossible; see entry 2] |
 | 1b | `simulation/DeathCommitment.cs.proposed` | **0** — checkable against an EMPTY diff |
 | 1c | `simulation/ProjectileEventIdentity.cs.proposed` | **3** (`LowMask`, `ProjectileSalt=4`, `RequestSalt=5`) [C4] |
 | 1d | ~~`ReplaySuppression`~~ | **0** — cancelled |
@@ -94,6 +94,11 @@ can be checked against it at the v6 ritual.
 Roughly **eleven constant lines and two struct layouts** for the whole bundle, with
 milestones 2, 4, 6 and 7 pre-declared expected-EMPTY. That is small enough that a twelfth
 is worth stopping for, which is the property the ledger is trying to preserve.
+
+**Read the layout counts as WHOLE-STRUCT.** Entry 2 is the precedent: a struct joining the
+clause exposes every field it has, not only the fields the milestone changed. Budget a
+struct's full field count, and license the untouched ones as coverage with a field-by-field
+proof against the previous commit.
 
 ---
 
@@ -174,6 +179,161 @@ consts and two new layout lines — and the layout lines only appear because tha
 adds `HealthState`'s `state_struct` row. If they do not appear, the row was forgotten and
 the two new fields are invisible to the fingerprint; if anything else appears, R17's STOP
 fires.
+
+---
+
+## Entry 2 — milestone 1a: HealthState v2 (2026-08-06)
+
+| | |
+|---|---|
+| Milestone | plan §6 step 1a — `simulation/HealthState.cs.proposed`, F21 merge per R18 |
+| Commit | (uncommitted; tree at `e06f8cf` + this stretch) |
+| `surface_fingerprint` | **`8f8bd817ce0cd718` → `00c854f75fb20d4c`** |
+| Licensed by | `simulation/HealthState.cs.proposed` § atoms, **as amended** (below) |
+| A2-006 findings | **2 — both designed, see below** |
+| Other seven rules | ZERO |
+| `golden_sha256` | `29e73d5a…3068643` — UNCHANGED. No golden and no history row was touched. |
+
+### Surface diff vs entry 1 — SEVEN lines
+
+```
+~ const HealthState.CurrentSchemaVersion=1
+  const HealthState.CurrentSchemaVersion=2
+~ const HealthStateCodec.ByteSize=SimStateBytes.HeaderSize + 4 + 1 + 4
+  const HealthStateCodec.ByteSize=SimStateBytes.HeaderSize + 4 + 1 + 4 + 8 + 8
++ field HealthState[1] SimFieldClass.SimState  float Current
++ field HealthState[2] SimFieldClass.SimState  byte  Team
++ field HealthState[3] SimFieldClass.SimConfig float MaxHealthAtCapture
++ field HealthState[4] SimFieldClass.SimState  ulong DeathTick
++ field HealthState[5] SimFieldClass.SimState  ulong DespawnCommitTick
+```
+
+### Licence, line by line
+
+| Line | Kind | Licence |
+|---|---|---|
+| `CurrentSchemaVersion` 1→2 | **CHANGE** | pre-declared; the layout moved, so the schema must |
+| `ByteSize` 11→27 | **CHANGE** | pre-declared; header 2 + 4 + 1 + 4 + 8 + 8 |
+| `[4] DeathTick` | **CHANGE** (new field) | pre-declared; the C5 death latch |
+| `[5] DespawnCommitTick` | **CHANGE** (new field) | pre-declared; the authority-only commit |
+| `[1] Current` | **COVERAGE** | landed C3 field, unchanged — enters the surface because the struct enters the layout clause here |
+| `[2] Team` | **COVERAGE** | as above |
+| `[3] MaxHealthAtCapture` | **COVERAGE** | as above |
+
+**Coverage proof, field by field.** `git show HEAD:Assets/Scripts/Simulation/HealthState.cs`
+declares, in order:
+
+```
+[SimField(SimFieldClass.SimState)]  public float Current;
+[SimField(SimFieldClass.SimState)]  public byte  Team;
+[SimField(SimFieldClass.SimConfig)] public float MaxHealthAtCapture;
+```
+
+Identical name, type, declaration order and §C6 classification to lines [1]–[3] above.
+**Nothing moved while it became visible** — which is the whole content of the
+coverage-vs-change distinction, and the reason three otherwise-unexplained lines are
+licensed rather than a STOP.
+
+### THE AMENDMENT, and why it is worth recording rather than quietly fixing
+
+The pre-declaration said **"2 consts + 2 layout lines"**. That was **arithmetically
+impossible**: a struct joins the layout clause whole or not at all, so the diff could only
+ever be seven lines (row added) or two (row withheld, and then the two new fields stay
+invisible to the fingerprint — defeating the reason R19 lands before any struct change).
+There is no implementation that produces four.
+
+The error was in review condition C3 and in the proposal's own atom list, and it survived
+an adversarial review; the ledger is what caught it, on the first milestone that spent the
+deferral. **A gate whose first real use finds a defect in its own specification is a gate
+doing its job** — that is the argument for the teeth, made by the teeth. Coordinator ruling
+2026-08-06: 1a's atom list becomes **2 const changes + 5 layout lines, three of them
+licensed COVERAGE-ONLY with the proof above**. `simulation/HealthState.cs.proposed` and the
+C3 condition text are corrected so the record does not preserve an impossible instruction.
+
+### The two A2-006 findings — the designed deferral shape
+
+```
+A2-006  golden/protocol-vectors.tsv
+        HealthState is a governed state struct with no golden vector row
+A2-006  Assets/Scripts/Simulation
+        the protocol surface changed (8f8bd817ce0cd718 -> 00c854f75fb20d4c)
+        while SimulationProtocol.Version is still 5
+```
+
+Both are R17's declared non-zero state, not regressions. The first is the milestone-0
+mechanism working exactly as `config.tsv`'s own comment promised — *"adding a struct here
+without a golden vector is an A2-006 finding by design (rule 6q), and appending goldens
+mid-bundle is forbidden."* The golden row is appended at the v6 ritual, under the
+operator's hand, with the history row. **Nothing under `Tools/boundary/a2/golden/` was
+touched: 0 files changed.**
+
+### Substitute evidence
+
+EditMode **488 / 457 / 30 / 1**, job `6c35e7e58d9345aea9302ccd3eee3754` — +6 tests, +6
+passed, failure count unmoved at 30 (the inherited red set exactly).
+`C5HealthDeathTests` 6/6 green, job `bbce1e5534b345eabba9534c95b4181b`.
+**Adapter zero-edit proof:** `git status Assets/Scripts/Runtime/Core/HealthStateAdapter.cs`
+is empty — zero edits — and it compiles and passes at schema 2 / 27 bytes, because C3 wrote
+it as pure delegation. Proven by compile and tests, not by assertion.
+
+### Armed tripwire for entry 4
+
+Milestone 4 (the `Health` split) touches `Runtime/**` only and must show an **EMPTY** diff.
+If a Simulation const appears there, something migrated that was not supposed to.
+
+---
+
+## Entry 3 — milestone 1b: DeathCommitment (2026-08-06)
+
+| | |
+|---|---|
+| Milestone | plan §6 step 1b — `simulation/DeathCommitment.cs.proposed` |
+| Commit | (uncommitted; same tree as entry 2) |
+| `surface_fingerprint` | **`00c854f75fb20d4c`** — IDENTICAL to entry 2, **EXPECTED-EMPTY BY DESIGN** |
+| Licensed by | `simulation/DeathCommitment.cs.proposed` § atoms (`NONE`) + R22's expected-empty format |
+| A2-006 findings | 2 — unchanged from entry 2; 1b adds none |
+| Other seven rules | ZERO |
+
+### Surface diff vs entry 2
+
+(empty — as pre-declared)
+
+### Measurement note: two milestones, one tree
+
+1a and 1b landed in one working tree, so entries 2 and 3 share a measurement. That would
+normally make "1b's diff is empty" an assertion rather than a fact, so it was measured
+directly instead: `DeathCommitment.cs` was moved out of the tree, the surface reprinted,
+and the file moved back.
+
+```
+fingerprint WITHOUT DeathCommitment.cs : 00c854f75fb20d4c
+fingerprint WITH    DeathCommitment.cs : 00c854f75fb20d4c
+diff <surface without> <surface with>  : IDENTICAL
+```
+
+**1b contributes zero of the seven lines in entry 2.** All seven belong to 1a.
+
+### Why empty is correct here
+
+`DeathCommitment` is pure policy over a struct already in the surface: `CanCommitDespawn`,
+`IsRollbackTargetLegal`, `LatchDeath`, `ClearDeath`. **It declares no constant, no enum
+member and no serialized layout** — `grep -E '^\s*(public|internal|private|protected)?\s*const\s'`
+finds nothing; the only occurrence of the word in the file is in a comment saying so.
+Nothing it contains is data two peers exchange, so under R22's wire/schema-scoped surface
+there is nothing for the fingerprint to see.
+
+### Substitute pinning evidence (nonzero)
+
+`RollbackCannotCrossACommittedDespawn` and `LatchIsIdempotentUnderReplayAndClearRefusesAfterCommit`
+in `C5HealthDeathTests` — the frontier invariant and the replay-idempotence of the latch,
+asserted rather than narrated. Both green in the 6/6 run above.
+
+### Armed tripwire
+
+If `DeathCommitment` ever needs a constant — a frontier margin, a retention bound — that
+const lands in the Simulation assembly and this entry's successor goes non-empty and
+unlicensed, firing R17's STOP. The empty claim is falsifiable by the mechanism that would
+otherwise wave it through.
 
 ---
 

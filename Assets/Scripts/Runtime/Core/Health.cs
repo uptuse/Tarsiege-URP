@@ -44,6 +44,34 @@ namespace Tarsiege
 
         [field: SimField(SimFieldClass.SimState)]
         public float Current { get; private set; }
+
+        /// <summary>
+        /// C5: the tick this object crossed to zero, 0 while alive. Latched by the death
+        /// transition, cleared by revive. Predicted freely — it rolls back.
+        /// </summary>
+        [SimField(SimFieldClass.SimState)]
+        ulong _deathTick;
+
+        /// <summary>
+        /// C5: the tick authority committed the despawn, 0 until then. Authority only, at
+        /// or before the confirmation frontier — which is what makes death reversible.
+        /// </summary>
+        [SimField(SimFieldClass.SimState)]
+        ulong _despawnCommitTick;
+
+        public SimTick DeathTick => new SimTick(_deathTick);
+        public SimTick DespawnCommitTick => new SimTick(_despawnCommitTick);
+
+        /// <summary>Whether the death transition has fired and not been revived.</summary>
+        public bool IsDead => _deathTick != 0UL;
+
+        /// <summary>
+        /// STAYS `Current > 0f`, and must NOT become `!IsDead`. `Repair` raises Current
+        /// above zero one frame before the revive threshold clears the death, so the two
+        /// predicates deliberately disagree during that window; collapsing them silently
+        /// changes revive behaviour on generators, switches and turrets, all of which
+        /// subscribe to <see cref="Revived"/>.
+        /// </summary>
         public bool IsAlive => Current > 0f;
         public float Fraction => maxHealth > 0f ? Current / maxHealth : 0f;
 
@@ -183,7 +211,9 @@ public HealthState CaptureSimulationState()
             {
                 Current = Current,
                 Team = (byte)team,
-                MaxHealthAtCapture = maxHealth
+                MaxHealthAtCapture = maxHealth,
+                DeathTick = _deathTick,
+                DespawnCommitTick = _despawnCommitTick
             };
         }
 
@@ -203,6 +233,8 @@ public void RestoreSimulationState(in HealthState state)
 
             Current = state.Current;
             team = (Team)state.Team;
+            _deathTick = state.DeathTick;
+            _despawnCommitTick = state.DespawnCommitTick;
         }
 }
 }

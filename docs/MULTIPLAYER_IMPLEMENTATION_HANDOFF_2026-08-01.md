@@ -1896,6 +1896,84 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### C5 MILESTONES 1a + 1b LANDED — the deferral window is open (2026-08-06, fifth pass)
+
+First Simulation/** code of the bundle. **A2-006 is now non-zero by design and stays that
+way until the v6 ritual**; the other seven rules are ZERO and stay ZERO.
+
+*1a — `HealthState` v2, the F21 merge.* Schema 1→2, `ByteSize` 11→27, the death pair
+APPENDED after C3's three fields so every landed expectation about the first three stays
+true. Two new `Validate` branches (`health.commit_without_death`,
+`health.commit_before_death`); every existing check kept, including the deliberate
+`Current > MaxHealthAtCapture` allowance a heavy→light armor swap produces. The exact hash
+takes both new fields; **the diagnostic hash takes `DeathTick` and NOT
+`DespawnCommitTick`** — only authority has a commit tick, so including it would make every
+client-vs-server comparison differ by construction and turn a useful signal into noise.
+Companion edits in `Health.cs`: two `[SimField(SimState)]` backing fields, the
+`DeathTick`/`DespawnCommitTick`/`IsDead` surface, capture and restore carrying them, both
+landed guards untouched, and `IsAlive` deliberately left as `Current > 0f`.
+
+***The adapter needed ZERO edits, and that is proven rather than asserted.***
+`git status Assets/Scripts/Runtime/Core/HealthStateAdapter.cs` is empty; it compiles and
+passes at schema 2 / 27 bytes because C3 wrote it as pure delegation — the version and the
+size follow the struct for free. That is the payoff for a design decision made two bundles
+ago, and it is why the F21 merge was a small change.
+
+*1b — `DeathCommitment`.* Pure policy: `CanCommitDespawn`, `IsRollbackTargetLegal`,
+`LatchDeath`, `ClearDeath`. **Zero constants**, so zero surface movement — measured, not
+claimed: the file was moved out of the tree, the surface reprinted, and the fingerprint was
+`00c854f75fb20d4c` both with and without it, diff identical. Nothing latches `_deathTick`
+yet — `Health.ApplyDamage` has no tick until the milestone-4 split — so 1a/1b are additive
+and behaviour-preserving, which is exactly why the inherited red set did not move.
+
+***THE LEDGER CAUGHT AN ERROR IN ITS OWN SPECIFICATION, AND THAT IS THE HEADLINE.***
+Review condition C3 and the proposal's atom list both pre-declared **"2 consts + 2 layout
+lines"** for this milestone. The measured diff was **seven** lines. The pre-declaration was
+not merely wrong, it was **arithmetically impossible**: a struct joins the layout clause
+WHOLE or not at all, so the diff could only ever be seven (row added) or two (row withheld,
+and then the two new fields stay invisible to the fingerprint — defeating the reason R19
+lands before any struct change). No implementation yields four.
+
+The three extra lines are `Current`, `Team`, `MaxHealthAtCapture` — **coverage, not
+change**, proven field by field against `git show HEAD:…/HealthState.cs`: identical name,
+type, declaration order and §C6 classification. Nothing moved while it became visible.
+I stopped rather than licensing three lines nobody had approved; the coordinator ratified
+the amendment (**2 const changes + 5 layout lines, 3 licensed COVERAGE-ONLY with the proof
+attached**) and both the ledger and the proposal's atom list are corrected so the record
+does not preserve an impossible instruction. **A gate whose first real use finds a defect
+in its own specification is a gate doing its job** — the argument for the teeth, made by
+the teeth, on the first milestone that spent the deferral.
+
+*Ledger entries 2 and 3 written.* Entry 2: fingerprint **`8f8bd817ce0cd718` →
+`00c854f75fb20d4c`**, seven lines each licensed individually, the coverage proof, the
+amendment recorded, and the two A2-006 findings named as the designed shape —
+*"HealthState is a governed state struct with no golden vector row"* (the milestone-0
+mechanism working exactly as `config.tsv`'s comment promised; the golden is appended at v6
+under the operator's hand) and *"the protocol surface changed … while Version is still 5"*.
+Entry 3: **EMPTY diff**, with the with/without measurement, the const-free proof, and its
+own armed tripwire. **`Tools/boundary/a2/golden/**` and `protocol-history.tsv`: 0 files
+changed.**
+
+*Gates.* EditMode **488 / 457 / 30 / 1**, job `aa4e696b221b44b6a769e3b4436afe3f` (+6 tests,
++6 passed, failures unmoved at 30); PlayMode **54 / 51 / 3**, job
+`aa8cbd800f5341e0b03470cd0d4cfa32`. Both red sets are the inherited baseline exactly —
+`reddiff` names the 6 unblessed EditMode and 1 unblessed PlayMode inherited rows and
+nothing else, zero new. A2: seven rules ZERO, A2-006 = the 2 designed findings. Roslyn
+ratchet: the same 2 pre-existing user-WIP `Time.time` findings — **no third**, which is the
+number that mattered for a Simulation-touching stretch. A2 self-test 45 exact-code cases /
+38 assertions, 0 failed. `tsv_lint` clean.
+
+*Files.* `Assets/Scripts/Simulation/HealthState.cs`,
+`Assets/Scripts/Simulation/DeathCommitment.cs` (new),
+`Assets/Scripts/Runtime/Core/Health.cs`,
+`Assets/Tests/EditMode/Simulation/C5HealthDeathTests.cs` (new, 6 tests, registry assertion
+first), `Assets/Tests/EditMode/Simulation/C3StateCodecTests.cs` (11→27 + death-pair round
+trip), `Tools/boundary/a2/config.tsv` (the `HealthState` `state_struct` row).
+
+*Next.* Milestone 2 is the `ISimWorldQuery` overlap extension with its shared conformance
+suite — expected-EMPTY ledger entry, completeness proof, nonzero substitute pinning.
+Editor closed, lease released, no commits.
+
 ### C5 review verdict APPLIED + MILESTONE 0 LANDED (2026-08-06, fourth pass)
 
 **Verdict: APPROVE WITH BINDING CONDITIONS (C1–C8).** Recorded here in full because a

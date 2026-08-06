@@ -217,16 +217,25 @@ namespace Tarsiege.Simulation
 //     const HealthState.CurrentSchemaVersion=2
 //   ~ const HealthStateCodec.ByteSize=SimStateBytes.HeaderSize + 4 + 1 + 4
 //     const HealthStateCodec.ByteSize=SimStateBytes.HeaderSize + 4 + 1 + 4 + 8 + 8
-//   + field HealthState[4] SimState ulong DeathTick
-//   + field HealthState[5] SimState ulong DespawnCommitTick
+//   + field HealthState[1] SimFieldClass.SimState  float Current              [COVERAGE]
+//   + field HealthState[2] SimFieldClass.SimState  byte  Team                 [COVERAGE]
+//   + field HealthState[3] SimFieldClass.SimConfig float MaxHealthAtCapture   [COVERAGE]
+//   + field HealthState[4] SimFieldClass.SimState  ulong DeathTick            [CHANGE]
+//   + field HealthState[5] SimFieldClass.SimState  ulong DespawnCommitTick    [CHANGE]
 //
-// [C3] FOUR lines, not two. The last two appear the moment HealthState has a
-// `state_struct` row (R19's widening, milestone 0 mechanism + this milestone's row), and
-// they are the POINT of landing R19 first: without the row these two fields are invisible
-// to the fingerprint and could be reordered or retyped with no version bump. An earlier
-// draft declared only the two consts and described the layout lines in prose, which would
-// have made the ledger entry's diff larger than its own atom list — the exact shape of
-// unexplained line R17's STOP exists to catch.
+// [C3, AMENDED 2026-08-06 after measurement] SEVEN lines: 2 const changes + 5 layout
+// lines, of which THREE are COVERAGE-ONLY — landed C3 fields, identical in name, type,
+// declaration order and §C6 classification, entering the surface only because the struct
+// enters the layout clause at this milestone.
+//
+// The earlier text here (and review condition C3) said "FOUR lines: 2 consts + 2 layout
+// lines". That was ARITHMETICALLY IMPOSSIBLE: a struct joins the layout clause whole or
+// not at all, so the diff is seven (row added) or two (row withheld — and then the two
+// new fields stay invisible to the fingerprint, defeating the reason R19 lands first).
+// There is no implementation that yields four. The error survived an adversarial review
+// and was caught by the ledger on the first milestone that spent the deferral, which is
+// the argument for the teeth made by the teeth. Coordinator ruling: 2 + 5, three licensed
+// as coverage with a field-by-field proof attached to ledger entry 2.
 //
 // NO other line. No new const NAME is introduced by this file, and
 // HealthState.DiagnosticQuantum, HealthStateCodec.ComponentName are untouched.

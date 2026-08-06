@@ -16,7 +16,14 @@ namespace Tarsiege.Simulation
     /// </summary>
     public struct HealthState
     {
-        public const ushort CurrentSchemaVersion = 1;
+        /// <summary>
+        /// 1 -> 2 (C5 milestone 1a). Every codec here rejects an unknown schema by name
+        /// rather than best-effort parsing, so a v5 peer handed a v6 health blob fails
+        /// loudly — the intended behaviour across a protocol bump, and why the version
+        /// moves with the layout.
+        /// </summary>
+        public const ushort CurrentSchemaVersion = 2;
+
         public const float DiagnosticQuantum = 0.01f;
 
         [SimField(SimFieldClass.SimState)] public float Current;
@@ -29,7 +36,32 @@ namespace Tarsiege.Simulation
         [SimField(SimFieldClass.SimConfig)] public float MaxHealthAtCapture;
 
         /// <summary>
-        /// Default construction is VALID and means "a dead, zero-max, neutral-team object".
+        /// The tick this object crossed to zero, or 0 for "alive". Latched by the death
+        /// transition and CLEARED by revive — <c>Health.Repair</c> brings a
+        /// dead-but-repairable object back, and a stale DeathTick would leave a live
+        /// generator reading as a corpse.
+        ///
+        /// <para>PREDICTED FREELY. A mispredicted death rolls back like any other
+        /// SimState field; that is the entire reason it is kept separate from the commit
+        /// below, and it is what makes death reversible at all.</para>
+        /// </summary>
+        [SimField(SimFieldClass.SimState)] public ulong DeathTick;
+
+        /// <summary>
+        /// The tick authority committed the despawn, or 0 for "not committed". Written
+        /// ONLY by authority and ONLY at or before the confirmation frontier.
+        ///
+        /// <para>SimState rather than SimConfig, and the classification is load-bearing:
+        /// it is captured and restored, so a rollback that legitimately lands at a tick
+        /// before the commit restores the zero. What cannot happen is a rollback to before
+        /// a commit that already happened — the frontier makes that unreachable, and
+        /// <c>DeathCommitment</c> asserts it rather than assuming it.</para>
+        /// </summary>
+        [SimField(SimFieldClass.SimState)] public ulong DespawnCommitTick;
+
+        /// <summary>
+        /// Default construction is VALID and means "a dead, zero-max, neutral-team object",
+        /// and now also "never died, never committed" — the honest reading of two zero ticks.
         /// Zero current health is the single most ordinary state in the game and cannot be an
         /// error; `Team = 0` is `Team.Neutral`, an authored default (Team.cs:7).
         /// </summary>
@@ -46,6 +78,22 @@ namespace Tarsiege.Simulation
             // Current > MaxHealthAtCapture is NOT rejected, for the same reason EnergyPoolState
             // does not reject Value > Capacity: `ApplyArmor` lowers `maxHealth` without touching
             // `Current`, so a heavy→light swap produces it legitimately.
+
+            // A commit without a death is incoherent: the despawn commits the death, so
+            // there is no ordering in which the commit exists and the death does not.
+            if (DespawnCommitTick != 0UL && DeathTick == 0UL)
+                return StateValidationResult.Invalid("health.commit_without_death");
+
+            // The commit cannot precede the death it commits.
+            if (DespawnCommitTick != 0UL && DespawnCommitTick < DeathTick)
+                return StateValidationResult.Invalid("health.commit_before_death");
+
+            // DELIBERATELY NOT CHECKED: DeathTick != 0 => Current == 0. `Repair` raises
+            // Current above zero BEFORE the revive threshold clears the death, so a
+            // partially repaired generator legitimately holds a latched death and positive
+            // health at the same time; rejecting that would throw on the landed revive path
+            // every repairable object uses. The coupling belongs to the transition, not to
+            // a predicate over Current — see DeathCommitment.LatchDeath / ClearDeath.
             return StateValidationResult.Valid;
         }
 
@@ -53,19 +101,35 @@ namespace Tarsiege.Simulation
         {
             builder.AppendSingle(Current);
             builder.AppendByte(Team);
+            builder.AppendUInt64(DeathTick);
+            builder.AppendUInt64(DespawnCommitTick);
         }
 
+        /// <summary>
+        /// Takes DeathTick but NOT DespawnCommitTick. The diagnostic hash answers "are
+        /// these two peers looking at the same world" cheaply and tolerantly: every peer
+        /// should agree a thing is dead, but only authority has a commit tick at all, so
+        /// including it would make every client-vs-server comparison differ by
+        /// construction and turn a useful signal into noise.
+        /// </summary>
         public void AppendDiagnostic(ref StateHashBuilder builder)
         {
             builder.AppendQuantized(Current, DiagnosticQuantum);
             builder.AppendByte(Team);
+            builder.AppendUInt64(DeathTick);
         }
     }
 
     public static class HealthStateCodec
     {
         public const string ComponentName = "Health";
-        public const int ByteSize = SimStateBytes.HeaderSize + 4 + 1 + 4; // 11
+        /// <summary>
+        /// 11 -> 27. Additive expression so the arithmetic is checkable by eye against the
+        /// field list — which is exactly what the R19 size-arithmetic rule automates:
+        /// header 2 + Current 4 + Team 1 + MaxHealthAtCapture 4 + DeathTick 8 +
+        /// DespawnCommitTick 8.
+        /// </summary>
+        public const int ByteSize = SimStateBytes.HeaderSize + 4 + 1 + 4 + 8 + 8; // 27
 
         public static byte[] Serialize(in HealthState state)
         {
@@ -75,6 +139,9 @@ namespace Tarsiege.Simulation
             SimStateBytes.WriteSingle(bytes, ref offset, state.Current);
             SimStateBytes.WriteByte(bytes, ref offset, state.Team);
             SimStateBytes.WriteSingle(bytes, ref offset, state.MaxHealthAtCapture);
+            // APPENDED — the three writes above are byte-for-byte the v1 order.
+            SimStateBytes.WriteUInt64(bytes, ref offset, state.DeathTick);
+            SimStateBytes.WriteUInt64(bytes, ref offset, state.DespawnCommitTick);
             SimStateBytes.RequireWritten(offset, ByteSize, ComponentName);
             return bytes;
         }
@@ -89,7 +156,9 @@ namespace Tarsiege.Simulation
             {
                 Current = SimStateBytes.ReadSingle(bytes, ref offset),
                 Team = SimStateBytes.ReadByte(bytes, ref offset),
-                MaxHealthAtCapture = SimStateBytes.ReadSingle(bytes, ref offset)
+                MaxHealthAtCapture = SimStateBytes.ReadSingle(bytes, ref offset),
+                DeathTick = SimStateBytes.ReadUInt64(bytes, ref offset),
+                DespawnCommitTick = SimStateBytes.ReadUInt64(bytes, ref offset)
             };
         }
     }
