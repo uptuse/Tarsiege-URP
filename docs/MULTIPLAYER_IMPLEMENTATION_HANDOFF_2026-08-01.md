@@ -1652,6 +1652,66 @@ warning go away. `docs/STATUS.generated.md` was ALREADY drifted at HEAD (commit 
 Roslyn file counts, from earlier user WIP); it was deliberately NOT regenerated here, since
 that sweeps unrelated numbers into this change.
 
+**INTERNET CONNECTIVITY — LINUX SERVER BUILT, RUNBOOK WRITTEN; CTF GRAB STILL NOT MET
+(2026-08-06).** Docs + builds only: **no code changed this stretch, so no suites were
+run** — that is a deliberate statement, not an omission.
+
+*Linux dedicated server — BUILT.* `Tools/build-multiplayer.sh server` exit 0.
+`Builds/Linux64/TarsiegeServer`, ELF 64-bit x86-64, stripped; `Complete build size
+229.3 mb` per the build report, 230 MB on disk (`UnityPlayer.so` 86 MB,
+`TarsiegeServer_Data` 124 MB). Both required Hub modules were ALREADY installed on this
+machine (`linux-mono`, `linux-server` — "Linux Dedicated Server Build Support"), so
+nothing is missing and the user needs to install nothing. **Not boot-verified:** it is a
+Linux binary and `docker info` still fails on this Mac (re-checked this stretch), so the
+only local way to run it — `Tools/docker/linux-player.Dockerfile` — is unavailable. The
+artifact is recorded, not exercised. The Mac client was also rebuilt from the committed
+tree (exit 0, 2.6 GB) so this stretch's live run matches `4360dfd` rather than the
+instrumented build.
+
+*HOWTO internet section — written.* `docs/HOWTO_PLAY_WITH_FRIENDS.md` gains: an
+in-game join path (main menu → MULTIPLAYER → address/port + HOST/JOIN, with the recents
+list named as "endpoints this machine connected to before", not discovery); **option 1,
+port forwarding** — UDP 7979 forwarded to the host Mac's `ipconfig getifaddr en0`
+address, public IP from whatismyipaddress, Mac firewall allow, and an explicit CGNAT
+caveat with the actual tell (router WAN address in `100.64.`–`100.127.`/`10.`/`192.168.`
+and disagreeing with the public IP ⇒ forwarding cannot work, use option 2), plus the
+"public IP changes every few days" note; **option 2, VPS** — provider-neutral, ~20 lines:
+build, `scp -r Builds/Linux64`, open UDP 7979 in the provider firewall (and `ufw` if
+present), `chmod +x`, `-role=server -listen=0.0.0.0 -port=7979 -logFile`, `nohup`/`screen`
+to survive logout. Rough edges updated: respawn and replicated health described as
+working, the mine warning gone, the no-prediction latency-feel line kept verbatim.
+Distribution was already complete and was verified rather than rewritten — `ditto -c -k
+--sequesterRsrc --keepParent`, the 2.6 GB expectation, right-click→Open, and the
+`xattr -dc` fallback are all present.
+
+*Relay stays FUTURE, and the reason is mechanical.* `docs/MULTIPLAYER_TEMPLATE_AUDIT.md`
+defers Lobby/Relay/Matchmaker/Authentication until direct host/client and dedicated-server
+flows work — that condition is now met, so the blocker is no longer design. It is that
+adding those packages edits `Packages/manifest.json`, which is deny-listed, and Relay also
+needs the user's own Unity Gaming Services project and credentials. Both are the user's
+acts, not an agent's. Until then the two paths above are the whole story, and they are
+honest ones.
+
+***CTF LOOP: NOT MET after two attempts, and the reason is a RULE, not a networking
+gap*** (`Artifacts/ctf-loop-3/`). Attempt 1, Medium/Spinfusor: crossed 2.3 km, reached the
+Beta base at `t=215` with 133/150 hp, dead at `t=222` at `(3159,240,3072)` — 23 m short of
+the generator, killed by the turret ring in ~7 s, generator untouched at 300/300. Attempt
+2, Heavy (220 hp) with sticky aim armed at 180 m and the trigger held from `t=494`: at the
+base at `t=504` with 147 hp, dead at `t=512`, generator STILL 300/300 — no shot landed.
+**The decisive fact, read out of the code rather than guessed:**
+`MatchCore.CanTakeFlagOf` (`MatchCore.cs:223-231`, gating `MatchDirector.RequestPickup`
+line 192) returns `!IsPowered(flagTeam)` for a flag on its stand — "on its stand it is the
+owner's POWER state that decides, not their geometry, because players have jetpacks".
+So the earlier plan ("jet-vertical to a stand 14 m up") could never have worked on its own:
+the Beta flag is UNLIFTABLE until the Beta generator (300 hp, `(3175.4,240.4,3088.4)`,
+inside the base) is destroyed. Pickup radius is 2.5 m. What the loop needs is a second
+attacker, standoff turret suppression, or a human at the controls — none of it protocol
+work. **Networking was clean throughout:** 45 450 commands accepted, 54 085 server ticks,
+zero rejected, zero exceptions in either log, `protocol_version 5`, `session_end
+client_completed`, and **two more server-side respawns** (`t≈250`, `t≈516`) that returned
+the player to Alpha at full health with working movement — independent corroboration of
+the revive finding above, on a build with no diagnostic instrumentation in it.
+
 *Named residuals.* A backend composed without a registry registers nothing and cannot
 tell that apart from having nothing to register. A collider destroyed under a live
 registration leaves an unreachable stale entry. The installer was added to the live

@@ -1,7 +1,12 @@
 # Playing Tarsiege with friends
 
-How to get a game running on your Mac and let people on the same network join.
-Everything below uses the built app at `Builds/Mac/Tarsiege.app`.
+How to get a game running and let people join — on your own network, or over the
+internet. Everything below uses the built app at `Builds/Mac/Tarsiege.app`.
+
+Two ways to play with people who are **not** on your Wi-Fi: forward a port on your
+router, or rent a small Linux box and run the dedicated server there. Both are near the
+bottom of this page. There is no matchmaking or lobby list — you give people an address,
+they type it in.
 
 ## The short version
 
@@ -45,6 +50,65 @@ Builds/Mac/Tarsiege.app/Contents/MacOS/Tarsiege -role=server -port=7979 -listen=
 `-listen=0.0.0.0` means "accept connections on every network interface", which is what
 you want for LAN play. It's already the default, so you can leave it off.
 
+## Joining from inside the game
+
+You don't have to use Terminal to join. Launch the app normally, and on the main menu
+press **MULTIPLAYER**: type the address and port into the two fields and press **JOIN**
+(or **HOST** to run the game on your own machine). Addresses you have connected to before
+come back as a recents list, so you type a friend's server once. The Terminal flags above
+do the same thing and are handy for a dedicated server that should start unattended.
+
+## Over the internet, option 1: forward a port on your router
+
+Play from your own Mac; friends connect to your home's public address.
+
+1. On the host Mac, find its **local** IP: `ipconfig getifaddr en0`.
+2. In your router's admin page (usually http://192.168.1.1), find **Port Forwarding** and
+   add one rule: external port **7979**, internal port **7979**, protocol **UDP**,
+   destination the local IP from step 1. UDP matters — this game does not use TCP.
+3. Find your **public** IP: visit https://whatismyipaddress.com on the host Mac.
+4. Allow the game through the Mac firewall: **System Settings → Network → Firewall →
+   Options** → allow incoming connections for Tarsiege. (If the firewall is off, skip it.)
+5. Start the host (`-role=host -port=7979`, or the HOST button) and give friends the
+   public IP. They put it in the JOIN screen with port 7979.
+
+**The honest caveat: this does not work for everyone.** Many internet providers put you
+behind their own router as well as yours (it's called CGNAT). The tell: your router's own
+status page shows a WAN address starting `100.64.` – `100.127.`, `10.`, or `192.168.`, and
+it does **not** match what whatismyipaddress showed you. If those two disagree, port
+forwarding cannot work no matter how you configure it — use option 2 instead. The other
+common failure is a provider that blocks inbound traffic outright; if the forward looks
+right and nobody can connect, assume that and move to option 2.
+
+Also worth knowing: your public IP usually changes every few days, so re-check it before
+each session.
+
+## Over the internet, option 2: rent a small Linux server (recommended)
+
+Nobody plays on this machine — it only runs the match, so everyone has the same ping and
+nobody has to leave a computer on. Any small cloud VM works; the cheapest tier at any
+provider is enough for a handful of players.
+
+1. Build the Linux dedicated server on your Mac:
+   `Tools/build-multiplayer.sh server` → `Builds/Linux64/` (about 230 MB).
+2. Rent a Linux VM (Ubuntu is a safe pick). You get an IP address and an SSH login.
+3. Copy the build up:
+   `scp -r Builds/Linux64 user@YOUR.SERVER.IP:~/tarsiege`
+4. Open the port in the provider's firewall panel: allow **UDP 7979** inbound. Most
+   providers also have a per-VM firewall — do both if you see both. If the VM runs `ufw`:
+   `sudo ufw allow 7979/udp`.
+5. SSH in and start it:
+   ```
+   chmod +x ~/tarsiege/TarsiegeServer
+   ~/tarsiege/TarsiegeServer -role=server -listen=0.0.0.0 -port=7979 -logFile ~/tarsiege/server.log
+   ```
+   Add `nohup ... &` (or run it inside `screen`/`tmux`) so it keeps running after you log
+   out.
+6. Everyone — including you — joins that IP on port 7979 from the JOIN screen.
+
+The server needs no graphics card and no display. If it exits immediately, read
+`~/tarsiege/server.log`; the usual cause is a missing execute bit from step 5.
+
 ## Sending the build to friends
 
 Don't zip the app with Finder's "Compress" — it can mangle the app bundle. Use:
@@ -74,9 +138,9 @@ After that it launches normally, including from Terminal with the `-role` flags 
 
 ## LAN checklist
 
-- Everyone on the **same Wi-Fi / router**. This does not work over the internet yet —
-  there's no relay or matchmaking, so a friend outside your network can't reach you
-  without port forwarding.
+- Everyone on the **same Wi-Fi / router** — or use one of the two internet options above.
+  There is no relay and no matchmaking, so someone outside your network needs either a
+  forwarded port or a rented server; they cannot "find" your game.
 - If a friend can't connect, the usual cause is the Mac firewall.
   **System Settings → Network → Firewall** → allow incoming connections for Tarsiege.
 - Everyone must run the **same build**. Not "roughly the same version" — the same build.
@@ -97,9 +161,14 @@ redistribute the app so everyone is on one binary.
 - **Someone leaving is safe.** A player disconnecting used to take the whole match down
   with them. It doesn't any more.
 - **Bots are single-player only.** They don't currently spawn in a networked match.
-- **Dying respawns you.** You come back at your base with full health after about three
-  seconds, and you can move and fight straight away. You respawn *inside* your base, so
-  your first move may be into a wall — jet over it.
+- **Dying and respawning work.** You come back at your base with full health after about
+  three seconds, and you can move, jet and shoot straight away. Your health bar shows the
+  server's real number — damage you take and healing you get are the authoritative
+  values, not a local guess, and someone joining part-way through sees everyone's true
+  health rather than a full bar. You respawn *inside* your base, so your first step may be
+  into a wall — jet over it.
+- **Mines are safe again.** Skiing over a thrown mine used to be able to stop the match.
+  It doesn't any more; mines and pack deployables are both fine to use.
 - **Capture-the-flag has not been played end-to-end over the network yet.** Flags,
   stands and scoring all work offline; the networked path is untested, so treat a
   weird flag moment in a LAN game as new information rather than something you broke.

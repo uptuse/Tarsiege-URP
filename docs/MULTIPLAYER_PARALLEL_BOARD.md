@@ -203,6 +203,23 @@ adversarial review seats and D-3/D-4 per the handoff's ratified routing.
    against 2 326 before. A2 surface fingerprint byte-identical (`8f8bd817ce0cd718`).
    **Still open on the gate:** the CTF grab over the network, and a real two-MACHINE
    playtest (everything so far is two processes on one box).
+   **2026-08-06 — INTERNET CONNECTIVITY: the pieces are in place.** Linux dedicated
+   server BUILT (`Builds/Linux64/TarsiegeServer`, 229.3 MB, ELF x86-64; both Hub modules
+   were already installed, nothing for the user to add) but NOT boot-verified — it is a
+   Linux binary and `docker info` still fails on this Mac, re-checked. Two documented
+   ways off-LAN in `HOWTO_PLAY_WITH_FRIENDS.md`: port-forward UDP 7979 (with the CGNAT
+   tell spelled out) and a provider-neutral VPS runbook. **Relay/Lobby remain FUTURE**
+   and the blocker is now purely mechanical, not design: the audit's "defer until direct
+   flows work" condition IS met, but adding those packages edits the deny-listed
+   `Packages/manifest.json` and needs the user's own UGS project — both user acts.
+   **CTF grab: NOT MET after two attempts** (`Artifacts/ctf-loop-3/`), and the reason is
+   a game RULE rather than a networking gap: `MatchCore.CanTakeFlagOf` returns
+   `!IsPowered(flagTeam)` for a flag on its stand, so the Beta flag cannot be lifted until
+   the Beta generator (300 hp, inside the base) is destroyed. A lone bridge-driven runner
+   died to the four-turret ring in 7–8 s at Medium (133 hp on arrival) and at Heavy
+   (220 hp), landing no shot on the generator. Needs a second attacker, standoff turret
+   suppression, or a human — not protocol work. The run itself was clean: 45 450 commands
+   accepted, zero rejected, zero exceptions, two more working respawns.
    **2026-08-05 update — two blockers now have names, both handed back:**
    (a) *networked respawn* — **2026-08-06: the owner half is staged as protocol v5.** A
    server-write `NetworkVariable<float> _replicatedHealth` plus `Health.ApplyReplicated`
