@@ -99,8 +99,17 @@ namespace Tarsiege
         static void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
             if (!scene.name.Contains("TarsiegeSandbox")) return;
-            if (Networking.LaunchConfigProvider.Current.Role != Networking.LaunchRole.None)
-                return;
+
+            // Offline OR a connected client. The bridge injects intent through
+            // PlayerAvatar.SetExternalInput — the same seam the netcode adapter uses —
+            // so on a client it drives the local avatar exactly as a human would, and
+            // the server still decides everything. A dedicated server is excluded: there
+            // is no local avatar there to drive.
+            //
+            // Arming is unchanged and is the real guard: the env var or the ENABLE marker
+            // is still required, so normal play, soaks, smokes and tests never see it.
+            Networking.LaunchRole role = Networking.LaunchConfigProvider.Current.Role;
+            if (role == Networking.LaunchRole.Server) return;
             if (Instance != null) return;
             if (!Armed()) return;
 
@@ -301,7 +310,66 @@ namespace Tarsiege
 
             // Airborne ski suppresses the jet in the motor; never hold both.
             bool ski = _ski && !_jet;
+
+            // On a CONNECTED CLIENT the local avatar is not simulated locally — the
+            // server is. Injecting into SetExternalInput there would move nothing the
+            // server ever hears. NetworkPlayerOwnership already exposes the harness
+            // command source the scenario coordinator uses, so route through it: the
+            // intent then rides the ordinary command RPC and the server applies it like
+            // any player's.
+            if (TryDriveNetworkedOwner(avatar, move, ski)) return;
+
             avatar.SetExternalInput(move, _jet, ski, _fire, _yaw, _pitch);
+        }
+
+        /// <summary>
+        /// True when this process is a connected client and the intent was handed to the
+        /// networked command source instead of the local motor.
+        /// </summary>
+        Component _ownerComponent;
+        System.Reflection.MethodInfo _syntheticCommandMethod;
+        readonly object[] _syntheticArgs = new object[8];
+
+        bool TryDriveNetworkedOwner(PlayerAvatar avatar, Vector2 move, bool ski)
+        {
+            if (Networking.LaunchConfigProvider.Current.Role !=
+                Networking.LaunchRole.Client)
+                return false;
+
+            // REFLECTION, deliberately. The asmdef ladder is
+            // Simulation → Simulation.Unity → Runtime → Networking, and this file is in
+            // Runtime: a compile-time reference to NetworkPlayerOwnership would invert
+            // the ladder. The harness is the one caller that legitimately needs to reach
+            // up, it only ever runs when explicitly armed, and the alternative — moving
+            // the whole bridge into Networking — would drag a playtest tool into the
+            // session layer. The missing seam is a Runtime-side interface for "the thing
+            // that carries my intent to the authority"; that is worth having, and worth
+            // more design than this stretch owns.
+            if (_ownerComponent == null)
+            {
+                Component[] components = avatar.GetComponents<Component>();
+                for (int i = 0; i < components.Length; i++)
+                {
+                    if (components[i] == null) continue;
+                    if (components[i].GetType().Name != "NetworkPlayerOwnership") continue;
+                    _ownerComponent = components[i];
+                    _syntheticCommandMethod = _ownerComponent.GetType().GetMethod(
+                        "SetSyntheticCommand");
+                    break;
+                }
+            }
+            if (_ownerComponent == null || _syntheticCommandMethod == null) return false;
+
+            _syntheticArgs[0] = move;
+            _syntheticArgs[1] = _jet;
+            _syntheticArgs[2] = ski;
+            _syntheticArgs[3] = _fire;
+            _syntheticArgs[4] = _yaw;
+            _syntheticArgs[5] = _pitch;
+            _syntheticArgs[6] = (byte)0;
+            _syntheticArgs[7] = (byte)0;
+            _syntheticCommandMethod.Invoke(_ownerComponent, _syntheticArgs);
+            return true;
         }
 
         void ApplyVehicleIntent(PlayerAvatar avatar)

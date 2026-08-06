@@ -1167,6 +1167,109 @@ ratchet: the same 2 pre-existing user-WIP `Time.time` findings. A2: seven rules 
 the single expected pre-append A2-006 finding awaiting the v4 keystroke. Editor closed, no
 commits.
 
+**NETWORKED PLAYTEST PROVEN; CTF grab NOT reached (2026-08-05). TREE IS UNVERIFIED —
+suites not re-run after the last two edits; do not commit before they are.**
+
+*Path 1 (PlayBridge) WORKS over the network, with two seam changes.* The bridge refused
+any `LaunchRole != None`; it now refuses only `Server` (a dedicated server has no local
+avatar to drive) — arming via env var / ENABLE marker is unchanged and remains the real
+guard. Second, on a client the local avatar is not simulated locally, so
+`SetExternalInput` moved nothing the server heard; the bridge now routes intent through
+`NetworkPlayerOwnership.SetSyntheticCommand` — the harness command source the scenario
+coordinator already uses — so bridge intent rides the ordinary command RPC. **That call
+is made by REFLECTION and that is the notable design debt:** the asmdef ladder puts
+`Networking` above `Runtime`, so this Runtime-side harness cannot reference the component
+at compile time. The missing seam is a Runtime-side interface for "the thing that carries
+my intent to the authority". Worth designing; not designed here.
+
+*What the run proved* (`Artifacts/ctf-attempt/`, two OS processes, server batchmode +
+armed client): the bridge answered on the client, `observe` returned a live Alpha avatar
+and BOTH flag stands with real coordinates (Alpha 906/186/989, Beta 3186/254/3102), and a
+single `moveto` steered the avatar **~2.3 km across the map under server authority** —
+(928,930) → (3212,3040) — with **18 791 `command_accepted`, ZERO rejected, 23 186 server
+ticks, zero exceptions and zero latched fatals on both processes.** The avatar then
+**died at the enemy flag stand** (`alive:false, health:0`), killed by the base defences.
+That is live networked combat, and it is why the grab did not happen.
+
+*So the CTF loop is STILL NOT closed*, and the reason is now specific rather than
+structural: reaching the enemy stand solo means surviving Beta's base defences. The next
+attempt should take the flag from a Heavy loadout or clear the turrets first — the
+machinery is all proven, it is a gameplay problem now. No gameplay bug was found in
+`CarryableFlag`/`MatchDirector`; nothing in them was touched.
+
+*Per-hit dynamic-collider evidence: instrumented, still NOT captured.* `GroundProbe` now
+emits one deduplicated `[SimQuery] dynamic ground contact: collider <id> entity <id>`
+line whenever a resolved ground hit carries a nonzero entity — trace-side, an instance
+field (no new mutable static), nothing in the Simulation assembly. It fired **zero** times
+across these runs, which is honest and expected: nobody stood on a target dummy or a
+vehicle. Capturing it needs one `moveto` onto a dummy, which the death interrupted.
+
+*NOT VERIFIED.* `GroundProbe.cs` and `PlayBridge.cs` changed after the last suite run.
+EditMode/PlayMode, ratchet and A2 have NOT been re-run against them. A2 in particular is
+now all-eight-zero at v4 and **any new finding is a regression** — that must be checked
+before this set is committed.
+
+*Also landed:* `docs/HOWTO_PLAY_WITH_FRIENDS.md` — user-facing, ~80 lines, exact
+`-role=host|client|server` / `-address` / `-port` / `-listen` flags read from
+`LaunchArgs.cs`, LAN and firewall steps, what a version refusal looks like
+(`protocol_version_mismatch`), the rough edges (no prediction, bots are single-player
+only, CTF untested over the network), and `Tools/smoke-two-process.sh` as the sanity
+check.
+
+**TREE VERIFIED at v4; CTF loop still open, and the reason is now a NAMED GAMEPLAY BUG
+(2026-08-05).**
+
+*Verification (the outstanding flag from the previous stretch) — CLEAN.* EditMode
+**460 / 429 / 30 / 1**, job `d4ffc1f363f1498184c22e107f170372`; PlayMode **54 / 51 / 3**,
+job `de71671e166744a3ae17599452caaa63`. Both are exactly the inherited baseline (24
+blessed + 6 unblessed; 2 blessed FlagLock + 1 inherited Jetpack). **A2 is ALL EIGHT RULES
+ZERO** now that v4 is frozen — A2-006 reads OK, no regression from the two edits. Roslyn
+ratchet: the same 2 pre-existing user-WIP `Time.time` findings and **nothing from
+`GroundProbe.cs` or `PlayBridge.cs`** — the trace emission is an instance field on a
+Runtime type and raises no finding, as predicted. **No movement/feel test moved:** the
+movement-adjacent set is 2 EditMode (0 failed) and 10 PlayMode (1 failed — the inherited
+`Jetpack_GroundedHold_LiftsOffQuickly`), so the momentum surface is untouched.
+
+*CTF run 2* (`Artifacts/ctf-loop/`): **28 553 `command_accepted`, ZERO rejected, 35 407
+server ticks, zero exceptions, zero latched fatals** across both processes. The bridge
+drove the avatar the full 2.3 km again, twice. The grab did not happen, and the two
+reasons are now specific:
+
+1. **The runner dies ~40 m short, at ground level, while the flag sits 14 m up.** Beta's
+   stand is ringed by four turrets (Mortar 3195/240/3001, Missile 3101/240/3104, AA
+   3298/240/3095, Plasma 3204/240/3198) and `moveto` steers on XZ only — it never gains
+   the height the stand needs. A jet-assisted vertical approach, or killing the Beta
+   generator to unpower the turrets first, is the play.
+2. **NEW BUG, reported not fixed — in a networked match, death is TERMINAL.** After dying,
+   `respawn` returns `already dead; respawn is pending` and the avatar never returns:
+   `alive:false, hp 0` for the rest of the session while the corpse drifts. Cause is
+   structural, not a typo: respawn runs through `RespawnManager` (the sandbox's
+   `ISpawnHandler`), and a network role deliberately takes
+   `GameBootstrap.BeginPlay(spawnLocalPlayer: false)` because the server owns spawning —
+   but **nothing server-side ever respawns a dead networked player**. This is a demo
+   blocker in its own right (one death ends your session) and it is why retrying the flag
+   run needs a fresh client process. NOT fixed here: a server-side respawn path is a new
+   authority-gated spawn owner, not a small obviously-correct edit, and it lands in
+   user-WIP-adjacent files.
+
+*Per-hit dynamic-collider evidence — still NOT captured, and now I know why.* The
+instrumentation fires on a ground query resolving a nonzero entity, and `GroundProbe`
+queries `GameLayers.GroundMask` = Default|Terrain|BaseObject|**Deployable**. The scene's
+adopted dynamics that a player can actually stand on are the six target dummies
+(Deployable) — and the networked observer reports no dummies at all in a launched session
+(entity kinds are only `BaseStructure` and `Flyer`). The two Flyers ARE adopted dynamics
+but sit on the **Vehicle** layer, which `GroundMask` excludes, so a ground query can never
+return one. A `pack` deploy (which would create a Deployable through the lifecycle door —
+the ideal evidence) returned `active:false` on the client. So the shortest remaining path
+is a single-process OFFLINE run with one `moveto` onto a target dummy; the networked
+session cannot produce this line as things stand.
+
+*HOWTO extended* for distribution, per the user's cloud-drive workflow: `ditto -c -k
+--sequesterRsrc --keepParent` for zipping the bundle (Finder's Compress mangles it), the
+right-click→Open first-launch dance, `xattr -dc` for the "damaged" quarantine message, and
+a new rough-edge line telling friends that dying in a networked match currently means
+relaunching.
+
 *Named residuals.* A backend composed without a registry registers nothing and cannot
 tell that apart from having nothing to register. A collider destroyed under a live
 registration leaves an unreachable stale entry. The installer was added to the live

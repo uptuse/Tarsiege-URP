@@ -173,11 +173,24 @@ adversarial review seats and D-3/D-4 per the handoff's ratified routing.
    plus a stale `protocol_version == 1` assertion in both smoke gates. The version-approval
    gate is live: `"protocol_version":4` in every `session_start`, zero
    `connection_approval_rejected`.
-   **NOT MET:** the CTF loop itself — the headless smoke client sends synthetic movement
-   commands and never grabs or caps a flag — and R7 item-4's *specific* evidence, a query
-   resolving a hit on a target dummy or a deployed turret (nothing logs collider class per
-   hit). Both need a human play-through or a scripted CTF scenario. The soak lane is blocked
-   on this machine: it needs the Linux server under Docker, and Docker is not running.
+   **ALSO MET (2026-08-05):** the PlayBridge now drives a *networked* client — armed client
+   + dedicated server, avatar steered 2.3 km under server authority, 28 553 commands
+   accepted, zero rejected, zero fatals (`Artifacts/ctf-loop/`, `Artifacts/ctf-attempt/`).
+   **NOT MET:** the flag grab. Two named reasons — the runner dies ~40 m short at ground
+   level while the stand sits 14 m up inside a four-turret ring (`moveto` steers XZ only,
+   so a jet-vertical approach or killing the Beta generator first is the play), and
+   **death is terminal in a networked match** (see the handoff: nothing server-side
+   respawns a dead networked player; `RespawnManager` is the offline `ISpawnHandler` and a
+   network role skips local spawning by design). That respawn gap is a demo blocker on its
+   own and is the recommended next item.
+   **R7 item 4 disposition:** instrumentation landed (`[SimQuery] dynamic ground contact`
+   in `GroundProbe`, trace-side, no ratchet finding) but the line has NOT fired. A
+   networked session cannot produce it: the only stand-on-able adopted dynamics are the six
+   target dummies (Deployable layer) and a launched session reports none, while the two
+   adopted Flyers sit on the Vehicle layer which `GroundMask` excludes. Closing it needs one
+   OFFLINE single-process run with a `moveto` onto a dummy.
+   The soak lane is blocked on this machine: it needs the Linux server under Docker, and
+   Docker is not running.
    This gate outranks C5 polish: server-authoritative play without prediction
    is acceptable demo quality at LAN/low ping.
 4. **C5** (projectile/death deterministic migration, `docs/proposed/phase-c5/MIGRATION_PLAN.md`).

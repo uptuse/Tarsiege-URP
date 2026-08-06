@@ -80,6 +80,38 @@ public float normalSampleRadius = 0.7f;
             _controller = GetComponent<CharacterController>();
         }
 
+        [SimField(SimFieldClass.Presentation)]
+        uint _lastLoggedDynamicGround;
+
+        /// <summary>
+        /// TRACE-SIDE evidence, not gameplay: the one line that proves a simulation query
+        /// resolved a hit onto a DYNAMIC collider — a target dummy, a parked vehicle, a
+        /// deployed turret — rather than only onto the hashed static map. Every hit
+        /// already resolves through <c>SimColliderRegistry.ResolveOrThrow</c>, so a
+        /// dynamic entity id here means the registration door and the query path agreed
+        /// about a moving thing.
+        ///
+        /// <para>Deduplicated per probe against the last id logged, because this runs
+        /// twice per tick per avatar and an undeduplicated line would produce tens of
+        /// thousands of entries (measured elsewhere in this lane). An instance field, not
+        /// a static — the Runtime assembly's mutable-static budget is a gate.</para>
+        /// </summary>
+        void NoteDynamicGroundContact()
+        {
+            if (!Grounded || GroundEntityId.Value == 0UL)
+            {
+                _lastLoggedDynamicGround = 0U;
+                return;
+            }
+            if (GroundColliderId.Value == _lastLoggedDynamicGround) return;
+
+            _lastLoggedDynamicGround = GroundColliderId.Value;
+            Debug.Log(
+                "[SimQuery] dynamic ground contact: collider " +
+                GroundColliderId.Value + " entity " + GroundEntityId.Value +
+                " probe " + name);
+        }
+
         public void BindWorldQuery(ISimWorldQuery world)
         {
             if (world == null) throw new ArgumentNullException(nameof(world));
@@ -153,6 +185,7 @@ public float normalSampleRadius = 0.7f;
             Grounded = hitGround && hit.Distance <= reach;
             GroundColliderId = Grounded ? hit.ColliderId : default;
             GroundEntityId = Grounded ? hit.EntityId : default;
+            NoteDynamicGroundContact();
 
             Vector3 contact = hitGround
                 ? SimVectors.ToUnity(hit.Normal)
