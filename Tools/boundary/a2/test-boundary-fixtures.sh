@@ -332,6 +332,38 @@ rm -rf "$_t"
 _n="$("$GATE" --root "$VALID" --format tsv 2>&1 | awk -F'\t' '$1 == "A2-006" && $4 ~ /of framing/ { n++ } END { print n + 0 }')"
 want "framing 'none' adds nothing (valid tree)" "$_n" "0"
 
+# ------------------------------- 8. fixed-capacity array fields (C5 milestone 5)
+#
+# Both fixtures fire A2-006 and so does any overlay that adds a field, so set equality
+# cannot distinguish them — and here it matters more than usual, because BOTH of these
+# fired A2-006 on the PRE-CHANGE checker too, for the wrong reason: it billed every array
+# as an unknown type and refused. The message is the whole difference between "the rule
+# ran and disagreed" and "the rule could not run", so the message is what is asserted.
+
+printf '\n  fixed-capacity array fields (C5 milestone 5)\n'
+
+_t="$(tree rule-6u-state-array-width-wrong)"
+_out="$("$GATE" --root "$_t" --format tsv 2>&1 || true)"
+_n="$(printf '%s\n' "$_out" | awk -F'\t' '$1 == "A2-006" && $4 ~ /DemoHealthState packs to 44 bytes/ { n++ } END { print n + 0 }')"
+want "a wrongly declared array width moves the packed size (rule-6u)" "$_n" "1"
+# ...and it must be the ARITHMETIC that fired, not the old unknown-type refusal.
+_n="$(printf '%s\n' "$_out" | awk -F'\t' '$1 == "A2-006" && $4 ~ /no declared size in codec-sizes/ { n++ } END { print n + 0 }')"
+want "a declared array width is not reported as unknown (rule-6u)" "$_n" "0"
+rm -rf "$_t"
+
+_t="$(tree rule-6v-state-array-undeclared)"
+_out="$("$GATE" --root "$_t" --format tsv 2>&1 || true)"
+_n="$(printf '%s\n' "$_out" | awk -F'\t' '$1 == "A2-006" && $4 ~ /field of type ulong\[\] with no declared size/ { n++ } END { print n + 0 }')"
+want "an undeclared array width still refuses by name (rule-6v)" "$_n" "1"
+rm -rf "$_t"
+
+# The converse, and the assertion that stops the widening from passing for a lazy reason:
+# the VALID tree has no state_array rows and no array fields, so nothing may be billed
+# from that table. A rule that defaulted an undeclared field to some width would pass
+# rule-6u while silently sizing every future array wrong.
+_n="$("$GATE" --root "$VALID" --format tsv 2>&1 | awk -F'\t' '$1 == "A2-006" && $4 ~ /packs to/ { n++ } END { print n + 0 }')"
+want "no array rows, no size disagreement (valid tree)" "$_n" "0"
+
 rm -rf "$VALID"
 
 # The third condition of the restatement rule — "nothing under Assets/ changed in the

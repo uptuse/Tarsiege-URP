@@ -342,6 +342,14 @@ namespace Tarsiege
             _host.Register(new SimMovementSubstepSystem(
                 MovementSubstep2SystemId, SimStage.MovementSubstep2, _actors));
             _host.Register(new AvatarGameplaySystem(_gameplayActors));
+            // C5 milestone 5. Stage 6 (ProjectilesAndCollisions) has carried this name
+            // since the pipeline was sealed and has had nothing registered in it: a
+            // projectile was a MonoBehaviour whose Update ran outside the tick entirely.
+            // It runs AFTER stage 5, so a shot fired this tick is spawned by the weapon
+            // stage and takes its first step on the NEXT tick — which is the pre-C5
+            // ordering too (Update never ran in the same frame as the spawn).
+            _projectiles = new ProjectileSystem(_gameplayActors);
+            _host.Register(_projectiles);
             if (capabilities != null)
             {
                 _host.Register(capabilities.CuePump);
@@ -358,6 +366,18 @@ namespace Tarsiege
         /// Diagnostic only — the registry is the authority.
         /// </summary>
         public int AdoptedSceneColliderCount => _adoptedSceneColliders;
+
+        [SimField(SimFieldClass.SimConfig)]
+        ProjectileSystem _projectiles;
+
+        /// <summary>
+        /// Bound projectile steps since bind (C5 milestone 5). Diagnostic surface for the
+        /// live evidence runs: a session that reports zero here while projectiles are in
+        /// the air is running the legacy driver, which is the failure the branch
+        /// discipline exists to make visible rather than plausible.
+        /// </summary>
+        public long SteppedProjectileCount =>
+            _projectiles != null ? _projectiles.SteppedProjectileCount : -1L;
 
         /// <summary>
         /// Builds the collider registry in the one order that is honest about what the

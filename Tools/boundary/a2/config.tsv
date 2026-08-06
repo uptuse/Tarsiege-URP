@@ -71,6 +71,20 @@ protocol_version_const	Version
 # A2-006 finding by design (rule 6q), and appending goldens mid-bundle is forbidden.
 state_struct	PlayerMovementState	PlayerMovementStateCodec	ByteSize	none
 state_struct	HealthState	HealthStateCodec	ByteSize	header
+state_struct	PackControllerState	PackControllerStateCodec	ByteSize	header
+state_struct	ProjectileState	ProjectileStateCodec	ByteSize	header
+#
+# FIXED-CAPACITY ARRAY FIELDS — repeatable, four columns after the key:
+#   state_array <TAB> <state type> <TAB> <field name> <TAB> <bytes on the wire>
+#
+# codec-sizes.tsv is keyed by TYPE, and a type cannot size an array: PackControllerState
+# holds two ulong[] fields whose capture capacities differ (8 slots and 32), so one
+# global `ulong[]` row would be wrong for at least one of them. Declaring the width per
+# field keeps the cross-check honest — the codec is compared against a number a human
+# wrote, not against its own arithmetic. Added C5 milestone 5, the first milestone in
+# which a struct with an array field joined the clause.
+state_array	PackControllerState	DeployedEntities	64
+state_array	PackControllerState	ProjectileEntities	256
 
 # --- A2-007: sizing model. A declared maximum must cover the parameters actually on
 # the wire plus a fixed framing allowance, and must still fit inside one datagram.

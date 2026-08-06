@@ -1,0 +1,6 @@
+# A governed state struct gains a fixed-capacity array field and config.tsv declares NO
+# state_array row for it. codec-sizes.tsv is keyed by type and cannot size an array, so
+# the packed-size cross-check has no width to bill and must refuse BY NAME rather than
+# bill the field at zero — a gate that silently sized an array at nothing would pass
+# exactly the change it exists to catch.
+A2-006

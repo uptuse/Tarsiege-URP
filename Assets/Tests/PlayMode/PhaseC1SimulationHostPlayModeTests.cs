@@ -331,8 +331,13 @@ namespace Tarsiege.Tests
                     Is.EqualTo(manifest.Hash));
                 Assert.That(bootstrap.Host.Contexts.Config.ContentHash,
                     Is.Not.EqualTo(default(ContentHash256)));
-                Assert.That(bootstrap.Host.SystemCount, Is.EqualTo(4),
-                    "C1 movement systems plus the C3 WeaponsAndActions system");
+                // 5 since C5 milestone 5: C1 ingest + two movement substeps + C3
+                // WeaponsAndActions + the C5 ProjectileSystem at stage 6. The count is
+                // pinned deliberately — a system appearing in the sealed pipeline without
+                // a reader noticing is exactly what this assertion exists to prevent.
+                Assert.That(bootstrap.Host.SystemCount, Is.EqualTo(5),
+                    "C1 movement systems, the C3 WeaponsAndActions system, and the C5 " +
+                    "projectile system");
                 Assert.That(
                     bootstrap.Host.Advance(SimulationHost.TickSeconds),
                     Is.EqualTo(1));

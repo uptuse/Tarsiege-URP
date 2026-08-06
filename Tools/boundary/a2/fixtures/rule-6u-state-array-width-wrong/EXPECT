@@ -1,0 +1,14 @@
+# A governed state struct's fixed-capacity array field is declared at the WRONG width in
+# config.tsv's state_array table. The width is what the packed-size arithmetic bills, so
+# the struct must now disagree with its codec's ByteSize by exactly the error.
+#
+# This is the capability the C5 milestone-5 widening adds: before it, ANY array field in
+# a governed struct made the cross-check unrunnable ("no declared size in
+# codec-sizes.tsv"), so a struct with an array was ungoverned in the same silent way
+# HealthState's non-literal size const made it ungoverned for four milestones.
+#
+# Two A2-006 findings are expected and they are one code — the width disagreement this
+# fixture is about, plus the surface-fingerprint drift any overlay that adds a field
+# causes. Set equality cannot tell them apart, so test-boundary-fixtures.sh asserts the
+# disagreement message by TEXT.
+A2-006

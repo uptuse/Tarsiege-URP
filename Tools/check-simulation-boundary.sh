@@ -314,6 +314,33 @@ elif [ ! -s "$GOVERNED_STRUCTS" ]; then
     unable A2-006 "$(rel "$A2/config.tsv")" \
         "config.tsv declares no state_struct rows, so the layout clause would govern nothing and the surface would silently lose its state-struct section"
 fi
+# FIXED-CAPACITY ARRAY FIELDS (C5 milestone 5). codec-sizes.tsv is keyed by TYPE, and a
+# type is not enough for an array: PackControllerState holds two `ulong[]` fields whose
+# capture capacities differ (8 slots and 32), so one global `ulong[]` size would be wrong
+# for at least one of them. Before this, a governed struct with any array field reported
+# "no declared size in codec-sizes.tsv" and its packed-size cross-check could not run —
+# which is the HealthState non-literal defect wearing a different hat, and it arrived the
+# moment the first struct with an array joined the clause.
+#
+# DECLARED PER FIELD, NOT INFERRED FROM THE CAPACITY CONST. The rule could parse
+# `MaxDeployedEntities * 8` out of the codec, but then the gate would be checking the
+# codec against itself: the point of the arithmetic is that a human declares the wire
+# width and the code is compared to it.
+STATE_ARRAYS="$WORK/state-arrays.tsv"
+awk -F'\t' '$1 == "state_array" {
+        if (NF < 4 || $2 == "" || $3 == "" || $4 == "" || $4 ~ /[^0-9]/) {
+            bad = bad sprintf("%s|", $0); next
+        }
+        printf "%s\t%s\t%s\n", $2, $3, $4
+    }
+    END { if (bad != "") { printf "MALFORMED\t%s\t\n", bad } }' "$CFGDATA" \
+    | LC_ALL=C sort > "$STATE_ARRAYS"
+if awk -F'\t' '$1 == "MALFORMED" { bad = 1 } END { exit bad ? 0 : 1 }' "$STATE_ARRAYS"; then
+    unable A2-006 "$(rel "$A2/config.tsv")" \
+        "a state_array row is malformed; each needs four tab-separated columns (state_array<TAB>state type<TAB>field name<TAB>bytes), bytes being an integer literal. The packed-size cross-check cannot run against a table it cannot read"
+    : > "$STATE_ARRAYS"
+fi
+
 RPC_FRAMING="$(cfg rpc_framing_allowance_bytes)"
 MSG_CEILING="$(cfg message_max_size_ceiling_bytes)"
 EVIDENCE_DEFAULT_LOG="$(cfg evidence_log)"
@@ -931,6 +958,9 @@ wire_size() {
         { t = $0
           gsub(/^[ \t]+/, "", t); gsub(/[ \t]+$/, "", t)
           if (t == "" || t == "-") next
+          # =N is a per-field width the caller resolved from config.tsv state_array rows
+          # (fixed-capacity arrays, whose width is a property of the FIELD, not the type).
+          if (t ~ /^=[0-9]+$/) { bytes += substr(t, 2) + 0; next }
           if (!(t in b)) { print "ERR:" t; err = 1; exit }
           if (p[t] == "1") { if (mode == "rpc") bytes += 1; else bits += 1 } else bytes += b[t] }
         END { if (err) exit
@@ -1619,8 +1649,19 @@ check_protocol_lock() {
         printf '%s\t%s\t%s\t%s\n' "$_st" "$_ct" "$_sc" "$_bytesize" >> "$WORK/struct-sizes.tsv"
 
         if [ -s "$WORK/sizes.tsv" ]; then
-            _types="$(awk -F'\t' -v t="$_st" \
-                '$1 == "FIELD" && $4 == t && $5 !~ /const/ { printf "%s;", $6 }' "$RECORDS")"
+            # Each field contributes its TYPE, unless config.tsv declared a per-field
+            # width for it (fixed-capacity arrays), in which case it contributes the
+            # literal `=N` token wire_size understands.
+            _types="$(awk -F'\t' -v t="$_st" -v arrays="$STATE_ARRAYS" '
+                BEGIN {
+                    while ((getline line < arrays) > 0) {
+                        split(line, a, "\t")
+                        if (a[1] == t) width[a[2]] = a[3]
+                    }
+                }
+                $1 == "FIELD" && $4 == t && $5 !~ /const/ {
+                    printf "%s;", ($7 in width) ? "=" width[$7] : $6
+                }' "$RECORDS")"
             _packed="$(wire_size "$_types" struct)"
             # FRAMING, declared per struct in config.tsv column 5, because the two governed
             # codecs genuinely disagree: PlayerMovementStateCodec writes fields only, while

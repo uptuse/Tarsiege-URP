@@ -23,7 +23,7 @@ namespace Tarsiege.Simulation
     /// </summary>
     public struct PackControllerState
     {
-        public const ushort CurrentSchemaVersion = 3;
+        public const ushort CurrentSchemaVersion = 4;
 
         /// <summary>
         /// Fixed capture capacity for concurrently-tracked deployed entities. A pack
@@ -31,6 +31,20 @@ namespace Tarsiege.Simulation
         /// the §C6 layout stays arithmetic.
         /// </summary>
         public const int MaxDeployedEntities = 8;
+
+        /// <summary>
+        /// C5 milestone 5. Fixed capture capacity for one shooter's in-flight projectiles,
+        /// mirroring <see cref="MaxDeployedEntities"/>: a fixed ceiling is what makes the
+        /// codec's byte size a constant, and a constant byte size is what the R19
+        /// size-arithmetic rule can check.
+        ///
+        /// <para>THE SET OF LIVE PROJECTILES IS ITSELF STATE. A rollback that restores
+        /// three rockets' positions into a world that currently holds four has restored
+        /// nothing, so the count and the identities are captured here beside the counter
+        /// that minted them — the same argument, and the same struct, as the deployables
+        /// above (PROJECTILE_COLLECTION_CAPTURE.md §1).</para>
+        /// </summary>
+        public const int MaxProjectilesPerOwner = 32;
 
         /// <summary>Equipped pack's stable content ID, or 0 for "none equipped".</summary>
         [SimField(SimFieldClass.SimState)] public uint EquippedPack;
@@ -79,6 +93,31 @@ namespace Tarsiege.Simulation
         /// over-cap eviction removes the head). Null is the canonical empty list.
         /// </summary>
         [SimField(SimFieldClass.SimState)] public ulong[] DeployedEntities;
+
+        /// <summary>
+        /// Per-owner projectile counter feeding <see cref="ProjectileEventIdentity"/>.
+        /// It is the launch sequence a projectile carries for its whole life, so a
+        /// replayed shot re-derives the identical entity id and request sequence and the
+        /// lifecycle service dedups the re-execution instead of spawning a twin.
+        /// </summary>
+        [SimField(SimFieldClass.SimState)] public ulong ProjectileSequence;
+
+        /// <summary>Live in-flight projectile count; entries beyond it must be zero.</summary>
+        [SimField(SimFieldClass.SimState)] public byte ProjectileCount;
+
+        /// <summary>
+        /// Durable identities of this shooter's live projectiles, <b>EntityId ASCENDING,
+        /// always</b> — not spawn order, not array order.
+        ///
+        /// <para>Spawn order is the order the shooter fired, which is deterministic for
+        /// one peer and is exactly what a rollback perturbs: replay a tick and a
+        /// projectile that spawned before the rollback can be re-derived after one that
+        /// did not. Sorting by the derived id gives a total order that depends on nothing
+        /// but identity, so two peers holding the same set hash the same bytes. The same
+        /// order governs capture, hashing and the system's tick iteration; they must not
+        /// diverge.</para>
+        /// </summary>
+        [SimField(SimFieldClass.SimState)] public ulong[] ProjectileEntities;
 
         /// <summary>
         /// Default construction is VALID and means "no pack equipped, inactive, no bonus, no
@@ -133,6 +172,30 @@ namespace Tarsiege.Simulation
                         return StateValidationResult.Invalid("pack.duplicate_deployed_entity");
             }
 
+            if (ProjectileCount > MaxProjectilesPerOwner)
+                return StateValidationResult.Invalid("projectile.count_overflow");
+            if (ProjectileCount > 0 &&
+                (ProjectileEntities == null || ProjectileEntities.Length < ProjectileCount))
+                return StateValidationResult.Invalid("projectile.missing_entities");
+            for (int i = 0; i < ProjectileCount; i++)
+            {
+                ulong entity = ProjectileEntities[i];
+                if (entity == 0UL)
+                    return StateValidationResult.Invalid("projectile.zero_entity");
+                // A projectile id is always derived through SimulationSpawnedEntityIds'
+                // namespace, so an id without the bit is a corrupted or foreign capture,
+                // not a projectile.
+                if ((entity & SimulationSpawnedEntityIds.SpawnedNamespace) == 0UL)
+                    return StateValidationResult.Invalid("projectile.entity_not_spawned");
+                for (int j = 0; j < i; j++)
+                    if (ProjectileEntities[j] == entity)
+                        return StateValidationResult.Invalid("projectile.duplicate_entity");
+                // EntityId ascending is the captured order, and it is checkable: a set
+                // written in any other order hashes differently on the peer that sorted.
+                if (i > 0 && ProjectileEntities[i - 1] >= entity)
+                    return StateValidationResult.Invalid("projectile.entities_unordered");
+            }
+
             return StateValidationResult.Valid;
         }
 
@@ -163,6 +226,15 @@ namespace Tarsiege.Simulation
             builder.AppendByte(DeployedCount);
             for (int i = 0; i < DeployedCount; i++)
                 builder.AppendUInt64(DeployedEntities[i]);
+
+            // The projectile section walks the SAME array in the SAME order the codec
+            // writes and the system ticks — EntityId ascending. Three consumers, one
+            // order; a divergence between them is a peer-visible hash difference with no
+            // gameplay cause.
+            builder.AppendUInt64(ProjectileSequence);
+            builder.AppendByte(ProjectileCount);
+            for (int i = 0; i < ProjectileCount; i++)
+                builder.AppendUInt64(ProjectileEntities[i]);
         }
 
         internal static byte PackFlags(in PackControllerState state)
@@ -184,11 +256,17 @@ namespace Tarsiege.Simulation
     {
         public const string ComponentName = "PackController";
 
-        // header + table + pack + cloak + bonus + flags        = 21   (the v2 layout)
-        // + deploySequence + satchel + count + 8 id slots      = 81   (schema v3)
-        public const int ByteSize = SimStateBytes.HeaderSize + 2 + 4 + 8 + 4 + 1 +
-                                    8 + 8 + 1 +
-                                    PackControllerState.MaxDeployedEntities * 8; // 102
+        /// <summary>
+        /// A LITERAL, and it must stay one (R23bis §3): the R19 packed-size cross-check is
+        /// shell arithmetic and aborts on a non-integer with "integer expression expected",
+        /// which is not a wrong answer but NO answer, printed as a pass. The arithmetic
+        /// lives in the comment, where it is still checkable by eye.
+        ///
+        ///   header 2 + table 2 + pack 4 + cloak 8 + bonus 4 + flags 1          =  21  (v2)
+        ///   + deploySequence 8 + satchel 8 + count 1 + 8 id slots (64)         = 102  (v3)
+        ///   + projectileSequence 8 + count 1 + 32 id slots (256)               = 367  (v4)
+        /// </summary>
+        public const int ByteSize = 367;
 
 
         public static byte[] Serialize(in PackControllerState state)
@@ -196,6 +274,9 @@ namespace Tarsiege.Simulation
             if (state.DeployedCount > PackControllerState.MaxDeployedEntities)
                 throw new System.ArgumentException(
                     "Deployed count exceeds the fixed capture capacity.", nameof(state));
+            if (state.ProjectileCount > PackControllerState.MaxProjectilesPerOwner)
+                throw new System.ArgumentException(
+                    "Projectile count exceeds the fixed capture capacity.", nameof(state));
 
             var bytes = new byte[ByteSize];
             int offset = 0;
@@ -211,6 +292,12 @@ namespace Tarsiege.Simulation
             for (int i = 0; i < PackControllerState.MaxDeployedEntities; i++)
                 SimStateBytes.WriteUInt64(bytes, ref offset,
                     i < state.DeployedCount ? state.DeployedEntities[i] : 0UL);
+
+            SimStateBytes.WriteUInt64(bytes, ref offset, state.ProjectileSequence);
+            SimStateBytes.WriteByte(bytes, ref offset, state.ProjectileCount);
+            for (int i = 0; i < PackControllerState.MaxProjectilesPerOwner; i++)
+                SimStateBytes.WriteUInt64(bytes, ref offset,
+                    i < state.ProjectileCount ? state.ProjectileEntities[i] : 0UL);
             SimStateBytes.RequireWritten(offset, ByteSize, ComponentName);
             return bytes;
         }
@@ -242,6 +329,7 @@ namespace Tarsiege.Simulation
             if (state.DeployedCount > PackControllerState.MaxDeployedEntities)
                 throw new System.ArgumentException(
                     "Deployed count exceeds the fixed capture capacity.", nameof(bytes));
+
             state.DeployedEntities = state.DeployedCount > 0
                 ? new ulong[state.DeployedCount]
                 : null;
@@ -258,6 +346,31 @@ namespace Tarsiege.Simulation
                     // shorter list — reject rather than guess.
                     throw new System.ArgumentException(
                         "Deployed-entity padding must be zero.", nameof(bytes));
+                }
+            }
+
+            state.ProjectileSequence = SimStateBytes.ReadUInt64(bytes, ref offset);
+            state.ProjectileCount = SimStateBytes.ReadByte(bytes, ref offset);
+            if (state.ProjectileCount > PackControllerState.MaxProjectilesPerOwner)
+                throw new System.ArgumentException(
+                    "Projectile count exceeds the fixed capture capacity.", nameof(bytes));
+            state.ProjectileEntities = state.ProjectileCount > 0
+                ? new ulong[state.ProjectileCount]
+                : null;
+            for (int i = 0; i < PackControllerState.MaxProjectilesPerOwner; i++)
+            {
+                ulong entity = SimStateBytes.ReadUInt64(bytes, ref offset);
+                if (i < state.ProjectileCount)
+                {
+                    state.ProjectileEntities[i] = entity;
+                }
+                else if (entity != 0UL)
+                {
+                    // The landed pack.deployed_overflow discipline, one section over: a
+                    // non-zero tail is a corrupt or hand-built payload, never a shorter
+                    // list, because a sentinel is a value some future id could hold.
+                    throw new System.ArgumentException(
+                        "Projectile-entity padding must be zero.", nameof(bytes));
                 }
             }
             return state;

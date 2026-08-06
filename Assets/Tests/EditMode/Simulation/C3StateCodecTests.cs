@@ -136,7 +136,11 @@ namespace Tarsiege.Tests
                 PackControllerStateCodec.Serialize(expected));
             Assert.That(actual.Validate().IsValid, Is.True);
             Assert.That(ExactHash(actual), Is.EqualTo(ExactHash(expected)));
-            Assert.That(PackControllerStateCodec.ByteSize, Is.EqualTo(102));
+            // 102 through schema v3; 367 since C5 milestone 5 added the per-shooter
+            // projectile section (sequence 8 + count 1 + 32 id slots). The number is
+            // updated here in the same change that moved it, because a size const that
+            // no test pins is a size const that can drift.
+            Assert.That(PackControllerStateCodec.ByteSize, Is.EqualTo(367));
         }
 
         [Test]

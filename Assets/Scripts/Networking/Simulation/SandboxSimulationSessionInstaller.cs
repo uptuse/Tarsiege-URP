@@ -172,10 +172,17 @@ namespace Tarsiege.Networking
 
             SimulationContentManifest manifest = CanonicalManifestSource.Build();
 
+            // The lifecycle backend's content catalog: pack/weapon deployables (C4 item 6)
+            // plus, since C5 milestone 5, every migrated projectile weapon's prefab keyed
+            // by that weapon's protocol id. One catalog, because one backend spawns both
+            // and a second registry would be a second place for a content id to be wrong.
+            Dictionary<uint, GameObject> content = PackDeployableCatalog.Build();
+            ProjectileCatalog.AddTo(content);
+
             var backend = PooledEntityLifecycleBackend.FromNetworkPrefabs(
                 manager,
                 CommittedEventProtocol.MaxLifecycleJournalEntries,
-                (IReadOnlyDictionary<uint, GameObject>)PackDeployableCatalog.Build());
+                (IReadOnlyDictionary<uint, GameObject>)content);
 
             SimulationSessionCapabilities capabilities =
                 SessionCapabilitiesInstaller.Build(

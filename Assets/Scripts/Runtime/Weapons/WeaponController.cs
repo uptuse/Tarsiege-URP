@@ -280,6 +280,13 @@ public void SetLoadout(List<WeaponDefinition> defs)
 
 public void StepWeaponsAndActions(in SimTime time)
         {
+            // Stamped before any branch can fire: every FireContext built during this step
+            // carries THIS tick, so a projectile's SpawnTick, its lifecycle request tick
+            // and its absolute ExpiryTick all come from one value read once.
+            _stepTick = time.Tick.Value;
+            _stepTickRate = time.TickRate;
+            if (_packs == null) _packs = GetComponent<PackController>();
+
             WeaponDefinition def = Current;
             float dt = (float)time.TickSeconds;
 
@@ -562,9 +569,30 @@ bool TryFire(WeaponDefinition def, uint ammoTypeRaw)
                 owner = _owner,
                 lockTarget = _missileLock != null ? _missileLock.LockedTarget : null,
                 energyPool = _energy,
-                spreadDegrees = hs != null ? CurrentSpreadDegrees : 0f
+                spreadDegrees = hs != null ? CurrentSpreadDegrees : 0f,
+
+                // C5 milestone 5 — the bound seam. All four come from the tick that is
+                // executing right now (_stepTick / _stepTickRate, stamped at the top of
+                // StepWeaponsAndActions) and from the shooter's own projectile owner. When
+                // there is no PackController, or it was never bound, shooterEntity stays 0
+                // and every projectile this context fires takes the legacy path.
+                shooterEntity = _packs != null ? _packs.OwnerEntity.Value : 0UL,
+                simTick = _stepTick,
+                tickRate = _stepTickRate,
+                projectileOwner = _packs
             };
         }
+
+        /// <summary>
+        /// The EXECUTING authoritative tick, stamped once per step. It is
+        /// <c>SimTime.Tick</c> from the pipeline's context — NOT the host's committed
+        /// <c>CurrentTick</c>, which is still the previous tick while the pipeline runs,
+        /// and not <c>SimTickScope</c>, which is a diagnostic.
+        /// </summary>
+        [SimField(SimFieldClass.TickScratch)]
+        ulong _stepTick;
+        [SimField(SimFieldClass.TickScratch)]
+        ushort _stepTickRate;
 
         // --- Beam line ---
 

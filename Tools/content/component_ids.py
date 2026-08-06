@@ -60,6 +60,7 @@ def scan_registry(root):
     collisions = []
     adapters = []
     expected_count = None
+    composed = set()
     for path in cs_files(root):
         rel = os.path.relpath(path, root)
         with open(path, encoding="utf-8", errors="replace") as fh:
@@ -68,6 +69,13 @@ def scan_registry(root):
             m = re.search(r"ExpectedAdapterCount\s*=\s*(\d+)", text)
             if m:
                 expected_count = int(m.group(1))
+            # The count belongs to the SET, so it is compared against the adapters the
+            # set COMPOSES, not against every adapter in the tree. Before C5 milestone 5
+            # those were the same list; a projectile is a spawned entity with no slot in
+            # a sealed per-avatar layout, so its adapter exists without being registered
+            # here — and a tree-wide count would have demanded the set claim an adapter
+            # it must not build.
+            composed = set(re.findall(r"new\s+(\w+StateAdapter)\s*\(", text))
             continue
         if "IComponentStateAdapter" in text and rel.endswith("StateAdapter.cs"):
             adapters.append(rel)
@@ -83,15 +91,16 @@ def scan_registry(root):
     for c in collisions:
         findings.append("ComponentTypeId %d assigned in both %s"
                         % (c["id"], " and ".join(c["files"])))
-    if expected_count is not None and len(adapters) != expected_count:
+    if expected_count is not None and len(composed) != expected_count:
         findings.append(
-            "AvatarStateAdapterSet.ExpectedAdapterCount=%d but %d *StateAdapter.cs "
-            "files found — update the set (and the count) together"
-            % (expected_count, len(adapters)))
+            "AvatarStateAdapterSet.ExpectedAdapterCount=%d but the set composes %d "
+            "adapters (%s) — update the set (and the count) together"
+            % (expected_count, len(composed), ", ".join(sorted(composed)) or "none"))
     next_free = (max(assignments) + 1) if assignments else 1
     return {
         "assignments": {str(k): v for k, v in sorted(assignments.items())},
         "adapters_found": sorted(adapters),
+        "adapters_composed_by_set": sorted(composed),
         "expected_adapter_count": expected_count,
         "next_free_id": next_free,
         "findings": findings,
@@ -112,9 +121,22 @@ def scan_doctor(root):
         if not RE_SIMSTATE.search(text):
             continue
         stripped = re.sub(r"//[^\n]*", "", text)
-        m = RE_CLASS.search(stripped)
-        cls = m.group(1) if m else os.path.basename(rel)[:-3]
-        simstate_classes[cls] = rel
+        # Bind each SimState field to its ENCLOSING class — the nearest class
+        # declaration ABOVE it — not to the first class in the file. One file
+        # can hold several types (Projectile.cs holds two static helpers before
+        # the MonoBehaviour), and attributing the field to whichever type was
+        # declared first names a class that has no state and misses the one
+        # that does.
+        decls = [(m.start(), m.group(1)) for m in RE_CLASS.finditer(stripped)]
+        fallback = os.path.basename(rel)[:-3]
+        for hit in RE_SIMSTATE.finditer(stripped):
+            cls = fallback
+            for pos, name in decls:
+                if pos < hit.start():
+                    cls = name
+                else:
+                    break
+            simstate_classes[cls] = rel
     missing = {cls: rel for cls, rel in sorted(simstate_classes.items())
                if cls not in adapter_targets and cls not in DOCTOR_EXEMPT
                # Pure-simulation state structs are captured by their owning
@@ -151,9 +173,24 @@ def self_test():
         put("Foo.cs",
             "class Foo {\n  [SimField(SimFieldClass.SimState)] int x;\n}")
 
+        # The set claims THREE adapters and composes two. An extra *StateAdapter.cs
+        # in the tree that the set does not compose (BarStateAdapter here, standing in
+        # for ProjectileStateAdapter) must NOT be counted against it — that is the C5
+        # milestone-5 widening, and without it a spawned-entity adapter would force the
+        # avatar set to claim a slot it must not build.
+        put("XStateAdapterSet.cs",
+            "class XStateAdapterSet {\n"
+            "  public const int ExpectedAdapterCount = 3;\n"
+            "  static void Build() { var a = new FooStateAdapter(f);"
+            " var b = new QuxStateAdapter(q); }\n}")
+
         reg = scan_registry(tmp)
         if not any("assigned in both" in f for f in reg["findings"]):
             failures.append("collision not detected: %r" % reg["findings"])
+        if not any("composes 2 adapters" in f for f in reg["findings"]):
+            failures.append("set/count drift not detected: %r" % reg["findings"])
+        if "BarStateAdapter" in reg["adapters_composed_by_set"]:
+            failures.append("an uncomposed tree adapter was counted against the set")
         doc = scan_doctor(tmp)
         if "Baz" not in doc["missing_adapters"]:
             failures.append("missing adapter for Baz not detected: %r" % doc)

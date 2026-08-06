@@ -1,5 +1,7 @@
 using System;
+using Tarsiege.Simulation;
 using UnityEngine;
+using EntityId = Tarsiege.Simulation.EntityId;
 
 namespace Tarsiege
 {
@@ -73,6 +75,13 @@ namespace Tarsiege
             // THE Tribes line: projectiles inherit shooter velocity.
             Vector3 velocity = dir * muzzleSpeed + ctx.shooterVelocity * inheritFactor;
 
+            // C5 milestone 5. With a bound session AND a shooter that owns a projectile
+            // collection, the shot becomes simulation state: a derived bit-50 entity, a
+            // lifecycle spawn, and an absolute expiry tick. Every other composition —
+            // unbound fixtures, turrets, vehicles, the homing missile (F7, not migrated) —
+            // falls through to the pre-C5 pooled path below, unchanged.
+            if (TryFireBound(ctx, velocity, dir)) return;
+
             GameObject go = ObjectPool.Rent(prefab, ctx.origin, Quaternion.LookRotation(dir));
             if (go == null) return;
 
@@ -89,6 +98,46 @@ namespace Tarsiege
                 if (projectile == null) projectile = go.AddComponent<Projectile>();
                 projectile.Launch(this, ctx, velocity);
             }
+        }
+
+        /// <summary>
+        /// The bound branch. Returns true when the shot became simulation state, false
+        /// when this composition has no deterministic path and the caller must take the
+        /// legacy one.
+        ///
+        /// <para><b>NEVER Instantiate OR STEP LEGACY INSIDE A BOUND SESSION</b> — the
+        /// established branch discipline. Every condition below is a fact about the
+        /// COMPOSITION, not a preference: no shooter entity means nothing to derive
+        /// identity from, no projectile owner means nothing to capture the set, an unbound
+        /// lifecycle means nothing to spawn through, and a homing weapon is F7's, not
+        /// this milestone's. Any one of them false and the legacy path is not a fallback,
+        /// it is the only correct path.</para>
+        /// </summary>
+        bool TryFireBound(in FireContext ctx, Vector3 velocity, Vector3 dir)
+        {
+            if (ctx.shooterEntity == 0UL || ctx.projectileOwner == null) return false;
+            if (!ProjectileCatalog.IsMigrated(this)) return false;
+            if (!ctx.projectileOwner.HasBoundProjectileLifecycle) return false;
+            if (!WeaponTypeIds.TryFromLegacyWeaponId(weaponId, out StableContentId content))
+                return false;
+
+            if (!ctx.projectileOwner.TrySpawnBoundProjectile(
+                    content.Value,
+                    0,                      // pellet 0: this weapon class fires one body per shot
+                    ctx.simTick,
+                    ctx.origin,
+                    Quaternion.LookRotation(dir),
+                    out GameObject instance,
+                    out EntityId entity,
+                    out ulong launchSequence))
+                return true;    // refused BY NAME — a refused shot is not a legacy shot
+
+            var projectile = instance.GetComponent<Projectile>();
+            if (projectile == null) projectile = instance.AddComponent<Projectile>();
+            projectile.LaunchBound(
+                this, ctx, velocity, entity, launchSequence, 0, content.Value,
+                ctx.projectileOwner);
+            return true;
         }
     }
 }

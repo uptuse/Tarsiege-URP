@@ -71,6 +71,37 @@ namespace Tarsiege
         [SimField(SimFieldClass.SimState)]
         ulong _deploySequence;
 
+        /// <summary>
+        /// One in-flight projectile this shooter owns. C5 milestone 5 — the per-shooter
+        /// answer from PROJECTILE_COLLECTION_CAPTURE.md §1, and it is the same shape as
+        /// <see cref="DeployedEntry"/> one section up on purpose: the set of live
+        /// projectiles is state, it is minted by a counter this component already owns,
+        /// and it must be restored together with that counter.
+        /// </summary>
+        struct ProjectileEntry
+        {
+            [SimField(SimFieldClass.SimState)] public ulong Entity;
+            [SimField(SimFieldClass.SimState)] public uint ContentRaw;
+            [SimField(SimFieldClass.SimState)] public Projectile Instance;
+        }
+
+        /// <summary>
+        /// Live projectiles, maintained <b>EntityId ASCENDING</b>. Capture writes this
+        /// array, the exact hash walks it, and <c>ProjectileSystem</c> ticks it — three
+        /// readers of one list, which is why they cannot disagree about order.
+        /// </summary>
+        [SimField(SimFieldClass.SimState)]
+        readonly List<ProjectileEntry> _projectiles = new List<ProjectileEntry>();
+
+        /// <summary>
+        /// The launch-sequence counter. It plays for projectiles exactly the role
+        /// <see cref="_deploySequence"/> plays for deployables: it is the number the
+        /// entity id and the request sequence are derived FROM, so restoring it is what
+        /// makes a replayed shot re-derive the identity the original spent.
+        /// </summary>
+        [SimField(SimFieldClass.SimState)]
+        ulong _projectileSequence;
+
         [SimField(SimFieldClass.SimConfig)]
         IEntityLifecycle _entityLifecycle;
         [SimField(SimFieldClass.SimConfig)]
@@ -378,6 +409,7 @@ static PackDefinition ResolvePackDefinition(uint rawId)
         public PackControllerState CaptureSimulationState()
         {
             PruneDeadDeployables();
+            PruneDeadProjectiles();
             RequireIdentityForLiveDeployables("capture");
 
             var state = new PackControllerState
@@ -390,13 +422,24 @@ static PackDefinition ResolvePackDefinition(uint rawId)
                 TableVersion = PackTypeIds.TableVersion,
                 DeploySequence = _deploySequence,
                 SatchelEntity = _satchelEntity,
-                DeployedCount = (byte)_deployed.Count
+                DeployedCount = (byte)_deployed.Count,
+                ProjectileSequence = _projectileSequence,
+                ProjectileCount = (byte)_projectiles.Count
             };
             if (_deployed.Count > 0)
             {
                 state.DeployedEntities = new ulong[_deployed.Count];
                 for (int i = 0; i < _deployed.Count; i++)
                     state.DeployedEntities[i] = _deployed[i].Entity;
+            }
+            if (_projectiles.Count > 0)
+            {
+                // The list is maintained EntityId-ascending, so this copy IS the canonical
+                // order rather than a sort applied at capture time — which is the property
+                // that lets the tick walk and the hash walk read the same array.
+                state.ProjectileEntities = new ulong[_projectiles.Count];
+                for (int i = 0; i < _projectiles.Count; i++)
+                    state.ProjectileEntities[i] = _projectiles[i].Entity;
             }
             return state;
         }
@@ -405,6 +448,7 @@ static PackDefinition ResolvePackDefinition(uint rawId)
 public void RestoreSimulationState(in PackControllerState state)
         {
             PruneDeadDeployables();
+            PruneDeadProjectiles();
             RequireIdentityForLiveDeployables("restore");
             StateValidationResult validation = state.Validate();
             if (!validation.IsValid)
@@ -412,6 +456,7 @@ public void RestoreSimulationState(in PackControllerState state)
                     $"Invalid pack state: {validation.Code}", nameof(state));
 
             RestoreDeployables(state);
+            RestoreProjectiles(state);
 
             PackDefinition definition =
                 ResolvePackDefinition(state.EquippedPack);
@@ -770,6 +815,290 @@ public void RestoreSimulationState(in PackControllerState state)
             instance = component.gameObject;
             content = resolved.ContentId.Value;
             return true;
+        }
+
+        // ------------------------------------------------ Projectiles (C5 milestone 5)
+
+        /// <summary>
+        /// True once this controller can mint projectile identity. A projectile weapon
+        /// asks this before it decides whether it may take the deterministic path; a false
+        /// here is what keeps an unbound composition on the legacy MonoBehaviour driver.
+        /// </summary>
+        public bool HasBoundProjectileLifecycle => _entityLifecycle != null;
+
+        /// <summary>
+        /// The shooter's durable entity id, or default (Value 0) when unbound. Read by
+        /// <c>WeaponController</c> to fill the <c>FireContext</c> bound seam — the id is
+        /// installed here by <see cref="BindEntityLifecycle"/>, so there is one place it
+        /// enters the avatar and one place it is read from.
+        /// </summary>
+        public EntityId OwnerEntity => _ownerEntity;
+
+        /// <summary>
+        /// The one bound projectile spawn. Consumes the next number in THIS shooter's
+        /// launch sequence, derives the entity and the request sequence from it through
+        /// <see cref="ProjectileEventIdentity"/> (salts 4 and 5, which exist precisely so
+        /// a rocket and a mine from one owner on one tick cannot collide), and asks the
+        /// lifecycle service.
+        ///
+        /// <para>Byte-for-byte the shape <see cref="TrySpawnBound"/> uses for deployables.
+        /// C5 adds a caller, not a mechanism.</para>
+        /// </summary>
+        public bool TrySpawnBoundProjectile(
+            uint contentValue,
+            ushort pelletIndex,
+            ulong tick,
+            Vector3 position,
+            Quaternion rotation,
+            out GameObject instance,
+            out EntityId entity,
+            out ulong launchSequence)
+        {
+            instance = null;
+            entity = default;
+            launchSequence = 0UL;
+
+            if (contentValue == 0U)
+                throw new ArgumentOutOfRangeException(nameof(contentValue));
+            if (_entityLifecycle == null)
+                throw new InvalidOperationException(
+                    "PackController.TrySpawnBoundProjectile needs a bound entity lifecycle; " +
+                    "check HasBoundProjectileLifecycle before calling it.");
+
+            if (_projectiles.Count >= PackControllerState.MaxProjectilesPerOwner)
+            {
+                // The capture capacity is a protocol constant, so exceeding it is not a
+                // "drop the oldest" decision a shooter may make locally — the oldest
+                // projectile is live on the other peer too. Refuse the SHOT by name and
+                // let the diagnostic say so; a silently dropped rocket is a divergence.
+                Debug.LogWarning(
+                    "[PackController] Projectile refused: this shooter already holds " +
+                    PackControllerState.MaxProjectilesPerOwner + " in flight.");
+                return false;
+            }
+
+            _projectileSequence++;
+            EntityId derived = ProjectileEventIdentity.DeriveProjectile(
+                _ownerEntity, _projectileSequence, pelletIndex);
+            EntityLifecycleResult applied = _entityLifecycle.Apply(
+                new EntityLifecycleRequest(
+                    EntityLifecycleKind.Spawn,
+                    derived,
+                    null,
+                    new StableContentId(contentValue),
+                    new SimTick(tick),
+                    ProjectileEventIdentity.DeriveRequestSequence(
+                        _ownerEntity, _projectileSequence, pelletIndex, tick)));
+            if (!applied.Applied && !applied.WasDuplicate)
+            {
+                Debug.LogWarning(
+                    $"[PackController] Projectile spawn refused: {applied.RejectionCode}");
+                return false;
+            }
+
+            if (!_instanceResolver.TryResolve(
+                    derived, out IEntityLifecycleInstance resolved) ||
+                !(resolved is Component component))
+            {
+                // A DUPLICATE REQUEST WHOSE ENTITY IS GONE is a real, reachable state and
+                // not a broken composition: the lifecycle service keys idempotence on the
+                // request sequence alone, so once (owner, sequence, pellet, tick) has been
+                // spent, re-issuing it after the entity was despawned is swallowed as a
+                // duplicate and nothing is spawned. That is exactly what a rollback across
+                // this shot then a replay of the same tick produces. Refuse by name — the
+                // shot is lost, and a lost shot that says so is recoverable where a
+                // thrown composition error is a latched fatal.
+                if (applied.WasDuplicate)
+                {
+                    Debug.LogWarning(
+                        "[PackController] Projectile refused: projectile.request_already_spent " +
+                        $"(entity {derived.Value}, sequence {_projectileSequence}, tick {tick}).");
+                    return false;
+                }
+
+                throw new InvalidOperationException(
+                    "A spawned projectile has no resolvable lifecycle instance; " +
+                    "the session composition is broken.");
+            }
+
+            GameObject go = component.gameObject;
+            go.transform.SetPositionAndRotation(position, rotation);
+
+            var projectile = go.GetComponent<Projectile>();
+            if (projectile == null) projectile = go.AddComponent<Projectile>();
+
+            TrackProjectile(derived.Value, contentValue, projectile);
+
+            instance = go;
+            entity = derived;
+            launchSequence = _projectileSequence;
+            return true;
+        }
+
+        /// <summary>Inserts at the EntityId-ascending position. Order is the capture contract.</summary>
+        void TrackProjectile(ulong entity, uint content, Projectile instance)
+        {
+            var entry = new ProjectileEntry
+            {
+                Entity = entity,
+                ContentRaw = content,
+                Instance = instance
+            };
+            int at = _projectiles.Count;
+            for (int i = 0; i < _projectiles.Count; i++)
+            {
+                if (_projectiles[i].Entity <= entity) continue;
+                at = i;
+                break;
+            }
+            _projectiles.Insert(at, entry);
+        }
+
+        /// <summary>
+        /// Ends one projectile's life through the lifecycle service and drops it from the
+        /// tracked set. Called by the projectile itself when it detonates or expires, and
+        /// by <see cref="RestoreProjectiles"/> for a rollback across a spawn.
+        /// </summary>
+        public void ReleaseProjectile(ulong entity)
+        {
+            for (int i = 0; i < _projectiles.Count; i++)
+            {
+                if (_projectiles[i].Entity != entity) continue;
+                ProjectileEntry entry = _projectiles[i];
+                _projectiles.RemoveAt(i);
+                DespawnProjectileInstance(entry);
+                return;
+            }
+        }
+
+        void DespawnProjectileInstance(in ProjectileEntry entry)
+        {
+            if (entry.Entity != 0UL && _entityLifecycle != null && entry.ContentRaw != 0U)
+            {
+                // Despawn consumes a FRESH sequence number, exactly as the deployable
+                // despawn does: a request that reused the spawn's sequence would be
+                // swallowed as a duplicate by the lifecycle service, which keys idempotence
+                // on the sequence alone.
+                _projectileSequence++;
+                EntityLifecycleResult result = _entityLifecycle.Apply(
+                    new EntityLifecycleRequest(
+                        EntityLifecycleKind.Despawn,
+                        new EntityId(entry.Entity),
+                        null,
+                        new StableContentId(entry.ContentRaw),
+                        new SimTick(_lastSimTick),
+                        ProjectileEventIdentity.DeriveRequestSequence(
+                            _ownerEntity, _projectileSequence, 0, _lastSimTick)));
+                if (!result.Applied && !result.WasDuplicate &&
+                    result.RejectionCode != "lifecycle.entity_not_active")
+                    throw new InvalidOperationException(
+                        $"Projectile despawn refused: {result.RejectionCode}");
+                return;
+            }
+
+            if (entry.Instance != null) ObjectPool.Return(entry.Instance.gameObject);
+        }
+
+        /// <summary>
+        /// Steps every live projectile for one authoritative tick, EntityId ascending.
+        /// Returns how many were stepped.
+        ///
+        /// <para>A DEAD SHOOTER'S ROCKETS KEEP FLYING. This is not gated on the avatar
+        /// being active, unlike the weapons and packs one stage earlier: a rocket already
+        /// in the air is not the shooter's to recall, and stopping it on their death would
+        /// be a gameplay change wearing a lifecycle costume.</para>
+        ///
+        /// <para>The walk is BACKWARDS over a snapshot of the count because a projectile
+        /// may remove itself mid-step (detonation despawns it) — and, through
+        /// <c>Health.Died</c>, may remove OTHERS: a chain-reacting blast can despawn a
+        /// second projectile inside the first's <c>StepBoundTick</c>. Re-reading the list
+        /// each iteration and matching by entity id rather than by index is what makes
+        /// that safe instead of an index that silently skips a rocket.</para>
+        /// </summary>
+        public int StepProjectiles(in SimTime time)
+        {
+            if (_projectiles.Count == 0) return 0;
+            _lastSimTick = time.Tick.Value;
+
+            // A stable copy of the identities to step, taken in the captured order. The
+            // live list is what the step mutates.
+            int count = _projectiles.Count;
+            var pending = new ulong[count];
+            for (int i = 0; i < count; i++) pending[i] = _projectiles[i].Entity;
+
+            int stepped = 0;
+            for (int i = 0; i < pending.Length; i++)
+            {
+                Projectile projectile = FindProjectile(pending[i]);
+                if (projectile == null) continue;
+                stepped++;
+                if (!projectile.StepBoundTick(time)) ReleaseProjectile(pending[i]);
+            }
+            return stepped;
+        }
+
+        Projectile FindProjectile(ulong entity)
+        {
+            for (int i = 0; i < _projectiles.Count; i++)
+                if (_projectiles[i].Entity == entity)
+                    return _projectiles[i].Instance;
+            return null;
+        }
+
+        void PruneDeadProjectiles()
+        {
+            for (int i = _projectiles.Count - 1; i >= 0; i--)
+                if (_projectiles[i].Instance == null) _projectiles.RemoveAt(i);
+        }
+
+        /// <summary>
+        /// Rebuilds the tracked projectile set from restored identities.
+        ///
+        /// <para><b>RECONCILE BEFORE THE COUNTER RESETS</b> — the landed
+        /// <see cref="RestoreDeployables"/> rule, and the same trap: the despawn requests
+        /// below consume LIVE sequence numbers, so they can never re-derive a request the
+        /// original spawns already spent. Reset the counter first and a despawn request
+        /// re-derives a sequence a spawn already used; the lifecycle service keys
+        /// idempotence on the sequence alone and swallows it, leaving a projectile that is
+        /// live in the world and absent from every snapshot.</para>
+        ///
+        /// <para>A ROLLED-BACK PROJECTILE UN-SPAWNS. It is cancelled rather than
+        /// detonated: on the timeline being replayed it was never fired, so it must deal
+        /// no damage and play no cue on its way out.</para>
+        /// </summary>
+        void RestoreProjectiles(in PackControllerState state)
+        {
+            for (int i = _projectiles.Count - 1; i >= 0; i--)
+            {
+                ProjectileEntry live = _projectiles[i];
+                if (live.Entity == 0UL) continue;
+                bool retained = false;
+                for (int j = 0; j < state.ProjectileCount && !retained; j++)
+                    retained = state.ProjectileEntities[j] == live.Entity;
+                if (retained) continue;
+                _projectiles.RemoveAt(i);
+                if (live.Instance != null) live.Instance.CancelBound();
+                DespawnProjectileInstance(live);
+            }
+
+            _projectileSequence = state.ProjectileSequence;
+
+            _projectiles.Clear();
+            for (int i = 0; i < state.ProjectileCount; i++)
+            {
+                ulong entity = state.ProjectileEntities[i];
+                if (!TryResolveDeployed(entity,
+                        out GameObject instance, out uint content))
+                    continue;   // despawned between capture and restore — normal, not an error
+                var projectile = instance.GetComponent<Projectile>();
+                if (projectile == null) continue;
+                _projectiles.Add(new ProjectileEntry
+                {
+                    Entity = entity,
+                    ContentRaw = content,
+                    Instance = projectile
+                });
+            }
         }
 
         /// <summary>

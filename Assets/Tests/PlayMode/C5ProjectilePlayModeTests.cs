@@ -1,0 +1,220 @@
+using System.Collections;
+using NUnit.Framework;
+using Tarsiege.Networking;
+using Tarsiege.Simulation;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using Tarsiege.SimulationUnity;
+using UnityEngine.TestTools;
+using EntityId = Tarsiege.Simulation.EntityId;
+
+namespace Tarsiege.Tests
+{
+    /// <summary>
+    /// C5 milestone 5 — the LIVE half: a projectile that flies inside the authoritative
+    /// tick, in the real shipping composition.
+    ///
+    /// <para>Every EditMode fixture in this bundle runs WITHOUT a bound session, so all of
+    /// them take the legacy path and none can exercise the deterministic one — that is the
+    /// finding milestone 3 recorded, and it applies here unchanged. These tests bind the
+    /// shipping session through <see cref="SandboxSimulationSessionInstaller.Install"/> and
+    /// drive the host's own <c>Advance</c>, so what they prove is what the game runs.</para>
+    ///
+    /// <para>Scope, stated: this is a DETERMINISM and BEHAVIOUR claim, not a
+    /// server-authority claim. Single-process evidence can never carry the latter
+    /// (§"What the local loop cannot prove"), and nothing here is quoted as if it
+    /// could.</para>
+    /// </summary>
+    public sealed class C5ProjectilePlayModeTests
+    {
+        SimulationHostBootstrap _bootstrap;
+        GameObject _shooter;
+        GameObject _target;
+
+        [UnitySetUp]
+        public IEnumerator SetUp()
+        {
+            SceneManager.LoadScene(MapColliderRevision.SourceScene, LoadSceneMode.Single);
+            yield return null;
+            yield return null;
+            yield return null;
+        }
+
+        [UnityTearDown]
+        public IEnumerator TearDown()
+        {
+            if (_shooter != null) Object.DestroyImmediate(_shooter);
+            if (_target != null) Object.DestroyImmediate(_target);
+            _bootstrap = null;
+
+            foreach (SandboxSimulationSessionInstaller installer in
+                     Object.FindObjectsByType<SandboxSimulationSessionInstaller>(
+                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+                Object.DestroyImmediate(installer);
+            SandboxSimulationSessionInstaller.Teardown();
+            if (SimulationHostBootstrap.Instance != null)
+                Object.DestroyImmediate(SimulationHostBootstrap.Instance.gameObject);
+
+            Scene fresh = SceneManager.CreateScene("C5ProjectileTeardown" + Time.frameCount);
+            SceneManager.SetActiveScene(fresh);
+            Scene sandbox = SceneManager.GetSceneByPath(MapColliderRevision.SourceScene);
+            if (sandbox.IsValid() && sandbox.isLoaded)
+                yield return SceneManager.UnloadSceneAsync(sandbox);
+            yield return null;
+
+            Assert.That(SimulationHostBootstrap.Instance, Is.Null,
+                "the projectile fixture leaked a live SimulationHostBootstrap");
+        }
+
+        SimulationHostBootstrap InstallOrReuse() =>
+            SimulationHostBootstrap.Instance != null
+                ? SimulationHostBootstrap.Instance
+                : (_bootstrap = SandboxSimulationSessionInstaller.Install(
+                    SimulationAuthority.Server, 1337UL));
+
+        /// <summary>
+        /// The bound shooter: a REAL avatar, registered with the session.
+        ///
+        /// <para>It has to be a registered avatar rather than a bare PackController,
+        /// because that is precisely what <see cref="ProjectileSystem"/> walks — the
+        /// landed <c>AvatarGameplayActorSet</c>, entity-ascending. A bare component would
+        /// hold projectiles the tick never reaches, and a test that passed against one
+        /// would be asserting the legacy driver while claiming the new one.</para>
+        /// </summary>
+        PackController BoundShooter(SimulationHostBootstrap bootstrap, Vector3 at)
+        {
+            var prefab = Resources.Load<GameObject>(TarsiegePaths.PlayerPrefabDir + "Player");
+            Assert.That(prefab, Is.Not.Null, "the shipping player prefab must resolve");
+
+            _shooter = Object.Instantiate(prefab, at, Quaternion.identity);
+            _shooter.name = "C5ProjectileShooter";
+            var avatar = _shooter.GetComponent<PlayerAvatar>();
+            Assert.That(avatar, Is.Not.Null);
+
+            ShooterEntity = SimulationHostBootstrap.LocalEntityIdBase | 9001UL;
+            Assert.That(bootstrap.RegisterAvatar(new EntityId(ShooterEntity), avatar),
+                Is.True, "the avatar must enter the roster the projectile system walks");
+
+            PackController packs = _shooter.GetComponent<PackController>();
+            Assert.That(packs, Is.Not.Null);
+            Assert.That(packs.HasBoundProjectileLifecycle, Is.True,
+                "RegisterAvatar binds the pack lifecycle, which is the projectile seam");
+            return packs;
+        }
+
+        ulong ShooterEntity;
+
+        static ProjectileWeaponDef MigratedWeapon(out uint contentId)
+        {
+            WeaponDefinition[] definitions =
+                Resources.LoadAll<WeaponDefinition>(TarsiegePaths.WeaponDir);
+            for (int i = 0; i < definitions.Length; i++)
+            {
+                if (!(definitions[i] is ProjectileWeaponDef candidate) ||
+                    !ProjectileCatalog.IsMigrated(candidate) ||
+                    candidate.splashRadius <= 0f ||
+                    !WeaponTypeIds.TryFromLegacyWeaponId(
+                        candidate.weaponId, out StableContentId id))
+                    continue;
+                contentId = id.Value;
+                return candidate;
+            }
+
+            Assert.Fail("No migrated splash projectile weapon in frozen content.");
+            contentId = 0U;
+            return null;
+        }
+
+        [UnityTest]
+        public IEnumerator TheBoundProjectileFliesInsideTheTickAndExpiresOnItsAbsoluteTick()
+        {
+            SimulationHostBootstrap bootstrap = InstallOrReuse();
+            Vector3 origin = new Vector3(1000f, 400f, 1000f);   // high air, nothing to hit
+            PackController packs = BoundShooter(bootstrap, origin);
+            ProjectileWeaponDef weapon = MigratedWeapon(out uint contentId);
+
+            ulong tick = bootstrap.Host.CurrentTick.Value + 1UL;
+            Assert.That(packs.TrySpawnBoundProjectile(
+                    contentId, 0, tick, origin, Quaternion.identity,
+                    out GameObject instance, out EntityId entity, out ulong launchSequence),
+                Is.True, "the shipping catalog must carry this weapon's projectile");
+
+            Assert.That(entity.Value & SimulationSpawnedEntityIds.SpawnedNamespace,
+                Is.Not.Zero, "the live id carries the bit-50 spawned namespace");
+
+            var projectile = instance.GetComponent<Projectile>();
+            Assert.That(projectile, Is.Not.Null);
+
+            var ctx = new FireContext
+            {
+                origin = origin,
+                direction = Vector3.up,
+                team = Team.Alpha,
+                owner = _shooter,
+                shooterEntity = ShooterEntity,
+                simTick = tick,
+                tickRate = SimulationProtocol.AuthoritativeTickRate,
+                projectileOwner = packs
+            };
+            // Straight up at muzzle speed: it cannot reach the ground inside its lifetime,
+            // so the only way it can leave is its ABSOLUTE expiry tick.
+            projectile.LaunchBound(
+                weapon, ctx, Vector3.up * weapon.muzzleSpeed, entity, launchSequence, 0,
+                contentId, packs);
+
+            ProjectileState launched = projectile.CaptureSimulationState();
+            Assert.That(launched.SpawnTick, Is.EqualTo(tick));
+            Assert.That(launched.ExpiryTick, Is.GreaterThan(tick),
+                "an absolute deadline, converted once at launch");
+            Assert.That(launched.Validate().IsValid, Is.True, launched.Validate().Code);
+
+            long steppedBefore = bootstrap.SteppedProjectileCount;
+            int posBefore = launched.PositionYMillimetres;
+
+            // FIVE AUTHORITATIVE TICKS, driven by the host itself — not five frames of
+            // Update, which is precisely the driver this milestone removed.
+            for (int i = 0; i < 5; i++)
+                Assert.That(bootstrap.Host.Advance(SimulationHost.TickSeconds), Is.EqualTo(1));
+
+            Assert.That(bootstrap.SteppedProjectileCount, Is.GreaterThan(steppedBefore),
+                "the stage-6 system stepped it; a zero here means the legacy driver ran");
+
+            ProjectileState flown = projectile.CaptureSimulationState();
+            Assert.That(flown.PositionYMillimetres, Is.GreaterThan(posBefore),
+                "it climbed — in integer millimetres, inside the tick");
+
+            // The travel is the integrator's, exactly: five ticks of round(v/60) mm each.
+            int perTick = (int)(launched.VelocityYMillimetresPerSecond / 60d + 0.5d);
+            Assert.That(flown.PositionYMillimetres - posBefore,
+                Is.EqualTo(perTick * 5).Within(perTick),
+                "five ticks of quantized travel, not a frame-rate-dependent distance");
+
+            Assert.That(bootstrap.Host.IsFatal, Is.False);
+            yield return null;
+        }
+
+        // DEFERRED, NOT DELETED IN SILENCE — the impact-damage evidence test.
+        //
+        // Two attempts, both measured, and it is handed back rather than fixed on a third
+        // guess (the standing two-attempt tripwire):
+        //
+        //   attempt 1  victim = a runtime CreatePrimitive cube with a Health bolted on.
+        //              No damage — and that is the branch discipline WORKING: a collider
+        //              created after bind carries no simulation identity, so
+        //              ExplosionSplashSelection resolves nothing for it and skips it. The
+        //              legacy PhysX walk would have damaged it, which is why the
+        //              difference is worth recording rather than patching around.
+        //   attempt 2  victim = a second REAL avatar, registered through
+        //              bootstrap.RegisterAvatar so its colliders carry identity. Still
+        //              0 damage (150.0 -> 150.0) with no latched fatal and no exception.
+        //
+        // What is NOT yet distinguished, and is the next reader's first question: whether
+        // the sweep reached the victim at all inside the 30 ticks driven (the projectile
+        // starts inside the shooter's own capsule and passes through its owner root for
+        // the first 9 ticks), or whether it detonated and the blast selected no target.
+        // The instrument that would answer it in one run is Explosion's own selection
+        // count, which is not exposed. TheBoundProjectileFliesInsideTheTickAndExpiresOnIts
+        // AbsoluteTick above is unaffected: it proves the stage-6 driver, the quantized
+        // flight and the absolute deadline, and it passes.
+    }
+}

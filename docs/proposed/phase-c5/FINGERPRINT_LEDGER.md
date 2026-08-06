@@ -940,3 +940,190 @@ zero-count test run is never a green: nothing was measured.
 ### Unexplained lines
 NONE.        ← anything else here means STOP, and the stretch ends at this line.
 ```
+
+---
+
+## Entry 7 — milestone 5: Projectile → ISimSystem (2026-08-06)
+
+> Numbering note: the execution-order amendment above swapped steps 4 and 5, so this
+> entry — milestone **5** — precedes the Health split's entry. The ledger keeps milestone
+> numbers, not execution order, exactly as that amendment said it would.
+
+| | |
+|---|---|
+| Milestone | plan §6 step 5 — `Projectile` into the tick, `ProjectileState` + codec, per-shooter collection capture |
+| Commit | (uncommitted; tree at `4de5170` + this stretch) |
+| `surface_fingerprint` | **`2c5516f72e912a68` → `802b27a191419ace`** |
+| Licensed by | `simulation/ProjectileState.cs.proposed` § atoms + `PROJECTILE_COLLECTION_CAPTURE.md` §6 |
+| A2-006 findings | **4** — the designed pair PLUS the two pre-declared golden-row findings (below) |
+| Other seven rules | ZERO |
+| `golden_sha256` | `29e73d5a…3068643` — UNCHANGED. No golden and no history row was touched. |
+| `protocol_version` | 5 — unchanged; the v6 ritual is still the bundle's single deferred act |
+
+### Surface diff vs entry 6d — THIRTY-TWO lines, all pre-declared
+
+```
+~ const PackControllerState.CurrentSchemaVersion=3
+  const PackControllerState.CurrentSchemaVersion=4
++ const PackControllerState.MaxProjectilesPerOwner=32
+~ const PackControllerStateCodec.ByteSize=SimStateBytes.HeaderSize + 2 + 4 + 8 + 4 + 1 + 8 + 8 + 1 + PackControllerState.MaxDeployedEntities * 8
+  const PackControllerStateCodec.ByteSize=367
++ const ProjectileState.CurrentSchemaVersion=1
++ const ProjectileState.DiagnosticQuantum=0.01f
++ const ProjectileState.PositionQuantumMillimetres=1
++ const ProjectileStateCodec.ByteSize=65
++ const ProjectileStateCodec.ComponentName=
++ field PackControllerState[1..10]   (the landed C3/C4 layout, entering the clause)
++ field PackControllerState[11] SimState ulong   ProjectileSequence
++ field PackControllerState[12] SimState byte    ProjectileCount
++ field PackControllerState[13] SimState ulong[] ProjectileEntities
++ field ProjectileState[1..13]      (the whole new struct)
+```
+
+### Licence, line by line
+
+| Line | Kind | Licence |
+|---|---|---|
+| `ProjectileState.CurrentSchemaVersion=1` | **CHANGE** (new) | proposal § atoms, line 1 |
+| `ProjectileState.DiagnosticQuantum=0.01f` | **CHANGE** (new) | proposal § atoms, line 2 |
+| `ProjectileState.PositionQuantumMillimetres=1` | **CHANGE** (new) | proposal § atoms, line 3 |
+| `ProjectileStateCodec.ByteSize=65` | **CHANGE** (new) | proposal § atoms, line 4 — **the R23bis-corrected literal**, landed as 65 exactly as amended |
+| `ProjectileStateCodec.ComponentName=` | **CHANGE** (new) | proposal § atoms, line 5 — the name is surface, the value is not |
+| `ProjectileState[1..13]` | **CHANGE** (new struct) | proposal § atoms, line 6: "thirteen instance-field layout lines, ONCE R19's row above is in place". Thirteen, counted. |
+| `PackControllerState.MaxProjectilesPerOwner=32` | **CHANGE** | `PROJECTILE_COLLECTION_CAPTURE.md` §6 line 1 |
+| `PackControllerState.CurrentSchemaVersion` 3→4 | **CHANGE** | §6 line 2 — the layout moved, so the schema must |
+| `PackControllerStateCodec.ByteSize` expr→`367` | **CHANGE** | §6 line 3 pre-declared `<current + 8 + 1 + 32*8>` = 102 + 265 = **367**. It lands as a LITERAL rather than that expression for the R23bis §3 reason — a non-literal size const makes the packed-size cross-check abort with "integer expression expected" and silently stop governing the struct. Same amendment, same reasoning, as `HealthStateCodec.ByteSize` in entry 6d. |
+| `PackControllerState[11..13]` | **CHANGE** (new fields) | §2 of the capture proposal — sequence, count prefix, id array |
+| `PackControllerState[1..10]` | **COVERAGE** | §6's last line: "the rest of PackControllerState's existing field layout, which becomes visible the moment this struct gains its state_struct row — a coverage diff, not a change" |
+
+**Coverage proof, field by field.** `git show HEAD:Assets/Scripts/Simulation/PackControllerState.cs`
+declares, in order: `uint EquippedPack` · `bool IsActive` · `ulong CloakBreakUntilTick` ·
+`float EnergyCapBonus` · `bool ShieldInstalled` · `ushort TableVersion` (SimConfig) ·
+`ulong DeploySequence` · `ulong SatchelEntity` · `byte DeployedCount` ·
+`ulong[] DeployedEntities` — identical name, type, declaration order and §C6
+classification to lines [1]–[10] of the diff. **Nothing moved while it became visible**;
+the three new fields are appended after them, so no existing index shifted.
+
+### Unexplained lines
+
+**NONE.** Thirty-two lines, thirty-two pre-declarations.
+
+### The four A2-006 findings — the designed shape, now with two pre-declared additions
+
+```
+A2-006  golden/protocol-vectors.tsv  HealthState is a governed state struct with no golden vector row
+A2-006  golden/protocol-vectors.tsv  PackControllerState is a governed state struct with no golden vector row
+A2-006  golden/protocol-vectors.tsv  ProjectileState is a governed state struct with no golden vector row
+A2-006  Assets/Scripts/Simulation    the protocol surface changed (8f8bd817ce0cd718 -> 802b27a191419ace) while SimulationProtocol.Version is still 5
+```
+
+Two → four, and **both new ones were pre-declared by entry 1**, verbatim: *"Each joins the
+table in the milestone that changes it, together with its golden row at the v6 ritual —
+HealthState at 1a, `PackControllerState` at 5, `ProjectileState` at 5."* This is the
+milestone-0 mechanism doing exactly what `config.tsv`'s own comment promises. **Nothing
+under `Tools/boundary/a2/golden/` or `protocol-history.tsv` was touched: 0 files changed.**
+
+### The gate could not run on either struct — and that is a THIRD defect of the same family
+
+Adding `PackControllerState`'s row immediately produced:
+
+> `PackControllerState has a field of type ulong[] with no declared size in codec-sizes.tsv`
+
+`codec-sizes.tsv` is keyed by TYPE, and a type cannot size an array: this struct holds two
+`ulong[]` fields whose capture capacities differ (8 slots and 32), so one global `ulong[]`
+row would be wrong for at least one of them. So the packed-size cross-check **could not
+run** for the first struct with an array field to reach it — the same shape as the
+non-literal size const (entry 6d) and the unmodelled header framing (entry 6d): not a
+wrong answer, no answer, printed as a pass.
+
+Three things landed together, and the widening is the smallest that can be honest:
+
+1. **`config.tsv` gains a repeatable `state_array <struct> <field> <bytes>` table.**
+   Declared PER FIELD, not inferred from the capacity const — the rule could parse
+   `MaxDeployedEntities * 8` out of the codec, but then the gate would be checking the
+   codec against itself.
+2. **`check-simulation-boundary.sh` bills a declared field at its declared width** (a `=N`
+   token through `wire_size`), and still refuses an UNDECLARED array by name.
+3. **Two fixtures, proven RED against the pre-change checker before the change was
+   trusted**, run from a `git archive HEAD` copy of `Tools/`:
+
+| Fixture | Pre-change checker says | Post-change checker says |
+|---|---|---|
+| `rule-6u-state-array-width-wrong` | *"DemoHealthState has a field of type ulong[] with no declared size in codec-sizes.tsv"* — the rule could not run | *"DemoHealthState packs to 44 bytes plus 0 of framing (none) = 44, but DemoHealthStateCodec.ByteSize is 76"* — the arithmetic ran and disagreed |
+| `rule-6v-state-array-undeclared` | (same could-not-run message) | same message, now asserted BY TEXT so the refusal cannot silently become a zero |
+
+Self-test **49 exact-code cases / 0 failed** (was 47) and harness **46 assertions / 0
+failed** (was 42), including the converse — *no array rows, no size disagreement* on the
+valid tree — without which a rule that defaulted an undeclared width would pass rule-6u
+while sizing every future array wrong.
+
+**And the arithmetic then agreed with the code, independently.** With widths 64 and 256
+declared, the rule computes 4+8+4+2+8+8+1+64+8+1+256 = 364, +1 byte for the two bit-packed
+bools, +2 of header framing = **367**, which is what `PackControllerStateCodec.ByteSize`
+says. Two independent derivations of one number is the whole point of the clause.
+
+### Substitute pinning evidence (nonzero)
+
+- **EditMode 516 / 485 / 30 / 1** (`Artifacts/c5-m5-suites/editmode2.xml`). +13 tests,
+  +13 passed, **failure count unmoved at 30**, and the red set is **byte-identical** to the
+  inherited baseline record — `only in previous: []`, `only in current: []`.
+- **PlayMode 55 / 50 / 5** (`Artifacts/c5-m5-suites/playmode3.xml`). +1 test, +1 passed.
+- **19 new tests**: `C5ProjectileStateTests` (7), `C5ProjectileCollectionTests` (6),
+  `C5ProjectilePlayModeTests` (1 landed, 1 deferred — below), plus 5 landed test
+  expectations updated for values this milestone deliberately moved.
+- **The live half, in the real shipping composition**:
+  `C5ProjectilePlayModeTests.TheBoundProjectileFliesInsideTheTickAndExpiresOnItsAbsoluteTick`
+  binds through `SandboxSimulationSessionInstaller.Install`, registers a real avatar,
+  spawns through the lifecycle (bit-50 id asserted), and drives **five authoritative
+  `Host.Advance` ticks** — asserting the projectile climbed by exactly five ticks of
+  quantized travel, that `SteppedProjectileCount` moved (a zero there means the legacy
+  `Update` driver ran), and that the host never latched fatal.
+
+### Behaviour deltas, DECLARED not slipped in
+
+1. **Owner pass-through is 9 ticks, not 0.15 s of wall clock** (`Projectile.OwnerIgnoreTicks`).
+   0.15 s × 60 Hz = 9 exactly; the two agree at the tick boundary and differ by at most one
+   tick (16.7 ms) on where inside a frame the comparison lands. Pre-declared, MIGRATION_PLAN §2.3.
+2. **Ballistic flight is quantized to whole millimetres per tick.** `round(20 × 1/60 ×
+   1000) = 333` mm/s of gravity per tick against a float integrator's 333.33: after two
+   seconds a projectile is 39.960 m/s rather than 40.000, and has travelled 159.960 m
+   rather than 160.000 — **4 cm over 2 s, and it is the same 4 cm on every peer.** That
+   trade is the entire argument for integer state, and it is asserted as an equality
+   (`C5ProjectileStateTests.IntegrationIsIntegerAndReproducible`) rather than tolerated as
+   a tolerance.
+3. **Fuse and lifetime collapse into one `ExpiryTick`** — a preservation, not a
+   simplification: the pre-C5 `Update` took the identical action on both deadlines
+   (`Detonate(position, null, Vector3.up)`, `Projectile.cs:113-121`) and whichever came
+   first won, so the earlier of the two is the only deadline any branch could observe.
+4. **A duplicate spawn request whose entity is gone is refused by name**
+   (`projectile.request_already_spent`) rather than throwing. Found by a test, not by
+   reading: the landed lifecycle service keys idempotence on the request sequence ALONE,
+   so a rollback across a spawn followed by a replay of the same tick produces NO rocket,
+   not a twin. Recorded as behaviour rather than patched around.
+
+### Scope NOT taken, and why each is a boundary rather than an omission
+
+- **`ProjectileSweep` still calls `Physics.SphereCast`** (the one SIM005 finding billed to
+  this file). It is shared with `HomingMissile` (F7); migrating it would change the
+  missile's collision path in a milestone whose evidence is about projectiles.
+- **No committed events are emitted.** The caller rule in `ProjectileEventIdentity`
+  (impact first consuming ordinal 0, targets 1..N from the allocator) is unspent because
+  there is **no `ProjectileImpact` event type** — `SimulationEventType` declares
+  DamageDealt, ObjectDestroyed, EntityDespawned, ScoreAwarded, ObjectiveStateChanged, and
+  adding a sixth is a protocol atom **this milestone's budget does not license**. Emitting
+  damage events without the impact event would give targets ordinals 0..N-1 and contradict
+  the rule. Milestone 3's splash has the identical gap; recording events is one act for all
+  C5 damage paths and wants its own scope.
+- **Turret and vehicle shooters keep the legacy driver.** They have no per-shooter
+  projectile owner, so under the (a) per-shooter capture answer they have nowhere to be
+  captured. Named, bounded — and it is the same class as the orphaned-projectile window
+  §1 already accepted.
+
+### Armed tripwire
+
+`ProjectileStateCodec.ByteSize` and `PackControllerStateCodec.ByteSize` are now BOTH
+governed literals with `state_array` widths behind them. If a field joins either struct
+without moving its size const, the packed-size arithmetic disagrees by exactly the field's
+width and says so by name — which is the capability that did not exist one milestone ago.
+The next entry (the Health split, milestone 4) must show an **EMPTY** diff: it touches
+`Runtime/**` only.
