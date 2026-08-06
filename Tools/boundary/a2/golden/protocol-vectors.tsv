@@ -66,3 +66,4 @@ NetworkPlayerOwnership.SubmitInputRpc	ProtocolMessageSchema	94cd79c6278db95d	rpc
 NetworkPlayerOwnership.HitConfirmedRpc	ProtocolMessageSchema	1ecf792551db0835	rpc|NetworkPlayerOwnership.HitConfirmedRpc|sendto=Owner|delivery=Reliable|params=uint;float
 NetworkPlayerOwnership._scenarioStartServerTime	ProtocolMessageSchema	6b62829900f69726	netvar|NetworkPlayerOwnership._scenarioStartServerTime|sendto=-|delivery=ReliableSequenced|params=double
 SimulationConfig	SimulationConfigLayout	6b86c1a414fac313	simconfig|SimulationConfig|1:-:ushort:ProtocolVersion|2:-:ushort:TickRate|3:-:byte:MovementSubsteps|4:-:ulong:MatchSeed|5:-:ContentHash256:ContentHash|6:-:ushort:DistanceQuantumMillimetres
+NetworkPlayerOwnership._replicatedHealth	ProtocolMessageSchema	2da1dae27d5a3726	netvar|NetworkPlayerOwnership._replicatedHealth|sendto=-|delivery=ReliableSequenced|params=float
