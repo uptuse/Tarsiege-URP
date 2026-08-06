@@ -1896,6 +1896,87 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### NETWORKED WEAPON DISCHARGE — FIXED; C5 milestone 3's networked bar now met in full (2026-08-06, twelfth pass)
+
+**Networked players could not shoot because the server never equipped them.** One missing
+call at the one spawn seam that did not make it. Artifact:
+`Artifacts/networked-weapon-discharge-fix/`; ledger entry 6d amended to CLOSED.
+
+*The leading hypothesis was wrong, and the code says why.* "No weapon stepper networked"
+is not the cause: `NetworkPlayerOwnership.OnNetworkSpawn` → `RegisterAvatar` →
+`_gameplayActors.Register` (`SimulationHostBootstrap.cs:537`), and
+`SimulationHostBootstrap.cs:344` registers `AvatarGameplaySystem`, whose `Tick` calls
+`StepWeaponsAndActions` on every registered avatar at `SimStage.WeaponsAndActions`. The
+stepper exists networked. Nor was intent lost: `SimulationRuntimeBridges.cs:289` passes
+`command.FireHeld` into `SetExternalInput`, and `PlayerAvatar.cs:215` forwards it to
+`weapons.SetFireHeld`.
+
+***The cause is an absence.*** `WeaponController._slots` is `readonly` and unserialized, so
+it starts empty on every avatar and only `ApplyLoadout → SetLoadout` ever fills it;
+`Current` returns null while it is empty (`WeaponController.cs:79`) and
+`StepWeaponsAndActions` skips every branch for a null definition (`:281`). There are seven
+`ApplyLoadout` call sites — offline respawn, bot spawn, bot respawn, inventory station,
+loadout menu, playtest bridge, B1 coordinator — and **`NetworkPlayerOwnership` is not among
+them.** Every composition equips its avatars except the networked spawn seam, i.e. the one
+side that decides shooting. The bridge had already been showing `weapons []` on a networked
+client; nobody had read it as the cause.
+
+*The fix.* `_avatar.ApplyLoadout(NetworkSpawnLoadout())` in `OnNetworkSpawn` under
+`IsServer`, and again in `ServerRespawnRoutine` (without it a respawned player returns
+holding an empty gun — the same symptom one life later). `NetworkSpawnLoadout()` is
+`new Loadout()`, the class default, deliberately NOT `LoadoutStore.Load()`: that reads this
+process's PlayerPrefs, which on a dedicated server belongs to nobody and on a listen host
+would arm every joiner with the host's personal kit. A player's chosen loadout is a wire
+message that does not exist yet. Ordering matters in both places and is commented: before
+the `_replicatedHealth` seed at spawn (ApplyLoadout refills, and seeding first publishes
+the pre-refill number to late joiners), before `Repair()` at respawn (Repair is what raises
+`Revived`). Server-authoritative throughout — the client's `WeaponController` stays
+disabled. **No protocol movement, no `Simulation/**` edit, no new machinery.**
+
+*Evidence — two processes, 83.4 s, the client's PlayBridge injecting intent only.*
+
+```
+CONNECTED                  hp=150.0
+shot 01..06                hp 123.74 · 97.48 · 71.22 · 44.96 · 18.69 · 0.0
+DEAD — own spinfusor splash                       <-- server-authoritative kill
+RESPAWNED                  hp=124.14  pos=[928.1, 188.4, 964.1]
+MOVEMENT RESUMES           moved=34.6m
+FIRES AFTER RESPAWN        hp 124.14 -> 16.57     <-- proves the respawn re-equip
+```
+
+Six shots, **26.26 damage each to four decimals** — the falloff curve doing the same
+arithmetic six times, not a lucky one-off. Server-side confirmation from the server's own
+trace, where `b1_shot_fired` is emitted under `if (!IsServer) return;`:
+
+| | before (live-5) | after |
+|---|---|---|
+| accepted commands with `fire=true` | 370 | 411 |
+| `b1_shot_fired` on the server | **0** | **11** |
+| damage from point-blank shots | 0.0 from 14 | kill in 6 |
+| networked kill → respawn → move | not achieved | **achieved** |
+
+`server.log`/`client.log`: `SimWorldQueryException` 0, latched 0, Exception 0, ERROR 0.
+`RESPAWNED hp=124.14` rather than 150 is explained by the trace, not rounded up: a seventh
+discharge at t=22.596, ~1 s after death, landed at the fresh spawn.
+
+*Gates.* Fingerprint **`2c5516f72e912a68` — UNMOVED**, exactly as the brief expected; A2
+seven rules ZERO + the designed pair. Ratchet: the same 2 pre-existing findings, no third.
+EditMode **503/472/30/1** (`fd4eb00e20354eeab4731bd8c82c6c88`) and PlayMode **54/51/3**
+(`92af5c6d71ba4946866ec8067d1751e0`), both red sets **byte-identical** to the previous
+records (`only in prev: []`, `only in cur: []`); movement 11 tests, 10 green, the one red
+still the inherited Jetpack. reddiff REGRESSED for the inherited unblessed rows only.
+`tsv_lint` clean; `Tools/evidence/registry.py` "registries OK" (44 reason codes, 44 trace
+events) — no new trace event was added, `b1_shot_fired` already existed and was simply
+never reachable. Goldens/history/baselines/ProjectSettings/Packages: 0 changed. Editor
+closed, lease released, no commits.
+
+*Known residual, reported not fixed:* **the owning client's HUD and viewmodel still show no
+weapon.** Its `WeaponController` replica is disabled by design and nothing replicates the
+slot list, so the local player cannot SEE what they are holding even though shooting works.
+Closing that is presentation replication — a wire message — and wants its own scope. Related
+and pre-existing: under phase-1 owner-authoritative movement the client's motor never
+receives `ApplyArmor`, so armor tuning is server-side only.
+
 ### C5 MILESTONE 3 — R23bis landed, wiring IN and staying; offline green, networked partial (2026-08-06, eleventh pass)
 
 **Fifth attempt, and the one that holds.** Ledger entry 6d carries the numbers; artifacts are

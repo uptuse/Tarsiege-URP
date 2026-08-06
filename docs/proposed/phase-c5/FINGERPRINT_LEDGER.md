@@ -794,7 +794,18 @@ and live-2 produced 66 587 and 69 648 exceptions from that same call site. Armed
 (13 450 ticks, 0 exceptions): turret fire took the client **hp 150 → 144.82** while it skied
 928 → 1646 across the map.
 
-**The networked KILL could not be produced, and the cause is measured, not guessed.** Two
+**CLOSED 2026-08-06 — the networked kill now lands.** The blocker was not splash: the
+server never equipped a networked avatar, so `WeaponController.Current` was null and
+`StepWeaponsAndActions` returned without firing. One missing `ApplyLoadout` at the
+networked spawn seam (and its respawn twin) fixed it; six point-blank spinfusor rounds at
+26.26 damage each now kill the player, who respawns and moves and shoots again, with
+**11 server-side `b1_shot_fired` rows** where there were zero. Full account:
+`Artifacts/networked-weapon-discharge-fix/README.txt`. **Milestone 3's networked bar is
+met in full** — the deterministic splash path resolved every one of those killing blasts,
+0 `SimWorldQueryException`, 0 latched. The paragraph below records the state at the time
+entry 6d was written, and is kept because the measurement is what identified the defect.
+
+**(historical) The networked KILL could not be produced, and the cause is measured, not guessed.** Two
 attempts — 6 grenades at rest (144.82 → 144.37) and 14 point-blank spinfusor shots into our
 own feet (100.0 → 100.0) — then stopped at the two-attempt tripwire. The command path is
 provably fine: `jq 'select(.ev=="command_accepted") | .fire'` counts **370 accepted commands

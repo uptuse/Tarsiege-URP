@@ -141,6 +141,26 @@ bool simulatesMovement = ownerAuthoritativeMovement ? ownsPresentation : simulat
 if (_motor != null) _motor.enabled = simulatesMovement;
 
             if (IsServer && _weapons != null) _weapons.Fired += OnAuthoritativeWeaponFired;
+
+            // THE SERVER EQUIPS THE AVATAR. Nothing else in a networked session ever did,
+            // and the consequence was total: `WeaponController._slots` is populated only by
+            // ApplyLoadout, `Current` is null while it is empty, and StepWeaponsAndActions
+            // returns without firing for a null definition. So every networked player was
+            // unarmed on the authority that decides shooting. Measured before this line
+            // existed: 370 accepted commands carrying fire=true and not one projectile;
+            // 14 point-blank spinfusor shots for 0.0 damage
+            // (Artifacts/c5-m3-splash-live-5-networked/README.txt §3).
+            //
+            // Every OTHER composition equips its avatars — RespawnManager offline,
+            // OfflineBotDirector for bots, InventoryStation at a station, the B1 scenario
+            // coordinator in its harness — and the networked spawn seam was the one that
+            // did not. This is the missing call, not new machinery.
+            //
+            // BEFORE the health seed below on purpose: ApplyLoadout refills health and
+            // energy, and seeding the replicated value first would publish the pre-refill
+            // number to every late joiner.
+            if (IsServer && _avatar != null) _avatar.ApplyLoadout(NetworkSpawnLoadout());
+
             if (IsServer && _avatar != null && _avatar.health != null)
             {
                 _avatar.health.Died += OnServerAvatarDied;
@@ -527,6 +547,15 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
                     _motor.Teleport(pos, Vector3.zero, discardCurrentFrameDelta: true);
             }
 
+            // Re-equip on the same terms as the spawn seam. Slots survive death, but ammo
+            // and grenades do not refill themselves, so without this a respawned player
+            // comes back holding an empty gun — the same "accepted fire, no projectile"
+            // symptom as an unequipped spawn, just delayed by one life. Every offline
+            // respawn already re-applies its loadout; this is the networked counterpart.
+            // ApplyLoadout refills health too, so it runs BEFORE Repair, which is the call
+            // that raises Revived and that presentation listens for.
+            _avatar.ApplyLoadout(NetworkSpawnLoadout());
+
             // Repair, not SetHealth: Repair is the path that raises Revived, and the
             // presentation side (HUD, corpse state, alarm) listens for that. A silent
             // SetHealth would leave a full-health player everything still thinks is dead.
@@ -534,7 +563,27 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
             _avatar.ClearExternalInput();
         }
 
-void OnAuthoritativeWeaponFired(WeaponDefinition definition)
+/// <summary>
+        /// The loadout a networked spawn gets, decided by the SERVER.
+        ///
+        /// <para>It is the class default — Medium, Spinfusor/Chaingun/RepairTool,
+        /// EnergyPack, 4 grenades, 3 mines — and deliberately NOT
+        /// <c>LoadoutStore.Load()</c>: that reads this process's own PlayerPrefs, which on
+        /// a dedicated server belongs to nobody and on a listen host would silently arm
+        /// every connecting player with the host's personal loadout. A player's CHOSEN
+        /// loadout is a wire message that does not exist yet; until it does everyone spawns
+        /// with the same known kit and the authority is unambiguous.</para>
+        ///
+        /// <para>KNOWN RESIDUAL, reported not fixed: the owning CLIENT's replica still has
+        /// an empty <c>WeaponController</c>, because its copy is disabled
+        /// (<c>_weapons.enabled = simulatesGameplay</c>) and nothing replicates the slot
+        /// list. Shooting works — the server decides it — but the client's HUD and
+        /// viewmodel have nothing to show. Closing that is presentation replication and
+        /// wire movement, which this fix is explicitly not.</para>
+        /// </summary>
+        static Loadout NetworkSpawnLoadout() => new Loadout();
+
+        void OnAuthoritativeWeaponFired(WeaponDefinition definition)
         {
             if (!IsServer) return;
             _trace?.RecordEvidence("b1_shot_fired",
