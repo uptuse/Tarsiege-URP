@@ -1645,3 +1645,24 @@ adversarial audit is frontier-reserved by the plan itself. Executor tripwires �
 and escalate on: two failed attempts at one gate; a contradiction between two
 contract documents; any impulse to touch goldens/history outside the staged-script
 ritual.
+
+## Session-limit pause — 2026-08-05 (coordinator note)
+
+Both worker agents terminated on the API session limit (resets 22:30 America/New_York).
+Tree CLEAN and committed at `310dde0`; nothing partial on disk. Lease may be expired — re-ensure
+as `claude-fable-multiplayer`. The coordinator session holds full context; its worker agents
+resume by message with transcripts intact.
+
+Resume order (demo path, user directive "continue all the way to hosting an internet server"):
+1. v5 health-replication package per frontier ruling R8–R11 (NetworkVariable on
+   NetworkPlayerOwnership; goldens MOVE this time — staged apply-v5-history.sh appends the
+   ProtocolMessageSchema golden row AND the history row under the operator's hand;
+   BASE_COMMIT=310dde0). Then the user keystroke, then the two-process respawn-resume +
+   late-join proofs (R11).
+2. Weapon-placed deployable identity ruling (mine fatal — the interrupted review; question
+   recorded in the board/handoff records of 310dde0), then its minimal demo slice or an
+   honest interim mitigation.
+3. Internet stretch: Linux dedicated server build (build-multiplayer.sh server), VPS deploy
+   runbook + port-forward section in HOWTO_PLAY_WITH_FRIENDS.md, distribution zip.
+4. Server browser (board task; Tools/services/registry core + MultiplayerScreen browser tab).
+Then C5 per the board's demo-path section.
