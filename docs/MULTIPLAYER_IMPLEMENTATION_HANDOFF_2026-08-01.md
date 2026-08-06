@@ -1518,6 +1518,140 @@ it needs a fresh stretch, not a rushed one.
 committed at `0003693`; `apply-v5-history.sh --check` still reports `ready`. Suites, ratchet
 and A2 are unchanged from the v5 record and were not re-run, since nothing was edited.
 
+**REVIVE-MOVEMENT: NOT A BUG. Measured, not argued (2026-08-06).** The revived avatar
+moves. The frozen readings were a straight-line `moveto` runner wedged against Alpha-base
+geometry, at the same coordinates every time.
+
+*How it was settled.* One temporary instrumented build, one two-process run
+(`Artifacts/multiplayer-demo-respawn-2/`), one log line per half-second for the 30 s after
+`Health.Repair`. It reports what the queue's `command_accepted` counter never could:
+
+```
+[ReviveDiag] i=0 dticks=60 dapplied=24 active=True enabled=True activeEnabled=True driven=True
+  ext=True armor=Medium cc=True move=0.73,0.69 pos=931.99,180.65,967.04 vel=10.16,0.00,9.63
+  ccvel=13.99 ccflags=None grounded=True blocker=Col_053 hp=150
+[ReviveDiag] i=4 … move=0.73,0.69 pos=953.55,180.46,987.46 vel=-0.17,0.00,0.19
+  ccvel=0.34 ccflags=5 blocker=Col_056 hp=150
+```
+
+`dticks=60` per half-second is 120 movement ticks a second — the motor IS ticked.
+`dapplied≈24` per half-second is the APPLIER's counter, not the queue's — `SetExternalInput`
+IS called. `active/enabled/driven/ext/armor/cc` are all live. The body runs at 10-11 m/s for
+2.6 s, then `ccflags` turns to `Sides` against `Col_056` and velocity collapses to 0.2 m/s.
+The fourth hypothesis (in-place-revive incompleteness) is ruled out by the same lines: every
+piece of motor state the offline destroy-and-reinstantiate path used to rebuild is correct
+after an in-place recycle. **Recycling works. Nothing was written to fix.**
+
+*Positive proof, server-trace positions (`command_accepted` carries the server transform).*
+Death and revive-placement at server `t=422.70`: `(3158.8,240.5,3084.5) → (928.06,181.0,963.33)`.
+Then, post-revive: `t=422.7→432.7` **+35.1 m** on the standing order; `t=442.7→452.7`
+**+38.3 m** on a FRESH `moveto` in the opposite direction (move flips to `-0.70,-0.72`);
+`t=532.9→542.9` **+38.3 m**; `t=593.0→603.0` **+24.6 m**, including a jet climb to y=198.9.
+Four commanded legs, four large deltas, each stall coinciding with a named collider contact.
+Run totals: 26 937 commands accepted, 39 016 server ticks, `protocol_version 5`,
+**zero rejected commands, zero exceptions in either log**, `session_end reason auto_quit`.
+
+*Why every earlier reading looked dead.* Networked respawn places the player INSIDE the
+Alpha base, and every `moveto` the harness had issued pointed at the enemy base — i.e. into
+the base wall 35 m away. The runner steers XZ only and has no idea it is blocked, so it
+reported "not moving" from the same wedge point (≈`953.5,180.5,987.5`) in three separate
+sessions. A human jets over it; the harness cannot.
+
+*What was kept.* `PlayerAvatarCommandApplier.AppliedCommandCount` and the two read-only
+accessors it needed (`SimulationHostBootstrap.AppliedCommandCount`, `IsMovementActive`).
+The queue's acceptance count and the applier's delivery count disagreeing is exactly the
+distinction that cost a session to guess at, and nothing could ask for it. The
+`[ReviveDiag]` coroutine and `PlayerMotor.LastBlockingContactName` were temporary and are
+GONE — the latter allocated a string per unwalkable contact in the motor's hottest path.
+
+*Honest scope note.* `Artifacts/multiplayer-demo-respawn-2/` was produced by a build that
+still carried that temporary logging. The final tree differs from it by exactly those two
+deletions and nothing else; the evidence is diagnostic, and the gates below were re-run on
+the final tree.
+
+**MINE SLICE LANDED (R12–R16, 2026-08-06).** Weapon-placed deployables carry durable
+identity. The latched fatal is gone.
+
+*R12 — catalog.* `PackDeployableCatalog.Build` now merges deployable WEAPONS keyed by
+`WeaponTypeIds` PROTOCOL ids. Live dump: `2007=Dep_InvStation, 2008=Dep_Turret,
+2009=Dep_PulseSensor, 2010=Dep_MotionSensor, 2011=Dep_Satchel, 4009=Dep_Mine` — the five
+pack rows byte-for-byte what they were, one row added at 4009, no manifest id anywhere near
+the pack band. Every fail-closed throw is preserved and each is duplicated for the weapon
+path (unregistered protocol id, missing prefab, duplicate content id), and the backend's
+`additionalContent` collision throw still guards the merge. **Manifest movement: ZERO** —
+`CanonicalManifestSource.cs` is not in the diff and does not call the catalog; its
+`DeployableWeaponDef` case already encoded the weapon's own protocol id as the deployable
+link, so catalog and content hash now agree by construction. Manifest hash
+`b50f3e1bfdeb7b38584ee6977c86337dd4593f88deaf1710dad1baed70989ea0`, 48 entries.
+
+*R13/R14 — the seam.* `PackController` gained ONE private bound spawn
+(`TrySpawnBound`) that both callers now use, so the pack path and the weapon path cannot
+drift in how they derive an id; on top of it, `HasBoundDeployLifecycle` and
+`TryDeployBoundContent(contentId, pos, rot, out instance)`. Weapon placements consume the
+next number in the owner's EXISTING `_deploySequence` (schema v3, already captured). No new
+counter, no `WeaponControllerState` change, and `PackControllerState` is untouched — a mine
+is not enrolled in pack state, only the sequence it already carries advances.
+`DeployableWeaponDef.TryPlace` now decides once, in `TrySpawn`: under a bound session it
+goes through the owner's seam or REFUSES BY NAME (`[Mine] Refused: a bound simulation
+session places deployables through the owner's PackController lifecycle seam…`); with no
+bound session the legacy `Instantiate` stands unchanged. **A bound session never
+Instantiates.** Verified still true: `Mine.asset` is the only `DeployableWeaponDef`.
+
+*R15 — invisible.* `--print-fingerprint` `8f8bd817ce0cd718` and `--print-surface` sha256
+`8f8bd817ce0cd7181f0a41d6fa0b27cea083c501facaf689ebe57119a45e07d0` before and after; golden
+sha still `7ec064c4b13009f4…`. `git diff HEAD -- Assets/Scripts/Simulation Tools/boundary
+Assets/Resources` is EMPTY. No Rpc, no NetworkVariable, no message row, no sim state field.
+
+*R16 — evidence.* Five new EditMode tests
+(`Assets/Tests/EditMode/Simulation/C4WeaponDeployableIdentityTests.cs`): the mine at 4009
+with pack entries unchanged; the consumer still throwing on a null prefab and on content id
+zero; sequence 1→2→3→4 across pack, mine, mine, pack with the replay-derived id resolving to
+the exact instance the seam returned; the named refusal and the `contentId == 0` refusal;
+and the legacy path still placing a mine with no bound session. All five green.
+**The inverted repro is live: `Artifacts/deployable-identity-proof-2/`** — one offline
+process, bound session, two bridge `mine` verbs, walked over both:
+
+```
+[SimQuery] dynamic ground contact: collider 4188951985 entity 1836194011978237 probe Player(Clone)
+[SimQuery] dynamic ground contact: collider 4278359139 entity 1297193116348990 probe Player(Clone)
+```
+
+Two mines, two DISTINCT collider ids (bit 31 set) and two DISTINCT entity ids (bit 50, the
+spawned namespace). `SimWorldQueryException: 0`, `unknown collider: 0`, `Exception: 0`,
+refusals `0`. The same two verbs previously produced 2 326 `unknown collider …
+Dep_Mine(Clone)` exceptions and a latched fatal (`Artifacts/deployable-collider-fatal/`).
+`HOWTO_PLAY_WITH_FRIENDS.md` lost its mine warning in this same change, and its respawn
+warning with it.
+
+*Deferred, deliberately, per R14 — do not read these as oversights.* The wider `ObjectPool`
+direct-caller wave. `_liveByOwner` maxLive determinism — and note the sharpened edge: a
+FOURTH mine in one life now evicts the oldest with `Object.Destroy` on a POOLED instance.
+The backend tolerates it (`_slots[i].Used && Tag == null` is reclaimed on the next spawn
+scan) but it leaks a slot until then and leaves the stale collider registration already
+named below. `TryPlace`'s raw `Physics` queries. Detonation despawn residual.
+
+*Gates on the final tree.* EditMode **465 / 434 / 30 / 1**, job
+`ee21c184767a4cdbadef745eefea5a86`; PlayMode **54 / 51 / 3**, job
+`af0eda682f7a47579307964daf817592`. Both red sets are the inherited baseline exactly — 24
+blessed plus the 6 unblessed user-WIP EditMode reds (JetpackVisual ×2, RibbonTrail ×3,
+StaticReset.EveryMutableStatic) and 2 blessed FlagLock plus the inherited
+`Jetpack_GroundedHold` in PlayMode; `reddiff` prints REGRESSED for those unblessed
+inherited rows and nothing else, which is the state this stretch started in. +5 tests, +5
+passed, failure count unmoved at 30. Roslyn ratchet: the same 2 pre-existing user-WIP
+`Time.time` findings (`PlayerAvatar.cs:338`, `SkyDirector.cs:1053`). A2: seven rules ZERO
+and A2-006 showing exactly the v5 pre-append pair.
+
+*Coordination hazard — READ THIS BEFORE THE v5 KEYSTROKE.* `apply-v5-history.sh --check`
+now returns `{"verdict":"void","message":"unreviewed changes present: …PackController.cs
+…PackDeployableCatalog.cs …SimulationHostBootstrap.cs …SimulationRuntimeBridges.cs
+…DeployableWeaponDef.cs"}`, exit 2. That is the freshness pin doing its job, not a defect:
+this stretch's files are outside the reviewed allowlist. Either take the keystroke BEFORE
+these land, or re-point the pin at the commit that carries them
+(`TARSIEGE_V5_BASE=<new-commit>`) after re-review. Do not widen `ALLOWED_PATHS` to make the
+warning go away. `docs/STATUS.generated.md` was ALREADY drifted at HEAD (commit line and
+Roslyn file counts, from earlier user WIP); it was deliberately NOT regenerated here, since
+that sweeps unrelated numbers into this change.
+
 *Named residuals.* A backend composed without a registry registers nothing and cannot
 tell that apart from having nothing to register. A collider destroyed under a live
 registration leaves an unreachable stale entry. The installer was added to the live

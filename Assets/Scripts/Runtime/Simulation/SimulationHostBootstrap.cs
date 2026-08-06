@@ -428,6 +428,20 @@ namespace Tarsiege
             return adopted;
         }
 
+        /// <summary>
+        /// Commands the applier actually delivered to an avatar (not the queue's
+        /// acceptance count). Diagnostic read-only surface; see
+        /// <see cref="PlayerAvatarCommandApplier.AppliedCommandCount"/>.
+        /// </summary>
+        public long AppliedCommandCount => _applier != null ? _applier.AppliedCommandCount : -1L;
+
+        /// <summary>
+        /// Whether the movement stage would tick this motor. Registration and activity
+        /// are different claims; an inactive actor is skipped in silence.
+        /// </summary>
+        public bool IsMovementActive(PlayerMotor motor) =>
+            _actors != null && motor != null && _actors.IsActive(motor);
+
         public SimCommandEnqueueResult EnqueueCommand(
             in SimPlayerCommand command)
         {

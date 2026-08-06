@@ -482,35 +482,8 @@ public void RestoreSimulationState(in PackControllerState state)
             if (_entityLifecycle != null)
             {
                 contentValue = StablePackId(def);
-                _deploySequence++;
-                EntityId entity = SimulationSpawnedEntityIds.DeriveDeployable(
-                    _ownerEntity, _deploySequence);
-                EntityLifecycleResult applied = _entityLifecycle.Apply(
-                    new EntityLifecycleRequest(
-                        EntityLifecycleKind.Spawn,
-                        entity,
-                        null,
-                        new StableContentId(contentValue),
-                        new SimTick(_lastSimTick),
-                        SimulationSpawnedEntityIds.DeriveRequestSequence(
-                            _ownerEntity, _deploySequence, _lastSimTick)));
-                if (!applied.Applied && !applied.WasDuplicate)
-                {
-                    Debug.LogWarning(
-                        $"[PackController] Deployable spawn refused: {applied.RejectionCode}");
+                if (!TrySpawnBound(contentValue, pos, rotation, out go, out entityValue))
                     return;
-                }
-
-                if (!_instanceResolver.TryResolve(
-                        entity, out IEntityLifecycleInstance instance) ||
-                    !(instance is Component component))
-                    throw new InvalidOperationException(
-                        "A spawned deployable has no resolvable lifecycle instance; " +
-                        "the session composition is broken.");
-
-                go = component.gameObject;
-                go.transform.SetPositionAndRotation(pos, rotation);
-                entityValue = entity.Value;
             }
             else
             {
@@ -555,6 +528,96 @@ public void RestoreSimulationState(in PackControllerState state)
                     RemoveDeployedInstance(oldest);
                 }
             }
+        }
+
+        /// <summary>
+        /// The one bound spawn: consumes the next number in THIS owner's deploy
+        /// sequence, derives the entity and the request sequence from it, and asks the
+        /// lifecycle service. Both callers — the pack path and the weapon seam below —
+        /// go through here so a mine and a turret can never derive the same id and can
+        /// never disagree about how one is derived.
+        /// </summary>
+        bool TrySpawnBound(
+            uint contentValue,
+            Vector3 pos,
+            Quaternion rotation,
+            out GameObject go,
+            out ulong entityValue)
+        {
+            go = null;
+            entityValue = 0UL;
+
+            _deploySequence++;
+            EntityId entity = SimulationSpawnedEntityIds.DeriveDeployable(
+                _ownerEntity, _deploySequence);
+            EntityLifecycleResult applied = _entityLifecycle.Apply(
+                new EntityLifecycleRequest(
+                    EntityLifecycleKind.Spawn,
+                    entity,
+                    null,
+                    new StableContentId(contentValue),
+                    new SimTick(_lastSimTick),
+                    SimulationSpawnedEntityIds.DeriveRequestSequence(
+                        _ownerEntity, _deploySequence, _lastSimTick)));
+            if (!applied.Applied && !applied.WasDuplicate)
+            {
+                Debug.LogWarning(
+                    $"[PackController] Deployable spawn refused: {applied.RejectionCode}");
+                return false;
+            }
+
+            if (!_instanceResolver.TryResolve(
+                    entity, out IEntityLifecycleInstance instance) ||
+                !(instance is Component component))
+                throw new InvalidOperationException(
+                    "A spawned deployable has no resolvable lifecycle instance; " +
+                    "the session composition is broken.");
+
+            go = component.gameObject;
+            go.transform.SetPositionAndRotation(pos, rotation);
+            entityValue = entity.Value;
+            return true;
+        }
+
+        /// <summary>
+        /// True once this controller carries durable deployable identity. A weapon that
+        /// places a deployable asks this before it decides whether it may spawn one.
+        /// </summary>
+        public bool HasBoundDeployLifecycle => _entityLifecycle != null;
+
+        /// <summary>
+        /// R13/R14 — the narrow seam for a deployable placed by something that is not a
+        /// pack (today: the mine, through <see cref="DeployableWeaponDef.TryPlace"/>).
+        ///
+        /// <para>It joins THIS owner's existing deploy sequence rather than introducing a
+        /// second counter. Ammo counts are not monotonic, the weapon's next-fire tick is
+        /// bypassed by the mine path, and a raw tick collides with itself inside one
+        /// tick — any of those as a sequence source would let two spawns derive one
+        /// entity id, or let a replay derive an id the original never used.</para>
+        ///
+        /// <para>The caller keeps ownership of the returned instance's lifetime, exactly
+        /// as it did on the legacy path. This does not enrol the instance in pack state:
+        /// <see cref="PackControllerState"/> is unchanged, and only the sequence — which
+        /// it already carries — advances.</para>
+        /// </summary>
+        public bool TryDeployBoundContent(
+            uint contentId,
+            Vector3 position,
+            Quaternion rotation,
+            out GameObject instance)
+        {
+            instance = null;
+            if (contentId == 0U)
+                throw new ArgumentOutOfRangeException(nameof(contentId));
+            if (_entityLifecycle == null)
+                throw new InvalidOperationException(
+                    "PackController.TryDeployBoundContent needs a bound entity lifecycle; " +
+                    "check HasBoundDeployLifecycle before calling it.");
+
+            if (!TrySpawnBound(contentId, position, rotation, out GameObject go, out ulong _))
+                return false;
+            instance = go;
+            return true;
         }
 
         /// <summary>

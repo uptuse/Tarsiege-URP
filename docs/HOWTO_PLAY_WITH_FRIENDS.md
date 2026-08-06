@@ -97,12 +97,9 @@ redistribute the app so everyone is on one binary.
 - **Someone leaving is safe.** A player disconnecting used to take the whole match down
   with them. It doesn't any more.
 - **Bots are single-player only.** They don't currently spawn in a networked match.
-- **Dying respawns you, but you may need to relaunch to move again.** You come back at your
-  base with full health after about three seconds. There is still a bug where the revived
-  player doesn't respond to controls — being fixed next.
-- **Don't throw mines yet.** Skiing over a thrown mine can stop the match. Deployables you
-  place from a *pack* (turrets, stations, sensors) are fine — it's specifically the mine on
-  your weapon wheel. Single player is affected too.
+- **Dying respawns you.** You come back at your base with full health after about three
+  seconds, and you can move and fight straight away. You respawn *inside* your base, so
+  your first move may be into a wall — jet over it.
 - **Capture-the-flag has not been played end-to-end over the network yet.** Flags,
   stands and scoring all work offline; the networked path is untested, so treat a
   weird flag moment in a LAN game as new information rather than something you broke.

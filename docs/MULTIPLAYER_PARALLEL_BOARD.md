@@ -183,6 +183,26 @@ adversarial review seats and D-3/D-4 per the handoff's ratified routing.
    respawns a dead networked player; `RespawnManager` is the offline `ISpawnHandler` and a
    network role skips local spawning by design). That respawn gap is a demo blocker on its
    own and is the recommended next item.
+   **2026-08-06 — BOTH BLOCKERS CLOSED. The demo gate's death loop is met.**
+   (a) *Networked respawn* — complete. The server half, the v5 owner half, and now the
+   movement half: the revived avatar was never broken. One instrumented two-process run
+   (`Artifacts/multiplayer-demo-respawn-2/`) shows 120 movement ticks/s and ~48
+   applier-delivered commands/s immediately after `Repair`, and four commanded legs of
+   +35.1 m, +38.3 m, +38.3 m and +24.6 m (server transform, `command_accepted`), including
+   a jet climb. The frozen readings were a straight-line `moveto` runner wedged against
+   Alpha-base geometry (`ccflags=Sides`, `Col_056`, ≈`953.5,180.5,987.5`) — the same
+   coordinates in all three earlier sessions. 26 937 commands accepted, zero rejected,
+   zero exceptions in both logs. No code fix was needed; what landed is the applier's own
+   delivery counter, which is what the queue's acceptance counter could never tell you.
+   (b) *Weapon-placed deployables* — fixed per frontier ruling R12–R16. Catalog merge on
+   `WeaponTypeIds` protocol ids (Mine 4009, pack band untouched, zero manifest movement),
+   a narrow `PackController` spawn seam sharing the owner's existing deploy sequence, and
+   `TryPlace` routing that refuses by name rather than ever `Instantiate`-ing into a bound
+   session. Inverted repro live in `Artifacts/deployable-identity-proof-2/`: two mines,
+   two distinct bit-31 collider ids and bit-50 entity ids, ZERO `SimWorldQueryException`
+   against 2 326 before. A2 surface fingerprint byte-identical (`8f8bd817ce0cd718`).
+   **Still open on the gate:** the CTF grab over the network, and a real two-MACHINE
+   playtest (everything so far is two processes on one box).
    **2026-08-05 update — two blockers now have names, both handed back:**
    (a) *networked respawn* — **2026-08-06: the owner half is staged as protocol v5.** A
    server-write `NetworkVariable<float> _replicatedHealth` plus `Health.ApplyReplicated`

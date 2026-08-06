@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Tarsiege.Simulation;
 using UnityEngine;
 
 namespace Tarsiege
@@ -55,9 +56,68 @@ namespace Tarsiege
                 return false;
             }
 
+            Vector3 fwd = Vector3.ProjectOnPlane(dir, hit.normal);
+            if (fwd.sqrMagnitude < 1e-4f) fwd = Vector3.ProjectOnPlane(Vector3.forward, hit.normal);
+            Quaternion rotation = Quaternion.LookRotation(fwd.normalized, hit.normal);
+
+            GameObject go;
+            if (!TrySpawn(ctx, pos, rotation, out go)) return false;
+
+            foreach (var h in go.GetComponentsInChildren<Health>(true)) h.team = ctx.team;
+            foreach (var t in go.GetComponentsInChildren<TargetableEntity>(true)) t.team = ctx.team;
+
+            RegisterLive(ctx.owner, go);
+            return true;
+        }
+
+        /// <summary>
+        /// R14 — the one decision about WHERE a weapon-placed deployable comes from.
+        ///
+        /// <para>Under a bound simulation session it comes from the owner's
+        /// <see cref="PackController"/> seam, so it carries durable entity identity and
+        /// its collider is registered. Skiing over an unregistered collider is a
+        /// <c>SimWorldQueryException</c> and a latched fatal — that is the bug this
+        /// closes (<c>Artifacts/deployable-collider-fatal</c>), and it is why a bound
+        /// session NEVER falls back to <c>Instantiate</c>: an anonymous collider in a
+        /// live world is worse than a mine that refuses to exist and says so.</para>
+        ///
+        /// <para>Without a bound session there is no identity to carry and nothing that
+        /// could query it, so the legacy path stands unchanged.</para>
+        /// </summary>
+        bool TrySpawn(in FireContext ctx, Vector3 pos, Quaternion rotation, out GameObject go)
+        {
+            go = null;
+            SimulationHostBootstrap host = SimulationHostBootstrap.Instance;
+            bool sessionBound = host != null && host.IsSessionBound;
+
+            if (sessionBound)
+            {
+                PackController owner = ctx.owner != null
+                    ? ctx.owner.GetComponentInParent<PackController>()
+                    : null;
+                if (owner == null || !owner.HasBoundDeployLifecycle)
+                {
+                    Debug.LogWarning(
+                        $"[{name}] Refused: a bound simulation session places deployables " +
+                        "through the owner's PackController lifecycle seam, and this owner " +
+                        (owner == null
+                            ? "has no PackController."
+                            : "has no bound entity lifecycle (it was never registered with " +
+                              "the simulation host)."));
+                    return false;
+                }
+
+                if (!WeaponTypeIds.TryFromLegacyWeaponId(weaponId, out StableContentId content))
+                    throw new InvalidOperationException(
+                        $"Deployable weapon '{name}' has no registered protocol id.");
+
+                return owner.TryDeployBoundContent(content.Value, pos, rotation, out go);
+            }
+
             if (!_prefabLoaded)
             {
-                _prefab = Resources.Load<GameObject>(TarsiegePaths.DeployablePrefabDir + deployPrefabName);
+                _prefab = Resources.Load<GameObject>(
+                    TarsiegePaths.DeployablePrefabDir + deployPrefabName);
                 _prefabLoaded = true;
             }
             if (_prefab == null)
@@ -71,15 +131,7 @@ namespace Tarsiege
                 return false;
             }
 
-            Vector3 fwd = Vector3.ProjectOnPlane(dir, hit.normal);
-            if (fwd.sqrMagnitude < 1e-4f) fwd = Vector3.ProjectOnPlane(Vector3.forward, hit.normal);
-            GameObject go = UnityEngine.Object.Instantiate(_prefab, pos,
-                Quaternion.LookRotation(fwd.normalized, hit.normal));
-
-            foreach (var h in go.GetComponentsInChildren<Health>(true)) h.team = ctx.team;
-            foreach (var t in go.GetComponentsInChildren<TargetableEntity>(true)) t.team = ctx.team;
-
-            RegisterLive(ctx.owner, go);
+            go = UnityEngine.Object.Instantiate(_prefab, pos, rotation);
             return true;
         }
 

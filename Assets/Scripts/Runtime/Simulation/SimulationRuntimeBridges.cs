@@ -122,6 +122,19 @@ namespace Tarsiege
             return false;
         }
 
+        /// <summary>
+        /// Whether the movement stage would tick this motor at the next tick boundary.
+        /// "Registered" and "ticked" are different claims — an actor can sit in the set
+        /// with <see cref="ISimMovementActor.IsActive"/> false and be silently skipped,
+        /// which is indistinguishable from a dropped command unless something can ask.
+        /// </summary>
+        public bool IsActive(PlayerMotor motor)
+        {
+            for (int i = 0; i < _actors.Count; i++)
+                if (ReferenceEquals(_actors[i].Motor, motor)) return _actors[i].IsActive;
+            return false;
+        }
+
         public bool Add(EntityId entity, PlayerMotor motor)
         {
             if (motor == null) throw new ArgumentNullException(nameof(motor));
@@ -201,6 +214,8 @@ namespace Tarsiege
         long _unroutedCommandCount;
         [SimField(SimFieldClass.Presentation)]
         long _retiredCommandCount;
+        [SimField(SimFieldClass.Presentation)]
+        long _appliedCommandCount;
 
         /// <summary>
         /// How many retirements are remembered. A command already in the queue when its
@@ -210,6 +225,14 @@ namespace Tarsiege
         const int MaxRetiredEntities = 64;
 
         public long UnroutedCommandCount => _unroutedCommandCount;
+
+        /// <summary>
+        /// Commands that actually reached an avatar's input seam. The queue's
+        /// "accepted" counter proves only that a command was admitted; this is the
+        /// only counter that proves the applier ran. The two disagreeing is exactly
+        /// the failure mode that cost a session to diagnose (2026-08-06).
+        /// </summary>
+        public long AppliedCommandCount => _appliedCommandCount;
 
         /// <summary>
         /// Commands dropped because their owner had already left. Not failures — the
@@ -266,6 +289,7 @@ namespace Tarsiege
                     command.FireHeld,
                     command.YawDegrees,
                     command.PitchDegrees);
+                _appliedCommandCount++;
                 return;
             }
 
