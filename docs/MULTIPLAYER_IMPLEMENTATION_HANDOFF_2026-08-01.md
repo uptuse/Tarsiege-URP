@@ -1896,6 +1896,77 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### MILESTONE 4 — NOT STARTED; the starting map, measured (2026-08-06, sixteenth pass)
+
+**Nothing was written, so nothing needs unwinding.** This stretch had room for
+reconnaissance and not for the milestone, and milestone 4 is not a thing that can be
+usefully half-built: Health's split, the stage-7 system, both respawn paths and the
+committed-event egress are one change — a tree with in-tick damage rerouted but no death
+latch, or a latch with no commit drain, is worse than the tree that exists. What follows is
+what the next executor would otherwise spend their first hour measuring.
+
+**THE REPRO IS EXACT AND ALREADY WRITTEN.** `Assets/Scripts/Runtime/Core/Health.cs`,
+`ApplyDamage`:
+
+```
+:129  Current = Mathf.Max(0f, Current - info.amount);
+:130  Damaged?.Invoke(info);            <- C# event, legal in-tick
+:131  Changed?.Invoke(...)              <- C# event, legal in-tick
+:134  if (!info.selfInflicted && IsPlayerSourced(info.source))
+:135      GameEvents.RaiseDamageDealt(info.hitPoint, info.amount, lethal);   <- LATCHES
+:137  if (lethal) {
+:138      Died?.Invoke(this, info);     <- seven subscribers, MIGRATION_PLAN §7.3
+:140      GameEvents.RaiseObjectDestroyed(this, info);                       <- LATCHES
+:141      if (destroyOnDeath) Destroy(gameObject);                           <- F17
+```
+
+Two static raises, and **only those two**. The guard they trip
+(`GameEvents.cs:16-19`) is narrower than it first reads, and the narrowness is the
+opening:
+
+```
+if (SimTickScope.IsInsideTick && !SimTickScope.IsCommitWindowOpen) throw
+```
+
+**There is already a sanctioned in-tick crossing** — `SimTickScope.IsCommitWindowOpen`,
+which the commit adapter and cue pump open while translating confirmed events into
+presentation at `SimStage.CommitConfirmedEffects`. So the destination for these two raises
+is not "somewhere outside the tick": it is **the existing commit window, reached by
+emitting `DamageDealt` and `ObjectDestroyed` into the committed-event layer and letting the
+landed handlers raise the static during the window they already own.** The five landed
+event types cover it; no sixth is needed for this milestone, and the only pressure toward
+one remains the ordinal caller rule (impact-consumes-0), which is a projectile concern, not
+a Health concern. **Argue that before adding an enum member.**
+
+*Note the guard is `#if UNITY_EDITOR`.* In a player build the raise does not throw — it
+silently crosses a boundary the design forbids. So the latch this milestone is closing is
+an EDITOR-ONLY symptom of a defect that ships. Worth saying in the ledger entry.
+
+*The tick, per the amendment:* `SimulationHost.Advance` commits `_tick` only after the
+whole pipeline succeeds, so the executing tick is `_tick.Next()` and reaches systems as
+`context.Time.Tick`. Milestone 5 already threads exactly that value into `FireContext`
+(`WeaponController._stepTick`, stamped once at the top of `StepWeaponsAndActions`) — the
+same shape is what `Health` wants, and it is a stamped field on the stepping path, never
+`SimTickScope` and never the host's committed `CurrentTick`.
+
+*The failing fixture is written and reproducing.* `C5ProjectilePlayModeTests` carries the
+impact test's four probes as a comment; restoring the body (impact-detonating splash
+weapon, registered victim, `ExplosionDiagnostics` printed before any assertion) is a
+copy-paste, and it flips from "latched fatal" to green exactly when the egress lands. That
+is milestone 4's headline evidence and it needs no new harness.
+
+*Two things already true that the milestone-4 brief assumes are open:* nothing calls
+`LatchDeath`/`ClearDeath` outside `C5HealthDeathTests` (unchanged since the reorder note),
+and `SimStage.DamageImpulseAndDeathState = 7` still has **no system registered**
+(`SimulationHostBootstrap` now registers six: ingest, two substeps, avatar gameplay, the C5
+projectile system at stage 6, plus the C4 cue pump and commit adapter).
+
+*Expected atoms:* the proposal's milestone-4 list says **zero** — `Runtime/**` is outside
+the surface. That holds only if the death latch stays inside the landed `HealthState`
+fields (`DeathTick`, `DespawnCommitTick`, both already in the fingerprint since entry 2). A
+new const or field in `Assets/Scripts/Simulation/` breaks the expected-EMPTY claim and
+fires R17's STOP — which is exactly the tripwire entry 2 armed for this milestone.
+
 ### PART A — M5 IMPACT EVIDENCE DIAGNOSED, and it BLOCKS ON MILESTONE 4 (2026-08-06, fifteenth pass)
 
 **The instrument was built, it answered in two probes, and the answer is that Part A's
