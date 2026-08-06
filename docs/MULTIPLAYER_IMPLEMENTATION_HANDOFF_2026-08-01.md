@@ -1896,6 +1896,88 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### C5 MILESTONE 3, FOURTH ATTEMPT — R23 landed in full, the run REPRODUCED, a FOURTH cause. ESCALATE (2026-08-06, tenth pass)
+
+**R23 was implemented exactly as ruled, the offline run was performed, and it failed. The
+ruling's factual premise is true; its remedy is unreachable.** Raw data:
+`Artifacts/c5-m3-splash-live-4-offline/README.txt`; ledger entry 6c (expected-empty,
+R22 format). The networked half was deliberately NOT run — it would have gone green and
+hidden this, which is the same trap the ninth pass named.
+
+*What R23 got right, verified at my tree.* `LocalEntityIdBase = 1UL << 48`
+(`SimulationHostBootstrap.cs:23`), `_nextLocalEntityId` (`:72`), and `AdoptOfflineAvatars`
+does perform every `RegisterAvatar` step except the collider registration. §1 landed as one
+call in the adopt loop, same position as in `RegisterAvatar`; no `RespawnManager`, no
+`OfflineBotDirector`, no `Runtime/AI` touch. §2 landed rather than being sized out —
+`PruneDestroyedAvatarColliders` beside the actor prunes, with the reason it cannot delegate
+to `UnregisterAvatarColliders` recorded in the code: that method guards on `avatar == null`,
+and Unity's `==` reports a DESTROYED object as null, so the one case the prune exists for is
+the case the guard rejects. §3's rejected alternatives and §4's bots-lane note are recorded.
+Zero surface lines, re-verified rather than assumed.
+
+***The fourth cause: `AdoptOfflineAvatars` is dead code in the real offline sandbox.***
+
+```
+hostWorld = UnityPhysicsWorldQuery
+Player(Clone)             probeWorld=OfflineWorldQuery  same=False  inActors=False
+Bot_Alpha_Capper_Nomad-1  probeWorld=OfflineWorldQuery  same=False  inActors=False
+…7 more bots, identical…
+```
+
+`OfflineBotDirector.BindUnboundProbes` (`Runtime/AI/OfflineBotDirector.cs:261-273`) binds
+EVERY avatar's probe — the local player included — to the director's own `OfflineWorldQuery`
+every Update. The host's loop then refuses all of them at
+`if (boundWorld != null && !ReferenceEquals(boundWorld, _world)) continue;`
+(`SimulationHostBootstrap.cs:701-703`), so the R23 call is never reached. The director's own
+doc comment states the premise it was written under — *"nothing does [bind] offline
+(BindSession is blocked on the canonical collider manifest)"* — which the C1 fix that made
+every non-client role bind a session made false. `AppliedCommandCount = 0` says it from the
+other side: the host drives no offline avatar at all.
+
+*The measurement, one call, no interpretation.* A 400-damage blast centred on a bot, through
+the same `Explosion.Apply` entry point `Projectile.Detonate` uses:
+**`hpBefore=220 hpAfter=220 damage=0`** plus `SimWorldQueryException … Bot_Beta_Rover_Draft-6
+(CharacterController)`. Census: `avatars=9 avatarColliders=9 resolvable=0 unresolvable=9`,
+`RegisteredAvatarColliderCount=0`, `registryCount=641` (scene identity is healthy; only
+avatars are missing). A real thrown grenade produced the same exception naming five bots.
+
+**The offline symptom is different from live-1/live-2 and worse.** The host did NOT latch —
+`IsFatal=False`, `CurrentTick=10149` and advancing — because offline projectiles are stepped
+outside the host's tick, so the throw unwinds `Explosion.Apply` instead of failing a partial
+tick. Every splash weapon therefore deals **zero damage, silently**, while the console fills.
+A session that looks alive with dead grenades is a worse failure than a frozen one.
+
+*Why I did not fix it, and it is not caution.* The fix belongs in
+`OfflineBotDirector.BindUnboundProbes` — do not bind when a session is bound, or yield to the
+host. **R23 §1 forbids exactly that file.** The constraint and the composition are in direct
+conflict, which is a ruling-level contradiction, not an executor's call. The one fix
+available inside the permitted file — moving `RegisterAvatarColliders` above the world-binding
+guards — works mechanically and I rejected it: see the id-burn finding below, it would
+register avatars under a throwaway id.
+
+*Two defects found in passing (pre-existing, not fixed, reported per rule 8).*
+**(a) Entity-id burn.** The adopt loop mints `_nextLocalEntityId++` BEFORE the guards that
+`continue`, so every skipped avatar burns a fresh bit-48 id every frame: **87 585 ids burned
+by frame 11 211** of a single ~3-minute session. No practical overflow in a 2^48 namespace,
+but it makes every id the loop hands out unstable frame to frame — which is why registering
+under one would be identity laundering rather than a fix. The mint belongs after the guards.
+**(b) An A2 gate hole, mine, from milestone 1a.** `check-simulation-boundary.sh:1609` compares
+the declared codec size numerically and `HealthState.ByteSize` (`HealthState.cs:132`) is an
+EXPRESSION where `PlayerMovementState` (`:106`) is the literal `77`, so the shell errors
+(`[: … integer expression expected`) and the struct-packing cross-check **silently does not
+run for HealthState**. The verdict is unaffected, but a gate that could not run is not a gate
+that passed. The fix changes a const's text — a surface line needing a ledger entry — so it is
+reported, not done.
+
+*Gates as the tree stands (wiring withdrawn).* A2 seven rules ZERO + the designed A2-006 pair;
+fingerprint `2a8ad8b3a990e24f`, unchanged across entries 6, 6b and 6c. Roslyn ratchet: the same
+2 pre-existing user-WIP findings (`PlayerAvatar.cs:338`, `SkyDirector.cs:1053`, both SIM001
+`Time.time`), **no third**. Suites not re-run: the stretch stops before its deliverable exists
+and entry 6's full regime (EditMode 503/472/30/1, PlayMode 54/51/3) still covers everything
+landed. `Explosion.cs` reverted to HEAD byte-identical; R23 §1+§2, the query mask and the
+registry reverse index remain landed and inert. Editor closed, lease released, no commits,
+goldens/history/ProjectSettings/Packages untouched, playtest bridge disarmed.
+
 ### C5 MILESTONE 3, THIRD ATTEMPT — mask widened as approved; a THIRD cause found BEFORE the run. ESCALATE (2026-08-06, ninth pass)
 
 **No live run was performed.** The coordinator's ruling was implemented, mandatory evidence

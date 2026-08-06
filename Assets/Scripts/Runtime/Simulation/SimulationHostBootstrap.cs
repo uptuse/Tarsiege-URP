@@ -98,6 +98,14 @@ namespace Tarsiege
         readonly Dictionary<PlayerAvatar, Collider[]> _avatarColliders =
             new Dictionary<PlayerAvatar, Collider[]>();
 
+        /// <summary>
+        /// Scratch for <see cref="PruneDestroyedAvatarColliders"/> — a dictionary cannot be
+        /// mutated while enumerated. Reused rather than allocated per frame, and cleared on
+        /// both ends so it never holds a destroyed avatar across frames.
+        /// </summary>
+        [SimField(SimFieldClass.TickScratch)]
+        readonly List<PlayerAvatar> _prunedAvatars = new List<PlayerAvatar>();
+
         public static SimulationHostBootstrap Instance => s_Instance;
         public bool IsSessionBound => _sessionBound;
         public SimulationHost Host => _host;
@@ -537,10 +545,23 @@ namespace Tarsiege
         /// C5's — a predicting client that could see its own avatar in a query would need
         /// the rollback story for that query first.</para>
         ///
-        /// <para>REGISTRATION SURVIVES DEATH. Respawn recycles the NetworkObject and keeps
-        /// the entity id, and death toggles collider ENABLEMENT, not registration — the
-        /// target-dummy precedent. So there is no churn here across a death/revive, and
-        /// the live check verifies exactly that.</para>
+        /// <para>REGISTRATION SURVIVES DEATH — NETWORKED. Respawn recycles the NetworkObject
+        /// and keeps the entity id, and death toggles collider ENABLEMENT, not registration
+        /// — the target-dummy precedent. So there is no churn there across a death/revive,
+        /// and the live check verifies exactly that.</para>
+        ///
+        /// <para>OFFLINE IS THE OTHER SHAPE, and the difference is load-bearing:
+        /// <c>RespawnManager</c> destroys the avatar and instantiates a new one, so a death
+        /// produces a NEW avatar under a NEW bit-48 id and the dead one's entry set must be
+        /// reclaimed — <see cref="PruneDestroyedAvatarColliders"/>. Two lifetimes, one
+        /// registration seam.</para>
+        ///
+        /// <para>TWO ENTITY-ID ALLOCATORS, deliberately (R23). Networked avatars carry NGO's
+        /// <c>NetworkObjectId</c> (low band); offline avatars get
+        /// <see cref="LocalEntityIdBase"/>-based session-local ids. Both are landed and
+        /// correct, and <see cref="SimColliderIdSpace.DeriveDynamic"/> is indifferent to
+        /// which produced the entity. Unifying them is B2/D's question, not C5's — it is
+        /// recorded in the D-prediction preconditions, not answered here.</para>
         /// </summary>
         void RegisterAvatarColliders(EntityId entity, PlayerAvatar avatar)
         {
@@ -597,6 +618,46 @@ namespace Tarsiege
             _avatarColliders.Remove(avatar);
         }
 
+        /// <summary>
+        /// R23 §2. Offline respawn does NOT recycle: <c>RespawnManager</c> destroys the
+        /// avatar's GameObject and instantiates a fresh one, which the adopt loop then
+        /// takes under a NEW bit-48 id. So the networked assumption behind
+        /// <see cref="RegisterAvatarColliders"/> — "registration survives death because the
+        /// NetworkObject is recycled" — does not hold offline, and without this pass every
+        /// offline death would leave a dead avatar's entry set in the map forever.
+        ///
+        /// <para>It runs beside the actor prunes, off the same signal, because that is
+        /// where "this avatar is gone" is already known. It cannot delegate to
+        /// <see cref="UnregisterAvatarColliders"/>: that method guards on
+        /// <c>avatar == null</c>, and Unity's overloaded <c>==</c> reports a DESTROYED
+        /// avatar as null, so the one case this pass exists for is the one case that guard
+        /// rejects. Dictionary lookup is by reference identity and still finds the entry.</para>
+        /// </summary>
+        void PruneDestroyedAvatarColliders()
+        {
+            if (_colliderToken == null || _registry == null ||
+                _avatarColliders.Count == 0) return;
+
+            _prunedAvatars.Clear();
+            foreach (KeyValuePair<PlayerAvatar, Collider[]> pair in _avatarColliders)
+                if (pair.Key == null) _prunedAvatars.Add(pair.Key);   // destroyed, not absent
+
+            for (int i = 0; i < _prunedAvatars.Count; i++)
+            {
+                PlayerAvatar dead = _prunedAvatars[i];
+                if (!_avatarColliders.TryGetValue(dead, out Collider[] colliders)) continue;
+                for (int j = 0; j < colliders.Length; j++)
+                {
+                    if (colliders[j] == null) continue;   // destroyed with the rig
+                    _registry.UnregisterDynamic(_colliderToken, colliders[j]);
+                }
+                _avatarColliders.Remove(dead);
+            }
+
+            // Do not hold destroyed references between frames.
+            _prunedAvatars.Clear();
+        }
+
         /// <summary>Live avatar-collider registrations. Read by the live check for churn.</summary>
         public int RegisteredAvatarColliderCount
         {
@@ -643,6 +704,7 @@ namespace Tarsiege
             AdoptOfflineAvatars();
             _actors.PruneDestroyed();
             _gameplayActors.PruneDestroyed();
+            PruneDestroyedAvatarColliders();
 
             _host.Advance(_clock.ElapsedSeconds);
             _actors.ApplyRenderAlpha(_host.InterpolationAlpha);
@@ -693,6 +755,18 @@ namespace Tarsiege
                 ISimWorldQuery boundWorld = probe.WorldOrNull;
                 if (boundWorld != null && !ReferenceEquals(boundWorld, _world)) continue;
                 if (boundWorld == null) probe.BindWorldQuery(_world);
+
+                // R23. The offline half of the SAME step RegisterAvatar performs, in the
+                // same position and against an entity id that already exists — the bit-48
+                // session-local id minted three lines up. Without it, a session binds for
+                // every role except pure client, but only NGO-spawned avatars ever got
+                // collider identity: the offline sandbox instantiates its player through
+                // RespawnManager and its bots through OfflineBotDirector (which destroys
+                // NetworkPlayerOwnership outright), so every offline avatar was invisible
+                // to the registry and the first splash sweeping the Damageable layer would
+                // have latched the host. The ContainsKey guard inside makes this idempotent
+                // across the adopt loop's re-entry.
+                RegisterAvatarColliders(entity, avatar);
 
                 BindPackLifecycle(entity, avatar);
                 if (!_actors.Add(entity, avatar.motor))

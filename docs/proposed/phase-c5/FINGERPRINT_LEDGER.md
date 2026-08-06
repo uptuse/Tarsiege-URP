@@ -629,6 +629,74 @@ one call site, the offline composition is unguarded and the fatal is waiting.
 
 ---
 
+## Entry 6c — milestone 3, fourth attempt: R23 landed, run performed, REPRODUCED (2026-08-06)
+
+| | |
+|---|---|
+| Milestone | plan §6 step 3 — still PARTIAL. R23 §1+§2 landed; **`Explosion.Apply` still NOT wired.** |
+| Commit | (uncommitted; tree at `51352d8` — the third-pass checkpoint — plus this stretch) |
+| `surface_fingerprint` | **`2a8ad8b3a990e24f` — UNCHANGED from entries 6 and 6b** |
+| Licensed by | frontier ruling R23 §§1-2 (nothing to license: no surface added) |
+| A2-006 findings | 2 — the same designed pair, same fingerprint |
+| Other seven rules | ZERO |
+| `golden_sha256` | `29e73d5a…3068643` — UNCHANGED |
+
+### Surface diff vs entry 6b — EXPECTED-EMPTY (R22 format)
+
+```
+(empty — as R23 §5 pre-declared)
+```
+
+**Why empty is correct here.** Both peers share no new number. R23 §1 adds a call, §2 adds a
+private method and a private scratch list — all in `Assets/Scripts/Runtime/Simulation`, which
+is Runtime and outside `sim_root`. `LocalEntityIdBase` already existed
+(`SimulationHostBootstrap.cs:23`) and is likewise Runtime, so it is invisible to the surface.
+**Re-verified at my tree, not taken on the reviewer's word:** `git status` over
+`Assets/Scripts/Simulation` shows one untracked file, `DamageResolution.cs`, mtime 12:20 —
+before this stretch began — and the measured fingerprint is byte-identical to entry 6's.
+
+### Compile-break completeness proof
+
+None required: no interface, signature or public shape changed. Verified by loading the
+compiled assemblies out of the live editor rather than by reading the diff —
+`PruneDestroyedAvatarColliders` present, `_prunedAvatars` present,
+`Explosion.DeterministicEntries` present, `SimulationQueryLayerMask` = **7873** = bits
+0,6,7,9,10,11,12 (Player = bit 6, in).
+
+### Substitute pinning evidence (nonzero)
+
+The live offline run is the pinning evidence, and it is negative — which is the point:
+
+| Measurement | Value |
+|---|---|
+| avatars live | 9 (1 player + 8 bots) |
+| avatar colliders | 9 |
+| resolvable through the registry | **0** |
+| unresolvable | **9** |
+| `RegisteredAvatarColliderCount` | **0** — the R23 call registered nothing |
+| blast: 400 damage centred on a bot | **0 damage dealt**, `SimWorldQueryException` |
+| registry scene identity | 641 bindings — healthy; only avatars are missing |
+
+### Why the wiring is withdrawn for the FOURTH time
+
+`AdoptOfflineAvatars` never adopts in the real offline sandbox.
+`OfflineBotDirector.BindUnboundProbes` binds EVERY avatar's probe — the local player
+included — to its own `OfflineWorldQuery` each Update, so the host's adopt loop refuses them
+all at `!ReferenceEquals(boundWorld, _world) → continue` and the R23 call is never reached.
+The director's own comment records the now-stale premise it was written under: *"nothing does
+[bind] offline"*. The fix lives in `OfflineBotDirector`, which R23 §1 forbids touching.
+Full data: `Artifacts/c5-m3-splash-live-4-offline/README.txt`.
+
+### Armed tripwire
+
+Two, both new: (1) if a future entry claims offline avatars register, it must show
+`RegisteredAvatarColliderCount > 0` measured live — the diff proves nothing here, as this
+entry demonstrates; (2) `_nextLocalEntityId` burned **87 585** ids in one ~3-minute session
+because the loop mints before it guards — any entry that registers under an id from that
+loop is registering under a throwaway.
+
+---
+
 ## Expected-empty entry format (R22)
 
 An entry whose fingerprint is IDENTICAL to the previous one is only acceptable when the

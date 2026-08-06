@@ -118,6 +118,25 @@ instance `Tarsiege-URP@47449e40`.
   Runtime. Phase G cannot call server stripping complete until those 13 reach zero; accepting their
   baseline only prevents regression.
 
+- **C5/R23 — two entity-id allocators are deliberate, and unifying them is B2/D's question.**
+  Networked avatars carry NGO's `NetworkObjectId` (low band); offline avatars get session-local
+  bit-48 ids from `SimulationHostBootstrap.LocalEntityIdBase`. Both are landed and correct, and
+  `SimColliderIdSpace.DeriveDynamic` is indifferent to which produced the entity. **Recorded as a
+  D-prediction precondition:** a predicting client needs one answer about which namespace an avatar
+  entity lives in before reconciliation can key on it. C5 does not answer it.
+- **Bots-lane note (one line, no fix asked for).** A bot spawned while the simulation session is
+  unbound is unregistered until the next post-bind adopt pass — benign today, and it becomes
+  load-bearing the moment splash resolves avatars. *Superseded in urgency by the tenth-pass
+  finding: `OfflineBotDirector.BindUnboundProbes` currently binds every offline avatar's probe —
+  the local player's included — to its own `OfflineWorldQuery` every Update, which makes
+  `SimulationHostBootstrap.AdoptOfflineAvatars` dead code. Its doc comment's premise ("nothing does
+  [bind] offline") predates the C1 fix that made every non-client role bind a session. See the
+  handoff's tenth pass; the fix is the bots lane's to make, not C5's.*
+- **C5 splash keeps ONE path for every role (R23 §3).** Rejected, and why: bit-49 for offline
+  avatars is contract abuse (they have no scene key); a new salt solves a problem that does not
+  exist (a single process needs no cross-process derivation); and a networked-only deterministic
+  splash forks exactly the path the divergence instruments measure.
+
 ## Acceptance queue
 
 1. Close C4 boundary findings, required session-capability injection, production lifecycle/event
