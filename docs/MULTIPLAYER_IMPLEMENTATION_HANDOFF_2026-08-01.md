@@ -1464,6 +1464,60 @@ of it.
 the inherited baseline. Ratchet: the same 2 pre-existing user-WIP `Time.time` findings.
 Editor closed, no commits.
 
+**REVIVE-MOVEMENT BUG — three suspects ELIMINATED by code inspection, root cause still
+open; mine slice NOT started (2026-08-06). Handing back with the search narrowed.**
+
+*Suspect (1), the retired-entity drop — RULED OUT.* The retired set is only written by
+`PlayerAvatarCommandApplier.Unregister`, reached solely through
+`SimulationHostBootstrap.UnregisterAvatar`, whose only caller is
+`NetworkPlayerOwnership.OnNetworkDespawn` (`NetworkPlayerOwnership.cs:592`). A death does
+not despawn the NetworkObject — that is the whole point of recycling it — so nothing retires
+the entity and no post-revive command can be eaten by that path. The coordinator's proposed
+fix (clear retirement on revive) would be a no-op against a set that never gains the entry.
+
+*Suspect (2a), actor pruning — RULED OUT.* `PlayerMotorActorSet.PruneDestroyed` drops an
+actor only when `IsAlive` is false, and `PlayerMotorActorSet` defines
+`IsAlive => _motor != null` (`SimulationRuntimeBridges.cs:67`) — a Unity-null check on a
+component that death does not destroy. The dead player stays in the movement set.
+
+*Suspect (2b), a death-disabled motor — RULED OUT on the server path.* The only
+`enabled = false` on `PlayerMotor` is Awake-time role gating (`PlayerMotor.cs:390`, "a
+multiplayer process can instantiate the shared player prefab before
+`OnNetworkSpawn`"), and the only component-disabling death handler in the project is
+`RespawnManager.RespawnRoutine`, which is offline-only (`MatchAuthority.IsNetworked` guards
+its entry points). Nothing in the networked path disables the motor, the controller or the
+applier at death.
+
+*What is established about the failure.* Server and clients AGREE about the frozen position
+(the late-join client read the first player at `[937.0, 180.5, 1005.6]`, matching that
+player's own view), so this is not a replication artifact — the server's avatar genuinely
+does not move. Commands continue to be accepted to the very end of the run (last
+`command_accepted` t=411.86 against last tick t=412.10). So: the command arrives, the queue
+accepts it, and the avatar does not act on it, with the applier route, the actor set and the
+motor all apparently intact.
+
+*Where the next executor should look*, in the order I would take them: (i) whether
+`SetExternalInput` is still being CALLED post-revive — the `command_accepted` counter is the
+queue's, and nothing yet proves the applier ran; a single temporary counter or log on the
+applier's success path answers it in one build; (ii) `AvatarGameplaySystem` /
+`_gameplayActors` registration state for the revived entity; (iii) `PlayerMotor`'s own
+internal state after `Repair` — velocity, `ExternalInput`, ground state — since the motor
+object survived a death it was never designed to survive in-place (the offline path always
+destroyed and re-instantiated the avatar; recycling is new with the networked respawn).
+That last one is my strongest remaining hypothesis: **nothing in the motor was written to be
+revived in place.**
+
+*Mine slice (R12–R16): NOT STARTED.* No files touched. It is a multi-file,
+protocol-adjacent change (catalog merge on `WeaponTypeIds` protocol ids, a new
+`PackController` spawn seam, `TryPlace` routing) and starting it without room to finish the
+EditMode coverage and the inverted repro artifact would leave a half-migrated deploy path —
+strictly worse than the current honest one. The ruling text is complete and unambiguous;
+it needs a fresh stretch, not a rushed one.
+
+*Tree state.* No code changed this stretch — diagnosis only. The v5 package is exactly as
+committed at `0003693`; `apply-v5-history.sh --check` still reports `ready`. Suites, ratchet
+and A2 are unchanged from the v5 record and were not re-run, since nothing was edited.
+
 *Named residuals.* A backend composed without a registry registers nothing and cannot
 tell that apart from having nothing to register. A collider destroyed under a live
 registration leaves an unreachable stale entry. The installer was added to the live
