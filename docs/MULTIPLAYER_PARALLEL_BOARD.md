@@ -278,6 +278,18 @@ adversarial review seats and D-3/D-4 per the handoff's ratified routing.
    This gate outranks C5 polish: server-authoritative play without prediction
    is acceptable demo quality at LAN/low ping.
 4. **C5** (projectile/death deterministic migration, `docs/proposed/phase-c5/MIGRATION_PLAN.md`).
+   **2026-08-06 — STARTED AND STOPPED AT THE FIRST GATE, deliberately.** C5's own step 1
+   (`simulation/` helpers) cannot be built while A2 stays all-eight-zero: adding ONE const to
+   `Assets/Scripts/Simulation/` moves the fingerprint (measured: `8f8bd817ce0cd718` →
+   `d807ecfd0f949d54`, reverted clean), and `PROTOCOL_AND_CONTENT_VERSIONS.md` §0 forbids the
+   milestone-by-milestone bump that would keep it green ("one version bump, taken once, at the
+   end of the bundle" — `protocol-history.tsv` is append-only). Needs a coordinator/reviewer
+   ruling before any code. Three findings recorded in the handoff: **F21** `HealthState`
+   already landed in C3 with a DIFFERENT shape than C5 designs (rewrite of a frozen codec, not
+   an addition); **F22** the constraint conflict itself; **F4** still open (`ISimWorldQuery`
+   has no overlap query — the plan's own "single largest schedule risk"). Also: the
+   `.cs.proposed` files the C5 README tables **do not exist** — writing them against the
+   LANDED tree is the next move and costs no protocol version.
 5. **D ingress + B2/D prediction** (net feel; frontier escalation for D-3/D-4).
 
 **Deferred (recorded, not cancelled):** step 5 player-field audit; full hash gating at

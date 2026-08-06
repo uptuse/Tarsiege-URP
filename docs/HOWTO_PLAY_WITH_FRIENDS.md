@@ -157,7 +157,8 @@ Don't zip the app with Finder's "Compress" — it can mangle the app bundle. Use
 ditto -c -k --sequesterRsrc --keepParent Builds/Mac/Tarsiege.app ~/Desktop/Tarsiege.zip
 ```
 
-Then share `Tarsiege.zip` via your cloud drive. It's about 2.6 GB.
+Then share `Tarsiege.zip` via your cloud drive. The app is 2.6 GB on disk and the zip
+is about 1.0 GB, so it uploads faster than you expect.
 
 ## First launch on their Mac (important)
 

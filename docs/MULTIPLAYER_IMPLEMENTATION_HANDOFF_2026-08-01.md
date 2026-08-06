@@ -1817,6 +1817,89 @@ a server; the owner fingerprint is a source address (§8). Spoofed listings are 
 harm — a listing cannot make anyone join anything, because joining dials the advertised
 address and either works or does not.
 
+**DISTRIBUTION REBUILD (2026-08-06).** Both binaries rebuilt at `04f5286`, editor closed,
+lease held, zero `error CS` in either log. `Builds/Mac/Tarsiege.app` **2.6 GB**;
+`Builds/Linux64/` **230 MB** (`TarsiegeServer`, ELF x86-64, `Complete build size 229.3 mb`);
+`Builds/Dist/Tarsiege-04f5286.zip` **1 100 107 432 bytes (1.0 GB)** via the HOWTO's own
+`ditto -c -k --sequesterRsrc --keepParent`. The HOWTO said the zip was "about 2.6 GB" — it
+is 1.0 GB, and that line is corrected, because a friend watching a 1 GB upload against a
+2.6 GB estimate concludes it has stalled.
+
+---
+
+## C5 — phase start: STOPPED BEFORE IMPLEMENTATION, by the rule (2026-08-06)
+
+C5's first milestone cannot be built under "A2 stays all-eight-zero". This is not a
+judgement call about risk appetite; it is measured, and the plan of record says the same
+thing from the other direction.
+
+*The measurement.* One `const` added to a throwaway file in `Assets/Scripts/Simulation/`
+moved the A2-006 surface fingerprint **`8f8bd817ce0cd718` → `d807ecfd0f949d54`**; deleting
+it returned **`8f8bd817ce0cd718`** and left `git status` clean. The surface is *every
+compile-time constant in the Simulation assembly* — `--print-surface` is a list of
+`const X.Y=…` lines — so there is no such thing as a "pure helper" here that the gate
+cannot see.
+
+*What the plan's own step 1 is.* MIGRATION_PLAN §6 orders C5 as: **1. `simulation/`
+helpers + their EditMode tests** (`DamageResolution`, `HealthState` v2, `DeathCommitment`,
+`ProjectileState`, `ProjectileEventIdentity`, `ReplaySuppression`) → 2. the
+`ISimWorldQuery` overlap extension → 3. `Explosion` → 4. `Health` split → 5. projectiles →
+6. hitscan/beam → 7. the two recorded decisions. Every one of those six helpers ships
+constants; `PROTOCOL_AND_CONTENT_VERSIONS.md` §1.1 lists them by name as things "the
+fingerprint **does** see", and §0 sets `SimulationProtocol.Version` **1 → 2** for the
+bundle.
+
+*And the plan forbids the obvious workaround.* §0, verbatim: **"One version bump, taken
+once, at the end of the bundle. Not per file: a mid-bundle bump strands a fingerprint row
+against a surface that keeps moving, and `protocol-history.tsv` is append-only, so every
+intermediate row is permanent."** So C5 cannot be landed milestone-by-milestone with A2
+green between milestones. Either A2-006 is non-zero for the length of the bundle (several
+stretches) with the bump at the end, or the plan's ordering is overridden and the history
+file grows a permanent row per milestone. **That is a decision for the coordinator and the
+adversarial reviewer, not for an executor**, and it is the reason this stretch stops here.
+
+*Three findings the plan could not have, because it predates the tree it now meets.* It
+was written against `32b2318`, when "C1, C2, C3 and C4 have **not** landed". They have.
+
+- **F21 — `HealthState` already exists and does not match C5's design.** Landed (C3):
+  `{Current, Team, MaxHealthAtCapture}`, `CurrentSchemaVersion = 1`,
+  `HealthStateCodec.ByteSize = 11`. C5 wants `{Current, DeathTick, DespawnCommitTick}`,
+  `ByteSize = 21`. That is not an addition to a frozen surface, it is a **rewrite of a
+  frozen codec** — the same class of change as v5, golden-moving, and the plan's §2.1 "new
+  surface" table assumes it is writing on a blank file. It also silently drops `Team` and
+  `MaxHealthAtCapture`, which the landed `Health.RestoreSimulationState` validates against
+  (`Health config mismatch: live max … differs from capture max …`). Reconciling these two
+  shapes is a design act that must happen BEFORE any code, and it changes
+  `HealthStateAdapter`, `DeathCommitment` and the death round-trip test with it.
+- **F22 — the all-eight-zero constraint and the one-bump-at-the-end rule are in direct
+  conflict.** Stated above. Whichever way it is resolved should be written into the plan,
+  because the next executor will hit it in their first hour exactly as this one did.
+- **F4 is still open, unchanged.** `ISimWorldQuery` is still
+  `Raycast` + `SphereCast` only (`SimulationCapabilities.cs:152-156`) — no overlap query.
+  The plan calls this "**the single largest schedule risk in C5**" and step 2 is
+  precisely that extension; it is a compile break across two implementations, and it is
+  also surface movement.
+
+*One more thing the reviewer should have in front of them.* §1.2 records that
+`Tools/boundary/a2/config.tsv` names `PlayerMovementState` alone, so the two NEW state
+structs would be **outside** the fingerprint's layout clause and their codecs could drift
+from their structs silently. C5 must widen `config.tsv` to a list or "it ships two
+unversioned protocol structs". That is a `Tools/` edit, out of scope for the proposal
+directory, and it belongs in the same review as the version decision.
+
+*Also observed, worth an hour from someone: the `.cs.proposed` files do not exist.*
+`docs/proposed/phase-c5/README.md` tables six `simulation/`, one `runtime/` and several
+`tests/` candidates and says "Full code in `simulation/`" — the directory holds five
+markdown files and nothing else (`find docs/proposed/phase-c5 -name '*.proposed'` → 0,
+against 129 elsewhere under `docs/proposed/`). Writing them is the natural next move
+BEFORE any version decision: they are not compiled, they move no fingerprint, and they
+give the adversarial reviewer code to attack rather than prose. They should be written
+against the LANDED tree, not the 2026-08-01 one — starting with F21.
+
+*State.* No `Assets/**` file was changed this stretch. A2: **all eight rules ZERO** at
+`8f8bd817ce0cd718`, re-verified after the probe was deleted. Suites were NOT run and are
+not claimed — nothing was edited to test. Lease released, editor closed, no commits.
+
 *Named residuals.* A backend composed without a registry registers nothing and cannot
 tell that apart from having nothing to register. A collider destroyed under a live
 registration leaves an unreachable stale entry. The installer was added to the live
