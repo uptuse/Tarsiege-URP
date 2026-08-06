@@ -183,6 +183,16 @@ adversarial review seats and D-3/D-4 per the handoff's ratified routing.
    respawns a dead networked player; `RespawnManager` is the offline `ISpawnHandler` and a
    network role skips local spawning by design). That respawn gap is a demo blocker on its
    own and is the recommended next item.
+   **2026-08-05 update — two blockers now have names, both handed back:**
+   (a) *networked respawn* — the server half landed (`NetworkPlayerOwnership`, wire-free,
+   A2 eight-zero, fingerprint unchanged) and provably runs, but the owner never learns it
+   is alive because **`Health.Current` is not replicated**; finishing it requires a
+   NetworkVariable or message and is therefore a protocol event needing adversarial review.
+   (b) *pack deployables are unregistered colliders* — one bridge `mine` reproduces
+   `SimWorldQueryException: unknown collider … Dep_Mine(Clone)` ×2 326 and a latched fatal
+   (`Artifacts/deployable-collider-fatal/`). They spawn via the legacy `ObjectPool` path,
+   never through the lifecycle backend where collider registration hangs — this is C4
+   checkpoint item 6, and it is a live crash in normal play, not a theoretical gap.
    **R7 item 4 disposition:** instrumentation landed (`[SimQuery] dynamic ground contact`
    in `GroundProbe`, trace-side, no ratchet finding) but the line has NOT fired. A
    networked session cannot produce it: the only stand-on-able adopted dynamics are the six

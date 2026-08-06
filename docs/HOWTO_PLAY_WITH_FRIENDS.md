@@ -98,8 +98,10 @@ redistribute the app so everyone is on one binary.
   with them. It doesn't any more.
 - **Bots are single-player only.** They don't currently spawn in a networked match.
 - **If you die in a networked match, you stay dead.** Respawning works in single player,
-  but nothing brings you back on a server yet — quit and relaunch to rejoin. This is the
-  next thing being fixed.
+  but not yet on a server — quit and relaunch to rejoin. Half the fix is in (the server
+  does put you back on a spawn point); the other half is being reviewed.
+- **Don't deploy mines or turrets from a pack yet.** Skiing over a deployed item can stop
+  the match. Fix in progress; single player is affected too.
 - **Capture-the-flag has not been played end-to-end over the network yet.** Flags,
   stands and scoring all work offline; the networked path is untested, so treat a
   weird flag moment in a LAN game as new information rather than something you broke.

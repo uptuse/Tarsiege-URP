@@ -1270,6 +1270,73 @@ right-click→Open first-launch dance, `xattr -dc` for the "damaged" quarantine 
 a new rough-edge line telling friends that dying in a networked match currently means
 relaunching.
 
+**SERVER-SIDE RESPAWN: server half LANDED, owner half BLOCKED on a wire change (HARD STOP
+honoured). Plus a new reproducible fatal: deployables are not registered colliders
+(2026-08-05).**
+
+*Implemented — `NetworkPlayerOwnership`, server-only, wire-free.* `OnNetworkSpawn`
+subscribes `Health.Died` when `IsServer`; the handler starts a coroutine that waits
+`ServerRespawnDelaySeconds` (3 s, matching `RespawnManager.respawnDelay`) and then
+**recycles the existing NetworkObject** — re-places it through the exact
+`SpawnPoints.TryPick` + `SetPositionAndRotation` + `motor.Teleport` seam `OnNetworkSpawn`
+already uses, then `health.Repair(maxHealth)` (Repair, not SetHealth, because Repair is
+what raises `Revived` and the presentation side listens for it). `OnNetworkDespawn`
+unsubscribes and clears the pending flag. Fails closed: if the avatar or its health went
+away while the timer ran, it yields without half-reviving.
+
+*Who drives / what replicates / wire untouched.* The server drives; the offline
+`RespawnManager` path is untouched and still guards on `MatchAuthority.IsNetworked`. There
+is **no respawn request of any kind** — death is observed server-side, the timer runs
+server-side, so a client cannot ask early, ask twice, or ask on another player's behalf;
+the authority question is answered by there being nothing to authorise. **Proof the wire
+did not move: the full A2 gate is ALL EIGHT RULES ZERO and the surface fingerprint is
+`94dafcc9f1aa41ea`, byte-identical to the value frozen in protocol-history row 4.** No
+[Rpc], NetworkVariable, message struct or codec touched.
+
+*Evidence it runs (`Artifacts/ctf-loop-2/`, two processes, 16 796 commands accepted,
+22 104 server ticks, ZERO exceptions/fatals in either log):* the runner died at
+`[3161, 240, 3083]` at the Beta stand and the next observation put it at
+`[953, 180, 988]` — the Alpha spawn. Nothing else in the codebase moves a networked avatar
+to a team spawn point, so that jump IS the respawn routine executing, `Repair` included.
+
+***BLOCKED — the owner never learns it is alive.*** After the respawn the client still
+reports `alive:false, hp 0` and the avatar no longer responds to movement. Cause:
+**`Health.Current` is not replicated at all** — there is no NetworkVariable for it and no
+health message. The server revives; the owner's copy stays dead, so the owner-authoritative
+movement half never resumes. Closing this means replicating health, which is precisely the
+HARD STOP condition in this stretch's brief (a NetworkVariable or message = A2 message
+surface). **Not implemented; handed back for adversarial review.** The question for that
+review is whether player health becomes a NetworkVariable, joins an existing replicated
+state blob, or waits for B2/D's snapshot path — all three are protocol events.
+
+***NEW FATAL, reproducible in one command: a deployed mine is an UNREGISTERED collider.***
+`Artifacts/deployable-collider-fatal/offline-mine-fatal.log`. Offline session, bridge
+`mine` verb, then the ground query hit it:
+`SimWorldQueryException: Simulation query hit unknown collider
+Assets/Scenes/TarsiegeSandbox.unity:Dep_Mine(Clone) (BoxCollider). No hit prefix is valid.`
+— **2 326 occurrences, host latched fatal.** This is exactly the hazard named in the step-3
+STOP and the reason ADR-0007 built the registration door: pack deployables spawn through
+the legacy `ObjectPool` path, NOT through `PooledEntityLifecycleBackend.TrySpawnAuthoritative`
+where `TryRegisterColliders` hangs, so they never get identity. Deploy a mine, ski over it,
+the session dies. **Not fixed:** routing pack deployables through the lifecycle backend is
+C4 checkpoint item 6 (a known, planned migration), not a drive-by.
+
+*R7 item 4 — CLOSED, with the opposite answer to the one hoped for.* The instrumentation
+works and the dynamic-collider path is NOT clean: the first runtime-spawned Deployable the
+query met was unattributable and fatal. The `[SimQuery] dynamic ground contact` line still
+has not fired for a *registered* dynamic, because the only registered stand-on-ables are the
+six scene dummies (which neither the offline nor the networked observer enumerates) — but
+the item's real question, "does the dynamic path hold under live queries", now has a
+definitive negative answer and a repro.
+
+*Verification.* EditMode **460 / 429 / 30 / 1**, job `e6991ae9a11d48cead1f443cfe8a1fb4`;
+PlayMode **54 / 51 / 3**, job `c8f9d8684f354874838d8b93933ee56e` — both the inherited
+baseline. **A2 all eight zero.** Ratchet: the same 2 pre-existing user-WIP `Time.time`
+findings. Editor closed, no commits.
+
+*HOWTO unchanged on the death line* — deliberately. Respawn does not work end to end yet,
+so telling friends otherwise would be a lie in the one document they actually read.
+
 *Named residuals.* A backend composed without a registry registers nothing and cannot
 tell that apart from having nothing to register. A collider destroyed under a live
 registration leaves an unreachable stale entry. The installer was added to the live

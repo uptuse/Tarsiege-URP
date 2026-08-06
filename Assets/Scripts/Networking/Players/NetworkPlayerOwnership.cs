@@ -1,3 +1,4 @@
+using System.Collections;
 using Unity.Netcode;
 using Unity.Netcode.Components; // NetworkTransform lives here, not in Unity.Netcode
 
@@ -121,6 +122,8 @@ bool simulatesMovement = ownerAuthoritativeMovement ? ownsPresentation : simulat
 if (_motor != null) _motor.enabled = simulatesMovement;
 
             if (IsServer && _weapons != null) _weapons.Fired += OnAuthoritativeWeaponFired;
+            if (IsServer && _avatar != null && _avatar.health != null)
+                _avatar.health.Died += OnServerAvatarDied;
 if (_weapons != null) _weapons.enabled = simulatesGameplay;
             if (_packs != null) _packs.enabled = simulatesGameplay;
 
@@ -423,6 +426,68 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
                 ("start_server_time", serverStartTime));
         }
 
+        /// <summary>
+        /// Matches <c>RespawnManager.respawnDelay</c>, the offline value. The two loops are
+        /// deliberately separate — the offline one owns a LOCAL avatar it instantiates and
+        /// destroys, this one recycles a NETWORKED one it must not destroy — but the beat
+        /// a player waits should not depend on which one they are in.
+        /// </summary>
+        public const float ServerRespawnDelaySeconds = 3f;
+
+        bool _serverRespawnPending;
+
+        /// <summary>
+        /// SERVER-OWNED RESPAWN. Spawning for a network role is already the server's job —
+        /// <c>GameBootstrap.BeginPlay(spawnLocalPlayer: false)</c> hands it over and NGO
+        /// creates the player object — but nothing ever completed the other half, so a
+        /// networked player who died stayed dead for the rest of the session (measured
+        /// 2026-08-05: alive:false, hp 0, corpse drifting). This is that half.
+        ///
+        /// <para>It RECYCLES the existing NetworkObject rather than destroying and
+        /// respawning one: the object is the player's, owned by their client and created at
+        /// connect, so re-placing and healing it costs no despawn/spawn round trip and no
+        /// ownership dance. Placement reuses the exact seam <see cref="OnNetworkSpawn"/>
+        /// already uses.</para>
+        ///
+        /// <para>NO WIRE SURFACE. There is no respawn request, no [Rpc], no
+        /// NetworkVariable, no message: death is observed server-side, the timer runs
+        /// server-side, and the result reaches the owner through the health and transform
+        /// replication that already existed. A client cannot ask to respawn, so it cannot
+        /// ask early, ask twice, or ask on another player's behalf — the authority question
+        /// is answered by there being nothing to authorise.</para>
+        /// </summary>
+        void OnServerAvatarDied(Health victim, DamageInfo info)
+        {
+            if (!IsServer || _serverRespawnPending) return;
+            _serverRespawnPending = true;
+            StartCoroutine(ServerRespawnRoutine());
+        }
+
+        IEnumerator ServerRespawnRoutine()
+        {
+            yield return new WaitForSeconds(ServerRespawnDelaySeconds);
+            _serverRespawnPending = false;
+
+            // Fail closed rather than half-respawn: if the avatar or its health went away
+            // while the timer ran (despawn, scene change), there is nothing to revive, and
+            // pretending otherwise would leave a live object carrying dead-player state.
+            if (!IsServer || !IsSpawned || _avatar == null || _avatar.health == null)
+                yield break;
+
+            if (SpawnPoints.TryPick(_avatar.team, out Vector3 pos, out Quaternion rot))
+            {
+                transform.SetPositionAndRotation(pos, rot);
+                if (_motor != null)
+                    _motor.Teleport(pos, Vector3.zero, discardCurrentFrameDelta: true);
+            }
+
+            // Repair, not SetHealth: Repair is the path that raises Revived, and the
+            // presentation side (HUD, corpse state, alarm) listens for that. A silent
+            // SetHealth would leave a full-health player everything still thinks is dead.
+            _avatar.health.Repair(_avatar.health.maxHealth);
+            _avatar.ClearExternalInput();
+        }
+
 void OnAuthoritativeWeaponFired(WeaponDefinition definition)
         {
             if (!IsServer) return;
@@ -468,6 +533,9 @@ void OnAuthoritativeWeaponFired(WeaponDefinition definition)
         public override void OnNetworkDespawn()
         {
             if (IsServer && _weapons != null) _weapons.Fired -= OnAuthoritativeWeaponFired;
+            if (IsServer && _avatar != null && _avatar.health != null)
+                _avatar.health.Died -= OnServerAvatarDied;
+            _serverRespawnPending = false;
             SimulationHostBootstrap bootstrap = SimulationHostBootstrap.Instance;
             if (bootstrap != null && bootstrap.IsSessionBound && _avatar != null)
                 bootstrap.UnregisterAvatar(_avatar);
