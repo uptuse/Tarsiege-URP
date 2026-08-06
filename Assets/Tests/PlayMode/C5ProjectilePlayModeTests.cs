@@ -110,6 +110,13 @@ namespace Tarsiege.Tests
                 Resources.LoadAll<WeaponDefinition>(TarsiegePaths.WeaponDir);
             for (int i = 0; i < definitions.Length; i++)
             {
+                // splashRadius > 0 AND fuseSeconds <= 0: an IMPACT-detonating splash
+                // weapon. The fuse clause is not a detail — a timed projectile never
+                // impact-detonates by design (Projectile.OnImpact bounces or rests and
+                // waits for its deadline), so a fused weapon here measures the fuse, not
+                // the impact. Measured the hard way: the first probe picked one, the
+                // projectile rested 3.16 m below the muzzle and sat there for the whole
+                // 60-tick window with blasts=0.
                 if (!(definitions[i] is ProjectileWeaponDef candidate) ||
                     !ProjectileCatalog.IsMigrated(candidate) ||
                     candidate.splashRadius <= 0f ||
@@ -193,28 +200,38 @@ namespace Tarsiege.Tests
             yield return null;
         }
 
-        // DEFERRED, NOT DELETED IN SILENCE — the impact-damage evidence test.
+        // THE IMPACT-DAMAGE EVIDENCE IS DIAGNOSED AND BLOCKED ON MILESTONE 4.
         //
-        // Two attempts, both measured, and it is handed back rather than fixed on a third
-        // guess (the standing two-attempt tripwire):
+        // Part A's instrument (ExplosionDiagnostics) closed the question the two earlier
+        // attempts could not. Three probes, each answering the previous one's ambiguity:
         //
-        //   attempt 1  victim = a runtime CreatePrimitive cube with a Health bolted on.
-        //              No damage — and that is the branch discipline WORKING: a collider
-        //              created after bind carries no simulation identity, so
-        //              ExplosionSplashSelection resolves nothing for it and skips it. The
-        //              legacy PhysX walk would have damaged it, which is why the
-        //              difference is worth recording rather than patching around.
-        //   attempt 2  victim = a second REAL avatar, registered through
-        //              bootstrap.RegisterAvatar so its colliders carry identity. Still
-        //              0 damage (150.0 -> 150.0) with no latched fatal and no exception.
+        //   probe 1  victim = runtime primitive           -> 0 damage. Correct: a collider
+        //            created after bind has no simulation identity, so the deterministic
+        //            selection skips it where the legacy PhysX walk would have hit it.
+        //   probe 2  victim = registered avatar           -> 0 damage, no exception, no
+        //            latch. Still ambiguous: never arrived, or selected nobody?
+        //   probe 3  THE INSTRUMENT, with a FUSED weapon  -> "ticks=60 projectilesLeft=1
+        //            lastPosY_mm=396842 blasts=0". It fell 3.16 m and STOPPED. Cause: a
+        //            timed projectile never impact-detonates by design (OnImpact bounces
+        //            or rests and waits for its deadline), and its fuse outlasted the
+        //            window. The weapon was wrong, not the code.
+        //   probe 4  the same probe with an IMPACT-DETONATING splash weapon ->
         //
-        // What is NOT yet distinguished, and is the next reader's first question: whether
-        // the sweep reached the victim at all inside the 30 ticks driven (the projectile
-        // starts inside the shooter's own capsule and passes through its owner root for
-        // the first 9 ticks), or whether it detonated and the blast selected no target.
-        // The instrument that would answer it in one run is Explosion's own selection
-        // count, which is not exposed. TheBoundProjectileFliesInsideTheTickAndExpiresOnIts
-        // AbsoluteTick above is unaffected: it proves the stage-6 driver, the quantized
-        // flight and the absolute deadline, and it passes.
+        //              System.InvalidOperationException : A partial simulation tick failed;
+        //              the host is now latched fatal.
+        //              ----> GameEvents may only be raised by presentation/commit code
+        //                    outside a simulation tick.
+        //
+        // THAT is the answer, and it is not a milestone-5 defect. The sweep DOES reach the
+        // victim, the detonation DOES happen inside the tick, and the damage path IS
+        // entered — and then Health.ApplyDamage raises a static GameEvents from inside
+        // SimTickScope, which the landed guard forbids and the host latches on, by design.
+        //
+        // Moving the last damage path into the tick is exactly what made this reachable:
+        // before milestone 5, Projectile.Detonate ran in Update, OUTSIDE the tick, where
+        // raising GameEvents is legal. Closing it is MILESTONE 4's whole subject — Health
+        // becoming tick-aware, death latched through DeathCommitment, and damage/death
+        // leaving through the committed-event layer instead of a static. This test lands
+        // with that milestone, against a Health that can be damaged inside a tick.
     }
 }

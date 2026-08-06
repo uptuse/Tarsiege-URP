@@ -94,8 +94,16 @@ namespace Tarsiege
                 center, radius, unchecked((uint)GameLayers.DamageableMask));
 
             List<Entry> legacy = deterministic ? null : LegacySelection(center, radius);
-            if (!deterministic && legacy.Count == 0) return;
+            if (!deterministic && legacy.Count == 0)
+            {
+                // Published on the empty path too: "no victims" and "never ran" must be
+                // distinguishable, which is exactly the ambiguity this instrument exists
+                // to remove.
+                ExplosionDiagnostics.RecordBlast(false, 0, 0, 0);
+                return;
+            }
 
+            int damaged = 0;
             Transform sourceRoot = source != null ? source.transform.root : null;
             Vector3 losOrigin = center + Vector3.up * 0.1f;
             // Resolved once for the whole blast, not per victim (see FriendlyFire).
@@ -137,6 +145,7 @@ namespace Tarsiege
                 // lands, so the physics of the shove are unchanged).
                 if (!FriendlyFire.BlocksDamage(aiSource, team, health))
                 {
+                    damaged++;
                     health.ApplyDamage(new DamageInfo
                     {
                         amount = damage * falloff,
@@ -162,6 +171,15 @@ namespace Tarsiege
                     if (rb != null) rb.AddForce(impulse, ForceMode.Impulse);
                 }
             }
+
+            // SELECTED is the count before falloff, LOS and friendly fire had a say;
+            // DAMAGED is after. A detonation with selected == 0 says the query resolved
+            // nobody; selected > 0 with damaged == 0 says the arithmetic rejected them.
+            ExplosionDiagnostics.RecordBlast(
+                deterministic,
+                deterministic ? selection.Count : legacy.Count,
+                damaged,
+                deterministic ? selection.OverflowCount : 0);
         }
     }
 }

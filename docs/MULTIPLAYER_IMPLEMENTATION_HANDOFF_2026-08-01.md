@@ -1896,6 +1896,77 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### PART A — M5 IMPACT EVIDENCE DIAGNOSED, and it BLOCKS ON MILESTONE 4 (2026-08-06, fifteenth pass)
+
+**The instrument was built, it answered in two probes, and the answer is that Part A's
+evidence bar cannot be met before Part B.** Not a scheduling preference: the host latches
+fatal on the attempt. Artifacts: `Artifacts/c5-m5-impact-closed/`.
+
+*Step 1, the instrument.* `ExplosionDiagnostics` (new, Runtime-only, **zero surface
+atoms** — fingerprint unmoved at `802b27a191419ace`) publishes what `Explosion.Apply`
+previously dropped on the floor: which path the blast took, victims SELECTED (before
+falloff/LOS/friendly fire), victims DAMAGED, overflow, and per-path blast counts.
+Presentation-classified, reset on `SubsystemRegistration` (domain reload is disabled here),
+and read by nothing inside the tick — a counter a branch depended on would be state.
+
+*Step 2, the diagnosis — and the dichotomy in the brief was incomplete.* "Sweep never
+reached" vs "selected nobody" had an honest third answer, and the instrument found it
+first:
+
+```
+[c5-m5-impact] ticks=60 projectilesLeft=1 lastPosY_mm=396842 victimY=382.89 blasts=0
+               deterministic=False selected=0 damaged=0 overflow=0   hp 150 -> 150
+```
+
+It fell 3.16 m, stopped, and **no blast happened at all**. The fixture had picked a FUSED
+splash weapon, and a timed projectile never impact-detonates by design — `OnImpact` bounces
+or rests and waits for its deadline, and the fuse outlasted the window. The weapon was
+wrong, not the code. (Recorded because the earlier two attempts would have kept measuring
+the fuse while reasoning about the sweep.)
+
+***With an IMPACT-detonating splash weapon, the real answer:***
+
+```
+A partial simulation tick failed; the host is now latched fatal.
+  ----> GameEvents may only be raised by presentation/commit code outside a simulation tick.
+```
+
+The sweep DOES reach the victim, the detonation DOES happen inside the tick, the damage
+path IS entered — and then `Health.ApplyDamage` raises a static `GameEvents` from inside
+`SimTickScope`, which the landed guard forbids and the host latches on, **by design**.
+
+**This is not a milestone-5 defect and must not be fixed inside milestone 5's scope.**
+Before M5, `Projectile.Detonate` ran in `Update`, outside the tick, where raising
+`GameEvents` is legal. Moving the last damage path into the tick is what made the guard
+reachable — the migration surfacing a latent coupling is the mechanism working. Closing it
+IS milestone 4: `Health` tick-aware, death latched through `DeathCommitment`, damage/death
+leaving through the committed-event layer instead of a static. The impact test lands with
+that milestone, against a `Health` that can be damaged inside a tick; its four probes are
+preserved as a comment in the fixture that will host it, and it is neither shipped red nor
+blessed.
+
+*Consequence for the brief, stated plainly:* Part A step 3's offline bar (impact kills a
+registered avatar through the deterministic path, non-zero damage, non-zero selection
+count) and the networked re-verification are **downstream of Part B**, not parallel to it.
+Any attempt to produce them now measures the latch.
+
+*Gates for what landed this stretch.* Fingerprint **`802b27a191419ace` — UNMOVED** (Runtime
+only, zero atoms). A2 seven rules ZERO, A2-006 four — the designed pair plus the two
+pre-declared golden-row findings, unchanged from entry 7; no new ledger entry is owed
+because no atom moved. Ratchet: the same 2 pre-existing findings, no third. EditMode
+**516 / 485 / 30 / 1**, PlayMode **55 / 50 / 5**, both red sets **byte-identical** to the
+milestone-5 records (`only in previous: []`, `only in current: []`). tsv_lint clean,
+component_ids clean, STATUS current. Runner: **batch `-runTests`** throughout — the GUI
+editor still wedges after licensing with no window in this environment, so MCP was
+unavailable again.
+
+***PART B — MILESTONE 4 — NOT STARTED.*** Deliberately, and it is handed back whole rather
+than begun: it is Health's split, the stage-7 death-state system, both respawn paths, and
+the committed-event wiring for two landed event types, and this stretch had no room to do
+any of that coherently. The one thing Part A adds to its brief is the **starting symptom**:
+the first thing milestone 4 must make legal is `Health.ApplyDamage` inside a tick, and the
+probe above is its failing fixture, already written and already reproducing.
+
 ### C5 MILESTONE 5 LANDED — projectile in the tick; impact evidence DEFERRED (2026-08-06, fourteenth pass)
 
 **The projectile is simulation state and is stepped by the tick.** `ProjectileState` +
