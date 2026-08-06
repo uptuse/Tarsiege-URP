@@ -25,7 +25,7 @@ HIST="Tools/boundary/a2/protocol-history.tsv"
 GOLD="Tools/boundary/a2/golden/protocol-vectors.tsv"
 MSGS="Tools/boundary/a2/protocol-messages.tsv"
 RG_BIN="${RG:-Tools/session/rg-shim.sh}"
-BASE_COMMIT="${TARSIEGE_V5_BASE:-f5f3d6c}"
+BASE_COMMIT="${TARSIEGE_V5_BASE:-cf6d9c4}"
 # The PRE-state golden sha: rows 2, 3 and 4 all shipped with this digest. If the goldens
 # have already moved, someone edited them ahead of this script and the transaction is void.
 EXPECT_PRE_GOLDEN_SHA="${TARSIEGE_V5_PRE_GOLDEN_SHA:-7ec064c4b13009f4c582f72c9a00c57fb8037ceb85f358239be7e12f4ff24d4c}"
