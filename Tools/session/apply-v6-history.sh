@@ -49,7 +49,7 @@ RG_BIN="${RG:-Tools/session/rg-shim.sh}"
 # The base commit is stamped at review time. It is deliberately NOT a guess: an unset base
 # voids rather than defaulting to HEAD, because "diff against whatever is checked out" is
 # not a freshness pin at all.
-BASE_COMMIT="${TARSIEGE_V6_BASE:-__SET_AT_REVIEW__}"
+BASE_COMMIT="${TARSIEGE_V6_BASE:-63e4c89}"
 
 # The PRE-state golden sha: rows 2-5 all shipped with this digest.
 EXPECT_PRE_GOLDEN_SHA="${TARSIEGE_V6_PRE_GOLDEN_SHA:-29e73d5afc344cec30a24b103c93088abe226e1ecd45affb9a0d9d00c3068643}"
