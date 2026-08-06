@@ -51,8 +51,17 @@ protocol_version_const	Version
 # PlayerMovementState and to nothing else — while six other landed state structs carried
 # no layout coverage at all and their codecs could drift from their fields in silence.
 #
-# Format, three tab-separated columns after the key:
-#   state_struct <TAB> <state type> <TAB> <codec type> <TAB> <size const>
+# Format, four tab-separated columns after the key:
+#   state_struct <TAB> <state type> <TAB> <codec type> <TAB> <size const> <TAB> <framing>
+#
+# FRAMING is 'none' or 'header', and it is REQUIRED — a four-column row is malformed and
+# stops the rule rather than being assumed headerless. It says whether the codec writes a
+# schema-version header (SimStateBytes.WriteHeader) before its fields, because the two
+# governed codecs genuinely differ: PlayerMovementStateCodec writes fields only, while
+# HealthStateCodec opens with the 2-byte header and sizes itself to include it. The
+# packed-size arithmetic adds SimStateBytes.HeaderSize for 'header' rows. Added R23bis
+# (C5 milestone 3): before it, the rule modelled the headerless shape only, so the first
+# headered struct would have been reported as drifting by exactly HeaderSize.
 #
 # Order does not matter here: the checker sorts governed structs by state-type name before
 # emitting layout, so adding a row cannot reshuffle an existing struct's surface lines.
@@ -60,8 +69,8 @@ protocol_version_const	Version
 # A struct joins this table in the MILESTONE THAT CHANGES IT, together with its golden row
 # at the version ritual — not in bulk. Adding a struct here without a golden vector is an
 # A2-006 finding by design (rule 6q), and appending goldens mid-bundle is forbidden.
-state_struct	PlayerMovementState	PlayerMovementStateCodec	ByteSize
-state_struct	HealthState	HealthStateCodec	ByteSize
+state_struct	PlayerMovementState	PlayerMovementStateCodec	ByteSize	none
+state_struct	HealthState	HealthStateCodec	ByteSize	header
 
 # --- A2-007: sizing model. A declared maximum must cover the parameters actually on
 # the wire plus a fixed framing allowance, and must still fit inside one datagram.

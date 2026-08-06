@@ -1,0 +1,9 @@
+# A governed state struct declares 'header' framing while its size const still carries
+# only the field sum. Nothing in the C# moved — only the declared contract — so a gate
+# that fires here is comparing against the framing it was told about rather than
+# assuming every codec is headerless.
+A2-006
+# Two A2-006 findings are expected and they are one code: the framing disagreement this
+# fixture is about, and the surface-fingerprint drift that ANY overlay adding a const
+# causes. Set equality cannot tell them apart — test-boundary-fixtures.sh asserts the
+# framing message by text, which is the assertion that makes this fixture mean something.

@@ -1896,6 +1896,117 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### C5 MILESTONE 3 — R23bis landed, wiring IN and staying; offline green, networked partial (2026-08-06, eleventh pass)
+
+**Fifth attempt, and the one that holds.** Ledger entry 6d carries the numbers; artifacts are
+`Artifacts/c5-m3-splash-live-5-offline/` and `.../-networked/`.
+
+*R23bis §1 — director stand-down, plus an amendment I made and am flagging.* One guard at the
+top of `OfflineBotDirector.BindUnboundProbes`: bail when `SimulationHostBootstrap` has a BOUND
+session (not merely an instance — an installed-but-unbound host owns nothing, and both sides
+declining would leave every probe throwing). Stale comment corrected, class doc corrected,
+nothing else in the director touched. **Then the census the ruling required immediately showed
+the fix was half-applied: `adopted=1 refusedForeignBound=8`.** The director binds probes at a
+SECOND site — `SpawnBot`, one frame before the adopt loop can see a new bot — so eight of nine
+avatars were still foreign-bound. I applied the identical guard there. That is an amendment to
+§1's letter ("NOTHING else in the director changes"), taken because §1's intent is *the host
+wins when it is there* and this is the same act at a different line, not new behaviour. Flagged
+here rather than folded in silently.
+
+*R23bis §2 — mint after guards.* `_nextLocalEntityId++` moved to immediately before first use,
+after every refusal path. Census: **adopted 9, minted 9 — exactly 1:1**, against 87 585 burned
+ids in the same-length session before. The loud residual landed as ruled: a named warning
+(avatar + foreign world type) plus `RefusedForeignBoundAvatarCount`, warned once per avatar.
+The prune also needed `ReferenceEquals` rather than `==` in two places — Unity's operator calls
+a DESTROYED collider null, so the guard was skipping exactly the case the prune exists for, and
+`SimColliderRegistry.UnregisterDynamic` was refusing it on the same reasoning. Measured: the
+registry read 651 bindings where 650 was correct after one respawn — one leaked entry per death.
+
+*R23bis §3 — the gate fix, and it was bigger underneath than it looked.* `HealthState.ByteSize`
+is now the literal `27`, arithmetic kept as the adjacent comment; the checker refuses a
+non-literal size const by name; fixture `rule-6s-state-struct-size-not-literal` **proven RED
+against the pre-change checker first** (fires nothing under `git show HEAD:…`, fires A2-006
+after). Enabling the comparison then produced a false positive on our own tree — *"HealthState
+packs to 25 bytes but the codec is 27"* — because **the rule modelled every codec as headerless
+and seven of our eight state codecs write a `SimStateBytes.WriteHeader`**. `PlayerMovementState`,
+the only headerless one, was also the only struct the clause governed before R19, so the rule
+was right for exactly one struct by accident. Two defects concealing each other: the non-literal
+aborted the very comparison that would have exposed the missing header model. `state_struct`
+rows now carry a required fifth column (`none`/`header`) — declared, not inferred — with fixture
+`rule-6t-state-struct-header-framing-unaccounted` and four message-text assertions in
+`test-boundary-fixtures.sh`, including the converse (*framing 'none' adds nothing*) without which
+a rule that added the header unconditionally would pass. Self-test **85 PASS / 0 FAIL**; harness
+**42 assertions / 0 failed**. `ProjectileState`'s pre-declared atom corrected to literal `65` and
+its layout row to five columns; `LAYOUT_CLAUSE_WIDENING.md` and `PROJECTILE_COLLECTION_CAPTURE.md`
+updated so the next milestone does not land a malformed row.
+
+*The offline half — the run that would have latched, inverted.*
+
+| | live-4 | live-5 |
+|---|---|---|
+| resolvable / avatars | **0 / 9** | **9 / 9** |
+| refused foreign-bound | 8 | **0** |
+| adopted / minted | 1 / 1 | **9 / 9** |
+| 400-damage blast on a bot | **0 damage** + `SimWorldQueryException` | 40.1 damage, **kill** |
+| `SimWorldQueryException` | thousands | **0** |
+
+60-damage blast → **59.90009** damage (the falloff curve, untouched). Ids: bit 31 on every
+collider, bit 48 on every entity, 2^48 + 0..8. Both respawn shapes exercised: the **player**
+(`RespawnManager` destroys and re-instantiates) returns under NEW ids with adopted/minted
+advancing together 9 → 10; the **bot** (director recycle) keeps its GameObject and its ids, and
+the `ContainsKey` guard makes the re-adopt a no-op rather than a duplicate-registration failure.
+Splash resolves against both afterwards.
+
+*The networked half — PARTIAL, and the missing piece is a different defect.*
+`smoke-two-process.sh` **passed**: 4600 server ticks, 4478 client ticks, 149 RTT samples,
+mean 22 ms, **0 SimWorldQueryException / 0 latched / 0 Exception** in both logs, and 22
+server-side stacks proving the DETERMINISTIC path is the one that ran — the same call site
+that produced 66 587 and 69 648 exceptions in live-1 and live-2. Armed run (13 450 ticks,
+0 exceptions): turret fire took the client **hp 150 → 144.82** while it skied 928 → 1646
+across the map.
+
+**The end-to-end networked KILL could not be produced.** Two attempts — 6 grenades at rest
+(hp 144.82 → 144.37) and 14 point-blank spinfusor shots into our own feet with `moveto`
+cleared and pitch 89 down (hp 100.0 → 100.0, not one point) — then stopped at the
+two-attempt tripwire rather than a third. The cause is measured:
+`jq 'select(.ev=="command_accepted") | .fire' kill-server.ndjson` counts **370 accepted
+commands carrying `fire=true`** and no projectile followed. **The input path is fine and the
+server does not discharge the weapon — a networked weapon-discharge gap, not a splash gap.**
+The same build kills bots offline through the same `Explosion.Apply`, and the networked
+player demonstrably takes damage, so neither the damage path nor splash is implicated.
+Reported, not fixed: it is outside milestone 3 and a drive-by would bury it. It is also the
+thing to fix before any further networked combat evidence is requested, because no harness
+can produce a networked kill until it is.
+
+*"Low-band ids in the trace" is not obtainable* — the NDJSON schema carries no entity field
+(`cid` is the client index). The claim is true and checkable in source instead:
+`NetworkPlayerOwnership.cs:193`, `var entity = new EntityId(NetworkObjectId)`. Stated as a
+code fact rather than dressed up as a measurement.
+
+*Suites.* EditMode **503/472/30/1** (`e89bb224329e4bae8eb7cc6042e105e9`), red-set membership
+**byte-identical** to the previous record. PlayMode **54/51/3**
+(`693d85cb1d404a9cb0b9b0a2988a1326`) — 2 blessed FlagLock + the inherited Jetpack. **Movement:
+11 tests, 10 green, the single red is the inherited `Jetpack_GroundedHold_LiftsOffQuickly`.**
+reddiff REGRESSED in both modes for the INHERITED unblessed rows only (6 EditMode, 1 PlayMode);
+`still_red` 24 / 2, `expired_red` 0, `unexpected_green` 0, `fixed` 0. **No combat test moved,
+and that is the finding:** every fixture runs without a bound session and therefore takes the
+legacy path, which is why four live failures were invisible to a green suite four times.
+
+*Gates.* A2 seven rules ZERO + the designed A2-006 pair; fingerprint `2a8ad8b3a990e24f` →
+**`2c5516f72e912a68`**, the one licensed line being the `HealthState.ByteSize` restatement (same
+value, 27, before and after — no wire byte moves). Ratchet: the same 2 pre-existing user-WIP
+findings, **no third**. `tsv_lint` clean. Goldens / `protocol-history.tsv` / release baselines /
+`ProjectSettings` / `Packages`: **0 files changed**. Editor closed, lease released, playtest
+bridge disarmed, no commits.
+
+*Reported, not fixed (rule 8).* `Physics.ClosestPoint can only be used with a Box/Sphere/Capsule/
+convex-Mesh collider` — 5 warnings in the offline run. **Pre-existing**, established rather than
+assumed: `Artifacts/c5-m3-splash-live-4-offline/builtapp-menu-only.log` is a LEGACY-path run
+(0 `SimWorldQueryException`, so it cannot have been on the deterministic path with a bound
+session) and carries 54 of the same warning from the same site. Both paths call
+`Collider.ClosestPoint` on whatever `DamageableMask` returns, and some structures carry
+non-convex mesh colliders.
+
 ### C5 MILESTONE 3, FOURTH ATTEMPT — R23 landed in full, the run REPRODUCED, a FOURTH cause. ESCALATE (2026-08-06, tenth pass)
 
 **R23 was implemented exactly as ruled, the offline run was performed, and it failed. The

@@ -53,15 +53,27 @@ Migrate the three keys to repeatable rows — one per governed struct, reaching 
 over the bundle:
 
 ```
-# state_struct  <state type>            <codec type>                  <size const>
-state_struct    PlayerMovementState     PlayerMovementStateCodec      ByteSize
-state_struct    HealthState             HealthStateCodec              ByteSize
-state_struct    EnergyPoolState         EnergyPoolStateCodec          ByteSize
-state_struct    AmmoInventoryState      AmmoInventoryStateCodec       ByteSize
-state_struct    PackControllerState     PackControllerStateCodec      ByteSize
-state_struct    GroundProbeState        GroundProbeStateCodec         ByteSize
-state_struct    WeaponControllerState   WeaponControllerStateCodec    ByteSize
+# state_struct  <state type>            <codec type>                  <size const>  <framing>
+state_struct    PlayerMovementState     PlayerMovementStateCodec      ByteSize      none
+state_struct    HealthState             HealthStateCodec              ByteSize      header
+state_struct    EnergyPoolState         EnergyPoolStateCodec          ByteSize      header
+state_struct    AmmoInventoryState      AmmoInventoryStateCodec       ByteSize      header
+state_struct    PackControllerState     PackControllerStateCodec      ByteSize      header
+state_struct    GroundProbeState        GroundProbeStateCodec         ByteSize      header
+state_struct    WeaponControllerState   WeaponControllerStateCodec    ByteSize      header
 ```
+
+**The fifth column is REQUIRED, and it was added in R23bis (C5 milestone 3) after the
+size-arithmetic rule was measured against reality.** `PlayerMovementStateCodec` writes its
+fields and nothing else; **every other landed state codec opens with
+`SimStateBytes.WriteHeader`** and sizes itself to include the 2-byte schema word —
+`grep -c WriteHeader Assets/Scripts/Simulation/*State.cs` puts seven of the eight in the
+headered column. So the rule as originally written, which compared the packed field sum
+directly against the size const, was correct for exactly one struct and would have reported
+every other struct as drifting by exactly `HeaderSize` on the day it joined the clause. It
+never fired because the one headered struct that did join, `HealthState`, also carried a
+non-literal size const that aborted the comparison — two defects that concealed each other.
+A four-column row is now malformed and stops the rule rather than being assumed headerless.
 
 The checker then, **per row**:
 

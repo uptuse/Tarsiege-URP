@@ -282,16 +282,21 @@ UNCLASSIFIED_MAX="$(cfg unclassified_content_max)"
 PROTOCOL_TYPE="$(cfg protocol_type)"
 PROTOCOL_VERSION_CONST="$(cfg protocol_version_const)"
 PROTOCOL_CONFIG_TYPE="$(cfg_opt protocol_config_type SimulationConfig)"
+# The schema-version header a `header`-framed state codec writes before its fields.
+# Read from source like every other number this rule uses, never hard-coded here.
+STATE_HEADER_TYPE="$(cfg_opt state_header_type SimStateBytes)"
+STATE_HEADER_CONST="$(cfg_opt state_header_const HeaderSize)"
 
 # Governed state structs (R19). Repeatable rows, sorted by state-type name so the surface
 # is stable under row insertion. A malformed row is a could-not-run, never a skip: a gate
 # that quietly governs fewer structs than its table claims is worse than one that stops.
 GOVERNED_STRUCTS="$WORK/state-structs.tsv"
 awk -F'\t' '$1 == "state_struct" {
-        if (NF < 4 || $2 == "" || $3 == "" || $4 == "") { bad = bad sprintf("%s|", $0); next }
-        printf "%s\t%s\t%s\n", $2, $3, $4
+        if (NF < 5 || $2 == "" || $3 == "" || $4 == "" || $5 == "") { bad = bad sprintf("%s|", $0); next }
+        if ($5 != "none" && $5 != "header") { bad = bad sprintf("%s|", $0); next }
+        printf "%s\t%s\t%s\t%s\n", $2, $3, $4, $5
     }
-    END { if (bad != "") { printf "MALFORMED\t%s\t\n", bad } }' "$CFGDATA" \
+    END { if (bad != "") { printf "MALFORMED\t%s\t\t\n", bad } }' "$CFGDATA" \
     | LC_ALL=C sort > "$GOVERNED_STRUCTS"
 
 # A malformed or absent row is `unable A2-006`, not a hard exit: it must reach the same
@@ -303,7 +308,7 @@ awk -F'\t' '$1 == "state_struct" {
 # this test into "always false" once, which the unable-13 fixture caught.
 if awk -F'\t' '$1 == "MALFORMED" { bad = 1 } END { exit bad ? 0 : 1 }' "$GOVERNED_STRUCTS"; then
     unable A2-006 "$(rel "$A2/config.tsv")" \
-        "a state_struct row is malformed; each needs four tab-separated columns (state_struct<TAB>state type<TAB>codec type<TAB>size const). The layout clause cannot be applied to a table it cannot read"
+        "a state_struct row is malformed; each needs five tab-separated columns (state_struct<TAB>state type<TAB>codec type<TAB>size const<TAB>framing), framing being 'none' or 'header'. The layout clause cannot be applied to a table it cannot read"
     : > "$GOVERNED_STRUCTS"
 elif [ ! -s "$GOVERNED_STRUCTS" ]; then
     unable A2-006 "$(rel "$A2/config.tsv")" \
@@ -1552,7 +1557,7 @@ protocol_surface() {
     awk -F'\t' '$1 == "CONST" { printf "const %s.%s=%s\n", $4, $6, $7 }
                 $1 == "ENUM"  { printf "enumdecl %s:%s\n", $4, $5 }
                 $1 == "ENUMV" { printf "enumv %s.%s=%s\n", $4, $5, $6 }' "$RECORDS" | LC_ALL=C sort
-    while IFS=$'\t' read -r _st _ct _sc; do
+    while IFS=$'\t' read -r _st _ct _sc _fr; do
         [ -n "$_st" ] || continue
         awk -F'\t' -v t="$_st" \
             '$1 == "FIELD" && $4 == t && $5 !~ /const/ { printf "field %s[%d] %s %s %s\n", t, ++i, $8, $6, $7 }' "$RECORDS"
@@ -1589,7 +1594,7 @@ check_protocol_lock() {
     # forgetting the codec is precisely what the first catches; a governed struct with no
     # golden is a struct whose bytes nobody ever pinned.
     : > "$WORK/struct-sizes.tsv"
-    while IFS=$'\t' read -r _st _ct _sc; do
+    while IFS=$'\t' read -r _st _ct _sc _fr; do
         [ -n "$_st" ] || continue
 
         _bytesize="$(const_value "$_ct" "$_sc")"
@@ -1597,18 +1602,53 @@ check_protocol_lock() {
             unable A2-006 "$(rel "$SIM_ROOT")" "$_ct.$_sc is not declared; the codec size is unknown"
             return 0
         fi
+        # The size const must be a LITERAL. An additive expression is readable and it is
+        # also unusable: every comparison below is shell arithmetic, so an expression made
+        # `[ "$_packed" -ne "$_bytesize" ]` abort with "integer expression expected" and the
+        # packed-size cross-check silently did not run for that struct — measured on
+        # HealthState, which shipped `SimStateBytes.HeaderSize + 4 + 1 + 4 + 8 + 8` in C5
+        # milestone 1a and went ungoverned for four milestones. A gate that cannot run is
+        # not a gate that passed, so this refuses by name instead. Keep the arithmetic as
+        # the adjacent comment; the const itself is a number.
+        case "$_bytesize" in
+            ''|*[!0-9]*)
+                emit A2-006 "$(rel "$SIM_ROOT")" 0 \
+                    "$_ct.$_sc is '$_bytesize', not an integer literal — a governed state struct's size const must be a literal, or the packed-size cross-check cannot run and this rule silently stops governing $_st"
+                continue ;;
+        esac
         printf '%s\t%s\t%s\t%s\n' "$_st" "$_ct" "$_sc" "$_bytesize" >> "$WORK/struct-sizes.tsv"
 
         if [ -s "$WORK/sizes.tsv" ]; then
             _types="$(awk -F'\t' -v t="$_st" \
                 '$1 == "FIELD" && $4 == t && $5 !~ /const/ { printf "%s;", $6 }' "$RECORDS")"
             _packed="$(wire_size "$_types" struct)"
+            # FRAMING, declared per struct in config.tsv column 5, because the two governed
+            # codecs genuinely disagree: PlayerMovementStateCodec writes fields only, while
+            # HealthStateCodec opens with SimStateBytes.WriteHeader (its schema-version
+            # word) and sizes itself accordingly. The pre-R23bis rule modelled only the
+            # headerless shape, so the first headered struct to reach it would have been
+            # reported as "a field moved without the codec" by exactly HeaderSize — a false
+            # positive nobody saw, because the same struct's non-literal size const was
+            # already aborting this comparison. Declared, not inferred: which framing a
+            # codec uses is a contract, and a gate that guesses it is the previous bug with
+            # extra steps.
+            _frame=0
+            if [ "$_fr" = "header" ]; then
+                _frame="$(const_value "$STATE_HEADER_TYPE" "$STATE_HEADER_CONST")"
+                case "$_frame" in
+                    ''|*[!0-9]*)
+                        unable A2-006 "$(rel "$SIM_ROOT")" \
+                            "$_st declares 'header' framing but $STATE_HEADER_TYPE.$STATE_HEADER_CONST is '$_frame', not an integer literal; the framed size cannot be computed"
+                        return 0 ;;
+                esac
+            fi
             case "$_packed" in
                 ERR:*) emit A2-006 "$(rel "$SIM_ROOT")" 0 \
                          "$_st has a field of type ${_packed#ERR:} with no declared size in codec-sizes.tsv" ;;
-                *) if [ "$_packed" -ne "$_bytesize" ]; then
+                *) _expect=$((_packed + _frame))
+                   if [ "$_expect" -ne "$_bytesize" ]; then
                        emit A2-006 "$(rel "$SIM_ROOT")" 0 \
-                           "$_st packs to $_packed bytes but $_ct.$_sc is $_bytesize — a field moved without the codec"
+                           "$_st packs to $_packed bytes plus $_frame of framing ($_fr) = $_expect, but $_ct.$_sc is $_bytesize — a field moved without the codec"
                    fi ;;
             esac
         fi

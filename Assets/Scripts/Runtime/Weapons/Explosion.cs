@@ -18,18 +18,49 @@ namespace Tarsiege
         struct Entry
         {
             public Collider collider;
+            public Health health;
             public float distance;
         }
 
-        public static void Apply(Vector3 center, float damage, float radius, float impulseNs,
-            DamageType type, Team team, GameObject source, float bonusVsStructures = 0f,
-            bool skipSelf = false)
+        /// <summary>
+        /// Deterministic victims in canonical §C6 order (quantized distance, then stable
+        /// collider id). The distance handed to the falloff curve is still the float
+        /// <c>ClosestPoint</c> distance the legacy path used — the quantized value orders
+        /// the set, it does not price the damage.
+        /// </summary>
+        static IEnumerable<Entry> DeterministicEntries(
+            ExplosionSplashSelection selection, Vector3 center)
         {
-            if (radius <= 0f) return;
+            foreach (var walked in selection.Walk())
+            {
+                Collider collider = walked.collider;
+                if (collider == null) continue;
+                Health health = collider.GetComponentInParent<Health>();
+                if (health == null) continue;
+                yield return new Entry
+                {
+                    collider = collider,
+                    health = health,
+                    distance = Vector3.Distance(center, collider.ClosestPoint(center))
+                };
+            }
+        }
 
+        /// <summary>
+        /// The pre-C5 path, unchanged: PhysX overlap, dedupe by Health keeping the nearest
+        /// collider, backend enumeration order. Retained for compositions with no bound
+        /// session — EditMode fixtures and offline tools — where there is nothing to be
+        /// deterministic against. Every ROLE that binds a session takes the other path
+        /// (R23 §3: one splash path for offline, listen host and dedicated server alike,
+        /// because a networked-only path would fork exactly what the divergence
+        /// instruments measure).
+        /// </summary>
+        static List<Entry> LegacySelection(Vector3 center, float radius)
+        {
+            var entries = new List<Entry>();
             Collider[] cols = Physics.OverlapSphere(center, radius, GameLayers.DamageableMask,
                 QueryTriggerInteraction.Ignore);
-            if (cols == null || cols.Length == 0) return;
+            if (cols == null || cols.Length == 0) return entries;
 
             // Dedupe by Health instance, keeping the closest collider per target.
             var targets = new Dictionary<Health, Entry>();
@@ -41,19 +72,43 @@ namespace Tarsiege
 
                 float d = Vector3.Distance(center, col.ClosestPoint(center));
                 if (!targets.TryGetValue(health, out Entry existing) || d < existing.distance)
-                    targets[health] = new Entry { collider = col, distance = d };
+                    targets[health] = new Entry { collider = col, health = health, distance = d };
             }
+
+            foreach (var kv in targets) entries.Add(kv.Value);
+            return entries;
+        }
+
+        public static void Apply(Vector3 center, float damage, float radius, float impulseNs,
+            DamageType type, Team team, GameObject source, float bonusVsStructures = 0f,
+            bool skipSelf = false)
+        {
+            if (radius <= 0f) return;
+
+            // C5 milestone 3. With a session bound, victim SELECTION and ORDER come from
+            // the deterministic path; with none, the legacy PhysX walk stands. The
+            // arithmetic below is shared by both and did not move: falloff, LOS, impulse,
+            // damage. Caller-owned per F3 — Apply is re-entrant through Health.Died.
+            var selection = new ExplosionSplashSelection();
+            bool deterministic = selection.TryAcquire(
+                center, radius, unchecked((uint)GameLayers.DamageableMask));
+
+            List<Entry> legacy = deterministic ? null : LegacySelection(center, radius);
+            if (!deterministic && legacy.Count == 0) return;
 
             Transform sourceRoot = source != null ? source.transform.root : null;
             Vector3 losOrigin = center + Vector3.up * 0.1f;
             // Resolved once for the whole blast, not per victim (see FriendlyFire).
             bool aiSource = FriendlyFire.IsAiControlled(source);
 
-            foreach (var kv in targets)
+            foreach (Entry entry in deterministic
+                         ? DeterministicEntries(selection, center)
+                         : legacy)
             {
-                Health health = kv.Key;
-                Collider col = kv.Value.collider;
-                float d = kv.Value.distance;
+                Health health = entry.health;
+                Collider col = entry.collider;
+                float d = entry.distance;
+                if (health == null || col == null) continue;
 
                 float falloff = 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(d / radius));
                 if (falloff <= 0f) continue;

@@ -153,8 +153,12 @@ The C5 test is that test with a rocket.
 `PackControllerState` gains its `state_struct` row at THIS milestone, not at milestone 0:
 
 ```
-state_struct    PackControllerState    PackControllerStateCodec    ByteSize
+state_struct    PackControllerState    PackControllerStateCodec    ByteSize    header
 ```
+
+The fifth column is the framing (R23bis): `PackControllerStateCodec` calls
+`SimStateBytes.WriteHeader`, so the packed-size rule adds `HeaderSize` before comparing.
+A four-column row is malformed.
 
 Milestone 0 ships the mechanism with the existing single row only (see
 `LAYOUT_CLAUSE_WIDENING.md` §"Sequencing"); a struct joins the clause in the milestone that

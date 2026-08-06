@@ -44,8 +44,8 @@ protocol_type	SimulationProtocol
 protocol_version_const	Version
 # Governed state structs (R19). Two of them, deliberately: with only one, a fixture that
 # reorders its fields proves nothing the pre-widening gate did not already catch.
-state_struct	PlayerMovementState	PlayerMovementStateCodec	ByteSize
-state_struct	DemoHealthState	DemoHealthStateCodec	ByteSize
+state_struct	PlayerMovementState	PlayerMovementStateCodec	ByteSize	none
+state_struct	DemoHealthState	DemoHealthStateCodec	ByteSize	none
 
 # --- A2-007: sizing model. A declared maximum must cover the parameters actually on
 # the wire plus a fixed framing allowance, and must still fit inside one datagram.

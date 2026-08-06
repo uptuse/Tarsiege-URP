@@ -10,9 +10,10 @@ namespace Tarsiege
     /// Offline single-player bot match composition. Self-installs on sandbox scene
     /// load (code only — no scene or forge edits, so it cannot collide with the
     /// serialized C2 integration lane), then:
-    ///  - binds every avatar's GroundProbe to the shared OfflineWorldQuery (the
-    ///    stable-ID session cannot bind in the shipping scene yet, and an unbound
-    ///    probe throws — this is also what makes the HUMAN playable offline);
+    ///  - binds every avatar's GroundProbe to the shared OfflineWorldQuery when, and
+    ///    only when, no simulation session is bound (an unbound probe throws, and this
+    ///    is what makes the HUMAN playable in a session-less sandbox). A bound session
+    ///    owns that binding instead — R23bis, see BindUnboundProbes;
     ///  - tops up runtime spawn markers when the roster outgrows the authored four
     ///    per team;
     ///  - continuously reconciles the live roster against alphaBots/betaBots, so
@@ -253,13 +254,33 @@ namespace Tarsiege
         }
 
         /// <summary>
-        /// GroundProbe.World throws until something binds it, and nothing does
-        /// offline (BindSession is blocked on the canonical collider manifest).
-        /// Idempotent per instance: rebinding the same query is a no-op; a probe
-        /// bound elsewhere (tests) throws, which we treat as already-handled.
+        /// GroundProbe.World throws until something binds it. This was written when
+        /// nothing bound it offline — "BindSession is blocked on the canonical collider
+        /// manifest" — and that premise DIED with the C1 fix that made every role except
+        /// pure client compose a session (<c>SandboxSimulationSessionInstaller</c>). After
+        /// it, the director and the host both bound offline probes and the director won,
+        /// which made <c>SimulationHostBootstrap.AdoptOfflineAvatars</c> dead code: it
+        /// refuses any avatar already bound to a foreign world, so no offline avatar was
+        /// ever adopted, driven, or given collider identity. Measured at the point of
+        /// discovery: 9 avatars, 0 resolvable, a 400-damage blast dealing 0
+        /// (<c>Artifacts/c5-m3-splash-live-4-offline/</c>).
+        ///
+        /// <para>R23bis: the host wins when it is there. The director keeps its
+        /// <see cref="OfflineWorldQuery"/> and everything else it does — this stand-down
+        /// is one guard and nothing more, so a session-less sandbox (tests, tools, a
+        /// composition that refuses to bind) still gets its probes bound here.</para>
+        ///
+        /// <para>Idempotent per instance: rebinding the same query is a no-op; a probe
+        /// bound elsewhere (tests) throws, which we treat as already-handled.</para>
         /// </summary>
         void BindUnboundProbes()
         {
+            // Stand down for a bound session. Not "if a host object exists" — an
+            // installed-but-unbound host owns nothing, and binding nothing while the
+            // director also declines would leave every probe throwing.
+            SimulationHostBootstrap host = SimulationHostBootstrap.Instance;
+            if (host != null && host.IsSessionBound) return;
+
             var avatars = RegistryOf<PlayerAvatar>.Items;
             for (int i = 0; i < avatars.Count; i++)
             {
@@ -510,8 +531,17 @@ namespace Tarsiege
             avatar.SetTeam(team);
             if (avatar.health != null) avatar.health.displayName = callsign;
 
+            // The SECOND binding site, and it needs the same stand-down as
+            // BindUnboundProbes — the R23bis §1 guard applied to one site left the census
+            // reading `adopted=1 refusedForeignBound=8`, because a bot is bound HERE, one
+            // frame before the adopt loop ever sees it. Standing down at one site and not
+            // the other is not a partial fix, it is no fix for eight of nine avatars.
+            // (Reported as an amendment; §1's intent is "the host wins when it is there",
+            // and this is the same act at a different line, not new behaviour.)
+            SimulationHostBootstrap host = SimulationHostBootstrap.Instance;
+            bool sessionOwnsProbes = host != null && host.IsSessionBound;
             var probe = go.GetComponent<GroundProbe>();
-            if (probe != null)
+            if (probe != null && !sessionOwnsProbes)
             {
                 try { probe.BindWorldQuery(_world); }
                 catch (System.InvalidOperationException) { }

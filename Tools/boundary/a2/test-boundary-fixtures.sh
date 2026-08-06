@@ -299,6 +299,39 @@ else
         "exit $_rc (want 1), A2-006 findings $_n (want >=1)"
 fi
 rm -rf "$_t"
+
+# ------------------------------------------------- 7. state-struct size, R23bis
+#
+# Both new fixtures fire A2-006, and so does every overlay that touches a const, so set
+# equality cannot tell them apart. These assert the MESSAGE — the only way to know the
+# rule fired for the reason the fixture plants rather than for the fingerprint drift the
+# same edit also causes.
+
+printf '\n  state-struct size and framing (R23bis)\n'
+
+_t="$(tree rule-6s-state-struct-size-not-literal)"
+_out="$("$GATE" --root "$_t" --format tsv 2>&1 || true)"
+_n="$(printf '%s\n' "$_out" | awk -F'\t' '$1 == "A2-006" && $4 ~ /not an integer literal/ { n++ } END { print n + 0 }')"
+want "a non-literal size const is refused by name (rule-6s)" "$_n" "1"
+# And it must name the struct it stopped governing: "the rule could not run" is only
+# useful when it says on what.
+_n="$(printf '%s\n' "$_out" | awk -F'\t' '$1 == "A2-006" && $4 ~ /stops governing DemoHealthState/ { n++ } END { print n + 0 }')"
+want "the refusal names the struct it stopped governing (rule-6s)" "$_n" "1"
+rm -rf "$_t"
+
+_t="$(tree rule-6t-state-struct-header-framing-unaccounted)"
+_out="$("$GATE" --root "$_t" --format tsv 2>&1 || true)"
+_n="$(printf '%s\n' "$_out" | awk -F'\t' '$1 == "A2-006" && $4 ~ /plus 2 of framing \(header\) = 14, but DemoHealthStateCodec.ByteSize is 12/ { n++ } END { print n + 0 }')"
+want "declared header framing is added to the packed size (rule-6t)" "$_n" "1"
+rm -rf "$_t"
+
+# The converse, and the assertion that stops rule-6t from passing for a lazy reason: the
+# VALID tree declares framing 'none' for the same struct and must stay silent about size.
+# Without this, a rule that added the header unconditionally would pass rule-6t and break
+# every headerless codec in the repository.
+_n="$("$GATE" --root "$VALID" --format tsv 2>&1 | awk -F'\t' '$1 == "A2-006" && $4 ~ /of framing/ { n++ } END { print n + 0 }')"
+want "framing 'none' adds nothing (valid tree)" "$_n" "0"
+
 rm -rf "$VALID"
 
 # The third condition of the restatement rule — "nothing under Assets/ changed in the

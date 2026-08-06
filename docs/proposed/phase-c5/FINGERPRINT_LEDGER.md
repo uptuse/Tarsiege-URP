@@ -697,6 +697,160 @@ loop is registering under a throwaway.
 
 ---
 
+## Entry 6d — milestone 3: R23bis landed, offline green, networked partial, wiring IN (2026-08-06)
+
+| | |
+|---|---|
+| Milestone | plan §6 step 3 — G7 splash determinism, `Explosion.Apply` **wired and staying**. Offline bar met in full; networked bar met except an end-to-end kill, blocked by a separate defect (below). |
+| Commit | (uncommitted; tree at `51352d8` plus this stretch) |
+| `surface_fingerprint` | **`2a8ad8b3a990e24f` → `2c5516f72e912a68`** |
+| Licensed by | R23bis §3 (the `HealthState.ByteSize` atom-text amendment), pre-declared |
+| A2-006 findings | 2 — the designed pair, unchanged |
+| Other seven rules | ZERO |
+| `golden_sha256` | `29e73d5a…3068643` — UNCHANGED |
+| `protocol_version` | 5 — unchanged; the v6 ritual is still the bundle's single deferred act |
+
+### Surface diff vs entry 6c — exactly one line, and it is a RESTATEMENT
+
+```
+- const HealthStateCodec.ByteSize=SimStateBytes.HeaderSize + 4 + 1 + 4 + 8 + 8
++ const HealthStateCodec.ByteSize=27
+```
+
+**Licensed as a pre-declared amendment (R23bis §3).** The VALUE does not move: 27 both
+before and after, and no byte of any wire payload changes. What moves is the atom's TEXT,
+and the fingerprint hashes text — so the honest thing is a licensed line rather than a
+silent one. The reason it had to move is in the next section.
+
+`ProjectileState`'s pre-declared atom is corrected in the same act (proposal only, nothing
+landed): `const ProjectileStateCodec.ByteSize=65`, was the additive expression.
+
+### Why the atom had to change: a gate that could not run
+
+`Tools/check-simulation-boundary.sh:1609` compares the declared codec size in shell
+arithmetic. `HealthState` shipped its size as `SimStateBytes.HeaderSize + 4 + 1 + 4 + 8 + 8`
+in milestone 1a, so the comparison aborted with `[: … integer expression expected` and the
+**packed-size cross-check silently stopped governing the struct for four milestones**. Not
+a wrong answer — no answer, printed as a pass.
+
+Three things landed together, and none of them is worth having without the others:
+
+1. **The const is a literal**, arithmetic preserved as the adjacent comment.
+2. **The gate refuses a non-literal size const by name**, so this cannot recur silently.
+   Fixture `rule-6s-state-struct-size-not-literal`, **proven RED against the pre-change
+   checker before the fix was trusted**: overlaid on the valid tree it fired *nothing* under
+   `git show HEAD:Tools/check-simulation-boundary.sh`, and fires `A2-006` after. The planted
+   value is `4 + 8` — identical to the valid tree's `12` — so the gate is reacting to
+   unusability, not to a size change.
+3. **The rule learned about codec FRAMING**, because enabling the comparison immediately
+   produced a false positive on the repository's own tree:
+   *"HealthState packs to 25 bytes but HealthStateCodec.ByteSize is 27"*.
+   The rule modelled every codec as headerless. Reality:
+   `grep -c WriteHeader Assets/Scripts/Simulation/*State.cs` puts **seven of eight** state
+   codecs in the headered column — `PlayerMovementState` is the only headerless one, and it
+   was the only struct the clause governed before R19. So the rule was correct for exactly
+   one struct and would have reported every other struct as drifting by exactly `HeaderSize`
+   on the day it joined the clause. **Two defects that concealed each other**: the
+   non-literal aborted the comparison that would have exposed the missing header model.
+   `config.tsv`'s `state_struct` rows now carry a required fifth column, `none` or `header`
+   — declared, not inferred, because a gate that guesses its own contract is the previous
+   bug with extra steps. Fixture `rule-6t-state-struct-header-framing-unaccounted`, also red
+   against the old checker.
+
+Set equality cannot distinguish these fixtures from any other overlay that touches a const,
+so `test-boundary-fixtures.sh` gained four **message-text** assertions, including the
+converse — *framing 'none' adds nothing* on the valid tree — without which a rule that added
+the header unconditionally would pass rule-6t while breaking every headerless codec.
+Self-test **85 PASS / 0 FAIL**, harness **42 assertions / 0 failed**.
+
+### Substitute pinning evidence — the live halves (nonzero, and negative-then-positive)
+
+OFFLINE, `Artifacts/c5-m3-splash-live-5-offline/` (Role None, session bound, 1 player + 8 bots):
+
+| | live-4 (R23) | live-5 (R23bis) |
+|---|---|---|
+| avatars / colliders | 9 / 9 | 9 / 9 |
+| resolvable | **0** | **9** |
+| refused foreign-bound | 8 (once the census existed) | **0** |
+| adopted / ids minted | 1 / 1 (87 585 before §2) | **9 / 9 — exactly 1:1** |
+| 400-damage blast on a bot | **0 damage**, `SimWorldQueryException` | 40.1 damage, **kill** |
+| 60-damage blast on a bot | — | **59.90009**, no exception |
+| `SimWorldQueryException` | thousands | **0** |
+
+Every collider id carries bit 31 (lifecycle-derived), every entity bit 48 (session-local);
+ids are 2^48 + 0..8, nine consecutive. Two death→respawn cycles, both shapes:
+**player** via `RespawnManager` returns as a NEW object under new ids (…656 → …665, cid
+2735048297 → 3573105272) with adopted/minted moving 9 → 10 together; **bot** via the director
+recycle keeps its GameObject and therefore its ids unchanged, and the `ContainsKey` guard
+makes the re-adopt a no-op instead of a duplicate-registration failure. Splash resolves
+against both afterwards (player 100 → 75.07, bot 98.97 → 74.04, no exception).
+
+NETWORKED, `Artifacts/c5-m3-splash-live-5-networked/` — **PARTIAL, and the gap is not
+splash.** Two-process smoke **passed**: 4600 server ticks, 4478 client ticks, 149 RTT
+samples, mean 22 ms, **0 SimWorldQueryException, 0 latched, 0 Exception** in both logs, and
+22 server stacks proving the DETERMINISTIC path is the one that ran (`Explosion.Apply →
+ExplosionSplashSelection.TryAcquire → UnityPhysicsWorldQuery.OverlapSphere`) where live-1
+and live-2 produced 66 587 and 69 648 exceptions from that same call site. Armed run
+(13 450 ticks, 0 exceptions): turret fire took the client **hp 150 → 144.82** while it skied
+928 → 1646 across the map.
+
+**The networked KILL could not be produced, and the cause is measured, not guessed.** Two
+attempts — 6 grenades at rest (144.82 → 144.37) and 14 point-blank spinfusor shots into our
+own feet (100.0 → 100.0) — then stopped at the two-attempt tripwire. The command path is
+provably fine: `jq 'select(.ev=="command_accepted") | .fire'` counts **370 accepted commands
+carrying `fire=true`**, and no projectile followed. That is a **networked weapon-discharge
+gap**, not a splash gap: the same build kills bots offline with the same code, and the
+networked player demonstrably takes damage. Reported, not fixed.
+"Low-band ids in the trace" is likewise unobtainable — the trace schema has no entity field
+(`cid` is the client index) — so the claim is stated where it is checkable, in source:
+`NetworkPlayerOwnership.cs:193`, `new EntityId(NetworkObjectId)`.
+
+### Suites — the red set did not move, in either mode
+
+EditMode **503 / 472 / 30 / 1**, job `e89bb224329e4bae8eb7cc6042e105e9`. Red-set membership
+**byte-identical** to the previous record (`only in previous: []`, `only in current: []`).
+PlayMode **54 / 51 / 3**, job `693d85cb1d404a9cb0b9b0a2988a1326` — the 2 blessed FlagLock
+plus the inherited Jetpack. **The movement set: 11 movement tests, 10 green, and the one red
+is the inherited `Jetpack_GroundedHold_LiftsOffQuickly`** — the prime-directive assertion.
+`reddiff` says REGRESSED in both modes for the INHERITED unblessed rows only (6 EditMode,
+1 PlayMode); `still_red` 24 and 2, `expired_red` 0, `unexpected_green` 0, `fixed` 0. Those
+rows predate this bundle and are user WIP — not mine to bless.
+
+**No combat test moved in either direction, and that is the finding, not the absence of one:**
+every EditMode and PlayMode fixture runs WITHOUT a bound session, so all of them take the
+legacy path and none can exercise the deterministic one. The suites could not have caught
+the four live failures, and they cannot certify this fix either. The live halves are the
+evidence; the suites only prove nothing else broke.
+
+### Compile-break completeness proof
+
+None required — no interface, signature or public shape changed. Verified against the
+COMPILED assemblies rather than the diff: `AdoptedOfflineAvatarCount`,
+`RefusedForeignBoundAvatarCount`, `MintedLocalEntityIdCount`, `RegisteredAvatarColliderCount`
+all present; `Explosion.DeterministicEntries` present; `HealthStateCodec.ByteSize` reads 27;
+`SimulationQueryLayerMask` = 7873 (bits 0,6,7,9,10,11,12 — Player is bit 6).
+
+### The amendment trail, stated plainly
+
+Four attempts failed, each on a DIFFERENT cause, and every one of them was invisible to the
+suites: (1) avatar colliders never registered; (2) my own registration filtered by the query
+mask — registration scope is not query scope; (3) the query mask excluded Player, found by
+analysis before the run; (4) `AdoptOfflineAvatars` was dead code because
+`OfflineBotDirector` bound every offline probe first. R23bis authorised the director
+stand-down that fixes (4), and the census it required immediately exposed that the
+stand-down was applied to ONE of the director's TWO binding sites — `adopted=1
+refusedForeignBound=8`. The second site (`SpawnBot`) got the same guard as an amendment,
+reported rather than folded in silently. **The census the ruling demanded is what caught the
+incomplete fix; that is the mechanism working, not a fifth cause.**
+
+### Armed tripwire
+
+`SplashTargetSet.DefaultCapacity` now HAS a caller. The census is the standing tripwire:
+`adopted == avatars`, `refused == 0`, `minted == adopted`. Any live entry that cannot show
+all three has an unregistered avatar somewhere and a fail-closed query waiting for it.
+
+---
+
 ## Expected-empty entry format (R22)
 
 An entry whose fingerprint is IDENTICAL to the previous one is only acceptable when the

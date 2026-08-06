@@ -106,6 +106,20 @@ namespace Tarsiege
         [SimField(SimFieldClass.TickScratch)]
         readonly List<PlayerAvatar> _prunedAvatars = new List<PlayerAvatar>();
 
+        /// <summary>
+        /// Avatars already warned about as foreign-bound, so the R23bis warning is once per
+        /// avatar and not once per frame. DerivedCache: it records what was reported, and a
+        /// restore that lost it would only re-report.
+        /// </summary>
+        [SimField(SimFieldClass.DerivedCache)]
+        readonly HashSet<PlayerAvatar> _foreignBoundAvatars = new HashSet<PlayerAvatar>();
+
+        [SimField(SimFieldClass.DerivedCache)]
+        int _adoptedOfflineAvatarCount;
+
+        [SimField(SimFieldClass.DerivedCache)]
+        int _refusedForeignBoundCount;
+
         public static SimulationHostBootstrap Instance => s_Instance;
         public bool IsSessionBound => _sessionBound;
         public SimulationHost Host => _host;
@@ -635,6 +649,11 @@ namespace Tarsiege
         /// </summary>
         void PruneDestroyedAvatarColliders()
         {
+            // Destroyed avatars must not pin a warning record either, or a respawn loop
+            // would grow the set for the lifetime of the session.
+            if (_foreignBoundAvatars.Count != 0)
+                _foreignBoundAvatars.RemoveWhere(a => a == null);
+
             if (_colliderToken == null || _registry == null ||
                 _avatarColliders.Count == 0) return;
 
@@ -648,7 +667,11 @@ namespace Tarsiege
                 if (!_avatarColliders.TryGetValue(dead, out Collider[] colliders)) continue;
                 for (int j = 0; j < colliders.Length; j++)
                 {
-                    if (colliders[j] == null) continue;   // destroyed with the rig
+                    // NOT `colliders[j] == null`: the rig is destroyed, so Unity's operator
+                    // says null for every one of them, and skipping on that basis leaks the
+                    // registry entry the prune exists to reclaim. ReferenceEquals separates
+                    // "destroyed" from "never there"; UnregisterDynamic accepts the former.
+                    if (ReferenceEquals(colliders[j], null)) continue;
                     _registry.UnregisterDynamic(_colliderToken, colliders[j]);
                 }
                 _avatarColliders.Remove(dead);
@@ -735,8 +758,6 @@ namespace Tarsiege
                     _actors.Contains(avatar.motor))
                     continue;
 
-                EntityId entity = new EntityId(_nextLocalEntityId++);
-
                 // Bind the world query, exactly as RegisterAvatar does. BindSessionCore
                 // binds every probe that EXISTS AT BIND; a bot or a respawned player
                 // arrives afterwards, and an adopted motor whose probe was never bound
@@ -748,24 +769,51 @@ namespace Tarsiege
                     throw new InvalidOperationException(
                         "An offline motor was adopted without a GroundProbe.");
 
-                // An avatar already bound to a DIFFERENT world belongs to a session that
-                // is gone — only a test process outlives one — and rebinding is refused
-                // by design. Leave it alone rather than weakening that guard: it is not
-                // this session's avatar to drive.
+                // An avatar bound to a DIFFERENT world is not this session's to drive, and
+                // rebinding is refused by design. R23bis makes that case LOUD rather than
+                // silent: in a Role==None session with a bound host, nothing else should be
+                // binding offline probes (OfflineBotDirector.BindUnboundProbes stands down),
+                // so a refusal means a second binder exists — which is precisely the defect
+                // that made this whole loop dead code for four attempts, unnoticed because
+                // `continue` says nothing. Warn once per avatar, and count it: the census is
+                // what the live gate asserts on.
                 ISimWorldQuery boundWorld = probe.WorldOrNull;
-                if (boundWorld != null && !ReferenceEquals(boundWorld, _world)) continue;
+                if (boundWorld != null && !ReferenceEquals(boundWorld, _world))
+                {
+                    if (_foreignBoundAvatars.Add(avatar))
+                    {
+                        _refusedForeignBoundCount++;
+                        Debug.LogWarning(
+                            "[SimulationHostBootstrap] Offline adoption REFUSED " +
+                            avatar.name + ": its GroundProbe is bound to a foreign world (" +
+                            boundWorld.GetType().Name + "), not this session's " +
+                            (_world != null ? _world.GetType().Name : "<null>") +
+                            ". It will not be driven, routed, or given collider identity, " +
+                            "and any query that returns its colliders will fail closed. " +
+                            "A refused avatar in an offline BOUND session is never routine — " +
+                            "something else is binding probes (R23bis).",
+                            avatar);
+                    }
+                    continue;
+                }
                 if (boundWorld == null) probe.BindWorldQuery(_world);
 
-                // R23. The offline half of the SAME step RegisterAvatar performs, in the
-                // same position and against an entity id that already exists — the bit-48
-                // session-local id minted three lines up. Without it, a session binds for
-                // every role except pure client, but only NGO-spawned avatars ever got
-                // collider identity: the offline sandbox instantiates its player through
-                // RespawnManager and its bots through OfflineBotDirector (which destroys
-                // NetworkPlayerOwnership outright), so every offline avatar was invisible
-                // to the registry and the first splash sweeping the Damageable layer would
-                // have latched the host. The ContainsKey guard inside makes this idempotent
-                // across the adopt loop's re-entry.
+                // R23bis §2: the id is minted HERE, after every refusal path, immediately
+                // before first use. Minting at the top of the body burned one bit-48 id per
+                // skipped avatar per frame — 87 585 of them by frame 11 211 of a single
+                // three-minute session — which made every id the loop handed out unstable
+                // frame to frame. The census asserts the counter advances by exactly the
+                // adopted count, so a regression here is measured, not argued.
+                EntityId entity = new EntityId(_nextLocalEntityId++);
+
+                // R23. The offline half of the SAME step RegisterAvatar performs. Without
+                // it, a session binds for every role except pure client, but only
+                // NGO-spawned avatars ever got collider identity: the offline sandbox
+                // instantiates its player through RespawnManager and its bots through
+                // OfflineBotDirector (which destroys NetworkPlayerOwnership outright), so
+                // every offline avatar was invisible to the registry and the first splash
+                // sweeping the Damageable layer failed closed on it. The ContainsKey guard
+                // inside makes this idempotent across the adopt loop's re-entry.
                 RegisterAvatarColliders(entity, avatar);
 
                 BindPackLifecycle(entity, avatar);
@@ -779,8 +827,22 @@ namespace Tarsiege
                     throw new InvalidOperationException(
                         "An offline avatar could not register its gameplay systems.");
 
+                _adoptedOfflineAvatarCount++;
             }
         }
+
+        /// <summary>
+        /// Offline adoption census, read by the live gate. Three numbers that must agree:
+        /// every avatar is adopted, none refused, and the id counter advanced by exactly
+        /// the adopted count. Any other combination is the defect this census exists for.
+        /// </summary>
+        public int AdoptedOfflineAvatarCount => _adoptedOfflineAvatarCount;
+
+        /// <summary>Offline avatars refused because a foreign world holds their probe.</summary>
+        public int RefusedForeignBoundAvatarCount => _refusedForeignBoundCount;
+
+        /// <summary>bit-48 ids minted since bind. Must equal <see cref="AdoptedOfflineAvatarCount"/>.</summary>
+        public ulong MintedLocalEntityIdCount => _nextLocalEntityId - LocalEntityIdBase;
 
         void EnsureBound()
         {

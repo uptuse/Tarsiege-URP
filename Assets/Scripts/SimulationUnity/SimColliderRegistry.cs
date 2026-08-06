@@ -152,9 +152,17 @@ namespace Tarsiege.SimulationUnity
             SimColliderRegistrationToken token, Collider collider)
         {
             RequireToken(token);
-            if (collider == null)
+            // ReferenceEquals, not `==`: Unity's overloaded operator reports a DESTROYED
+            // object as null, and a destroyed collider is exactly what a lifecycle prune
+            // arrives holding. Refusing it left the binding in this dictionary for the
+            // life of the session — one leaked entry per avatar death, measured as
+            // registryCount 651 where 650 was correct after a single offline respawn
+            // (Artifacts/c5-m3-splash-live-5-offline). The object's instance id survives
+            // destruction, so the lookup below still finds its entry. A genuinely null
+            // reference is still refused: that is a caller with nothing to unregister.
+            if (ReferenceEquals(collider, null))
                 throw new SimColliderRegistryException(
-                    "Dynamic unregistration requires a live collider.");
+                    "Dynamic unregistration requires a collider reference.");
             if (!_bindings.TryGetValue(collider, out SimColliderBinding binding))
                 throw new SimColliderRegistryException(
                     Describe(collider) + ": not registered.");

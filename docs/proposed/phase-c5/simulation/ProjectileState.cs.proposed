@@ -209,12 +209,19 @@ namespace Tarsiege.Simulation
         public const string ComponentName = "Projectile";
 
         /// <summary>
-        /// header 2 + shooter 8 + launchSequence 8 + pellet 2 + weapon 4
-        /// + position 12 + velocity 12 + spawnTick 8 + expiryTick 8 + impactResolved 1.
-        /// Written as the additive expression so the arithmetic is checkable by eye against
-        /// the field list — which is exactly what R19's size-arithmetic rule automates.
+        /// A LITERAL. header 2 + shooter 8 + launchSequence 8 + pellet 2 + weapon 4
+        /// + position 12 + velocity 12 + spawnTick 8 + expiryTick 8 + impactResolved 1 = 65.
+        ///
+        /// <para>CORRECTED R23bis §3: this was pre-declared as the additive expression, on
+        /// the reasoning that the arithmetic should be checkable by eye. It is — and an
+        /// expression is also UNUSABLE by the rule that checks it, because R19's
+        /// size-arithmetic comparison is shell arithmetic and aborts on a non-integer with
+        /// "integer expression expected", silently ungoverning the struct. HealthState
+        /// shipped that way in milestone 1a and went unchecked for four milestones. The
+        /// gate now refuses a non-literal size const by name (fixture
+        /// rule-6s-state-struct-size-not-literal), so this atom must land as 65.</para>
         /// </summary>
-        public const int ByteSize = SimStateBytes.HeaderSize + 8 + 8 + 2 + 4 + 12 + 12 + 8 + 8 + 1; // 65
+        public const int ByteSize = 65;
 
         public static byte[] Serialize(in ProjectileState state)
         {
@@ -311,7 +318,11 @@ namespace Tarsiege.Simulation
 //
 // LAYOUT-CLAUSE ROW (LAYOUT_CLAUSE_WIDENING.md):
 //
-//     state_struct    ProjectileState    ProjectileStateCodec    ByteSize
+//     state_struct    ProjectileState    ProjectileStateCodec    ByteSize    header
+//
+// The fifth column is the framing (R23bis): this codec opens with
+// SimStateBytes.WriteHeader, so the packed-size rule must add HeaderSize before
+// comparing. It is declared, not inferred — PlayerMovementStateCodec is 'none'.
 //
 // Adding the row is what puts the thirteen fields above INSIDE the fingerprint. Without
 // R19 landing first, this struct's layout is invisible to A2-006 and a field could be
@@ -323,7 +334,7 @@ namespace Tarsiege.Simulation
 //   + const ProjectileState.CurrentSchemaVersion=1
 //   + const ProjectileState.DiagnosticQuantum=0.01f
 //   + const ProjectileState.PositionQuantumMillimetres=1
-//   + const ProjectileStateCodec.ByteSize=SimStateBytes.HeaderSize + 8 + 8 + 2 + 4 + 12 + 12 + 8 + 8 + 1
+//   + const ProjectileStateCodec.ByteSize=65        (CORRECTED R23bis §3 — was the additive expression)
 //   + const ProjectileStateCodec.ComponentName=
 //   + <thirteen instance-field layout lines, ONCE R19's row above is in place>
 //

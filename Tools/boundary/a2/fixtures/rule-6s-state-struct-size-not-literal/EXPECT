@@ -1,0 +1,6 @@
+# A governed state struct's codec size const is an expression, not an integer literal.
+# The packed-size cross-check is shell arithmetic: an expression made it abort with
+# "integer expression expected" and the rule silently stopped governing that struct.
+# The value here is identical to the valid tree's (4 + 8 == 12) — only the FORM changed,
+# so a gate that fires on this is reacting to unusability, not to a size change.
+A2-006

@@ -124,12 +124,18 @@ namespace Tarsiege.Simulation
     {
         public const string ComponentName = "Health";
         /// <summary>
-        /// 11 -> 27. Additive expression so the arithmetic is checkable by eye against the
-        /// field list — which is exactly what the R19 size-arithmetic rule automates:
-        /// header 2 + Current 4 + Team 1 + MaxHealthAtCapture 4 + DeathTick 8 +
-        /// DespawnCommitTick 8.
+        /// 11 -> 27. A LITERAL, not the additive expression this shipped as in milestone
+        /// 1a: the R19 size-arithmetic rule compares in shell arithmetic, so an expression
+        /// made it abort with "integer expression expected" and the packed-size
+        /// cross-check silently stopped governing this struct for four milestones. The
+        /// arithmetic lives here instead, where it is still checkable by eye and cannot
+        /// disable the gate that checks it (R23bis §3; the gate now refuses a non-literal
+        /// by name, fixture rule-6s-state-struct-size-not-literal).
+        ///
+        /// <para>header 2 + Current 4 + Team 1 + MaxHealthAtCapture 4 + DeathTick 8 +
+        /// DespawnCommitTick 8 = 27.</para>
         /// </summary>
-        public const int ByteSize = SimStateBytes.HeaderSize + 4 + 1 + 4 + 8 + 8; // 27
+        public const int ByteSize = 27;
 
         public static byte[] Serialize(in HealthState state)
         {
