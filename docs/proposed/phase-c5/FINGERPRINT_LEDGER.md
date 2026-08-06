@@ -1,0 +1,89 @@
+# C5 — A2-006 fingerprint ledger
+
+**Why this file exists.** Frontier ruling **R17** ratifies a deferral: A2-006 becomes
+*designed-non-zero* for the length of the C5 bundle, with ONE staged v6 ritual at the end.
+Per-milestone bumps are rejected — `protocol-history.tsv` is append-only, so every
+intermediate row would be permanent (MIGRATION_PLAN `PROTOCOL_AND_CONTENT_VERSIONS.md` §0).
+
+A deferral is a hole in a gate. **This ledger is the thing that stops a real regression
+walking through it.** Every C5 milestone appends one entry; each entry names the
+fingerprint after the milestone, the surface lines that moved, and the plan section that
+licenses each one.
+
+> **One unexplained line = STOP.** Not "investigate later". A surface atom nobody predicted
+> is either an unplanned protocol change or someone else's edit riding the deferral, and
+> both are worth a halt. The whole point of a pre-declared atom list is that the diff can
+> be checked against an expectation rather than eyeballed for plausibility.
+
+## Rules
+
+1. **Append only.** Never edit an earlier entry; a correction is a new entry saying so.
+2. Every entry carries: milestone, commit, `--print-fingerprint` value, the
+   `--print-surface` diff vs the previous entry, and a licensing citation per added line.
+3. **The other seven rules stay ZERO throughout.** The deferral covers A2-006 and nothing
+   else. A2-001…005, 007, 008 going non-zero is a normal stop, deferral or no deferral.
+4. **The deferral never licenses a golden or history edit.** `Tools/boundary/a2/golden/**`
+   and `protocol-history.tsv` stay untouched until the v6 ritual, which is a staged
+   self-refusing apply script under the operator's hand (v5 precedent:
+   `Tools/session/apply-v5-history.sh`).
+5. Every proposal in this directory **ends with its pre-declared atom list**. Those lists
+   are what an entry is checked against. A proposal with no atom list is not ready to land.
+
+## How to produce an entry
+
+```sh
+RG=Tools/session/rg-shim.sh Tools/check-simulation-boundary.sh --print-fingerprint
+RG=Tools/session/rg-shim.sh Tools/check-simulation-boundary.sh --print-surface > /tmp/surface.now
+diff /tmp/surface.prev /tmp/surface.now        # paste the diff into the entry
+```
+
+---
+
+## Entry 0 — baseline, before any C5 code (2026-08-06)
+
+| | |
+|---|---|
+| Milestone | none — the state the deferral opens from |
+| Commit | `951fec9` |
+| `SimulationProtocol.Version` | **5** (frozen, `protocol-history.tsv` row 5) |
+| `surface_fingerprint` | **`8f8bd817ce0cd718`** |
+| `golden_sha256` | `29e73d5afc344cec30a24b103c93088abe226e1ecd45affb9a0d9d00c3068643` |
+| A2 rules | **all eight ZERO** |
+| Surface diff | — (this is the origin) |
+
+Sibling gates at entry 0, so a later failure cannot be blamed on inherited dirt:
+
+- `Tools/boundary/boundary check` — 2 findings above baseline, both pre-existing user WIP
+  (`PlayerAvatar.cs` `Time.time`, `SkyDirector.cs` `Time.time`). C5 must not add a third.
+- `python3 Tools/evidence/registry.py` — **exit 0**. The message-4 bandwidth row was swept
+  at `cf6d9c4`; the window opens clean (ruling R21, corrected).
+- EditMode 482 / 451 / 30 / 1 and PlayMode 54 / 51 / 3, both the inherited red set.
+
+**The number to watch.** A single new `const` in `Assets/Scripts/Simulation/` moves the
+fingerprint: measured this stretch, `8f8bd817ce0cd718` → `d807ecfd0f949d54` for one added
+constant, and back to `8f8bd817ce0cd718` on deletion. There is no such thing as a C5 helper
+the gate cannot see, which is why the deferral was needed and why this ledger is its price.
+
+---
+
+## Entry template — copy for each milestone
+
+```
+## Entry N — <milestone name> (<date>)
+
+| | |
+|---|---|
+| Milestone | plan §6 step <n>: <what landed> |
+| Commit | <sha> |
+| surface_fingerprint | <value>  (previous: <value>) |
+| A2-006 findings | <n> — expected, deferred under R17 |
+| Other seven rules | ZERO |
+
+### Surface diff vs entry N-1
+
++ const X.Y=…            licensed by: <proposal file> § "Pre-declared fingerprint atoms"
+- const A.B=…            licensed by: <proposal file> — <why a REMOVAL is intended>
+
+### Unexplained lines
+NONE.        ← anything else here means STOP, and the stretch ends at this line.
+```

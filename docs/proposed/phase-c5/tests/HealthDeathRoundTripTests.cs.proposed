@@ -1,0 +1,160 @@
+// PROPOSED — target path: Assets/Tests/EditMode/Simulation/C5HealthDeathTests.cs
+// Owner: C5. Not compiled.
+//
+// R20(2): the round-trip test for the F21 merge, "asserting registry.Count first".
+//
+// WHY THAT ORDERING IS THE POINT. A capture/restore test that never checks the adapter is
+// REGISTERED exercises a codec, not the state pipeline. It passes identically whether the
+// adapter is wired into the aggregate or sitting in a file nobody constructs — which is
+// the exact false green C3's own suite guards against elsewhere
+// (`C3AvatarStateAdapterSetTests.AggregateSealsAllSevenAdaptersInStableIdOrder`). So the
+// registry assertion is the FIRST line of the first test, not a separate fixture, and the
+// comment above it says why so nobody "tidies" it away.
+//
+// Each of these must be confirmed RED before the implementation lands (plan §6 step 1,
+// execution map §8's rule). Their red shapes are named per test.
+
+using NUnit.Framework;
+using Tarsiege.Simulation;
+using UnityEngine;
+
+namespace Tarsiege.Tests.Simulation
+{
+    [TestFixture]
+    public sealed class C5HealthDeathTests
+    {
+        // RED BEFORE: does not compile — HealthState has no DeathTick.
+        [Test]
+        public void TheAdapterIsRegisteredBeforeAnythingElseIsClaimed()
+        {
+            var rig = new HealthRig();          // GameObject + Health + adapter registration
+            Assert.That(rig.Registry.Count, Is.GreaterThan(0),
+                "an unregistered adapter round-trips its codec and proves nothing");
+            Assert.That(rig.Registry.Contains(HealthStateAdapter.StableComponentType), Is.True);
+            Assert.That(rig.Adapter.SchemaVersion, Is.EqualTo(2),
+                "the adapter reads its version from the struct; 1 here means the merge did not land");
+        }
+
+        // RED BEFORE: DeathTick does not exist; after, fails if Capture drops it.
+        [Test]
+        public void ADeathSurvivesCaptureAndRestoreWithNoPresentationNotification()
+        {
+            var rig = new HealthRig(maxHealth: 150f, team: Team.Alpha);
+            int changed = 0, died = 0;
+            rig.Health.Changed += (_, __) => changed++;
+            rig.Health.Died += (_, __) => died++;
+
+            rig.Kill(atTick: 42UL);
+            Assert.That(died, Is.EqualTo(1));
+
+            byte[] captured = rig.Adapter.Capture();
+            Assert.That(captured.Length, Is.EqualTo(HealthStateCodec.ByteSize));
+            Assert.That(HealthStateCodec.ByteSize, Is.EqualTo(27),
+                "header 2 + current 4 + team 1 + max 4 + death 8 + commit 8");
+
+            changed = died = 0;
+            rig.Revive();
+            rig.Adapter.Restore(captured);
+
+            HealthState state = rig.Health.CaptureSimulationState();
+            Assert.That(state.DeathTick, Is.EqualTo(42UL));
+            Assert.That(state.Current, Is.EqualTo(0f));
+            Assert.That(state.Team, Is.EqualTo((byte)Team.Alpha), "C3's field survived the merge");
+            Assert.That(state.MaxHealthAtCapture, Is.EqualTo(150f), "C3's field survived the merge");
+
+            // Restore is a state write, never a gameplay event. A restore that fires Died
+            // replays a kill feed line on every rollback.
+            Assert.That(changed + died, Is.Zero);
+        }
+
+        // RED BEFORE: the death is invisible to the hash, so a mispredicted death cannot
+        // diverge — the failure this whole bundle exists to make visible.
+        [Test]
+        public void TheExactHashDistinguishesALiveObjectFromADeadOne()
+        {
+            var live = new HealthRig(maxHealth: 100f);
+            var dead = new HealthRig(maxHealth: 100f);
+            dead.Kill(atTick: 7UL);
+            dead.Health.SetHealth(100f);        // same Current, different death
+
+            var a = new StateHashBuilder();
+            var b = new StateHashBuilder();
+            live.Health.CaptureSimulationState().AppendExact(ref a);
+            dead.Health.CaptureSimulationState().AppendExact(ref b);
+
+            Assert.That(b.Value, Is.Not.EqualTo(a.Value),
+                "identical Current and Team with different DeathTick must not hash alike");
+        }
+
+        // RED BEFORE: DespawnCommitTick does not exist. This is the bundle's premise.
+        [Test]
+        public void RollbackCannotCrossACommittedDespawn()
+        {
+            var state = new HealthState { Current = 0f, MaxHealthAtCapture = 100f, DeathTick = 10UL };
+
+            // Ahead of the frontier: refused, and that refusal IS the safety property.
+            Assert.That(
+                DeathCommitment.CanCommitDespawn(state, new SimTick(9UL), out string early),
+                Is.False);
+            Assert.That(early, Is.EqualTo("death.ahead_of_frontier"));
+
+            Assert.That(
+                DeathCommitment.CanCommitDespawn(state, new SimTick(10UL), out string ok), Is.True);
+            Assert.That(ok, Is.Empty);
+
+            state.DespawnCommitTick = 10UL;
+
+            // The invariant, from the rollback side. Should be unreachable; asserted anyway.
+            Assert.That(
+                DeathCommitment.IsRollbackTargetLegal(state, new SimTick(9UL), out string crossed),
+                Is.False);
+            Assert.That(crossed, Is.EqualTo("death.rollback_crosses_commit"));
+            Assert.That(
+                DeathCommitment.IsRollbackTargetLegal(state, new SimTick(10UL), out _), Is.True);
+
+            // Idempotent, not an error: a retransmitted commit is normal traffic.
+            Assert.That(
+                DeathCommitment.CanCommitDespawn(state, new SimTick(20UL), out string again), Is.False);
+            Assert.That(again, Is.EqualTo("death.already_committed"));
+        }
+
+        // RED BEFORE: the two new Validate branches do not exist.
+        [Test]
+        public void AnIncoherentDeathPairIsRejectedAndTheLegitimateOnesAreNot()
+        {
+            var commitWithoutDeath = new HealthState { DespawnCommitTick = 5UL };
+            Assert.That(commitWithoutDeath.Validate().Code, Is.EqualTo("health.commit_without_death"));
+
+            var commitBeforeDeath =
+                new HealthState { DeathTick = 9UL, DespawnCommitTick = 8UL };
+            Assert.That(commitBeforeDeath.Validate().Code, Is.EqualTo("health.commit_before_death"));
+
+            // A repairable object part-way through revive: dead-latched AND above zero.
+            // This MUST stay valid — see DeathCommitment.cs.proposed's closing argument.
+            var reviving = new HealthState
+            {
+                Current = 20f, MaxHealthAtCapture = 100f, DeathTick = 3UL
+            };
+            Assert.That(reviving.Validate().IsValid, Is.True,
+                "Repair raises Current before the revive threshold clears DeathTick");
+
+            // And the landed heavy->light armor swap allowance is untouched.
+            var swapped = new HealthState { Current = 150f, MaxHealthAtCapture = 100f };
+            Assert.That(swapped.Validate().IsValid, Is.True);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------
+// WHAT THIS FILE DOES NOT TEST, DELIBERATELY
+//
+//   * That a despawn actually happens. That is C4's lifecycle service and is already
+//     tested there; duplicating it here would couple a health test to a spawn backend.
+//   * Health.Repair's threshold behaviour. Landed and covered; this file only asserts the
+//     death pair does not break it.
+//   * Anything requiring a tick to run. These are pure-struct tests by design — the
+//     PlayMode death round-trip across a real rollback is a separate, later fixture, and
+//     writing it here would make step 1 depend on step 5.
+//
+// PRE-DECLARED FINGERPRINT ATOMS: NONE. Assets/Tests/** is outside the A2-006 surface.
+// ---------------------------------------------------------------------------------

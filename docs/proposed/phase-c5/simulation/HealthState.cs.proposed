@@ -1,0 +1,233 @@
+// PROPOSED — target path: Assets/Scripts/Simulation/HealthState.cs
+// Owner: C5. NOT a new file: this MODIFIES a landed, tested, protocol-frozen file.
+// Not compiled (.proposed, no .meta, no GUID, invisible to Unity's asset database).
+//
+// READ THIS BEFORE THE CODE.
+//
+// F21, resolved by frontier ruling R18 as a MERGE. The original C5 plan (written
+// 2026-08-01 against 32b2318, when "C1, C2, C3 and C4 have not landed") designed
+// HealthState as a blank file with three fields {Current, DeathTick, DespawnCommitTick}
+// and ByteSize 21. C3 has since LANDED a different HealthState —
+// {Current, Team, MaxHealthAtCapture}, schema 1, ByteSize 11 — with tests, an adapter at
+// ComponentTypeId(4), and a golden-frozen codec. Writing the plan's version would have
+// been a silent deletion of two fields that the landed code depends on:
+//
+//   * Team is SimState and its own comment says why: "PlayerAvatar.SetTeam writes it at
+//     runtime, and it decides friendly fire in Explosion.Apply and target acquisition —
+//     it is authoritative gameplay state that happens to live on an authored field." C5's
+//     splash ordering (G7) reads exactly that field to decide friendly fire. Dropping it
+//     would have broken the feature C5 exists to make deterministic.
+//   * MaxHealthAtCapture is the validation value behind the landed bitwise throw in
+//     Health.RestoreSimulationState ("Health config mismatch: live max … differs from
+//     capture max …"), which catches restoring a 100 hp snapshot into a 1000 hp vehicle.
+//
+// So: APPEND, never replace. The two C5 fields go AFTER the three C3 fields, in
+// declaration order, and the codec appends their bytes after the existing three writes.
+// An append keeps every landed test's expectations about the first three fields true and
+// makes the diff reviewable as a diff.
+//
+//   ByteSize:            11 -> 27   (HeaderSize 2 + 4 + 1 + 4 + 8 + 8)
+//   CurrentSchemaVersion: 1 -> 2
+//
+// Both are inside the R17 deferral, both are ledgered, both ride the single v6 ritual at
+// the end of the bundle. Neither is a licence to touch a golden mid-bundle.
+
+using System;
+
+namespace Tarsiege.Simulation
+{
+    /// <summary>
+    /// The mutable state of one <c>Health</c>.
+    ///
+    /// [UNCHANGED C3 PROSE — the maxHealth and team paragraphs stay exactly as they are in
+    /// the landed file. They are correct and this proposal does not re-argue them.]
+    ///
+    /// <para><b>C5 adds the death pair.</b> Death and despawn are two different facts and
+    /// C5's whole reversibility claim rests on their being stored separately:
+    /// <see cref="DeathTick"/> is PREDICTED — a client may latch it, roll it back and
+    /// latch it again — while <see cref="DespawnCommitTick"/> is written only by authority
+    /// and only at or before the confirmation frontier. A rollback never targets a tick
+    /// before the frontier, so no rollback can ever be asked to un-despawn something. That
+    /// is why death can be predicted at all, and it is asserted rather than assumed:
+    /// see <c>DeathCommitment.cs.proposed</c> and its
+    /// <c>RollbackCannotCrossACommittedDespawn</c> test.</para>
+    /// </summary>
+    public struct HealthState
+    {
+        /// <summary>
+        /// 1 -> 2. Every codec in this assembly rejects an unknown schema by name rather
+        /// than best-effort parsing (SimStateBytes.ReadHeader), so a v5 peer handed a v6
+        /// health blob fails loudly. That is the intended behaviour across a protocol
+        /// bump and is why the version moves with the layout.
+        /// </summary>
+        public const ushort CurrentSchemaVersion = 2;
+
+        public const float DiagnosticQuantum = 0.01f;
+
+        [SimField(SimFieldClass.SimState)] public float Current;
+        [SimField(SimFieldClass.SimState)] public byte Team;
+
+        /// <summary>[UNCHANGED] Compared on restore, never written back.</summary>
+        [SimField(SimFieldClass.SimConfig)] public float MaxHealthAtCapture;
+
+        /// <summary>
+        /// The tick the object crossed to zero, or 0 for "alive". Latched on the lethal
+        /// tick; CLEARED by revive, because <c>Health.Repair</c> can bring a
+        /// dead-but-repairable object back and a stale DeathTick would make a live
+        /// generator read as a corpse.
+        ///
+        /// <para>Predicted freely: a mispredicted death rolls back like any other
+        /// SimState field, which is the entire point of keeping it separate from the
+        /// commit below.</para>
+        /// </summary>
+        [SimField(SimFieldClass.SimState)] public ulong DeathTick;
+
+        /// <summary>
+        /// The tick at which authority committed the despawn, or 0 for "not committed".
+        /// Set ONLY by authority and ONLY at or before the confirmation frontier.
+        ///
+        /// <para>SimState, not SimConfig, and that classification is load-bearing: it is
+        /// captured and restored, so a rollback that legitimately lands at a tick where
+        /// the despawn had not yet committed restores the zero. What the invariant below
+        /// forbids is a rollback to BEFORE a commit that has already happened, which the
+        /// frontier makes unreachable rather than this field making it illegal.</para>
+        /// </summary>
+        [SimField(SimFieldClass.SimState)] public ulong DespawnCommitTick;
+
+        /// <summary>
+        /// [UNCHANGED] Default construction is VALID and means "a dead, zero-max,
+        /// neutral-team object" — and now also "never committed", which is the honest
+        /// reading of a zero commit tick.
+        /// </summary>
+        public static HealthState Default => default;
+
+        public StateValidationResult Validate()
+        {
+            // ---- UNCHANGED C3 CHECKS. Every one of them, including the deliberate
+            // absence of a Current <= MaxHealthAtCapture check, which a heavy->light armor
+            // swap produces legitimately (ApplyArmor lowers maxHealth without touching
+            // Current). Re-adding that check here would break the landed swap.
+            if (!SimStateBytes.IsFinite(Current) || !SimStateBytes.IsFinite(MaxHealthAtCapture))
+                return StateValidationResult.Invalid("health.non_finite");
+            if (Current < 0f) return StateValidationResult.Invalid("health.negative_current");
+            if (MaxHealthAtCapture < 0f) return StateValidationResult.Invalid("health.negative_max");
+            if (Team > 2) return StateValidationResult.Invalid("health.unknown_team");
+
+            // ---- C5 ADDITIONS, per R18.
+            //
+            // A commit without a death is incoherent: the despawn commits the death, so
+            // there is no ordering in which the commit exists and the death does not.
+            if (DespawnCommitTick != 0UL && DeathTick == 0UL)
+                return StateValidationResult.Invalid("health.commit_without_death");
+
+            // The commit cannot precede the death it commits.
+            if (DespawnCommitTick != 0UL && DespawnCommitTick < DeathTick)
+                return StateValidationResult.Invalid("health.commit_before_death");
+
+            // DELIBERATELY NOT CHECKED: DeathTick != 0 => Current == 0. See the argument
+            // in the header block of DeathCommitment.cs.proposed. In one sentence: Repair
+            // raises Current above zero BEFORE the revive threshold clears DeathTick, so
+            // there is a legitimate window where a latched death coexists with positive
+            // health, and rejecting it would make the landed generator/switch revive path
+            // throw. The inverse (Current == 0 => DeathTick != 0) is also not checked,
+            // because a freshly captured default state is zero-health and never-died.
+            return StateValidationResult.Valid;
+        }
+
+        /// <summary>
+        /// [CHANGED] The death pair joins the EXACT hash. It is SimState; a peer whose
+        /// predicted death disagrees with authority must diverge visibly rather than
+        /// silently, which is the whole reason the exact hash exists.
+        /// </summary>
+        public void AppendExact(ref StateHashBuilder builder)
+        {
+            builder.AppendSingle(Current);
+            builder.AppendByte(Team);
+            builder.AppendUInt64(DeathTick);
+            builder.AppendUInt64(DespawnCommitTick);
+        }
+
+        /// <summary>
+        /// [CHANGED] The DIAGNOSTIC hash takes DeathTick but NOT DespawnCommitTick.
+        ///
+        /// The diagnostic hash exists to answer "are these two peers looking at the same
+        /// world" cheaply and tolerantly. Every peer should agree a thing is dead;
+        /// only authority has a commit tick at all, so including it would make every
+        /// client-vs-server diagnostic comparison differ by construction and turn a useful
+        /// signal into noise.
+        /// </summary>
+        public void AppendDiagnostic(ref StateHashBuilder builder)
+        {
+            builder.AppendQuantized(Current, DiagnosticQuantum);
+            builder.AppendByte(Team);
+            builder.AppendUInt64(DeathTick);
+        }
+    }
+
+    public static class HealthStateCodec
+    {
+        public const string ComponentName = "Health";
+
+        /// <summary>
+        /// 11 -> 27. Written as the same additive expression the landed file uses, so the
+        /// arithmetic is checkable by eye against the field list:
+        /// header 2 + Current 4 + Team 1 + MaxHealthAtCapture 4 + DeathTick 8 +
+        /// DespawnCommitTick 8.
+        /// </summary>
+        public const int ByteSize = SimStateBytes.HeaderSize + 4 + 1 + 4 + 8 + 8; // 27
+
+        public static byte[] Serialize(in HealthState state)
+        {
+            var bytes = new byte[ByteSize];
+            int offset = 0;
+            SimStateBytes.WriteHeader(bytes, ref offset, HealthState.CurrentSchemaVersion);
+            SimStateBytes.WriteSingle(bytes, ref offset, state.Current);
+            SimStateBytes.WriteByte(bytes, ref offset, state.Team);
+            SimStateBytes.WriteSingle(bytes, ref offset, state.MaxHealthAtCapture);
+            // APPENDED — the three writes above are byte-for-byte the landed order.
+            SimStateBytes.WriteUInt64(bytes, ref offset, state.DeathTick);
+            SimStateBytes.WriteUInt64(bytes, ref offset, state.DespawnCommitTick);
+            SimStateBytes.RequireWritten(offset, ByteSize, ComponentName);
+            return bytes;
+        }
+
+        public static HealthState Deserialize(System.ReadOnlySpan<byte> bytes)
+        {
+            SimStateBytes.RequireLength(bytes, ByteSize, ComponentName);
+            int offset = 0;
+            SimStateBytes.ReadHeader(
+                bytes, ref offset, HealthState.CurrentSchemaVersion, ComponentName);
+            return new HealthState
+            {
+                Current = SimStateBytes.ReadSingle(bytes, ref offset),
+                Team = SimStateBytes.ReadByte(bytes, ref offset),
+                MaxHealthAtCapture = SimStateBytes.ReadSingle(bytes, ref offset),
+                DeathTick = SimStateBytes.ReadUInt64(bytes, ref offset),
+                DespawnCommitTick = SimStateBytes.ReadUInt64(bytes, ref offset)
+            };
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------
+// PRE-DECLARED FINGERPRINT ATOMS (checked against FINGERPRINT_LEDGER.md at the
+// milestone that lands this file). Exactly these lines move in --print-surface:
+//
+//   ~ const HealthState.CurrentSchemaVersion=1
+//     const HealthState.CurrentSchemaVersion=2
+//   ~ const HealthStateCodec.ByteSize=SimStateBytes.HeaderSize + 4 + 1 + 4
+//     const HealthStateCodec.ByteSize=SimStateBytes.HeaderSize + 4 + 1 + 4 + 8 + 8
+//
+// NO other line. In particular: no new const NAME is introduced by this file, the two
+// new fields are instance fields on a struct the layout clause does not currently cover
+// (see LAYOUT_CLAUSE_WIDENING.md — which is why R19 lands FIRST, so that these two
+// fields are inside the fingerprint rather than invisible to it), and
+// HealthState.DiagnosticQuantum, HealthStateCodec.ComponentName are untouched.
+//
+// COMPANION EDITS THAT MUST LAND IN THE SAME COMMIT (not optional, not later):
+//   * Assets/Scripts/Runtime/Core/Health.cs — Capture/RestoreSimulationState carry the
+//     two new fields; see runtime/HealthStateAdapter.delta.md.
+//   * Assets/Tests/EditMode/Simulation/C3HealthStateAdapterTests.cs and
+//     C3StateCodecTests.cs — the landed byte-size assertions read 11 and must read 27.
+//     They are the reason this cannot be a "just append" commit that skips the suite.
+// ---------------------------------------------------------------------------------

@@ -1,0 +1,148 @@
+// PROPOSED — target path: Assets/Scripts/Simulation/ProjectileEventIdentity.cs
+// Owner: C5. New file, but SMALLER than the plan expected — see the note at the bottom.
+// Not compiled.
+//
+// WHAT CHANGED SINCE THE PLAN WROTE §4.3
+//
+// The plan designed this against a tree where C4 had not landed. C4 has landed, and it
+// already ships three of the four things §4.3 asks for:
+//
+//   * SimulationEventStream (SimulationEventKeys.cs) — the discriminant that stops a
+//     server sequence 7 and a player sequence 7 colliding on one key. §4.3's
+//     "ServerStream(launchSequence), high-bit-tagged, never zero" is this enum plus
+//     ActionStreamId's StreamShift/SequenceMask packing, already in the surface.
+//   * EventOrdinalAllocator — one counter per (source, tick, stream, sequence) across all
+//     event types, reset by BeginTick "on replayed ticks too". That is F15's answer:
+//     replay re-derives the same ordinals because it re-executes the same emissions in
+//     the same order from the same cleared allocator.
+//   * SimulationSpawnedEntityIds — bit-50 spawned namespace, replay-stable derivation from
+//     (owner, sequence), owner-salted request sequences. Its own doc comment already says
+//     "C5 adopts the same discipline for projectiles".
+//
+// So this file does NOT re-implement identity. It adds the two derivations C5 needs that
+// C4 had no reason to write, and it states the one CALLER RULE that makes the landed
+// allocator correct for splash.
+
+using System;
+
+namespace Tarsiege.Simulation
+{
+    /// <summary>
+    /// Deterministic identity for projectiles and the events they cause.
+    ///
+    /// <para>Everything here is DERIVED. Nothing is allocated, counted or stored. A
+    /// monotonic counter is the obvious implementation and it is wrong in one specific,
+    /// expensive way: replaying tick N would allocate different numbers than the first
+    /// execution, the dedup key would change, and a committed event would fire twice —
+    /// a duplicated kill feed line that no test written against a single execution can
+    /// see.</para>
+    /// </summary>
+    public static class ProjectileEventIdentity
+    {
+        /// <summary>
+        /// A projectile's entity id, derived from its shooter and the firing command's
+        /// sequence. Same shape and same namespace bit as
+        /// <see cref="SimulationSpawnedEntityIds.DeriveDeployable"/> — deliberately, so a
+        /// projectile and a deployable can never be told apart by their id RANGE and
+        /// nothing downstream is tempted to infer a type from an id.
+        ///
+        /// <para><paramref name="pelletIndex"/> is the sub-munition index: a shotgun's
+        /// eight pellets are eight entities from one command, and without it they would
+        /// all derive the same id.</para>
+        /// </summary>
+        public static EntityId DeriveProjectile(
+            EntityId shooter, ulong commandSequence, ushort pelletIndex)
+        {
+            if (shooter.Value == 0UL) throw new ArgumentOutOfRangeException(nameof(shooter));
+            if (commandSequence == 0UL) throw new ArgumentOutOfRangeException(nameof(commandSequence));
+
+            var builder = new StateHashBuilder();
+            builder.AppendByte(ProjectileSalt);
+            builder.AppendUInt64(shooter.Value);
+            builder.AppendUInt64(commandSequence);
+            builder.AppendUInt16(pelletIndex);
+            ulong hashed = builder.Value & LowMask;
+            if (hashed == 0UL) hashed = 1UL;
+            return new EntityId(SimulationSpawnedEntityIds.SpawnedNamespace | hashed);
+        }
+
+        /// <summary>
+        /// The PredictionId a client and the server both compute for a predicted
+        /// projectile spawn, with no round trip. This is what makes C4's
+        /// <c>PredictedArtifactRegistry</c> merge work: the two peers arrive at the same
+        /// value independently or the merge is a guess.
+        /// </summary>
+        public static PredictionId DerivePrediction(
+            EntityId shooter, ulong commandSequence, ushort pelletIndex) =>
+            new PredictionId(DeriveProjectile(shooter, commandSequence, pelletIndex).Value);
+
+        /// <summary>
+        /// The action stream slot for every event a projectile causes AFTER it leaves the
+        /// muzzle — impact, splash, the deaths they cause.
+        ///
+        /// <para>The source entity is the PROJECTILE, not the shooter, and the sequence is
+        /// the launch command's, tagged <see cref="SimulationEventStream.ServerAction"/>.
+        /// Two consequences worth stating because both are easy to get backwards:</para>
+        /// <list type="bullet">
+        /// <item>the shooter's own player-stream sequence stays free for the events the
+        /// COMMAND caused (the shot itself), so a shot and its impact cannot collide;</item>
+        /// <item>a kill is attributed by the event's payload, never by its key — the key's
+        /// source for a death is the VICTIM (§4.3), and confusing the two makes two
+        /// simultaneous kills by one shooter collapse onto one key.</item>
+        /// </list>
+        /// </summary>
+        public static ActionStreamId ImpactStream(ulong launchSequence)
+        {
+            if (launchSequence == 0UL)
+                throw new ArgumentOutOfRangeException(
+                    nameof(launchSequence),
+                    "a zero sequence is the 'every server event is one key' defect " +
+                    "SimulationEventStream exists to make unrepresentable");
+            return ActionStreamId.Create(SimulationEventStream.ServerAction, launchSequence);
+        }
+
+        const ulong LowMask = SimulationSpawnedEntityIds.SpawnedNamespace - 1UL;
+
+        /// <summary>
+        /// 3. Distinct from SimulationSpawnedEntityIds' EntitySalt (2) and SequenceSalt
+        /// (1), so a projectile and a deployable from the same owner at the same sequence
+        /// cannot derive one id. Append-only: never renumber, never reuse.
+        /// </summary>
+        const byte ProjectileSalt = 3;
+    }
+}
+
+// ---------------------------------------------------------------------------------
+// THE CALLER RULE — the part that is NOT code, and matters more than the code
+//
+// §4.3 wants splash damage's perActionOrdinal to be "the target's index in the canonical
+// damage order, +1". The landed EventOrdinalAllocator hands out ordinals SEQUENTIALLY per
+// (source, action). Those two agree on one condition and fail silently otherwise:
+//
+//   >>> splash damage events MUST be emitted in canonical §C6 order, one pass, no
+//   >>> interleaving with any other event from the same (source, action).
+//
+// Emit them in canonical order and the allocator's Nth call IS the Nth target — no second
+// mechanism, no derived-ordinal helper, no divergence between two ways of computing the
+// same number. Emit them in hit-detection order and every peer still gets ordinals, they
+// just get DIFFERENT ones, and the difference only shows up as a duplicate or missing
+// kill-feed line in a rollback. That is the worst failure shape available: correct-looking
+// locally, wrong across peers, invisible without a divergence harness.
+//
+// This rule belongs in DamageResolution's emit loop as an assertion, not a comment. The
+// proposed shape: SplashTargetSet exposes its targets ONLY through an enumerator that
+// walks canonical order, so emitting out of order requires writing different code rather
+// than forgetting a convention.
+//
+// PRE-DECLARED FINGERPRINT ATOMS
+//
+//   + const ProjectileEventIdentity.LowMask=SimulationSpawnedEntityIds.SpawnedNamespace - 1UL
+//   + const ProjectileEventIdentity.ProjectileSalt=3
+//
+// Two lines. Note what is NOT here: no new enum member (SimulationEventStream.ServerAction
+// already exists and is already in the surface), no new codec, no new protocol constant.
+// The plan predicted "ServerStreamTag, MaxOrdinalsPerAction, SpawnOrdinalBits" — all three
+// turned out to be already-landed C4 surface, which is why this file is three constants
+// smaller than PROTOCOL_AND_CONTENT_VERSIONS.md §1.1 expects. §1.1 should be corrected to
+// match when the plan is next edited.
+// ---------------------------------------------------------------------------------

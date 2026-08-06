@@ -1896,6 +1896,89 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### C5 — deferral DECLARED, proposal set written (2026-08-06, rulings R17–R21)
+
+**A2-006 IS NOW DESIGNED-NON-ZERO FOR THE C5 BUNDLE.** Declared here under frontier ruling
+**R17**: C5 cannot land milestone-by-milestone with A2 green, because every helper it adds
+introduces Simulation constants and one constant moves the fingerprint (measured last
+stretch: `8f8bd817ce0cd718` → `d807ecfd0f949d54`, reverted clean). Per-milestone bumps are
+REJECTED — `protocol-history.tsv` is append-only and every intermediate row is permanent.
+**ONE staged v6 ritual at bundle end.** POSTURE.md is untouched by this; it is a bundle-local
+gate posture, not a lane change.
+
+**The deferral's price, and it is not optional:**
+`docs/proposed/phase-c5/FINGERPRINT_LEDGER.md`, seeded this stretch with **entry 0** —
+commit `951fec9`, fingerprint `8f8bd817ce0cd718`, golden
+`29e73d5afc344cec30a24b103c93088abe226e1ecd45affb9a0d9d00c3068643`, all eight rules zero,
+sibling gates recorded (ratchet 2 pre-existing user-WIP findings; `Tools/evidence/registry.py`
+**exit 0** — the message-4 bandwidth row was swept at `cf6d9c4`, so the window opens clean).
+Every milestone appends the fingerprint, the `--print-surface` diff, and a licensing
+citation per added line. **One unexplained line = STOP.** The other seven rules stay ZERO
+throughout, and the deferral never licenses a golden or history edit mid-bundle.
+
+*Written this stretch (proposal space only — no `Assets/**`, no protocol motion, no editor):*
+`FINGERPRINT_LEDGER.md` · `LAYOUT_CLAUSE_WIDENING.md` (R19) · `ISIMWORLDQUERY_OVERLAP.md`
+(R20-3) · `REPLAY_SUPPRESSION_VERDICT.md` · `simulation/HealthState.cs.proposed` ·
+`simulation/DeathCommitment.cs.proposed` · `simulation/ProjectileEventIdentity.cs.proposed` ·
+`runtime/HealthStateAdapter.delta.md` · `tests/HealthDeathRoundTripTests.cs.proposed`, plus
+R21 amendments to `MIGRATION_PLAN.md`, `PROTOCOL_AND_CONTENT_VERSIONS.md` and `README.md`.
+
+*F21 resolved by MERGE (R18), and the merge is smaller than feared.* `HealthState` schema 2
+is `{Current, Team, MaxHealthAtCapture, DeathTick, DespawnCommitTick}` — C5's two fields
+APPENDED after C3's three, which stay because the landed code needs them: `Team` decides
+friendly fire in the very splash path G7 is making deterministic, and `MaxHealthAtCapture`
+backs the bitwise armor-swap throw in `RestoreSimulationState`. `ByteSize` 11→27,
+`CurrentSchemaVersion` 1→2. **`HealthStateAdapter` needs ZERO edits** — C3 wrote it as pure
+delegation, so the version and size follow the struct for free. `Validate` keeps every
+current check including the deliberate `Current > MaxHealthAtCapture` allowance and gains
+two: `commit_without_death`, `commit_before_death`.
+
+*The open question R18 left to the proposal, answered NO with the landed code as the
+argument.* `DeathTick != 0 ⇒ Current == 0` must NOT be an invariant: `Health.Repair` raises
+`Current` above zero BEFORE the revive threshold fires, so a generator repaired to 10% is
+positive-health and not-yet-revived, and every repairable object subscribes to `Revived`
+rather than `Changed`. Forcing the coupling would break the landed revive path. Death is
+latched by the death TRANSITION and cleared by the revive TRANSITION — `LatchDeath` /
+`ClearDeath` — not by a predicate over `Current`.
+
+***`ReplaySuppression` dies as a file.*** R20(1) asked what it adds beyond
+`CommittedEventLog`; the answer is nothing. All four §C5 layers are already enforced by
+landed C4 code — layer 1 is REJECTED by `SimulationEventRouter.Emit` by name ("layer 1 is a
+mutation, not an event"), 2a is the artifact ring plus `PredictedArtifactRegistry`, 2b is
+suppressed on replay with `event.cue_suppressed_on_replay` plus the cue-key ledger, and
+layer 3 is structural: *"'never during replay' falls out of the frontier gate rather than
+needing a mode flag"*. Writing it would create a second authority over one decision. The one
+insight worth keeping from §4.4 is recorded in the verdict document.
+
+*Two more things the landed tree changed about the plan.* `EventOrdinalAllocator` already
+solves **F15** (per-(source,action) ordinals, `BeginTick` "must be called on replayed ticks
+too"), so `ProjectileEventIdentity` shrinks to two constants and one **caller rule**: splash
+damage MUST be emitted in canonical §C6 order, one pass — emit it in hit-detection order and
+every peer still gets ordinals, just different ones, visible only as a duplicated or missing
+kill-feed line after a rollback. The proposal moves that from a convention to a structural
+constraint (the target set exposes only a canonical-order enumerator). And **F4 is still
+open** — `ISimWorldQuery` is still `Raycast` + `SphereCast`; it is now pinned in full.
+
+*New finding for the reviewer — a gate hole one layer out from R19's.* The
+`ISimWorldQuery` overlap extension may move the fingerprint by **ZERO lines**: a new
+interface member and a new query struct with no constants are invisible to A2-006. The
+single riskiest change in C5 — it alters what every peer's splash sees — would pass the
+protocol gate silently. Either R19's widening covers query structs too, or that milestone's
+empty diff must be ledgered as expected, with the reason.
+
+*Housekeeping finding, out of scope to fix here:*
+`Assets/Scripts/Simulation/SimulationEventKeys.cs` is LANDED and compiled (its consts are in
+`--print-surface`) but its first line still reads `// PROPOSED — target path: … Not
+compiled`. Against the contract's "read the first five lines of any file before your first
+edit", that header actively misleads. It is an `Assets/**` edit and therefore outside this
+stretch's scope.
+
+*State.* No `Assets/**` file changed. No suites run and none claimed — nothing compiled
+changed. A2 re-verified: **all eight rules ZERO** at `8f8bd817ce0cd718`. No commits.
+**Still unwritten, and the next stretch's work:** `DamageResolution.cs.proposed` (G7, the
+splash target set) and `ProjectileState.cs.proposed` — the two largest, deliberately not
+half-written.
+
 *State.* No `Assets/**` file was changed this stretch. A2: **all eight rules ZERO** at
 `8f8bd817ce0cd718`, re-verified after the probe was deleted. Suites were NOT run and are
 not claimed — nothing was edited to test. Lease released, editor closed, no commits.

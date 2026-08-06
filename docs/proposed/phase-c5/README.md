@@ -1,7 +1,21 @@
 # Phase C5 — death, damage and projectile migration: candidate set
 
 **Written:** 2026-08-01, against the working tree at `32b2318` (dirty).
+**Amended:** 2026-08-06 against `951fec9`, per frontier rulings R17-R21.
 **Status:** *candidates*. Nothing here is compiled, referenced by an `.asmdef`, or scheduled.
+
+> **What the 2026-08-06 pass changed.** The `.cs.proposed` files this README tabled had
+> never been written; three now exist, written against the LANDED tree rather than the
+> 2026-08-01 one. `HealthState` turned out to exist already and is now a MERGE, not a new
+> file (F21/R18). `ReplaySuppression` is cancelled — landed C4 code already enforces all
+> four layers ([`REPLAY_SUPPRESSION_VERDICT.md`](REPLAY_SUPPRESSION_VERDICT.md)).
+> `HealthStateAdapter` exists and is a delta, not a candidate
+> ([`runtime/HealthStateAdapter.delta.md`](runtime/HealthStateAdapter.delta.md)). Two new
+> documents carry rulings the plan predates:
+> [`FINGERPRINT_LEDGER.md`](FINGERPRINT_LEDGER.md) (R17's price) and
+> [`LAYOUT_CLAUSE_WIDENING.md`](LAYOUT_CLAUSE_WIDENING.md) (R19, lands first).
+> **`DamageResolution` and `ProjectileState` are still unwritten** — the two largest, and
+> the next stretch's work.
 **Scope rule for this directory:** everything under `docs/proposed/phase-c5/` and nothing outside it.
 No `Assets/`, `Tools/`, `.github/`, `Artifacts/` or pre-existing `docs/` file is touched by this work.
 

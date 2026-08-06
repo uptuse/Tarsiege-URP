@@ -1,6 +1,9 @@
 # C5 — protocol and content version implications
 
 **Against:** working tree at `32b2318` (dirty), 2026-08-01.
+**AMENDED 2026-08-06 against `951fec9`** per frontier ruling R21. C1-C4 have LANDED and
+protocol v5 is FROZEN since this was written; every version number below moved, the ritual
+changed shape, and §1.1 was re-derived. Amendments are marked **[R21]**.
 **Anchors:** §C7 (the RNG algorithm is part of the protocol) · §C8 (content and protocol
 compatibility, canonical serialization) · §C9 (*"a protocol schema changes without a version bump and
 golden-vector update"* fails the build) · §C11 (stable type ID, entity policy) · §C13 (reason codes).
@@ -14,12 +17,31 @@ what C5 will have to do to them, so the version work is planned rather than disc
 
 | Version | Today | After C5 | Forced by |
 |---|---|---|---|
-| `SimulationProtocol.Version` (`SimulationPrimitives.cs:216`) | `1` | **`2`** | §1 — surface change, and §4's RNG stream reassignment. |
+| `SimulationProtocol.Version` (`SimulationPrimitives.cs`) | ~~`1`~~ **[R21] `5`** | ~~`2`~~ **[R21] `6`** | §1 — surface change, and §4's RNG stream reassignment. Four bumps landed between this document and today: v2 (C2+C3+C4 freeze), v3 (content-kind widening), v4 (scene-entity/collider identity), v5 (health replication). |
 | `TarsiegeProtocol.Version` (`Runtime/Net/TarsiegeProtocol.cs:12`) | `= SimulationProtocol.Version` | follows automatically | It is an alias. Nothing to do. |
 | `TarsiegeProtocol.TraceSchemaVersion` (`:15`) | `1` | **unchanged** | §6 — per-event versioning in `trace-events.tsv` is the mechanism; the constant is the schema-1 marker `analyze-b1.py` checks. |
 | `DeterministicRng.AlgorithmVersion` | `1` | **unchanged** | §4 — C5 changes *which stream* a decision draws from, not the algorithm. |
 | `SimulationContentHash` | — | **changes** | §3 — new `SimulationConfig` fields and the `destroyOnDeath` reclassification. |
-| `protocol-history.tsv` | 1 row | **2 rows** | §2 — append-only; the new row pins the new fingerprint and golden digest. |
+| `protocol-history.tsv` | ~~1 row~~ **[R21] 5 rows** | ~~2 rows~~ **[R21] 6 rows** | §2 — append-only; the new row pins the new fingerprint and golden digest. |
+
+**[R21] The deferral, ratified.** R17 makes A2-006 *designed-non-zero* for the length of the
+bundle, with the bump taken once at the end. Its price is
+[`FINGERPRINT_LEDGER.md`](FINGERPRINT_LEDGER.md): every milestone appends the fingerprint,
+the surface diff and a licensing citation per line, and **one unexplained line is a STOP**.
+The other seven A2 rules stay ZERO throughout, and the deferral never licenses a golden or
+history edit mid-bundle.
+
+**[R21] The ritual has a shape now.** When this was written there was no worked example; v5
+supplied one. The v6 package is a staged, git-scoped, **self-refusing** apply script with a
+freshness pin (`Tools/session/apply-v5-history.sh` is the template): it re-checks that the
+tree is still what the reviewer approved, exits `2 "void"` if it moved, performs only the
+deny-listed act, post-verifies, and prints a JSON verdict. **Goldens MOVE at v6** — the
+`HealthState` layout and codec size change, so unlike history rows 3 and 4 this is not a
+byte-identical-golden bump. It is v5's shape, not v4's.
+
+**[R21] Owed renumber.** `docs/MULTIPLAYER_B2_D_EXECUTION_MAP.md` §5 shifts **+1 again**
+(D-0 6 -> 7 ... D-9 12 -> 13) when v6 lands. That edit belongs in the v6 package, not in a
+C5 code commit.
 
 **One version bump, taken once, at the end of the bundle.** Not per file: a mid-bundle bump strands a
 fingerprint row against a surface that keeps moving, and `protocol-history.tsv` is append-only, so
@@ -41,12 +63,12 @@ The surface is defined in `Tools/boundary/a2/protocol-history.tsv`'s header as:
 
 | Addition | Where | Kind |
 |---|---|---|
-| `HealthState.CurrentSchemaVersion`, `HealthStateCodec.ByteSize` | `Simulation/HealthState.cs` | compile-time consts |
+| ~~`HealthState.CurrentSchemaVersion`, `HealthStateCodec.ByteSize`~~ **[R21] both EXIST (C3); C5 CHANGES them** — schema 1->2, ByteSize 11->27 (F21 merge, ruling R18) | `Simulation/HealthState.cs` | changed compile-time consts |
 | `ProjectileState.CurrentSchemaVersion`, `ProjectileStateCodec.ByteSize` | `Simulation/ProjectileState.cs` | compile-time consts |
 | `SplashTargetSet.DefaultCapacity`, `DamageOrdering.*` consts | `Simulation/DamageResolution.cs` | compile-time consts |
-| `ProjectileEventIdentity.ServerStreamTag`, `MaxOrdinalsPerAction`, `SpawnOrdinalBits` | `Simulation/ProjectileEventIdentity.cs` | compile-time consts |
-| `ReplaySuppression`'s admission constants | `Simulation/ReplaySuppression.cs` | compile-time consts |
-| New `SimulationConfig` fields (§3.1) | `SimulationPrimitives.cs:187-212` | instance-field layout — **explicitly in the surface** |
+| ~~`ProjectileEventIdentity.ServerStreamTag`, `MaxOrdinalsPerAction`, `SpawnOrdinalBits`~~ **[R21] all three already landed as C4 surface** (`SimulationEventStream`, `CommittedEventProtocol.MaxOrdinalPerAction`, `ActionStreamId.StreamShift`). C5 adds only `LowMask` and `ProjectileSalt` | `Simulation/ProjectileEventIdentity.cs` | compile-time consts |
+| ~~`ReplaySuppression`'s admission constants~~ **[R21] the file DIES** — all four layers are already enforced by landed C4 code; see [`REPLAY_SUPPRESSION_VERDICT.md`](REPLAY_SUPPRESSION_VERDICT.md) | — | none |
+| New `SimulationConfig` fields (§3.1) | `SimulationPrimitives.cs` | instance-field layout — **explicitly in the surface**. **[R21] `SimulationConfig` is now SIX fields** (the 6th, `DistanceQuantumMillimetres`, landed at v2 with layout fingerprint `6b86c1a414fac313`); §3.1's arithmetic must be re-derived against six, not four |
 | `SimRaycastQuery.Radius`, or the new `SimSphereCastQuery` | `SimulationCapabilities.cs:13-38` | new/changed struct — **see 1.2** |
 | New `SimulationEffectLayer` / `SimStage` members, if any | — | **C5 adds none.** Stages 6 and 7 already exist; the four effect layers already exist. |
 

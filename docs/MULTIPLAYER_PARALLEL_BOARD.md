@@ -278,6 +278,18 @@ adversarial review seats and D-3/D-4 per the handoff's ratified routing.
    This gate outranks C5 polish: server-authoritative play without prediction
    is acceptable demo quality at LAN/low ping.
 4. **C5** (projectile/death deterministic migration, `docs/proposed/phase-c5/MIGRATION_PLAN.md`).
+   **2026-08-06 (later) — UNBLOCKED by frontier rulings R17–R21; proposal set written.**
+   **A2-006 is now DESIGNED-NON-ZERO for the C5 bundle** (R17), with ONE staged v6 ritual at
+   the end and `docs/proposed/phase-c5/FINGERPRINT_LEDGER.md` as its price — every milestone
+   appends fingerprint + surface diff + a licensing citation per line, and one unexplained
+   line is a STOP. Seeded at entry 0 (`951fec9`, `8f8bd817ce0cd718`, all eight zero). The
+   other seven rules stay ZERO throughout. F21 resolved by MERGE (R18): HealthState schema 2
+   appends C5's death pair after C3's three fields, ByteSize 11→27, and the adapter needs
+   ZERO edits. **`ReplaySuppression` is cancelled** — landed C4 code already enforces all four
+   layers. Nine proposal files written against the LANDED tree; `DamageResolution` and
+   `ProjectileState` remain unwritten. R19's layout-clause widening lands FIRST, before any
+   struct change. New hole found: the `ISimWorldQuery` overlap extension may move the
+   fingerprint by ZERO lines — the riskiest change in C5 passing the protocol gate silently.
    **2026-08-06 — STARTED AND STOPPED AT THE FIRST GATE, deliberately.** C5's own step 1
    (`simulation/` helpers) cannot be built while A2 stays all-eight-zero: adding ONE const to
    `Assets/Scripts/Simulation/` moves the fingerprint (measured: `8f8bd817ce0cd718` →

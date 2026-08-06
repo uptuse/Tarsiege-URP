@@ -1,6 +1,9 @@
 # C5 — file-by-file migration plan, argued against the tree
 
 **Against:** working tree at `32b2318` (dirty), 2026-08-01.
+**AMENDED 2026-08-06 against `951fec9`** per frontier ruling R21 — §0's premise is stale:
+C1, C2, C3 and C4 have all LANDED. Amendments marked **[R21]**. The findings index gains
+F21 and F22.
 **Contract anchors:** §C5 (three layers, the confirmation frontier, the event key) · §C6 (canonical
 ordering, classification, centralized lifecycle) · §C7 (deterministic randomness) · §C8 (content and
 protocol compatibility) · §C11 (entity policy) · §C13 (diagnostics) · §C16 (despawn ordering).
@@ -52,6 +55,8 @@ document exists rather than a checklist.
 | **F18** | `Explosion`'s LOS test is first-hit-only. Canonical ordering can change which hit is first. | behaviour |
 | **F19** | `Projectile.OnImpact` branches on `GetComponentInParent<Health>()`; `SimQueryHit` carries no damageable bit. | design gap |
 | **F20** | `Health.damageModifier` is a `Func<>` field. It is not capturable and it is order-sensitive. | design gap |
+| **F21** | `HealthState` already LANDED (C3) with `{Current, Team, MaxHealthAtCapture}`, ByteSize 11 — a different shape from this plan's three-field design. **Resolved by ruling R18: MERGE, append C5's two fields after C3's three; ByteSize 11→27, schema 1→2.** See [`simulation/HealthState.cs.proposed`](simulation/HealthState.cs.proposed). | **was blocking; resolved** |
+| **F22** | "A2 stays all-eight-zero" and "one version bump at the end of the bundle" cannot both hold: every C5 helper moves the fingerprint (measured — one added const moved `8f8bd817ce0cd718` → `d807ecfd0f949d54`). **Resolved by ruling R17: the deferral is ratified and priced by [`FINGERPRINT_LEDGER.md`](FINGERPRINT_LEDGER.md); one unexplained surface line is a STOP.** | **was blocking; resolved** |
 
 ---
 
@@ -607,8 +612,9 @@ green — and the reason each step is where it is:
 
 | # | Step | Why here |
 |---|---|---|
-| 1 | `simulation/` helpers + their EditMode tests | Pure, no preconditions, no Unity. Provable on day one; **each test confirmed to fail before its implementation lands** (execution map §8's rule, applied to C5). |
-| 2 | `ISimWorldQuery` extension (F4), with C1's `NullWorldQuery` and C2's `UnityPhysicsWorldQuery` updated in the same commit | It is a compile break. It cannot be split. |
+| 0 | **[R21] `config.tsv` layout-clause widening** | Ruling R19: lands BEFORE any new or changed struct, so `HealthState`'s new fields arrive INSIDE the fingerprint instead of invisible to it. Ships planted failing fixtures, proven red first. [`LAYOUT_CLAUSE_WIDENING.md`](LAYOUT_CLAUSE_WIDENING.md). |
+| 1 | `simulation/` helpers + their EditMode tests | Pure, no preconditions, no Unity. Provable on day one; **each test confirmed to fail before its implementation lands** (execution map §8's rule, applied to C5). **[R21] Order inside this step: `HealthState` v2 first (F21 is the blocking unknown), then `DeathCommitment` (zero fingerprint atoms), then `ProjectileEventIdentity` (two). `ReplaySuppression` is CANCELLED — see [`REPLAY_SUPPRESSION_VERDICT.md`](REPLAY_SUPPRESSION_VERDICT.md).** |
+| 2 | `ISimWorldQuery` extension (F4), with C1's `NullWorldQuery` and C2's `UnityPhysicsWorldQuery` updated in the same commit | It is a compile break. It cannot be split. **[R21] Pinned in full — query struct, ordering, overflow policy, initial-overlap semantics, all implementations — in [`ISIMWORLDQUERY_OVERLAP.md`](ISIMWORLDQUERY_OVERLAP.md). Still open at `951fec9`; also unblocks the deferred mine-slice residual "TryPlace's raw Physics queries".** |
 | 3 | `Explosion.Apply` overload pair + `SplashTargetSet` wiring | The only C5 file with no `Update` and no lifecycle; the smallest possible first behaviour change, and G7 is the bundle's named deliverable. |
 | 4 | `Health` split, `Destroy` deleted, `HealthStateAdapter` registered | Needs 3 (splash is the thing that kills), needs C3's attributes, needs C4's lifecycle. |
 | 5 | `Projectile` → `ISimSystem`, then `HomingMissile`, `Flare`, `MissileLock`, `DeployableMine` | Projectile first: it owns `ProjectileSweep`, which the missile shares (F7). |
