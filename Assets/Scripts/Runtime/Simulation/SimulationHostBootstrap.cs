@@ -519,6 +519,26 @@ namespace Tarsiege
                     continue;
 
                 EntityId entity = new EntityId(_nextLocalEntityId++);
+
+                // Bind the world query, exactly as RegisterAvatar does. BindSessionCore
+                // binds every probe that EXISTS AT BIND; a bot or a respawned player
+                // arrives afterwards, and an adopted motor whose probe was never bound
+                // throws on its first substep and latches the whole host fatal. Measured:
+                // 35 590 "GroundProbe has no ISimWorldQuery binding" in a 150 s offline
+                // bot run before this line existed (2026-08-05).
+                GroundProbe probe = avatar.motor.GetComponent<GroundProbe>();
+                if (probe == null)
+                    throw new InvalidOperationException(
+                        "An offline motor was adopted without a GroundProbe.");
+
+                // An avatar already bound to a DIFFERENT world belongs to a session that
+                // is gone — only a test process outlives one — and rebinding is refused
+                // by design. Leave it alone rather than weakening that guard: it is not
+                // this session's avatar to drive.
+                ISimWorldQuery boundWorld = probe.WorldOrNull;
+                if (boundWorld != null && !ReferenceEquals(boundWorld, _world)) continue;
+                if (boundWorld == null) probe.BindWorldQuery(_world);
+
                 BindPackLifecycle(entity, avatar);
                 if (!_actors.Add(entity, avatar.motor))
                     throw new InvalidOperationException(

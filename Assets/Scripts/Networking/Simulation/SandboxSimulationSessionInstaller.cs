@@ -68,10 +68,21 @@ namespace Tarsiege.Networking
         /// </summary>
         void Start()
         {
-            if (LaunchConfigProvider.Current.Role != LaunchRole.None)
+            // WHO COMPOSES AN AUTHORITATIVE SESSION: every process that OWNS the
+            // simulation — the offline sandbox, a listen host, and a dedicated server.
+            // Only a pure client is excluded, because a predicting client's session is
+            // PredictingOwner authority with rollback, which is B2/C5 work and must not
+            // be faked here as a second server.
+            //
+            // This was originally offline-only, and the two-process smoke found the
+            // consequence immediately: a launched server bound nothing, so every one of
+            // the client's 1426 commands came back `simulation_host_unavailable`
+            // (Artifacts/multiplayer-smoke, 2026-08-05). "The network path binds
+            // elsewhere" was true of nowhere.
+            LaunchRole role = LaunchConfigProvider.Current.Role;
+            if (role == LaunchRole.Client)
             {
-                // A launched client/server binds through the network session controller.
-                LastRefusal = "network_role";
+                LastRefusal = "client_role";
                 return;
             }
             if (SimulationHostBootstrap.Instance != null)

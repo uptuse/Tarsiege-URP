@@ -1085,6 +1085,88 @@ ZERO. Console: the expected fail-closed bootstrap log from the drift test plus t
 pre-existing memoryless depth-surface messages. Editor closed; lease ensured under
 `claude-fable-multiplayer`; no commits.
 
+**DEMO GATE — two-process play PROVEN, three real blockers found and fixed; CTF loop and
+bot-combat evidence NOT proven (2026-08-05).** First two-process evidence since the
+shipping-scene binding landed, and it earned its keep: every one of the three failures
+below was invisible to the whole EditMode/PlayMode suite and only a second OS process
+found it.
+
+*Blocker 1 — a launched server bound nothing.* Step 3's installer refused for any
+`LaunchRole != None` on the theory that "a launched client/server binds through the
+network session controller". Nothing there binds. The first two-process run: client
+connected, then **1427 `command_rejected` / reason `simulation_host_unavailable`, zero
+accepted** — a server that simulated nothing. Fix: the installer now composes for every
+process that OWNS the simulation (offline, host, dedicated server) and refuses only for a
+pure Client, whose PredictingOwner session is B2/C5 work and must not be faked as a second
+server. After: **1407 accepted, 0 rejected.**
+
+*Blocker 2 — one player quitting killed the match.* At client disconnect the avatar route
+is torn down while that client's last commands are still queued; the applier threw
+`A command reached acceptance without a registered avatar route` and the host **latched
+fatal** (`Artifacts/multiplayer-demo-long/server.log:1209`). Fix in
+`PlayerAvatarCommandApplier`: a bounded retired-entity set (64) records deliberately
+removed routes, and a command for a retired owner is DROPPED and COUNTED
+(`RetiredCommandCount`) instead of throwing. A command for an entity that was NEVER
+registered still throws — that is a different claim (the transport delivered a command for
+someone who does not exist) and it stays fail-closed.
+
+*Blocker 3 — bots and respawns had no world query.* `BindSessionCore` binds every
+`GroundProbe` that exists AT BIND; `AdoptOfflineAvatars` adopted later arrivals without
+binding theirs, so the first substep threw `GroundProbe has no ISimWorldQuery binding` —
+**35 590 times in a 150 s offline bot run**, host latched fatal. Fix: adoption binds the
+probe exactly as `RegisterAvatar` does. A probe already bound to a DIFFERENT world is
+skipped rather than rebound (rebinding is refused by design, and only a test process
+outlives a session) — the first version of this fix rebound unconditionally and turned
+`DemoLoopTests` and `VisualHarness` red, which is how that clause was found.
+
+*Also fixed, in Tools:* `smoke-two-process.sh` and `smoke-linux-server.sh` asserted
+`.protocol_version == 1` — a literal that silently stopped being true at v2 and turned the
+gate into "the trace says 1", failing every correct run. Both now read
+`SimulationProtocol.Version` from `SimulationPrimitives.cs` and pass it to jq as `$pv`.
+
+*EVIDENCE — the demo gate itself.* Builds via `Tools/build-multiplayer.sh client`
+(editor closed): `Builds/Mac/Tarsiege.app`, **2.6 GB**, 0 `error CS`, no `level0 is
+corrupted`. Two OS processes, one `-role=server` and one `-role=client`, never host mode:
+
+| Artifact | Duration | Verdict | Server ticks | Commands | RTT |
+|---|---:|---|---:|---|---:|
+| `Artifacts/multiplayer-demo-long/` | 180 s | passed | 10 894 | 8 549 accepted | 17 ms |
+| `Artifacts/multiplayer-demo-final/` | 90 s | passed | 5 479 | 4 952 accepted | 18 ms |
+| `Artifacts/multiplayer-demo-gate/` | 90 s | passed | 5 506 | — | 17 ms |
+
+Final runs: **zero `command_rejected`, zero exceptions, zero latched fatals** on both
+processes; `session_end reason: client_completed`. The 180 s run predates blockers 2–3
+being fixed and retains the fatal that found blocker 2 — kept deliberately as the evidence.
+
+*Approval gate is live and silent, which is the correct result.* Server traces carry
+`"protocol_version":4` in `session_start`, the client connected at t≈1.6 s through
+`ApplyConnectionApproval`, and **zero `connection_approval_rejected`** across every run.
+
+*R7 item 4 — PARTIALLY met; do not record it as closed.* What IS proven: the session
+BINDS in both offline and dedicated-server processes, which cannot happen unless all 623
+static ids match the generated table AND the 10 scene dynamics are adopted through the
+registration door (the bind fails closed otherwise); and 10 894 + 5 506 server ticks plus a
+150 s offline bot run drove real `PlayerMotor`/`GroundProbe` queries through
+`ConvertOrThrow` with **zero** unknown-collider or `SimWorldQueryException` fatals. That
+zero is a real zero, not a silent no-op — the same call sites threw 35 590 times before
+blocker 3 was fixed. What is NOT proven: a query resolving a hit on a specific TARGET
+DUMMY or a DEPLOYED TURRET. Nothing logs collider class per hit, and adding that
+instrumentation was outside this stretch. **A CTF loop is likewise NOT proven** — the
+headless smoke client sends synthetic movement commands; it never grabs or caps a flag.
+Both need either a human play-through or a scripted CTF scenario.
+
+*Blocked by environment:* `Tools/soak-multiplayer.sh` requires the Linux dedicated server
+under Docker; `docker info` fails on this machine, so the soak lane could not run and the
+Linux server flavour was not built. The multi-minute escalation was done with the
+two-process Mac lane instead (180 s + 90 s + 90 s).
+
+*Gates.* EditMode **460 / 429 / 30 / 1**, job `8b209e5319a3464986f8230a3e78f9bc`; PlayMode
+**54 / 51 / 3**, job `60417f8e7eef4785968abfb80464100b` — both exactly the inherited
+baseline (24 blessed + 6 unblessed; 2 blessed FlagLock + 1 inherited Jetpack). Roslyn
+ratchet: the same 2 pre-existing user-WIP `Time.time` findings. A2: seven rules ZERO plus
+the single expected pre-append A2-006 finding awaiting the v4 keystroke. Editor closed, no
+commits.
+
 *Named residuals.* A backend composed without a registry registers nothing and cannot
 tell that apart from having nothing to register. A collider destroyed under a live
 registration leaves an unreachable stale entry. The installer was added to the live

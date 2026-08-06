@@ -114,6 +114,16 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 69
 fi
 
+# The trace's protocol_version is asserted against the SOURCE OF TRUTH, not a literal.
+# It was pinned at 1 here, which silently stopped being true at v2 and turned this gate
+# into "the trace says 1" — a check that fails every correct run and passes none.
+protocol_source="$project_root/Assets/Scripts/Simulation/SimulationPrimitives.cs"
+expected_protocol="$(awk -F'=' '/public const ushort Version *=/ { gsub(/[^0-9]/, "", $2); print $2; exit }' "$protocol_source")"
+[[ "$expected_protocol" =~ ^[0-9]+$ ]] || {
+  echo "could not read SimulationProtocol.Version from $protocol_source" >&2
+  exit 69
+}
+
 mkdir -p "$out_dir"
 server_trace="$out_dir/server.ndjson"
 client_trace="$out_dir/client.ndjson"
@@ -207,9 +217,9 @@ if [[ "$start_server" == "false" ]]; then
     echo "negative control failed without producing a client trace" >&2
     exit 1
   }
-  jq -s -e '
+  jq -s -e --argjson pv "$expected_protocol" '
     any(.[]; .ev == "session_start" and .trace_schema == 1 and
-        .protocol_version == 1 and .role == "client") and
+        .protocol_version == $pv and .role == "client") and
     any(.[]; .ev == "session_end" and .reason == "client_never_connected") and
     (any(.[]; .ev == "session_state" and .state == "Connected") | not)
   ' "$client_trace" >/dev/null || {
@@ -231,18 +241,18 @@ fi
 
 for trace in "$server_trace" "$client_trace"; do
   [[ -s "$trace" ]] || { echo "missing trace: $trace" >&2; exit 1; }
-  jq -s -e 'all(.[]; type == "object")' "$trace" >/dev/null || {
+  jq -s -e --argjson pv "$expected_protocol" 'all(.[]; type == "object")' "$trace" >/dev/null || {
     echo "invalid NDJSON: $trace" >&2
     exit 1
   }
-  jq -s -e 'any(.[]; .ev == "session_start" and .trace_schema == 1 and
-    .protocol_version == 1) and any(.[]; .ev == "session_end") and
+  jq -s -e --argjson pv "$expected_protocol" 'any(.[]; .ev == "session_start" and .trace_schema == 1 and
+    .protocol_version == $pv) and any(.[]; .ev == "session_end") and
     (any(.[]; .ev == "tick_overrun") | not)' \
     "$trace" >/dev/null || {
     echo "trace does not contain a complete session: $trace" >&2
     exit 1
   }
-  jq -s -e '
+  jq -s -e --argjson pv "$expected_protocol" '
     def increasing:
       . as $a | all(range(1; length); $a[.] > $a[. - 1]);
     [.[] | select(.ev == "tick") | .sample] as $samples |
@@ -254,7 +264,7 @@ for trace in "$server_trace" "$client_trace"; do
 done
 
 
-jq -s -e '
+jq -s -e --argjson pv "$expected_protocol" '
   def increasing:
     . as $a | all(range(1; length); $a[.] > $a[. - 1]);
   [.[] | select(.ev == "tick") | .n] | increasing
@@ -263,13 +273,13 @@ jq -s -e '
   exit 1
 }
 
-jq -s -e 'any(.[]; .ev == "server_started") and any(.[]; .ev == "client_connected")' \
+jq -s -e --argjson pv "$expected_protocol" 'any(.[]; .ev == "server_started") and any(.[]; .ev == "client_connected")' \
   "$server_trace" >/dev/null || {
   echo "server never reported startup and client connection" >&2
   exit 1
 }
 
-jq -s -e '
+jq -s -e --argjson pv "$expected_protocol" '
   any(.[]; .ev == "session_state" and .state == "Connected" and .role == "Client") and
   (any(.[]; .ev == "client_disconnected") | not)
 ' \

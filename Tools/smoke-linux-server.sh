@@ -107,6 +107,16 @@ server_dir="$(cd "$(dirname "$server_path")" && pwd -P)"
 server_name="$(basename "$server_path")"
 client_dir="$(cd "$(dirname "$client_path")" && pwd -P)"
 client_name="$(basename "$client_path")"
+# The trace's protocol_version is asserted against the SOURCE OF TRUTH, not a literal.
+# It was pinned at 1 here, which silently stopped being true at v2 and turned this gate
+# into "the trace says 1" — a check that fails every correct run and passes none.
+protocol_source="$project_root/Assets/Scripts/Simulation/SimulationPrimitives.cs"
+expected_protocol="$(awk -F'=' '/public const ushort Version *=/ { gsub(/[^0-9]/, "", $2); print $2; exit }' "$protocol_source")"
+[[ "$expected_protocol" =~ ^[0-9]+$ ]] || {
+  echo "could not read SimulationProtocol.Version from $protocol_source" >&2
+  exit 69
+}
+
 mkdir -p "$out_dir"
 server_trace="$out_dir/server.ndjson"
 client_trace="$out_dir/client.ndjson"
@@ -218,9 +228,9 @@ fi
 
 for trace in "$server_trace" "$client_trace"; do
   [[ -s "$trace" ]] || { echo "missing trace: $trace" >&2; exit 1; }
-  jq -s -e '
+  jq -s -e --argjson pv "$expected_protocol" '
     all(.[]; type == "object") and
-    any(.[]; .ev == "session_start" and .trace_schema == 1 and .protocol_version == 1) and
+    any(.[]; .ev == "session_start" and .trace_schema == 1 and .protocol_version == $pv) and
     any(.[]; .ev == "session_end") and
     ([.[] | select(.ev == "tick") | .sample] as $samples |
       ($samples | length) >= 30 and
@@ -230,14 +240,14 @@ done
 
 if [[ "$translated_functional_only" == "false" ]]; then
   for trace in "$server_trace" "$client_trace"; do
-    jq -s -e '(any(.[]; .ev == "tick_overrun") | not)' "$trace" >/dev/null || {
+    jq -s -e --argjson pv "$expected_protocol" '(any(.[]; .ev == "tick_overrun") | not)' "$trace" >/dev/null || {
       echo "native Linux run reported a simulation tick overrun: $trace" >&2
       exit 1
     }
   done
 fi
 
-jq -s -e '
+jq -s -e --argjson pv "$expected_protocol" '
   [.[] | select(.ev == "tick") | .n] as $ticks |
     ($ticks as $a | all(range(1; $a | length); $a[.] > $a[. - 1]))
 ' "$server_trace" >/dev/null || {
@@ -245,11 +255,11 @@ jq -s -e '
   exit 1
 }
 
-jq -s -e 'any(.[]; .ev == "session_start" and .role_effective == "server") and
+jq -s -e --argjson pv "$expected_protocol" 'any(.[]; .ev == "session_start" and .role_effective == "server") and
            any(.[]; .ev == "server_started") and
            any(.[]; .ev == "client_connected")' \
   "$server_trace" >/dev/null || { echo "Linux server connection evidence is missing" >&2; exit 1; }
-jq -s -e 'any(.[]; .ev == "session_state" and .state == "Connected" and .role == "Client")' \
+jq -s -e --argjson pv "$expected_protocol" 'any(.[]; .ev == "session_state" and .state == "Connected" and .role == "Client")' \
   "$client_trace" >/dev/null || { echo "Linux client never connected" >&2; exit 1; }
 
 if [[ "$capture_packets" == "true" ]] &&

@@ -191,10 +191,32 @@ namespace Tarsiege
         readonly List<ulong> _entities = new List<ulong>(16);
         [SimField(SimFieldClass.SimState)]
         readonly List<PlayerAvatar> _avatars = new List<PlayerAvatar>(16);
+        /// <summary>
+        /// Entities whose route was DELIBERATELY removed (a player disconnected, an
+        /// avatar despawned). Bounded and ordered oldest-first.
+        /// </summary>
+        [SimField(SimFieldClass.SimState)]
+        readonly List<ulong> _retiredEntities = new List<ulong>(MaxRetiredEntities);
         [SimField(SimFieldClass.Presentation)]
         long _unroutedCommandCount;
+        [SimField(SimFieldClass.Presentation)]
+        long _retiredCommandCount;
+
+        /// <summary>
+        /// How many retirements are remembered. A command already in the queue when its
+        /// owner disconnects has at most a queue's worth of ticks to arrive, so this only
+        /// has to outlive the in-flight window, not the match.
+        /// </summary>
+        const int MaxRetiredEntities = 64;
 
         public long UnroutedCommandCount => _unroutedCommandCount;
+
+        /// <summary>
+        /// Commands dropped because their owner had already left. Not failures — the
+        /// count exists so "players are disconnecting constantly" is visible rather than
+        /// silent.
+        /// </summary>
+        public long RetiredCommandCount => _retiredCommandCount;
 
         public bool Register(EntityId entity, PlayerAvatar avatar)
         {
@@ -204,6 +226,7 @@ namespace Tarsiege
 
             _entities.Add(entity.Value);
             _avatars.Add(avatar);
+            _retiredEntities.Remove(entity.Value);   // a respawn un-retires the id
             return true;
         }
 
@@ -212,11 +235,20 @@ namespace Tarsiege
             for (int i = 0; i < _avatars.Count; i++)
             {
                 if (!ReferenceEquals(_avatars[i], avatar)) continue;
+                Retire(_entities[i]);
                 _entities.RemoveAt(i);
                 _avatars.RemoveAt(i);
                 return true;
             }
             return false;
+        }
+
+        void Retire(ulong entity)
+        {
+            if (_retiredEntities.Contains(entity)) return;
+            if (_retiredEntities.Count >= MaxRetiredEntities)
+                _retiredEntities.RemoveAt(0);
+            _retiredEntities.Add(entity);
         }
 
         public void ApplyCommand(in SimPlayerCommand command)
@@ -234,6 +266,22 @@ namespace Tarsiege
                     command.FireHeld,
                     command.YawDegrees,
                     command.PitchDegrees);
+                return;
+            }
+
+            // A command whose owner has LEFT is a normal race, not a defect: the client
+            // disconnects while its last commands are still in the queue, and the route
+            // is torn down before they are drained. Dropping it counted is the honest
+            // answer — throwing here latched the host fatal on the server every time a
+            // player quit, which is a whole match killed by one person leaving
+            // (Artifacts/multiplayer-demo-long/server.log, 2026-08-05).
+            //
+            // A command for an entity that was NEVER registered still throws. That is a
+            // different claim — the transport delivered a command for someone who does
+            // not exist — and it stays fail-closed.
+            if (_retiredEntities.Contains(command.Entity.Value))
+            {
+                _retiredCommandCount++;
                 return;
             }
 

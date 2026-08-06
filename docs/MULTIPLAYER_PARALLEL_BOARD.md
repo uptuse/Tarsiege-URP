@@ -163,10 +163,22 @@ adversarial review seats and D-3/D-4 per the handoff's ratified routing.
    content-hash comparison is deferred with items 7/8 + step 5 — the hash is not §C8-complete
    and MUST NOT gate a live connection yet. [AR] required only if the approval payload/wire
    surface moves.
-3. **DEMO GATE:** produce builds (mac/ per convention), run a real two-instance host/join
-   playtest of the bound sandbox (live bot combat exercising the dynamic-collider path — the
-   R7 item-4 evidence), fix what breaks. Exit = two clients complete a CTF loop without a
-   latched fatal. This gate outranks C5 polish: server-authoritative play without prediction
+3. **DEMO GATE — PARTIALLY MET (2026-08-05).** Produce builds (mac/ per convention), run a
+   real two-instance playtest of the bound sandbox, fix what breaks.
+   **MET:** two OS processes (`-role=server` + `-role=client`, never host mode) run the bound
+   sandbox for 180 s and 90 s with zero rejected commands, zero exceptions and zero latched
+   fatals — `Artifacts/multiplayer-demo-long/`, `multiplayer-demo-final/`,
+   `multiplayer-demo-gate/`. Three real blockers found and fixed (launched server bound
+   nothing; a disconnecting player latched the host fatal; bots/respawns had no world query)
+   plus a stale `protocol_version == 1` assertion in both smoke gates. The version-approval
+   gate is live: `"protocol_version":4` in every `session_start`, zero
+   `connection_approval_rejected`.
+   **NOT MET:** the CTF loop itself — the headless smoke client sends synthetic movement
+   commands and never grabs or caps a flag — and R7 item-4's *specific* evidence, a query
+   resolving a hit on a target dummy or a deployed turret (nothing logs collider class per
+   hit). Both need a human play-through or a scripted CTF scenario. The soak lane is blocked
+   on this machine: it needs the Linux server under Docker, and Docker is not running.
+   This gate outranks C5 polish: server-authoritative play without prediction
    is acceptable demo quality at LAN/low ping.
 4. **C5** (projectile/death deterministic migration, `docs/proposed/phase-c5/MIGRATION_PLAN.md`).
 5. **D ingress + B2/D prediction** (net feel; frontier escalation for D-3/D-4).
