@@ -41,7 +41,16 @@ Assets/Scripts/Networking/Bootstrap/NetworkSessionController.cs
 Assets/Tests/EditMode/Networking/ConnectionApprovalGateTests.cs
 Assets/Tests/EditMode/Networking/ConnectionApprovalGateTests.cs.meta
 Tools/boundary/a2/reason-codes.tsv
-Tools/boundary/a2/trace-events.tsv"
+Tools/boundary/a2/trace-events.tsv
+Assets/Scripts/Networking/Simulation/SandboxSimulationSessionInstaller.cs
+Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs
+Assets/Scripts/Runtime/Simulation/SimulationRuntimeBridges.cs
+Assets/UniversalRenderPipelineGlobalSettings.asset
+Tools/smoke-linux-server.sh
+Tools/smoke-two-process.sh
+docs/MULTIPLAYER_PARALLEL_BOARD.md
+Assets/Screenshots/JetpackPhase4/phase4_left_carve.png
+Assets/Screenshots/JetpackPhase4/phase4_right_carve.png"
 
 void() { echo "{\"verdict\":\"void\",\"message\":\"$1\"}"; exit 2; }
 
