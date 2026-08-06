@@ -109,7 +109,10 @@ namespace Tarsiege
 
             RaycastHit[] hits = Physics.SphereCastAll(ctx.origin, beamRadius, dir, range,
                 GameLayers.DamageableMask, QueryTriggerInteraction.Ignore);
-            Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+            // C5 milestone 6, F10. Was `Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance))`:
+            // no tie-break, and an unstable sort. The first accepted hit is the one that
+            // takes the damage, so the comparator decided combat outcomes.
+            WeaponHitOrdering.SortCanonical(hits);
 
             foreach (var hit in hits)
             {

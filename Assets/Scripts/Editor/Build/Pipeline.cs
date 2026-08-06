@@ -110,6 +110,10 @@ namespace Tarsiege.EditorBuild
         // Needs a GPU: run WITHOUT -nographics. Runs after ForgeScene in the regen chain.
         public static void BakeApv() => Guard(ApvForge.Run);
         public static void CheckApv() => Guard(ApvForge.Check);
+        public static void EmitProtocolGoldenVectors() =>
+            Guard(() => UnityEngine.Debug.Log(
+                "[EmitProtocolGoldenVectors] wrote " + ProtocolGoldenVectors.Emit()));
+
         public static void RunSmoke() => Guard(SmokeRunner.Run);
         public static void Screenshot() => Guard(ScreenshotTool.Run);
 

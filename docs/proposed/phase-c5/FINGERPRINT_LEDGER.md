@@ -1319,3 +1319,229 @@ something migrated that was not supposed to. Specific to this one: **any pressur
 sixth `SimulationEventType`** — an impact event, a damage event carrying an attacker — makes
 this diff non-empty and fires R17's STOP. Deviation 4 above is exactly that pressure,
 recorded and refused.
+
+---
+
+## Entry 9 — milestone 6: hitscan/beam tie-break + the RNG stream reassignment (2026-08-06)
+
+| | |
+|---|---|
+| Milestone | plan §6 step 6 — `HitscanWeaponDef`, `BeamWeaponDef`: F10 sort tie-break and `RngStream` |
+| Commit | (uncommitted; tree at `40ceb9c` + this stretch) |
+| `surface_fingerprint` | **`802b27a191419ace`** — IDENTICAL to entries 7 and 8, **EXPECTED-EMPTY BY DESIGN** |
+| Licensed by | the bundle atom budget's milestone-6 row (**0, pre-declared [C8]**) + R22's expected-empty format |
+| A2-006 findings | **4** — unchanged; milestone 6 adds none |
+| Other seven rules | ZERO |
+
+### Surface diff vs entry 8
+
+(empty — as pre-declared)
+
+### Why empty is correct here, and why that is the DANGEROUS kind of empty
+
+`RngStream` already declares `WeaponSpread = 2` and `Ai = 4`: §C7's *"existing uses … are
+explicitly assigned"* means this milestone **assigns an existing member to a decision**, it
+does not add one. No enum member moved, no const moved, no struct layout moved —
+`Assets/Scripts/Simulation/` is untouched — so the diff is empty and the pre-declaration
+holds exactly.
+
+**And the fingerprint therefore cannot see the most consequential change in the bundle.**
+Hitscan spread stops drawing from `UnityEngine.Random` and starts drawing from
+`RngStream.WeaponSpread` keyed on `(matchSeed, shooterEntity, executingTick)`.
+`DeterministicRng.AlgorithmVersion` stays **1** — the algorithm did not move — so a v5 peer
+and a v6 peer run the same generator over different inputs and compute **different combat
+outcomes**, with nothing in the surface to say so. That is precisely why the C8 budget row
+for this milestone carries the instruction it does: **the v6 history row must record the RNG
+stream reassignment in words**, because the history note is the only place a reader can learn
+it. An empty diff here is a gate reporting truthfully that it is blind, not a gate reporting
+that nothing happened.
+
+### Compile-break completeness proof
+
+Generated at landing time:
+
+```
+$ rg -n "UnityEngine.Random" Assets/Scripts/Runtime/Weapons
+HitscanWeaponDef.cs:115   the LEGACY branch (ctx.rng == null || shooterEntity == 0)
+  — and no other weapon file. BeamWeaponDef, ProjectileWeaponDef and the deployables
+    never drew from it.
+
+$ rg -n "Array.Sort\(hits" Assets/Scripts
+(no matches — both call sites now go through WeaponHitOrdering.SortCanonical)
+
+$ rg -n "StepWeaponsAndActions" Assets/Scripts Assets/Tests
+Runtime/Simulation/AvatarGameplaySystem.cs:39   -> the 3-arg overload, context.Rng   (BOUND)
+Runtime/AI/OfflineBotDirector.cs:250            -> the 1-arg overload                (legacy)
+Assets/Tests/PlayMode/C3AvatarAggregateReplayPlayModeTests.cs:265   -> 1-arg          (legacy)
+Assets/Tests/EditMode/Simulation/C3WeaponControllerTests.cs (×7)    -> 1-arg          (legacy)
+```
+
+The 1-argument overload is kept and delegates with a null stream, so every caller outside the
+bound pipeline lands on the legacy path **by construction rather than by opting out** — the
+same branch discipline as milestones 3, 5 and 4.
+
+### Substitute pinning evidence (nonzero)
+
+`C5WeaponDeterminismTests` — **4 tests, 4 green**, EditMode **522 / 491 / 30 / 1** (was
+518 / 487 / 30 / 1): +4 tests, +4 passed, failure count unmoved, red set **byte-identical**.
+
+| Test | Asserts |
+|---|---|
+| `SpreadIsSeededNotUnityRandomAndTheGlobalStreamIsUntouched` | same seed ⇒ same 4-pellet burst; a different match seed ⇒ a different burst; the four pellets are four DISTINCT draws of one action (not four copies of draw 0); and `UnityEngine.Random.state` is **byte-identical before and after** — the half that proves the migration is complete rather than merely present |
+| `AnUnboundContextKeepsTheLegacyGlobalStreamAndSaysSo` | the fallback still moves the global state, so "we deleted `UnityEngine.Random`" cannot be claimed when what happened is "we branched around it" |
+| `TheWeaponSpreadStreamAdvancesPerDrawAndIsKeyedByAction` | draws advance; the first draw is a pure function of the key; a different action is a different sequence; `WeaponSpread` does not alias `Movement`; and the ordinal is pinned at **2**, because the v6 row names it |
+| `TheUnboundHitOrderIsTotalAndStableAcrossRepeats` | `SortCanonical` is total over nulls, empty and single-element arrays — the fallback tie-break must not throw where the old comparator could not |
+
+### Behaviour deltas, DECLARED not slipped in
+
+1. **Hitscan spread changes for every bound shot.** Same weapon, same aim, different
+   deviation — the numbers were previously drawn from a process-global stream. This is the
+   intended change and it is what the version bump is for.
+2. **Two draws per pellet, always.** The unit-disc sample is angle + sqrt(radius), not
+   rejection sampling: rejection consumes a data-dependent number of draws, and two peers
+   disagreeing by one float would then desynchronise the whole stream rather than one shot.
+3. **Which hit takes the damage can change.** Both files `return` on the first accepted hit,
+   so replacing an unstable, tie-break-free comparator changes outcomes wherever two
+   colliders were within one distance quantum. That is the F10 defect being fixed, not a
+   regression.
+4. **The action key is the EXECUTING TICK, not the command sequence** — a deviation from
+   MIGRATION_PLAN §2.5, argued at the call site: a `WeaponDefinition` never sees a command
+   sequence, and inventing a counter would be a second sequence space to keep in step.
+
+### Scope NOT taken
+
+- **`Physics.RaycastAll` / `SphereCastAll` stay** (the SIM005 debt on both files). Step 6 is
+  the tie-break and the stream; migrating the CAST is the query work milestone 2's
+  conformance suite exists for, and doing it here would make a determinism change and a
+  collision change land in one unreviewable step.
+- **`BeamWeaponDef.PaintedPoint` is untouched.** §2.6 is explicit: classify it, test the
+  reset, leave the behaviour alone; fixing the shared-static designation is Phase F with the
+  turret feature.
+- **Flare seduction still draws from `UnityEngine.Random`.** `PROTOCOL_AND_CONTENT_VERSIONS`
+  §2's note text names `RngStream.Ai` for it, but `Flare` is plan §6 **step 5's** residue and
+  was not migrated. **The v6 history row must therefore NOT claim it** — see the M7
+  disposition. A note that overclaims is worse than one that under-claims, because the row is
+  append-only.
+
+### Armed tripwire
+
+`RngStream` is an append-only protocol-visible enum. If a later bundle needs a stream this
+one did not have — a `Spread` distinct from `WeaponSpread`, a `Splash` — that member IS a
+surface line, and it lands after the v6 append rather than inside this deferral.
+
+---
+
+## Entry 10 — milestone 7: the recorded decisions, and the FINAL PRE-APPEND STATE (2026-08-06)
+
+| | |
+|---|---|
+| Milestone | plan §6 step 7 — the two recorded decisions (F1, F17) and the bundle's residual dispositions |
+| Commit | (uncommitted; tree at `40ceb9c` + this stretch) |
+| `surface_fingerprint` | **`802b27a191419ace`** — IDENTICAL to entries 7, 8 and 9, **EXPECTED-EMPTY BY DESIGN** |
+| Licensed by | the bundle atom budget's milestone-7 row (**0, pre-declared [C8] — decisions, no code**) |
+| A2-006 findings | **4 — the complete designed set, enumerated below** |
+| Other seven rules | ZERO |
+
+### Surface diff vs entry 9
+
+(empty — as pre-declared; this milestone contains no code at all)
+
+### THE COMPLETE A2-006 SET AT THE END OF THE BUNDLE
+
+This is the state the v6 append is supposed to clear, in full, so that "A2-006 = 0
+afterwards" is checkable rather than hoped for. Verbatim from
+`Tools/check-simulation-boundary.sh`:
+
+```
+A2-006  Tools/boundary/a2/golden/protocol-vectors.tsv
+        HealthState is a governed state struct with no golden vector row
+        — every struct in config.tsv's state_struct table needs one
+A2-006  Tools/boundary/a2/golden/protocol-vectors.tsv
+        PackControllerState is a governed state struct with no golden vector row
+        — every struct in config.tsv's state_struct table needs one
+A2-006  Tools/boundary/a2/golden/protocol-vectors.tsv
+        ProjectileState is a governed state struct with no golden vector row
+        — every struct in config.tsv's state_struct table needs one
+A2-006  Assets/Scripts/Simulation
+        the protocol surface changed (fingerprint 8f8bd817ce0cd718 -> 802b27a191419ace)
+        while SimulationProtocol.Version is still 5 — §C8 makes this a version change:
+        bump it, regenerate the golden vectors, and append a row to
+        Tools/boundary/a2/protocol-history.tsv
+```
+
+**The fourth finding CHANGES SHAPE when the agent-side version bump lands**, and both shapes
+are recorded because a reviewer will see one or the other depending on when they look. At
+`Version = 5` it reads *"the protocol surface changed … while SimulationProtocol.Version is
+still 5"*. After `SimulationPrimitives.cs` moves to 6 — which is agent-side staging, not the
+append — the same rule reads:
+
+```
+A2-006  Tools/boundary/a2/golden/protocol-vectors.tsv
+        the surface changed and the version moved to 6, but the golden vectors are
+        byte-identical — §C6 requires vectors for the new schema
+```
+
+Still four findings, still the same four causes; the rule has simply stopped complaining
+about the version and started complaining about the goldens, which is the half the operator's
+script appends. **The bump also moves the fingerprint** — `SimulationProtocol.Version` is a
+const in `Assets/Scripts/Simulation` and therefore a surface atom, the v4 lesson exactly:
+`802b27a191419ace` → **`f6927221b994d563`**. That second value is what `apply-v6-history.sh`
+pins and what the history row will carry.
+
+Four findings, three shapes, and every one of them was **pre-declared by an earlier entry**:
+
+| # | Finding | Declared by | Cleared by |
+|---|---|---|---|
+| 1 | `HealthState` unpinned | entry 2 (milestone 1a) — the milestone-0 mechanism "working exactly as `config.tsv`'s own comment promised" | the v6 golden append |
+| 2 | `ProjectileState` unpinned | entry 7 (milestone 5) — one of the "two pre-declared golden-row findings" | the v6 golden append |
+| 3 | `PackControllerState` unpinned | entry 7 (milestone 5) — the other one | the v6 golden append |
+| 4 | surface moved at Version 5 | entry 2, and every entry since | the v6 version bump + history row |
+
+**Nothing else is outstanding.** The other seven A2 rules are ZERO and have been ZERO at every
+entry in this ledger, which is rule 3 of this file holding for the whole deferral.
+
+### The two decisions this milestone owed (plan §6 step 7)
+
+**F17 — `destroyOnDeath`. DECIDED, and the decision is already load-bearing.** The
+recommended reading is adopted: `destroyOnDeath` is the entity's **despawn-on-commit policy**
+— whether a *committed* death despawns the entity or leaves it at 0 hp (the
+disabled-repairable pattern). It is not a comment: `DeathStateCommitSystem` asks it before
+`DeathCommitment.CanCommitDespawn`, and an avatar answering "keep me" is exactly what makes a
+respawn into the same body possible, because `ClearDeath` refuses after a commit. Every
+current prefab value's intent is preserved, `SmokeRunner.cs:217` stays meaningful and passing,
+and `Generator`/`RepairableSwitch` keep working. **The one line still owed** is the deletion
+of `Health.cs`'s `if (destroyOnDeath) Destroy(gameObject)` — see the disposition table.
+
+**F1 — the vacuous-test problem. DECIDED as "not yet earned".** `DeathIsReversibleTests` was
+never written (the §7.2 PlayMode set is specified, not implemented), so there is no vacuous
+test in the tree to fix. The decision is recorded as a **precondition on whoever writes it**:
+the fixture must either use an entity with `destroyOnDeath == true` (`Drone.prefab`,
+`Dep_Mine.prefab`, `Dep_Satchel.prefab` are the three in `Assets/Resources`) or assert
+`health.destroyOnDeath == true` in the test body, so the day someone flips the prefab the test
+errors instead of passing. Writing it against the player avatar would assert something that
+was already true before the bundle.
+
+### The bundle's residuals, in their FINAL disposition
+
+Each is either done, or named with an owner. None is left as "investigate later".
+
+| Residual | Disposition |
+|---|---|
+| **F17 `destroyOnDeath`** | **DECIDED** (above). Code owed: delete `Health.cs`'s `Destroy(gameObject)` **together with** the despawn EXECUTION in `DeathStateCommitSystem` — one change, because deleting the first alone strands `Drone`/`Dep_Mine`/`Dep_Satchel` at 0 hp forever. Owner: the first bundle after the v6 append. |
+| **F1 vacuous test** | **DECIDED** (above) — a precondition on a test that does not exist yet, not a fix to a test that does. |
+| **`IsPlayerSourced` stays in the tick** | **ACCEPTED DEVIATION** from §2.1, permanently until the payload changes: `DamageDealtPayload` has no attacker field, and adding one is a protocol atom. Whoever next opens the payload takes the §2.1 move with it — recorded at the call site in `Health.cs`, not only here. |
+| **Networked committed-death trace row** | **OWNED, NOT DONE.** The NDJSON schema has no row for a committed event, so a two-process run cannot show a server-side death (measured: 2846 trace lines, all `tick`/`command_accepted`/`net_metric`/lifecycle). Adding one is `trace-events.tsv` work behind the fail-closed `Tools/evidence/registry.py`. **Do not quote the M4 two-process run as death-event evidence.** |
+| **`DespawnCommitTick` has no live effect** | **EXPECTED, NOT A GAP.** Every bound Health in the shipping composition is an avatar or a repairable and answers `death.policy_keeps_entity`. It goes live in the same change that deletes `Destroy` — the F17 pair above. |
+| **`ProjectileSweep` reaches PhysX (F7)** | **DEFERRED, shared.** One SIM005 finding, shared with `HomingMissile`; migrating it changes the missile's collision path. Owner: the query bundle that owns `ISimWorldQuery` sweeps. |
+| **Turret and vehicle shooters keep the legacy driver** | **BOUNDED, NOT A BUG.** They have no per-shooter projectile owner, so under the per-shooter capture answer they have nowhere to be captured. Same class as the orphaned-projectile window entry 7 accepted. |
+| **M3's committed splash event gap** | **CLOSED BY MILESTONE 4.** Entry 7 recorded "no committed events are emitted" and named the missing `ProjectileImpact` type. Splash damage and splash deaths now leave through `DamageDealt`/`ObjectDestroyed` keyed on the VICTIM — no sixth type was needed. What remains unspent is `ProjectileEventIdentity`'s **impact-consumes-ordinal-0 rule**, which is a projectile-stream concern and is untouched because this egress keys on the victim and the server stream. |
+| **Flare seduction still on `UnityEngine.Random`** | **OWNED, NOT DONE** — plan §6 step 5's residue (`Flare`, `MissileLock`, `HomingMissile`, `DeployableMine` were not migrated with `Projectile`). ⚠ **`PROTOCOL_AND_CONTENT_VERSIONS` §2's suggested note text names `RngStream.Ai` carrying flare seduction; the v6 row must NOT say so**, because it does not. `protocol-history.tsv` is append-only, and an overclaiming row cannot be corrected. |
+| **`BeamWeaponDef.PaintedPoint` shared static** | **RECORDED, DEFERRED to Phase F** with the turret feature, per §2.6. Found and deliberately deferred, so it is not rediscovered as a divergence in C6. |
+| **`Health.damageModifier` delegate (F20)** | **UNRESOLVED — carried forward.** §2.1 requires C5 to record option (a) with a test asserting the delegate is non-null after restore whenever it was non-null at capture. **That test was not written.** Option (b) — an ordered modifier list with stable IDs — remains Phase F. Named here rather than left implicit in a plan section nobody re-reads. |
+
+### Armed tripwire
+
+The next entry in this file is **not a milestone** — it is the v6 append, performed by the
+operator through `Tools/session/apply-v6-history.sh`. If a milestone entry appears after this
+one with a non-empty diff and no version bump behind it, something landed inside a deferral
+that had already been closed out.

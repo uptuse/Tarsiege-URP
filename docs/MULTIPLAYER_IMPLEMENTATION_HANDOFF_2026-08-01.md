@@ -1896,6 +1896,94 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### C5 MILESTONES 6 + 7 LANDED; v6 STAGED, NOT APPENDED (2026-08-06, eighteenth pass)
+
+**The bundle is code-complete and the v6 ritual is written, reviewed-shaped and refusing.**
+Nothing under `Tools/boundary/a2/` was touched: goldens and `protocol-history.tsv` are
+byte-identical, proven by md5 before and after every run below including the FULL apply path.
+
+*Milestone 6 — the reassignment, and the atom that was not needed.* `RngStream.WeaponSpread`
+and `RngStream.Ai` **already existed** (§C7: *"existing uses … are explicitly assigned"*), so
+M6 assigns an existing member to a decision rather than adding one — the C8 budget row's
+**zero atoms** is exact and the coordinator's enum-change guard never fired. Hitscan spread
+moves from `UnityEngine.Random` to `RngStream.WeaponSpread` keyed on
+`(matchSeed, shooterEntity, executingTick)`; the stream reaches a `ScriptableObject` through
+`AvatarGameplaySystem` → `WeaponController.StepWeaponsAndActions(time, context.Rng, entity)`
+→ `FireContext.rng`, and the 1-argument overload survives so every unbound caller keeps the
+legacy path by construction. F10's sort is now `WeaponHitOrdering.SortCanonical` — quantized
+distance then `StableColliderId`, on the session's own quantum — in both `HitscanWeaponDef`
+and `BeamWeaponDef`, replacing a tie-break-free comparator over an **unstable** sort whose
+first accepted hit decided who took the damage.
+
+***The number that matters and cannot be seen.*** `DeterministicRng.AlgorithmVersion` stays
+**1**. The algorithm did not move, only which stream a decision draws from — so **no surface
+atom records the reassignment**, the fingerprint is blind to it, and a v5 peer and a v6 peer
+compute different combat outcomes. The v6 history note is the only place that fact can live,
+which is exactly why the C8 budget row instructed it. An empty ledger diff here is a gate
+reporting truthfully that it is blind, not that nothing happened.
+
+*Milestone 7 — dispositions, not new work.* Ledger entry 10 carries the table. F17 is
+**DECIDED and already load-bearing** (`destroyOnDeath` IS the despawn-on-commit policy;
+`DeathStateCommitSystem` asks it, which is what lets an avatar respawn into its own body).
+F1 is decided as a **precondition on a test that does not exist yet**. Two residuals are
+newly named rather than inherited silently: **`Health.damageModifier` (F20) has no
+restore-nonnull test — §2.1 required one and it was never written**, and
+`PROTOCOL_AND_CONTENT_VERSIONS` §2's suggested note text **names `RngStream.Ai` carrying
+flare seduction, which is FALSE** — `Flare` is step 5's unmigrated residue, and since
+`protocol-history.tsv` is append-only an overclaiming row could never be corrected. The v6
+note therefore says so explicitly instead.
+
+*The staging.* Agent-side: `SimulationProtocol.Version` 5→6, the `TarsiegeProtocolTests` pin,
+the B2_D §5 renumber note (+1 again, D-0 6→7 … D-9 12→13).
+**`Tools/session/apply-v6-history.sh`** mirrors v5 and widens its golden step: six
+state-struct rows, two each for `HealthState`, `ProjectileState` and `PackControllerState`.
+
+***The v5 pattern would not stretch, and the reason is worth the paragraph.*** v5 derived its
+one golden row from `--print-surface` because a message schema is a SIGNATURE the checker can
+print. A state golden is a **byte vector**, and no shell tool can compute one — only the codec
+can. Transcribing 367 bytes by hand is precisely *"a golden somebody typed is a golden nobody
+verified"*. So a new batch step, **`Pipeline.EmitProtocolGoldenVectors`**, runs the real
+codecs into `Artifacts/protocol-goldens/state-vectors.tsv`, and the script re-derives each
+struct's expected length **from the checker's own `--print-surface` ByteSize lines** and
+refuses any row that disagrees. Two hands, and neither of them types a byte.
+
+*Void proven three ways, with md5 before/after showing ZERO writes each time — including the
+run without `--check`:*
+
+```
+unreviewed file planted   -> void: "unreviewed changes present: Tools/session/UNREVIEWED_PLANT.tmp"
+base commit unstamped     -> void: "BASE_COMMIT was never stamped"
+one byte trimmed off a vector, FULL APPLY PATH
+                          -> void: "health-default: the vector is 26 bytes but HealthStateCodec.ByteSize is 27"
+```
+
+And the pin caught a real omission before any of those: the first `--check` voided on three
+missing `.meta` files. That is the v5 lesson repeating verbatim — Unity writes the pair — and
+it is recorded in the script's own comment rather than quietly fixed.
+
+***The bump moves the fingerprint, and the script pins the POST-bump value.***
+`SimulationProtocol.Version` is a const in `Assets/Scripts/Simulation` and therefore a surface
+atom — the v4 lesson, *"any change that adds a constant to the Simulation assembly spends a
+version"*. `802b27a191419ace` (entries 7–10, at Version 5) → **`f6927221b994d563`** (Version 6),
+and that second value is what the history row will carry. A2-006's fourth finding changes
+shape with it, from *"the version is still 5"* to *"the version moved to 6 but the vectors are
+byte-identical"* — same cause, and entry 10 records both shapes so a reviewer is not surprised
+by whichever one they see.
+
+*Gates.* A2 seven rules **ZERO**; A2-006 **4** — the complete designed set, enumerated
+verbatim in ledger entry 10. Ratchet: the same **2** pre-existing findings, no third. EditMode
+**522 / 491 / 30 / 1** (+4 tests, +4 passed over the M4 record) and PlayMode
+**56 / 51 / 5** (unmoved); both red sets **byte-identical**, `only in previous: []`,
+`only in current: []` in both modes. `reddiff` says REGRESSED in both and that is the
+INHERITED verdict (6 unblessed EditMode rows, 3 unblessed PlayMode rows), unchanged by this
+stretch. tsv_lint clean (the new `forge-graph.tsv` row
+included). `EmitProtocolGoldenVectors` ran green through `unity-batch.sh` and its six rows
+measure 27/27/65/65/367/367 bytes — the codecs' own numbers.
+
+***DO NOT run the apply path.*** `BASE_COMMIT` is still `__SET_AT_REVIEW__` and voids on
+sight; stamp it with the commit made after this report (the `--check` runs above used
+`TARSIEGE_V6_BASE=40ceb9c` to exercise the machinery, which is not the same as blessing it).
+
 ### C5 MILESTONE 4 LANDED — Health split; damage and death leave through the commit window (2026-08-06, seventeenth pass)
 
 **The reachable §C5 violation is closed, and the fixture that could only measure a latched

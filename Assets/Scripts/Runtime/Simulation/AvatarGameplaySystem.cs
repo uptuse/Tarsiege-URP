@@ -36,7 +36,11 @@ namespace Tarsiege
                     (float)context.Time.TickSeconds);
                 actor.Packs.StepPack(context.Time);
 
-                actor.Weapons.StepWeaponsAndActions(context.Time);
+                // C5 milestone 6: the session's seeded streams reach the weapon through
+                // the stepping system, exactly as the tick does. A WeaponDefinition is a
+                // ScriptableObject with no session of its own, so this is the only seam
+                // that can hand it one without a global.
+                actor.Weapons.StepWeaponsAndActions(context.Time, context.Rng, actor.Entity);
             }
         }
     }

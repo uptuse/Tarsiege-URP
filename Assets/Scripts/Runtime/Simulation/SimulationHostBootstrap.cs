@@ -579,6 +579,14 @@ namespace Tarsiege
         public ISimWorldQuery WorldOrNull => _sessionBound ? _world : null;
 
         /// <summary>
+        /// The bound collider registry, or null when no session is bound. C5 milestone 6:
+        /// <c>WeaponHitOrdering</c> reads it for the <c>StableColliderId</c> half of the §C6
+        /// tie-break. Read-only — nothing registers through here; the one registration door
+        /// is the token, and it stays where ADR-0007 R2 put it.
+        /// </summary>
+        public SimColliderRegistry ColliderRegistryOrNull => _sessionBound ? _registry : null;
+
+        /// <summary>
         /// The distance quantum the bound world query orders by. Splash reads it so its
         /// tie-breaks use the SAME buckets every other query does; a second quantum would
         /// be a second determinism surface.

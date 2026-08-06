@@ -13,7 +13,7 @@ namespace Tarsiege.Tests.Networking
             // actually move). Row 4 was the ADR-0007 identity constants, row 3 the
             // SimulationContentKind widening, row 2 the C2+C3+C4 freeze.
             // Each move is an adversarially-approved bump this pin makes conscious.
-            Assert.That(TarsiegeProtocol.Version, Is.EqualTo(5));
+            Assert.That(TarsiegeProtocol.Version, Is.EqualTo(6));
             Assert.That(TarsiegeProtocol.TraceSchemaVersion, Is.EqualTo(1));
         }
     }

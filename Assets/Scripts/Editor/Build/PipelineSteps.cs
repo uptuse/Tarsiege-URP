@@ -79,6 +79,7 @@ namespace Tarsiege.EditorBuild
             { "PatchSpawnPoints", SceneForge.PatchSpawnPoints },
             { "BakeApv", ApvForge.Run },
             { "CheckApv", ApvForge.Check },
+            { "EmitProtocolGoldenVectors", EmitProtocolGoldenVectorsBody },
             { "RunSmoke", SmokeRunner.Run },
             { "Screenshot", ScreenshotTool.Run },
             { "ReportShaderErrors", ReportShaderErrorsBody },
@@ -312,6 +313,15 @@ namespace Tarsiege.EditorBuild
 
         // Duplicated from Pipeline.ReportShaderErrors (a lambda there; Pipeline.cs
         // carries uncommitted work and is not modified by tooling changes).
+        /// <summary>
+        /// C5 v6 staging: writes candidate golden vectors for the governed state structs to
+        /// Artifacts. It NEVER touches Tools/boundary/a2/golden/** — that file is deny-listed
+        /// and is appended only by the staged apply script under the operator's hand.
+        /// </summary>
+        static void EmitProtocolGoldenVectorsBody() =>
+            UnityEngine.Debug.Log(
+                "[EmitProtocolGoldenVectors] wrote " + ProtocolGoldenVectors.Emit());
+
         static void ReportShaderErrorsBody()
         {
             int broken = 0;

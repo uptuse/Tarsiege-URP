@@ -278,13 +278,26 @@ public void SetLoadout(List<WeaponDefinition> defs)
             if (_packs != null) _packs.NotifyWeaponFired(time);
         }
 
-public void StepWeaponsAndActions(in SimTime time)
+/// <summary>
+        /// The legacy overload: no seeded stream, so weapon spread keeps
+        /// <c>UnityEngine.Random</c>. Every caller outside the bound pipeline — the offline
+        /// bot director, the EditMode weapon fixtures — lands here by construction rather
+        /// than by opting out (C5 milestone 6).
+        /// </summary>
+        public void StepWeaponsAndActions(in SimTime time) =>
+            StepWeaponsAndActions(time, null, default);
+
+        public void StepWeaponsAndActions(
+            in SimTime time,
+            Tarsiege.Simulation.IDeterministicRngStreams rng,
+            Tarsiege.Simulation.EntityId shooter)   // roster identity, for the caller's clarity
         {
             // Stamped before any branch can fire: every FireContext built during this step
             // carries THIS tick, so a projectile's SpawnTick, its lifecycle request tick
             // and its absolute ExpiryTick all come from one value read once.
             _stepTick = time.Tick.Value;
             _stepTickRate = time.TickRate;
+            _stepRng = rng;
             if (_packs == null) _packs = GetComponent<PackController>();
 
             WeaponDefinition def = Current;
@@ -579,7 +592,13 @@ bool TryFire(WeaponDefinition def, uint ammoTypeRaw)
                 shooterEntity = _packs != null ? _packs.OwnerEntity.Value : 0UL,
                 simTick = _stepTick,
                 tickRate = _stepTickRate,
-                projectileOwner = _packs
+                projectileOwner = _packs,
+
+                // C5 milestone 6. Stamped by the same step, from the same context. The
+                // stream is keyed on `shooterEntity` above — the SAME id the projectile
+                // branch uses, deliberately, so a shot cannot be deterministic in its
+                // flight and global in its spread.
+                rng = _stepRng
             };
         }
 
@@ -593,6 +612,13 @@ bool TryFire(WeaponDefinition def, uint ammoTypeRaw)
         ulong _stepTick;
         [SimField(SimFieldClass.TickScratch)]
         ushort _stepTickRate;
+
+        /// <summary>
+        /// C5 milestone 6: the session's seeded streams for THIS step, or null when the
+        /// caller is not the bound pipeline. Same stamping discipline as the tick above.
+        /// </summary>
+        [SimField(SimFieldClass.TickScratch)]
+        Tarsiege.Simulation.IDeterministicRngStreams _stepRng;
 
         // --- Beam line ---
 

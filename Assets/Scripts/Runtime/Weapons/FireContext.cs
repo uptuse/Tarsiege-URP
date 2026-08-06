@@ -34,6 +34,14 @@ namespace Tarsiege
         public ulong shooterEntity;
 
         /// <summary>
+        /// C5 milestone 6: the session's seeded RNG, or null in an unbound composition.
+        /// Non-null together with a non-zero <see cref="shooterEntity"/> is the whole branch
+        /// condition for deterministic weapon spread; either one missing keeps the legacy
+        /// <c>UnityEngine.Random</c> path, by construction rather than by remembering.
+        /// </summary>
+        public Tarsiege.Simulation.IDeterministicRngStreams rng;
+
+        /// <summary>
         /// The EXECUTING authoritative tick, read from <c>SimContext.Time.Tick</c> and
         /// never from the host's committed <c>CurrentTick</c>: <c>SimulationHost.Advance</c>
         /// commits its tick only after the whole pipeline succeeds, so during execution the

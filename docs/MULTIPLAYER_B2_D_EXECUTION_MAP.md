@@ -1055,6 +1055,21 @@ One holder at a time (§G2). Each row is exactly one `protocol-history.tsv` appe
 > supersedes this variable, and removing it is itself a version bump — budget a slot for
 > the removal, not just for D-6's own surface.
 
+> **Renumbered again 2026-08-06 (C5 — deterministic projectiles, the death split, the widened
+> layout clause).** Version 6 was consumed before Phase D began: `HealthState` v2 (the C5
+> death pair), `ProjectileState` + its codec, `PackControllerState` v4's count-prefixed
+> projectile collection, `ProjectileEventIdentity`'s three constants, `SplashTargetSet.DefaultCapacity`,
+> and the layout clause widening that put six governed structs' whole field lists into the
+> surface (protocol-history row 6, staged by `apply-v6-history.sh`). **Every slot in the table
+> below shifts +1 again** — read D-0 as 6 → 7, D-1 as 7 → 8, D-3 as 8 → 9, D-4 as 9 → 10,
+> D-6 as 10 → 11, D-5 as 11 → 12, and D-9 as 12 → 13. Like v5 this bump MOVES THE GOLDENS,
+> and by more: the vectors gain SIX state-struct rows (two each for `HealthState`,
+> `ProjectileState` and `PackControllerState`), produced by the codecs themselves via
+> `Pipeline.EmitProtocolGoldenVectors` rather than transcribed. **It also carries a change the
+> fingerprint cannot show:** hitscan weapon spread moved from `UnityEngine.Random` to
+> `RngStream.WeaponSpread`, so a v5 peer and a v6 peer compute different combat outcomes with
+> no surface line to prove it — the history note is the only record.
+
 | Slot | Bundle | Version | What moves the surface |
 |:-:|---|:-:|---|
 | 1 | **D-0** | 3 → 4 | `SimDiagnosticCode` — a protocol-visible enum |

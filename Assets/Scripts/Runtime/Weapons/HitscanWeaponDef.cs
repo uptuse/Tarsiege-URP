@@ -1,5 +1,7 @@
 using System;
 using UnityEngine;
+using Tarsiege.Simulation;
+using EntityId = Tarsiege.Simulation.EntityId;
 
 namespace Tarsiege
 {
@@ -65,19 +67,73 @@ namespace Tarsiege
             int pellets = Mathf.Max(1, pelletCount);
             for (int i = 0; i < pellets; i++)
             {
-                Vector3 dir = SampleCone(ctx.direction, ctx.spreadDegrees);
+                // Every pellet of one burst draws from the SAME stream, sequentially —
+                // pellet i is NextUInt call i of one action, not i independent streams.
+                // That is what makes the whole burst reproducible from one
+                // (entity, action) pair, which is what a correction has to replay.
+                Vector3 dir = SampleCone(ctx, ctx.direction, ctx.spreadDegrees);
                 FireRay(ctx, dir, dmg);
             }
         }
 
-        static Vector3 SampleCone(Vector3 forward, float spreadDeg)
+        /// <summary>
+        /// C5 milestone 6 — the RNG STREAM REASSIGNMENT (§C7), and the reason the v6 history
+        /// row has to say so in words.
+        ///
+        /// <para>Spread used to come from <c>UnityEngine.Random.insideUnitCircle</c>: a
+        /// process-global stream shared with every presentation system in the tree, unseeded
+        /// from the match, and unreachable by capture or replay. It now comes from
+        /// <see cref="RngStream.WeaponSpread"/> keyed on
+        /// <c>(matchSeed, shooterEntity, action)</c>. <b>Nothing about the ALGORITHM moved</b>
+        /// — <c>DeterministicRng.AlgorithmVersion</c> stays 1 — so the fingerprint cannot show
+        /// this, and the history note is the only place a reader learns that a v5 client and a
+        /// v6 client compute different combat outcomes.</para>
+        ///
+        /// <para><b>The action is the EXECUTING TICK, not the command sequence</b>, and that is
+        /// a deviation from MIGRATION_PLAN §2.5 worth naming. The plan says
+        /// <c>(match, shooterEntity, commandSequence)</c>; a <c>WeaponDefinition</c> never sees
+        /// a command sequence — <c>FireContext</c> is built by <c>WeaponController</c>, which is
+        /// downstream of the applier — and inventing a counter would be a second sequence space
+        /// to keep in step. The tick is already stamped on the context, is identical on every
+        /// peer resolving the same tick, and re-derives itself on a replayed tick, which is the
+        /// property the key actually needs.</para>
+        ///
+        /// <para>With no bound stream (<c>ctx.rng == null</c>: a turret, a vehicle, an offline
+        /// bot, a test harness) the legacy global stands. That is the same branch discipline as
+        /// the projectile and splash paths, not an oversight — and it is why
+        /// <c>UnityEngine.Random.state</c> must be asserted UNTOUCHED on the bound path: a
+        /// migration that leaves one <c>Random.value</c> behind keeps the two coupled.</para>
+        /// </summary>
+        static Vector3 SampleCone(in FireContext ctx, Vector3 forward, float spreadDeg)
         {
             if (forward.sqrMagnitude < 1e-6f) forward = Vector3.forward;
             forward.Normalize();
             if (spreadDeg <= 0f) return forward;
-            Vector2 dev = UnityEngine.Random.insideUnitCircle * Mathf.Tan(spreadDeg * Mathf.Deg2Rad);
+
+            Vector2 dev = ctx.rng != null && ctx.shooterEntity != 0UL
+                ? DeterministicUnitCircle(ctx)
+                : UnityEngine.Random.insideUnitCircle;
+            dev *= Mathf.Tan(spreadDeg * Mathf.Deg2Rad);
             return (Quaternion.LookRotation(forward) * new Vector3(dev.x, dev.y, 1f)).normalized;
         }
+
+        /// <summary>
+        /// A uniform point in the unit disc from two draws of the seeded stream. Rejection
+        /// sampling would consume a data-dependent number of draws and desynchronise two peers
+        /// that disagree by one float; the radius-sqrt mapping consumes exactly two, always.
+        /// </summary>
+        static Vector2 DeterministicUnitCircle(in FireContext ctx)
+        {
+            var entity = new EntityId(ctx.shooterEntity);
+            double angle = Unit(ctx.rng.NextUInt(
+                RngStream.WeaponSpread, entity, ctx.simTick)) * 2d * Math.PI;
+            double radius = Math.Sqrt(Unit(ctx.rng.NextUInt(
+                RngStream.WeaponSpread, entity, ctx.simTick)));
+            return new Vector2(
+                (float)(Math.Cos(angle) * radius), (float)(Math.Sin(angle) * radius));
+        }
+
+        static double Unit(uint value) => value / 4294967296d;
 
         void FireRay(in FireContext ctx, Vector3 dir, float dmg)
         {
@@ -85,7 +141,10 @@ namespace Tarsiege
 
             RaycastHit[] hits = Physics.RaycastAll(ctx.origin, dir, range,
                 GameLayers.ProjectileHitMask, QueryTriggerInteraction.Ignore);
-            Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+            // C5 milestone 6, F10. See WeaponHitOrdering: the old comparator had no
+            // tie-break and Array.Sort is unstable, and this loop returns on the first
+            // accepted hit — so the sort chose who took the damage.
+            WeaponHitOrdering.SortCanonical(hits);
 
             foreach (var hit in hits)
             {
