@@ -66,6 +66,29 @@ the gate cannot see, which is why the deferral was needed and why this ledger is
 
 ---
 
+## The complete expected-atom budget for the bundle
+
+Every proposal in this directory ends with its own pre-declared list. Collected here so a
+reviewer can see the WHOLE deferral's cost at once, and so the sum of the ledger's entries
+can be checked against it at the v6 ritual.
+
+| Milestone (plan §6) | Proposal | Expected atoms |
+|---|---|---:|
+| 0 | `LAYOUT_CLAUSE_WIDENING.md` | every instance field of 6 landed state structs — large, additive, **pure coverage: no struct content changes** |
+| 1a | `simulation/HealthState.cs.proposed` | **2** (both CHANGED, not added: schema 1→2, ByteSize 11→27) |
+| 1b | `simulation/DeathCommitment.cs.proposed` | **0** — checkable against an EMPTY diff |
+| 1c | `simulation/ProjectileEventIdentity.cs.proposed` | **2** (`LowMask`, `ProjectileSalt`) |
+| 1d | ~~`ReplaySuppression`~~ | **0** — cancelled |
+| 2 | `ISIMWORLDQUERY_OVERLAP.md` | **possibly 0** — and that is a finding, not a relief; see that file's closing section |
+| 3 | `simulation/DamageResolution.cs.proposed` | **1** (`SplashTargetSet.DefaultCapacity`) |
+| 5 | `simulation/ProjectileState.cs.proposed` | **5** + 13 layout lines (needs milestone 0 first) |
+
+Roughly **ten constant lines and two struct layouts** for the whole bundle. That is small
+enough that an eleventh is worth stopping for, which is the property the ledger is trying
+to preserve.
+
+---
+
 ## Entry template — copy for each milestone
 
 ```

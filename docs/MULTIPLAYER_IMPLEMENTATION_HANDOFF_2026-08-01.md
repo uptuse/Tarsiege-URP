@@ -1896,6 +1896,87 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### C5 — proposal set COMPLETE (2026-08-06, second pass)
+
+`DamageResolution` and `ProjectileState` written; the C5 candidate directory now holds
+every file its README tables, each ending with a pre-declared fingerprint atom list.
+
+*`DamageResolution.cs.proposed` — G7.* The bug it removes, precisely: today
+`Explosion.Apply` feeds `Physics.OverlapSphere` (backend order) into a
+`Dictionary<Health, Entry>` (hash order) and mutates from the iteration. **Two undefined
+orderings feeding a mutation** — two peers with identical inputs can kill a different set
+of players with one grenade, and the damage numbers are right on both sides, so nothing
+reports it. Design decisions: storage caller-owned (F3 — `Explosion.Apply` is re-entrant
+through `Health.Died` → `VehicleRoot.OnDied`, so a static buffer is corrupted by the blast
+it triggers); dedupe by `EntityId` keeping the NEAREST collider (first-seen would make
+falloff backend-dependent); overflow **select-then-sort** so an overflowing blast keeps the
+k canonically-smallest rather than the first k; friendly fire decided from
+`HealthState.Team` — the captured field the F21 merge kept precisely because this path
+reads it, not from a live component whose team a rollback would not re-decide. The set
+exposes **only an enumerator**, so "emit in canonical order, one pass" is structural: the
+ordinal is `index + 1` and matches what the landed `EventOrdinalAllocator` hands out.
+Arithmetic, falloff, LOS and impulse stay in `Explosion.cs` — moving them would make the
+diff a rewrite of live combat maths, and the numbers are not what is wrong.
+
+*Composition, stated explicitly because R20 asked.* Layer 1 applies damage and emits
+NOTHING (the landed router rejects a layer-1 emit by name). Layer 3 encodes the LANDED
+`DamageDealtPayload` / `ObjectDestroyedPayload` — C5 changes who encodes, not what the
+bytes mean — keyed by the projectile with `ImpactStream(launchSequence)`, victim-as-source
+for the death. `CommittedEventLog.Record` queues; `CommitAdapterSystem` (SystemId 30,
+`CommitConfirmedEffects`, landed) drains at the frontier into the registered handlers,
+which is where `RaiseDamageDealt` finally fires — taking `Health.IsPlayerSourced`'s
+registry walk out of the tick entirely.
+
+*The frontier, in sequence.* Splash damage and `DeathTick` are predicted and roll back;
+the DESPAWN does not, because `DeathCommitment.CanCommitDespawn` refuses any death ahead of
+the frontier. The entity is still there to un-kill because nothing despawned it — that is
+the whole C5 claim and it is asserted, not narrated. **One honest gap recorded for a design
+call:** a predicted-then-rolled-back death still played its layer-2b cue. The ledger
+guarantees at-most-once, not un-play, so the visible artefact is a body that gets up again.
+§C5 accepts that by design; whether it is acceptable at demo quality is a design decision,
+not a determinism one.
+
+*`ProjectileState.cs.proposed`.* Thirteen fields, tick deadlines instead of wall-clock
+(`ExpiryTick` absolute, so a replay expires at the same TICK rather than the same age),
+millimetre / mm-per-second quantization matching the landed payload discipline, and
+`ImpactResolved` as SimState so a replayed impact tick cannot double-resolve. **`ByteSize`
+is 65, not the plan's 66** — re-derived from the actual field set. Spawn and despawn go
+through the landed lifecycle service in byte-for-byte the shape
+`PackController.TrySpawnBound` uses (C4 item 6, live-proven), and rollback un-spawns by the
+same reconcile-before-the-counter-resets rule `RestoreDeployables` already spells out.
+Identity is derived, so a re-spawn after rollback IS the same entity and the service's
+idempotence recognises the re-execution instead of spawning a twin. **F6 remains open**:
+`ProjectileWeaponDef.cs` still has no owning bundle, and that must be assigned before the
+spawn-site edit exists.
+
+*Item 3 TAKEN — the misleading header is fixed.* `Assets/Scripts/Simulation/
+SimulationEventKeys.cs` said `// PROPOSED … Not compiled` while being compiled and while
+its constants sat in the frozen protocol surface. Against the contract's "read the first
+five lines of any file before your first edit", that is not untidiness — it is a booby
+trap. Replaced with a LANDED header naming the C4 checkpoint and stating that every `const`
+below is protocol surface. **Comment-only, and verified as such**: `--print-surface`
+diffed byte-identical before and after (289 lines, zero change), fingerprint still
+`8f8bd817ce0cd718`, A2 **all eight rules ZERO**, ratchet unchanged (the same 2 pre-existing
+user-WIP findings). Compile-sanity: clean compile, zero console errors, and the 8
+`CommittedEventTests` — the suite that exercises this exact file — **8/8 green**
+(job `e8ae1404f26b48cc947c6d186323de98`). Full suites were not run and are not claimed;
+nothing compiled changed behaviourally.
+
+*Ledger updated* with the whole bundle's expected atom budget: roughly **ten constant lines
+and two struct layouts** across all seven milestones, itemised per proposal. Small enough
+that an eleventh is worth stopping for — which is the property the ledger exists to
+preserve.
+
+*New for the reviewer, beyond the query-visibility question already with the frontier.*
+`SplashTarget` is a non-serialized struct that never crosses the wire, so it needs no
+layout row; recorded so nobody goes looking for one. And `ProjectileStateCodec.ComponentName`
+is declared as an atom even though the surface prints string consts with an empty value —
+an atom list that omits a line because it looked uninteresting is how an unexplained ledger
+line gets waved through.
+
+*State.* Proposal space plus one comment-only Assets edit. A2 all eight ZERO at
+`8f8bd817ce0cd718`. Editor closed, lease released, no commits.
+
 ### C5 — deferral DECLARED, proposal set written (2026-08-06, rulings R17–R21)
 
 **A2-006 IS NOW DESIGNED-NON-ZERO FOR THE C5 BUNDLE.** Declared here under frontier ruling

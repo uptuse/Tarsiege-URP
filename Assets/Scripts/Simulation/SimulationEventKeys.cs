@@ -1,5 +1,13 @@
-// PROPOSED — target path: Assets/Scripts/Simulation/SimulationEventKeys.cs
-// Owner: C4 (new file, no existing owner). Not compiled; see README.proposed.md.
+// LANDED — C4 checkpoint (committed lifecycle + event machinery). Owner: C4.
+// This file IS compiled and its constants ARE part of the frozen §C8 protocol surface:
+// every `const` below appears in `check-simulation-boundary.sh --print-surface`, and
+// changing one requires a SimulationProtocol.Version bump plus human-blessed goldens.
+//
+// It carried a "PROPOSED — not compiled" header until 2026-08-06. That header was true
+// when the file was drafted and false from the moment it landed, and the project contract
+// tells the next editor to read exactly these first lines before touching a file — so a
+// stale header here is not untidiness, it is a booby trap. Corrected in place; the design
+// argument below is unchanged and still the reason the file is shaped this way.
 //
 // This file is the correction to the two ambiguities the C4 bundle names in its
 // failure-mode list, and it is deliberately additive: SimulationEventKey itself

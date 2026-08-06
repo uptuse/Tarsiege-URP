@@ -1,0 +1,272 @@
+// PROPOSED — target path: Assets/Scripts/Simulation/ProjectileState.cs
+// Owner: C5. New file. Not compiled.
+//
+// A projectile in flight is simulation state. Today it is a MonoBehaviour with an Update,
+// a wall-clock lifetime and a Unity object identity — none of which survives a rollback,
+// which is why a mispredicted rocket cannot currently be un-fired.
+//
+// THE THREE THINGS THAT MAKE IT DETERMINISTIC, AND WHY EACH IS SHAPED THIS WAY:
+//
+//   1. TICK DEADLINES, NEVER WALL CLOCK. `Projectile.cs` counts down a float `life` in
+//      Update. Two peers running at different frame rates burn it at different rates and
+//      the projectile expires at different POSITIONS. ExpiryTick is an absolute tick, so
+//      expiry is a comparison, not an accumulation, and a replayed tick re-derives it.
+//   2. THE SAME QUANTIZATION EVERYTHING ELSE USES. Positions and velocities in
+//      millimetres and millimetres-per-second, the encoding discipline
+//      SimulationEventPayloads already states verbatim ("positions in millimetres, damage
+//      and score in integer centi-units — so a payload digest never differs across peers").
+//      A float field would put a peer-dependent bit pattern straight into the exact hash.
+//   3. IDENTITY FROM DERIVATION, NOT ALLOCATION. The entity id is
+//      ProjectileEventIdentity.DeriveProjectile(shooter, commandSequence, pelletIndex) —
+//      bit-50 spawned namespace, replay-stable. SimulationSpawnedEntityIds' own doc
+//      comment already reserves this: "C4: pack deployables; C5 adopts the same discipline
+//      for projectiles."
+//
+// WHAT THIS FILE IS NOT: the flight integrator, the sweep, or the impact resolution.
+// Projectile.cs keeps its physics and becomes an ISimSystem driven by the host
+// (EXISTING_FILE_EDITS.md). This is the state that survives the rollback it is driven
+// through.
+
+using System;
+
+namespace Tarsiege.Simulation
+{
+    /// <summary>
+    /// One projectile in flight. Mirrors <see cref="PlayerMovementState"/>'s shape
+    /// deliberately — same header, same Validate/AppendExact/AppendDiagnostic trio, same
+    /// codec conventions — so the layout-clause row added by
+    /// <c>LAYOUT_CLAUSE_WIDENING.md</c> needs no per-type special casing.
+    /// </summary>
+    public struct ProjectileState
+    {
+        public const ushort CurrentSchemaVersion = 1;
+
+        /// <summary>
+        /// 1 mm. Positions are integers of this unit, so two peers integrating the same
+        /// flight cannot differ by a float's last bit — the difference either rounds away
+        /// or is a real divergence worth reporting.
+        /// </summary>
+        public const int PositionQuantumMillimetres = 1;
+
+        /// <summary>Diagnostic-hash tolerance for the derived speed readout. Matches the health/energy precedent.</summary>
+        public const float DiagnosticQuantum = 0.01f;
+
+        /// <summary>Who fired it. Damage attribution and friendly fire both read this, never the flight path.</summary>
+        [SimField(SimFieldClass.SimState)] public ulong ShooterEntity;
+
+        /// <summary>
+        /// The firing command's sequence. It is NOT decoration: it is the action-stream
+        /// sequence every event this projectile causes will carry
+        /// (<c>ProjectileEventIdentity.ImpactStream</c>), so it must survive a rollback or
+        /// the impact after a replay lands under a different key than the impact before it.
+        /// </summary>
+        [SimField(SimFieldClass.SimState)] public ulong LaunchSequence;
+
+        /// <summary>Sub-munition index. Eight pellets from one command are eight entities and eight distinct ids.</summary>
+        [SimField(SimFieldClass.SimState)] public ushort PelletIndex;
+
+        /// <summary>The weapon's protocol id (<c>WeaponTypeIds</c>). Content, so damage/radius are looked up, never carried.</summary>
+        [SimField(SimFieldClass.SimState)] public uint WeaponContentId;
+
+        [SimField(SimFieldClass.SimState)] public int PositionXMillimetres;
+        [SimField(SimFieldClass.SimState)] public int PositionYMillimetres;
+        [SimField(SimFieldClass.SimState)] public int PositionZMillimetres;
+
+        [SimField(SimFieldClass.SimState)] public int VelocityXMillimetresPerSecond;
+        [SimField(SimFieldClass.SimState)] public int VelocityYMillimetresPerSecond;
+        [SimField(SimFieldClass.SimState)] public int VelocityZMillimetresPerSecond;
+
+        /// <summary>The tick it was created on. Its age is a subtraction, never a counter.</summary>
+        [SimField(SimFieldClass.SimState)] public ulong SpawnTick;
+
+        /// <summary>
+        /// Absolute tick at which it expires unhit. Zero means "no timeout" (a satchel
+        /// waiting for its detonator), which is a real state and not a missing value.
+        /// </summary>
+        [SimField(SimFieldClass.SimState)] public ulong ExpiryTick;
+
+        /// <summary>
+        /// Whether it has already resolved an impact this tick. A projectile that sweeps
+        /// into two colliders in one substep must damage once; without this, a replay that
+        /// re-enters mid-tick could resolve the second hit as if it were the first.
+        /// </summary>
+        [SimField(SimFieldClass.SimState)] public bool ImpactResolved;
+
+        public static ProjectileState Default => default;
+
+        public StateValidationResult Validate()
+        {
+            if (ShooterEntity == 0UL)
+                return StateValidationResult.Invalid("projectile.zero_shooter");
+            if (LaunchSequence == 0UL)
+                // Zero is the "every server event is one key" defect SimulationEventStream
+                // exists to make unrepresentable; a projectile carrying it would produce
+                // impact events that all collide.
+                return StateValidationResult.Invalid("projectile.zero_launch_sequence");
+            if (WeaponContentId == 0U)
+                return StateValidationResult.Invalid("projectile.zero_weapon_content");
+            if (ExpiryTick != 0UL && ExpiryTick < SpawnTick)
+                return StateValidationResult.Invalid("projectile.expiry_before_spawn");
+            return StateValidationResult.Valid;
+        }
+
+        public void AppendExact(ref StateHashBuilder builder)
+        {
+            builder.AppendUInt64(ShooterEntity);
+            builder.AppendUInt64(LaunchSequence);
+            builder.AppendUInt16(PelletIndex);
+            builder.AppendUInt32(WeaponContentId);
+            builder.AppendInt32(PositionXMillimetres);
+            builder.AppendInt32(PositionYMillimetres);
+            builder.AppendInt32(PositionZMillimetres);
+            builder.AppendInt32(VelocityXMillimetresPerSecond);
+            builder.AppendInt32(VelocityYMillimetresPerSecond);
+            builder.AppendInt32(VelocityZMillimetresPerSecond);
+            builder.AppendUInt64(SpawnTick);
+            builder.AppendUInt64(ExpiryTick);
+            builder.AppendByte(ImpactResolved ? (byte)1 : (byte)0);
+        }
+
+        /// <summary>
+        /// Position and identity only. The diagnostic hash answers "are we looking at the
+        /// same world" — velocity and the impact latch are exact-hash concerns, and
+        /// including them would make a one-tick-stale comparison read as a divergence.
+        /// </summary>
+        public void AppendDiagnostic(ref StateHashBuilder builder)
+        {
+            builder.AppendUInt64(ShooterEntity);
+            builder.AppendUInt64(LaunchSequence);
+            builder.AppendInt32(PositionXMillimetres);
+            builder.AppendInt32(PositionYMillimetres);
+            builder.AppendInt32(PositionZMillimetres);
+        }
+    }
+
+    public static class ProjectileStateCodec
+    {
+        public const string ComponentName = "Projectile";
+
+        /// <summary>
+        /// header 2 + shooter 8 + launchSequence 8 + pellet 2 + weapon 4
+        /// + position 12 + velocity 12 + spawnTick 8 + expiryTick 8 + impactResolved 1.
+        /// Written as the additive expression so the arithmetic is checkable by eye against
+        /// the field list — which is exactly what R19's size-arithmetic rule automates.
+        /// </summary>
+        public const int ByteSize = SimStateBytes.HeaderSize + 8 + 8 + 2 + 4 + 12 + 12 + 8 + 8 + 1; // 65
+
+        public static byte[] Serialize(in ProjectileState state)
+        {
+            var bytes = new byte[ByteSize];
+            int offset = 0;
+            SimStateBytes.WriteHeader(bytes, ref offset, ProjectileState.CurrentSchemaVersion);
+            SimStateBytes.WriteUInt64(bytes, ref offset, state.ShooterEntity);
+            SimStateBytes.WriteUInt64(bytes, ref offset, state.LaunchSequence);
+            SimStateBytes.WriteUInt16(bytes, ref offset, state.PelletIndex);
+            SimStateBytes.WriteUInt32(bytes, ref offset, state.WeaponContentId);
+            SimStateBytes.WriteInt32(bytes, ref offset, state.PositionXMillimetres);
+            SimStateBytes.WriteInt32(bytes, ref offset, state.PositionYMillimetres);
+            SimStateBytes.WriteInt32(bytes, ref offset, state.PositionZMillimetres);
+            SimStateBytes.WriteInt32(bytes, ref offset, state.VelocityXMillimetresPerSecond);
+            SimStateBytes.WriteInt32(bytes, ref offset, state.VelocityYMillimetresPerSecond);
+            SimStateBytes.WriteInt32(bytes, ref offset, state.VelocityZMillimetresPerSecond);
+            SimStateBytes.WriteUInt64(bytes, ref offset, state.SpawnTick);
+            SimStateBytes.WriteUInt64(bytes, ref offset, state.ExpiryTick);
+            SimStateBytes.WriteByte(bytes, ref offset, state.ImpactResolved ? (byte)1 : (byte)0);
+            SimStateBytes.RequireWritten(offset, ByteSize, ComponentName);
+            return bytes;
+        }
+
+        public static ProjectileState Deserialize(System.ReadOnlySpan<byte> bytes)
+        {
+            SimStateBytes.RequireLength(bytes, ByteSize, ComponentName);
+            int offset = 0;
+            SimStateBytes.ReadHeader(
+                bytes, ref offset, ProjectileState.CurrentSchemaVersion, ComponentName);
+            return new ProjectileState
+            {
+                ShooterEntity = SimStateBytes.ReadUInt64(bytes, ref offset),
+                LaunchSequence = SimStateBytes.ReadUInt64(bytes, ref offset),
+                PelletIndex = SimStateBytes.ReadUInt16(bytes, ref offset),
+                WeaponContentId = SimStateBytes.ReadUInt32(bytes, ref offset),
+                PositionXMillimetres = SimStateBytes.ReadInt32(bytes, ref offset),
+                PositionYMillimetres = SimStateBytes.ReadInt32(bytes, ref offset),
+                PositionZMillimetres = SimStateBytes.ReadInt32(bytes, ref offset),
+                VelocityXMillimetresPerSecond = SimStateBytes.ReadInt32(bytes, ref offset),
+                VelocityYMillimetresPerSecond = SimStateBytes.ReadInt32(bytes, ref offset),
+                VelocityZMillimetresPerSecond = SimStateBytes.ReadInt32(bytes, ref offset),
+                SpawnTick = SimStateBytes.ReadUInt64(bytes, ref offset),
+                ExpiryTick = SimStateBytes.ReadUInt64(bytes, ref offset),
+                ImpactResolved = SimStateBytes.ReadByte(bytes, ref offset) == 1
+            };
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------
+// SPAWN, DESPAWN AND ROLLBACK — through the LANDED lifecycle service, not around it
+//
+// SPAWN. ProjectileWeaponDef fires -> the owning system asks the lifecycle service:
+//
+//     EntityId entity = ProjectileEventIdentity.DeriveProjectile(shooter, cmdSeq, pellet);
+//     _entityLifecycle.Apply(new EntityLifecycleRequest(
+//         EntityLifecycleKind.Spawn, entity, prediction, new StableContentId(weaponId),
+//         tick, SimulationSpawnedEntityIds.DeriveRequestSequence(shooter, seq, tick)));
+//
+// This is byte-for-byte the shape PackController.TrySpawnBound uses for deployables today
+// (C4 item 6, landed and live-proven: two mines, two distinct bit-50 entity ids, zero
+// unknown-collider exceptions — Artifacts/deployable-identity-proof-2). C5 adds a caller,
+// not a mechanism, and the precedent is the reason this is a small change.
+//
+//   * A predicting client passes a PredictionId (DerivePrediction, same inputs), so C4's
+//     PredictedArtifactRegistry can MERGE the server's authoritative spawn onto the local
+//     one instead of producing two rockets. Both peers derive the id independently; there
+//     is no round trip and nothing to agree on.
+//   * F6 note: ProjectileWeaponDef.cs is still not in C5's owned-file list. Ownership must
+//     be assigned before this edit exists — unchanged, still open.
+//
+// DESPAWN, and the precedent that decides its shape. A rolled-back projectile UN-SPAWNS:
+// RestoreSimulationState reconciles the live set against the restored set and despawns
+// anything live that the snapshot does not contain — exactly what PackController.
+// RestoreDeployables already does for deployables, including the ordering rule its comment
+// spells out: "Reconcile BEFORE the counter resets: the despawn requests consume live
+// sequence numbers, so they can never re-derive a request the original spawns already
+// spent." The same trap exists here and the same order avoids it.
+//
+// A projectile despawns for three reasons, and only the first is reversible:
+//   1. rollback across its spawn      -> Despawn, reversible (it re-spawns on replay)
+//   2. ExpiryTick reached             -> Despawn, deterministic (a tick comparison)
+//   3. impact resolved                -> Despawn, deterministic, AFTER its layer-3
+//                                        DamageDealt/ObjectDestroyed are recorded
+// Order matters in (3): despawning first would remove the entity the events name as their
+// key source, and CommittedEventLog rejects a zero/unknown source by name.
+//
+// ROLLBACK SEMANTICS, stated so they can be attacked:
+//   * ImpactResolved is SimState, so a replay of the impact tick does not double-resolve.
+//   * ExpiryTick is absolute, so a replay expires at the same tick, not the same age.
+//   * The entity id is derived, so the re-spawned projectile after a rollback IS the same
+//     entity — the lifecycle service's idempotence recognises the re-execution instead of
+//     spawning a twin, which is the whole reason identity is derived rather than allocated.
+//
+// LAYOUT-CLAUSE ROW (LAYOUT_CLAUSE_WIDENING.md):
+//
+//     state_struct    ProjectileState    ProjectileStateCodec    ByteSize
+//
+// Adding the row is what puts the thirteen fields above INSIDE the fingerprint. Without
+// R19 landing first, this struct's layout is invisible to A2-006 and a field could be
+// reordered or retyped with no version bump — which is precisely the hole R19 exists to
+// close, and the reason its ordering is "before any new struct", not "eventually".
+//
+// PRE-DECLARED FINGERPRINT ATOMS
+//
+//   + const ProjectileState.CurrentSchemaVersion=1
+//   + const ProjectileState.DiagnosticQuantum=0.01f
+//   + const ProjectileState.PositionQuantumMillimetres=1
+//   + const ProjectileStateCodec.ByteSize=SimStateBytes.HeaderSize + 8 + 8 + 2 + 4 + 12 + 12 + 8 + 8 + 1
+//   + const ProjectileStateCodec.ComponentName=
+//   + <thirteen instance-field layout lines, ONCE R19's row above is in place>
+//
+// Note the ComponentName atom: the surface prints string consts with an empty value
+// (`const AmmoInventoryStateCodec.ComponentName=` is already there), so the NAME is in the
+// fingerprint and the value is not. Declared anyway — an atom list that omits a line
+// because it looked uninteresting is how an unexplained ledger line gets waved through.
+// ---------------------------------------------------------------------------------

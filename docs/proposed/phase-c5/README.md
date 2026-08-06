@@ -14,8 +14,9 @@
 > documents carry rulings the plan predates:
 > [`FINGERPRINT_LEDGER.md`](FINGERPRINT_LEDGER.md) (R17's price) and
 > [`LAYOUT_CLAUSE_WIDENING.md`](LAYOUT_CLAUSE_WIDENING.md) (R19, lands first).
-> **`DamageResolution` and `ProjectileState` are still unwritten** — the two largest, and
-> the next stretch's work.
+> **2026-08-06 (second pass): the proposal set is COMPLETE.** `DamageResolution` (G7) and
+> `ProjectileState` are written. Every `.cs.proposed` file ends with its pre-declared
+> fingerprint atoms, which are what `FINGERPRINT_LEDGER.md` checks each milestone against.
 **Scope rule for this directory:** everything under `docs/proposed/phase-c5/` and nothing outside it.
 No `Assets/`, `Tools/`, `.github/`, `Artifacts/` or pre-existing `docs/` file is touched by this work.
 
@@ -59,12 +60,12 @@ until then the `.proposed` suffix keeps it out of Unity's compilation and out of
 
 | File | Target path | Holds |
 |---|---|---|
-| `DamageResolution.cs.proposed` | `Assets/Scripts/Simulation/DamageResolution.cs` | **G7.** `SplashTarget`, `SplashTargetSet` (fixed capacity, entity dedupe keeping the nearest collider, canonical §C6 order, deterministic overflow), `DamageOrdering.Compare`. Caller-owned storage — see finding **F3**. |
-| `HealthState.cs.proposed` | `Assets/Scripts/Simulation/HealthState.cs` | `HealthState` + `HealthStateCodec` (`ByteSize = 21`). `Current`, `DeathTick`, `DespawnCommitTick`. Mirrors `PlayerMovementState` exactly. |
+| `DamageResolution.cs.proposed` **WRITTEN** | `Assets/Scripts/Simulation/DamageResolution.cs` | **G7.** `SplashTarget`, `SplashTargetSet` (fixed capacity, entity dedupe keeping the nearest collider, canonical §C6 order, select-then-sort overflow), `DamageOrdering.Compare`, `SplashAdmission` (friendly fire from `HealthState.Team`). Caller-owned storage — **F3**. Enumerator-only access, so canonical emission order is structural. 1 atom. |
+| `HealthState.cs.proposed` **WRITTEN — a MERGE, not a new file** | `Assets/Scripts/Simulation/HealthState.cs` | F21/R18: C5's `DeathTick` + `DespawnCommitTick` APPENDED after C3's landed `Current`/`Team`/`MaxHealthAtCapture`. **`ByteSize` 11 → 27**, schema 1 → 2. 2 atoms. |
 | `DeathCommitment.cs.proposed` | `Assets/Scripts/Simulation/DeathCommitment.cs` | Predicted death vs. committed despawn. The frontier invariant that makes death reversible, asserted rather than assumed. |
-| `ProjectileState.cs.proposed` | `Assets/Scripts/Simulation/ProjectileState.cs` | `ProjectileState` + codec (`ByteSize = 66`). Tick deadlines, not wall-clock. |
-| `ProjectileEventIdentity.cs.proposed` | `Assets/Scripts/Simulation/ProjectileEventIdentity.cs` | Derived (never allocated) spawn and impact identity: `PredictionId`, the §C5 server action stream, ordinal allocation bound to the canonical damage order. |
-| `ReplaySuppression.cs.proposed` | `Assets/Scripts/Simulation/ReplaySuppression.cs` | The §C5 four-layer admission table as one pure function, plus the layer-2b at-most-once ledger. |
+| `ProjectileState.cs.proposed` **WRITTEN** | `Assets/Scripts/Simulation/ProjectileState.cs` | `ProjectileState` + codec (**`ByteSize = 65`**, re-derived from the actual field set — the plan's 66 predated it). Tick deadlines, not wall-clock; millimetre quantization; derived bit-50 identity; rollback un-spawns via the landed lifecycle service. 5 atoms + a layout row. |
+| `ProjectileEventIdentity.cs.proposed` **WRITTEN — smaller than planned** | `Assets/Scripts/Simulation/ProjectileEventIdentity.cs` | Derived spawn/impact identity over LANDED C4 surface (`SimulationEventStream`, `ActionStreamId`, `EventOrdinalAllocator` already solve F15). 2 atoms + one caller rule. |
+| ~~`ReplaySuppression.cs.proposed`~~ **CANCELLED** | — | All four layers are already enforced by landed C4 code. Evidence: [`REPLAY_SUPPRESSION_VERDICT.md`](REPLAY_SUPPRESSION_VERDICT.md). 0 atoms. |
 
 ### `runtime/` — `Tarsiege.Runtime`
 

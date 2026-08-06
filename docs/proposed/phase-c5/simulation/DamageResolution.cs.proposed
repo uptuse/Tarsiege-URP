@@ -1,0 +1,323 @@
+// PROPOSED — target path: Assets/Scripts/Simulation/DamageResolution.cs
+// Owner: C5. New file. Not compiled.
+//
+// G7 — THE BUNDLE'S NAMED DELIVERABLE: splash damage that resolves in the same order on
+// every peer. Today `Explosion.Apply` (Runtime/Weapons/Explosion.cs:24) does this:
+//
+//     Physics.OverlapSphere(...)                  // backend order, undefined
+//     var targets = new Dictionary<Health, Entry>();   // hash order, undefined
+//     foreach (var kv in targets) { ... ApplyDamage ... }
+//
+// Two undefined orderings feeding a mutation. Two peers with identical inputs can kill a
+// different set of players with one grenade, and nothing reports it — the damage numbers
+// are right on both sides, only the ORDER differs, and order decides who dies first when
+// a chain reaction is involved. That is what makes this a determinism bug rather than a
+// physics bug, and it is why the fix is a canonical order rather than a tolerance.
+//
+// WHAT THIS FILE IS AND IS NOT
+//
+//   IS:    the pure selection + ordering + emission-order rules, over the (proposed)
+//          overlap query's results. Storage is CALLER-OWNED (F3).
+//   IS NOT: the damage arithmetic, the falloff curve, the LOS test, or the impulse. Those
+//          stay in Explosion.cs, which C5 edits in place (EXISTING_FILE_EDITS.md).
+//          Moving them here would make this a rewrite of live combat maths and the diff
+//          unreviewable — and the numbers are not the thing that is wrong.
+//
+// F3 — WHY STORAGE IS CALLER-OWNED, IN ONE SENTENCE: `Explosion.Apply` is RE-ENTRANT
+// through `Health.Died` -> `VehicleRoot.OnDied` -> a second explosion, so a static scratch
+// buffer would be corrupted mid-blast by the blast it triggered. A caller-owned
+// SplashTargetSet is a local; re-entry gets its own.
+
+using System;
+
+namespace Tarsiege.Simulation
+{
+    /// <summary>One selected splash target: what to damage, how far, and by which collider.</summary>
+    public readonly struct SplashTarget
+    {
+        /// <summary>The damageable ENTITY, never a component reference (§C8: object identity is not cross-process identity).</summary>
+        public readonly EntityId Entity;
+
+        /// <summary>The nearest collider on that entity, for the impulse origin and the LOS ray.</summary>
+        public readonly ulong ColliderId;
+
+        /// <summary>Quantized through the SAME quantizer the casts use. The primary sort key.</summary>
+        public readonly uint QuantizedDistance;
+
+        /// <summary>The victim's team, read from its captured <see cref="HealthState.Team"/>.</summary>
+        public readonly byte Team;
+
+        public SplashTarget(EntityId entity, ulong colliderId, uint quantizedDistance, byte team)
+        {
+            if (entity.Value == 0UL) throw new ArgumentOutOfRangeException(nameof(entity));
+            if (colliderId == 0UL) throw new ArgumentOutOfRangeException(nameof(colliderId));
+            Entity = entity;
+            ColliderId = colliderId;
+            QuantizedDistance = quantizedDistance;
+            Team = team;
+        }
+    }
+
+    /// <summary>
+    /// The §C6 comparator. Quantized distance ascending, then stable collider id ascending.
+    ///
+    /// <para>Both keys already exist on <c>SimQueryHit</c>, so C5 invents no quantization
+    /// and cannot disagree with C2's <c>SimQueryOrdering</c>. The tie-break is not a
+    /// nicety: a symmetric pair of walls at equal quantized distance is the ORDINARY case
+    /// for splash, and without a stable secondary key those two targets swap order between
+    /// peers whenever the backend feels like it.</para>
+    /// </summary>
+    public static class DamageOrdering
+    {
+        public static int Compare(in SplashTarget left, in SplashTarget right)
+        {
+            if (left.QuantizedDistance != right.QuantizedDistance)
+                return left.QuantizedDistance < right.QuantizedDistance ? -1 : 1;
+            if (left.ColliderId != right.ColliderId)
+                return left.ColliderId < right.ColliderId ? -1 : 1;
+            // Entity last: two colliders can share neither id nor entity, so reaching here
+            // means the same collider twice, which the dedupe below has already prevented.
+            if (left.Entity.Value != right.Entity.Value)
+                return left.Entity.Value < right.Entity.Value ? -1 : 1;
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// The selected, deduplicated, canonically ordered target set for one blast.
+    ///
+    /// <para><b>Caller-owned</b> (F3). Construct one per blast, on the stack of the caller
+    /// that is applying it.</para>
+    ///
+    /// <para><b>Dedupe keeps the NEAREST collider per entity.</b> A player is several
+    /// colliders; taking the first one the backend reports would make falloff depend on
+    /// backend order, which is the bug wearing a different hat.</para>
+    ///
+    /// <para><b>Overflow is select-then-sort</b>, never first-k-seen: an insert past
+    /// capacity evicts the canonically LARGEST retained element if the newcomer is
+    /// smaller, so the retained set is always the k canonically-smallest. Truncating by
+    /// arrival order would make an overflowing blast peer-dependent — the exact failure
+    /// G7 exists to remove, reintroduced at the capacity boundary.</para>
+    /// </summary>
+    public sealed class SplashTargetSet
+    {
+        /// <summary>
+        /// 32. Bound chosen so <c>perActionOrdinal</c> (ushort, +1 for the impact event)
+        /// cannot wrap — see ProjectileEventIdentity. A larger blast is possible in
+        /// principle; it overflows deterministically and reports, rather than silently
+        /// widening a protocol bound.
+        /// </summary>
+        public const int DefaultCapacity = 32;
+
+        [SimField(SimFieldClass.TickScratch)] readonly SplashTarget[] _targets;
+        [SimField(SimFieldClass.TickScratch)] int _count;
+        [SimField(SimFieldClass.TickScratch)] int _overflowCount;
+
+        public SplashTargetSet(int capacity = DefaultCapacity)
+        {
+            if (capacity < 1) throw new ArgumentOutOfRangeException(nameof(capacity));
+            _targets = new SplashTarget[capacity];
+        }
+
+        public int Count => _count;
+        public int Capacity => _targets.Length;
+
+        /// <summary>Targets that did not fit. Non-zero means the blast was clipped — a metric, never a silence.</summary>
+        public int OverflowCount => _overflowCount;
+
+        public void Clear()
+        {
+            _count = 0;
+            _overflowCount = 0;
+        }
+
+        /// <summary>
+        /// Insert, dedupe by entity (keeping the nearer collider), and keep the array in
+        /// canonical order at all times. Returns false when the target was dropped by
+        /// overflow — which the caller counts, never ignores.
+        /// </summary>
+        public bool Insert(in SplashTarget candidate)
+        {
+            for (int i = 0; i < _count; i++)
+            {
+                if (_targets[i].Entity.Value != candidate.Entity.Value) continue;
+
+                // Same entity: keep the canonically smaller of the two colliders. Using
+                // the comparator rather than distance alone means the tie-break decides
+                // ties here too, so dedupe and ordering can never disagree.
+                if (DamageOrdering.Compare(candidate, _targets[i]) < 0)
+                {
+                    RemoveAt(i);
+                    break;
+                }
+                return true;   // already hold the better collider for this entity
+            }
+
+            if (_count == _targets.Length)
+            {
+                if (DamageOrdering.Compare(candidate, _targets[_count - 1]) >= 0)
+                {
+                    _overflowCount++;
+                    return false;
+                }
+                RemoveAt(_count - 1);      // evict the canonically largest
+                _overflowCount++;
+            }
+
+            int insertAt = _count;
+            for (int i = 0; i < _count; i++)
+            {
+                if (DamageOrdering.Compare(candidate, _targets[i]) >= 0) continue;
+                insertAt = i;
+                break;
+            }
+            for (int i = _count; i > insertAt; i--) _targets[i] = _targets[i - 1];
+            _targets[insertAt] = candidate;
+            _count++;
+            return true;
+        }
+
+        void RemoveAt(int index)
+        {
+            for (int i = index; i < _count - 1; i++) _targets[i] = _targets[i + 1];
+            _count--;
+        }
+
+        /// <summary>
+        /// THE ONLY WAY OUT. There is no indexer and no ToArray, deliberately: the caller
+        /// rule "splash damage MUST be emitted in canonical order, one pass" becomes
+        /// structural rather than a comment somebody can forget. Emitting out of order
+        /// would require writing different code, not just different order of calls.
+        ///
+        /// <para>The ordinal a target receives IS its index in this walk, +1 (0 belongs to
+        /// the impact event). That is what binds the event identity to this ordering and
+        /// removes any need for a counter (F15) — and it is exactly what the landed
+        /// <c>EventOrdinalAllocator</c> hands out, provided the walk is the only emitter
+        /// for that (source, action) in the tick.</para>
+        /// </summary>
+        public Enumerator GetEnumerator() => new Enumerator(this);
+
+        public struct Enumerator
+        {
+            readonly SplashTargetSet _set;
+            int _index;
+
+            internal Enumerator(SplashTargetSet set)
+            {
+                _set = set;
+                _index = -1;
+            }
+
+            public SplashTarget Current => _set._targets[_index];
+
+            /// <summary>The ordinal for the CURRENT target: index + 1.</summary>
+            public ushort Ordinal => (ushort)(_index + 1);
+
+            public bool MoveNext() => ++_index < _set._count;
+        }
+    }
+
+    /// <summary>
+    /// Whether a splash target may be damaged by this blast. Pure, and separated from the
+    /// set so the friendly-fire rule is one readable predicate rather than a condition
+    /// buried in an insert loop.
+    /// </summary>
+    public static class SplashAdmission
+    {
+        /// <summary>
+        /// §C6 friendly fire, decided from CAPTURED state.
+        ///
+        /// <para><paramref name="victimTeam"/> comes from <see cref="HealthState.Team"/> —
+        /// the field the F21 merge kept precisely because this path reads it. Reading a
+        /// live component's `team` here instead would make the decision depend on a Unity
+        /// object at damage time rather than on captured state at tick time, and a rollback
+        /// that restored a different team would not re-decide it.</para>
+        ///
+        /// <para>Neutral (0) is damageable by everyone: it is the authored default for
+        /// world objects, not an alliance.</para>
+        /// </summary>
+        public static bool Admits(byte attackerTeam, byte victimTeam, bool selfInflicted)
+        {
+            if (selfInflicted) return true;                 // you may always hurt yourself
+            if (victimTeam == 0 || attackerTeam == 0) return true;
+            return attackerTeam != victimTeam;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------
+// HOW THIS COMPOSES WITH THE LANDED MACHINERY — the part R20 asked to be explicit about
+//
+// 1. ACQUISITION. Explosion.Apply calls ISimWorldQuery.OverlapSphere (proposed, see
+//    ISIMWORLDQUERY_OVERLAP.md) into a caller buffer. Every SimQueryHit already carries
+//    QuantizedDistance and ColliderId; the entity comes from the collider registry. One
+//    Insert per hit. `OverlapSphere` already returns sorted, so Insert's ordered-insert is
+//    doing dedupe and overflow work, not re-sorting.
+//
+// 2. APPLICATION (layer 1). Walk the enumerator once. Per target, in order:
+//       falloff -> LOS -> SplashAdmission.Admits -> Health.ApplyDamage -> impulse
+//    unchanged from today's arithmetic. This is a DeterministicMutation: it always runs,
+//    on replay too, and it emits NO event of its own — the landed router REJECTS a layer-1
+//    emit by name ("layer 1 is a mutation, not an event"), which is the correct answer.
+//
+// 3. RECORDING (layer 3). Still inside the same walk, per damaged target:
+//       key    = SimulationEventKeys.Create(source: projectile, tick, action, ordinal)
+//                where action = ProjectileEventIdentity.ImpactStream(launchSequence)
+//                and   ordinal = Enumerator.Ordinal  (index + 1)
+//       payload= SimulationEventPayloads.Encode(new DamageDealtPayload(
+//                    victim, hitX/Y/Z millimetres, amountCenti, lethal))
+//       router.Emit(new SimulationEvent(key, SimulationEventType.DamageDealt,
+//                                       SimulationEffectLayer.CommittedEffect, payload))
+//    Nothing new is invented: the payload struct, its quantization (millimetres, centi),
+//    its length const and its encoder are all LANDED C4 surface. C5 changes who encodes,
+//    not what the bytes mean.
+//
+//    A lethal blow additionally emits ObjectDestroyed with the VICTIM as the key's source
+//    (§4.3) and the attacker in the payload's AttackerValue. Getting that backwards makes
+//    two simultaneous kills by one shooter collide on one key and silently drop one.
+//
+// 4. COMMIT. CommittedEventLog.Record queues it; nothing commits during the tick.
+//    CommitAdapterSystem (SystemId 30, SimStage.CommitConfirmedEffects, landed) drains
+//    promoted events at the frontier and hands each to the ICommittedEventHandler
+//    registered for its EventType — which is where GameEvents.RaiseDamageDealt finally
+//    fires, on the presentation side, once, after confirmation. The registry walk that
+//    `Health.IsPlayerSourced` does today moves there with it and leaves the tick entirely.
+//
+// 5. THE REVERSIBILITY FRONTIER — predicted splash vs committed death.
+//
+//    Splash damage is PREDICTED. A client fires, resolves the blast locally, applies
+//    layer-1 damage, latches DeathTick on anything that reached zero, and shows blood.
+//    All of it rolls back: Current and DeathTick are SimState, restored by the adapter.
+//
+//    The DESPAWN does not. DeathCommitment.CanCommitDespawn is the gate, and it refuses
+//    any death whose tick is ahead of the confirmation frontier ("death.ahead_of_frontier").
+//    So the sequence at a mispredicted kill is:
+//
+//       tick N   client: damage applied, DeathTick = N latched, corpse shown  (layer 1+2b)
+//       tick N   client: DamageDealt/ObjectDestroyed RECORDED, not committed  (layer 3)
+//       ...      server disagrees; rollback to the last confirmed tick
+//       replay   damage re-applied from restored state; DeathTick re-derives or does not
+//       ...      CommittedEventLog.Promote refuses anything ahead of the frontier, so the
+//                kill feed never fired for the death that did not happen
+//
+//    The entity is still there to un-kill because nothing despawned it. That is the whole
+//    C5 claim, and DeathCommitment's RollbackCannotCrossACommittedDespawn asserts it
+//    rather than trusting this paragraph.
+//
+//    ONE HONEST GAP, worth a ruling: a predicted-then-rolled-back death still played its
+//    layer-2b cue (the explosion, the corpse flash). The cue ledger guarantees it played
+//    AT MOST ONCE — it does not un-play it. §C5 accepts that by design (a cue is
+//    speculative), but the visible consequence is a body that gets up again, and whether
+//    that is acceptable at demo quality is a design call, not a determinism one.
+//
+// PRE-DECLARED FINGERPRINT ATOMS
+//
+//   + const SplashTargetSet.DefaultCapacity=32
+//
+// ONE line. Everything else here is types and methods: SplashTarget, SplashTargetSet,
+// DamageOrdering, SplashAdmission and the enumerator declare no compile-time constant and
+// no protocol-visible enum member. Note that SplashTarget's field LAYOUT is invisible to
+// A2-006 unless R19's widening is extended to cover non-state structs — it is not a
+// serialized state struct, it never crosses the wire, and it therefore does not need a
+// layout row; recorded here so the ledger reviewer does not go looking for one.
+// ---------------------------------------------------------------------------------
