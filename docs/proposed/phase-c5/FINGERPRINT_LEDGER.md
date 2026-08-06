@@ -28,6 +28,11 @@ licenses each one.
    `Tools/session/apply-v5-history.sh`).
 5. Every proposal in this directory **ends with its pre-declared atom list**. Those lists
    are what an entry is checked against. A proposal with no atom list is not ready to land.
+6. **An entry may legitimately be EMPTY — and an empty entry carries MORE evidence, not
+   less.** See the expected-empty format below. Ruling **R22** establishes that the surface
+   is wire/schema-scoped: behaviour that both peers must agree on but that shares no NUMBER
+   between them is pinned by tests, not by the fingerprint. An empty diff is then correct
+   and must say so *in advance*, with its substitute evidence attached.
 
 ## How to produce an entry
 
@@ -79,7 +84,7 @@ can be checked against it at the v6 ritual.
 | 1b | `simulation/DeathCommitment.cs.proposed` | **0** — checkable against an EMPTY diff |
 | 1c | `simulation/ProjectileEventIdentity.cs.proposed` | **2** (`LowMask`, `ProjectileSalt`) |
 | 1d | ~~`ReplaySuppression`~~ | **0** — cancelled |
-| 2 | `ISIMWORLDQUERY_OVERLAP.md` | **possibly 0** — and that is a finding, not a relief; see that file's closing section |
+| 2 | `ISIMWORLDQUERY_OVERLAP.md` + the shared conformance suite | **0, BY DESIGN (R22)** — expected-empty entry with completeness proof + nonzero substitute pinning evidence; see that file §8 |
 | 3 | `simulation/DamageResolution.cs.proposed` | **1** (`SplashTargetSet.DefaultCapacity`) |
 | 5 | `simulation/ProjectileState.cs.proposed` | **5** + 13 layout lines (needs milestone 0 first) |
 
@@ -88,6 +93,46 @@ enough that an eleventh is worth stopping for, which is the property the ledger 
 to preserve.
 
 ---
+
+## Expected-empty entry format (R22)
+
+An entry whose fingerprint is IDENTICAL to the previous one is only acceptable when the
+proposal **pre-declared `NONE`** as its atom list. It then must carry, in place of a diff,
+the three things a diff would have given a reviewer:
+
+```
+## Entry N — <milestone> (<date>)
+
+| | |
+|---|---|
+| Milestone | plan §6 step <n> |
+| Commit | <sha> |
+| surface_fingerprint | <value>  — **IDENTICAL to entry N-1, EXPECTED-EMPTY BY DESIGN** |
+| Licensed by | <proposal file> §<n> + ruling R22 |
+| A2-006 findings | <n> — unchanged from entry N-1 |
+| Other seven rules | ZERO |
+
+### Surface diff vs entry N-1
+(empty — as pre-declared)
+
+### Why empty is correct here
+<one paragraph: what numeric value both peers share, and why this change adds none>
+
+### Compile-break completeness proof
+<grep output listing EVERY implementor/caller that had to change; generated at landing
+ time, never copied forward — something added since the proposal must appear here>
+
+### Substitute pinning evidence  (MUST be nonzero)
+<fixture names and case counts, with pass counts from the run>
+
+### Armed tripwire
+<the specific constant whose arrival would make this diff non-empty and fire R17's STOP>
+```
+
+**An expected-empty entry with no named substitute evidence is the hole, undocumented** —
+it is indistinguishable from a milestone that changed nothing and tested nothing. A zero
+case count in the evidence table fails the entry outright, for the same reason a
+zero-count test run is never a green: nothing was measured.
 
 ## Entry template — copy for each milestone
 

@@ -118,17 +118,125 @@ are separate and stay separate.
 ## 7. Pre-declared fingerprint atoms
 
 ```
-+ <the SimOverlapSphereQuery struct's field layout, IF R19 has widened the layout clause
-   to cover query structs — see LAYOUT_CLAUSE_WIDENING.md>
-+ <one interface member: not a const, not an enum member>
+NONE.
 ```
 
-**Expected fingerprint movement: possibly ZERO lines**, and that is a finding rather than
-a relief. The A2-006 surface is *every compile-time constant, every protocol-visible enum
-member, and `PlayerMovementState`'s field layout*. A new interface method and a new struct
-with no constants are **invisible to it**. So the single riskiest change in C5 — one that
-alters what every peer's splash sees — passes the protocol gate without moving a byte.
+**Expected fingerprint movement: ZERO lines. BY DESIGN, and now ruled.**
 
-That is the same hole R19 is fixing for the state structs, one layer out, and it should be
-priced in the same review: **either the layout clause covers query structs too, or C5
-records in the ledger that this milestone's zero-line diff is expected and why.**
+## 8. R22 — why zero is correct, and the four things that replace the gate
+
+**Ruling R22 (binding, option b):** the A2-006 surface stays **wire/schema-scoped** — a
+declared atom is *data both peers numerically share*. Widening it to query structs is
+**REJECTED**, on two grounds:
+
+1. **A schema gate cannot see behavioural drift.** The thing that would actually break a
+   match is an implementation resolving overlaps in a different order, not a struct
+   declaring different fields. A fingerprint over the struct would go green on the drift
+   that matters and red on renames that do not.
+2. **The behaviour lives outside the gate's root anyway.** `UnityPhysicsWorldQuery` and
+   `OfflineWorldQuery` are Runtime/SimulationUnity types; `sim_root` covers
+   `Assets/Scripts/Simulation`. Extending the clause would have produced **false coverage**
+   — the most expensive kind, because it retires the vigilance that was doing the real work.
+
+The **C2 test-pinned precedent is ratified**: query behaviour is pinned by tests, and it
+always has been (`SimQueryOrderingTests`, `UnityPhysicsWorldQueryTests`,
+`WorldQuerySharedSceneTests`, `OfflineWorldQueryTests`). C5 inherits that discipline rather
+than inventing a gate for it.
+
+So this milestone's ledger entry is **expected-empty**, and the four mechanisms below are
+what make that claim safe rather than convenient. All four are mandatory.
+
+### 8.1 The ledger entry: expected-empty, licensed, with its evidence attached
+
+The overlap milestone's `FINGERPRINT_LEDGER.md` entry must show the fingerprint
+**IDENTICAL** to the previous entry, marked *expected-empty BY DESIGN*, licensed by **§7 +
+R22**, and carrying two proofs that an empty diff cannot supply on its own:
+
+**(a) Compile-break completeness proof.** A grep listing every `ISimWorldQuery` implementor
+that gained the member. Nothing may be missing, because a missed implementor is a compile
+error, not a silent divergence — which is exactly why the completeness list is cheap
+evidence. At `951fec9` the set is:
+
+| Implementor | File | Kind |
+|---|---|---|
+| `UnityPhysicsWorldQuery` | `Assets/Scripts/SimulationUnity/UnityPhysicsWorldQuery.cs:20` | production |
+| `OfflineWorldQuery` | `Assets/Scripts/Runtime/AI/OfflineWorldQuery.cs:18` | production |
+| `C1UnavailableWorldQuery` | `Assets/Scripts/SimulationUnity/FailClosedSimCapabilities.cs:12` | fail-closed seam (the plan calls this "NullWorldQuery"; that name does not exist in the tree) |
+| `EmptyWorldQuery` | `Assets/Tests/PlayMode/C3AvatarAggregateReplayPlayModeTests.cs:20` | test double |
+| `FlatWorld` | `Assets/Tests/PlayMode/GroundProbeDerivedCachePlayModeTests.cs:13` | test double |
+| `NoopWorld` | `Assets/Tests/PlayMode/PhaseC1SimulationHostPlayModeTests.cs:20` | test double |
+| `NoopWorld` | `Assets/Tests/EditMode/SimulationDurabilityTests.cs:250` | test double |
+| `NoopWorld` | `Assets/Tests/EditMode/Simulation/PhaseC1SimulationHostTests.cs:20` | test double |
+
+Eight, three of them production. The entry regenerates this list at landing time rather
+than copying it — an implementor added between now and then must appear.
+
+**(b) Substitute pinning evidence, named and counted, nonzero.** *An expected-empty entry
+with no named substitute evidence is the hole, undocumented.* The entry states the
+conformance suite's fixture count and pass count, plus the inherited pins it extends:
+
+| Fixture | Cases today | Pins |
+|---|---:|---|
+| `SimQueryOrderingTests` | 5 | `TiedDistancesUseStableColliderId`, `ExactFullAndOutputOverflowAreDistinct`, `InvalidDistancesAreRejected` (×3 cases) |
+| `UnityPhysicsWorldQueryTests` | 2 | `ExactFullOutputOverflowAndSourceOverflowAreDistinct`, `PredictorFiltersServerOnly` |
+| `OfflineWorldQueryTests` | 4 | nearest-first with valid synthetic ids, result limit + overflow, ground-probe sphere shape, miss-is-zero |
+| `WorldQuerySharedSceneTests` | 1 | `SharedSceneOrderAndSphereInitialOverlapAreStable` — the initial-overlap pin §4 extends |
+
+**Zero is not an acceptable count in that table.** If the conformance suite reports no
+tests, the milestone has no evidence at all and the empty diff is meaningless — the same
+false green the test policy warns about ("a filter matching nothing reports 0 failed").
+
+### 8.2 The shared conformance suite — a mandatory C5 deliverable
+
+One **implementation-parameterized** fixture set, run against **every** production
+`ISimWorldQuery`. Not per-implementation copies: copies drift, and the drift is invisible
+precisely because each copy passes its own tests.
+
+Fixtures, each asserted identically for every implementation:
+
+| # | Fixture | Asserts |
+|---|---|---|
+| 1 | §C6 ordering | results ascend by `QuantizedDistance` |
+| 2 | **equal-quantized-distance tie** | two colliders at the same quantized distance order by `ColliderId` ascending — the ordinary case for splash, not a corner case |
+| 3 | containment | a collider containing the origin reports `QuantizedDistance == 0` and is ordered first; its normal is not read |
+| 4 | four result classes | `Exact`, `Full`, `OutputOverflow`, `SourceOverflow` are each producible and distinct |
+| 5 | **select-then-sort under `OutputOverflow`** | the retained set is the canonically-SMALLEST *k*, not the first *k* the backend reported — proven by seeding hits whose backend order is the reverse of canonical order |
+| 6 | unknown collider | still raises a **named** `SimWorldQueryException`, never a silent skip |
+
+`C1UnavailableWorldQuery` keeps its **pinned trivial contract** (fail-closed / empty), and
+that pin is part of the suite too — a fail-closed seam that silently starts answering is
+its own bug.
+
+> **A future implementation that cannot drop into this suite does not land.** That is the
+> rule the ruling buys with the rejected gate: a server-side or replay-side
+> `ISimWorldQuery` is conformant by construction or it is not merged.
+
+### 8.3 The v6 history row records a semantic fence
+
+`protocol-history.tsv` row 2 is the precedent for a note that carries meaning rather than
+a digest (it explains what the C2+C3+C4 freeze changed and why the golden moved). The v6
+row must state the fence in the same spirit:
+
+> *v6 peers resolve splash, deployable clearance and mine-trigger scans through the
+> deterministic overlap contract; v5 peers do not. The fingerprint does not encode this —
+> the contract is behavioural and pinned by the shared conformance suite — so the version
+> boundary is the only place a reader can learn it.*
+
+Without that sentence the history says v5 and v6 differ by a health-state layout and
+nothing else, which is true of the fingerprint and false about the game.
+
+### 8.4 The armed tripwire — what makes "expected-empty" falsifiable
+
+The overlap's **only numeric shared input is `SimulationConfig.DistanceQuantumMillimetres`**,
+and that constant is already fingerprint-visible (it is the sixth `SimulationConfig` field,
+landed at v2). Every other input to an overlap is local geometry.
+
+So: **if the extension ever needs its own quantum, radius bound, or result-limit constant,
+that constant lands in `Assets/Scripts/Simulation` and the ledger diff goes non-empty and
+unlicensed — and R17's STOP fires.** The expected-empty claim is therefore falsifiable by
+the very mechanism that would otherwise have waved it through, which is the property that
+makes it safe to assert at all.
+
+A reviewer checking this milestone should ask exactly one question: *did anything numeric
+that both peers must agree on enter the Simulation assembly?* If no, empty is right. If
+yes, the ledger already said so.

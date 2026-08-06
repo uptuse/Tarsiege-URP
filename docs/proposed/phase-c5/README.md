@@ -17,6 +17,15 @@
 > **2026-08-06 (second pass): the proposal set is COMPLETE.** `DamageResolution` (G7) and
 > `ProjectileState` are written. Every `.cs.proposed` file ends with its pre-declared
 > fingerprint atoms, which are what `FINGERPRINT_LEDGER.md` checks each milestone against.
+>
+> **2026-08-06 (R22 fold).** The frontier REJECTED widening the A2-006 surface to query
+> structs: the surface stays wire/schema-scoped, and query behaviour stays test-pinned
+> (the C2 precedent, ratified). Four mechanisms replace the gate that was not built, all
+> mandatory and all in [`ISIMWORLDQUERY_OVERLAP.md`](ISIMWORLDQUERY_OVERLAP.md) §8 — the
+> headline one being a **shared, implementation-parameterized conformance suite**, now a
+> first-class C5 deliverable: *a future `ISimWorldQuery` that cannot drop into it does not
+> land.* `FINGERPRINT_LEDGER.md` gained the expected-empty entry format that milestone
+> uses. R19's widening is unchanged and remains **state-structs-only**.
 **Scope rule for this directory:** everything under `docs/proposed/phase-c5/` and nothing outside it.
 No `Assets/`, `Tools/`, `.github/`, `Artifacts/` or pre-existing `docs/` file is touched by this work.
 
@@ -66,6 +75,13 @@ until then the `.proposed` suffix keeps it out of Unity's compilation and out of
 | `ProjectileState.cs.proposed` **WRITTEN** | `Assets/Scripts/Simulation/ProjectileState.cs` | `ProjectileState` + codec (**`ByteSize = 65`**, re-derived from the actual field set — the plan's 66 predated it). Tick deadlines, not wall-clock; millimetre quantization; derived bit-50 identity; rollback un-spawns via the landed lifecycle service. 5 atoms + a layout row. |
 | `ProjectileEventIdentity.cs.proposed` **WRITTEN — smaller than planned** | `Assets/Scripts/Simulation/ProjectileEventIdentity.cs` | Derived spawn/impact identity over LANDED C4 surface (`SimulationEventStream`, `ActionStreamId`, `EventOrdinalAllocator` already solve F15). 2 atoms + one caller rule. |
 | ~~`ReplaySuppression.cs.proposed`~~ **CANCELLED** | — | All four layers are already enforced by landed C4 code. Evidence: [`REPLAY_SUPPRESSION_VERDICT.md`](REPLAY_SUPPRESSION_VERDICT.md). 0 atoms. |
+
+### `tests/` — mandatory suites
+
+| File | Target path | Holds |
+|---|---|---|
+| `tests/HealthDeathRoundTripTests.cs.proposed` **WRITTEN** | `Assets/Tests/EditMode/Simulation/C5HealthDeathTests.cs` | The F21 round trip, registry-count assertion FIRST, plus `RollbackCannotCrossACommittedDespawn` — the bundle's premise as an assertion. |
+| **`ISimWorldQuery` shared conformance suite** — spec in [`ISIMWORLDQUERY_OVERLAP.md`](ISIMWORLDQUERY_OVERLAP.md) §8.2, written at the milestone | `Assets/Tests/EditMode/Simulation/` | **[R22] First-class deliverable, not optional.** One implementation-parameterized fixture set (six fixtures) run against EVERY production `ISimWorldQuery`. It is the substitute for the protocol gate the ruling declined to build, and it is what makes that milestone's expected-empty ledger entry mean something. Specified rather than pre-written because it is parameterized over an interface member that does not exist yet — writing it now would be a fork that goes stale the moment the signature settles. |
 
 ### `runtime/` — `Tarsiege.Runtime`
 

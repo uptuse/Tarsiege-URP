@@ -1896,6 +1896,56 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### C5 — R22 folded; package ready for adversarial review (2026-08-06, third pass)
+
+The frontier ruled on the query-visibility question this stretch raised. **R22, option b,
+binding: the A2-006 surface stays wire/schema-scoped — a declared atom is data both peers
+numerically share. Widening it to query structs is REJECTED.** Two grounds, one line each:
+
+- **A schema gate cannot see behavioural drift.** What breaks a match is an implementation
+  resolving overlaps in a different ORDER, not a struct declaring different fields; a
+  fingerprint over the struct goes green on the drift that matters.
+- **The behaviour lives outside the gate's root.** `UnityPhysicsWorldQuery` and
+  `OfflineWorldQuery` are Runtime/SimulationUnity; `sim_root` is
+  `Assets/Scripts/Simulation`. Widening would have bought **false coverage** — the
+  expensive kind, because it retires the vigilance doing the real work.
+
+The **C2 test-pinned precedent is ratified**, and four mandatory mechanisms replace the
+gate that was not built (all in `ISIMWORLDQUERY_OVERLAP.md` §8):
+
+1. **The overlap milestone's ledger entry is expected-EMPTY by design**, licensed by §7 +
+   R22, and must carry what a diff would have: a **compile-break completeness proof** (a
+   regenerated grep of every `ISimWorldQuery` implementor that gained the member — eight at
+   `951fec9`, three of them production) and **named, counted, NONZERO substitute pinning
+   evidence**. An expected-empty entry with no named evidence is the hole, undocumented.
+2. **A shared, implementation-parameterized conformance suite becomes a first-class C5
+   deliverable** — six fixtures (§C6 ordering; the equal-quantized-distance tie on
+   `ColliderId`; containment-distance-zero; the four result classes; **select-then-sort
+   proven under `OutputOverflow`** by seeding backend order as the reverse of canonical
+   order; unknown-collider still a named `SimWorldQueryException`) run against every
+   production implementation, with `C1UnavailableWorldQuery` keeping its pinned trivial
+   contract. **A future implementation that cannot drop into the suite does not land.**
+3. **The v6 history row records a semantic fence** (row-2 precedent for meaning-bearing
+   notes): v6 peers resolve splash, clearance and mine-trigger through the deterministic
+   overlap contract and v5 peers do not — the fingerprint cannot encode that, so the
+   version boundary is the only place a reader can learn it.
+4. **The tripwire is armed and the claim is falsifiable.** The overlap's only numeric
+   shared input is `SimulationConfig.DistanceQuantumMillimetres`, already
+   fingerprint-visible. If the extension ever needs its own quantum or bound constant, that
+   const lands in the Simulation assembly, the ledger diff goes non-empty and unlicensed,
+   and R17's STOP fires. A reviewer checks one question: did anything numeric both peers
+   must agree on enter `Assets/Scripts/Simulation`?
+
+`FINGERPRINT_LEDGER.md` gained the expected-empty entry format and its budget row for the
+overlap milestone now reads **0 BY DESIGN (R22)**. The plan's §6 step 2 and the README
+index both carry the conformance suite as a visible deliverable. **R19's widening is
+unchanged and remains state-structs-only.** One naming correction folded in passing: the
+plan's "NullWorldQuery" does not exist in the tree — the fail-closed seam is
+`C1UnavailableWorldQuery` (`FailClosedSimCapabilities.cs:12`).
+
+*State.* Docs only — no code, no suites, no commits, no `Assets/**` change this pass. The
+C5 package is complete and ready for adversarial review.
+
 ### C5 — proposal set COMPLETE (2026-08-06, second pass)
 
 `DamageResolution` and `ProjectileState` written; the C5 candidate directory now holds
