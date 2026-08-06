@@ -1337,6 +1337,61 @@ findings. Editor closed, no commits.
 *HOWTO unchanged on the death line* — deliberately. Respawn does not work end to end yet,
 so telling friends otherwise would be a lie in the one document they actually read.
 
+**MINE FATAL DIAGNOSED — cause (2): a SECOND, unmigrated deploy path. The C4 machinery
+works; R7 item 4 now closes POSITIVELY (2026-08-05). No code changed this stretch.**
+
+*The claim held up.* C4 checkpoint item 6's account of PACK deployables is accurate, and
+the ADR-0007 door engages exactly as designed. Proof
+(`Artifacts/deployable-identity-proof/pack-turret-registered.log`): offline session,
+`loadout pack=DeployTurret` → `pack` → a `Deployable | Clamp Turret` appears at
+`[929.1, 180.0, 931.8]` with no `Deployable spawn refused`; walking onto it produced
+
+    [SimQuery] dynamic ground contact: collider 4188951985 entity 1836194011978237
+               probe Player(Clone)
+
+with **ZERO `unknown collider` exceptions**. Decoded: collider `4188951985` has **bit 31
+SET** (lifecycle-derived, per `SimColliderIdSpace`), entity `1836194011978237` has **bit 50
+SET** (`SimulationSpawnedEntityIds.SpawnedNamespace`). A live ground query resolved a
+runtime-spawned dynamic collider onto the right entity through the registration door. Not
+wiring, not luck — the ids are the ones the design says they must be.
+
+***R7 item 4: CLOSED, POSITIVE.*** This is the per-hit evidence that has been owed since
+the frontier review: a simulation query resolving a hit on a lifecycle-registered dynamic
+collider, cited by id, with no fatal. The earlier negative reading is superseded — the
+dynamic path is sound where it is wired.
+
+*The true cause of the fatal — the bridge `mine` verb never touches `PackController`.*
+`PlayBridge` "mine" → `WeaponController.DropMine` → `DeployableWeaponDef.TryPlace` →
+plain `Object.Instantiate` of `Dep_Mine`. That is a WEAPON-placed deployable, a completely
+separate path from `PackController.Deploy`, which is the one that was migrated (it branches
+on `_entityLifecycle != null` and derives ids through
+`SimulationSpawnedEntityIds.DeriveDeployable`). So my earlier report that "pack deployables
+spawn through the legacy ObjectPool path" was WRONG and is corrected here: pack deployables
+are migrated; **weapon-placed deployables are not**, and they are the second half of C4 item
+6's own wording — "and direct `ObjectPool` lifecycle callers".
+
+*STOPPED, structurally, rather than fixed.* Making `DeployableWeaponDef` use the lifecycle
+is not a small engage-the-existing-machinery change, because the machinery is keyed on
+CONTENT IDENTITY the weapon path does not have: the backend can only spawn what its catalog
+holds, `PackDeployableCatalog` is keyed by PACK ids, and `Dep_Mine` belongs to a
+`DeployableWeaponDef` in the weapon id space. Wiring it demands a ruling on which id space a
+weapon-placed deployable's content occupies — an identity-space decision of exactly the kind
+ADR-0007 exists to make deliberately — plus threading owner entity, lifecycle, resolver and
+a deploy sequence into a ScriptableObject that currently has none of them (duplicating
+`PackController`'s state machine, or exposing a spawn service on it). Neither is a
+drive-by. **Handed back for the C4 item-6 completion pass with an identity ruling.**
+
+*Not fixed, so the guard rail stays:* the HOWTO warning is corrected rather than removed —
+thrown mines are the hazard, pack-placed deployables are fine. Satchel and sensor deploys
+were not separately exercised (same `PackController.Deploy` path as the proven turret;
+`SatchelPack`/`DeployPulseSensor`/`DeployMotionSensor`/`DeployInvStation` all carry
+`deployPrefabName` and go through the identical branch).
+
+*No code changed this stretch*, so the suite/ratchet/A2 state from the previous record
+stands unchanged and unretested by design: EditMode 460/429/30/1, PlayMode 54/51/3, A2 all
+eight zero, ratchet at the 2 pre-existing user-WIP findings. `C4DeployableIdentityTests` is
+inside that green EditMode set.
+
 *Named residuals.* A backend composed without a registry registers nothing and cannot
 tell that apart from having nothing to register. A collider destroyed under a live
 registration leaves an unreachable stale entry. The installer was added to the live
