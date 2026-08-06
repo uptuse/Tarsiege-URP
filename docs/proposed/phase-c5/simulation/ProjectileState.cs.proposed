@@ -94,6 +94,68 @@ namespace Tarsiege.Simulation
 
         public static ProjectileState Default => default;
 
+        /// <summary>
+        /// [C6] The launch factory. The tick conversion happens ONCE, HERE, and never
+        /// again — which is the whole reason this has a home instead of being a rule in a
+        /// document nobody applies.
+        ///
+        /// <para>A weapon authors its lifetime in SECONDS (a float on the content asset).
+        /// The simulation counts TICKS. Converting per-frame, or per-peer, is how two
+        /// peers disagree about the tick a rocket expires on: the float is content, the
+        /// tick is protocol, and the conversion is a rounding decision that must be made
+        /// exactly once and then be part of the captured state.</para>
+        ///
+        /// <para><b>Round half away from zero</b>, not banker's rounding and not truncation.
+        /// Truncation makes a 2.0 s fuse at 60 Hz expire one tick early after any float
+        /// representation error; banker's rounding makes the result depend on whether the
+        /// half-tick landed on an even boundary, which is a coin flip no reader expects.
+        /// Half-away is the arithmetic a human predicts from the authored number, and
+        /// predictability is the property that matters for content.</para>
+        /// </summary>
+        public static ProjectileState FromLaunch(
+            EntityId shooter,
+            ulong commandSequence,
+            ushort pelletIndex,
+            uint weaponContentId,
+            SimVec3 origin,
+            SimVec3 velocity,
+            SimTick spawnTick,
+            double lifetimeSeconds,
+            ushort tickRate)
+        {
+            if (tickRate == 0) throw new ArgumentOutOfRangeException(nameof(tickRate));
+
+            ulong expiry = 0UL;
+            if (lifetimeSeconds > 0d)
+            {
+                double ticks = lifetimeSeconds * tickRate;
+                // Round half away from zero, in integer arithmetic, with no Math.Round
+                // dependency: floor(x + 0.5) for the non-negative domain this has.
+                var whole = (ulong)(ticks + 0.5d);
+                if (whole == 0UL) whole = 1UL;      // a positive lifetime is never zero ticks
+                expiry = spawnTick.Value + whole;
+            }
+
+            return new ProjectileState
+            {
+                ShooterEntity = shooter.Value,
+                LaunchSequence = commandSequence,
+                PelletIndex = pelletIndex,
+                WeaponContentId = weaponContentId,
+                PositionXMillimetres = ToMillimetres(origin.X),
+                PositionYMillimetres = ToMillimetres(origin.Y),
+                PositionZMillimetres = ToMillimetres(origin.Z),
+                VelocityXMillimetresPerSecond = ToMillimetres(velocity.X),
+                VelocityYMillimetresPerSecond = ToMillimetres(velocity.Y),
+                VelocityZMillimetresPerSecond = ToMillimetres(velocity.Z),
+                SpawnTick = spawnTick.Value,
+                ExpiryTick = expiry,
+                ImpactResolved = false
+            };
+        }
+
+        static int ToMillimetres(float metres) => (int)(metres * 1000f + (metres >= 0f ? 0.5f : -0.5f));
+
         public StateValidationResult Validate()
         {
             if (ShooterEntity == 0UL)

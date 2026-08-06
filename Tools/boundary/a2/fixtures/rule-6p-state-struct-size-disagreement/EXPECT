@@ -1,0 +1,3 @@
+# A field joined a governed state struct and its codec's ByteSize did not move.
+# Caught by the per-struct packed-size arithmetic the R19 widening iterates.
+A2-006

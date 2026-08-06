@@ -4,7 +4,13 @@
 # config layout joined the surface definition. Nothing the fixture calls a protocol
 # moved; the surface simply grew a section. rule-6m-simconfig-restated-at-same-version
 # is the overlay that pins what a restatement is allowed to look like.
+#
+# Restated again 2026-08-06 (R19 / C5 milestone 0) when DemoHealthState joined the
+# fixture as a SECOND governed state struct. Same reason, same shape: the fixture's
+# surface grew a section, nothing it calls a protocol moved. The second struct exists so
+# rule-6p/6q/6r can plant violations in a struct the pre-widening gate did not govern at
+# all — with one governed struct those fixtures would only re-prove old behaviour.
 
 protocol_version	surface_fingerprint	golden_sha256	note
 
-1	7e573ea364d8a79f	4e6952067d7175cfff73656f25b7235fe61f641668f25e011c5fbf23c27f92f4	fixture baseline
+1	93aa8e3e101e76bb	f622ed04799df1ec9e15f81d0305f8313c68e61a89ccf8733686b333d550ff41	fixture baseline (restated: DemoHealthState joined the governed set)

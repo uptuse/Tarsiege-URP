@@ -58,6 +58,48 @@ press **MULTIPLAYER**: type the address and port into the two fields and press *
 come back as a recents list, so you type a friend's server once. The Terminal flags above
 do the same thing and are handy for a dedicated server that should start unattended.
 
+## Hosting from your own machine (the classic way)
+
+Unzip the download and you get two things side by side: **Tarsiege.app** and
+**Tarsiege Server.command**. Double-click the `.command` and you are hosting.
+
+A terminal window opens and prints your LAN address, the port, and where the log is going.
+**That window IS the server** — close it, or press Ctrl-C in it, and the server stops.
+Nothing keeps running in the background afterwards.
+
+Then start the game normally (double-click the app) and join your own address, or let
+friends join it.
+
+If you prefer a one-liner, it is the same thing:
+
+```
+Builds/Mac/Tarsiege.app/Contents/MacOS/Tarsiege -role=server -listen=0.0.0.0 -port=7979
+```
+
+**What this actually is, because it matters.** This starts a real **dedicated server**
+process on your Mac — the same program that runs on a rented Linux box, same flags, same
+architecture. It is *not* a "listen host" where one player's game also acts as everyone
+else's server; Tarsiege deliberately does not have one of those, because a player's frame
+rate should never be everyone's tick rate. So the only difference between hosting here and
+renting a VPS is which machine the process runs on.
+
+To appear in the in-game **SERVERS** list, set three things in a Terminal before launching
+(all optional — with none of them the server simply is not listed anywhere):
+
+```
+export TARSIEGE_REGISTRY_URL=http://YOUR.REGISTRY.IP:8080
+export TARSIEGE_PUBLIC_ADDRESS=203.0.113.10        # what friends dial — your public IP
+export TARSIEGE_SERVER_NAME="Jason's Server"
+open "Tarsiege Server.command"
+```
+
+`TARSIEGE_PORT` overrides the port if 7979 is busy.
+
+Friends on your own Wi-Fi can join immediately. **Friends elsewhere need UDP 7979
+forwarded to this Mac** — that is the next section, and the CGNAT caveat there applies
+exactly the same way. If port forwarding is not possible for you, the rented-server path
+below is the answer.
+
 ## Over the internet, option 1: forward a port on your router
 
 Play from your own Mac; friends connect to your home's public address.
@@ -159,6 +201,11 @@ ditto -c -k --sequesterRsrc --keepParent Builds/Mac/Tarsiege.app ~/Desktop/Tarsi
 
 Then share `Tarsiege.zip` via your cloud drive. The app is 2.6 GB on disk and the zip
 is about 1.0 GB, so it uploads faster than you expect.
+
+The zip built by the project (`Builds/Dist/Tarsiege-<commit>.zip`) already contains a
+folder holding **both** `Tarsiege.app` and `Tarsiege Server.command`, so anyone who
+unzips it can host without being sent a second file. Keep the two together — the
+launcher looks for the app beside itself and says so plainly if it has been moved.
 
 ## First launch on their Mac (important)
 

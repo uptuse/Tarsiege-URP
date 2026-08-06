@@ -81,7 +81,12 @@ namespace Tarsiege.Simulation
         /// muzzle — impact, splash, the deaths they cause.
         ///
         /// <para>The source entity is the PROJECTILE, not the shooter, and the sequence is
-        /// the launch command's, tagged <see cref="SimulationEventStream.ServerAction"/>.
+        /// the launch command's, tagged <see cref="SimulationEventStream.Projectile"/>.
+        /// C4 declared that member (=3) for exactly this case — "owned by a projectile
+        /// after launch; the launching command's identity is already spent" — so C5 uses
+        /// the purpose-built stream rather than folding projectiles into
+        /// <c>ServerAuthoritative</c> (=2), which is match rules, objectives and admin.
+        /// An earlier draft named a `ServerAction` member that does not exist.
         /// Two consequences worth stating because both are easy to get backwards:</para>
         /// <list type="bullet">
         /// <item>the shooter's own player-stream sequence stays free for the events the
@@ -98,48 +103,98 @@ namespace Tarsiege.Simulation
                     nameof(launchSequence),
                     "a zero sequence is the 'every server event is one key' defect " +
                     "SimulationEventStream exists to make unrepresentable");
-            return ActionStreamId.Create(SimulationEventStream.ServerAction, launchSequence);
+            return ActionStreamId.Create(SimulationEventStream.Projectile, launchSequence);
+        }
+
+        /// <summary>
+        /// A projectile's REQUEST sequence for the lifecycle service. It needs its own
+        /// salt and its own function — reusing
+        /// <see cref="SimulationSpawnedEntityIds.DeriveRequestSequence"/> (salt 1) would
+        /// COLLIDE: that function hashes (owner, sequence, tick), so a shooter whose
+        /// deploySequence happens to equal their commandSequence on the same tick derives
+        /// the identical request sequence for a mine and for a rocket. The lifecycle
+        /// service keys idempotence on the sequence ALONE, so the second request would be
+        /// swallowed as a duplicate and the rocket would never spawn.
+        /// </summary>
+        public static ulong DeriveRequestSequence(
+            EntityId shooter, ulong commandSequence, ushort pelletIndex, ulong tick)
+        {
+            if (shooter.Value == 0UL) throw new ArgumentOutOfRangeException(nameof(shooter));
+            if (commandSequence == 0UL) throw new ArgumentOutOfRangeException(nameof(commandSequence));
+
+            var builder = new StateHashBuilder();
+            builder.AppendByte(RequestSalt);
+            builder.AppendUInt64(shooter.Value);
+            builder.AppendUInt64(commandSequence);
+            builder.AppendUInt16(pelletIndex);
+            builder.AppendUInt64(tick);
+            ulong hashed = builder.Value;
+            return hashed == 0UL ? 1UL : hashed;
         }
 
         const ulong LowMask = SimulationSpawnedEntityIds.SpawnedNamespace - 1UL;
 
-        /// <summary>
-        /// 3. Distinct from SimulationSpawnedEntityIds' EntitySalt (2) and SequenceSalt
-        /// (1), so a projectile and a deployable from the same owner at the same sequence
-        /// cannot derive one id. Append-only: never renumber, never reuse.
-        /// </summary>
-        const byte ProjectileSalt = 3;
+        // THE SALT REGISTRY. Append-only, never renumbered, never reused — a salt is what
+        // keeps two derivations over the same (owner, sequence) inputs from landing on one
+        // value, so a duplicate here is an identity collision that looks like idempotence.
+        //
+        //   1  SimulationSpawnedEntityIds.SequenceSalt   deployable request sequence
+        //   2  SimulationSpawnedEntityIds.EntitySalt     deployable entity id
+        //   3  SceneAuthoredEntityIds.EntitySalt         scene-authored entity id   [LANDED]
+        //   4  ProjectileEventIdentity.ProjectileSalt    projectile entity id
+        //   5  ProjectileEventIdentity.RequestSalt       projectile request sequence
+        //
+        // An earlier draft claimed 3 was free and used it. It is not: SceneAuthoredEntityIds
+        // has held it since C2 (SceneAuthoredEntityIds.cs:34). The claim was checkable and
+        // was not checked, which is the only interesting thing about the mistake.
+
+        /// <summary>4 — see the salt registry above.</summary>
+        const byte ProjectileSalt = 4;
+
+        /// <summary>5 — see the salt registry above.</summary>
+        const byte RequestSalt = 5;
     }
 }
 
 // ---------------------------------------------------------------------------------
 // THE CALLER RULE — the part that is NOT code, and matters more than the code
 //
-// §4.3 wants splash damage's perActionOrdinal to be "the target's index in the canonical
-// damage order, +1". The landed EventOrdinalAllocator hands out ordinals SEQUENTIALLY per
-// (source, action). Those two agree on one condition and fail silently otherwise:
+// [C2, rewritten under review] THE ALLOCATOR IS THE ONLY SOURCE OF ORDINALS.
 //
-//   >>> splash damage events MUST be emitted in canonical §C6 order, one pass, no
-//   >>> interleaving with any other event from the same (source, action).
+// The landed EventOrdinalAllocator hands out ordinals sequentially per (source, action),
+// and its FIRST ordinal for a new (source, action) is 0 — a new slot writes Next = 1 and
+// returns 0 (SimulationEventKeys.cs, TryNext). So the emission contract for one impact is:
 //
-// Emit them in canonical order and the allocator's Nth call IS the Nth target — no second
-// mechanism, no derived-ordinal helper, no divergence between two ways of computing the
-// same number. Emit them in hit-detection order and every peer still gets ordinals, they
-// just get DIFFERENT ones, and the difference only shows up as a duplicate or missing
-// kill-feed line in a rollback. That is the worst failure shape available: correct-looking
-// locally, wrong across peers, invisible without a divergence harness.
+//   1. the IMPACT event is emitted FIRST, from (projectile, ImpactStream(launchSequence)),
+//      consuming ordinal 0;
+//   2. THEN the canonical target walk emits one damage event per target, each calling
+//      TryNext on the SAME (source, action) and receiving 1, 2, ... N in order.
 //
-// This rule belongs in DamageResolution's emit loop as an assertion, not a comment. The
-// proposed shape: SplashTargetSet exposes its targets ONLY through an enumerator that
+// That yields §4.3's intended numbering — impact 0, targets 1..N — with ONE mechanism.
+//
+// An earlier draft of this file and of DamageResolution said the ordinal "IS index + 1",
+// as if the walk computed it. Two sources for one number is the defect: they agree in
+// every test and disagree the first time anything else emits into the same action, and the
+// disagreement surfaces as a duplicate or missing kill-feed line after a rollback.
+//
+//   >>> Enumerator.Ordinal is DEMOTED to an assertion, never a source of truth:
+//   >>> Debug/test-level only, asserting allocator-ordinal == index + 1.
+//   >>> The value written into the key is always the allocator's.
+//
+// The canonical-order rule still holds and is still structural — splash damage MUST be
+// emitted in canonical §C6 order, one pass, no interleaving with any other event from the
+// same (source, action) — because that is what makes the allocator's sequence MEAN the
+// canonical order. SplashTargetSet exposes its targets only through an enumerator that
 // walks canonical order, so emitting out of order requires writing different code rather
 // than forgetting a convention.
 //
 // PRE-DECLARED FINGERPRINT ATOMS
 //
 //   + const ProjectileEventIdentity.LowMask=SimulationSpawnedEntityIds.SpawnedNamespace - 1UL
-//   + const ProjectileEventIdentity.ProjectileSalt=3
+//   + const ProjectileEventIdentity.ProjectileSalt=4
+//   + const ProjectileEventIdentity.RequestSalt=5
 //
-// Two lines. Note what is NOT here: no new enum member (SimulationEventStream.ServerAction
+// THREE lines (was two before review condition C4 added the request-sequence derivation). Note what is NOT here: no new enum member (SimulationEventStream.ServerAction
 // already exists and is already in the surface), no new codec, no new protocol constant.
 // The plan predicted "ServerStreamTag, MaxOrdinalsPerAction, SpawnOrdinalBits" — all three
 // turned out to be already-landed C4 surface, which is why this file is three constants

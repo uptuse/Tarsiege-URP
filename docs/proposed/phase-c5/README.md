@@ -81,6 +81,8 @@ until then the `.proposed` suffix keeps it out of Unity's compilation and out of
 | File | Target path | Holds |
 |---|---|---|
 | `tests/HealthDeathRoundTripTests.cs.proposed` **WRITTEN** | `Assets/Tests/EditMode/Simulation/C5HealthDeathTests.cs` | The F21 round trip, registry-count assertion FIRST, plus `RollbackCannotCrossACommittedDespawn` — the bundle's premise as an assertion. |
+| **[`PROJECTILE_COLLECTION_CAPTURE.md`](PROJECTILE_COLLECTION_CAPTURE.md)** — the §C10 contract-1 gap [C7] | `Assets/Scripts/Simulation/PackControllerState.cs` (v3→v4) | **Must exist before milestone 5.** Per-shooter aggregate (the `PackControllerState` precedent, argued against system-level), count-prefixed codec, §C6 EntityId-ascending capture/hash/iteration order, reconcile-before-counter-reset, its own layout-clause row. Names the orphaned-projectile window as bounded and accepted. |
+
 | **`ISimWorldQuery` shared conformance suite** — spec in [`ISIMWORLDQUERY_OVERLAP.md`](ISIMWORLDQUERY_OVERLAP.md) §8.2, written at the milestone | `Assets/Tests/EditMode/Simulation/` | **[R22] First-class deliverable, not optional.** One implementation-parameterized fixture set (six fixtures) run against EVERY production `ISimWorldQuery`. It is the substitute for the protocol gate the ruling declined to build, and it is what makes that milestone's expected-empty ledger entry mean something. Specified rather than pre-written because it is parameterized over an interface member that does not exist yet — writing it now would be a fork that goes stale the moment the signature settles. |
 
 ### `runtime/` — `Tarsiege.Runtime`

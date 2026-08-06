@@ -39,7 +39,18 @@ than its purpose**.
 
 ## The change
 
-Migrate the three keys to repeatable rows — one per governed struct:
+**[AMENDED 2026-08-06 — milestone 0 as landed.]** The row set below was the destination,
+not the first step. Milestone 0 ships the MECHANISM with **one row** — `PlayerMovementState`,
+the struct the three keys already named — because giving the other six rows immediately
+would fire the new golden-per-struct rule for six structs that have no golden vectors, and
+**appending goldens mid-bundle is forbidden**. Each struct joins the table in the milestone
+that changes it, together with its golden row at the v6 ritual: `HealthState` at 1a,
+`PackControllerState` and `ProjectileState` at 5. The consequence is the good one — milestone
+0's ledger entry is expected-EMPTY and the fingerprint did not move (`8f8bd817ce0cd718`
+before and after).
+
+Migrate the three keys to repeatable rows — one per governed struct, reaching this set
+over the bundle:
 
 ```
 # state_struct  <state type>            <codec type>                  <size const>
@@ -97,17 +108,18 @@ This lands **before** any C5 struct change, and it is the reason:
   ledger entry to cover them would show a large diff that is mostly *pre-existing* fields
   becoming visible — noise that hides exactly what the ledger exists to catch.
 
-**Its own fingerprint movement is expected and large**: bringing six landed structs into
-the layout clause adds every one of their field lines to `--print-surface` at once. That
-diff is legitimate, it is entirely additive, and it must be ledgered as **entry 1** with
-this document as its licence, with the note that no struct's CONTENT changed — only the
-gate's coverage of it.
+**[AMENDED] Its own fingerprint movement was ZERO**, not "expected and large". That
+prediction assumed all seven rows landed at once; with the one-row-at-a-time sequencing
+above, each struct's field lines enter the surface in the milestone that changes it, where
+they are a small licensed diff rather than one large one. Entry 1 records the empty diff
+and the reasoning.
 
 ## Pre-declared fingerprint atoms
 
 ```
-+ <every instance field of the six newly governed state structs, in declaration order,
-   with type and §C6 classification>
+NONE — at milestone 0.
 ```
 
-No const is added. No struct is edited. The diff is pure coverage.
+No const is added, no struct is edited, and the governed set does not change: the diff is
+empty. Each later milestone declares the field lines of the struct it brings into the
+clause, in its own proposal's atom list.

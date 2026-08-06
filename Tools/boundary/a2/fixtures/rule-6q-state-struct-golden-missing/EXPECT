@@ -1,0 +1,3 @@
+# A governed state struct with no golden vector row. Before R19 the golden-per-struct
+# rule existed for exactly one struct; this is the rule generalized.
+A2-006

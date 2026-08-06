@@ -54,7 +54,18 @@ fingerprint (A2-007) and the surface it belongs to (A2-006).
 | `rule-6n-simconfig-bumped-goldens-frozen` | the same field, the version bumped, goldens byte-identical | A2-006 |
 | `rule-7-zero-max-size` | `max_size_bytes` set to 0 | A2-006, A2-007 |
 | `rule-7b-fingerprint-hand-edited` | a well-formed fingerprint that is not the hash of the signature | A2-007 |
+| `rule-6p-state-struct-size-disagreement` | a field added to a governed struct, `ByteSize` untouched | A2-006 |
+| `rule-6q-state-struct-golden-missing` | a governed struct whose golden vector row is deleted | A2-006 |
+| `rule-6r-state-struct-field-reordered` | two fields swapped in a governed struct, size identical | A2-006 |
 | `rule-8-dirty-evidence-log` | a console log with an unallowlisted error | A2-008 |
+
+`rule-6p/6q/6r` plant their violations in **`DemoHealthState`**, a second governed state
+struct added to `valid/` for exactly this purpose (R19 / C5 milestone 0). With only
+`PlayerMovementState` governed they would have re-proved behaviour the pre-widening gate
+already had; the point of the widening is coverage of a struct that had none, so the
+fixtures must live in such a struct. `unable-13-state-struct-row-malformed` completes the
+set from the other side: a `state_struct` row the checker cannot read must be
+`RULE COULD NOT RUN` and must refuse to print a surface, never quietly govern less.
 
 `rule-7b` is the discriminating one. Its planted value is nonzero, lowercase, and
 sixteen digits — everything the rule used to check — and A2-006 must stay **silent** on

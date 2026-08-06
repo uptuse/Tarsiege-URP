@@ -1896,6 +1896,135 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### C5 review verdict APPLIED + MILESTONE 0 LANDED (2026-08-06, fourth pass)
+
+**Verdict: APPROVE WITH BINDING CONDITIONS (C1–C8).** Recorded here in full because a
+verdict that lives only in a chat message is a verdict the next executor cannot check.
+
+*The nine findings, and what each cost.* Three were factual errors in my proposals that a
+careful reader caught and I had not: **C1** named `SimulationEventStream.ServerAction`,
+which does not exist — the landed enum has `PlayerAction=1, ServerAuthoritative=2,
+Projectile=3, Environment=4`, and `Projectile` is purpose-built for exactly this case
+("owned by a projectile after launch; the launching command's identity is already spent").
+**C4** claimed salt 3 was free; `SceneAuthoredEntityIds.EntitySalt` has held it since C2,
+so `ProjectileSalt` becomes 4, and projectile REQUEST sequences get their own derivation at
+salt 5 — reusing the deployable salt-1 function collides whenever a shooter's
+`deploySequence` equals their `commandSequence` on the same tick, and the lifecycle service
+keys idempotence on the sequence alone, so the second request is swallowed and the rocket
+never spawns. **The fabricated quote**: `DeathCommitment.cs.proposed` attributed a sentence
+to a comment in the landed `Health.cs`; that comment is not there — the sentence is the
+migration plan's own §2.1 prose. The argument was sound and now stands as this proposal's
+own prescription, with the false attribution removed and named. A fabricated citation in a
+design document is worse than none, because it survives review by looking checked.
+
+*The three that were design errors rather than slips.* **C2**: two sources for one ordinal.
+The proposals said the splash ordinal "IS index + 1" while the landed `EventOrdinalAllocator`
+also hands out ordinals — they agree in every test and diverge the first time anything else
+emits into the same action. Rewritten to allocator-only: the impact event is emitted FIRST
+and consumes ordinal 0 (the landed allocator's first ordinal for a new slot IS 0 — it writes
+`Next = 1` and returns 0), then the canonical target walk receives 1..N; `Enumerator.Ordinal`
+is demoted to `ExpectedOrdinal`, a Debug/test assertion, never written into a key. Both
+contradicting passages now agree. **C5**: the reversibility story was true about the entity
+and false about the event. `CommittedEventLog.Promote()` is purely time-gated
+(`Key.Tick > _frontier` and nothing else), the log is not rolled back, and **no eviction API
+exists** — so a mispredicted death's `ObjectDestroyed` promotes anyway when the frontier
+passes and the kill feed fires for a death that did not happen. Latent today (nothing
+mispredicts under server authority) and recorded as a **named D-prediction precondition**
+with two candidate mechanisms — pending-event eviction over the rolled-back range, or
+authority-only layer-3 recording — plus a board acceptance-queue row. C5 changes no code for
+it, deliberately. **C7**: `ProjectileState` captures one projectile and nothing captured the
+SET, which is the §C10 contract-1 gap. New proposal `PROJECTILE_COLLECTION_CAPTURE.md`:
+per-shooter aggregate on the `PackControllerState` precedent (argued against system-level in
+three points and one honest cost — an orphaned projectile whose shooter disconnected is
+outside the capture contract, bounded by its own `ExpiryTick` against a 16-tick rollback
+window, named and accepted), count-prefixed codec, §C6 EntityId-ascending capture/hash/tick
+order, reconcile-before-counter-reset, its own layout row.
+
+*The two bookkeeping conditions.* **C3**: milestone 1a's atom list gains the two LAYOUT
+lines (`DeathTick`, `DespawnCommitTick`) that appear once the struct has its R19 row — four
+lines, not two, or the ledger diff would exceed its own declaration. **C8**: ledger budget
+rows for milestones 4, 6 and 7, all pre-declared expected-zero, with milestone 6's noting
+that the v6 history row must record the **RNG stream reassignment** (which stream a decision
+draws from moves; `DeterministicRng.AlgorithmVersion` does not, so the fingerprint cannot
+show it). **C6** reconciled three names: `DerivePrediction` not `SpawnPrediction`,
+`C1UnavailableWorldQuery` not `NullWorldQuery`/`NullSimCapabilities.cs`, and the good
+once-at-launch tick-conversion rule finally has a home — `ProjectileState.FromLaunch`, with
+round-half-away-from-zero argued against truncation (a 2.0 s fuse expiring a tick early) and
+banker's rounding (a coin flip no reader predicts).
+
+*Verified-sound and carried forward unchanged:* the F21 merge shape, the caller-owned splash
+storage (F3), select-then-sort overflow, `DeathCommitment`'s frontier predicate, the
+expected-empty ledger format, and the R22 conformance suite. **`DespawnCommitTick` was
+flagged PLAUSIBLE rather than proven** — it is sound for the rollback question it answers,
+and D's correction-magnitude gates will be the thing that actually exercises it. **F6 is
+ratified into C5's owned-file list** (`ProjectileWeaponDef.cs`), closing the ownership gap
+the plan had left open. **The 2b-cue artefact is ruled ACCEPTABLE**: a predicted death that
+rolls back leaves a body that gets up, and at-most-once is not un-play; that is a
+presentation cost, not a determinism one.
+
+**MILESTONE 0 — THE LAYOUT-CLAUSE WIDENING, LANDED.** `config.tsv`'s three single-valued
+`movement_*` keys are now a repeatable `state_struct` table, and
+`check-simulation-boundary.sh` iterates it for layout emission, packed-size arithmetic and
+a NEW golden-row-per-struct rule. **The initial table has ONE row** — `PlayerMovementState`,
+the struct those keys already named — because rows for the other six landed structs would
+fire the new golden rule against structs with no golden vectors, and appending goldens
+mid-bundle is forbidden. Each joins in the milestone that changes it, with its golden at
+v6. That sequencing is a correction to `LAYOUT_CLAUSE_WIDENING.md`, which had listed all
+seven rows at once and predicted a large diff; the document is amended and the actual
+result is better — **the fingerprint did not move at all**.
+
+*Fixtures, each proven RED before the implementation was trusted.* `rule-6p` (field added,
+`ByteSize` untouched) → exit 1, *"DemoHealthState packs to 20 bytes but
+DemoHealthStateCodec.ByteSize is 12"*. `rule-6q` (golden row deleted) → exit 1, *"is a
+governed state struct with no golden vector row"*. `rule-6r` (two fields swapped, size
+identical) → exit 1, fingerprint moved. `unable-13` (two-column row) → **exit 2**, *"RULE
+COULD NOT RUN"*, and `--print-surface` refused with exit 2. All four then PASS.
+A **second governed struct (`DemoHealthState`) was added to the `valid/` fixture** so
+`rule-6p/6q/6r` plant their violations in a struct the pre-widening gate did not govern at
+all — with one governed struct they would only have re-proved old behaviour. That moved the
+FIXTURE's own surface, so its history was restated at the same unshipped version
+(`7e573ea3…` → `93aa8e3e…`) and `rule-6m`'s overlay regenerated the same way — the
+documented `rule-6m` pattern. **No file under `Tools/boundary/a2/golden/` and no row of the
+repo's `protocol-history.tsv` was touched.**
+
+*One real bug the fixtures caught mid-implementation*, worth recording because it is the
+argument for planting failures first: the malformed-row test was
+`awk '$1=="MALFORMED" { exit 0 } END { exit 1 }'` — awk's `exit` runs `END`, whose own
+`exit` overrides the status, so the test was silently always false. `unable-13` failed,
+which is the only reason it is known.
+
+*Gates.* `--self-test`: **45 exact-code cases, 0 failed** (was 41) and **38 assertions, 0
+failed**. Repo A2: **all eight rules ZERO**, fingerprint **`8f8bd817ce0cd718`** — identical
+before and after, as pre-declared. `tsv_lint` clean. Roslyn ratchet: the same 2 pre-existing
+user-WIP findings. **Ledger entry 1 appended** with the empty diff, the reasoning, the
+completeness evidence and the armed tripwire for entry 2.
+
+**No Unity suite was run, and that is a judgement I should state rather than leave implied:**
+zero files under `Assets/` changed this stretch, so nothing compiled moved and an EditMode
+run could only have re-measured the inherited red set. The real gates here are the boundary
+self-test and `tsv_lint`, and both are green above. If the coordinator would rather have the
+suite numbers anyway, it is a ten-minute editor boot and I will run it.
+
+**PART C — SELF-HOSTED SERVER LAUNCHER.** `Builds/Dist/Tarsiege Server.command`,
+double-clickable, bash 3.2-safe. It starts a REAL dedicated server (`-role=server
+-listen=0.0.0.0 -port=7979`) — the same process the VPS runs, not the design-forbidden
+listen host — and the terminal window IS the server: closing it or Ctrl-C stops it, which is
+the feature rather than a limitation. It resolves the `.app` relative to ITSELF (a
+double-clicked `.command` runs with the working directory set to `$HOME`, so every relative
+path would otherwise miss), refuses with a plain-English message when moved away from the
+app, `exec`s the game so signals reach it rather than orphaning a server behind a dead
+wrapper, and passes `-registryUrl / -serverId / -publicAddress / -serverName` through from
+`TARSIEGE_*` environment variables — **refusing to start when a registry URL is set without
+a public address**, because the process binds `0.0.0.0` and cannot invent what NAT presents.
+Verified live: the error path from `$HOME` (exit 2, correct message), and the happy path
+started the real server on port 7994 with the right argv and stopped cleanly on signal.
+The dist zip is rebuilt as `Builds/Dist/Tarsiege-989cc19.zip` (1 100 124 709 bytes, **810
+files**) carrying a folder with BOTH the app and the launcher; the stale `04f5286` zip is
+removed. HOWTO gains "Hosting from your own machine (the classic way)" with the not-a-listen-host
+framing, the env-var recipe and a cross-reference to port forwarding. Board records it as a
+shipping feature with the future **client-UI 'HOST GAME' button** (spawn the dedicated server
+as a child process and connect) named as D-era work, the `.command` being its alpha form.
+
 ### C5 — R22 folded; package ready for adversarial review (2026-08-06, third pass)
 
 The frontier ruled on the query-visibility question this stretch raised. **R22, option b,

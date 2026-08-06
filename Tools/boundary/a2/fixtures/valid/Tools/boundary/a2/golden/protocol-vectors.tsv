@@ -8,6 +8,7 @@ id	type	hex	inputs
 
 mv-default	PlayerMovementState	0000000000000000000000000000000000	default construction: all zero
 mv-moving	PlayerMovementState	0000c03f000010c0000070400000003f01	Position (1.5, -2.25, 3.75); Speed 0.5; Grounded
+dh-default	DemoHealthState	000000000000000000000000	default construction: all zero
 DemoOwnership.SubmitDemoRpc	ProtocolMessageSchema	fb0a87c48ea92ad4	rpc|DemoOwnership.SubmitDemoRpc|sendto=Server|delivery=Unreliable|params=uint;float
 DemoOwnership.AckDemoRpc	ProtocolMessageSchema	b860e9f226cb8ab1	rpc|DemoOwnership.AckDemoRpc|sendto=Owner|delivery=Reliable|params=uint
 SimulationConfig	SimulationConfigLayout	4493c672b963c412	simconfig|SimulationConfig|1:-:ushort:ProtocolVersion|2:-:ushort:TickRate|3:SimFieldClass.SimConfig:byte:MovementSubsteps|4:-:ulong:MatchSeed|5:-:IReadOnlyList<int>:TuningWeights

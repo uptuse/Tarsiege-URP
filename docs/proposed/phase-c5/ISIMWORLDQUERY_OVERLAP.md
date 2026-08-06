@@ -102,7 +102,7 @@ does not need one; the LOS check (F18) uses a separate raycast that has a real n
 |---|---|---|
 | `UnityPhysicsWorldQuery` (Runtime) | C2 | `Physics.OverlapSphereNonAlloc` into a reusable buffer, convert through `ConvertOrThrow` (so an unregistered collider is still a named `SimWorldQueryException`, not a silent skip), sort with `SimQueryOrdering`, apply the four-way result. |
 | `OfflineWorldQuery` (Runtime, AI/offline) | C2 | Same, so the offline sandbox and the session agree. |
-| `NullWorldQuery` (test/bootstrap seam) | C1 | Returns `Exact` with count 0. It must NOT throw: a fixture that never expected an overlap should not fail because C5 added one. |
+| `C1UnavailableWorldQuery` (fail-closed seam) | C1 | [C6 — the plan's "NullWorldQuery" does not exist; this is the landed type, `FailClosedSimCapabilities.cs:12`.] Keeps its pinned trivial contract. A fixture that never expected an overlap must not start failing because C5 added one. |
 | Test doubles in `Assets/Tests/**` | tests | Any hand-rolled `ISimWorldQuery` implementation gains the member. **This is the compile break** — it is worth grepping for implementors before writing a line. |
 
 ## 6. What this unblocks, and what it does not

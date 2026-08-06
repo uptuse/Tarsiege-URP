@@ -217,11 +217,18 @@ namespace Tarsiege.Simulation
 //     const HealthState.CurrentSchemaVersion=2
 //   ~ const HealthStateCodec.ByteSize=SimStateBytes.HeaderSize + 4 + 1 + 4
 //     const HealthStateCodec.ByteSize=SimStateBytes.HeaderSize + 4 + 1 + 4 + 8 + 8
+//   + field HealthState[4] SimState ulong DeathTick
+//   + field HealthState[5] SimState ulong DespawnCommitTick
 //
-// NO other line. In particular: no new const NAME is introduced by this file, the two
-// new fields are instance fields on a struct the layout clause does not currently cover
-// (see LAYOUT_CLAUSE_WIDENING.md — which is why R19 lands FIRST, so that these two
-// fields are inside the fingerprint rather than invisible to it), and
+// [C3] FOUR lines, not two. The last two appear the moment HealthState has a
+// `state_struct` row (R19's widening, milestone 0 mechanism + this milestone's row), and
+// they are the POINT of landing R19 first: without the row these two fields are invisible
+// to the fingerprint and could be reordered or retyped with no version bump. An earlier
+// draft declared only the two consts and described the layout lines in prose, which would
+// have made the ledger entry's diff larger than its own atom list — the exact shape of
+// unexplained line R17's STOP exists to catch.
+//
+// NO other line. No new const NAME is introduced by this file, and
 // HealthState.DiagnosticQuantum, HealthStateCodec.ComponentName are untouched.
 //
 // COMPANION EDITS THAT MUST LAND IN THE SAME COMMIT (not optional, not later):

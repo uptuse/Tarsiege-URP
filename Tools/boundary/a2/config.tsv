@@ -44,9 +44,23 @@ net_code_root	Assets/Scripts/Networking
 # --- A2-006: the protocol surface, named so the rule reads source rather than a copy.
 protocol_type	SimulationProtocol
 protocol_version_const	Version
-movement_state_type	PlayerMovementState
-movement_codec_type	PlayerMovementStateCodec
-movement_codec_size_const	ByteSize
+#
+# GOVERNED STATE STRUCTS — repeatable. Migrated 2026-08-06 from the three single-valued
+# movement_* keys (R19 / C5 milestone 0). Those keys named exactly ONE struct, so the
+# layout clause, the packed-size arithmetic and the golden-per-struct rule all applied to
+# PlayerMovementState and to nothing else — while six other landed state structs carried
+# no layout coverage at all and their codecs could drift from their fields in silence.
+#
+# Format, three tab-separated columns after the key:
+#   state_struct <TAB> <state type> <TAB> <codec type> <TAB> <size const>
+#
+# Order does not matter here: the checker sorts governed structs by state-type name before
+# emitting layout, so adding a row cannot reshuffle an existing struct's surface lines.
+#
+# A struct joins this table in the MILESTONE THAT CHANGES IT, together with its golden row
+# at the version ritual — not in bulk. Adding a struct here without a golden vector is an
+# A2-006 finding by design (rule 6q), and appending goldens mid-bundle is forbidden.
+state_struct	PlayerMovementState	PlayerMovementStateCodec	ByteSize
 
 # --- A2-007: sizing model. A declared maximum must cover the parameters actually on
 # the wire plus a fixed framing allowance, and must still fit inside one datagram.

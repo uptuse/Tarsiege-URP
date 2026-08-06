@@ -203,6 +203,22 @@ adversarial review seats and D-3/D-4 per the handoff's ratified routing.
    against 2 326 before. A2 surface fingerprint byte-identical (`8f8bd817ce0cd718`).
    **Still open on the gate:** the CTF grab over the network, and a real two-MACHINE
    playtest (everything so far is two processes on one box).
+   **2026-08-06 — SELF-HOSTED SERVER LAUNCHER (shipping feature, alpha form).**
+   `Builds/Dist/Tarsiege Server.command`: double-click and you are hosting a REAL
+   dedicated server on your own machine — same process, same flags, same architecture as
+   the VPS path, just local. Explicitly NOT the design-forbidden listen host (§C11): a
+   player's frame rate must never become everyone's tick rate. The terminal window is the
+   server and closing it stops the server; that lifecycle is the feature, not a
+   limitation. Resolves the .app relative to itself (a double-clicked .command runs from
+   `$HOME`), refuses clearly when moved away from the app, `exec`s so Ctrl-C reaches the
+   game rather than orphaning it, and passes `-registryUrl/-serverId/-publicAddress`
+   through from `TARSIEGE_*` env vars — refusing to start if a registry URL is set without
+   a public address, since the process cannot invent one. The dist zip now carries a
+   folder with the app AND the launcher (`Tarsiege-989cc19.zip`, 1.0 GB, 810 files).
+   **FUTURE (D-era or later): a 'HOST GAME' button in the client UI** that spawns the
+   dedicated server as a child process and connects to it — same architecture, no
+   terminal. The `.command` is the alpha form of exactly that feature and exists to prove
+   the shape works before it gets a button.
    **2026-08-06 — SERVER BROWSER: landed and live-verified.** Hosts advertise, friends
    click names. No second protocol was built: `Tools/services/registry/` already covered
    listing/heartbeat more strictly than the brief asked, so it grew a `--self-test`
@@ -303,6 +319,18 @@ adversarial review seats and D-3/D-4 per the handoff's ratified routing.
    `.cs.proposed` files the C5 README tables **do not exist** — writing them against the
    LANDED tree is the next move and costs no protocol version.
 5. **D ingress + B2/D prediction** (net feel; frontier escalation for D-3/D-4).
+   **ACCEPTANCE-QUEUE ROW — D-PREDICTION PRECONDITION (raised by the C5 review, condition
+   C5, 2026-08-06).** *Mispredicted layer-3 events promote anyway.* `CommittedEventLog.
+   Promote()` is purely time-gated (`Key.Tick > _frontier` and nothing else), the log is
+   not rolled back, and no eviction API exists — so a rollback discards a predicted DEATH
+   but not its recorded `ObjectDestroyed`, and the kill feed fires for a death that did not
+   happen once the frontier passes. Latent today (server-authoritative demo, nothing
+   mispredicts) and **must be closed before client prediction ships**. Two candidate
+   mechanisms: (a) pending-event eviction over the rolled-back tick range — the log gains
+   the API it lacks; or (b) authority-only layer-3 recording — a predicting client records
+   nothing at layer 3 and receives committed events instead. (b) is smaller and matches
+   §C5's reading of who owns a committed effect; (a) keeps client kill feeds responsive.
+   C5 changes no code for this by design.
 
 **Deferred (recorded, not cancelled):** step 5 player-field audit; full hash gating at
 connection approval (items 7/8 are its preconditions and travel with it); C6 analyzer

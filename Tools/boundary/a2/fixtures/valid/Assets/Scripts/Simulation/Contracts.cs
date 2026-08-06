@@ -136,6 +136,23 @@ namespace Tarsiege.Simulation
         public const int ByteSize = 17;
     }
 
+    /// A SECOND governed state struct. It exists so the layout-clause fixtures can plant a
+    /// violation in a struct the pre-R19 gate did not govern at all — which is the whole
+    /// capability the widening adds.
+    public struct DemoHealthState
+    {
+        public const ushort CurrentSchemaVersion = 1;
+
+        [SimField(SimFieldClass.SimState)] public float Current;
+        [SimField(SimFieldClass.SimState)] public ulong DeathTick;
+    }
+
+    public static class DemoHealthStateCodec
+    {
+        // 4 (float) + 8 (ulong) = 12.
+        public const int ByteSize = 12;
+    }
+
     public readonly struct SimTick
     {
         public readonly ulong Value;

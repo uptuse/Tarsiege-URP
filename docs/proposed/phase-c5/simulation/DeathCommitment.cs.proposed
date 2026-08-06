@@ -150,9 +150,13 @@ namespace Tarsiege.Simulation
 //   Current == 0, a partially repaired generator would clear its DeathTick at the first
 //   point of repair and the revive event would never fire.
 //
-//   The landed Health.cs comment on IsAlive says the same thing from the other side:
-//   "IsAlive stays Current > 0f. It must NOT become !IsDead" — the two predicates
-//   deliberately disagree during the repair window.
+//   THIS PROPOSAL THEREFORE PRESCRIBES: `IsAlive` stays `Current > 0f` and must NOT
+//   become `!IsDead`. The two predicates deliberately disagree during the repair window.
+//   (Stated as this document's own prescription. An earlier draft attributed it to a
+//   comment in the landed Health.cs; that comment does not exist there — the sentence is
+//   the migration plan's §2.1 prose. The argument stands on the code above it, which is
+//   real; the attribution did not, and a fabricated citation in a design document is
+//   worse than no citation because it survives review by looking checked.)
 //
 // So DeathTick is latched by the DEATH TRANSITION and cleared by the REVIVE TRANSITION,
 // and neither is a function of Current alone. Validate() rejecting the disagreement would

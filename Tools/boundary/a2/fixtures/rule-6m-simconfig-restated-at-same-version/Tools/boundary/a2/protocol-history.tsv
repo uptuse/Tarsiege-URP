@@ -23,4 +23,4 @@
 
 protocol_version	surface_fingerprint	golden_sha256	note
 
-1	9ac5a09d2ae1acba	79a01bcfad96217f2c6297d63b1d12c90b28a2925770dcc0a9ce9dedca75ca25	fixture baseline, restated at the same unshipped version for a sixth config field
+1	f38e4efacbaac880	2c6aca9d37e41676a1274ae844bdd01432bf8f2dc76fb11b7a67eab508d7c389	fixture baseline, restated at the same unshipped version for a sixth config field (and again for DemoHealthState joining the governed state structs, R19)

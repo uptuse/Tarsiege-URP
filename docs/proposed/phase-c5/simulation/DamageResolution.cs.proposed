@@ -189,11 +189,14 @@ namespace Tarsiege.Simulation
         /// structural rather than a comment somebody can forget. Emitting out of order
         /// would require writing different code, not just different order of calls.
         ///
-        /// <para>The ordinal a target receives IS its index in this walk, +1 (0 belongs to
-        /// the impact event). That is what binds the event identity to this ordering and
-        /// removes any need for a counter (F15) — and it is exactly what the landed
-        /// <c>EventOrdinalAllocator</c> hands out, provided the walk is the only emitter
-        /// for that (source, action) in the tick.</para>
+        /// <para>[C2] The ordinal a target receives comes from the landed
+        /// <c>EventOrdinalAllocator</c> and from nowhere else. The impact event is emitted
+        /// first and consumes ordinal 0; each target in this walk then calls
+        /// <c>TryNext</c> on the same (source, action) and receives 1..N. The walk's index
+        /// is NOT the ordinal — it is an assertion that the allocator and the order agree
+        /// (<c>Ordinal</c> below, Debug/test level only). Two sources for one number agree
+        /// in every test and disagree the first time anything else emits into the same
+        /// action.</para>
         /// </summary>
         public Enumerator GetEnumerator() => new Enumerator(this);
 
@@ -210,8 +213,14 @@ namespace Tarsiege.Simulation
 
             public SplashTarget Current => _set._targets[_index];
 
-            /// <summary>The ordinal for the CURRENT target: index + 1.</summary>
-            public ushort Ordinal => (ushort)(_index + 1);
+            /// <summary>
+            /// [C2] ASSERTION ONLY — never written into a key. The expected allocator
+            /// ordinal for the current target (index + 1, because the impact consumed 0).
+            /// Compare it against what <c>TryNext</c> returned, under Debug/test builds;
+            /// a mismatch means something else emitted into this action mid-walk, which
+            /// is the exact condition the canonical-order rule exists to forbid.
+            /// </summary>
+            public ushort ExpectedOrdinal => (ushort)(_index + 1);
 
             public bool MoveNext() => ++_index < _set._count;
         }
@@ -261,9 +270,14 @@ namespace Tarsiege.Simulation
 //    emit by name ("layer 1 is a mutation, not an event"), which is the correct answer.
 //
 // 3. RECORDING (layer 3). Still inside the same walk, per damaged target:
-//       key    = SimulationEventKeys.Create(source: projectile, tick, action, ordinal)
+//       [C2] ordinals come from the ALLOCATOR, in this order:
+//         a. emit the IMPACT event first from (projectile, ImpactStream(launchSequence)) —
+//            the allocator's first ordinal for a new (source, action) is 0;
+//         b. then, per target in the canonical walk, router.TryBeginEvent(...) -> TryNext
+//            returns 1..N.
+//       key    = SimulationEventKeys.Create(source: projectile, tick, action, allocatorOrdinal)
 //                where action = ProjectileEventIdentity.ImpactStream(launchSequence)
-//                and   ordinal = Enumerator.Ordinal  (index + 1)
+//       assert : allocatorOrdinal == Enumerator.ExpectedOrdinal   (Debug/test only)
 //       payload= SimulationEventPayloads.Encode(new DamageDealtPayload(
 //                    victim, hitX/Y/Z millimetres, amountCenti, lethal))
 //       router.Emit(new SimulationEvent(key, SimulationEventType.DamageDealt,
@@ -304,11 +318,37 @@ namespace Tarsiege.Simulation
 //    C5 claim, and DeathCommitment's RollbackCannotCrossACommittedDespawn asserts it
 //    rather than trusting this paragraph.
 //
-//    ONE HONEST GAP, worth a ruling: a predicted-then-rolled-back death still played its
-//    layer-2b cue (the explosion, the corpse flash). The cue ledger guarantees it played
-//    AT MOST ONCE — it does not un-play it. §C5 accepts that by design (a cue is
-//    speculative), but the visible consequence is a body that gets up again, and whether
-//    that is acceptable at demo quality is a design call, not a determinism one.
+//    [C5, CORRECTED UNDER REVIEW] THE PARAGRAPH ABOVE IS TRUE ABOUT THE ENTITY AND FALSE
+//    ABOUT THE EVENT. Read the landed CommittedEventLog before believing the happy version:
+//
+//      * Promote() is PURELY TIME-GATED. Its only test is `Key.Tick > _frontier -> skip`.
+//        It does not know a rollback happened.
+//      * The log is NOT rolled back. Nothing in the rollback path touches it.
+//      * THERE IS NO EVICTION API. Record / AdvanceFrontier / Trim / ResetToBaseline /
+//        Promote / TryDequeueCommitted / TryCommit — none of them removes a pending event
+//        over a rolled-back tick range.
+//
+//    Consequence, stated plainly: a mispredicted death records a layer-3 ObjectDestroyed
+//    at tick N; the rollback discards the DEATH but not the RECORD; when the frontier
+//    passes N the event promotes and the commit adapter fires the kill feed for a death
+//    that did not happen. "Never during replay" is enforced; "never for a tick that was
+//    replayed away" is not, and those are different claims.
+//
+//    C5 CHANGES NO CODE FOR THIS, deliberately. The demo posture is server-authoritative
+//    with no client prediction, so nothing mispredicts today and the defect is latent.
+//    The mechanism is named as a D-PREDICTION PRECONDITION (board acceptance queue), and
+//    it is one of two shapes:
+//      (a) pending-event eviction over the rolled-back range — the log gains the API it
+//          does not have, and rollback calls it; or
+//      (b) authority-only layer-3 recording — a predicting client records nothing at
+//          layer 3 and receives committed events from the server instead.
+//    (b) is smaller and matches §C5's reading of who owns a committed effect; (a) keeps
+//    client-side kill feeds responsive. Choosing between them is D's, not C5's.
+//
+//    ONE FURTHER GAP, ruled ACCEPTABLE by the review: a predicted-then-rolled-back death
+//    still played its layer-2b cue. The cue ledger guarantees at-most-once — it does not
+//    un-play. §C5 accepts that by design; the visible artefact is a body that gets up
+//    again, which is a presentation cost, not a determinism one.
 //
 // PRE-DECLARED FINGERPRINT ATOMS
 //

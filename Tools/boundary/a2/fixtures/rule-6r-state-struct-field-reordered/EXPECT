@@ -1,0 +1,4 @@
+# Two fields swapped in a governed state struct. Same size, same names, different
+# layout — and BEFORE R19 this struct had no layout coverage at all, so this fixture
+# fails against the pre-widening gate by staying silent.
+A2-006

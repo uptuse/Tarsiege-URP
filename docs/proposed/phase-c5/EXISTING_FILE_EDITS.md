@@ -69,7 +69,7 @@ Either way this is an A2-006 protocol-surface change — see
 
 | File | Bundle | Edit |
 |---|---|---|
-| `Assets/Scripts/SimulationUnity/NullSimCapabilities.cs` | C1 (does not exist yet) | `NullWorldQuery` implements the new members, returns 0 hits. |
+| `Assets/Scripts/SimulationUnity/FailClosedSimCapabilities.cs` | C1 (**LANDED**) | `C1UnavailableWorldQuery` implements the new members [C6 — neither `NullSimCapabilities.cs` nor `NullWorldQuery` exists in the tree]. It keeps its pinned fail-closed contract; see ISIMWORLDQUERY_OVERLAP.md §8.2. |
 | `Assets/Scripts/SimulationUnity/UnityPhysicsWorldQuery.cs` | C2 (does not exist yet) | `Physics.OverlapSphereNonAlloc` + closest-point distance; select-then-sort per C2's own failure mode (c). |
 
 Because neither file exists today, **the cheapest moment to do this is before C1 writes
@@ -261,7 +261,8 @@ is created.
 ```
 
 → `IEntityLifecycle` spawn carrying the `PredictionId` from
-`ProjectileEventIdentity.SpawnPrediction(shooterEntity, commandSequence, pelletIndex)`. Without this,
+`ProjectileEventIdentity.DerivePrediction(shooterEntity, commandSequence, pelletIndex)` [C6 — the
+proposal's name; an earlier draft here said `SpawnPrediction`, which exists nowhere]. Without this,
 C4's `PredictedArtifactRegistry` has nothing to merge and layer 2a is unreachable.
 
 **Anchor — `:78-87`, `AddComponent` on a pooled instance:**

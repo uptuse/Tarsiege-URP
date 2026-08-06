@@ -281,10 +281,34 @@ NET_CODE_ROOT="$ROOT/$(cfg net_code_root)"
 UNCLASSIFIED_MAX="$(cfg unclassified_content_max)"
 PROTOCOL_TYPE="$(cfg protocol_type)"
 PROTOCOL_VERSION_CONST="$(cfg protocol_version_const)"
-MOVEMENT_STATE_TYPE="$(cfg movement_state_type)"
 PROTOCOL_CONFIG_TYPE="$(cfg_opt protocol_config_type SimulationConfig)"
-MOVEMENT_CODEC_TYPE="$(cfg movement_codec_type)"
-MOVEMENT_CODEC_SIZE_CONST="$(cfg movement_codec_size_const)"
+
+# Governed state structs (R19). Repeatable rows, sorted by state-type name so the surface
+# is stable under row insertion. A malformed row is a could-not-run, never a skip: a gate
+# that quietly governs fewer structs than its table claims is worse than one that stops.
+GOVERNED_STRUCTS="$WORK/state-structs.tsv"
+awk -F'\t' '$1 == "state_struct" {
+        if (NF < 4 || $2 == "" || $3 == "" || $4 == "") { bad = bad sprintf("%s|", $0); next }
+        printf "%s\t%s\t%s\n", $2, $3, $4
+    }
+    END { if (bad != "") { printf "MALFORMED\t%s\t\n", bad } }' "$CFGDATA" \
+    | LC_ALL=C sort > "$GOVERNED_STRUCTS"
+
+# A malformed or absent row is `unable A2-006`, not a hard exit: it must reach the same
+# machinery every other broken A2-006 input reaches, so the run exits 2, the rule is
+# reported as COULD NOT RUN rather than as a pass, and --print-surface REFUSES. A gate
+# that governs fewer structs than its table claims, quietly, is the failure being avoided.
+# NOTE the flag rather than `exit 0` inside the block: awk's `exit` runs END, and an
+# END that exits overrides the status the block asked for. That gotcha silently turned
+# this test into "always false" once, which the unable-13 fixture caught.
+if awk -F'\t' '$1 == "MALFORMED" { bad = 1 } END { exit bad ? 0 : 1 }' "$GOVERNED_STRUCTS"; then
+    unable A2-006 "$(rel "$A2/config.tsv")" \
+        "a state_struct row is malformed; each needs four tab-separated columns (state_struct<TAB>state type<TAB>codec type<TAB>size const). The layout clause cannot be applied to a table it cannot read"
+    : > "$GOVERNED_STRUCTS"
+elif [ ! -s "$GOVERNED_STRUCTS" ]; then
+    unable A2-006 "$(rel "$A2/config.tsv")" \
+        "config.tsv declares no state_struct rows, so the layout clause would govern nothing and the surface would silently lose its state-struct section"
+fi
 RPC_FRAMING="$(cfg rpc_framing_allowance_bytes)"
 MSG_CEILING="$(cfg message_max_size_ceiling_bytes)"
 EVIDENCE_DEFAULT_LOG="$(cfg evidence_log)"
@@ -1528,8 +1552,11 @@ protocol_surface() {
     awk -F'\t' '$1 == "CONST" { printf "const %s.%s=%s\n", $4, $6, $7 }
                 $1 == "ENUM"  { printf "enumdecl %s:%s\n", $4, $5 }
                 $1 == "ENUMV" { printf "enumv %s.%s=%s\n", $4, $5, $6 }' "$RECORDS" | LC_ALL=C sort
-    awk -F'\t' -v t="$MOVEMENT_STATE_TYPE" \
-        '$1 == "FIELD" && $4 == t && $5 !~ /const/ { printf "field %s[%d] %s %s %s\n", t, ++i, $8, $6, $7 }' "$RECORDS"
+    while IFS=$'\t' read -r _st _ct _sc; do
+        [ -n "$_st" ] || continue
+        awk -F'\t' -v t="$_st" \
+            '$1 == "FIELD" && $4 == t && $5 !~ /const/ { printf "field %s[%d] %s %s %s\n", t, ++i, $8, $6, $7 }' "$RECORDS"
+    done < "$GOVERNED_STRUCTS"
     cat "$WORK/simcfg-surface.txt"
     cat "$WORK/msg-surface.txt"
 }
@@ -1557,27 +1584,42 @@ check_protocol_lock() {
         unable A2-006 "$(rel "$SIM_ROOT")" "$PROTOCOL_TYPE.$PROTOCOL_VERSION_CONST is not declared; the protocol version is unknown"
         return 0
     fi
-    _bytesize="$(const_value "$MOVEMENT_CODEC_TYPE" "$MOVEMENT_CODEC_SIZE_CONST")"
-    if [ -z "$_bytesize" ]; then
-        unable A2-006 "$(rel "$SIM_ROOT")" "$MOVEMENT_CODEC_TYPE.$MOVEMENT_CODEC_SIZE_CONST is not declared; the codec size is unknown"
-        return 0
-    fi
+    # Per governed struct (R19): the declared fields must add up to the declared byte
+    # size, and the struct must have a golden vector of its own. Adding a field and
+    # forgetting the codec is precisely what the first catches; a governed struct with no
+    # golden is a struct whose bytes nobody ever pinned.
+    : > "$WORK/struct-sizes.tsv"
+    while IFS=$'\t' read -r _st _ct _sc; do
+        [ -n "$_st" ] || continue
 
-    # The declared fields must add up to the declared byte size. Adding a field and
-    # forgetting the codec is precisely what this catches.
-    if [ -s "$WORK/sizes.tsv" ]; then
-        _types="$(awk -F'\t' -v t="$MOVEMENT_STATE_TYPE" \
-            '$1 == "FIELD" && $4 == t && $5 !~ /const/ { printf "%s;", $6 }' "$RECORDS")"
-        _packed="$(wire_size "$_types" struct)"
-        case "$_packed" in
-            ERR:*) emit A2-006 "$(rel "$SIM_ROOT")" 0 \
-                     "$MOVEMENT_STATE_TYPE has a field of type ${_packed#ERR:} with no declared size in codec-sizes.tsv" ;;
-            *) if [ "$_packed" -ne "$_bytesize" ]; then
-                   emit A2-006 "$(rel "$SIM_ROOT")" 0 \
-                       "$MOVEMENT_STATE_TYPE packs to $_packed bytes but $MOVEMENT_CODEC_TYPE.$MOVEMENT_CODEC_SIZE_CONST is $_bytesize — a field moved without the codec"
-               fi ;;
-        esac
-    fi
+        _bytesize="$(const_value "$_ct" "$_sc")"
+        if [ -z "$_bytesize" ]; then
+            unable A2-006 "$(rel "$SIM_ROOT")" "$_ct.$_sc is not declared; the codec size is unknown"
+            return 0
+        fi
+        printf '%s\t%s\t%s\t%s\n' "$_st" "$_ct" "$_sc" "$_bytesize" >> "$WORK/struct-sizes.tsv"
+
+        if [ -s "$WORK/sizes.tsv" ]; then
+            _types="$(awk -F'\t' -v t="$_st" \
+                '$1 == "FIELD" && $4 == t && $5 !~ /const/ { printf "%s;", $6 }' "$RECORDS")"
+            _packed="$(wire_size "$_types" struct)"
+            case "$_packed" in
+                ERR:*) emit A2-006 "$(rel "$SIM_ROOT")" 0 \
+                         "$_st has a field of type ${_packed#ERR:} with no declared size in codec-sizes.tsv" ;;
+                *) if [ "$_packed" -ne "$_bytesize" ]; then
+                       emit A2-006 "$(rel "$SIM_ROOT")" 0 \
+                           "$_st packs to $_packed bytes but $_ct.$_sc is $_bytesize — a field moved without the codec"
+                   fi ;;
+            esac
+        fi
+
+        # Golden row per governed struct. A struct may be governed and unpinned only for
+        # as long as nobody says it is governed.
+        if ! tsv_data "$_gold" | awk -F'\t' -v t="$_st" '$2 == t { found = 1 } END { exit found ? 0 : 1 }'; then
+            emit A2-006 "$(rel "$_gold")" 0 \
+                "$_st is a governed state struct with no golden vector row — every struct in config.tsv's state_struct table needs one"
+        fi
+    done < "$GOVERNED_STRUCTS"
 
     while IFS=$'\t' read -r id type hex inputs; do
         if [ -z "$id" ]; then continue; fi
@@ -1589,9 +1631,15 @@ check_protocol_lock() {
             emit A2-006 "$(rel "$_gold")" 0 "$id: odd number of hex digits"
             continue
         fi
-        if [ "$type" = "$MOVEMENT_STATE_TYPE" ] && [ $((_len / 2)) -ne "$_bytesize" ]; then
-            emit A2-006 "$(rel "$_gold")" 0 \
-                "$id: the vector is $((_len / 2)) bytes but $MOVEMENT_CODEC_TYPE.$MOVEMENT_CODEC_SIZE_CONST is $_bytesize — regenerate the goldens"
+        _row="$(awk -F'\t' -v t="$type" '$1 == t { print; exit }' "$WORK/struct-sizes.tsv")"
+        if [ -n "$_row" ]; then
+            _gct="$(printf '%s' "$_row" | cut -f2)"
+            _gsc="$(printf '%s' "$_row" | cut -f3)"
+            _gsz="$(printf '%s' "$_row" | cut -f4)"
+            if [ $((_len / 2)) -ne "$_gsz" ]; then
+                emit A2-006 "$(rel "$_gold")" 0 \
+                    "$id: the vector is $((_len / 2)) bytes but $_gct.$_gsc is $_gsz — regenerate the goldens"
+            fi
         fi
     done < <(tsv_data "$_gold")
 

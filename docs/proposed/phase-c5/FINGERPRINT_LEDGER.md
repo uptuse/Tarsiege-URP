@@ -80,17 +80,100 @@ can be checked against it at the v6 ritual.
 | Milestone (plan §6) | Proposal | Expected atoms |
 |---|---|---:|
 | 0 | `LAYOUT_CLAUSE_WIDENING.md` | every instance field of 6 landed state structs — large, additive, **pure coverage: no struct content changes** |
-| 1a | `simulation/HealthState.cs.proposed` | **2** (both CHANGED, not added: schema 1→2, ByteSize 11→27) |
+| 1a | `simulation/HealthState.cs.proposed` | **2 consts + 2 layout lines** — schema 1→2 and ByteSize 11→27 (both CHANGED, not added), plus `DeathTick` and `DespawnCommitTick` becoming visible once this struct has its R19 row [C3] |
 | 1b | `simulation/DeathCommitment.cs.proposed` | **0** — checkable against an EMPTY diff |
-| 1c | `simulation/ProjectileEventIdentity.cs.proposed` | **2** (`LowMask`, `ProjectileSalt`) |
+| 1c | `simulation/ProjectileEventIdentity.cs.proposed` | **3** (`LowMask`, `ProjectileSalt=4`, `RequestSalt=5`) [C4] |
 | 1d | ~~`ReplaySuppression`~~ | **0** — cancelled |
 | 2 | `ISIMWORLDQUERY_OVERLAP.md` + the shared conformance suite | **0, BY DESIGN (R22)** — expected-empty entry with completeness proof + nonzero substitute pinning evidence; see that file §8 |
 | 3 | `simulation/DamageResolution.cs.proposed` | **1** (`SplashTargetSet.DefaultCapacity`) |
-| 5 | `simulation/ProjectileState.cs.proposed` | **5** + 13 layout lines (needs milestone 0 first) |
+| 4 | `Health` split + `Destroy` deleted + adapter registration | **0, pre-declared** [C8] — Runtime edits only; `Assets/Scripts/Runtime/**` is outside the surface. Expected-empty entry format. |
+| 5 | `simulation/ProjectileState.cs.proposed` + `ProjectileCollectionState` | **5 + 13 layout lines** for `ProjectileState` (needs milestone 0 first), plus whatever `PROJECTILE_COLLECTION_CAPTURE.md` declares [C7] |
+| 6 | `HitscanWeaponDef`, `BeamWeaponDef` — tie-break + `RngStream` | **0, pre-declared** [C8] — Runtime edits only. **The v6 history row must record the RNG STREAM REASSIGNMENT**: which stream a decision draws from changes, the algorithm does not, and `DeterministicRng.AlgorithmVersion` therefore stays 1 — so the fingerprint cannot show it and the history note is the only place a reader learns it. |
+| 7 | the two recorded decisions (F1 `destroyOnDeath`, F17) | **0, pre-declared** [C8] — decisions recorded in the PR, no code. |
 
-Roughly **ten constant lines and two struct layouts** for the whole bundle. That is small
-enough that an eleventh is worth stopping for, which is the property the ledger is trying
-to preserve.
+Roughly **eleven constant lines and two struct layouts** for the whole bundle, with
+milestones 2, 4, 6 and 7 pre-declared expected-EMPTY. That is small enough that a twelfth
+is worth stopping for, which is the property the ledger is trying to preserve.
+
+---
+
+## Entry 1 — milestone 0: layout-clause widening (2026-08-06)
+
+| | |
+|---|---|
+| Milestone | plan §6 step 0 — R19 / review condition, `LAYOUT_CLAUSE_WIDENING.md` |
+| Commit | (uncommitted; tree at `989cc19` + this stretch) |
+| `surface_fingerprint` | **`8f8bd817ce0cd718`** — IDENTICAL to entry 0, **EXPECTED-EMPTY BY DESIGN** |
+| Licensed by | `LAYOUT_CLAUSE_WIDENING.md` + R19; expected-empty format per R22 |
+| A2-006 findings | **0** — the deferral is declared but has not yet been spent |
+| Other seven rules | ZERO |
+| `golden_sha256` | `29e73d5afc344cec30a24b103c93088abe226e1ecd45affb9a0d9d00c3068643` — unchanged, no golden was touched |
+
+### Surface diff vs entry 0
+
+(empty — as pre-declared)
+
+### Why empty is correct here
+
+The widening changed the MECHANISM, not the governed set. `config.tsv`'s three
+single-valued `movement_*` keys became a repeatable `state_struct` table, and the initial
+table has exactly one row — `PlayerMovementState`, the one struct those keys named. The
+checker now iterates rows for layout emission, packed-size arithmetic and
+golden-per-struct; with one row it iterates once and emits the identical bytes.
+
+**The six other landed state structs deliberately did NOT get rows.** Giving them rows
+would fire the new golden-per-struct rule for six structs that have no golden vectors,
+and appending goldens mid-bundle is forbidden. Each joins the table **in the milestone
+that changes it**, together with its golden row at the v6 ritual — `HealthState` at 1a,
+`PackControllerState` at 5, `ProjectileState` at 5. This is a correction to
+`LAYOUT_CLAUSE_WIDENING.md` §"The change", which listed all seven rows at once; the
+document has been amended.
+
+### Compile-break completeness proof
+
+Not applicable — no interface changed. The equivalent completeness evidence is the
+config-key migration: `grep -c 'movement_' Tools/boundary/a2/config.tsv` returns 0 outside
+comments, and `grep -n 'MOVEMENT_' Tools/check-simulation-boundary.sh` returns nothing.
+Both old names are gone; nothing reads a key that no longer exists.
+
+### Substitute pinning evidence (nonzero)
+
+`--self-test`: **45 exact-code cases, 0 failed** (was 41) and **38 assertions, 0 failed**.
+Four new fixtures, each **proven RED before the implementation was trusted**:
+
+| Fixture | Planted | Observed before the fix | After |
+|---|---|---|---|
+| `rule-6p-state-struct-size-disagreement` | a field added to `DemoHealthState`, `ByteSize` untouched | exit 1 — *"DemoHealthState packs to 20 bytes but DemoHealthStateCodec.ByteSize is 12 — a field moved without the codec"* | PASS, fires `[A2-006]` |
+| `rule-6q-state-struct-golden-missing` | the struct's golden row deleted | exit 1 — *"DemoHealthState is a governed state struct with no golden vector row"* | PASS, fires `[A2-006]` |
+| `rule-6r-state-struct-field-reordered` | two fields swapped, size identical | exit 1 — surface fingerprint moved `93aa8e3e…` → `309f7273…` | PASS, fires `[A2-006]` |
+| `unable-13-state-struct-row-malformed` | a two-column `state_struct` row | exit **2**, *"RULE COULD NOT RUN: a state_struct row is malformed…"*, and `--print-surface` exit 2 | PASS, could not run, surface refused |
+
+`rule-6r` is the one that proves the new capability rather than the old: it plants its
+violation in `DemoHealthState`, a **second** governed struct added to the `valid/` fixture
+for exactly this purpose. With one governed struct the fixture would only have re-proved
+what the pre-widening gate already caught.
+
+One real bug was caught by these fixtures during implementation and is worth recording:
+the malformed-row test used `awk '$1=="MALFORMED" { exit 0 } END { exit 1 }'`, and awk's
+`exit` runs `END`, whose own `exit` overrides the status — so the test was silently always
+false. `unable-13` failed, which is why it is known.
+
+### Collateral, and why it is honest
+
+Adding `DemoHealthState` to `valid/` moved the FIXTURE's own surface, so the fixture's
+`protocol-history.tsv` was restated at the same unshipped version (`7e573ea3…` →
+`93aa8e3e…`) and `rule-6m`'s overlay was regenerated the same way. That is the
+`rule-6m` pattern the fixture tree already documents — the surface grew a section, nothing
+the fixture calls a protocol moved. **No file under `Tools/boundary/a2/golden/` or the
+repo's own `protocol-history.tsv` was touched.**
+
+### Armed tripwire
+
+The next entry (milestone 1a, `HealthState`) must show **exactly four lines**: two changed
+consts and two new layout lines — and the layout lines only appear because that milestone
+adds `HealthState`'s `state_struct` row. If they do not appear, the row was forgotten and
+the two new fields are invisible to the fingerprint; if anything else appears, R17's STOP
+fires.
 
 ---
 
