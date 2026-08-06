@@ -184,10 +184,14 @@ adversarial review seats and D-3/D-4 per the handoff's ratified routing.
    network role skips local spawning by design). That respawn gap is a demo blocker on its
    own and is the recommended next item.
    **2026-08-05 update — two blockers now have names, both handed back:**
-   (a) *networked respawn* — the server half landed (`NetworkPlayerOwnership`, wire-free,
-   A2 eight-zero, fingerprint unchanged) and provably runs, but the owner never learns it
-   is alive because **`Health.Current` is not replicated**; finishing it requires a
-   NetworkVariable or message and is therefore a protocol event needing adversarial review.
+   (a) *networked respawn* — **2026-08-06: the owner half is staged as protocol v5.** A
+   server-write `NetworkVariable<float> _replicatedHealth` plus `Health.ApplyReplicated`
+   means the owner now sees real damage values, sees its revive (`alive:true hp:150` ~3 s
+   after death), and a late joiner sees true health rather than a default. Staged for one
+   keystroke via `apply-v5-history.sh` (this bump MOVES the goldens — a message has golden
+   representation). **Still open: the revived avatar does not respond to movement** even
+   though commands keep being accepted — a separate downstream bug, first suspects being the
+   applier's retired-entity route or a server component the death path disabled.
    (b) *WEAPON-placed deployables are unregistered colliders* — one bridge `mine` reproduces
    `SimWorldQueryException: unknown collider … Dep_Mine(Clone)` ×2 326 and a latched fatal
    (`Artifacts/deployable-collider-fatal/`). **CORRECTED 2026-08-05:** this is NOT the pack

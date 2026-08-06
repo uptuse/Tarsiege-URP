@@ -62,6 +62,25 @@ public byte ServerScenarioPhase { get; private set; }
         readonly NetworkVariable<double> _scenarioStartServerTime =
             new NetworkVariable<double>(-1d, NetworkVariableReadPermission.Everyone,
                                         NetworkVariableWritePermission.Server);
+
+        /// <summary>
+        /// DEMO SCAFFOLDING — superseded by D-6's baseline/state channel; delete with it
+        /// (that deletion is its own version bump, already scheduled).
+        ///
+        /// <para>The player's CURRENT health, server-write / everyone-read. It exists for
+        /// one reason: without it the server could revive a dead player and the owner would
+        /// never find out, so a networked death was permanent (measured 2026-08-05). It is a
+        /// PRESENTATION FEED per §C6 — the client displays the server's answer and nothing
+        /// in the simulation may read it.</para>
+        ///
+        /// <para>Scope is deliberately one float. <c>maxHealth</c> is NOT replicated (it is
+        /// armor content both peers already agree on through the content manifest), which
+        /// leaves one accepted residual: an armor change mid-life can briefly scale the
+        /// displayed fraction against a stale maximum. Energy is excluded entirely.</para>
+        /// </summary>
+        readonly NetworkVariable<float> _replicatedHealth =
+            new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone,
+                                       NetworkVariableWritePermission.Server);
 NetworkTransform _netTransform;
 
         static bool s_WarnedOwnerAuthority;
@@ -123,7 +142,17 @@ if (_motor != null) _motor.enabled = simulatesMovement;
 
             if (IsServer && _weapons != null) _weapons.Fired += OnAuthoritativeWeaponFired;
             if (IsServer && _avatar != null && _avatar.health != null)
+            {
                 _avatar.health.Died += OnServerAvatarDied;
+                // Seed before subscribing to Changed so a client joining later reads the
+                // CURRENT value rather than the constructor's zero — a late joiner seeing a
+                // full-health player who is actually nearly dead is the same class of lie
+                // this variable exists to end.
+                _replicatedHealth.Value = _avatar.health.Current;
+                _avatar.health.Changed += OnServerHealthChanged;
+            }
+            if (!IsServer)
+                _replicatedHealth.OnValueChanged += OnReplicatedHealthChanged;
 if (_weapons != null) _weapons.enabled = simulatesGameplay;
             if (_packs != null) _packs.enabled = simulatesGameplay;
 
@@ -456,6 +485,23 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
         /// ask early, ask twice, or ask on another player's behalf — the authority question
         /// is answered by there being nothing to authorise.</para>
         /// </summary>
+        /// <summary>Server: publish the authoritative value. Write side of the NV.</summary>
+        void OnServerHealthChanged(float current, float max)
+        {
+            if (!IsServer || !IsSpawned) return;
+            _replicatedHealth.Value = current;
+        }
+
+        /// <summary>
+        /// Client: display the server's answer. Gated on <c>!IsServer</c> so a host — which
+        /// is both — never feeds its own authoritative Health back into itself.
+        /// </summary>
+        void OnReplicatedHealthChanged(float previous, float current)
+        {
+            if (IsServer || _avatar == null || _avatar.health == null) return;
+            _avatar.health.ApplyReplicated(current);
+        }
+
         void OnServerAvatarDied(Health victim, DamageInfo info)
         {
             if (!IsServer || _serverRespawnPending) return;
@@ -534,7 +580,12 @@ void OnAuthoritativeWeaponFired(WeaponDefinition definition)
         {
             if (IsServer && _weapons != null) _weapons.Fired -= OnAuthoritativeWeaponFired;
             if (IsServer && _avatar != null && _avatar.health != null)
+            {
                 _avatar.health.Died -= OnServerAvatarDied;
+                _avatar.health.Changed -= OnServerHealthChanged;
+            }
+            if (!IsServer)
+                _replicatedHealth.OnValueChanged -= OnReplicatedHealthChanged;
             _serverRespawnPending = false;
             SimulationHostBootstrap bootstrap = SimulationHostBootstrap.Instance;
             if (bootstrap != null && bootstrap.IsSessionBound && _avatar != null)

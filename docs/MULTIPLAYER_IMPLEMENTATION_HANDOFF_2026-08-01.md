@@ -1392,6 +1392,78 @@ stands unchanged and unretested by design: EditMode 460/429/30/1, PlayMode 54/51
 eight zero, ratchet at the 2 pre-existing user-WIP findings. `C4DeployableIdentityTests` is
 inside that green EditMode set.
 
+**v5 HEALTH REPLICATION STAGED (R8–R11). Replication PROVEN end to end; respawn now
+reaches the owner; movement resume STILL BROKEN — one bug moved, not two (2026-08-06).**
+
+*Implemented (R8).* `NetworkVariable<float> _replicatedHealth` on `NetworkPlayerOwnership`
+— server-write / everyone-read, ReliableSequenced — carrying the loud DEMO SCAFFOLDING
+comment naming D-6 as its executioner. Server writes on `Health.Changed` (IsServer-gated,
+and SEEDED at `OnNetworkSpawn` before subscribing so a late joiner reads the current value,
+not the constructor's zero). Client reads via `OnValueChanged`, gated `!IsServer` so a host
+never feeds its own authority back to itself. New seam `Health.ApplyReplicated(float)`
+(Runtime): clamps, sets `Current`, fires `Changed`, and fires the **transitions** —
+`Died` crossing to zero, `Revived` crossing back — so every existing HUD/corpse/FX listener
+works unmodified. Its `DamageInfo` is deliberately `default`: a replicated number carries no
+attacker or direction and inventing them would be worse than saying nothing. Scope is one
+float; `maxHealth` is NOT replicated (armor content, already agreed through the manifest) —
+**accepted residual: an armor change mid-life can briefly scale the displayed fraction
+against a stale maximum.** Energy excluded. No sim-side reader exists and the asmdef ladder
+forbids one.
+
+*Protocol package (R10).* `protocol-messages.tsv` row 4 —
+`NetworkPlayerOwnership._replicatedHealth`, max 64, ReliableSequenced, fingerprint
+**`2da1dae27d5a3726`** taken from the checker's own derivation, never chosen. Version 4→5;
+pin test 4→5. B2_D §5 renumbered again (+1: D-0 now 5 → 6 … D-9 11 → 12) with the note that
+**this bump moves the goldens, unlike rows 3 and 4**, and that D-6 must budget a slot for
+DELETING this variable.
+
+*`Tools/session/apply-v5-history.sh`* mirrors v4 plus the golden step. Preconditions:
+`Version = 5`, the NV declaration, `Health.ApplyReplicated`, the messages row, the goldens
+NOT already carrying the member, pre-state golden sha
+`7ec064c4b13009f4c582f72c9a00c57fb8037ceb85f358239be7e12f4ff24d4c`, last history row `== 4`.
+It then derives the golden row **from `--print-surface` output at run time** (signature and
+fingerprint both from the tool that will later verify them), appends it, recomputes the
+digest, computes the v5 fingerprint via `--print-fingerprint`, appends the history row, and
+re-runs the full checker requiring A2-005 = 0 AND A2-006 = 0 or exit 1. No fingerprint and
+no post-state sha appear anywhere in the file. BASE_COMMIT `bc67f13`.
+`--check`: `{"verdict":"ready","protocol_version":5,"schema_fingerprint":"2da1dae27d5a3726",
+"pre_golden_sha256":"7ec064c4b13009…"}` exit 0. **Void proven** with a planted untracked
+file: `--check` and the apply path both exit 2, and the goldens AND history were
+byte-identical before and after (zero writes). The apply path was NOT run.
+
+*A2 shape — exactly the specified pre-append state.* Seven rules ZERO; **A2-006 = 2
+findings, both the expected ones**: "`_replicatedHealth` is on the wire but has no
+ProtocolMessageSchema golden row — append: …" and "the surface changed and the version moved
+to 5, but the golden vectors are byte-identical". Nothing more.
+
+*Evidence (R11), `Artifacts/multiplayer-demo-respawn/`.* Two processes, 19 656 commands
+accepted, 24 743 server ticks, **zero exceptions in all three logs**. The replication is
+live and correct: the owner read **hp 144** while crossing the map (real damage arriving as
+a value, not a guess), then died at the Beta base, and ~3 s later reported
+**`pos [952,180,989] alive:true hp:150`** — respawn placement AND the revive both reached
+the owner. That is the death → timer → placement → NV delta → `alive:true` chain, complete.
+**Late join:** a second client connected afterwards and saw the first as
+`sees other player: Player hp 150.0` — the seeded value, not the NV's default 0. The
+*damaged*-value variant of that test could not be run because the first client can no longer
+be driven into danger (below).
+
+***STILL BROKEN — movement does not resume after revive.*** The revived avatar sits at its
+spawn; a fresh `moveto` produces drift only. This is NOT the health path: the trace shows
+commands still accepted at t=411.86 against a last tick of t=412.10, so the client is
+sending and the server is accepting — the avatar simply does not act on them. Two candidates
+worth testing first, in order: (1) something unregistered the avatar's applier route at
+death, so post-revive commands are dropped by the retired-entity path added earlier this
+lane (they would still count as `command_accepted`, which is the queue's counter, not the
+applier's); (2) a server-side component the death path disabled that the revive does not
+re-enable. **The v5 package is still worth freezing** — it fixes a real half (the owner now
+learns it is alive, and late joiners see true health), and the remaining bug is downstream
+of it.
+
+*Verification.* EditMode **460 / 429 / 30 / 1**, job `34eed155785c4d7daf31d363a3a43f5c`,
+**pin PASSED at 5**; PlayMode **54 / 51 / 3**, job `ee86a045730741cbae96794a5fb4f358`; both
+the inherited baseline. Ratchet: the same 2 pre-existing user-WIP `Time.time` findings.
+Editor closed, no commits.
+
 *Named residuals.* A backend composed without a registry registers nothing and cannot
 tell that apart from having nothing to register. A collider destroyed under a live
 registration leaves an unreachable stale entry. The installer was added to the live

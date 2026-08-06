@@ -140,6 +140,37 @@ namespace Tarsiege
                 Revived?.Invoke(this);
         }
 
+        /// <summary>
+        /// PRESENTATION-SIDE REPLICATION SEAM (§C6). Applies an authoritative health value
+        /// arriving from the server and raises the SAME events a local change would, so
+        /// every existing listener — HUD, corpse handling, damage FX, alarms — works
+        /// unmodified on a client that never computed the number itself.
+        ///
+        /// <para>It fires the TRANSITIONS, not just <see cref="Changed"/>: crossing to zero
+        /// raises <see cref="Died"/> and crossing back raises <see cref="Revived"/>, because
+        /// a listener that only ever hears "changed" cannot tell a scratch from a death.
+        /// The <see cref="DamageInfo"/> it passes is deliberately empty — a replicated value
+        /// carries no attacker, no direction and no damage type, and inventing them would be
+        /// worse than saying nothing.</para>
+        ///
+        /// <para>NOTHING IN THE SIMULATION MAY READ THIS. The asmdef ladder already
+        /// guarantees it (<c>Tarsiege.Simulation</c> cannot see this assembly) and no
+        /// sim-side reader may be added: this is a display of the server's answer, never an
+        /// input to anyone's authority.</para>
+        /// </summary>
+        public void ApplyReplicated(float current)
+        {
+            float clamped = Mathf.Clamp(current, 0f, maxHealth);
+            bool wasAlive = IsAlive;
+            if (Mathf.Approximately(clamped, Current)) return;
+
+            Current = clamped;
+            Changed?.Invoke(Current, maxHealth);
+
+            if (wasAlive && !IsAlive) Died?.Invoke(this, default);
+            else if (!wasAlive && IsAlive) Revived?.Invoke(this);
+        }
+
         public void SetHealth(float value)
         {
             Current = Mathf.Clamp(value, 0f, maxHealth);

@@ -8,11 +8,12 @@ namespace Tarsiege.Tests.Networking
         [Test]
         public void CompatibilityVersions_ArePositiveAndPinned()
         {
-            // 4 since the ADR-0007 identity constants joined the surface (2026-08-05;
-            // protocol-history.tsv row 4). Row 3 was the SimulationContentKind widening,
-            // row 2 the C2+C3+C4 freeze.
+            // 5 since demo-scoped health replication put a NetworkVariable on the wire
+            // (2026-08-05; protocol-history.tsv row 5 — the first bump whose goldens
+            // actually move). Row 4 was the ADR-0007 identity constants, row 3 the
+            // SimulationContentKind widening, row 2 the C2+C3+C4 freeze.
             // Each move is an adversarially-approved bump this pin makes conscious.
-            Assert.That(TarsiegeProtocol.Version, Is.EqualTo(4));
+            Assert.That(TarsiegeProtocol.Version, Is.EqualTo(5));
             Assert.That(TarsiegeProtocol.TraceSchemaVersion, Is.EqualTo(1));
         }
     }

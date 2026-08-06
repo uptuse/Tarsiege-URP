@@ -1044,6 +1044,17 @@ One holder at a time (§G2). Each row is exactly one `protocol-history.tsv` appe
 > forecast, not a booking — any change that adds a constant to the Simulation assembly
 > spends a version, whether or not a byte moves on the wire.
 
+> **Renumbered again 2026-08-05 (demo-scoped health replication).** Version 5 was consumed
+> before Phase D began: `NetworkPlayerOwnership._replicatedHealth`, a server-write
+> everyone-read `NetworkVariable<float>`, joined the message surface so a client learns it
+> was revived (protocol-history row 5, staged by `apply-v5-history.sh`). **Every slot in the
+> table below shifts +1 again** — read D-0 as 5 → 6, D-1 as 6 → 7, D-3 as 7 → 8, D-4 as
+> 8 → 9, D-6 as 9 → 10, D-5 as 10 → 11, and D-9 as 11 → 12. Unlike rows 3 and 4 this bump
+> MOVES THE GOLDENS: a message has golden representation, so the vectors gain a
+> `ProtocolMessageSchema` row. **D-6 inherits a deletion:** its baseline/state channel
+> supersedes this variable, and removing it is itself a version bump — budget a slot for
+> the removal, not just for D-6's own surface.
+
 | Slot | Bundle | Version | What moves the surface |
 |:-:|---|:-:|---|
 | 1 | **D-0** | 3 → 4 | `SimDiagnosticCode` — a protocol-visible enum |
