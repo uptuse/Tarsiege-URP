@@ -1,6 +1,7 @@
 using NUnit.Framework;
 using Tarsiege.Simulation;
 using UnityEngine;
+using EntityId = Tarsiege.Simulation.EntityId;
 
 namespace Tarsiege.Tests
 {
@@ -177,6 +178,107 @@ namespace Tarsiege.Tests
             HealthState refused = DeathCommitment.ClearDeath(latched, out string committedCode);
             Assert.That(refused.DeathTick, Is.EqualTo(5UL), "a committed despawn is not revivable");
             Assert.That(committedCode, Is.EqualTo("death.already_committed"));
+        }
+
+        /// <summary>
+        /// C5 MILESTONE 4 — A REAL LATCHED DEATH, through the real
+        /// <see cref="Health.ApplyDamage"/>.
+        ///
+        /// <para>This retires the milestone-1a note that "nothing calls LatchDeath/ClearDeath
+        /// outside these tests": every assertion below goes through the shipping damage path
+        /// and the shipping revive path, and the tick comes from the injected egress window
+        /// exactly as it does in a bound session.</para>
+        /// </summary>
+        [Test]
+        public void ARealLethalHitLatchesTheEXECUTINGTickAndAReviveClearsIt()
+        {
+            Health health = Create();
+            // The avatar's own policy: stay in the world at 0 hp. Also the only setting an
+            // EditMode fixture may use, because Object.Destroy is illegal outside play mode
+            // — which is exactly why no EditMode test had ever driven the lethal branch.
+            health.destroyOnDeath = false;
+            var egress = new SimulationDamageEgress(null);
+            egress.BindHealth(new EntityId(4242UL), health);
+
+            Assert.That(health.BoundEntity, Is.EqualTo(4242UL));
+            Assert.That(egress.CanEmit, Is.False,
+                "no router: this fixture proves the LATCH, and must not pretend to emit");
+
+            // Window CLOSED: damage outside the tick latches nothing. Tick 0 is the alive
+            // sentinel, and inventing a tick for out-of-tick damage is the defect the
+            // window exists to make impossible.
+            health.ApplyDamage(new DamageInfo { amount = 10f, hitPoint = Vector3.zero });
+            Assert.That(health.DeathTick.Value, Is.Zero);
+            Assert.That(health.Current, Is.EqualTo(140f));
+
+            egress.OpenTick(new SimTick(77UL));
+            Assert.That(egress.ExecutingTick.Value, Is.EqualTo(77UL));
+
+            int died = 0;
+            health.Died += (_, _) => died++;
+            health.ApplyDamage(new DamageInfo { amount = 1000f, hitPoint = Vector3.one });
+
+            Assert.That(health.IsDead, Is.True);
+            Assert.That(health.DeathTick.Value, Is.EqualTo(77UL),
+                "DeathTick is the tick the kill happened on, not the tick after");
+            Assert.That(health.IsAlive, Is.False);
+            Assert.That(died, Is.EqualTo(1), "the seven Died subscribers still fire in-tick");
+
+            // A later hit on a dead-but-present object must not move the latch. (Health's
+            // own !IsAlive early return does the work here; LatchDeath's idempotence is
+            // asserted directly in LatchIsIdempotentUnderReplayAndClearRefusesAfterCommit.)
+            egress.OpenTick(new SimTick(78UL));
+            health.ApplyDamage(new DamageInfo { amount = 1000f, hitPoint = Vector3.one });
+            Assert.That(health.DeathTick.Value, Is.EqualTo(77UL));
+
+            // Revive clears — and the clear happens BEFORE the notification, so no
+            // subscriber can observe a revived object that still reports IsDead.
+            bool deadAtRevive = true;
+            health.Revived += h => deadAtRevive = h.IsDead;
+            health.Repair(health.maxHealth);
+            Assert.That(health.IsDead, Is.False);
+            Assert.That(health.DeathTick.Value, Is.Zero);
+            Assert.That(deadAtRevive, Is.False);
+        }
+
+        /// <summary>
+        /// C5 MILESTONE 4 — the despawn commit, and the policy that decides whether there
+        /// is one. <see cref="Health.destroyOnDeath"/> is the despawn-on-commit policy
+        /// (F17): an entity that stays in the world at 0 hp has no despawn to commit, and
+        /// committing one would make its revive impossible.
+        /// </summary>
+        [Test]
+        public void TheDespawnCommitObeysTheFrontierAndTheEntityPolicy()
+        {
+            Health health = Create();
+            health.destroyOnDeath = false;          // Object.Destroy is illegal in EditMode
+            var egress = new SimulationDamageEgress(null);
+            egress.BindHealth(new EntityId(9UL), health);
+            egress.OpenTick(new SimTick(30UL));
+            health.ApplyDamage(new DamageInfo { amount = 1000f });
+            Assert.That(health.DeathTick.Value, Is.EqualTo(30UL));
+
+            Assert.That(health.TryCommitDespawn(new SimTick(30UL), out string policy), Is.False);
+            Assert.That(policy, Is.EqualTo("death.policy_keeps_entity"),
+                "an avatar or a repairable never commits a despawn, so it can always revive");
+
+            health.destroyOnDeath = true;
+            Assert.That(health.TryCommitDespawn(new SimTick(29UL), out string early), Is.False);
+            Assert.That(early, Is.EqualTo("death.ahead_of_frontier"),
+                "committing inside the rollback window is the thing the frontier forbids");
+
+            Assert.That(health.TryCommitDespawn(new SimTick(30UL), out string ok), Is.True);
+            Assert.That(ok, Is.Empty);
+            Assert.That(health.DespawnCommitTick.Value, Is.EqualTo(30UL));
+            Assert.That(health.CaptureSimulationState().Validate().IsValid, Is.True);
+
+            Assert.That(health.TryCommitDespawn(new SimTick(40UL), out string again), Is.False);
+            Assert.That(again, Is.EqualTo("death.already_committed"));
+
+            // And once committed, the revive is refused by DeathCommitment itself.
+            health.Repair(health.maxHealth);
+            Assert.That(health.DeathTick.Value, Is.EqualTo(30UL),
+                "a committed despawn is not revivable; that refusal lives in DeathCommitment");
         }
 
         [Test]

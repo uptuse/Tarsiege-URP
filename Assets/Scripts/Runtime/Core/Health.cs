@@ -1,6 +1,7 @@
 using System;
 using UnityEngine;
 using Tarsiege.Simulation;
+using EntityId = Tarsiege.Simulation.EntityId;
 
 namespace Tarsiege
 {
@@ -66,6 +67,72 @@ namespace Tarsiege
         public bool IsDead => _deathTick != 0UL;
 
         /// <summary>
+        /// C5 milestone 4: the session's damage/death egress, or null in an unbound
+        /// composition. Injected at bind by <see cref="SimulationDamageEgress.BindHealth"/>
+        /// — never read from a static host singleton, which MIGRATION_PLAN §6's ruling
+        /// forbids this file specifically (the §C9 role table classifies it *simulation*).
+        /// </summary>
+        [SimField(SimFieldClass.SimConfig)]
+        ISimulationDamageEgress _egress;
+
+        /// <summary>
+        /// C5 milestone 4: this object's stable simulation identity, 0 when it has none.
+        /// A committed event's payload requires a nonzero victim, so a Health with no
+        /// identity cannot leave through the commit channel and keeps the legacy raise.
+        /// </summary>
+        [SimField(SimFieldClass.SimConfig)]
+        ulong _boundEntity;
+
+        public ulong BoundEntity => _boundEntity;
+
+        /// <summary>
+        /// Bind — called by the session, not by this object. Rebinding to a different
+        /// entity is refused rather than silently accepted: two identities for one Health
+        /// would put two victims in the kill feed for one death.
+        /// </summary>
+        public void BindSimulationEgress(ISimulationDamageEgress egress, ulong entity)
+        {
+            if (egress == null) throw new ArgumentNullException(nameof(egress));
+            if (entity == 0UL)
+                throw new ArgumentOutOfRangeException(nameof(entity));
+            if (_boundEntity != 0UL && _boundEntity != entity)
+                throw new InvalidOperationException(
+                    $"{name}: Health is already bound to entity {_boundEntity}; " +
+                    "one Health carries one identity for the life of a session.");
+            _egress = egress;
+            _boundEntity = entity;
+        }
+
+        public void UnbindSimulationEgress()
+        {
+            _egress = null;
+            _boundEntity = 0UL;
+        }
+
+        /// <summary>
+        /// Authority-only despawn commit, reached from <c>DeathStateCommitSystem</c> at
+        /// <see cref="SimStage.DamageImpulseAndDeathState"/> and from nowhere else. The
+        /// decision itself belongs to <see cref="DeathCommitment.CanCommitDespawn"/>; this
+        /// method only adds the policy question the predicate cannot see — whether this
+        /// entity despawns on death at all (F17: that is what <see cref="destroyOnDeath"/>
+        /// has always meant on all twelve prefabs that serialize it).
+        /// </summary>
+        public bool TryCommitDespawn(SimTick frontier, out string code)
+        {
+            if (!destroyOnDeath)
+            {
+                code = "death.policy_keeps_entity";
+                return false;
+            }
+
+            HealthState state = CaptureSimulationState();
+            if (!DeathCommitment.CanCommitDespawn(state, frontier, out code)) return false;
+
+            _despawnCommitTick = frontier.Value;
+            return true;
+        }
+
+        /// <summary>
         /// STAYS `Current > 0f`, and must NOT become `!IsDead`. `Repair` raises Current
         /// above zero one frame before the revive threshold clears the death, so the two
         /// predicates deliberately disagree during that window; collapsing them silently
@@ -95,7 +162,43 @@ namespace Tarsiege
         }
 
         void OnEnable() => RegistryOf<Health>.Register(this);
-        void OnDisable() => RegistryOf<Health>.Unregister(this);
+
+        void OnDisable()
+        {
+            RegistryOf<Health>.Unregister(this);
+            // The session's bound-Health map must not outlive the object: a stale entry
+            // would let the death-state system walk a destroyed Health, and would let a
+            // reused entity id resolve to last life's body in the commit window.
+            _egress?.UnbindHealth(this);
+            _egress = null;
+            _boundEntity = 0UL;
+        }
+
+        /// <summary>
+        /// The commit window's victim/attacker lookup (C5 milestone 4).
+        ///
+        /// <para>Avatars do NOT enter the lifecycle backend — they are NGO-spawned player
+        /// objects registered through <c>SimulationHostBootstrap.RegisterAvatar</c>, not
+        /// pooled content — so <c>IEntityInstanceResolver</c> cannot see them and an
+        /// ObjectDestroyed naming an avatar victim would fail closed on a live kill. This
+        /// is the second seam, and it is a REGISTRY WALK IN THE COMMIT WINDOW by design:
+        /// MIGRATION_PLAN §2.1 names exactly that as the right home for a presentation
+        /// lookup that used to sit inside the tick.</para>
+        /// </summary>
+        public static bool TryFindBound(ulong entity, out Health health)
+        {
+            health = null;
+            if (entity == 0UL) return false;
+            System.Collections.Generic.List<Health> items = RegistryOf<Health>.Items;
+            for (int i = 0; i < items.Count; i++)
+            {
+                Health candidate = items[i];
+                if (candidate == null || candidate._boundEntity != entity) continue;
+                health = candidate;
+                return true;
+            }
+            return false;
+        }
 
         public float TypeMultiplier(DamageType type)
         {
@@ -131,15 +234,82 @@ namespace Tarsiege
             Changed?.Invoke(Current, maxHealth);
 
             bool lethal = Current <= 0f;
+
+            // C5 milestone 4. The EXECUTING tick, from the pipeline's stepping context via
+            // the injected egress window — 0 when this damage did not happen inside a tick.
+            // Both the death latch and the committed-event key take THIS value and no other.
+            SimTick tick = _egress != null ? _egress.ExecutingTick : default;
+            if (lethal && tick.Value != 0UL) LatchDeathAt(tick);
+
+            // Layer 3 egress. The two static raises below are the §C5 violation milestone 5
+            // made reachable; when the session can carry them, they leave as committed
+            // events and CommitAdapterSystem raises the SAME statics inside the commit
+            // window. When it cannot — an unbound composition, a Health with no identity, a
+            // hit applied outside the tick — the legacy direct raise stands, exactly as it
+            // always has, and it is legal there because the guard only forbids the crossing
+            // INSIDE a tick.
+            bool egressed = tick.Value != 0UL && _egress != null && _egress.CanEmit &&
+                            _boundEntity != 0UL;
+
             if (!info.selfInflicted && IsPlayerSourced(info.source))
-                GameEvents.RaiseDamageDealt(info.hitPoint, info.amount, lethal);
+            {
+                // IsPlayerSourced STAYS HERE, and that is a deviation from MIGRATION_PLAN
+                // §2.1 worth naming: the plan wants this predicate evaluated in the commit
+                // adapter, which would delete the registry walk from the tick. It cannot be,
+                // because the LANDED DamageDealtPayload carries no attacker field — adding
+                // one is a protocol atom, and this milestone's atom budget is ZERO.
+                bool emitted = egressed && _egress.TryEmitDamageDealt(
+                    new EntityId(_boundEntity), info.hitPoint, info.amount, lethal);
+                if (!emitted) GameEvents.RaiseDamageDealt(info.hitPoint, info.amount, lethal);
+            }
 
             if (lethal)
             {
+                // A C# event, not a static: legal in-tick, and the seven Died subscribers
+                // keep their notification on the tick the death happened rather than one
+                // commit later.
                 Died?.Invoke(this, info);
-                GameEvents.RaiseObjectDestroyed(this, info);
+
+                bool emitted = egressed && _egress.TryEmitObjectDestroyed(
+                    new EntityId(_boundEntity), AttackerEntityOf(info.source), info);
+                if (!emitted) GameEvents.RaiseObjectDestroyed(this, info);
+
                 if (destroyOnDeath) Destroy(gameObject);
             }
+        }
+
+        /// <summary>
+        /// The killer's stable identity, or 0 when the blow has none the session can name.
+        /// <see cref="SimulationEventPayloads.ObjectDestroyedPayload"/> declares zero as
+        /// "no attributable attacker", so an unbound shooter degrades to an unattributed
+        /// kill rather than to a fabricated one.
+        /// </summary>
+        static EntityId AttackerEntityOf(GameObject source)
+        {
+            if (source == null) return default;
+            Health attacker = source.GetComponentInParent<Health>();
+            return attacker != null && attacker.BoundEntity != 0UL
+                ? new EntityId(attacker.BoundEntity)
+                : default;
+        }
+
+        /// <summary>
+        /// The latch, through <see cref="DeathCommitment.LatchDeath"/> and nowhere else —
+        /// idempotent under replay, because re-executing the lethal tick must not move the
+        /// latch or a replayed tick's exact hash would differ from its first execution.
+        /// </summary>
+        void LatchDeathAt(SimTick tick) =>
+            _deathTick = DeathCommitment.LatchDeath(CaptureSimulationState(), tick).DeathTick;
+
+        /// <summary>
+        /// The revive half of the same discipline. Refuses after a committed despawn, which
+        /// is why <see cref="TryCommitDespawn"/> asks <see cref="destroyOnDeath"/> first:
+        /// an avatar that committed a despawn could never respawn into its own body.
+        /// </summary>
+        void ClearDeathLatch()
+        {
+            if (_deathTick == 0UL) return;
+            _deathTick = DeathCommitment.ClearDeath(CaptureSimulationState(), out _).DeathTick;
         }
 
         /// <summary>True when the damage source is the local player, or a vehicle they occupy.</summary>
@@ -165,7 +335,15 @@ namespace Tarsiege
             Current = Mathf.Min(maxHealth, Current + amount);
             Changed?.Invoke(Current, maxHealth);
             if (wasDead && Fraction >= reviveThreshold)
+            {
+                // C5 milestone 4: the revive clears the latch BEFORE the notification, so
+                // no subscriber can observe a revived object that still reports IsDead.
+                // Both respawn paths reach this line — the offline RespawnManager through a
+                // fresh avatar and the networked ServerRespawnRoutine through Repair on the
+                // same one — so there is one latch/clear discipline and not two.
+                ClearDeathLatch();
                 Revived?.Invoke(this);
+            }
         }
 
         /// <summary>

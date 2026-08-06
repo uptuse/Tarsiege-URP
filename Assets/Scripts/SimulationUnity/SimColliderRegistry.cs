@@ -297,6 +297,22 @@ namespace Tarsiege.SimulationUnity
             return new SimColliderRegistry(result, ids);
         }
 
+        /// <summary>
+        /// NON-THROWING identity lookup, for callers that are ASKING rather than resolving
+        /// a query result (C5 milestone 4: the session binding a <c>Health</c> to the
+        /// identity its colliders already carry).
+        ///
+        /// <para>It is deliberately separate from <see cref="ResolveOrThrow"/> and does not
+        /// touch the unknown-collider counter: a query that hits an unattributable collider
+        /// is a fatal §C9 failure and must stay one, while "this object has no simulation
+        /// identity" is an ordinary answer to an ordinary question.</para>
+        /// </summary>
+        public bool TryResolveBinding(Collider collider, out SimColliderBinding binding)
+        {
+            binding = default;
+            return collider != null && _bindings.TryGetValue(collider, out binding);
+        }
+
         public SimColliderBinding ResolveOrThrow(
             Collider collider,
             ISimDiagnostics diagnostics)

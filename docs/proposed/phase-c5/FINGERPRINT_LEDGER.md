@@ -1127,3 +1127,195 @@ without moving its size const, the packed-size arithmetic disagrees by exactly t
 width and says so by name — which is the capability that did not exist one milestone ago.
 The next entry (the Health split, milestone 4) must show an **EMPTY** diff: it touches
 `Runtime/**` only.
+
+---
+
+## Entry 8 — milestone 4: the Health split, damage/death egress (2026-08-06)
+
+| | |
+|---|---|
+| Milestone | plan §6 step 4 — `Health` tick-aware, death latched, damage/death out through the committed-event layer |
+| Commit | (uncommitted; tree at `880e189` + this stretch) |
+| `surface_fingerprint` | **`802b27a191419ace`** — IDENTICAL to entry 7, **EXPECTED-EMPTY BY DESIGN** |
+| Licensed by | the bundle atom budget's milestone-4 row (**0, pre-declared [C8]**) + R22's expected-empty format |
+| A2-006 findings | **4** — unchanged from entry 7; milestone 4 adds none |
+| Other seven rules | ZERO |
+| `golden_sha256` | `29e73d5a…3068643` — UNCHANGED. 0 files under `Tools/boundary/a2/golden/` touched. |
+
+### Surface diff vs entry 7
+
+(empty — as pre-declared)
+
+```
+diff surface.before surface.now   ->   IDENTICAL (330 lines both sides)
+fingerprint before : 802b27a191419ace
+fingerprint after  : 802b27a191419ace
+```
+
+### Why empty is correct here
+
+Nothing in `Assets/Scripts/Simulation/` was edited, and that is **structural rather than
+lucky**. The design that would have moved the fingerprint was the obvious one: give
+`SimulationEventRouter` a public accessor for the tick it already stamps at `BeginTick`.
+It was rejected precisely because it puts a new member into the surface directory for a
+convenience. What landed instead reaches the executing tick through **two Runtime
+`ISimSystem`s** — `DamageEgressWindowSystem` at stage 1 and `DeathStateCommitSystem` at
+stage 7 — which read `context.Time.Tick` from the pipeline like every other system. The
+whole milestone is `Runtime/**` plus one non-throwing lookup on `SimColliderRegistry`
+(`Simulation.Unity`, outside the surface scope), so there is no numeric value two peers
+newly share and nothing for the fingerprint to see.
+
+The two committed event types it emits — `DamageDealt` (1) and `ObjectDestroyed` (2) —
+were **declared by C4 and landed with handlers already written**. No sixth type was added.
+`ProjectileEventIdentity`'s ordinal caller rule (impact consumes 0, targets 1..N) stays
+**unspent**: this egress keys on the **victim** as source with the
+`ServerAuthoritative` stream, so it consumes no ordinal from the projectile's own action
+stream and cannot contradict a rule it never touches.
+
+### Compile-break completeness proof
+
+Generated at landing time. Every caller of the two static raises that moved, and every
+implementor of the seam that replaced them:
+
+```
+$ rg -n "GameEvents.RaiseObjectDestroyed|GameEvents.RaiseDamageDealt" Assets/Scripts
+Runtime/Core/Health.cs           — the two legacy raises, now the FALLBACK branch
+Runtime/Presentation/CommittedEventHandlers.cs — the commit-window raises (landed C4)
+
+$ rg -n "ISimulationDamageEgress" Assets/Scripts
+Runtime/Simulation/SimulationDamageEgress.cs   — interface + the one implementation
+Runtime/Core/Health.cs                          — the injected field
+
+$ rg -n ": ISimSystem" Assets/Scripts/Runtime
+Runtime/Simulation/AvatarGameplaySystem.cs   (20)
+Runtime/Simulation/ProjectileSystem.cs       (21)
+Runtime/Simulation/DamageEgressSystems.cs    (22, 23)  <- new
+Runtime/Presentation/LocalCuePumpSystem.cs   (29)
+Runtime/Presentation/CommitAdapterSystem.cs  (30)
+```
+
+`SystemCount` assertions that pin the sealed pipeline moved with it and are the proof the
+registration is real: `C4ShippingSceneBindPlayModeTests` 7 → **9**,
+`C4ProductionLifecyclePlayModeTests` 8 → **10**. `PhaseC1SimulationHostPlayModeTests`
+stays at **5** and that is deliberate — the eventless 4-argument composition registers
+neither system, because a window with no router to emit into is a mechanism that looks
+live and drops kills.
+
+### Substitute pinning evidence (nonzero)
+
+**The live half — `C5ProjectilePlayModeTests.TheImpactKillsARegisteredAvatarAndTheDeathLeavesThroughTheCommitWindow`**,
+the fixture milestone 5 left as a comment because it could only measure a latched fatal.
+It binds the shipping composition through `SandboxSimulationSessionInstaller.Install`,
+registers two real avatars, spawns through the lifecycle with a bit-50 id and drives the
+host's own `Advance`. Artifact `Artifacts/c5-m4-impact/`:
+
+```
+[c5-m4-impact] weapon=HavocBomb splash=12 fuse=0 speed=0
+               deterministic=True selected=2 damaged=2 overflow=0
+               blastsDet=1 blastsLegacy=0
+               hp 150 -> 0  deathTick=21  committedDestroyed=1
+               boundHealths=13  fatal=False
+```
+
+Every number in that line was a question one milestone ago. `fatal=False` is the milestone:
+the same code path latched the host on the previous run. `deathTick=21` is the EXECUTING
+tick, latched inside the tick. `committedDestroyed=1` is the death leaving as a committed
+event rather than a static raise — equal-to-before there would mean the legacy path ran.
+The test then repairs the victim and asserts the latch clears.
+
+**The pure half — `C5HealthDeathTests`, +2 tests, both green**, and the 1a note that
+"nothing calls `LatchDeath`/`ClearDeath` outside these tests" is **RETIRED**:
+
+| Test | Asserts |
+|---|---|
+| `ARealLethalHitLatchesTheEXECUTINGTickAndAReviveClearsIt` | window closed ⇒ no latch; window open at 77 ⇒ `DeathTick == 77`; `Died` fires once in-tick; a later hit does not move the latch; `Repair` clears it, and the clear happens BEFORE the notification |
+| `TheDespawnCommitObeysTheFrontierAndTheEntityPolicy` | `death.policy_keeps_entity` · `death.ahead_of_frontier` · commit at the frontier · `death.already_committed` · a committed despawn refuses the revive |
+
+EditMode **518 / 487 / 30 / 1** (was 516 / 485 / 30 / 1): +2 tests, +2 passed, failure count
+unmoved and the red set **byte-identical** to the milestone-5 record — `only in previous: []`,
+`only in current: []`.
+
+**THE NETWORKED KILL LOOP WAS NOT PRODUCED, and the reason is a missing instrument rather
+than a missing run.** A fresh Mac player was built and `Tools/smoke-two-process.sh --seconds 25`
+was run against it (`Artifacts/c5-m4-twoprocess/`): `result: passed`, **1598 server ticks**,
+1478 client ticks, 49 RTT samples averaging **18 ms**, zero exceptions in either process log,
+no latched fatal. That is a real NON-REGRESSION result for a bound networked server carrying
+the two new systems — and it is **not** the kill-loop claim, because the NDJSON trace
+schema has no row for a committed death: the whole 2846-line server trace is
+`tick` (1598), `command_accepted` (1191), `net_metric` (50) and session lifecycle. Adding a
+committed-event trace row is `trace-events.tsv` work behind the fail-closed
+`Tools/evidence/registry.py` gate, which is its own scope. **Do not quote the two-process
+run as server-side death-event evidence; it does not contain any.**
+
+One thing the run DID surface, pre-existing and reported rather than fixed: repeated
+`Physics.ClosestPoint can only be used with a BoxCollider, SphereCollider, CapsuleCollider
+and a convex MeshCollider` warnings from `UnityPhysicsWorldQuery.OverlapSphere:145`, reached
+from `Projectile.Update -> Detonate -> Explosion.Apply` — the LEGACY driver on turret and
+vehicle shooters (entry 7's named boundary), hitting a non-convex mesh collider inside the
+milestone-3 splash query. Milestone 3's, not this one's.
+
+### THE EDITOR-ONLY GUARD — recorded prominently, because it changes what this milestone means
+
+`GameEvents.RequireOutsideSimulationTick` (`GameEvents.cs:9-20`) is wrapped in
+`#if UNITY_EDITOR`. **In a player build the pre-milestone raise did not throw — it silently
+crossed a boundary the design forbids.** So the latch this milestone closed was an
+EDITOR-ONLY SYMPTOM of a defect that shipped: every in-tick lethal hit and every
+player-sourced in-tick hit in a shipped build has been raising presentation events from
+inside the simulation tick since milestone 5 landed, with no signal at all. What milestone 4
+removes is the **reachable violation**, in both configurations.
+
+Whether the guard should ALSO exist in player builds is a separate question and deliberately
+**not** this milestone's change: turning it on in players converts a silent boundary crossing
+into a hard failure in front of users, and that trade is a decision, not an edit. Recorded
+here so it is a decision someone takes rather than a detail someone rediscovers.
+
+### Behaviour deltas, DECLARED not slipped in
+
+1. **The two statics now fire in the commit window, not at the damage site.** On a server
+   session the frontier is the executing tick, so they fire in the SAME tick, at
+   `CommitConfirmedEffects` instead of stage 5/6/7 — a within-tick reordering relative to
+   `Died`, which still fires immediately (a C# event is legal in-tick and the seven `Died`
+   subscribers keep their old timing exactly).
+2. **`ObjectDestroyed`'s `DamageInfo` is rebuilt from the payload**, so `amount` is 0 and
+   `impulse` is lost on the committed path. That is the LANDED C4 handler's shape, not a new
+   choice; the payload has no field for either. Kill-feed attribution (`source`,
+   `sourceTeam`, `type`, `selfInflicted`, `hitPoint`) is preserved.
+3. **Attacker attribution now goes through identity, not a reference.** The killer is
+   resolved to an `EntityId` at emit and back to a `GameObject` at commit; an unbound
+   shooter degrades to `AttackerValue = 0` — "no attributable attacker", which the payload
+   declares — rather than to a fabricated one.
+4. **`IsPlayerSourced` STAYS IN THE TICK**, against MIGRATION_PLAN §2.1, which wants it
+   evaluated in the commit adapter so the registry walk leaves the tick. It cannot be: the
+   landed `DamageDealtPayload` carries **no attacker field**, and adding one is a protocol
+   atom this milestone's budget forbids. Named as a deviation, not quietly kept.
+5. **A Health with no simulation identity keeps the legacy raise.** That is the same
+   fail-closed answer the deterministic splash selection already gives it (milestone 5's
+   probe 1), not a new silent path.
+
+### Scope NOT taken, and why each is a boundary rather than an omission
+
+- **`Health.cs`'s `if (destroyOnDeath) Destroy(gameObject)` is NOT deleted.** Plan §6 step 4
+  lists it; the milestone-4 brief does not, and the two must not be split: deleting it
+  without landing F17's despawn-on-commit execution leaves `Drone`, `Dep_Mine` and
+  `Dep_Satchel` at 0 hp in the world forever. What DID land is the F17 *reading* —
+  `destroyOnDeath` is the despawn-on-commit policy, and `DeathStateCommitSystem` asks it
+  before committing — so the decision is made and the execution is the one line still owed.
+- **`DespawnCommitTick` has no live effect yet**, and the entry says so rather than implying
+  one: every bound Health in the shipping composition today is an avatar or a repairable, all
+  of which answer `death.policy_keeps_entity`. The gate is exercised by EditMode, not by a
+  live run, and a live number here would be a fiction.
+- **`PlayerMotor` fall damage is untouched** (§1.3: no third bundle touches that file). It
+  needs nothing: the window is opened at stage 1, so fall damage inside the movement
+  substeps sees the same executing tick every other in-tick path does.
+- **Pooled content binds no Health identity.** Avatars bind at `RegisterAvatar` / offline
+  adoption and scene-authored entities bind from the collider registry; a pooled deployable
+  gains identity on its `LifecycleEntityTag` and would need a third bind seam. Bounded, named.
+
+### Armed tripwire
+
+The next milestone (6 — `HitscanWeaponDef` / `BeamWeaponDef` tie-break + `RngStream`) is also
+pre-declared **0 atoms, `Runtime/**` only**. If a Simulation const appears in its entry,
+something migrated that was not supposed to. Specific to this one: **any pressure to add a
+sixth `SimulationEventType`** — an impact event, a damage event carrying an attacker — makes
+this diff non-empty and fires R17's STOP. Deviation 4 above is exactly that pressure,
+recorded and refused.

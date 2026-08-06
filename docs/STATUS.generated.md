@@ -5,7 +5,7 @@
      Sequence and gates live in docs/MULTIPLAYER_PLAN.md.
      This file is the only place volatile status is recorded. -->
 
-**Commit:** `92adead` (working tree dirty)
+**Commit:** `880e189` (working tree dirty)
 **Unity:** 6000.5.3f1
 
 ## Multiplayer packages
@@ -20,11 +20,11 @@
 
 ## Simulation-boundary debt (§C9)
 
-Measured by `Tools/boundary/boundary` — Roslyn over 245 files, semantic model from UnityEngine modules + Library/ScriptAssemblies. Comments, strings, doc blocks, `nameof` and shadowed identifiers are excluded, so these are references the compiler agrees exist.
+Measured by `Tools/boundary/boundary` — Roslyn over 247 files, semantic model from UnityEngine modules + Library/ScriptAssemblies. Comments, strings, doc blocks, `nameof` and shadowed identifiers are excluded, so these are references the compiler agrees exist.
 
 | Role | Files |
 |---|---:|
-| simulation | 101 |
+| simulation | 103 |
 | presentation | 63 |
 | harness | 47 |
 | infrastructure | 33 |

@@ -352,6 +352,18 @@ namespace Tarsiege
             _host.Register(_projectiles);
             if (capabilities != null)
             {
+                // C5 milestone 4. Two systems, and the pair is the mechanism: the window
+                // opens at stage 1 (before movement, weapons and projectiles — every stage
+                // that can reach Health.ApplyDamage) and closes at the end of stage 7, so
+                // "is this damage inside the executing tick, and which tick is it" is
+                // answered by the PIPELINE rather than by SimTickScope or a host global.
+                // They are registered only for an event-carrying session: without a router
+                // there is nothing to emit into, and a window with no egress would be a
+                // mechanism that looks live and drops kills.
+                _damageEgress = new SimulationDamageEgress(capabilities.Router);
+                _host.Register(new DamageEgressWindowSystem(_damageEgress));
+                _deathState = new DeathStateCommitSystem(_damageEgress, capabilities.Frontier);
+                _host.Register(_deathState);
                 _host.Register(capabilities.CuePump);
                 _host.Register(capabilities.CommitSystem);
             }
@@ -369,6 +381,75 @@ namespace Tarsiege
 
         [SimField(SimFieldClass.SimConfig)]
         ProjectileSystem _projectiles;
+
+        [SimField(SimFieldClass.SimConfig)]
+        SimulationDamageEgress _damageEgress;
+        [SimField(SimFieldClass.SimConfig)]
+        DeathStateCommitSystem _deathState;
+
+        /// <summary>
+        /// The session's damage/death egress (C5 milestone 4), or null in a
+        /// bound-but-eventless composition. Read-only surface for the live evidence runs
+        /// and for tests; nothing rebinds through here.
+        /// </summary>
+        public SimulationDamageEgress DamageEgressOrNull => _sessionBound ? _damageEgress : null;
+
+        /// <summary>
+        /// Committed <c>ObjectDestroyed</c> events this session recorded, or −1 when the
+        /// composition carries no egress. A live kill that reports zero here took the
+        /// legacy static raise, which is exactly the failure this milestone removed.
+        /// </summary>
+        public long CommittedObjectDestroyedCount =>
+            _damageEgress != null ? _damageEgress.ObjectDestroyedEventCount : -1L;
+
+        /// <summary>Despawn commits latched by the stage-7 death system, or −1.</summary>
+        public long CommittedDespawnCount =>
+            _deathState != null ? _deathState.CommittedDespawnCount : -1L;
+
+        /// <summary>Healths carrying simulation identity in this session, or −1.</summary>
+        public int BoundHealthCount =>
+            _damageEgress != null ? _damageEgress.BoundHealthCount : -1;
+
+        /// <summary>
+        /// Gives a <see cref="Health"/> the identity its colliders already carry, so damage
+        /// and death can leave through the commit channel instead of a static raise.
+        ///
+        /// <para>Two callers, matching the two ways an entity gets identity here: the avatar
+        /// seams (<see cref="RegisterAvatar"/> / offline adoption), which KNOW the entity,
+        /// and the per-frame sweep below for everything the collider registry attributed —
+        /// scene-authored generators, switches, turrets, vehicles. A Health the registry
+        /// cannot attribute keeps the legacy path, which is the same fail-closed answer the
+        /// deterministic splash selection already gives it.</para>
+        /// </summary>
+        void BindHealthIdentity(EntityId entity, Health health)
+        {
+            if (_damageEgress == null || health == null || entity.Value == 0UL) return;
+            if (health.BoundEntity == entity.Value) return;
+            if (health.BoundEntity != 0UL) return;
+            _damageEgress.BindHealth(entity, health);
+        }
+
+        void BindUnattributedHealths()
+        {
+            if (_damageEgress == null || _registry == null) return;
+
+            List<Health> healths = RegistryOf<Health>.Items;
+            for (int i = 0; i < healths.Count; i++)
+            {
+                Health health = healths[i];
+                if (health == null || health.BoundEntity != 0UL) continue;
+
+                Collider[] colliders = health.GetComponentsInChildren<Collider>(true);
+                for (int c = 0; c < colliders.Length; c++)
+                {
+                    if (!_registry.TryResolveBinding(colliders[c], out SimColliderBinding binding))
+                        continue;
+                    if (binding.EntityId.Value == 0UL) continue;
+                    BindHealthIdentity(binding.EntityId, health);
+                    break;
+                }
+            }
+        }
 
         /// <summary>
         /// Bound projectile steps since bind (C5 milestone 5). Diagnostic surface for the
@@ -552,6 +633,7 @@ namespace Tarsiege
             probe.BindWorldQuery(_world);
             RegisterAvatarColliders(entity, avatar);
             BindPackLifecycle(entity, avatar);
+            BindHealthIdentity(entity, avatar.health);
             bool routed = _applier.Register(entity, avatar);
             bool driven = _actors.Add(entity, avatar.motor);
             bool gameplay = _gameplayActors.Register(entity, avatar);
@@ -748,6 +830,7 @@ namespace Tarsiege
             _actors.PruneDestroyed();
             _gameplayActors.PruneDestroyed();
             PruneDestroyedAvatarColliders();
+            BindUnattributedHealths();
 
             _host.Advance(_clock.ElapsedSeconds);
             _actors.ApplyRenderAlpha(_host.InterpolationAlpha);
@@ -837,6 +920,7 @@ namespace Tarsiege
                 RegisterAvatarColliders(entity, avatar);
 
                 BindPackLifecycle(entity, avatar);
+                BindHealthIdentity(entity, avatar.health);
                 if (!_actors.Add(entity, avatar.motor))
                     throw new InvalidOperationException(
                         "An offline motor could not be registered with the serial host.");

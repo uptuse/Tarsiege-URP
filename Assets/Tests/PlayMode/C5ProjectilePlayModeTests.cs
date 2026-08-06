@@ -132,6 +132,54 @@ namespace Tarsiege.Tests
             return null;
         }
 
+        /// <summary>
+        /// C5 milestone 4's weapon, chosen by PROPERTY rather than by "the first one that
+        /// matched" — three separate probes have now been spent on the wrong weapon.
+        ///
+        /// <list type="bullet">
+        /// <item><c>fuseSeconds &lt;= 0</c>: a timed projectile NEVER impact-detonates
+        /// (<c>OnImpact</c> bounces or rests and waits for its deadline), so a fused weapon
+        /// measures the fuse. Milestone 5's probe 3 and milestone 4's first run both burned
+        /// a session on this — <c>blastsDet=0 blastsLegacy=0, hp 150 -&gt; 150</c>.</item>
+        /// <item><b>Highest damage wins</b>: the evidence bar is a KILL, and a 140-damage
+        /// weapon cannot kill a 150 hp avatar at any falloff. Milestone 4's second run
+        /// measured that too — a real deterministic blast, <c>selected=2 damaged=2</c>,
+        /// 150 -&gt; 49.8, and no death to prove anything with.</item>
+        /// </list>
+        /// Ties break on name, ordinal, so the choice is deterministic across runs.
+        /// </summary>
+        static ProjectileWeaponDef LethalImpactSplashWeapon(out uint contentId)
+        {
+            WeaponDefinition[] definitions =
+                Resources.LoadAll<WeaponDefinition>(TarsiegePaths.WeaponDir);
+            ProjectileWeaponDef best = null;
+            uint bestId = 0U;
+            for (int i = 0; i < definitions.Length; i++)
+            {
+                if (!(definitions[i] is ProjectileWeaponDef candidate) ||
+                    !ProjectileCatalog.IsMigrated(candidate) ||
+                    candidate.splashRadius <= 0f ||
+                    candidate.fuseSeconds > 0f ||
+                    !WeaponTypeIds.TryFromLegacyWeaponId(
+                        candidate.weaponId, out StableContentId id))
+                    continue;
+
+                if (best != null &&
+                    (candidate.damage < best.damage ||
+                     (candidate.damage == best.damage &&
+                      string.CompareOrdinal(candidate.name, best.name) >= 0)))
+                    continue;
+
+                best = candidate;
+                bestId = id.Value;
+            }
+
+            Assert.That(best, Is.Not.Null,
+                "no migrated impact-detonating splash weapon in frozen content");
+            contentId = bestId;
+            return best;
+        }
+
         [UnityTest]
         public IEnumerator TheBoundProjectileFliesInsideTheTickAndExpiresOnItsAbsoluteTick()
         {
@@ -200,7 +248,134 @@ namespace Tarsiege.Tests
             yield return null;
         }
 
-        // THE IMPACT-DAMAGE EVIDENCE IS DIAGNOSED AND BLOCKED ON MILESTONE 4.
+        /// <summary>
+        /// C5 MILESTONE 4 — the headline. An impact-detonating splash projectile, stepped
+        /// by the tick, kills a REGISTERED avatar through the deterministic selection path,
+        /// and the death leaves through the COMMITTED EVENT LAYER instead of a static
+        /// <see cref="GameEvents"/> raise.
+        ///
+        /// <para>This test was written for milestone 5 and could not pass there: the sweep
+        /// reached the victim, the damage path was entered, and then
+        /// <c>Health.ApplyDamage</c> raised a static from inside <c>SimTickScope</c> and the
+        /// host latched fatal — by design. Every assertion below is the same one milestone 5
+        /// wrote; what changed is the egress underneath them.</para>
+        ///
+        /// <para>Scope: a DETERMINISM and BEHAVIOUR claim in a single process. Nothing here
+        /// is server-authority evidence.</para>
+        /// </summary>
+        [UnityTest]
+        public IEnumerator TheImpactKillsARegisteredAvatarAndTheDeathLeavesThroughTheCommitWindow()
+        {
+            SimulationHostBootstrap bootstrap = InstallOrReuse();
+            ExplosionDiagnostics.ResetStatics();
+
+            Vector3 victimAt = new Vector3(1000f, 400f, 1000f);
+            // Three metres, not eight: the splash falloff is a smoothstep over the radius,
+            // and the milestone's evidence bar is a KILL. At 8 m the same weapon took the
+            // avatar 150 -> 49.8 — a real deterministic blast that proved damage and
+            // proved no death.
+            Vector3 origin = victimAt + Vector3.up * 3f;
+            PackController packs = BoundShooter(bootstrap, origin);
+
+            // A SECOND registered avatar: a runtime-created primitive has no simulation
+            // identity, and the deterministic selection correctly refuses to see it (probe 1
+            // of the milestone-5 diagnosis). The victim has to be something the session
+            // knows about, which is the whole point of the branch discipline.
+            var prefab = Resources.Load<GameObject>(TarsiegePaths.PlayerPrefabDir + "Player");
+            _target = Object.Instantiate(prefab, victimAt, Quaternion.identity);
+            _target.name = "C5ProjectileVictim";
+            var victimAvatar = _target.GetComponent<PlayerAvatar>();
+            Assert.That(bootstrap.RegisterAvatar(
+                    new EntityId(SimulationHostBootstrap.LocalEntityIdBase | 9002UL), victimAvatar),
+                Is.True);
+            Health victim = victimAvatar.health;
+            Assert.That(victim, Is.Not.Null);
+            Assert.That(victim.BoundEntity, Is.Not.Zero,
+                "a victim with no identity cannot emit a committed event and would not " +
+                "prove the egress at all");
+
+            float startHealth = victim.Current;
+            long destroyedBefore = bootstrap.CommittedObjectDestroyedCount;
+            Assert.That(destroyedBefore, Is.Not.EqualTo(-1L),
+                "the shipping composition carries an egress; -1 means it does not");
+
+            ProjectileWeaponDef weapon = LethalImpactSplashWeapon(out uint contentId);
+            ulong tick = bootstrap.Host.CurrentTick.Value + 1UL;
+            Assert.That(packs.TrySpawnBoundProjectile(
+                    contentId, 0, tick, origin, Quaternion.identity,
+                    out GameObject instance, out EntityId entity, out ulong launchSequence),
+                Is.True);
+
+            var projectile = instance.GetComponent<Projectile>();
+            var ctx = new FireContext
+            {
+                origin = origin,
+                direction = Vector3.down,
+                team = Team.Alpha,
+                owner = _shooter,
+                shooterEntity = ShooterEntity,
+                simTick = tick,
+                tickRate = SimulationProtocol.AuthoritativeTickRate,
+                projectileOwner = packs
+            };
+            projectile.LaunchBound(
+                weapon, ctx, Vector3.down * weapon.muzzleSpeed, entity, launchSequence, 0,
+                contentId, packs);
+
+            // 120 ticks: the chosen weapon may be a DROP weapon (muzzleSpeed 0), and two
+            // seconds of authoritative time is enough for either a launched or a dropped
+            // one to reach a victim three metres away.
+            for (int i = 0; i < 120 && victim != null && victim.Current >= startHealth; i++)
+                bootstrap.Host.Advance(SimulationHost.TickSeconds);
+
+            // PRINTED BEFORE ANY ASSERTION, so a failure carries its own diagnosis instead
+            // of the next reader having to re-run the probe.
+            Debug.Log(
+                "[c5-m4-impact] weapon=" + weapon.name +
+                " splash=" + weapon.splashRadius + " fuse=" + weapon.fuseSeconds +
+                " speed=" + weapon.muzzleSpeed +
+                " deterministic=" + ExplosionDiagnostics.LastBlastWasDeterministic +
+                " selected=" + ExplosionDiagnostics.LastSelectedTargetCount +
+                " damaged=" + ExplosionDiagnostics.LastDamagedTargetCount +
+                " overflow=" + ExplosionDiagnostics.LastOverflowCount +
+                " blastsDet=" + ExplosionDiagnostics.DeterministicBlastCount +
+                " blastsLegacy=" + ExplosionDiagnostics.LegacyBlastCount +
+                " hp " + startHealth + " -> " + (victim != null ? victim.Current : -1f) +
+                " deathTick=" + (victim != null ? victim.DeathTick.Value : 0UL) +
+                " committedDestroyed=" + bootstrap.CommittedObjectDestroyedCount +
+                " boundHealths=" + bootstrap.BoundHealthCount +
+                " fatal=" + bootstrap.Host.IsFatal);
+
+            Assert.That(bootstrap.Host.IsFatal, Is.False,
+                "the in-tick static raise is what latched this host before milestone 4");
+            Assert.That(ExplosionDiagnostics.DeterministicBlastCount, Is.GreaterThan(0L),
+                "the blast must have taken the deterministic path, not the PhysX walk");
+            Assert.That(ExplosionDiagnostics.LastSelectedTargetCount, Is.GreaterThan(0),
+                "selection reached the victim");
+            Assert.That(ExplosionDiagnostics.LastDamagedTargetCount, Is.GreaterThan(0),
+                "and the arithmetic did not reject it");
+            Assert.That(victim.Current, Is.LessThan(startHealth), "non-zero damage");
+            Assert.That(victim.IsDead, Is.True, "an impact-detonating splash weapon kills");
+            Assert.That(victim.DeathTick.Value, Is.Not.Zero,
+                "DeathTick is latched inside the tick, from the pipeline's executing tick");
+            Assert.That(victim.DeathTick.Value, Is.LessThanOrEqualTo(
+                    bootstrap.Host.CurrentTick.Value),
+                "the kill tick is the EXECUTING tick, never ahead of the committed clock");
+            Assert.That(bootstrap.CommittedObjectDestroyedCount,
+                Is.GreaterThan(destroyedBefore),
+                "the death left as a COMMITTED EVENT; equal here means it took the static " +
+                "raise, which is precisely the milestone-5 latch");
+
+            // Revive clears the latch on the same object, through the same path both
+            // respawn routes use.
+            victim.Repair(victim.maxHealth);
+            Assert.That(victim.IsDead, Is.False);
+            Assert.That(victim.DeathTick.Value, Is.Zero);
+            yield return null;
+        }
+
+        // THE MILESTONE-5 DIAGNOSIS THAT PRODUCED THE TEST ABOVE, kept because the four
+        // probes are the reason it is shaped this way and re-deriving them costs a session.
         //
         // Part A's instrument (ExplosionDiagnostics) closed the question the two earlier
         // attempts could not. Three probes, each answering the previous one's ambiguity:

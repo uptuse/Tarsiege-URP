@@ -85,20 +85,33 @@ namespace Tarsiege
                 return CommittedEventPresentation.Fail(
                     "commit.team_invalid", out rejectionCode);
 
-            if (!_resolver.TryResolve(payload.Victim, out IEntityLifecycleInstance instance))
-                return CommittedEventPresentation.Fail(
-                    "commit.victim_unresolved", out rejectionCode);
-            Health victim = (instance as Component)?.GetComponent<Health>();
+            // TWO SEAMS, and the second is not a fallback for a broken first (C5 milestone
+            // 4). Pooled content — deployables, projectiles — carries identity on a
+            // LifecycleEntityTag the backend resolves. Player avatars do not: they are
+            // NGO-spawned player objects that enter the simulation through
+            // SimulationHostBootstrap.RegisterAvatar, never through the lifecycle backend,
+            // so the backend's table has no row for them and a kill naming an avatar victim
+            // would fail closed here on every live death. Health.TryFindBound is the seam
+            // for identity the SESSION granted rather than the backend.
+            Health victim = null;
+            if (_resolver.TryResolve(payload.Victim, out IEntityLifecycleInstance instance))
+                victim = (instance as Component)?.GetComponent<Health>();
+            if (victim == null) Health.TryFindBound(payload.Victim.Value, out victim);
             if (victim == null)
                 return CommittedEventPresentation.Fail(
-                    "commit.victim_has_no_health", out rejectionCode);
+                    "commit.victim_unresolved", out rejectionCode);
 
             GameObject attacker = null;
-            if (payload.AttackerValue != 0UL &&
-                _resolver.TryResolve(
-                    new EntityId(payload.AttackerValue),
-                    out IEntityLifecycleInstance attackerInstance))
-                attacker = (attackerInstance as Component)?.gameObject;
+            if (payload.AttackerValue != 0UL)
+            {
+                if (_resolver.TryResolve(
+                        new EntityId(payload.AttackerValue),
+                        out IEntityLifecycleInstance attackerInstance))
+                    attacker = (attackerInstance as Component)?.gameObject;
+                if (attacker == null &&
+                    Health.TryFindBound(payload.AttackerValue, out Health attackerHealth))
+                    attacker = attackerHealth.gameObject;
+            }
 
             Vector3 hitPoint = CommittedEventPresentation.ToWorld(
                 payload.HitXMillimetres, payload.HitYMillimetres, payload.HitZMillimetres);

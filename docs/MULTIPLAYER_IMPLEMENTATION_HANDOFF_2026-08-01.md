@@ -1896,6 +1896,92 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### C5 MILESTONE 4 LANDED — Health split; damage and death leave through the commit window (2026-08-06, seventeenth pass)
+
+**The reachable §C5 violation is closed, and the fixture that could only measure a latched
+fatal is green.** `Artifacts/c5-m4-impact/`, one line:
+
+```
+[c5-m4-impact] weapon=HavocBomb splash=12 fuse=0 speed=0
+               deterministic=True selected=2 damaged=2 overflow=0 blastsDet=1 blastsLegacy=0
+               hp 150 -> 0  deathTick=21  committedDestroyed=1  boundHealths=13  fatal=False
+```
+
+Every number there was a question one milestone ago. `fatal=False` is the milestone. Ledger
+entry 8 carries the full record; this is the map.
+
+*The shape, because it is not the one the brief assumed.* `Health` is not a stepped system,
+so it cannot stamp its own tick the way `WeaponController` does — and MIGRATION_PLAN §6
+forbids it reading a host global. So the tick arrives through an **egress window opened and
+closed BY THE PIPELINE**: `DamageEgressWindowSystem` (stage 1, order `short.MinValue` —
+before movement, weapons and projectiles) stamps `context.Time.Tick`, and
+`DeathStateCommitSystem` (stage 7, order `short.MaxValue`) closes it after the last stage
+that can produce damage. `Health` receives the egress by injection at bind. That gives the
+`WeaponController._stepTick` property — one value, read once per tick, from the pipeline —
+without `SimTickScope`, without an ambient, and **without touching
+`Assets/Scripts/Simulation/` at all**, which is why the expected-EMPTY diff is structural
+rather than lucky. Fingerprint **`802b27a191419ace` — UNMOVED**, surface diff byte-identical
+(330 lines both sides).
+
+*Stage 7 is no longer empty.* It commits despawns through `DeathCommitment.CanCommitDespawn`
+and nothing else, gated first on the entity's policy — **F17's reading, applied**:
+`destroyOnDeath` IS the despawn-on-commit policy, so an avatar or a repairable answers
+`death.policy_keeps_entity` and can therefore still revive (`ClearDeath` refuses after a
+commit, by design). Both respawn paths reach one clear: the networked
+`ServerRespawnRoutine` through `Repair` on the same body, the offline `RespawnManager`
+through a fresh one.
+
+***THE FINDING THAT OUTLIVES THIS MILESTONE.*** `GameEvents.RequireOutsideSimulationTick` is
+wrapped in `#if UNITY_EDITOR`. **A player build never threw** — since milestone 5 landed,
+every shipped in-tick lethal hit has been raising presentation events from inside the tick
+with no signal at all. The latch milestone 4 closed was an EDITOR-ONLY SYMPTOM of a defect
+that shipped, and what it removes is the reachable violation in both configurations.
+*Whether the guard should also exist in players is a decision, not an edit* — it converts a
+silent crossing into a hard failure in front of users — and it is deliberately not this
+milestone's change. Recorded so someone takes it rather than rediscovers it.
+
+*Two seams for victim identity, and the second is not a fallback for a broken first.*
+Avatars never enter the lifecycle backend — they are NGO-spawned player objects registered
+through `RegisterAvatar` — so `IEntityInstanceResolver` has no row for them and an
+`ObjectDestroyed` naming an avatar victim would have failed closed on **every live kill**.
+`Health.TryFindBound` is the seam for identity the SESSION granted; it is a registry walk in
+the commit window, which is exactly where MIGRATION_PLAN §2.1 says such a lookup belongs.
+
+*Three probes were spent on the wrong weapon before the right one.* Milestone 5's probe 3
+found a fused weapon (a timed projectile never impact-detonates); milestone 4's first run
+reproduced it **because `MigratedWeapon`'s fuse clause was in its comment and not in its
+code**; the second run then measured a real deterministic blast that could not kill —
+`selected=2 damaged=2`, 150 → 49.8 — because a 140-damage weapon cannot kill a 150 hp
+avatar at any falloff. The fixture now selects by PROPERTY (`fuseSeconds <= 0`, highest
+damage, name tie-break) in a helper of its own, and `MigratedWeapon` is unchanged so the
+flight test keeps its weapon.
+
+*Gates.* Fingerprint UNMOVED; A2 seven rules ZERO, A2-006 **4** — unchanged from entry 7, no
+new finding. Ratchet: the same **2** pre-existing findings (PlayerAvatar, SkyDirector
+`Time.time`), no third. EditMode **518 / 487 / 30 / 1** (+2 tests, +2 passed), PlayMode
+**56 / 51 / 5** (+1 test, +1 passed); both red sets **byte-identical** to the milestone-5
+records — `only in previous: []`, `only in current: []` in both modes. `reddiff` says
+REGRESSED in both, and that is the INHERITED verdict (6 unblessed EditMode rows, 3 unblessed
+PlayMode rows), unchanged by this stretch. tsv_lint clean. STATUS regenerated (it was stale
+at `92adead`). Goldens/history/baselines/ProjectSettings/Packages: **0 files changed.**
+
+*Runner note, worth the line.* Batch `-runTests` **must not be given `-quit`** — the first
+attempt exited cleanly, compiled everything, and produced no XML at all. And PlayMode
+**must not be given `-nographics`**: `MovementTests.CaptureJetpack` calls `Camera.Render`,
+and the run segv'd in the particle billboard renderer. Both are invocation defects that
+look like test failures.
+
+*Not done, and named rather than implied:* the **networked two-process kill loop** — see
+the closing note in ledger entry 8's evidence section for exactly what was and was not
+measured; `Health.cs`'s `if (destroyOnDeath) Destroy(gameObject)` is **not** deleted (plan
+§6 step 4 lists it, the brief does not, and deleting it without F17's despawn EXECUTION
+leaves `Drone`/`Dep_Mine`/`Dep_Satchel` at 0 hp forever — the decision landed, the one line
+is still owed); `DespawnCommitTick` has no live effect yet because every bound Health today
+answers `death.policy_keeps_entity`, and the entry says so rather than implying a number;
+pooled content binds no Health identity (a third bind seam); `IsPlayerSourced` stays in the
+tick, against §2.1, because the landed `DamageDealtPayload` has no attacker field and adding
+one is an atom this budget forbids.
+
 ### MILESTONE 4 — NOT STARTED; the starting map, measured (2026-08-06, sixteenth pass)
 
 **Nothing was written, so nothing needs unwinding.** This stretch had room for
