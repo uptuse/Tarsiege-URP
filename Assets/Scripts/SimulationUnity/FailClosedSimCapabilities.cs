@@ -15,6 +15,13 @@ namespace Tarsiege.SimulationUnity
             throw new InvalidOperationException("ISimWorldQuery is unavailable until Phase C2 is bound.");
         public SimQueryResult SphereCast(in SimSphereCastQuery query, SimQueryHit[] results) =>
             throw new InvalidOperationException("ISimWorldQuery is unavailable until Phase C2 is bound.");
+        /// <summary>
+        /// Refuses like its siblings. A fail-closed seam that silently started answering
+        /// would be its own bug, so the conformance suite pins the REFUSAL rather than
+        /// exempting this implementation.
+        /// </summary>
+        public SimQueryResult OverlapSphere(in SimOverlapSphereQuery query, SimQueryHit[] results) =>
+            throw new InvalidOperationException("ISimWorldQuery is unavailable until Phase C2 is bound.");
     }
 
     public sealed class C1UnavailableEntityLifecycle : IEntityLifecycle

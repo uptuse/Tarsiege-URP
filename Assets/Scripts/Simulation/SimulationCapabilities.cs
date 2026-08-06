@@ -98,6 +98,46 @@ namespace Tarsiege.Simulation
         }
     }
 
+    /// <summary>
+    /// A stationary overlap test (C5 milestone 2, finding F4).
+    ///
+    /// <para>Deliberately NOT a zero-distance <see cref="SimSphereCastQuery"/>: a cast has
+    /// a direction and a travel, and reusing it for "what is touching this point" produces
+    /// a query whose Direction is meaningless and whose ordering key — travel distance —
+    /// is always zero, which is precisely how a tie-break gets skipped by accident.</para>
+    ///
+    /// <para>CONST-FREE BY DESIGN. Its only numeric shared input is
+    /// <c>SimulationConfig.DistanceQuantumMillimetres</c>, which is already
+    /// fingerprint-visible; adding a quantum or bound of its own here would move the
+    /// A2-006 surface and falsify milestone 2's expected-empty ledger entry. That is the
+    /// armed tripwire, and it is deliberate.</para>
+    /// </summary>
+    public readonly struct SimOverlapSphereQuery
+    {
+        public readonly SimVec3 Origin;
+        public readonly float Radius;
+        public readonly uint LayerMask;
+        public readonly ushort ResultLimit;
+
+        public SimOverlapSphereQuery(
+            SimVec3 origin,
+            float radius,
+            uint layerMask,
+            ushort resultLimit)
+        {
+            SimQueryValidation.ValidateVector(origin, nameof(origin));
+            if (float.IsNaN(radius) || float.IsInfinity(radius) || radius <= 0f)
+                throw new ArgumentOutOfRangeException(nameof(radius));
+            if (resultLimit == 0)
+                throw new ArgumentOutOfRangeException(nameof(resultLimit));
+
+            Origin = origin;
+            Radius = radius;
+            LayerMask = layerMask;
+            ResultLimit = resultLimit;
+        }
+    }
+
     public readonly struct SimQueryHit
     {
         public readonly StableColliderId ColliderId;
@@ -153,6 +193,28 @@ namespace Tarsiege.Simulation
     {
         SimQueryResult Raycast(in SimRaycastQuery query, SimQueryHit[] results);
         SimQueryResult SphereCast(in SimSphereCastQuery query, SimQueryHit[] results);
+
+        /// <summary>
+        /// Everything overlapping a sphere, in canonical §C6 order — quantized distance
+        /// ascending, then stable collider id. Splash target acquisition, the deployable
+        /// clearance check and the mine trigger scan all reach for this instead of a
+        /// static physics call, which is what makes them peer-stable.
+        ///
+        /// <para>CONTAINMENT IS INCLUDED and reports <c>QuantizedDistance == 0</c>: a
+        /// grenade that lands inside a bunker must damage the bunker, and "the origin is
+        /// inside you" is the nearest possible hit. The NORMAL is undefined for a
+        /// containment hit and callers must not read it.</para>
+        ///
+        /// <para>Overflow is SELECT-THEN-SORT: when more colliders overlap than the
+        /// caller's buffer holds, the retained set is the canonically SMALLEST k, never the
+        /// first k the backend happened to report. Truncating by arrival order would make
+        /// an overflowing blast peer-dependent, which is the failure this whole query
+        /// exists to remove.</para>
+        ///
+        /// <para>Implementations are held to one shared conformance suite; a new one that
+        /// cannot pass it does not land.</para>
+        /// </summary>
+        SimQueryResult OverlapSphere(in SimOverlapSphereQuery query, SimQueryHit[] results);
     }
 
     public enum EntityLifecycleKind : byte

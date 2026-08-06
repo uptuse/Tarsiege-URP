@@ -25,6 +25,7 @@ namespace Tarsiege.SimulationUnity
         readonly SimColliderClassMask _classes;
         readonly int _candidateCapacity;
         readonly RaycastHit[] _physicsHits;
+        readonly Collider[] _overlapHits;
         readonly SimQueryHit[] _ordered;
 
         public UnityPhysicsWorldQuery(
@@ -56,6 +57,7 @@ namespace Tarsiege.SimulationUnity
             _classes = classes;
             _candidateCapacity = candidateCapacity;
             _physicsHits = new RaycastHit[candidateCapacity + 1];
+            _overlapHits = new Collider[candidateCapacity + 1];
             _ordered = new SimQueryHit[candidateCapacity];
         }
 
@@ -98,6 +100,71 @@ namespace Tarsiege.SimulationUnity
                 query.ResultLimit,
                 SimQueryMetrics.SphereCastOutputOverflow,
                 query.InitialOverlapPolicy);
+        }
+
+        /// <summary>
+        /// Everything overlapping the sphere, canonically ordered. Containment reports
+        /// quantized distance 0 and sorts first; its NORMAL is undefined and callers must
+        /// not read it (splash does not need one — the LOS check is a separate raycast
+        /// that has a real normal).
+        ///
+        /// <para>Overflow is select-then-sort via <see cref="SimQueryOrdering.OrderAndCopy"/>,
+        /// the same helper the casts use: every candidate is ordered FIRST, then the
+        /// canonically smallest k are copied. Truncating what PhysX happened to report
+        /// first would make an overflowing blast peer-dependent.</para>
+        /// </summary>
+        public SimQueryResult OverlapSphere(in SimOverlapSphereQuery query, SimQueryHit[] results)
+        {
+            Validate(results);
+            Array.Clear(results, 0, results.Length);
+
+            int found = Physics.OverlapSphereNonAlloc(
+                SimVectors.ToUnity(query.Origin),
+                query.Radius,
+                _overlapHits,
+                unchecked((int)query.LayerMask),
+                QueryTriggerInteraction.Ignore);
+
+            if (found > _candidateCapacity)
+            {
+                _diagnostics.Counter(SimQueryMetrics.SourceCandidateOverflow, 1);
+                throw new SimWorldQueryException(
+                    "PhysX overlap exceeded candidate capacity " +
+                    _candidateCapacity + "; no ordered prefix is valid.");
+            }
+
+            Vector3 origin = SimVectors.ToUnity(query.Origin);
+            int candidates = 0;
+            for (int i = 0; i < found; i++)
+            {
+                Collider collider = _overlapHits[i];
+                if (collider == null) continue;
+
+                // ClosestPoint returns the origin itself when the origin is INSIDE the
+                // collider, so containment falls out as distance 0 without a special case.
+                Vector3 closest = collider.ClosestPoint(origin);
+                float distance = Vector3.Distance(origin, closest);
+
+                // Same fail-closed resolution the casts use: an unregistered collider is a
+                // named SimWorldQueryException, never a silent skip.
+                SimColliderBinding binding = _registry.ResolveOrThrow(collider, _diagnostics);
+                if (!Included(binding.ColliderClass)) continue;
+
+                _ordered[candidates++] = new SimQueryHit(
+                    binding.ColliderId,
+                    binding.EntityId,
+                    binding.ColliderClass,
+                    SimQueryOrdering.QuantizeDistance(distance, _quantum),
+                    distance,
+                    SimVectors.ToSim(closest),
+                    default);
+            }
+
+            SimQueryResult outcome = SimQueryOrdering.OrderAndCopy(
+                _ordered, candidates, results, query.ResultLimit);
+            if (outcome.Overflowed)
+                _diagnostics.Counter(SimQueryMetrics.OverlapSphereOutputOverflow, 1);
+            return outcome;
         }
 
         SimQueryResult Finish(

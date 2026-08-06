@@ -36,6 +36,14 @@ namespace Tarsiege.Tests
                 results[0] = Hit;
                 return new SimQueryResult(1, false);
             }
+
+            public SimQueryResult OverlapSphere(
+                in SimOverlapSphereQuery query,
+                SimQueryHit[] results)
+            {
+                results[0] = Hit;
+                return new SimQueryResult(1, false);
+            }
         }
 
         [UnityTest]

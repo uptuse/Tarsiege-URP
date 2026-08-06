@@ -1896,6 +1896,67 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### C5 MILESTONES 1c + 2 LANDED (2026-08-06, sixth pass)
+
+*1c — `ProjectileEventIdentity`.* Exactly the three C4-amended atoms; fingerprint
+`00c854f75fb20d4c` → `f0e8d7e6e166a51d`, ledger entry 4. `ImpactStream` tags
+`SimulationEventStream.Projectile` (=3, the member C4 declared for precisely this case, not
+the `ServerAction` an earlier draft invented). The salt registry is in the file as a
+comment — 1 spawned-request, 2 spawned-entity, 3 scene-authored, 4 projectile-entity,
+5 projectile-request — and `ProjectileSalt=4` corrects the proposal's claim that 3 was free;
+`SceneAuthoredEntityIds` has held 3 since C2. `DeriveRequestSequence` at salt 5 exists
+because reusing the deployable's salt-1 function collides when a shooter's deploy sequence
+equals their command sequence on one tick, and the lifecycle service keys idempotence on the
+sequence alone: the rocket would silently never spawn. The test that asserts that exact
+collision is the one worth keeping. 6/6 green, job `d3acb204e652447780d53b23e44dc831`.
+
+*The allocator-only ordinal discipline is now asserted against the landed allocator*, not
+described: `TheAllocatorGivesTheImpactZeroAndTheTargetsOneUpwards` shows the impact taking
+ordinal 0 (a new slot writes `Next = 1` and returns 0), the walk taking 1..N, and a replayed
+`BeginTick` re-deriving the same numbers — which is why a replay does not duplicate a
+committed event.
+
+*2 — the `ISimWorldQuery` overlap extension.* `SimOverlapSphereQuery` + `OverlapSphere`,
+implemented everywhere the compile break reached. **Ledger entry 5 is EMPTY, as
+pre-declared** — same fingerprint `f0e8d7e6e166a51d` before and after. The struct is
+const-free by construction and reads
+`SimulationConfig.DistanceQuantumMillimetres`, which is already surface-visible; the one
+constant the milestone did add (`SimQueryMetrics.OverlapSphereOutputOverflow = 205`) lives
+in `SimulationUnity/`, outside `sim_root`, because a metric is not data two peers exchange.
+Verified empirically rather than argued: the surface was diffed after every step.
+
+***The regenerated completeness table found a NINTH implementor the review-time grep
+missed.*** `NullCapabilities` in `C4LifecycleAndEventTests.cs` implements five interfaces in
+a multi-line list, so `grep ': ISimWorldQuery'` never saw it — the COMPILER did.
+R22 §8.1 requires the table to be regenerated at landing rather than copied, and this is the
+first time that requirement paid for itself: a compile break cannot be forgotten, a copied
+table can.
+
+*The shared conformance suite is landed and is the real gate for this milestone*
+(`C5OverlapConformanceTests`, 9/9, job `03df119e4ce04c27a31ad10bd4efbc6b`): §C6 ordering ·
+the equal-quantized-distance tie on `ColliderId`, which is the ORDINARY case for splash and
+not a corner · containment reporting distance 0 and sorting first · the four result classes
+distinguishable · **select-then-sort proven by seeding the backend order as
+reverse-canonical** · the fail-closed seam refusing rather than answering empty · plus the
+review's requested `OverflowIsDeterministicUnderAnyBackendOrder`, which shuffles one
+candidate set 25 ways and demands an identical retained prefix each time. All three
+production implementations funnel their backend hits through the same
+`SimQueryOrdering.OrderAndCopy`, so ordering and overflow cannot drift between the offline
+sandbox and a live session — which is the property that stops the two disagreeing about a
+blast.
+
+*Gates.* EditMode **503 / 472 / 30 / 1**, job `fd31cd90ec76474a8f0c6e217bde8a9d` (+15 tests,
++15 passed, failures unmoved at 30); PlayMode **54 / 51 / 3**, job
+`6e0590dac16946efb1844d48db7892bb`. Both red sets the inherited baseline exactly, zero new.
+A2: seven rules ZERO and **the designed pair did not grow** — still the golden-row-missing
+finding for `HealthState` and the surface-moved-at-v5 finding, now naming
+`8f8bd817ce0cd718 -> f0e8d7e6e166a51d`. Roslyn ratchet: the same 2 pre-existing user-WIP
+findings, no third. `tsv_lint` clean. **Goldens and `protocol-history.tsv`: 0 files
+changed.**
+
+*Next.* Milestone 3 is `Explosion.Apply` — the first behaviour change, and the first caller
+of the overlap query. Editor closed, lease released, no commits.
+
 ### C5 MILESTONES 1a + 1b LANDED — the deferral window is open (2026-08-06, fifth pass)
 
 First Simulation/** code of the bundle. **A2-006 is now non-zero by design and stays that

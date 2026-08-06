@@ -461,6 +461,9 @@ namespace Tarsiege.Tests.Lifecycle
             public SimQueryResult SphereCast(
                 in SimSphereCastQuery query,
                 SimQueryHit[] results) => default;
+            public SimQueryResult OverlapSphere(
+                in SimOverlapSphereQuery query,
+                SimQueryHit[] results) => default;
             public EntityLifecycleResult Apply(
                 in EntityLifecycleRequest request) =>
                 new EntityLifecycleResult(false, false, request.Entity, "test.unavailable");

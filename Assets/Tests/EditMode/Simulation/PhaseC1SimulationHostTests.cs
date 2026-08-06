@@ -21,6 +21,7 @@ namespace Tarsiege.Tests.Simulation
         {
             public SimQueryResult Raycast(in SimRaycastQuery query, SimQueryHit[] results) => new SimQueryResult(0, false);
             public SimQueryResult SphereCast(in SimSphereCastQuery query, SimQueryHit[] results) => new SimQueryResult(0, false);
+            public SimQueryResult OverlapSphere(in SimOverlapSphereQuery query, SimQueryHit[] results) => new SimQueryResult(0, false);
         }
 
         sealed class NoopLifecycle : IEntityLifecycle

@@ -337,6 +337,136 @@ otherwise wave it through.
 
 ---
 
+## Entry 4 — milestone 1c: ProjectileEventIdentity (2026-08-06)
+
+| | |
+|---|---|
+| Milestone | plan §6 step 1c — `simulation/ProjectileEventIdentity.cs.proposed`, as amended by C1/C4 |
+| Commit | (uncommitted; tree at `27dfb7b` + this stretch) |
+| `surface_fingerprint` | **`00c854f75fb20d4c` → `f0e8d7e6e166a51d`** |
+| Licensed by | `simulation/ProjectileEventIdentity.cs.proposed` § atoms (C4-amended list) |
+| A2-006 findings | 2 — the same designed pair as entry 2, unchanged |
+| Other seven rules | ZERO |
+| `golden_sha256` | `29e73d5a…3068643` — UNCHANGED |
+
+### Surface diff vs entry 3 — exactly the three pre-declared lines
+
+```
++ const ProjectileEventIdentity.LowMask=SimulationSpawnedEntityIds.SpawnedNamespace - 1UL
++ const ProjectileEventIdentity.ProjectileSalt=4
++ const ProjectileEventIdentity.RequestSalt=5
+```
+
+Three lines, three pre-declarations, nothing else. Note what is ABSENT and was expected to
+be absent: no enum member (`SimulationEventStream.Projectile` is already C4 surface), no
+codec, no `state_struct` row — this type is not a serialized state struct.
+
+### Licence, line by line
+
+| Line | Licence |
+|---|---|
+| `LowMask` | the bit-50 namespace mask, shared with `SimulationSpawnedEntityIds` |
+| `ProjectileSalt=4` | **C4 correction.** The proposal originally claimed 3; `SceneAuthoredEntityIds.EntitySalt` has held 3 since C2 |
+| `RequestSalt=5` | **C4 addition.** Projectile request sequences need their own derivation: reusing the deployable's salt-1 function collides when `deploySequence == commandSequence` on one tick, and the lifecycle service keys idempotence on the sequence alone — the second request would be swallowed and the rocket would never spawn |
+
+### Substitute evidence
+
+`C5ProjectileIdentityTests` 6/6, job `d3acb204e652447780d53b23e44dc831`. The salt-collision
+test is the one that matters: it derives a projectile request and a deployable request from
+the same owner, sequence and tick and asserts they differ — the exact collision C4 caught in
+review.
+
+### Armed tripwire for entry 5
+
+Milestone 2 must show an EMPTY diff. Any const arriving with the overlap extension falsifies
+its expected-empty claim.
+
+---
+
+## Entry 5 — milestone 2: ISimWorldQuery overlap extension (2026-08-06)
+
+| | |
+|---|---|
+| Milestone | plan §6 step 2 — `ISIMWORLDQUERY_OVERLAP.md` incl. R22 §8 |
+| Commit | (uncommitted; same tree as entry 4) |
+| `surface_fingerprint` | **`f0e8d7e6e166a51d`** — IDENTICAL to entry 4, **EXPECTED-EMPTY BY DESIGN** |
+| Licensed by | `ISIMWORLDQUERY_OVERLAP.md` §7 + ruling **R22** |
+| A2-006 findings | 2 — unchanged from entry 4; the overlap adds none |
+| Other seven rules | ZERO |
+
+### Surface diff vs entry 4
+
+(empty — as pre-declared)
+
+### Why empty is correct here
+
+R22: the A2-006 surface is wire/schema-scoped — a declared atom is data both peers
+numerically share. A new interface member and a new query struct declare no constant, no
+enum member and no serialized layout, so there is nothing for the fingerprint to see. The
+behaviour is pinned by the conformance suite instead, which is the trade the ruling made
+explicit.
+
+**`SimOverlapSphereQuery` is const-free by construction**, and its doc comment says so with
+the reason. Its only numeric shared input is `SimulationConfig.DistanceQuantumMillimetres`,
+already fingerprint-visible, which the implementations read rather than re-declare.
+
+One constant WAS added this milestone and it is worth naming so nobody wonders why it is
+absent from the diff: `SimQueryMetrics.OverlapSphereOutputOverflow = 205`, in
+`Assets/Scripts/SimulationUnity/` — **outside `sim_root`** (`Assets/Scripts/Simulation`).
+A metric is not data two peers exchange. `OfflineWorldQuery.OfflineQuantumMillimetres` is
+likewise a Runtime-local constant. Both were verified against the surface after the fact:
+the diff stayed empty.
+
+### Compile-break completeness proof — REGENERATED, and it found a ninth
+
+The review-time table listed **8** implementors. Regenerating at landing found **9** — and
+the ninth was found by the COMPILER, not by the grep that produced the table:
+
+| # | Implementor | File | Kind |
+|---|---|---|---|
+| 1 | `UnityPhysicsWorldQuery` | `SimulationUnity/UnityPhysicsWorldQuery.cs` | production |
+| 2 | `OfflineWorldQuery` | `Runtime/AI/OfflineWorldQuery.cs` | production |
+| 3 | `C1UnavailableWorldQuery` | `SimulationUnity/FailClosedSimCapabilities.cs` | production (fail-closed) |
+| 4 | `FlatWorld` | `PlayMode/GroundProbeDerivedCachePlayModeTests.cs` | test double |
+| 5 | `EmptyWorldQuery` | `PlayMode/C3AvatarAggregateReplayPlayModeTests.cs` | test double |
+| 6 | `NoopWorld` | `PlayMode/PhaseC1SimulationHostPlayModeTests.cs` | test double |
+| 7 | `NoopWorld` | `EditMode/SimulationDurabilityTests.cs` | test double |
+| 8 | `NoopWorld` | `EditMode/Simulation/PhaseC1SimulationHostTests.cs` | test double |
+| **9** | **`NullCapabilities`** | **`EditMode/Simulation/C4LifecycleAndEventTests.cs`** | **test double — MISSED by the review-time grep** |
+
+`NullCapabilities` implements five interfaces in a multi-line list, so
+`grep ': ISimWorldQuery'` never saw it. **This is exactly why R22 §8.1 requires the table to
+be regenerated at landing rather than copied**, and it is the first time that requirement
+paid for itself. A compile break cannot be forgotten; a copied table can.
+
+### Substitute pinning evidence (nonzero)
+
+| Fixture | Cases | Result |
+|---|---:|---|
+| **`C5OverlapConformanceTests`** (new, this milestone) | **9** | **9/9**, job `03df119e4ce04c27a31ad10bd4efbc6b` |
+| `SimQueryOrderingTests` | 5 | green in the full run |
+| `UnityPhysicsWorldQueryTests` | 2 | green |
+| `OfflineWorldQueryTests` | 4 | green |
+| `WorldQuerySharedSceneTests` | 1 | green (PlayMode) |
+
+The conformance suite covers all six required fixtures — §C6 ordering; the
+equal-quantized-distance tie on `ColliderId`; containment reporting distance 0 and sorting
+first; the four result classes distinguishable; **select-then-sort proven under overflow by
+seeding the backend order as reverse-canonical**; and the fail-closed seam refusing rather
+than answering empty — plus the review's requested **`Fixture5b_OverflowIsDeterministicUnderAnyBackendOrder`**,
+which shuffles one candidate set 25 ways and asserts an identical retained prefix every
+time, and a query-validation fixture, and a reflection check that every production
+implementation declares the member.
+
+### Armed tripwire
+
+If the overlap ever needs its own quantum, radius bound or result-limit constant, that const
+lands in `Assets/Scripts/Simulation` and this entry's successor goes non-empty and
+unlicensed, firing R17's STOP. The expected-empty claim stays falsifiable by the mechanism
+that would otherwise wave it through.
+
+---
+
 ## Expected-empty entry format (R22)
 
 An entry whose fingerprint is IDENTICAL to the previous one is only acceptable when the

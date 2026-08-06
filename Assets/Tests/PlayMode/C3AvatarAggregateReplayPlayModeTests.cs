@@ -28,6 +28,11 @@ namespace Tarsiege.Tests
                 in SimSphereCastQuery query,
                 SimQueryHit[] results) =>
                 new SimQueryResult(0, false);
+
+            public SimQueryResult OverlapSphere(
+                in SimOverlapSphereQuery query,
+                SimQueryHit[] results) =>
+                new SimQueryResult(0, false);
         }
 
         readonly struct DirectSample

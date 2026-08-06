@@ -20,6 +20,17 @@ namespace Tarsiege
         const int ScratchCapacity = 32;
 
         readonly RaycastHit[] _scratch = new RaycastHit[ScratchCapacity];
+        readonly Collider[] _overlapScratch = new Collider[ScratchCapacity];
+        readonly SimQueryHit[] _orderedScratch = new SimQueryHit[ScratchCapacity];
+
+        /// <summary>
+        /// 1 mm — the same quantum SimulationConfig's default carries. This class predates
+        /// a bound session and has no SimulationConfig to read, which is exactly the
+        /// identity-for-availability trade the class comment describes. It is a local
+        /// constant in Runtime, NOT in the Simulation assembly, so it does not enter the
+        /// A2-006 surface.
+        /// </summary>
+        const ushort OfflineQuantumMillimetres = 1;
 
         public SimQueryResult Raycast(in SimRaycastQuery query, SimQueryHit[] results)
         {
@@ -55,6 +66,56 @@ namespace Tarsiege
 
             bool exclude = query.InitialOverlapPolicy == SimInitialOverlapPolicy.Exclude;
             return CopySorted(hitCount, query.ResultLimit, results, exclude);
+        }
+
+        /// <summary>
+        /// Overlap over raw Physics, with the same identity caveat this whole class
+        /// carries: synthetic collider ids, default entity ids. Ordering, containment and
+        /// select-then-sort overflow are the SHARED behaviour — the conformance suite runs
+        /// the same fixtures here as against the session implementation, which is what
+        /// stops the offline sandbox and a live match disagreeing about a blast.
+        /// </summary>
+        public SimQueryResult OverlapSphere(in SimOverlapSphereQuery query, SimQueryHit[] results)
+        {
+            if (results == null || results.Length == 0)
+                throw new ArgumentException("A non-empty result buffer is required.",
+                    nameof(results));
+
+            Vector3 origin = SimVectors.ToUnity(query.Origin);
+            int found = Physics.OverlapSphereNonAlloc(
+                origin,
+                query.Radius,
+                _overlapScratch,
+                unchecked((int)query.LayerMask),
+                QueryTriggerInteraction.Ignore);
+
+            int candidates = 0;
+            for (int i = 0; i < found && candidates < _orderedScratch.Length; i++)
+            {
+                Collider collider = _overlapScratch[i];
+                if (collider == null) continue;
+
+                // ClosestPoint returns the origin when the origin is inside, so a
+                // containing collider is distance 0 with no special case.
+                Vector3 closest = collider.ClosestPoint(origin);
+                float distance = Vector3.Distance(origin, closest);
+
+                uint syntheticId = unchecked((uint)UnityEngine.EntityId.ToULong(
+                    collider.GetEntityId()));
+                if (syntheticId == 0) syntheticId = 1;
+
+                _orderedScratch[candidates++] = new SimQueryHit(
+                    new StableColliderId(syntheticId),
+                    default,
+                    SimColliderClass.StaticLevel,
+                    SimQueryOrdering.QuantizeDistance(distance, OfflineQuantumMillimetres),
+                    distance,
+                    SimVectors.ToSim(closest),
+                    default);
+            }
+
+            return SimQueryOrdering.OrderAndCopy(
+                _orderedScratch, candidates, results, query.ResultLimit);
         }
 
         SimQueryResult CopySorted(
