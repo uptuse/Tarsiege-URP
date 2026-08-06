@@ -109,6 +109,46 @@ provider is enough for a handful of players.
 The server needs no graphics card and no display. If it exits immediately, read
 `~/tarsiege/server.log`; the usual cause is a missing execute bit from step 5.
 
+## The server list (so nobody types an IP twice)
+
+With a registry running, your servers show up in a list inside the game and friends click
+a name instead of copying an address. They type **one** address ever — the registry's —
+and everything after that is click-to-join.
+
+**Run the registry** on the same VPS as your dedicated server:
+`Tools/services/registry/DEPLOY.md` is the ~5-minute runbook (copy the folder, run
+`python3 -m registry`, put nginx in front, open TCP 8080). Python 3 only, nothing to
+install.
+
+**Point your server at it** — four extra flags on the server you are already running:
+
+```
+-registryUrl=http://YOUR.SERVER.IP:8080 -serverId=my-server-01 \
+-serverName="My Server" -publicAddress=YOUR.SERVER.IP
+```
+
+`-publicAddress` is the address friends dial: the VPS IP you already know. The server
+cannot work it out for itself — it binds `0.0.0.0` and cannot see what the network put in
+front of it — so it asks you rather than guessing wrong.
+
+**Friends**: main menu → MULTIPLAYER → put the registry address in the **Registry** field
+→ **REFRESH** → click **JOIN** on a server. The field is remembered, so that is a
+one-time step.
+
+Three honest notes:
+
+- **No `-registryUrl` means the server is not listed at all.** That is the whole "private
+  server" mechanism — it never tells anyone it exists. There is no checkbox because there
+  is nothing to ask a registry to keep quiet about.
+- **Only dedicated servers appear.** A game you host from inside the app is not listed;
+  the browser is for real servers people can join at any time.
+- **A listing is a claim, not a promise.** The registry has never dialled the servers it
+  lists, so a row can be stale — clicking JOIN is what proves a server is really there.
+  Rows your build cannot join are greyed out with their version number rather than hidden.
+
+Servers stop being listed about 90 seconds after they go quiet, and a registry restart
+empties the list until each server checks in again (about 30 seconds).
+
 ## Sending the build to friends
 
 Don't zip the app with Finder's "Compress" — it can mangle the app bundle. Use:

@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using Tarsiege.Networking;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
@@ -32,6 +34,9 @@ namespace Tarsiege
         UIDocument _doc;
         VisualElement _rootLayer;
         VisualElement _recentsColumn;
+        VisualElement _serversColumn;
+        Label _serversStatus;
+        TextField _registryField;
         TextField _addressField;
         TextField _portField;
         Label _statusLabel;
@@ -234,6 +239,8 @@ namespace Tarsiege
             BuildEndpointRow(panel);
             BuildActionRow(panel);
 
+            BuildServersSection(panel);
+
             panel.Add(Styles.Header("RECENT SERVERS"));
             _recentsColumn = Styles.Column();
             panel.Add(_recentsColumn);
@@ -292,6 +299,139 @@ namespace Tarsiege
             row.Add(_leaveButton);
 
             parent.Add(row);
+        }
+
+        /// <summary>
+        /// The server browser. One address to type — the registry's — and everything
+        /// after it is click-to-join.
+        ///
+        /// <para>Every row is an UNVERIFIED claim: DISCOVERY_PROTOCOL.md §9 is explicit
+        /// that nothing in the registry has dialled the addresses it publishes. So the
+        /// section says so in words, and a row that cannot be reached simply fails to
+        /// join — which is the honest outcome, not an error to hide.</para>
+        /// </summary>
+        void BuildServersSection(VisualElement parent)
+        {
+            parent.Add(Styles.Header("SERVERS"));
+
+            var row = Styles.Row();
+            row.style.alignItems = Align.Center;
+            row.style.marginBottom = 6f;
+
+            var label = Styles.Label("Registry", 12, Styles.Text);
+            label.style.width = 90f;
+            row.Add(label);
+
+            _registryField = new TextField { value = ServerBookmarkStore.RegistryUrl };
+            _registryField.style.flexGrow = 1f;
+            row.Add(_registryField);
+
+            var refresh = Styles.Button("REFRESH", OnRefreshServers);
+            refresh.style.marginLeft = 6f;
+            row.Add(refresh);
+            parent.Add(row);
+
+            _serversStatus = Styles.Label(
+                "Server names come from the servers themselves and are not verified. " +
+                "A row is a claim; joining is the proof.", 11, Styles.TextDim);
+            _serversStatus.style.whiteSpace = WhiteSpace.Normal;
+            parent.Add(_serversStatus);
+
+            _serversColumn = Styles.Column();
+            parent.Add(_serversColumn);
+        }
+
+        void OnRefreshServers()
+        {
+            string url = _registryField != null ? _registryField.value : "";
+            ServerBookmarkStore.RegistryUrl = url;
+
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                SetServersStatus("Enter your group's registry address, then press REFRESH.");
+                if (_serversColumn != null) _serversColumn.Clear();
+                return;
+            }
+
+            SetServersStatus("Asking " + url + " …");
+            RegistryBrowserClient.Instance.FetchServers(
+                url,
+                TarsiegeProtocol.Version,
+                new string('0', DiscoveryProtocol.ContentHashHexLength),
+                OnServersFetched);
+        }
+
+        void OnServersFetched(List<DiscoveryServerRow> rows, string error)
+        {
+            // The screen can be closed while a request is in flight; the callback still
+            // runs, and writing into a torn-down hierarchy is how a UI throws on exit.
+            if (_serversColumn == null) return;
+            _serversColumn.Clear();
+
+            if (!string.IsNullOrEmpty(error))
+            {
+                SetServersStatus(error);
+                return;
+            }
+            if (rows == null || rows.Count == 0)
+            {
+                SetServersStatus("No servers listed right now.");
+                return;
+            }
+
+            int joinable = 0;
+            foreach (var server in rows)
+            {
+                if (server == null) continue;
+                var captured = server;
+                bool canJoin = DiscoveryProtocol.IsJoinable(captured, TarsiegeProtocol.Version);
+                if (canJoin) joinable++;
+
+                var line = Styles.Row();
+                line.style.alignItems = Align.Center;
+                line.style.justifyContent = Justify.SpaceBetween;
+                line.style.marginTop = 3f;
+
+                string shown = DiscoveryProtocol.SanitizeForDisplay(captured.name);
+                if (shown.Length == 0) shown = captured.address + ":" + captured.PortValue;
+
+                var name = Styles.Label(
+                    shown + "   " + captured.player_count + "/" + captured.max_players,
+                    12, canJoin ? Styles.Text : Styles.TextDim);
+                name.style.flexGrow = 1f;
+                line.Add(name);
+
+                if (canJoin)
+                {
+                    line.Add(Styles.Button("JOIN", () => JoinListed(captured)));
+                }
+                else
+                {
+                    // Greyed with the number, not hidden: "there is a server there and
+                    // your build cannot join it" is information, and the actual refusal
+                    // still happens at approval where it belongs.
+                    var version = Styles.Label("v" + captured.protocol_version, 11, Styles.TextDim);
+                    version.style.marginLeft = 8f;
+                    line.Add(version);
+                }
+
+                _serversColumn.Add(line);
+            }
+
+            SetServersStatus(rows.Count + " listed, " + joinable + " joinable by this build. " +
+                             "Listings are unverified — joining is the proof.");
+        }
+
+        void JoinListed(DiscoveryServerRow server)
+        {
+            if (_addressField != null) _addressField.value = server.address;
+            if (_portField != null) _portField.value = server.PortValue.ToString();
+            OnJoin();
+        }
+
+        void SetServersStatus(string message)
+        {
+            if (_serversStatus != null) _serversStatus.text = message;
         }
 
         void RebuildRecents()

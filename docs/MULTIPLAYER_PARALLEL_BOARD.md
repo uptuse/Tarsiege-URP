@@ -203,6 +203,28 @@ adversarial review seats and D-3/D-4 per the handoff's ratified routing.
    against 2 326 before. A2 surface fingerprint byte-identical (`8f8bd817ce0cd718`).
    **Still open on the gate:** the CTF grab over the network, and a real two-MACHINE
    playtest (everything so far is two processes on one box).
+   **2026-08-06 — SERVER BROWSER: landed and live-verified.** Hosts advertise, friends
+   click names. No second protocol was built: `Tools/services/registry/` already covered
+   listing/heartbeat more strictly than the brief asked, so it grew a `--self-test`
+   (proven red with a planted fixture) and a `DEPLOY.md` (nginx `proxy_pass`, because the
+   daemon's non-loopback bind refusal is a machine-enforced safety property and stays).
+   Game side: `DiscoveryProtocol` + `DiscoveryLaunchArgs` + `RegistryBrowserClient`
+   (Runtime) and `ServerHeartbeat` (Networking), a SERVERS section on `MultiplayerScreen`
+   clicking through to the same `SessionControl.StartClient` path recents uses. Code-driven
+   UI, so **no forge ran and no scene/prefab changed**. Off by default — no `-registryUrl`,
+   no advertising, and that absence is the private-server mechanism; only `-role=server`
+   advertises (§C11). Live: `Artifacts/server-browser-live/` — `live:0` → `live:1` at the
+   first beat, the row carried the REAL manifest hash `b50f3e1b…`, and the same live
+   response parsed in-editor to `browser_joinable: true` while the registry annotated it
+   `compatible: false` (zeroed query hash) — the concrete proof that `"any"` + client-side
+   version filtering was right and `"strict"` would have hidden a joinable server.
+   Wire unmoved: `--print-surface` sha `8f8bd817ce0cd718…`, identical. EditMode
+   **482/451/30/1**, PlayMode **54/51/3**, both the inherited red set. The live check also
+   caught and fixed a real defect: a deregister coroutine started from `OnDisable` cannot
+   run at process exit — delisting is the TTL's job (90 s), as §3 already said.
+   **Pre-existing, not fixed:** `Tools/evidence/registry.py` FAILs on the v5
+   `_replicatedHealth` message having no `bandwidth-budget.tsv` row; it should ride with
+   the v5 keystroke.
    **2026-08-06 — INTERNET CONNECTIVITY: the pieces are in place.** Linux dedicated
    server BUILT (`Builds/Linux64/TarsiegeServer`, 229.3 MB, ELF x86-64; both Hub modules
    were already installed, nothing for the user to add) but NOT boot-verified — it is a

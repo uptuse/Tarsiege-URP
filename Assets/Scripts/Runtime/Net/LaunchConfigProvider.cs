@@ -12,7 +12,8 @@ namespace Tarsiege.Networking
     {
         static bool _initialized;
         static LaunchConfig _current;
-        
+        static DiscoveryConfig _discovery;
+
         static IReadOnlyList<string> _arguments = Array.Empty<string>();
 static IReadOnlyList<string> _diagnostics = Array.Empty<string>();
 
@@ -22,6 +23,21 @@ static IReadOnlyList<string> _diagnostics = Array.Empty<string>();
             {
                 EnsureInitialized();
                 return _current;
+            }
+        }
+
+        /// <summary>
+        /// Server-discovery flags from the same one-time argv read, so the heartbeat and
+        /// the session can never disagree about what this process was asked to be.
+        /// Empty <see cref="DiscoveryConfig.RegistryUrl"/> — the default — means this
+        /// process advertises nowhere.
+        /// </summary>
+        public static DiscoveryConfig Discovery
+        {
+            get
+            {
+                EnsureInitialized();
+                return _discovery;
             }
         }
 
@@ -50,6 +66,7 @@ public static IReadOnlyList<string> Diagnostics
         {
             _initialized = false;
             _current = LaunchConfig.Default;
+            _discovery = DiscoveryConfig.Default;
             _diagnostics = Array.Empty<string>();
             _arguments = Array.Empty<string>();
         }
@@ -60,6 +77,7 @@ static void EnsureInitialized()
             string[] captured = Environment.GetCommandLineArgs();
             _arguments = Array.AsReadOnly((string[])captured.Clone());
             _current = LaunchArgs.Parse(_arguments, out _diagnostics);
+            _discovery = DiscoveryLaunchArgs.Parse(_arguments);
             _initialized = true;
         }
     }

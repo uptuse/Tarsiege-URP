@@ -242,6 +242,8 @@ namespace Tarsiege
                 canonicalManifest.Hash,
                 distanceQuantumMillimetres);
 
+            _manifestHashHex = canonicalManifest.Hash.ToString();
+
             _clock = new UnityFrameClock();
             _diagnostics = new RuntimeSimDiagnostics(
                 name,
@@ -427,6 +429,18 @@ namespace Tarsiege
 
             return adopted;
         }
+
+        /// <summary>
+        /// The bound manifest's content hash as 64 lowercase hex digits, or empty when no
+        /// session is bound. Read-only, and read by exactly one caller: the discovery
+        /// heartbeat, which advertises it as DATA. Nothing gates on it — POSTURE.md is
+        /// explicit that the content hash is not §C8-complete.
+        /// </summary>
+        public string ContentHashHex =>
+            _sessionBound && _manifestHashHex != null ? _manifestHashHex : string.Empty;
+
+        [SimField(SimFieldClass.Presentation)]
+        string _manifestHashHex;
 
         /// <summary>
         /// Commands the applier actually delivered to an avatar (not the queue's

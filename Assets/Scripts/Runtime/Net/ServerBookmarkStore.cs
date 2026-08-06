@@ -36,6 +36,15 @@ namespace Tarsiege
     public class ServerBookmarkBook
     {
         public List<ServerBookmark> entries = new List<ServerBookmark>();
+
+        /// <summary>
+        /// The server-registry this player browses, or empty for none. It lives here
+        /// rather than in its own file because it is the same kind of fact as a
+        /// bookmark — an address this machine was told about — and one file is one
+        /// thing to lose. Absent from an older servers.json, JsonUtility leaves it
+        /// empty, which is exactly "no registry configured".
+        /// </summary>
+        public string registryUrl = "";
     }
 
     /// <summary>
@@ -131,6 +140,24 @@ namespace Tarsiege
                 Debug.LogWarning("[ServerBookmarkStore] Save failed: " + e.Message);
             }
             Changed?.Invoke(book);
+        }
+
+        /// <summary>
+        /// The registry address the SERVERS tab queries. Friends type ONE address ever —
+        /// this one — and everything after it is click-to-join. Empty means the browser
+        /// has nothing to ask and says so.
+        /// </summary>
+        public static string RegistryUrl
+        {
+            get => Current.registryUrl ?? "";
+            set
+            {
+                var book = Current;
+                string next = (value ?? "").Trim();
+                if (string.Equals(book.registryUrl ?? "", next, StringComparison.Ordinal)) return;
+                book.registryUrl = next;
+                Save(book);
+            }
         }
 
         /// <summary>Insert or promote to the head of the list, trimmed to MaxEntries.</summary>

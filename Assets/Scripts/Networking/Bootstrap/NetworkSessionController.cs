@@ -108,6 +108,11 @@ public const ushort DefaultPort = LaunchConfig.DefaultPort;
             _manager.NetworkConfig.TickRate = AuthoritativeTickRate;
 _manager.NetworkConfig.ProtocolVersion = TarsiegeProtocol.Version;
 
+            // Discovery rides on the session object rather than the scene, so no forge
+            // output changes and there is nothing to re-emit. It is inert without
+            // -registryUrl: see ServerHeartbeat, which is off by default and silent.
+            if (GetComponent<ServerHeartbeat>() == null) gameObject.AddComponent<ServerHeartbeat>();
+
             if (persistAcrossScenes)
                 DontDestroyOnLoad(gameObject);
         }

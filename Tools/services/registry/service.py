@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import pathlib
 import sys
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -162,6 +163,34 @@ def serve(registry: ServerRegistry, host: str, port: int) -> HTTPServer:
     return HTTPServer((host, port), handler)
 
 
+def _self_test() -> int:
+    """Run the registry's own suite in-process.
+
+    An operator who has just scp'd this directory to a VPS should be able to ask "did it
+    survive the copy" without knowing what unittest is — and a deployment that answers
+    that question with the SAME tests the repo gates on cannot drift from them. Exit 0
+    pass, 1 fail, 2 could-not-run, matching every other tool here.
+    """
+    import unittest
+
+    here = pathlib.Path(__file__).resolve().parent
+    try:
+        suite = unittest.defaultTestLoader.discover(
+            start_dir=str(here), top_level_dir=str(here.parent), pattern="test_*.py")
+    except Exception as exc:  # noqa: BLE001 - a discovery failure must not look like a pass
+        sys.stderr.write(f"[registry] self-test could not run: {exc}\n")
+        return 2
+
+    if suite.countTestCases() == 0:
+        # A suite that matched nothing reports "0 failures", which is the most seductive
+        # false green there is.
+        sys.stderr.write("[registry] self-test found no tests; refusing to report success\n")
+        return 2
+
+    result = unittest.TextTestRunner(verbosity=1, stream=sys.stderr).run(suite)
+    return 0 if result.wasSuccessful() else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="registry",
@@ -177,7 +206,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="reject listen hosts (§C11 makes host mode test-only)")
     parser.add_argument("--reject-loopback", action="store_true",
                         help="reject servers advertising a loopback address")
+    parser.add_argument("--self-test", action="store_true",
+                        help="run the service's own test suite and exit 0/1")
     args = parser.parse_args(argv)
+
+    if args.self_test:
+        return _self_test()
 
     try:
         policy = RegistryPolicy(

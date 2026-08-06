@@ -1712,6 +1712,111 @@ client_completed`, and **two more server-side respawns** (`t≈250`, `t≈516`) 
 the player to Alpha at full health with working movement — independent corroboration of
 the revive finding above, on a build with no diagnostic instrumentation in it.
 
+**SERVER BROWSER — LANDED AND LIVE-VERIFIED (2026-08-06).** Hosts appear in an in-game
+list; friends type ONE address ever (the registry's) and click names after that.
+
+*No second protocol was built, and that was the main decision.* `Tools/services/registry/`
+already implemented every requirement of the brief and more strictly: TTL 90 s / heartbeat
+30 s / min 5 s, **expiry enforced on read rather than by a sweeper**, `max_entries=4096`
+fail-closed with `DISCOVERY_REGISTRY_FULL` (capacity pressure never delists a live
+server), `MAX_REQUEST_BYTES=4096` checked before parsing, `name` bounded to printable
+ASCII, canonical JSON, 13 reason codes with a status table, owner binding, cursor
+pagination, and 242 green tests. The three collisions between the brief and
+`DISCOVERY_PROTOCOL.md` were escalated rather than guessed, and the coordinator ruled:
+loopback bind stays (reverse proxy in the runbook), the existing endpoints are reused
+as-is, and only `-role=server` advertises.
+
+*Service side — one addition and a runbook.* `--self-test` runs the registry's own suite
+in-process and exits 0/1/2, so an operator who has just `scp`'d the folder to a VPS can
+ask "did it survive the copy" without knowing what unittest is. **Proven red before
+trusted green**: clean `0`, planted failing fixture `1`, restored `0`, `test_service.py`
+byte-identical afterwards. It refuses to report success on a zero-test discovery — the
+false green the repo's own test policy warns about. `Tools/services/registry/DEPLOY.md`
+(~70 lines) is the deploy: copy, run `python3 -m registry --port 8477 --require-dedicated
+--reject-loopback`, **nginx `proxy_pass` in front because the daemon refuses a
+non-loopback bind and that refusal is a machine-enforced safety property**
+(`BindPolicyTests`), open TCP 8080, four flags on the game server. The residuals section
+names what the operator is accepting: no auth, no persistence, unverified listings, plain
+HTTP.
+
+*Game side — four new files, all outside the wire.* `Runtime/Net/DiscoveryProtocol.cs`
+(pure: payload builders, response parser, version filter, display sanitizer, config
+validator), `Runtime/Net/DiscoveryLaunchArgs.cs` (`DiscoveryConfig` + parser for
+`-registryUrl -serverId -serverName -publicAddress -region`),
+`Runtime/Net/RegistryBrowserClient.cs` (the browser's `POST /v1/list`), and
+`Networking/Discovery/ServerHeartbeat.cs` (the server's beat). Plus a `registryUrl` field
+on `ServerBookmarkBook` — one file, one thing to lose — and a SERVERS section on
+`MultiplayerScreen` that clicks through to the SAME `SessionControl.StartClient` path
+recents uses. The screen is code-driven UIDocument, so **no forge ran and no scene or
+prefab changed**; `ServerHeartbeat` is added to the session object in
+`NetworkSessionController.Awake` for the same reason.
+
+*Two deliberate deviations from §12, both ladder-driven.* The list client is Runtime, not
+`Networking/Discovery/`, because the browser is `MultiplayerScreen` and Runtime may not
+reference Networking. And the discovery flags live in their own parser rather than in
+`LaunchConfig`: a second parser over one argv is the established pattern here — LaunchArgs
+already ignores unknown flags, which is what makes it safe against Unity's own argv — and
+it leaves the session value type and the fifty tests pinning it untouched.
+
+*Off by default, and that IS the private-server mechanism.* No `-registryUrl` means the
+component starts, finds nothing to do, and stops. Nothing phones home unconfigured. There
+is no public checkbox on the HOST screen because §C11 makes listen-host mode test-only;
+`ServerHeartbeat` refuses a non-`-role=server` process BY NAME so an operator reads it in
+their own log rather than as a `DISCOVERY_NOT_DEDICATED` from a machine on the internet.
+
+*`compatibility: "any"`, ratified, and the live run proved why.* The registry annotates
+instead of filtering and the browser greys on PROTOCOL VERSION ONLY. The live listing came
+back `"compatible": false` — the query carried a zeroed content hash — while the C#
+parser answered `browser_joinable: true` against the same row. Under `"strict"` that row
+would have been HIDDEN from a client that can join it perfectly well, which is exactly the
+outcome POSTURE.md's "the content hash must not gate" is protecting against.
+
+*R15-equivalent: the wire did not move.* `--print-surface` sha256
+`8f8bd817ce0cd7181f0a41d6fa0b27cea083c501facaf689ebe57119a45e07d0` and fingerprint
+`8f8bd817ce0cd718`, byte-identical to the previous stretch. No Rpc, no NetworkVariable, no
+message row, no Simulation change — the master list is HTTP and out-of-band by
+construction.
+
+*Live evidence, `Artifacts/server-browser-live/`.* Registry on loopback:8477, dedicated
+server with the four flags. `/v1/stats` went `live:0` → **`live:1` at the first beat**, and
+`POST /v1/list` returned the row the server built:
+`server_id tarsiege-live-01, address 127.0.0.1, port 7998, protocol_version 5, name "Live
+Check", dedicated true, reachability "unverified"` — with
+`content_hash b50f3e1bfdeb7b38584ee6977c86337dd4593f88deaf1710dad1baed70989ea0`, the REAL
+manifest hash, proving `SimulationHostBootstrap.ContentHashHex` and a bound session on the
+dedicated server. That exact live response was then fed through the C# parser in-editor:
+`parsed true, name "Live Check", 127.0.0.1:7998, protocol_version 5 == local 5,
+browser_joinable true`. Row parsing is verified against real service output, not a fixture.
+
+***A defect the live check caught, and the reason it exists.*** The first build tried to
+`POST /v1/deregister` from `OnDisable`, and Unity answered *"Coroutine couldn't be started
+because the game object 'NetworkSession' is inactive"* — at process exit there are no more
+frames for a request to finish in, so it logged an error on every clean shutdown and
+delisted nothing. Removed. Delisting is the TTL's job, which §3 already says ("the TTL is
+the backstop for a server that dies without saying so") and which is the path a killed
+process, a crashed VPS and a pulled cable all take anyway. A stopped server leaves the
+browser within 90 s.
+
+*Gates.* EditMode **482 / 451 / 30 / 1**, job `1961cc8f6c1f4523bbcfa50225aa174d` (+17 new
+`DiscoveryProtocolTests`, all green); PlayMode **54 / 51 / 3**, job
+`fc845128563d4d0680b9248b1823e398`. Both red sets are the inherited baseline exactly, zero
+new. Python: 242 tests green across `Tools/services`. Ratchet: the same 2 pre-existing
+user-WIP `Time.time` findings. A2: seven rules ZERO plus the v5 pre-append pair.
+**One PRE-EXISTING failure found and NOT fixed:** `python3 Tools/evidence/registry.py`
+reports `FAIL message NetworkPlayerOwnership._replicatedHealth (message_id 4) has no
+bandwidth-budget.tsv row`. That is the v5 package's gap, not this stretch's —
+`bandwidth-budget.tsv` was last touched at `5cafbc4`, long before v5, and this stretch
+changed no boundary file. It should ride with the v5 keystroke.
+
+*Recorded for later.* **The registry URL has no compiled-in default**, by decision: the
+user has no stable VPS address yet. Once one exists, baking it in is a one-line change per
+build (a default for `ServerBookmarkStore.RegistryUrl`). **Relay/Lobby remain FUTURE** for
+the mechanical reason recorded above — deny-listed `Packages/manifest.json` plus the
+user's own UGS project. **Auth residual:** anyone who can reach the registry port can list
+a server; the owner fingerprint is a source address (§8). Spoofed listings are display-only
+harm — a listing cannot make anyone join anything, because joining dials the advertised
+address and either works or does not.
+
 *Named residuals.* A backend composed without a registry registers nothing and cannot
 tell that apart from having nothing to register. A collider destroyed under a live
 registration leaves an unreachable stale entry. The installer was added to the live
