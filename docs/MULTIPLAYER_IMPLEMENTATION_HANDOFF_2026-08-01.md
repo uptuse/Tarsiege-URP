@@ -1896,6 +1896,215 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### C5 MILESTONE 3, THIRD ATTEMPT — mask widened as approved; a THIRD cause found BEFORE the run. ESCALATE (2026-08-06, ninth pass)
+
+**No live run was performed.** The coordinator's ruling was implemented, mandatory evidence
+item 1 was produced, and then the pre-run reading of the composition surfaced a third,
+different producer of unregistered Player-layer colliders. The standing instruction was to
+stop the moment a third distinct cause appeared, so this stops here, unrun.
+`Artifacts/c5-m3-splash-live-3/README.txt` carries the raw data; ledger entry 6b carries the
+(empty) surface diff.
+
+*What landed, exactly as approved.* `SimulationQueryLayerMask` gains
+`1 << GameLayers.Player` (`SandboxSimulationSessionInstaller.cs:57-61`).
+`GameLayers.GroundMask` is byte-identical — `GameLayers.cs` is not in the diff at all. The
+installer's obsoleted comment is replaced by the three-scope contract (**registration scope ≠
+query scope ≠ caller scope**), restated at the registration site
+(`SimulationHostBootstrap.cs:558`) with the live-2 failure cited by artifact name.
+
+*Mandatory evidence item 1 — the movement claim, proved rather than asserted.* Every
+simulation-query construction site in `Assets/Scripts` (exhaustive grep, four hits):
+`GroundProbe.cs:178` SphereCast and `GroundProbe.cs:239` Raycast both pass
+`GameLayers.GroundMask` (`= 0|Terrain|BaseObject|Deployable`, `GameLayers.cs:30`, **no
+Player**); `BotAim.cs:211` passes `LosBlockMask` (`= 0|Terrain|BaseObject`, no Player);
+`ExplosionSplashSelection.cs:64` passes `DamageableMask`, which is the one that wants Player.
+The two raw-PhysX movement probes were checked for the same property and also pass
+`GroundMask`: `JetpackMotionState.cs:240` (nozzle ground proximity) and `FlyerMotor.cs:155`
+(vehicle hover assist + altimeter). **Ski has no query of its own** — `PlayerMotor` consumes
+`GroundProbe`, and `Assets/Scripts/Runtime/Movement` contains exactly one `Physics.` call
+(the jetpack one), so the ski surface constraint is fed only by `GroundMask`.
+Mechanically: `UnityPhysicsWorldQuery.cs:74/95/125` hand PhysX the **caller's**
+`query.LayerMask`; the session mask is never intersected in, so widening it cannot change
+what an existing caller receives. **My live-2 note claiming "GroundProbe would start seeing
+other players as ground" was wrong, and the ruling was right.**
+The one place the session mask does bite is bind-time scene classification
+(`SimulationHostBootstrap.cs:373`, `SimColliderRegistry.cs:227`), and it is clean here: the
+sandbox scene has zero layer-6 colliders (direct grep = 0; and the only prefab anywhere
+containing layer 6 is `Resources/Prefabs/Player/Player.prefab`, whose guid appears in the
+scene once, at line 57572, as NetworkManager's `PlayerPrefab` *reference*, not an instance).
+So no adoption count moves and `MapColliderRevision` / manifest row 6101 cannot drift.
+Corroborating the ruling from an unexpected direction: `ColliderIdentityForge.cs:63-68`
+already lists Player under *"In-mask but dynamic: reported, never stamped"* — the forge was
+written expecting Player to be in the sim mask.
+
+***The third cause.*** A session binds for **every role except pure client** — the offline
+sandbox, a listen host and a dedicated server (`SandboxSimulationSessionInstaller.cs:99-110`,
+itself a deliberate C1 fix after the two-process smoke found a server that bound nothing).
+But `RegisterAvatar` has exactly **one** call site, `NetworkPlayerOwnership.cs:194`, and the
+offline sandbox creates avatars that never have that component:
+
+- `RespawnManager.cs:85` instantiates the local player from Resources (NGO never spawns it);
+- `OfflineBotDirector.cs:482` instantiates every bot from the same prefab and `:505`
+  **explicitly destroys `NetworkPlayerOwnership`** on it.
+
+Both are on the Player layer. So with Player in the query scope and the wiring live, the
+first grenade near the offline player or any bot returns an unattributable collider,
+`UnityPhysicsWorldQuery` throws by design, and the host latches — the identical failure to
+live-1 and live-2, from a third producer. **The networked evidence run would have gone green
+and hidden it**: networked sessions spawn no bots and every networked avatar carries the
+ownership component. The exposure is the offline sandbox — the primary playtest surface, the
+demo build, and the composition most PlayMode fixtures run in.
+
+*Why I did not pick a fix.* Registering offline avatars needs an `EntityId`, and offline
+avatars have none — the networked seam gets one from ownership. Minting one means choosing an
+id space (ADR-0007: bit-48 avatar, bit-50 spawned) and a salt (1–5 are taken), which is the
+identity surface the C5 review holds. The candidate shapes — a shared self-registration seam
+on `PlayerAvatar` that both compositions use; an offline entity namespace owned by
+`RespawnManager`/`OfflineBotDirector`; or scoping the deterministic splash path to networked
+sessions and leaving offline on the legacy path — differ in protocol surface, not in effort.
+**That is a decision, and it goes to the frontier reviewer.**
+
+*Tree state.* `Explosion.cs` reverted to HEAD, byte-identical (third withdrawal). Mask
+widening and avatar registration remain landed and are **inert** while the wiring is out: no
+remaining caller passes a mask containing Player, and no scene collider is on layer 6.
+Simulation surface unchanged — `Assets/Scripts/Simulation` shows one untracked file,
+`DamageResolution.cs`, unmodified this stretch, so fingerprint `2a8ad8b3a990e24f` and the
+single licensed atom stand as entry 6 recorded them. Gates were not re-run: the only delta
+since the last full regime is one mask line plus comment text, and re-running a full regime to
+certify a stop would spend a Unity boot on a tree that is about to change again. Editor never
+opened this stretch; lease held as `claude-fable-multiplayer`; no commits.
+
+### C5 MILESTONE 3, SECOND ATTEMPT — avatar identity landed, wiring withdrawn AGAIN. STOP (2026-08-06, eighth pass)
+
+Ruling (a) implemented; the live check got further and then latched on a **second, different
+cause**. Two failed attempts at one gate, so this stops per the standing tripwire.
+
+*Landed and staying.* Avatar collider registration through the EXISTING `RegisterDynamic`
+door, from the same `RegisterAvatar`/`UnregisterAvatar` seams that bind the world query —
+no new public register, not gameplay-reachable, no interface change needed because the
+bootstrap already acquires the registry's one token and now retains it. Ids from
+`SimColliderIdSpace.DeriveDynamic(entity, ordinal)` over the avatar's existing bit-48
+entity; class `ServerOnlyDynamic` (**note for B2/D: promoting the avatar to a predicted
+class is your call, same as vehicles**). Registration survives death/revive untouched —
+`RegisterAvatarColliders` returns early if the avatar is already registered, so a recycle is
+not a re-entry, and death toggles collider ENABLEMENT rather than registration (the dummy
+precedent). **Zero new surface lines**, verified by diff.
+
+*Progress the run did prove.* **The blast damaged the player over the network: hp 150 → 143
+at t≈29**, through acquisition, canonical ordering and `Health.ApplyDamage`. The determinism
+path works. Then the same fatal, 69 648 exceptions, avatar frozen at `(1273,153,1205)`.
+`Artifacts/c5-m3-splash-live-2/`.
+
+***The second cause: two masks that are not the same mask.***
+
+```
+GameLayers.DamageableMask                              = Player | Vehicle | BaseObject | Deployable
+SandboxSimulationSessionInstaller.SimulationQueryLayerMask = GroundMask | Vehicle | ForceField   (NO Player)
+```
+
+My first registration pass filtered by `SimulationQueryLayerMask` — **registration scope is
+not query scope** — so the Player-layer `CharacterController` was skipped while splash, which
+queries `DamageableMask`, got it back from PhysX and could not resolve it. That filter is
+removed: every collider on the avatar rig now gets identity, and which of them a query
+returns is the query's business. That was my bug and it is fixed.
+
+**What remains is not mine to decide.** Even fully registered, `UnityPhysicsWorldQuery` will
+not RETURN avatars until `SimulationQueryLayerMask` gains the Player layer — and the
+installer's own comment shows the exclusion was deliberate: *"avatars are runtime instances
+whose collider identity is C5 work, and no simulation query mask includes them today."* This
+ruling makes the first half obsolete; the second half is a one-line change whose blast radius
+is **every simulation query, not just splash** — `GroundProbe` would begin seeing other
+players as ground, and vehicle ground sampling with it. That is a movement-feel decision
+(players standing on players) sitting behind a determinism fix, and it deserves its own
+ruling rather than a quiet line in a splash commit.
+
+*Recommended shape, not taken:* add the Player layer to `SimulationQueryLayerMask` AND
+verify `GroundProbe`'s `GroundMask` still excludes Player, so the widening reaches splash
+without changing what counts as ground. That is a small change and a real behavioural claim,
+and it wants the two-process movement evidence the demo path already knows how to produce.
+
+*The gap's provenance, recorded honestly.* Avatar colliders have had no registry identity
+since C2. Nothing swept the Damageable layer until C5 splash, so the gap was invisible for
+three bundles — not a regression this stretch introduced, and the first Damageable-layer
+query was always going to be the thing that found it.
+
+*Gates as the tree stands (wiring withdrawn).* A2 seven rules ZERO + the designed pair;
+fingerprint `2a8ad8b3a990e24f`, surface diff vs HEAD = the single licensed
+`SplashTargetSet.DefaultCapacity=32`. EditMode **503 / 472 / 30 / 1** job
+`44906b0a2cdd43e9828e9a5d6a414a1e`; PlayMode **54 / 51 / 3** job
+`ca9a041268f04e2d9e7f6fffa1d33c10`; both the inherited red set exactly, zero movement in
+either direction. Ratchet: same 2 pre-existing findings, no third. `tsv_lint` clean.
+Goldens and `protocol-history.tsv`: 0 files changed. Editor closed, lease released, no
+commits.
+
+### C5 MILESTONE 3 — MACHINERY LANDED, WIRING WITHDRAWN. STOP (2026-08-06, seventh pass)
+
+**The live check found a latched fatal that no suite could have caught, and the wiring is
+reverted. This is a STOP, handed back with the cause named.**
+
+*What landed and is green.* `Assets/Scripts/Simulation/DamageResolution.cs` —
+`SplashTarget`, `SplashTargetSet` (entity dedupe keeping the nearest collider under the full
+§C6 comparator, select-then-sort overflow, canonical-order-only enumerator),
+`DamageOrdering.Compare`, `SplashAdmission`. Exactly the one pre-declared atom,
+`SplashTargetSet.DefaultCapacity=32`; fingerprint `f0e8d7e6e166a51d` →
+`2a8ad8b3a990e24f`, ledger entry 6. Plus `ExplosionSplashSelection` (the Runtime bridge,
+caller-owned per F3) and a maintained reverse index on `SimColliderRegistry`
+(`TryResolveCollider`) so ids resolve back to colliders in O(1) instead of a per-blast scan.
+
+***What was withdrawn, and why.*** `Explosion.Apply` was routed through the new selection
+and the two-process run died on the first turret blast that touched the player:
+
+```
+SimWorldQueryException: Simulation query hit unknown collider
+  Assets/Scenes/TarsiegeSandbox.unity:Player(Clone) (CharacterController).
+  ResolveOrThrow -> UnityPhysicsWorldQuery.OverlapSphere -> ExplosionSplashSelection
+  .TryAcquire -> Explosion.Apply -> Projectile.Detonate
+-> "A partial simulation tick failed; the host is now latched fatal."
+```
+
+**66 587 exceptions, 14 732 `command_queue_overflow`, the host stopped ticking at 21 792
+ticks, and the avatar froze at `(1168,149,1186)`** — I first read that freeze as the
+familiar geometry wedge, and it was not: it was a dead simulation.
+`Artifacts/c5-m3-splash-live/`.
+
+*Root cause, and why it is not a bug in the milestone's design.* **The player avatar's
+`CharacterController` sits on the Damageable layer and is not in the `SimColliderRegistry`.**
+Splash is the first query in the game to sweep that layer — `GroundProbe`'s casts use
+`GroundMask`, which excludes it — so the gap has existed since C2 and nothing had asked.
+The throw is right: fail-closed identity is the §C6 rule, my own conformance fixture 6 pins
+it, and the contract says never fix a latched fatal by catching. What is missing is
+**avatar collider identity**: `RegisterAvatar` binds the GroundProbe's world query but never
+registers the avatar's own colliders as dynamic, so no bit-31 id exists for them. That is
+the same class as the mine fatal, one call site further on.
+
+*Why the suites are useless here, which is the part worth keeping.* EditMode was
+**503 / 472 / 30 / 1 with the wiring in and identical after the revert**; PlayMode
+**54 / 51 / 3**. No combat test moved in either direction — because **every EditMode and
+PlayMode fixture runs without a bound session**, so all of them took the legacy path and
+none could reach the new one. The behaviour-honesty triage the brief asked for has a null
+result for an honest reason, not a lucky one.
+
+*A2-002 fired, and that is recorded rather than smoothed.* `Enumerator._index` shipped
+unclassified. A non-A2-006 rule going non-zero is a STOP by the standing rules and it
+stopped the run; it was my own new code failing the gate that governs it, so it was
+classified `TickScratch` and re-verified — seven rules ZERO, fingerprint unchanged by the
+attribute.
+
+*What milestone 3 needs before it can resume — a decision for the coordinator.* Either
+(a) **register avatar colliders as dynamic lifecycle colliders** so every damageable thing
+has identity — the honest fix, C4-shaped work, and it makes the whole Damageable layer
+queryable rather than just splash; or (b) give splash an acquisition path that does not
+demand identity for colliders it only needs geometry from — which weakens the dedupe key
+(`EntityId`) that the canonical order depends on, so I do not recommend it. I did not choose:
+(a) is outside this milestone's scope and changes what was reviewed.
+
+*Gates as the tree stands.* A2: seven rules ZERO, A2-006 = the designed pair naming
+`8f8bd817ce0cd718 -> 2a8ad8b3a990e24f`. Ratchet: the same 2 pre-existing findings, no third.
+`tsv_lint` clean. Goldens and `protocol-history.tsv`: **0 files changed**. EditMode job
+`58870bd697f44afab5357b3847ef43f3` (post-revert), PlayMode job
+`a7eb1d35bf884ad89aea2e010ae8d819`, both the inherited red set exactly. Editor closed, lease
+released, no commits.
+
 ### C5 MILESTONES 1c + 2 LANDED (2026-08-06, sixth pass)
 
 *1c — `ProjectileEventIdentity`.* Exactly the three C4-amended atoms; fingerprint

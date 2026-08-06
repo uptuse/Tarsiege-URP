@@ -53,6 +53,14 @@ namespace Tarsiege.SimulationUnity
     {
         readonly Dictionary<Collider, SimColliderBinding> _bindings;
         readonly Dictionary<uint, string> _ids;
+
+        /// <summary>
+        /// The reverse index, maintained alongside <see cref="_bindings"/>. A linear scan
+        /// would have been simpler and is the wrong shape for a hot path: splash resolves
+        /// up to 32 ids per blast against a registry of hundreds, several times a second
+        /// in a firefight.
+        /// </summary>
+        readonly Dictionary<uint, Collider> _collidersById;
         SimColliderRegistrationToken _token;
         bool _tokenIssued;
 
@@ -62,6 +70,9 @@ namespace Tarsiege.SimulationUnity
         {
             _bindings = bindings;
             _ids = ids;
+            _collidersById = new Dictionary<uint, Collider>(bindings.Count);
+            foreach (KeyValuePair<Collider, SimColliderBinding> pair in bindings)
+                _collidersById[pair.Value.ColliderId.Value] = pair.Key;
         }
 
         /// <summary>
@@ -129,6 +140,7 @@ namespace Tarsiege.SimulationUnity
 
             _ids.Add(binding.ColliderId.Value, description);
             _bindings.Add(collider, binding);
+            _collidersById[binding.ColliderId.Value] = collider;
         }
 
         /// <summary>
@@ -152,6 +164,7 @@ namespace Tarsiege.SimulationUnity
 
             _bindings.Remove(collider);
             _ids.Remove(binding.ColliderId.Value);
+            _collidersById.Remove(binding.ColliderId.Value);
         }
 
         void RequireToken(SimColliderRegistrationToken token)
@@ -170,6 +183,20 @@ namespace Tarsiege.SimulationUnity
         /// fails closed on an unknown collider.
         /// </summary>
         public IEnumerable<SimColliderBinding> Bindings => _bindings.Values;
+
+        /// <summary>
+        /// The reverse of <see cref="ResolveOrThrow"/>: a stable id back to the collider
+        /// that carries it. C5 milestone 3 needs it because the simulation side deals in
+        /// ids while the splash ARITHMETIC still needs `bounds.center` and the `Health`
+        /// component — the alternative was putting a Unity reference inside a Simulation
+        /// struct, which the assembly boundary forbids for good reason.
+        ///
+        /// <para>Returns false rather than throwing: an id that no longer resolves is a
+        /// collider destroyed since the query ran, which is ordinary in a blast that kills
+        /// things, not a registry defect.</para>
+        /// </summary>
+        public bool TryResolveCollider(StableColliderId id, out Collider collider) =>
+            _collidersById.TryGetValue(id.Value, out collider) && collider != null;
 
         public static SimColliderRegistry BuildFromLoadedObjects(uint layerMask)
         {

@@ -467,6 +467,168 @@ that would otherwise wave it through.
 
 ---
 
+## Entry 6 — milestone 3: DamageResolution landed, WIRING WITHDRAWN (2026-08-06)
+
+| | |
+|---|---|
+| Milestone | plan §6 step 3 — G7 splash determinism. **PARTIAL: machinery landed, `Explosion.Apply` NOT wired.** |
+| Commit | (uncommitted; tree at `5eaa05e` + this stretch) |
+| `surface_fingerprint` | **`f0e8d7e6e166a51d` → `2a8ad8b3a990e24f`** |
+| Licensed by | `simulation/DamageResolution.cs.proposed` § atoms |
+| A2-006 findings | 2 — the same designed pair, now naming the new fingerprint |
+| Other seven rules | ZERO (see the A2-002 note below — it fired, and was fixed) |
+| `golden_sha256` | `29e73d5a…3068643` — UNCHANGED |
+
+### Surface diff vs entry 5 — exactly the one pre-declared line
+
+```
++ const SplashTargetSet.DefaultCapacity=32
+```
+
+### WHY THIS ENTRY SAYS "WITHDRAWN"
+
+The determinism machinery is landed, tested and correct. **The wiring of
+`Explosion.Apply` to it was reverted**, because the live two-process check found that it
+latches the simulation host fatal on the first blast that touches a player:
+
+```
+SimWorldQueryException: Simulation query hit unknown collider
+  Assets/Scenes/TarsiegeSandbox.unity:Player(Clone) (CharacterController).
+  at SimColliderRegistry.ResolveOrThrow (SimColliderRegistry.cs:302)
+  at UnityPhysicsWorldQuery.OverlapSphere (UnityPhysicsWorldQuery.cs:150)
+  at ExplosionSplashSelection.TryAcquire (ExplosionSplashSelection.cs:67)
+  at Explosion.Apply -> Projectile.Detonate
+-> "A partial simulation tick failed; the host is now latched fatal."
+```
+
+66 587 exceptions, 14 732 `command_queue_overflow`, the sim stopped ticking at 21 792 ticks
+and the avatar froze mid-flight. Artifact: `Artifacts/c5-m3-splash-live/`.
+
+**The player avatar's `CharacterController` is on the Damageable layer and is not in the
+`SimColliderRegistry`.** Splash is the FIRST query to sweep that layer — `GroundProbe`
+casts use `GroundMask`, which excludes it — so the gap has been invisible until the moment
+something asked. The throw is CORRECT and must stay: fail-closed identity is the rule, the
+conformance suite pins it, and "never fix a latched fatal by catching" is contract. What is
+missing is avatar collider identity, which is C4 lifecycle work nobody has done —
+`RegisterAvatar` binds the GroundProbe's world query but never registers the avatar's own
+colliders as dynamic.
+
+### The A2-002 finding, and why it is recorded rather than hidden
+
+`Enumerator._index` shipped unclassified and A2-002 caught it — **a non-A2-006 rule going
+non-zero is a STOP by the standing rules**, and it stopped. It was my own new code failing
+the gate that governs it, so it was classified (`TickScratch`) rather than reported as
+someone else's problem. Re-verified: seven rules ZERO, fingerprint unchanged by the
+attribute.
+
+### Substitute evidence
+
+EditMode **503 / 472 / 30 / 1** with the wiring in place (job
+`fe69291f601c40939f26fee7742b9249`) and again after the revert (job
+`58870bd697f44afab5357b3847ef43f3`) — **identical both times, and identical to entry 5's
+run**. PlayMode **54 / 51 / 3**, job `a7eb1d35bf884ad89aea2e010ae8d819`. No combat test
+moved in either direction, which is itself the finding: every EditMode and PlayMode fixture
+runs WITHOUT a bound session, so they all took the legacy path and could not have exercised
+the new one. **The suites could not have caught this. The live check did.**
+
+### Update — avatar collider registration landed (coordinator ruling, option (a))
+
+Avatar colliders now register through the existing `RegisterDynamic` door from
+`RegisterAvatar`/`UnregisterAvatar`, ids from `SimColliderIdSpace.DeriveDynamic(entity,
+ordinal)` over the bit-48 avatar entity, class `ServerOnlyDynamic` (predicted-avatar
+promotion is B2/D's call, same as vehicles). Registration survives death/revive untouched —
+respawn recycles the NetworkObject and keeps the entity id, and death toggles collider
+ENABLEMENT, not registration.
+
+**Surface lines added: ZERO**, as the ruling predicted — `DeriveDynamic`'s consts already
+existed and this is all Runtime/SimulationUnity-side. Verified by diff, not assumed.
+
+**The wiring is STILL withdrawn**, for a second and different reason: see the handoff.
+`SimulationQueryLayerMask` excludes the Player layer by design, so a registered avatar
+collider is still not one the world query will return, and the caller-mask/query-mask
+mismatch latched the host again. That mask widening is a decision with blast radius over
+every simulation query.
+
+### Armed tripwire
+
+`SplashTargetSet.DefaultCapacity` is now in the surface with no caller. If milestone 3
+resumes and the diff shows anything beyond it, something else moved.
+
+---
+
+## Entry 6b — milestone 3, third attempt: mask widened, wiring withdrawn again (2026-08-06)
+
+| | |
+|---|---|
+| Milestone | plan §6 step 3 — still PARTIAL. Query mask widened per ruling; **`Explosion.Apply` still NOT wired.** |
+| Commit | (uncommitted; tree at `5eaa05e` + this stretch) |
+| `surface_fingerprint` | **`2a8ad8b3a990e24f` — UNCHANGED from entry 6** |
+| Licensed by | coordinator ruling (mask widening), `simulation/DamageResolution.cs.proposed` § atoms |
+| A2-006 findings | 2 — the same designed pair, same fingerprint |
+| Other seven rules | ZERO |
+| `golden_sha256` | `29e73d5a…3068643` — UNCHANGED |
+
+### Surface diff vs entry 6
+
+```
+(empty)
+```
+
+**Verified, not assumed.** The Simulation surface is exactly what entry 6 recorded — one
+atom vs entry 5, `const SplashTargetSet.DefaultCapacity=32`. This stretch touched three
+files and none of them is under `Assets/Scripts/Simulation`:
+
+```
+Assets/Scripts/Networking/Simulation/SandboxSimulationSessionInstaller.cs   (query mask + comment)
+Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs                (comment only, this stretch)
+Assets/Scripts/SimulationUnity/SimColliderRegistry.cs                       (entry-6 reverse index, unchanged)
+```
+
+Mask widening and avatar registration are Runtime / SimulationUnity / Networking-side, so
+**zero surface lines**, as the ruling predicted. Nothing was licensed, because nothing was
+added.
+
+### What landed
+
+`SandboxSimulationSessionInstaller.SimulationQueryLayerMask` gains `1 << GameLayers.Player`
+(file:57-61). `GameLayers.GroundMask` is byte-identical and still excludes Player
+(`GameLayers.cs:30`). The installer's obsoleted comment — "Player is excluded: avatars are
+runtime instances whose collider identity is C5 work, and no simulation query mask includes
+them today" — is replaced by the three-scope contract from the ruling, and the same contract
+is restated at the registration site (`SimulationHostBootstrap.cs:558`):
+
+| Scope | Where | What it decides |
+|---|---|---|
+| Registration | `SimulationHostBootstrap.RegisterAvatarColliders` | which colliders HAVE identity |
+| Query | `SimulationQueryLayerMask` | which colliders MAY be resolved |
+| Caller | the mask each query passes (F3) | which colliders a given query WANTS |
+
+Registering wider than any query asks is free; registering narrower than a query can return
+is fatal. That asymmetry is the whole lesson of attempts one and two.
+
+### Why the wiring is withdrawn for the THIRD time
+
+Not a third failure — a third CAUSE, found by static analysis before the live run, and the
+standing instruction was to stop the moment one appeared. Full evidence in
+`Artifacts/c5-m3-splash-live-3/README.txt` §3, in one line:
+
+> A session binds for every role except pure client, but the only call site of
+> `RegisterAvatar` is `NetworkPlayerOwnership` — and the offline sandbox creates its avatars
+> without it (`RespawnManager.cs:85` instantiates the local player; `OfflineBotDirector.cs:505`
+> explicitly destroys `NetworkPlayerOwnership` on every bot).
+
+So with Player in the query scope, offline splash returns Player-layer colliders that were
+never registered, and the host latches — the same fatal as live-1 and live-2, from a third
+producer. The networked evidence run would have passed and hidden it: networked sessions
+spawn no bots and every networked avatar carries the ownership component.
+
+### Armed tripwire
+
+Unchanged, plus: if a future entry shows the wiring landed while `RegisterAvatar` still has
+one call site, the offline composition is unguarded and the fatal is waiting.
+
+---
+
 ## Expected-empty entry format (R22)
 
 An entry whose fingerprint is IDENTICAL to the previous one is only acceptable when the

@@ -31,15 +31,34 @@ namespace Tarsiege.Networking
     public sealed class SandboxSimulationSessionInstaller : MonoBehaviour
     {
         /// <summary>
-        /// The layers the simulation may be asked about. It is a SUPERSET of
-        /// <see cref="GameLayers.GroundMask"/> (what <c>GroundProbe</c> actually queries)
-        /// plus the two layers that carry scene-authored dynamic entities, so every
-        /// collider a query can return is one the registry can attribute. Player is
-        /// excluded: avatars are runtime instances whose collider identity is C5 work,
-        /// and no simulation query mask includes them today.
+        /// <para>The layers the simulation may be asked about — the RESOLVABILITY scope.
+        /// Every collider on these layers must be attributable by the registry, because
+        /// a query that returns an unattributable collider is a fatal
+        /// <c>SimWorldQueryException</c>, by design.</para>
+        ///
+        /// <para><b>Three scopes, deliberately distinct</b> (C5 milestone 3 ruling):</para>
+        /// <list type="bullet">
+        /// <item><description><b>Registration scope</b> — which colliders get a stable id.
+        /// Avatars register as <c>ServerOnlyDynamic</c> in <c>SimulationHostBootstrap</c>
+        /// and are NOT filtered by this mask. Registering more than any query asks for is
+        /// free; registering less than a query can return is fatal.</description></item>
+        /// <item><description><b>Query scope</b> — this mask: what the session permits a
+        /// query to resolve. It is a SUPERSET of every caller mask below.</description></item>
+        /// <item><description><b>Caller scope</b> — the mask an individual query passes
+        /// (F3: caller-owned). This is where behaviour is decided.</description></item>
+        /// </list>
+        ///
+        /// <para><b>Player is in the query scope; it is NOT in
+        /// <see cref="GameLayers.GroundMask"/> and must never be.</b> Splash selection
+        /// (<c>ExplosionSplashSelection</c>, <c>DamageableMask</c>) must resolve avatars.
+        /// Ground/ski/jet queries must not — and they don't, because the CALLER doesn't
+        /// ask, not because the registry can't see them. Players standing on players stays
+        /// impossible by the honest mechanism. Widening this mask changes what CAN be
+        /// resolved; it changes no caller's mask and therefore no movement behaviour.</para>
         /// </summary>
         public static readonly uint SimulationQueryLayerMask = unchecked((uint)(
             GameLayers.GroundMask |
+            (1 << GameLayers.Player) |
             (1 << GameLayers.Vehicle) |
             (1 << GameLayers.ForceField)));
 

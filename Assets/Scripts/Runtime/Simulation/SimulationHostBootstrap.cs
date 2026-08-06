@@ -86,6 +86,18 @@ namespace Tarsiege
         [SimField(SimFieldClass.SimConfig)]
         SimColliderRegistry _registry;
 
+        [SimField(SimFieldClass.SimConfig)]
+        SimColliderRegistrationToken _colliderToken;
+
+        /// <summary>
+        /// The colliders registered for each live avatar, so unregistration is exact
+        /// rather than a re-scan of a rig that may have changed. DerivedCache: rebuilt
+        /// from registration, never captured.
+        /// </summary>
+        [SimField(SimFieldClass.DerivedCache)]
+        readonly Dictionary<PlayerAvatar, Collider[]> _avatarColliders =
+            new Dictionary<PlayerAvatar, Collider[]>();
+
         public static SimulationHostBootstrap Instance => s_Instance;
         public bool IsSessionBound => _sessionBound;
         public SimulationHost Host => _host;
@@ -374,6 +386,12 @@ namespace Tarsiege
             SimColliderRegistrationToken token = registry.AcquireRegistrationToken();
             adopted = AdoptSceneAuthoredColliders(registry, token, sceneDynamic);
 
+            // The bootstrap RETAINS the one token as well as handing it on. Avatars enter
+            // and leave the simulation through RegisterAvatar/UnregisterAvatar here, not
+            // through the lifecycle backend — they are NGO-spawned player objects, not
+            // pooled content — so their colliders must be registered from the same seam
+            // that binds their world query, and that seam needs the token.
+            _colliderToken = token;
             capabilities?.ColliderRegistrar?.BindColliderRegistry(registry, token);
             return registry;
         }
@@ -431,6 +449,20 @@ namespace Tarsiege
         }
 
         /// <summary>
+        /// The bound world query, or null when no session is bound. C5 milestone 3:
+        /// <c>Explosion.Apply</c> reads it to resolve splash deterministically instead of
+        /// calling static <c>Physics</c>. Read-only — nothing may rebind through here.
+        /// </summary>
+        public ISimWorldQuery WorldOrNull => _sessionBound ? _world : null;
+
+        /// <summary>
+        /// The distance quantum the bound world query orders by. Splash reads it so its
+        /// tie-breaks use the SAME buckets every other query does; a second quantum would
+        /// be a second determinism surface.
+        /// </summary>
+        public ushort DistanceQuantum => distanceQuantumMillimetres;
+
+        /// <summary>
         /// The bound manifest's content hash as 64 lowercase hex digits, or empty when no
         /// session is bound. Read-only, and read by exactly one caller: the discovery
         /// heartbeat, which advertises it as DATA. Nothing gates on it — POSTURE.md is
@@ -476,11 +508,105 @@ namespace Tarsiege
                     "A registered motor requires GroundProbe.");
 
             probe.BindWorldQuery(_world);
+            RegisterAvatarColliders(entity, avatar);
             BindPackLifecycle(entity, avatar);
             bool routed = _applier.Register(entity, avatar);
             bool driven = _actors.Add(entity, avatar.motor);
             bool gameplay = _gameplayActors.Register(entity, avatar);
             return routed || driven || gameplay;
+        }
+
+        /// <summary>
+        /// ADR-0007 identity for the avatar's own colliders.
+        ///
+        /// <para>WHY THIS EXISTS, and why it did not until now: an avatar's
+        /// <c>CharacterController</c> sits on the Damageable layer and had no registry
+        /// binding, so any query sweeping that layer resolved an unknown collider and
+        /// latched the host fatal. Nothing swept it until C5 splash — <c>GroundProbe</c>
+        /// uses <c>GroundMask</c>, which excludes it — so the gap has been present since
+        /// C2 and invisible for exactly as long. Measured:
+        /// <c>Artifacts/c5-m3-splash-live/</c>, 66 587 exceptions from one turret blast.</para>
+        ///
+        /// <para>Ids come from <see cref="SimColliderIdSpace.DeriveDynamic"/> (bit 31 set,
+        /// the lifecycle-derived half) over the avatar's ENTITY id, which already exists
+        /// in the bit-48 avatar namespace. Nothing new is invented: this is the same
+        /// derivation the lifecycle backend uses for pooled content, one call site over.</para>
+        ///
+        /// <para>Class is <see cref="SimColliderClass.ServerOnlyDynamic"/>, matching
+        /// vehicles. Promoting the avatar to a predicted class is B2/D's decision, not
+        /// C5's — a predicting client that could see its own avatar in a query would need
+        /// the rollback story for that query first.</para>
+        ///
+        /// <para>REGISTRATION SURVIVES DEATH. Respawn recycles the NetworkObject and keeps
+        /// the entity id, and death toggles collider ENABLEMENT, not registration — the
+        /// target-dummy precedent. So there is no churn here across a death/revive, and
+        /// the live check verifies exactly that.</para>
+        /// </summary>
+        void RegisterAvatarColliders(EntityId entity, PlayerAvatar avatar)
+        {
+            if (_colliderToken == null || _registry == null || avatar == null) return;
+            if (_avatarColliders.ContainsKey(avatar)) return;   // already registered; a revive is not a re-entry
+
+            Collider[] all = avatar.GetComponentsInChildren<Collider>(true);
+            var registered = new List<Collider>(all.Length);
+            int ordinal = 0;
+            for (int i = 0; i < all.Length; i++)
+            {
+                Collider collider = all[i];
+                if (collider == null) continue;
+
+                // NOT filtered by simulationQueryLayerMask. Three scopes, deliberately
+                // distinct (C5 milestone 3):
+                //   registration scope — here: every collider on the rig gets identity;
+                //   query scope        — SandboxSimulationSessionInstaller
+                //                        .SimulationQueryLayerMask: what MAY be resolved;
+                //   caller scope       — the mask an individual query passes: what a
+                //                        given query actually wants.
+                // Filtering registration by the query mask was a real bug for one live
+                // run (Artifacts/c5-m3-splash-live-2): splash asks for
+                // GameLayers.DamageableMask, so PhysX handed back the avatar collider,
+                // and the one collider the blast was about to hit had no identity —
+                // 69,648 SimWorldQueryException. Registering wider than any query asks
+                // is free; registering narrower than a query can return is fatal.
+
+                _registry.RegisterDynamic(
+                    _colliderToken,
+                    collider,
+                    new SimColliderBinding(
+                        new StableColliderId(
+                            SimColliderIdSpace.DeriveDynamic(entity, ordinal)),
+                        entity,
+                        SimColliderClass.ServerOnlyDynamic));
+                registered.Add(collider);
+                ordinal++;
+            }
+
+            if (registered.Count > 0) _avatarColliders[avatar] = registered.ToArray();
+        }
+
+        void UnregisterAvatarColliders(PlayerAvatar avatar)
+        {
+            if (_colliderToken == null || _registry == null || avatar == null) return;
+            if (!_avatarColliders.TryGetValue(avatar, out Collider[] colliders)) return;
+
+            for (int i = 0; i < colliders.Length; i++)
+            {
+                if (colliders[i] == null) continue;   // destroyed with the rig; nothing to unbind
+                _registry.UnregisterDynamic(_colliderToken, colliders[i]);
+            }
+            _avatarColliders.Remove(avatar);
+        }
+
+        /// <summary>Live avatar-collider registrations. Read by the live check for churn.</summary>
+        public int RegisteredAvatarColliderCount
+        {
+            get
+            {
+                int n = 0;
+                foreach (KeyValuePair<PlayerAvatar, Collider[]> pair in _avatarColliders)
+                    n += pair.Value != null ? pair.Value.Length : 0;
+                return n;
+            }
         }
 
         /// <summary>
@@ -504,6 +630,7 @@ namespace Tarsiege
         {
             EnsureBound();
             if (avatar == null) throw new ArgumentNullException(nameof(avatar));
+            UnregisterAvatarColliders(avatar);
             bool routed = _applier.Unregister(avatar);
             bool driven = avatar.motor != null && _actors.Remove(avatar.motor);
             bool gameplay = _gameplayActors.Unregister(avatar);
