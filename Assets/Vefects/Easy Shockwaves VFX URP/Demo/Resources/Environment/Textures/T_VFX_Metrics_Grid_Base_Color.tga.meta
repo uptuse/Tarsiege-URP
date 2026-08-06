@@ -2,11 +2,11 @@ fileFormatVersion: 2
 guid: 42d8d36a2bc0d624d97c7aa3fcd8a8db
 AssetOrigin:
   serializedVersion: 1
-  productId: 306143
-  packageName: Easy Shockwaves VFX - URP
-  packageVersion: 1.0.2
+  productId: 303479
+  packageName: Zap VFX - URP
+  packageVersion: 1.0.3
   assetPath: Assets/Vefects/Easy Shockwaves VFX URP/Demo/Resources/Environment/Textures/T_VFX_Metrics_Grid_Base_Color.tga
-  uploadId: 780644
+  uploadId: 778923
 TextureImporter:
   internalIDToNameTable: []
   externalObjects: {}

@@ -1896,6 +1896,62 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### R24 CLIENT MIRROR landed; C5 steps 4/5 REORDERED; milestone 5 NOT STARTED (2026-08-06, thirteenth pass)
+
+**Part A done with evidence. The reorder is recorded in three places. Part B — milestone 5
+— was not started, deliberately, and is handed back whole.**
+
+*Part A, R24.* `MirrorServerLoadoutForPresentation()` in `NetworkPlayerOwnership`, called
+only for `ownsPresentation`, applying the SAME `NetworkSpawnLoadout()` constant the server
+applies, `refill: false`. Armour is the substantive half — the client was predicting
+movement with the prefab's default tuning while the server stepped Medium, a live
+divergence in the one system this project exists for. **Deviation from R24 §1, recorded not
+slipped: one weapon slot, not a greyed three.** A one-entry list reaches the same honesty
+with no HUD work and a stronger property — there is no switch to render, so `SelectSlot`
+and `Cycle` become no-ops by arithmetic (both early-return on a single slot) rather than by
+a flag someone can forget to set. No local health/energy write (replicated), no local ammo
+restock (a local magazine drifts within one clip), client `WeaponController` still disabled
+— no second firing sim. The scaffolding comment names its deletion trigger. HOWTO gained
+the spinfusor-kit-only line.
+
+Evidence, `Artifacts/r24-client-mirror/`:
+
+```
+AT SPAWN       armor=Medium  weapons=Spinfusor  grenades=4 mines=3  energy=90.0/105.0
+DEAD           armor=Medium  weapons=Spinfusor          (own spinfusor splash)
+AFTER RESPAWN  armor=Medium  weapons=Spinfusor  grenades=4 mines=3  energy=90.0/105.0
+```
+
+The same observation read `weapons=[]` before the change. **Not produced, and not glossed:
+the jet-drain tolerance check.** The driver held jet for 2.0 s and energy did not move
+(90.0 → 90.0), so there is no number in that measurement; the client's local motor did not
+burn under phase-1 server-authoritative movement in this harness. The armour claim rests on
+`armor=Medium` and `maxEnergy=105` being present client-side where they were absent — the
+DRAIN-RATE claim is unproven and must not be quoted as proven.
+
+*The reorder, recorded in three places as asked:* `MIGRATION_PLAN.md` §6 (dated F22-style
+note, with the rejected (B) and (C) and the two ruling constraints), the ledger (an
+execution-order amendment placed before entry 6d; numbering unchanged), and here. The
+`SimTickScope`-stays-diagnostic constraint and the tick-commit subtlety
+(`SimulationHost.cs:206` commits `_tick` only after the pipeline, so the executing tick is
+`_tick.Next()`) are written into the plan note so the projectile system's designer meets
+them before choosing which value flows into `DamageInfo`.
+
+*Part B — milestone 5 — NOT STARTED.* Nothing was written, so nothing needs unwinding. It
+is one coherent piece of work — projectile stepping into the tick, `ProjectileState` + its
+codec, bit-50 spawn identity, rollback un-spawn, the impact path through
+`DamageResolution`, the per-shooter collection capture with its count-prefixed
+EntityId-ascending ordering and reconcile-before-counter-reset, a `config.tsv` row, the
+full pre-declared atom set, and two live runs. Starting it with the room left in this
+session would have produced exactly the half-built state the standing instruction warns
+against, and the collection capture is explicitly the part not to rush. **The next stretch
+should begin at Part B with a clean session.**
+
+*Gates for what did land.* Fingerprint **`2c5516f72e912a68` — UNMOVED**; A2 seven rules
+ZERO + the designed pair. Ratchet: the same 2 pre-existing findings, no third. tsv_lint
+clean. Both run logs 0 Exception / 0 SimWorldQueryException; 7 server-side `b1_shot_fired`
+rows, all Spinfusor. Editor closed, lease released, no commits.
+
 ### NETWORKED WEAPON DISCHARGE — FIXED; C5 milestone 3's networked bar now met in full (2026-08-06, twelfth pass)
 
 **Networked players could not shoot because the server never equipped them.** One missing

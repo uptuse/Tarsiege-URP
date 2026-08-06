@@ -13,6 +13,10 @@ they type it in.
 One machine runs the game **and** plays (that's `host`). Everyone else joins as `client`
 using that machine's IP address. Default port is **7979**.
 
+> **Networked fights are spinfusor-kit-only right now.** Everyone spawns with the same
+> server-chosen kit and weapon switching does not work over the network yet — choosing a
+> loadout needs a message that has not shipped (D-1). Offline play is unaffected.
+
 ## Start a host
 
 Double-clicking the app starts a normal single-player sandbox — no one can join that.

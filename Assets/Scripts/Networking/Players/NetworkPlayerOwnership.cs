@@ -178,6 +178,10 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
 
             SetOwnerPresentation(ownsPresentation);
 
+            // R24: the owning client MIRRORS the server's kit so the HUD, viewmodel and
+            // armour tuning stop lying. See MirrorServerLoadoutForPresentation.
+            if (ownsPresentation && _avatar != null) MirrorServerLoadoutForPresentation();
+
             // Placement must happen on whichever side owns the transform, or it does not
             // replicate and the player snaps straight back. Under the default
             // server-authoritative setup that is the server; if the prefab is flipped to
@@ -582,6 +586,44 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
         /// wire movement, which this fix is explicitly not.</para>
         /// </summary>
         static Loadout NetworkSpawnLoadout() => new Loadout();
+
+        /// <summary>
+        /// R24 — SCAFFOLDING, WITH ITS DELETION TRIGGER NAMED. The owning client applies the
+        /// server's kit locally for PRESENTATION ONLY. It is correct for exactly one reason:
+        /// <see cref="NetworkSpawnLoadout"/> is a CONSTANT, so both ends derive the same kit
+        /// from the same code with nothing on the wire. **The moment loadout selection or
+        /// weapon-switch intent rides the wire, this method and its call site are deleted in
+        /// that same change** — a mirror of a value that can differ per player is a lie that
+        /// looks like a feature.
+        ///
+        /// <para>WHAT IT MIRRORS, and what it deliberately does not:</para>
+        /// <list type="bullet">
+        /// <item><b>Armour — the real bug.</b> Until now the client predicted movement with
+        /// the prefab's default tuning while the server stepped Medium. That is a live
+        /// divergence in the one system the whole project exists for, and this closes
+        /// it.</item>
+        /// <item><b>One weapon slot, not three.</b> The server fires slot 0; the client is
+        /// given slot 0 and nothing else. R24 asked for a greyed three-slot list, and a
+        /// one-entry list reaches the same honesty with no HUD work and a stronger property:
+        /// there is no switch to render, so <c>SelectSlot</c>/<c>Cycle</c> become no-ops by
+        /// arithmetic (both early-return on a single slot) rather than by a flag someone can
+        /// forget. Recorded as a deviation, not slipped in.</item>
+        /// <item><b>refill: false.</b> No health or energy write — those are replicated, and
+        /// a local refill would fight <c>ApplyReplicated</c>. Grenade and mine counts are set
+        /// once and shown static; ammo is never restocked locally because a locally simulated
+        /// magazine drifts from the server's within one clip.</item>
+        /// <item><b>The client's WeaponController stays DISABLED</b> (<c>_weapons.enabled =
+        /// simulatesGameplay</c>, set above). No second firing simulation exists — this only
+        /// fills the slot list the HUD and viewmodel read.</item>
+        /// </list>
+        /// </summary>
+        void MirrorServerLoadoutForPresentation()
+        {
+            Loadout server = NetworkSpawnLoadout();
+            var mirror = server.Clone();
+            if (mirror.weapons.Count > 1) mirror.weapons.RemoveRange(1, mirror.weapons.Count - 1);
+            _avatar.ApplyLoadout(mirror, refill: false);
+        }
 
         void OnAuthoritativeWeaponFired(WeaponDefinition definition)
         {

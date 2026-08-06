@@ -2,11 +2,11 @@ fileFormatVersion: 2
 guid: c6b47e1b7c1b5eb4295511d2620956f9
 AssetOrigin:
   serializedVersion: 1
-  productId: 306143
-  packageName: Easy Shockwaves VFX - URP
-  packageVersion: 1.0.2
+  productId: 303479
+  packageName: Zap VFX - URP
+  packageVersion: 1.0.3
   assetPath: Assets/Vefects/Easy Shockwaves VFX URP/_ Extra/Textures/Vefects_Explosions_VFX_Extra_01.tga
-  uploadId: 780644
+  uploadId: 778923
 TextureImporter:
   internalIDToNameTable: []
   externalObjects: {}

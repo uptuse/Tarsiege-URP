@@ -697,6 +697,23 @@ loop is registering under a throwaway.
 
 ---
 
+## Execution-order amendment — steps 4 and 5 SWAP (2026-08-06)
+
+**Milestone 5 (Projectile→ISimSystem) executes BEFORE milestone 4 (the Health split).**
+Coordinator ruling, option (A), cited to the stretch message of 2026-08-06; full reasoning
+and the rejected alternatives are in `MIGRATION_PLAN.md` §6's F22 note.
+
+The one-line reason: **splash does not run inside a tick.** `Projectile` is a
+`MonoBehaviour` (`Projectile.cs:107` → `Detonate` → `Explosion.Apply` at `:188`), outside
+`SimTickScope.Enter()`. Only hitscan/beam damage is in-tick today. Latching `DeathTick`
+before the projectile migration would either skip the path that does the killing, or record
+a tick that is not the kill tick — and `DeathCommitment.CanCommitDespawn` compares
+`DeathTick` against the confirmation frontier, so a wrong tick there is not cosmetic.
+
+**Ledger NUMBERING is unchanged.** Entry 7 remains the Health split's entry and will be
+written when it lands, after the projectile entry. This note exists so a reader who meets
+the entries out of numeric order knows it was deliberate.
+
 ## Entry 6d — milestone 3: R23bis landed, offline green, networked partial, wiring IN (2026-08-06)
 
 | | |

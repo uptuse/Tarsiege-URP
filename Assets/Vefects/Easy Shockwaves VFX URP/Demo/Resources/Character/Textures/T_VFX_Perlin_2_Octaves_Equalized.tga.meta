@@ -2,11 +2,11 @@ fileFormatVersion: 2
 guid: 96dcce1503826c54480ca5fa7f3190a2
 AssetOrigin:
   serializedVersion: 1
-  productId: 306143
-  packageName: Easy Shockwaves VFX - URP
-  packageVersion: 1.0.2
+  productId: 303479
+  packageName: Zap VFX - URP
+  packageVersion: 1.0.3
   assetPath: Assets/Vefects/Easy Shockwaves VFX URP/Demo/Resources/Character/Textures/T_VFX_Perlin_2_Octaves_Equalized.tga
-  uploadId: 780644
+  uploadId: 778923
 TextureImporter:
   internalIDToNameTable: []
   externalObjects: {}

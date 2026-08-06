@@ -1,5 +1,5 @@
 fileFormatVersion: 2
-guid: 80055b809bdbb6b459297f4a1c11a8e0
+guid: 8a18f68fd7cbc1a439a968696e569606
 ShaderImporter:
   externalObjects: {}
   defaultTextures: []
@@ -9,8 +9,8 @@ ShaderImporter:
   assetBundleVariant: 
 AssetOrigin:
   serializedVersion: 1
-  productId: 306143
-  packageName: Easy Shockwaves VFX - URP
-  packageVersion: 1.0.2
+  productId: 303479
+  packageName: Zap VFX - URP
+  packageVersion: 1.0.3
   assetPath: Assets/Vefects/Easy Shockwaves VFX URP/Demo/Resources/Character/Shaders/SH_Vefects_URP_VFX_Character_Showoff.shader
-  uploadId: 780644
+  uploadId: 778923

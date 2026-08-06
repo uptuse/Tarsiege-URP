@@ -607,6 +607,42 @@ proposable as a `.cs.proposed` file:
 
 ## 6. Migration order inside C5
 
+> **F22 — AMENDED 2026-08-06: steps 4 and 5 SWAP. Projectile→ISimSystem executes BEFORE the
+> Health split.** Coordinator ruling, option (A), on evidence gathered at `19ed5c9`.
+>
+> The table below orders the Health split (4) before the projectile migration (5), on the
+> reasoning that step 4 "needs 3 — splash is the thing that kills". That is true and it is
+> not sufficient: **splash does not run inside a tick.** `Projectile` is a plain
+> `MonoBehaviour` whose `Update` (`Projectile.cs:107`) calls `Detonate` → `Explosion.Apply`
+> (`:188`), entirely outside `SimTickScope.Enter()` (`SimulationHost.cs:185`). Only hitscan
+> and beam damage (`HitscanWeaponDef.cs:109`, reached from `AvatarGameplaySystem` →
+> `StepWeaponsAndActions`) is in-tick today. So `DeathTick == the kill tick` — the property
+> `DeathCommitment` exists to protect and the milestone's own evidence bar — is **not
+> producible for the splash path until step 5 lands**. Two further facts from the same
+> check: nothing calls `LatchDeath`/`ClearDeath` outside `C5HealthDeathTests`, and
+> `SimStage.DamageImpulseAndDeathState = 7` has **no system registered in it** at all
+> (`SimulationHostBootstrap.cs:338-344`).
+>
+> Rejected alternatives, recorded so the reasoning is not re-litigated: **(B)** land the
+> split scoped to in-tick damage — the headline would hold only for the minority path and
+> the named evidence would be unproducible; **(C)** latch from a new stage-7 system at the
+> next tick boundary — `DeathTick` would be *the tick after* the kill, corrupting
+> `CanCommitDespawn`'s frontier comparison and `IsRollbackTargetLegal`.
+>
+> **Milestone NUMBERING is unchanged** (the ledger keeps entry numbers); only execution
+> order is amended. Two constraints ride with the ruling:
+> * `SimTickScope` stays DIAGNOSTIC. Its own file argues its legitimacy from "no branch of
+>   any tick depends on it"; deriving `DeathTick` from it would turn a diagnostic into
+>   state. The tick reaches consumers through the pipeline's stepping context, never an
+>   ambient — and never a host-published global read from `Health.cs`, which the §C9 role
+>   table classifies **simulation** (`boundary.json:110`).
+> * **The tick-commit subtlety must be explicit in the projectile system's design.**
+>   `SimulationHost.cs:206` commits `_tick` only after the pipeline succeeds, so during
+>   execution `CurrentTick` is the PREVIOUS tick and the executing tick is `_tick.Next()`.
+>   Whichever value flows into `DamageInfo` and into the emitted events must be documented
+>   at the point it is chosen, not inferred by the next reader.
+
+
 The map's §5.1 gives global order. Within C5, this is the order that keeps every intermediate commit
 green — and the reason each step is where it is:
 
