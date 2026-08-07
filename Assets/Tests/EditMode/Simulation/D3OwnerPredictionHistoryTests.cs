@@ -229,6 +229,49 @@ namespace Tarsiege.Tests.Simulation
                 "the overflow tally is cumulative evidence and does not un-count itself");
         }
 
+        /// <summary>
+        /// M3's OQ-4 wiring. The drain is a DELTA, not a level: under sustained impairment an
+        /// emitter reporting the level would re-report the same backlog 60 times a second and make
+        /// the rate a function of how often anyone looked. "The parts sum to the whole" is the one
+        /// property a drain can silently lose, so it is the property asserted.
+        /// </summary>
+        [Test]
+        public void TheOverflowReportDrainsAndItsPartsSumToTheCumulativeTotal()
+        {
+            var history = new OwnerPredictionHistory();
+            history.Append(0u, Command(0u, 0), State(0f));
+            history.Acknowledge(0u);
+
+            Assert.IsFalse(history.TryTakeOverflowReport(out int none),
+                           "nothing dropped yet, so there is nothing to report");
+            Assert.AreEqual(0, none);
+
+            long summed = 0;
+            for (uint t = 1u; t <= (uint)(history.Capacity * 2); t++)
+            {
+                history.Append(t, Command(t, (ushort)t), State(t));
+                if (t % 16u == 0u && history.TryTakeOverflowReport(out int dropped))
+                {
+                    Assert.Greater(dropped, 0, "a true report must carry a positive count");
+                    summed += dropped;
+                }
+            }
+            if (history.TryTakeOverflowReport(out int tail)) summed += tail;
+
+            Assert.AreEqual(history.UnackedOverflowCount, summed,
+                            "the drained deltas must integrate to the cumulative counter exactly");
+            Assert.IsFalse(history.TryTakeOverflowReport(out _),
+                           "a drained report does not re-report itself");
+        }
+
+        [Test]
+        public void TheOverflowCodeIsTheAppendedMemberAndItsRegisteredString()
+        {
+            Assert.AreEqual(30, (int)SimDiagnosticCode.PredictionHistoryOverflow);
+            Assert.AreEqual("prediction_unacked_overflow",
+                            SimDiagnosticCodes.ToRegisteredCode(SimDiagnosticCode.PredictionHistoryOverflow));
+        }
+
         [Test]
         public void AcknowledgeIsMonotoneAndWrapSafe()
         {

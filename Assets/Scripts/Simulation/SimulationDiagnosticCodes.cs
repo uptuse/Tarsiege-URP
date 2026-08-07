@@ -84,7 +84,44 @@ namespace Tarsiege.Simulation
         /// behind draining, and the two have opposite remediations. Appended at 27 rather
         /// than inserted next to its category, because the numbering is append-only.
         /// </summary>
-        CommandQueueOverflow = 27
+        CommandQueueOverflow = 27,
+
+        // --- owner prediction (§C16), appended by D-3 M3. Three members, all of them a
+        //     DISTINCT OPERATOR ACTION — which is the bar OQ-6 set, and the reason the set is
+        //     three rather than the six it was capped at.
+
+        /// <summary>
+        /// The client's tick→sequence mapping disagrees with the server's
+        /// <c>OwnerCorrection.LastAcceptedSequence</c>.
+        ///
+        /// <para>Distinct from every rollback code because the remediation is different in kind:
+        /// nothing about the window is wrong, the two peers simply do not mean the same thing by
+        /// "this tick", so replaying from it would REPRODUCE the divergence rather than remove it.
+        /// A run carrying these is a run with a command-accounting bug, not a latency problem.</para>
+        /// </summary>
+        CorrectionSequenceMismatch = 28,
+
+        /// <summary>
+        /// The correction names a tick the owner's prediction history no longer holds.
+        ///
+        /// <para>OQ-5's split, and the split is the whole content: this and
+        /// <see cref="RollbackDepthExceeded"/> were one code, and one code meant one counter for
+        /// two opposite operator actions — <b>grow the history</b> (this) versus <b>reduce the
+        /// correction latency</b> (that). A counter that means either means neither.</para>
+        /// </summary>
+        RollbackHistoryExhausted = 29,
+
+        /// <summary>
+        /// The owner's prediction history overwrote a prediction the server had not yet
+        /// acknowledged (OQ-4).
+        ///
+        /// <para>NOT a refusal and not an error: the ruled behaviour under a frozen acknowledgement
+        /// is drop-oldest + report + a degraded state, because a client whose acknowledgements have
+        /// stopped must go on predicting its own avatar or the shutout becomes total. This code is
+        /// what makes the drop countable; the rate is the health signal, and a sustained rate is
+        /// the impaired-150 condition, which is product truth rather than a defect.</para>
+        /// </summary>
+        PredictionHistoryOverflow = 30
     }
 
     /// <summary>
@@ -127,10 +164,12 @@ namespace Tarsiege.Simulation
         /// registered codes each (promoted/demoted/evicted/hysteresis_held; shed/refused/
         /// aborted). A function cannot pick, and folding four relevance outcomes into one
         /// string would destroy exactly the distinction E7's gate measures.</description></item>
-        /// <item><description>The baseline, rollback, late-join and despawn-ordering members
-        /// have no registered code yet. Registering one means choosing its severity and its
-        /// owning emitter, which D-6/D-7/D-8 decide when they build those paths — inventing
-        /// the rows here would put a guess in an append-only registry.</description></item>
+        /// <item><description>The baseline, late-join and despawn-ordering members have no
+        /// registered code yet. Registering one means choosing its severity and its owning
+        /// emitter, which D-6/D-7/D-8 decide when they build those paths — inventing the rows
+        /// here would put a guess in an append-only registry. <b>The rollback members are no
+        /// longer among them:</b> D-3 built that path and registered them, which is exactly the
+        /// condition this note reserved them for.</description></item>
         /// </list>
         /// </summary>
         public static bool TryGetRegisteredCode(SimDiagnosticCode code, out string registered)
@@ -166,6 +205,16 @@ namespace Tarsiege.Simulation
 
                 // --- event dedup.
                 case SimDiagnosticCode.EventDuplicateSuppressed: registered = "event_duplicate_suppressed"; return true;
+
+                // --- owner prediction. D-3 M3 registers these, and it registers
+                // `RollbackDepthExceeded` with them: the unmapped note below names D-3 as the
+                // bundle that decides the rollback code's severity and owning emitter, and this
+                // is that bundle. Leaving it unmapped while its own ladder emits it would be a
+                // refusal that cannot be written into a trace.
+                case SimDiagnosticCode.RollbackDepthExceeded: registered = "rollback_depth_exceeded"; return true;
+                case SimDiagnosticCode.RollbackHistoryExhausted: registered = "rollback_history_exhausted"; return true;
+                case SimDiagnosticCode.CorrectionSequenceMismatch: registered = "correction_sequence_mismatch"; return true;
+                case SimDiagnosticCode.PredictionHistoryOverflow: registered = "prediction_unacked_overflow"; return true;
 
                 default:
                     registered = null;

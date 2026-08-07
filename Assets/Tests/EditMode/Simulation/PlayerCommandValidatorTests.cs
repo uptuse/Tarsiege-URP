@@ -28,13 +28,34 @@ namespace Tarsiege.Tests.Simulation
         {
             Assert.That(CommandAcceptanceWindow.Default.SpanTicks,
                         Is.LessThan(PlayerCommandValidator.DedupWindowBits));
-            Assert.That(CommandAcceptanceWindow.Default.SpanTicks, Is.EqualTo(8 + 12 + 1));
+            Assert.That(CommandAcceptanceWindow.Default.SpanTicks, Is.EqualTo(12 + 12 + 1),
+                        "D-3 M2 retuned FutureTicks 8 -> 12; the span moved with it and the " +
+                        "constraint is re-verified AT the new value, not inherited from the old");
             Assert.Throws<System.ArgumentOutOfRangeException>(
                 () => new PlayerCommandValidator(
                     TickRate,
                     new CommandAcceptanceWindow(200, 200),
                     CommandAcceptanceLimits.Default),
                 "a window the register cannot cover must be refused at construction");
+        }
+
+        /// <summary>
+        /// D-3 M2 (OQ-3). The number is measured, so the test states what it is measured against
+        /// rather than restating the literal: 12 is the first value strictly above the observed
+        /// max of 11 across two independent B1 matrices, whose p99 under impairment was 9-10.
+        /// The accepted-command p99 that reads 7-8 is right-censored at this very field and must
+        /// never be the source for it.
+        /// </summary>
+        [Test]
+        public void FutureTicksIsTwelve_MeasuredWithOneTickOfMarginOverTheObservedMax()
+        {
+            const int observedMaxAcrossBothMatrices = 11;
+            Assert.That(CommandAcceptanceWindow.Default.FutureTicks,
+                        Is.EqualTo(observedMaxAcrossBothMatrices + 1));
+            Assert.That(CommandAcceptanceWindow.Default.FutureTicks,
+                        Is.EqualTo(CommandAcceptanceWindow.Default.StaleTicks),
+                        "the retune also made the window symmetric; if StaleTicks ever moves, " +
+                        "this pairing is a decision to re-make, not a coincidence to preserve");
         }
 
         [Test]
@@ -49,15 +70,25 @@ namespace Tarsiege.Tests.Simulation
         [Test]
         public void WindowBoundariesAreInclusiveExactlyOnce()
         {
+            // EXPRESSED RELATIVE TO THE WINDOW, not to its current numbers. D-3 M2 retuned
+            // FutureTicks 8 -> 12 and these assertions failed on the literals — which was the
+            // right kind of failure (a boundary moved) reported in the wrong place (a test about
+            // inclusivity, not about the value). Written this way the test asserts what it is
+            // named for, and `FutureTicksIsTwelve_MeasuredWithOneTickOfMarginOverTheObservedMax`
+            // is the single place the VALUE is pinned.
             var window = CommandAcceptanceWindow.Default;
             const uint server = 1000;
+            uint future = window.FutureTicks;
+            uint stale = window.StaleTicks;
 
             Assert.That(TickWindow.IsWithin(server, server, window, out _), Is.True);
-            Assert.That(TickWindow.IsWithin(server, server + 8, window, out _), Is.True);
-            Assert.That(TickWindow.IsWithin(server, server + 9, window, out SimDiagnosticCode f), Is.False);
+            Assert.That(TickWindow.IsWithin(server, server + future, window, out _), Is.True,
+                        "the future edge is INCLUSIVE");
+            Assert.That(TickWindow.IsWithin(server, server + future + 1, window, out SimDiagnosticCode f), Is.False);
             Assert.That(f, Is.EqualTo(SimDiagnosticCode.CommandFuture));
-            Assert.That(TickWindow.IsWithin(server, server - 12, window, out _), Is.True);
-            Assert.That(TickWindow.IsWithin(server, server - 13, window, out SimDiagnosticCode s), Is.False);
+            Assert.That(TickWindow.IsWithin(server, server - stale, window, out _), Is.True,
+                        "the stale edge is INCLUSIVE");
+            Assert.That(TickWindow.IsWithin(server, server - stale - 1, window, out SimDiagnosticCode s), Is.False);
             Assert.That(s, Is.EqualTo(SimDiagnosticCode.CommandStale));
         }
 
@@ -136,7 +167,9 @@ namespace Tarsiege.Tests.Simulation
         public void AFutureCommandBeyondTheWindowIsRefusedWithCommandFuture()
         {
             PlayerCommandValidator validator = NewValidator();
-            Assert.That(validator.Accept(At(1009, 1), 1000).Code,
+            const uint server = 1000;
+            uint beyond = server + CommandAcceptanceWindow.Default.FutureTicks + 1;
+            Assert.That(validator.Accept(At(beyond, 1), server).Code,
                         Is.EqualTo(SimDiagnosticCode.CommandFuture));
         }
 

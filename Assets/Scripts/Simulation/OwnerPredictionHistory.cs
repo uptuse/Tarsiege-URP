@@ -77,6 +77,8 @@ namespace Tarsiege.Simulation
         bool _hasAcknowledged;
         [SimField(SimFieldClass.DerivedCache)]
         long _unackedOverflows;
+        [SimField(SimFieldClass.DerivedCache)]
+        int _unreportedOverflows;
 
         public OwnerPredictionHistory()
         {
@@ -141,10 +143,35 @@ namespace Tarsiege.Simulation
 
         /// <summary>
         /// How many times <see cref="Append"/> has overwritten a prediction the server had not yet
-        /// acknowledged. This is the count behind the <c>prediction.unacked_overflow</c> report;
-        /// the trace event that carries it belongs to the activation bundle, not to this one.
+        /// acknowledged. Cumulative for the session; see <see cref="TryTakeOverflowReport"/> for
+        /// the drain the emitter uses.
         /// </summary>
         public long UnackedOverflowCount => _unackedOverflows;
+
+        /// <summary>
+        /// Drain the un-reported overflows so the caller can emit <b>one</b>
+        /// <c>prediction_history_overflow</c> trace event carrying
+        /// <see cref="SimDiagnosticCode.PredictionHistoryOverflow"/> — the OQ-4 wiring, landed at
+        /// M3 with its registry rows.
+        ///
+        /// <para><b>A DRAIN RATHER THAN A LEVEL, and the difference is the budget.</b> Under
+        /// sustained impairment this fires every tick; an emitter that reported the LEVEL would
+        /// re-report the same backlog 60 times a second and make the rate a function of how often
+        /// anyone looked. Draining makes <paramref name="dropped"/> a count of predictions lost
+        /// since the last report, which integrates to <see cref="UnackedOverflowCount"/> exactly —
+        /// asserted by <c>D3OwnerPredictionHistoryTests</c>, because "the parts sum to the whole"
+        /// is the one property a drain can silently lose.</para>
+        ///
+        /// <para>Emitting is the activation bundle's (D-3b) job. What lands here is the seam and
+        /// the code; nothing in this assembly may write a trace.</para>
+        /// </summary>
+        /// <returns><c>false</c> when nothing has been dropped since the last call.</returns>
+        public bool TryTakeOverflowReport(out int dropped)
+        {
+            dropped = _unreportedOverflows;
+            _unreportedOverflows = 0;
+            return dropped > 0;
+        }
 
         /// <summary>
         /// The owner is predicting further ahead than it can hold: the un-acked span has reached
@@ -190,7 +217,10 @@ namespace Tarsiege.Simulation
             ref readonly Slot evicted = ref _slots[index];
             if (evicted.Occupied && _hasAcknowledged &&
                 TickMath.IsAhead(evicted.Tick, _acknowledgedTick))
+            {
                 _unackedOverflows++;
+                _unreportedOverflows++;
+            }
 
             _slots[index] = new Slot(tick, command, predictedState);
             _newestTick = tick;

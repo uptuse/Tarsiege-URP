@@ -88,7 +88,7 @@ namespace Tarsiege.Tests.Simulation
             Assert.IsFalse(echo.ShouldReplay);
 
             Assert.IsTrue(older.ShouldSnap, "a genuinely older correction escalates");
-            Assert.AreEqual(SimDiagnosticCode.BaselineMissing, older.Reason);
+            Assert.AreEqual(SimDiagnosticCode.RollbackHistoryExhausted, older.Reason);
         }
 
         [Test]
@@ -109,7 +109,7 @@ namespace Tarsiege.Tests.Simulation
 
             Assert.IsTrue(plan.ShouldSnap, "the owner cannot replay what it no longer holds, and the correction carries a complete state");
             Assert.IsFalse(plan.IsRefusal, "this is not malformed input");
-            Assert.AreEqual(SimDiagnosticCode.BaselineMissing, plan.Reason);
+            Assert.AreEqual(SimDiagnosticCode.RollbackHistoryExhausted, plan.Reason);
         }
 
         [Test]
@@ -217,14 +217,51 @@ namespace Tarsiege.Tests.Simulation
         }
 
         [Test]
-        public void EveryDiagnosticCodeItReportsIsAlreadyInTheLandedRegistry()
+        public void EveryDiagnosticCodeItReportsHasItsArchivedNumber()
         {
-            // A synonym for a landed member splits its counter in half forever. M3 may append the
-            // OQ-5 split member; M1 appends nothing.
-            Assert.AreEqual(19, (int)SimDiagnosticCode.BaselineMissing);
+            // A synonym for a landed member splits its counter in half forever, and a RENUMBERED
+            // member silently reclassifies every archived trace.
             Assert.AreEqual(24, (int)SimDiagnosticCode.RollbackDepthExceeded);
             Assert.AreEqual(4, (int)SimDiagnosticCode.CommandFuture);
             Assert.AreEqual(7, (int)SimDiagnosticCode.CommandRangeInvalid);
+            Assert.AreEqual(29, (int)SimDiagnosticCode.RollbackHistoryExhausted);
+        }
+
+        /// <summary>
+        /// OQ-5's split, stated as the property that justifies spending an enum member: the two
+        /// rollback conditions must never report the same code, because "grow the history" and
+        /// "reduce the correction latency" are opposite remediations.
+        /// </summary>
+        [Test]
+        public void TheTwoRollbackConditionsReportDifferentCodes()
+        {
+            ReconciliationPlan olderThanHistory = PlanAt(correctionTick: 5u, historyOldest: 20u, replayable: 84);
+            int cap = SimulationProtocol.MaxRollbackTicks;
+            ReconciliationPlan deeperThanWindow = PlanAt(
+                correctionTick: 100u, localTick: (uint)(101 + cap),
+                historyOldest: 20u, historyNewest: (uint)(101 + cap), replayable: cap + 1);
+
+            Assert.IsTrue(olderThanHistory.ShouldSnap && deeperThanWindow.ShouldSnap);
+            Assert.AreEqual(SimDiagnosticCode.RollbackHistoryExhausted, olderThanHistory.Reason);
+            Assert.AreEqual(SimDiagnosticCode.RollbackDepthExceeded, deeperThanWindow.Reason);
+            Assert.AreNotEqual(olderThanHistory.Reason, deeperThanWindow.Reason,
+                "one code for both conditions is one counter for two opposite operator actions");
+        }
+
+        /// <summary>
+        /// D-6 owns the baseline vocabulary. D-3 emitting <c>BaselineMissing</c> for a history gap
+        /// would take a decision the registry's own unmapped note reserves for that bundle.
+        /// </summary>
+        [Test]
+        public void ThePlannerNeverReportsABaselineCode()
+        {
+            for (uint correction = 960u; correction <= 1170u; correction++)
+            {
+                ReconciliationPlan plan = ReconciliationPlanner.Plan(
+                    correction, 1130u, 1000u, 1127u, 8, false, 0u);
+                Assert.AreNotEqual(SimDiagnosticCode.BaselineMissing, plan.Reason);
+                Assert.AreNotEqual(SimDiagnosticCode.BaselineInvalid, plan.Reason);
+            }
         }
     }
 }

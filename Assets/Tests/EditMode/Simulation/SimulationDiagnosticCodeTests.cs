@@ -48,13 +48,16 @@ namespace Tarsiege.Tests
             SimDiagnosticCode.ServerTickOverrun,
 
             // No registered code yet. Registering one means choosing a severity and an owning
-            // emitter, which D-6 (baselines, recovery), D-3 (rollback depth), D-7 (late join)
-            // and D-8 (despawn ordering) decide when they build those paths. A guess here
-            // would be permanent: the registry is append-only and a code is never reused.
+            // emitter, which D-6 (baselines, recovery), D-7 (late join) and D-8 (despawn
+            // ordering) decide when they build those paths. A guess here would be permanent:
+            // the registry is append-only and a code is never reused.
+            //
+            // RollbackDepthExceeded LEFT THIS LIST AT D-3 M3 — this note reserved it for "D-3
+            // (rollback depth) … when they build those paths", D-3 built them, and its ladder
+            // emits the code. A refusal a trace cannot name is a refusal nobody can count.
             SimDiagnosticCode.BaselineMissing,
             SimDiagnosticCode.BaselineInvalid,
             SimDiagnosticCode.BaselineRecoveryRateExceeded,
-            SimDiagnosticCode.RollbackDepthExceeded,
             SimDiagnosticCode.LateJoinNotReady,
             SimDiagnosticCode.DespawnOrderingViolation
         };
@@ -71,9 +74,11 @@ namespace Tarsiege.Tests
         public void DiagnosticCodes_AreUnique_AndOnlyNoneIsZero()
         {
             string[] names = Enum.GetNames(typeof(SimDiagnosticCode));
-            Assert.That(names.Length, Is.EqualTo(28),
+            Assert.That(names.Length, Is.EqualTo(31),
                 "the member count is protocol-visible; a change here is a version bump, " +
-                "not a refactor");
+                "not a refactor. 28 -> 31 at D-3 M3: CorrectionSequenceMismatch, " +
+                "RollbackHistoryExhausted, PredictionHistoryOverflow, pre-declared in " +
+                "docs/proposed/phase-d-prediction/FINGERPRINT_LEDGER.md row 3 (cap: N <= 6)");
 
             var byValue = new Dictionary<ushort, string>();
             foreach (string name in names)
@@ -96,7 +101,7 @@ namespace Tarsiege.Tests
             // Append-only means the numbering is dense from 0 with no reservation gaps yet;
             // a future retirement may open one, and that day this assertion is the place the
             // retirement gets recorded rather than absorbed.
-            for (ushort v = 0; v <= 27; v++)
+            for (ushort v = 0; v <= 30; v++)
                 Assert.That(byValue.ContainsKey(v), Is.True, "no member claims value " + v);
         }
 
@@ -172,8 +177,8 @@ namespace Tarsiege.Tests
                 }
             }
 
-            Assert.That(mapped, Is.EqualTo(19), "the mapped set is 19 of 28 members today");
-            Assert.That(DeclaredUnmapped.Length, Is.EqualTo(9));
+            Assert.That(mapped, Is.EqualTo(23), "the mapped set is 23 of 31 members today");
+            Assert.That(DeclaredUnmapped.Length, Is.EqualTo(8));
         }
 
         [Test]
@@ -202,7 +207,7 @@ namespace Tarsiege.Tests
                 }
             }
 
-            Assert.That(checkedCodes, Is.EqualTo(19), "a filter matching nothing is a false green");
+            Assert.That(checkedCodes, Is.EqualTo(23), "a filter matching nothing is a false green");
         }
 
         [Test]

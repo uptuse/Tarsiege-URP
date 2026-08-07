@@ -57,8 +57,8 @@ tolerance countable in a trace**, so D-3 starts from an evidence source that wor
 |---|---|---|---|---|---|
 | 0 | Seed | — | `647e6a6d9e040bfd` (397 lines) | ✅ `ba08d4f` | ✅ |
 | 1 | `PredicateQuantizer` + `OwnerPredictionHistory` + `ReconciliationPlan` (+ `ReconciliationPlanner`) | **NONE** | `647e6a6d9e040bfd`, byte-identical | ✅ working tree, 2026-08-07 | ✅ **MEASURED byte-identical — 397 lines, `647e6a6d9e040bfd`, `diff` empty** |
-| 2 | `FutureTicks` retune | **NONE** — the values are literals in a static property (`CommandAcceptanceWindow.Default`, PlayerCommandValidator.cs:48), not `const` declarations | `647e6a6d9e040bfd`, byte-identical | ☐ | ☐ |
-| 3 | `OwnerPredictionTuning` + `CorrectionPolicy` | `enumdecl CorrectionKind:byte`; `enumv CorrectionKind.{None=1,SoftBlend=2,HardSnap=3}`; `const CorrectionThresholds.CurrentSchemaVersion=1`; `const CorrectionBudgets.{FrozenHardCorrectionMetres=2, SoftCorrectionsPerSecondCeiling=2, HardSnapsPerTenPlayerMinutesCeiling=1}`; **N appended `SimDiagnosticCode` members, N ≤ 6 (HARD CAP, OQ-6)** — the enumeration is written into THIS row before M3 lands, must include OQ-5's "older than history" split member, and may not contain a synonym for any of the 29 landed members | MOVES | ☐ | ☐ |
+| 2 | `FutureTicks` retune **8 → 12** (OQ-3) | **NONE** — the values are literals in a static property (`CommandAcceptanceWindow.Default`), not `const` declarations | `647e6a6d9e040bfd`, byte-identical | ✅ working tree, 2026-08-07 | ✅ **MEASURED byte-identical — 397 lines, `diff` empty** |
+| 3 | `OwnerPredictionTuning` + `CorrectionPolicy` | `enumdecl CorrectionKind:byte`; `enumv CorrectionKind.{None=1,SoftBlend=2,HardSnap=3}`; `const CorrectionThresholds.CurrentSchemaVersion=1`; `const CorrectionBudgets.{FrozenHardCorrectionMetres=2, SoftCorrectionsPerSecondCeiling=2, HardSnapsPerTenPlayerMinutesCeiling=1}`; **3 appended `SimDiagnosticCode` members (N = 3, cap 6 — OQ-6), enumerated below** = **11 lines** | MOVES to **`0b9cc29343fbc932`**, 408 lines | ✅ working tree, 2026-08-07 | ✅ **MEASURED: the diff is EXACTLY the 11 pre-declared lines, no twelfth** |
 | 4 | **F17 pair + R27 §2(c) ordering + frontier self-confirmation + vehicle respawn through the lifecycle, ONE unit** `[C-D3-2]` `[C-D3-3]` `[C-D3-8]` | **NONE** — behavioural only. Three named tests: an offline session commits a despawn; a non-server session never commits one; the stage-ordering test | `647e6a6d9e040bfd`, byte-identical | ☐ | ☐ |
 | 5 | `OwnerCorrection` + codec + **two** TSV rows + golden case | `const OwnerCorrection.CurrentSchemaVersion=1`; `const OwnerCorrectionCodec.ByteSize=85` (**literal**); `field OwnerCorrection[1..3]`; `message_id 5 NetworkPlayerOwnership.OwnerCorrectionRpc <=128 Reliable`. **Declared TSV deltas (not atoms, still pre-declared):** `config.tsv` `state_struct OwnerCorrection…header` **and** `codec-sizes.tsv` `PlayerMovementState 77` `[C-D3-1]`, the latter pinned by a test against `PlayerMovementStateCodec.ByteSize`. **Pre-declared regeneration (OQ-2):** golden-course and hash-trace outputs regenerate here, riding this milestone's existing golden movement — no separate spend | MOVES | ☐ | ☐ |
 | 6 | **Staged v10 append** | version 9→10 in place | `<recorded at staging>` | ☐ | ☐ |
@@ -68,6 +68,53 @@ tolerance countable in a trace**, so D-3 starts from an evidence source that wor
 zero rather than left unstated: a "small" change that turns out to touch a governed struct or add a
 `const` is exactly the discovery this ledger is for, and it must be made by the fingerprint rather
 than by an executor's recollection.
+
+---
+
+## M3's diagnostic-code set — OQ-6's enumeration, N = 3 against a cap of 6
+
+Ids are permanent once archived, so each member is listed with **the condition that emits it, the
+operator action it implies, and the test that pins it**. A member that cannot fill all three columns
+is a member that should not be spent. Three is not the cap being underspent — it is every distinct
+operator action D-3 actually has.
+
+| # | Member | Registered string | Emitting condition | Operator action | Test |
+|---|---|---|---|---|---|
+| 28 | `CorrectionSequenceMismatch` | `correction_sequence_mismatch` | `CorrectionPolicy` rung 3: the client's tick→sequence mapping ≠ `OwnerCorrection.LastAcceptedSequence` | fix command accounting — this is **not** a latency condition | `D3CorrectionPolicyTests.ASequenceMismatchSnapsBecauseReplayWouldReproduceTheDivergence` |
+| 29 | `RollbackHistoryExhausted` | `rollback_history_exhausted` | `CorrectionPolicy` rung 1 / `ReconciliationPlanner` rung 2: the correction names a tick the 128-tick history no longer holds | **grow the history** | `D3ReconciliationPlannerTests.TheTwoRollbackConditionsReportDifferentCodes`, `D3CorrectionPolicyTests.AHistoryGapOutranksEveryMagnitudeAndReportsTheSplitCode` |
+| 30 | `PredictionHistoryOverflow` | `prediction_unacked_overflow` | `OwnerPredictionHistory.Append` overwrote an un-acked prediction (OQ-4) | none at low rate — **a sustained rate is impaired-150, recorded as product truth** | `D3OwnerPredictionHistoryTests.TheOverflowReportDrainsAndItsPartsSumToTheCumulativeTotal` |
+
+**OQ-5's split is member 29 and its whole content is the split.** `RollbackDepthExceeded` (= 24,
+landed) keeps "deeper than the window → reduce correction latency"; 29 takes "older than history →
+grow the history". One code for both was one counter for two opposite remediations.
+
+**No synonym was appended.** `RollbackDepthExceeded`, `AttachmentThreshold`, `PositionThreshold`,
+`VelocityThreshold`, `CommandFuture`, `CommandRangeInvalid` and `StateHashMismatchByComponent` are
+all REUSED. **`BaselineMissing` was dropped from D-3's vocabulary entirely** — the planner used it
+at M1 only because 29 did not exist yet, and the baseline vocabulary belongs to D-6.
+
+**Registry rows landed with the members** (append-only, closure re-verified green, 0 problems):
+four `reason-codes.tsv` rows — the three above plus **`rollback_depth_exceeded`**, which
+`SimDiagnosticCodes`' own unmapped note reserved for *"D-3 (rollback depth) … when they build those
+paths"*, and D-3 built them — and one new `trace-events.tsv` carrier,
+**`prediction_history_overflow`**, because a code whose carrier is unregistered cannot be found in
+a trace.
+
+---
+
+## M2 — landed 2026-08-07, measured
+
+| | |
+|---|---|
+| Change | `CommandAcceptanceWindow.Default` **(8, 12) → (12, 12)**; the `FutureTicks` doc rewritten from PROPOSED-UNMEASURED to the measurement; `DedupWindowBits`' invariant comment re-derived at the new span; the Q7 instrument's own doc at `NetworkPlayerOwnership.cs` records that it delivered |
+| **Surface** | **byte-identical, 397 lines, `diff` EMPTY** — the zero-atom claim measured, not assumed |
+| Derivation | 12 is the first value **strictly above** the observed max of 11 across two independent B1 matrices (p99 9–10 under impairment). The accepted-command p99 that reads 7–8 is **right-censored at this very field** and is never the source |
+| Constraint re-verified AT the new value | `SpanTicks` 21 → **25**, still `< DedupWindowBits` (64); the validator's constructor refuses a window it cannot cover, and `DedupWindow_StrictlyContains_TheAcceptanceWindow` now pins 12 + 12 + 1 |
+| Tests | `FutureTicksIsTwelve_MeasuredWithOneTickOfMarginOverTheObservedMax` states the number **against what it was measured against**, not as a literal |
+
+**NOT DONE, and it is owed:** the one-condition matrix re-run confirming the `impaired-100`
+`command_future` refusals drop. It needs a live B1 harness run and is recorded here as outstanding
+rather than assumed from the arithmetic — see §"Outstanding" at the foot of this file.
 
 ---
 

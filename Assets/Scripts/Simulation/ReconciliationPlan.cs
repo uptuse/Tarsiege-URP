@@ -111,11 +111,11 @@ namespace Tarsiege.Simulation
     /// <see cref="SimulationProtocol.MaxRollbackTicks"/> = 16 and
     /// <see cref="SimDiagnosticCode.RollbackDepthExceeded"/> = 24 already exists in D-0's landed
     /// registry. This file REUSES that member and does not append a synonym — a second code for one
-    /// condition splits its count in half forever. (OQ-5 rules that "older than history" and
-    /// "deeper than the window" become distinguishable; the split member is one of M3's ≤ 6
-    /// appends, and until it lands this planner reports the two through the two landed members it
-    /// already has — <see cref="SimDiagnosticCode.BaselineMissing"/> and
-    /// <see cref="SimDiagnosticCode.RollbackDepthExceeded"/> — never through one.)</item>
+    /// condition splits its count in half forever. OQ-5's split landed at M3:
+    /// <see cref="SimDiagnosticCode.RollbackHistoryExhausted"/> is "older than history" (grow the
+    /// history) and <see cref="SimDiagnosticCode.RollbackDepthExceeded"/> is "deeper than the
+    /// window" (reduce the correction latency) — two operator actions, two counters, never
+    /// one.</item>
     /// <item><b>The confirmation frontier is the rollback horizon, and it has a measured trap.</b>
     /// <c>ConfirmationFrontier.LastAcknowledgedTick</c> was measured 0 forever in an offline server
     /// session, so no despawn ever committed. A planner or system that reads the frontier must treat
@@ -194,9 +194,11 @@ namespace Tarsiege.Simulation
 
             // 2 — GENUINELY OLDER than everything retained: the owner cannot replay what it no
             //     longer holds, and the correction carries a complete state, so it SNAPS. This is
-            //     where the old ladder refused. C-D3-4.
+            //     where the old ladder refused. C-D3-4. The code is OQ-5's split member, landed at
+            //     M3 — it was BaselineMissing at M1 only because the split did not exist yet, and
+            //     BaselineMissing belongs to D-6's baseline path rather than to this one.
             if (TickMath.IsBehind(correctionTick, historyOldest))
-                return ReconciliationPlan.Snap(SimDiagnosticCode.BaselineMissing);
+                return ReconciliationPlan.Snap(SimDiagnosticCode.RollbackHistoryExhausted);
 
             // 3 — AHEAD of everything predicted: the server is correcting a tick this owner has not
             //     simulated. Nothing to restore to, so it snaps as well — under a distinct code,

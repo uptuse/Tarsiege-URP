@@ -17,11 +17,34 @@ namespace Tarsiege.Simulation
         /// <summary>
         /// Ticks AHEAD of the server a command may claim.
         ///
-        /// <para><b>PROPOSED-UNMEASURED.</b> A client legitimately runs ahead by its own send
-        /// lead, and nothing in §C2 or the B1 matrix bounds that lead. What would settle it: the
-        /// observed distribution of <c>(commandTick − serverTick)</c> over the B1 latency matrix
-        /// — which no archived trace contains, because commands carried no tick before D-1.
-        /// D-1 is what makes the distribution measurable; <b>D-2 must produce it.</b></para>
+        /// <para><b>MEASURED AND RETUNED AT D-3 M2 (8 → 12).</b> This was PROPOSED-UNMEASURED
+        /// through D-1 and D-2; the distribution D-1 made measurable and D-2 put a
+        /// <c>delta</c> field on now exists, across two independent full B1 matrices.</para>
+        ///
+        /// <para><b>THE ACCEPTED-COMMAND p99 IS THE WRONG NUMBER, and reading it is how a window
+        /// certifies itself.</b> Prereg P3 measured the positive delta of ACCEPTED commands. That
+        /// population is RIGHT-CENSORED AT THIS VERY FIELD: a command past the window is rejected
+        /// as <c>command_future</c> and never joins the accepted set, so the estimator cannot
+        /// report a value above the bound it is measuring. Measured that way every condition of
+        /// both matrices reads a reassuring 7–8 — the window, echoed back. The uncensored
+        /// population is <i>accepted + the <c>command_future</c>-rejected tail</i>, and it says:
+        /// p99 <b>9–10</b> under impairment, observed max <b>11</b>, with 23 719 commands refused
+        /// as <c>command_future</c> across matrix 1 alone.</para>
+        ///
+        /// <para><b>12 IS THE FIRST VALUE STRICTLY ABOVE THE OBSERVED MAX</b> — measured with one
+        /// tick of margin rather than rounded to a comfortable number, and it makes the window
+        /// symmetric with <see cref="StaleTicks"/>. The cost is bounded and checked, not assumed:
+        /// <see cref="SpanTicks"/> becomes 25, still far inside
+        /// <see cref="PlayerCommandValidator.DedupWindowBits"/> = 64, and the constructor refuses
+        /// a window it cannot cover. It does widen the window an attacker may sit in — by four
+        /// ticks, 67 ms, against per-client rate and byte budgets that are unchanged and are what
+        /// actually bound the abuse.</para>
+        ///
+        /// <para>Ruling: <c>docs/proposed/phase-d-prediction/BUNDLE_PLAN.md</c> §2 / OQ-3.
+        /// Artifacts: <c>Artifacts/d-2-5-b1-matrix-full/p3-delta.json</c> and
+        /// <c>Artifacts/d-2-5-b1-matrix-full-r2/analysis.json</c>. <b>The impaired-150 shutout is
+        /// NOT what this fixes</b> — that is a <c>command_stale</c> population, and D-3's answer
+        /// to it is the history's degraded state, not a wider future window.</para>
         /// </summary>
         [SimField(SimFieldClass.SimConfig)]
         public readonly byte FutureTicks;
@@ -45,7 +68,11 @@ namespace Tarsiege.Simulation
         /// reach back to apply someone's input. Taking the larger would let a command land
         /// outside the window the rest of the design budgets for.</para>
         /// </summary>
-        public static CommandAcceptanceWindow Default => new CommandAcceptanceWindow(8, 12);
+        /// <para><b>ZERO PROTOCOL ATOMS, VERIFIED RATHER THAN ASSUMED.</b> These are literals in
+        /// an expression inside a static PROPERTY, not <c>const</c> declarations, and
+        /// <c>protocol_surface()</c> emits only CONST / ENUM / FIELD / message rows. D-3 M2
+        /// changed 8 → 12 here and measured the surface byte-identical afterwards.</para>
+        public static CommandAcceptanceWindow Default => new CommandAcceptanceWindow(12, 12);
 
         /// <summary>
         /// Total span including the current tick. The dedup window must strictly exceed this —
@@ -307,10 +334,10 @@ namespace Tarsiege.Simulation
         /// ulong that holds it, and because of the invariant immediately below.
         ///
         /// <para>THE INVARIANT THAT MAKES BOUNDED DEDUP SOUND:</para>
-        /// <para><c>DedupWindowBits (64) &gt; CommandAcceptanceWindow.SpanTicks (8 + 12 + 1 = 21)</c></para>
+        /// <para><c>DedupWindowBits (64) &gt; CommandAcceptanceWindow.SpanTicks (12 + 12 + 1 = 25)</c></para>
         /// <para>The tick window is checked BEFORE dedup, so any command reaching the dedup step
-        /// is within 21 ticks of the server, and a client emitting at most one command per tick
-        /// (§C16) cannot have produced more than 21 distinct sequences in that span. The shift
+        /// is within 25 ticks of the server, and a client emitting at most one command per tick
+        /// (§C16) cannot have produced more than 25 distinct sequences in that span. The shift
         /// register therefore never has to forget anything the window would still accept.
         /// Asserted, not assumed — the constructor refuses a window it cannot cover, and
         /// <c>DedupWindow_StrictlyContains_TheAcceptanceWindow</c> fails if anyone widens the

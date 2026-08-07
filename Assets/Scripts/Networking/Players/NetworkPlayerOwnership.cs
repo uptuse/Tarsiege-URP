@@ -772,12 +772,15 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
         /// pre-D-1 drain shipped, becomes impossible to reintroduce quietly.
         /// </summary>
         /// <param name="delta">
-        /// THE Q7 INSTRUMENT. The signed <c>(commandTick − serverTick)</c> the window test
-        /// computed, in ticks, carried onto both events. <c>FutureTicks = 8</c> has been
+        /// THE Q7 INSTRUMENT, AND IT DELIVERED. The signed <c>(commandTick − serverTick)</c> the
+        /// window test computed, in ticks, carried onto both events. <c>FutureTicks</c> had been
         /// PROPOSED-UNMEASURED since it was written for a stated reason — the distribution did not
-        /// exist in any archived trace, because commands carried no tick — and D-1 is what made it
-        /// measurable. This one field is what makes it MEASURED. A trace-schema bump on two
-        /// events; no wire field moves and no protocol atom is spent.
+        /// exist in any archived trace, because commands carried no tick — D-1 made it measurable
+        /// and this field is what measured it. <b>Carrying the delta on the REJECTED event too is
+        /// the half that mattered:</b> the accepted population is right-censored at the window, so
+        /// without the rejected tail the estimator can only ever echo the bound. With it, D-3 M2
+        /// retuned <c>FutureTicks</c> 8 → 12 against an observed max of 11. A trace-schema bump on
+        /// two events; no wire field moves and no protocol atom is spent.
         /// </param>
         void ReportIngressCode(SimDiagnosticCode code, ushort sequence, int delta)
         {
