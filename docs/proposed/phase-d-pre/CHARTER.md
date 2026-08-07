@@ -293,3 +293,21 @@ consumers return on victim==null and the payload's team field is the ATTACKER's.
 Independent corroboration: `Tools/b1-latency-matrix.sh:207` fails any run with exception
 lines as "dirty application log" — the matrix has been structurally incapable of producing
 P3 since C5, not merely contaminated.
+
+### R27bis (2026-08-07): §2(c) is DORMANT until D-3; the tombstone governs everything today
+
+Candidate (i) ruled correct in full. §2(c)'s discipline requires deferral machinery that IS
+the withdrawn F17 pair — neither removal site can honor the ordering without it (the
+lifecycle TryDespawn is synchronous from any stage; Health.Destroy's end-of-frame survival
+of a same-tick drain is a Unity coincidence, not a contract; moving DeathStateCommitSystem
+across stages is determinism-visible and stays refused). **§2(c) lands at D-3 as one unit
+with the F17 pair** — despawn execution moves into the commit-window discipline, ordered
+after the drain, with R27 §4's ordering test in the same change; no executor half-implements
+the ordering against the wrong mechanism before then. Until then §2(b)'s tombstone governs
+Destroy, TryDespawn, and session unbind alike. Annex additions CONFIRMED with one boundary:
+every field in the retired-victim GameEvents channel ({id, team, category, displayName}) is
+sourced from the TOMBSTONE cached at unbind — never from a wire payload (candidate (a)'s
+rejection intact). Retention at RollbackRetentionTicks(=MaxRollbackTicks=16), zero atoms,
+both unbind sites write it. Riding instruction: the B1 matrix's dirty-log gate
+(b1-latency-matrix.sh:207) proved itself by structurally refusing contaminated P3 evidence
+since C5 — it is NOT to be loosened; the fix makes the log clean, the gate stays.
