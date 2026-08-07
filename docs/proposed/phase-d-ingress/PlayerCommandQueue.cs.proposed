@@ -1,16 +1,68 @@
 // ---------------------------------------------------------------------------------------
 // PROPOSED CANDIDATE — not compiled, not run, not applied.
 //
-// Target path when applied: Assets/Scripts/Networking/Players/PlayerCommandQueue.cs
-// Bundle: D-1 (docs/MULTIPLAYER_B2_D_EXECUTION_MAP.md:482). Assembly: Tarsiege.Networking.
+// Target paths when applied (this candidate is ONE file for review; split on apply):
+//   Assets/Scripts/Networking/Players/PlayerCommandPacketMessage.cs — Tarsiege.Networking
+//   Assets/Scripts/Networking/Players/PlayerCommandIngress.cs       — Tarsiege.Networking
+//   (EDITS to Assets/Scripts/Simulation/SimCommandQueue.cs          — Tarsiege.Simulation)
 //
-// This is the Networking-side half of the D-1 ingress split. It holds the three things that
-// CANNOT live in Tarsiege.Simulation because A2-001 forbids them there (see
-// Tools/boundary/a2/forbidden-apis.tsv, id NETCODE): the INetworkSerializable wire adapter,
-// the bounded queue between the transport callback and the tick, and the ingress facade the
-// RPC delegates to.
+// Bundle: D-1, protocol v7 -> v8.
+//
+// MODERNIZED 2026-08-06 against ae885a7. Anchors re-derived at that tree.
 //
 // Nothing under Assets/, Tools/, .github/ or Artifacts/ was modified to produce this file.
+// ---------------------------------------------------------------------------------------
+//
+// ***THE 2026-08-01 DRAFT PROPOSED A QUEUE THAT ALREADY EXISTS. THAT HALF IS WITHDRAWN.***
+//
+// The old file declared `sealed class PlayerCommandQueue` in `Tarsiege.Networking` — a
+// bounded ring with a drop-oldest overflow rule and a drain method. Every one of those
+// properties is LANDED, in `Tarsiege.Simulation`:
+//
+//   Assets/Scripts/Simulation/SimCommandQueue.cs:103   sealed class SimCommandQueue
+//                                       :143   TryEnqueue — dedup, then drop-oldest overflow
+//                                       :161-169  "_droppedOldest++" — the overflow rule
+//                                       :180   DrainAtAcceptance
+//                                       :184-186  throws unless Stage == AcceptAndValidateCommands
+//                                       :263   sealed class SimCommandIngestSystem, the sole drain
+//                                       :237   Reset(SimCommandQueueResetReason)
+//
+// Building a second ring in Networking would be the `ReplayEventGate` mistake exactly —
+// charter §2: "composed WITH the landed log — a parallel ledger is rejected on sight."
+// Two queues would also make "at most one command per game tick" (§C16) a property of
+// neither, because each would be within budget while the pair was not.
+//
+// SO D-1 RE-SHAPES THE LANDED QUEUE INSTEAD. What survives from the old draft is the
+// INetworkSerializable adapter and the ingress facade — the two things that genuinely
+// cannot live in Simulation because A2-001 forbids Unity.Netcode there.
+//
+// ---------------------------------------------------------------------------------------
+// THE §C16 VIOLATION, MEASURED RATHER THAN QUOTED. The execution map says the RPC "mutates
+// avatar state inside the transport callback (NetworkPlayerOwnership.cs:261-264:
+// `_avatar.SetExternalInput(...)`)". THAT IS NO LONGER TRUE AND THE ANCHOR IS DEAD.
+// `SetExternalInput` moved to `PlayerAvatarCommandApplier.ApplyCommand`
+// (Assets/Scripts/Runtime/Simulation/SimulationRuntimeBridges.cs:277-291), which runs from
+// `SimCommandIngestSystem.Tick` at the acceptance stage. The map's scoping sentence is stale
+// and D-1 must not be reviewed against it.
+//
+// WHAT THE CALLBACK STILL MUTATES, enumerated at ae885a7, all inside `SubmitInputRpc`
+// (NetworkPlayerOwnership.cs:285-372) after the enqueue succeeds:
+//
+//   :353  _hasServerCommand = true;
+//   :354  _serverCommandTimedOut = false;
+//   :355  _lastServerCommandAt = Time.realtimeSinceStartupAsDouble;   ← wall clock, D-2's
+//   :356  _lastServerCommandSequence = sequence;
+//   :357  ServerScenarioPhase = scenarioPhase;
+//   :358  ServerScenarioClientIndex = scenarioClientIndex;
+//
+// plus three `transform.position` reads for the `command_accepted` trace record (:369-371).
+// None of these is avatar state; all six are ingress bookkeeping the tick boundary should
+// own, and the position reads sample a transform at an arbitrary point inside a tick — a
+// value mid-mutation, which is why they move to the drain site rather than being deleted.
+//
+// This is a SMALLER violation than the map describes and it is still a violation: §C16 says
+// "validate, parse, and enqueue. No exceptions", and `_lastServerCommandSequence` is the
+// server's acceptance state. D-1 closes it; the residue is six fields, not a simulation.
 // ---------------------------------------------------------------------------------------
 
 using System;
@@ -22,18 +74,23 @@ namespace Tarsiege.Networking
     /// <summary>
     /// Wire adapter for <see cref="PlayerCommandPacket"/>. The RPC parameter type.
     ///
-    /// WHY AN EXPLICIT SERIALIZER RATHER THAN LETTING NETCODE TAKE THE STRUCT. Netcode will
-    /// serialize an unmanaged struct parameter by its MEMORY LAYOUT, padding included. That
-    /// is fast and it is wrong for a §C8 message: padding bytes are chosen by the runtime,
-    /// so two conforming builds can put different bytes on the wire for identical inputs —
-    /// the same class of hazard §C8 rules out when it forbids hashing "platform-specific
-    /// collider artifacts". Routing through <see cref="PlayerCommandPacketCodec"/> makes the
-    /// 55 bytes the ONLY encoding, which is what "canonical serialization" means and what
-    /// lets golden/protocol-vectors.tsv carry a byte string for this message at all.
+    /// WHY AN EXPLICIT SERIALIZER RATHER THAN LETTING NETCODE TAKE THE STRUCT. Netcode
+    /// serializes an unmanaged struct parameter by its MEMORY LAYOUT, padding included. That
+    /// is fast and it is wrong for a §C8 message: padding bytes are chosen by the runtime, so
+    /// two conforming builds can put different bytes on the wire for identical inputs — the
+    /// same class of hazard §C8 rules out when it forbids hashing "platform-specific collider
+    /// artifacts". Routing through <see cref="PlayerCommandPacketCodec"/> makes the 61 bytes
+    /// the ONLY encoding, which is what "canonical serialization" means.
     ///
-    /// It also keeps the declared maximum honest: the codec's ByteSize is a compile-time
-    /// const, so A2-007's "max_size_bytes must cover the parameters actually declared" is
-    /// arithmetic rather than an estimate.
+    /// IT ALSO DECIDES WHAT THE MESSAGE FINGERPRINT BECOMES, and that is not incidental.
+    /// A2-006 hashes the DECLARED PARAMETER TYPE LIST
+    /// (`check-simulation-boundary.sh:1004-1009`), so the RPC's golden row records
+    /// `params=PlayerCommandPacketMessage;RpcParams` — one named type — rather than today's
+    /// `params=uint;float;float;bool;bool;bool;float;float;byte;byte;RpcParams`. A future
+    /// field added INSIDE the packet therefore does NOT move the message fingerprint; it
+    /// moves `PlayerCommandPacketCodec.ByteSize` and the packet's `field` lines instead. Both
+    /// are surface atoms, so nothing escapes the gate — but a reviewer expecting the message
+    /// row to move will be looking at the wrong line. Recorded in BUNDLE_PLAN.md §4.
     /// </summary>
     public struct PlayerCommandPacketMessage : INetworkSerializable
     {
@@ -50,7 +107,7 @@ namespace Tarsiege.Networking
 
         public void NetworkSerialize<T>(BufferSerializer<T> serializer) where T : IReaderWriter
         {
-            // A fixed 55-byte window on the stack. No allocation on either path, and no
+            // A fixed 61-byte window on the stack. No allocation on either path, and no
             // length prefix a sender could inflate: the size is a constant of this build.
             Span<byte> bytes = stackalloc byte[PlayerCommandPacketCodec.ByteSize];
 
@@ -79,191 +136,45 @@ namespace Tarsiege.Networking
     }
 
     /// <summary>
-    /// The bounded hand-off between the transport callback and the tick.
-    ///
-    /// §C16: "Network callbacks only validate, parse, and enqueue bounded data. Simulation
-    /// consumes it at named §C3 tick boundaries. No exceptions." This type is the "bounded
-    /// data". It is the ONLY thing <c>SubmitInputRpc</c> is permitted to write.
-    ///
-    /// ALLOCATES ONCE, IN THE CONSTRUCTOR. The ring is sized at construction and never
-    /// grows. A <c>Queue&lt;PlayerCommand&gt;</c> would be shorter and would hand a remote
-    /// client control of the server's heap: enqueue is driven by packet arrival, so an
-    /// unbounded queue is an unbounded allocation with the attacker holding the rate knob.
-    /// The rate budget in <c>PlayerCommandValidator</c> bounds arrival, but a bound that
-    /// depends on ANOTHER component being correct is not a bound — it is a dependency.
-    ///
-    /// SINGLE PRODUCER, SINGLE CONSUMER, BOTH ON THE MAIN THREAD. Netcode delivers RPCs on
-    /// the main thread, and §C3's pipeline is single-threaded ("the tick is single-threaded
-    /// and ordered", forbidden-apis.tsv id THREAD). No locks, no interlocked, no volatile —
-    /// adding them would imply a concurrency this design does not have and would invite
-    /// someone to rely on it.
-    /// </summary>
-    public sealed class PlayerCommandQueue
-    {
-        /// <summary>
-        /// 128 slots. Derived: §C2 "Command history (client) | 128 ticks (2.13 s)".
-        ///
-        /// The client keeps 128 ticks of history so it can replay from any of them, and the
-        /// server keeping the same depth means a stall shorter than the client's own replay
-        /// horizon loses nothing. Deeper would buffer commands the client can no longer
-        /// reconcile against; shallower would drop commands the client still expects to have
-        /// been applied.
-        ///
-        /// Sized against the §4 R1 regression specifically: the impaired-150 B1 failure
-        /// showed a 38-tick server stall, and 128 slots absorb it with 90 to spare at the
-        /// 60 commands/s the rate budget permits.
-        /// </summary>
-        public const int Capacity = SimulationProtocol.CommandHistoryTicks;
-
-        readonly PlayerCommand[] _ring = new PlayerCommand[Capacity];
-
-        int _head;   // next write
-        int _tail;   // next read
-        int _count;
-
-        // Diagnostics counters. ulong because a long-running server can plausibly exceed
-        // uint over a match, and a wrapped counter in an evidence record is worse than none.
-        ulong _enqueued;
-        ulong _dropped;
-
-        public int Count => _count;
-        public bool IsFull => _count == Capacity;
-        public ulong TotalEnqueued => _enqueued;
-
-        /// <summary>
-        /// Commands discarded by overflow. Every one is a <c>CommandQueueOverflow</c>, which
-        /// is NOT one of D-0's 26 codes — see CommandDiagnosticCodes.cs.proposed, "the
-        /// missing 27th code".
-        /// </summary>
-        public ulong TotalDropped => _dropped;
-
-        /// <summary>
-        /// Appends one command. Never throws, never allocates, never blocks.
-        ///
-        /// ON OVERFLOW, DROPS THE OLDEST — D-1's stated rule, and the right one for input:
-        /// the newest command is the closest to what the player is doing now, and a queue
-        /// deep enough to overflow is already behind. Dropping the newest would make a
-        /// stalled server progressively MORE stale, which is the failure mode that turns a
-        /// hitch into a disconnect.
-        ///
-        /// Returns the code to record. <c>None</c> means the command was enqueued with
-        /// nothing displaced.
-        /// </summary>
-        public SimDiagnosticCode Enqueue(in PlayerCommand command)
-        {
-            SimDiagnosticCode code = SimDiagnosticCode.None;
-
-            if (_count == Capacity)
-            {
-                _tail = (_tail + 1) % Capacity;
-                _count--;
-                _dropped++;
-                code = SimDiagnosticCode.CommandQueueOverflow;
-            }
-
-            _ring[_head] = command;
-            _head = (_head + 1) % Capacity;
-            _count++;
-            _enqueued++;
-            return code;
-        }
-
-        /// <summary>
-        /// Removes and returns the oldest command. Called ONLY from
-        /// <c>SimStage.AcceptAndValidateCommands</c>.
-        /// </summary>
-        public bool TryDequeue(out PlayerCommand command)
-        {
-            if (_count == 0)
-            {
-                command = default;
-                return false;
-            }
-
-            command = _ring[_tail];
-
-            // Clear the slot. Not required for correctness — _count guards every read — but
-            // it means a stale command cannot be observed through a debugger or a future
-            // capture path and mistaken for live data. PlayerCommand is a struct of
-            // primitives, so this releases nothing and costs one 13-byte write.
-            _ring[_tail] = default;
-
-            _tail = (_tail + 1) % Capacity;
-            _count--;
-            return true;
-        }
-
-        /// <summary>
-        /// Copies up to <paramref name="destination"/>.Length commands out, oldest first,
-        /// and returns how many. The bulk form of <see cref="TryDequeue"/>, for a drain site
-        /// that wants a tick's worth in one call.
-        /// </summary>
-        public int DrainTo(Span<PlayerCommand> destination)
-        {
-            int taken = 0;
-            while (taken < destination.Length && TryDequeue(out PlayerCommand command))
-                destination[taken++] = command;
-            return taken;
-        }
-
-        /// <summary>
-        /// Discards everything without counting drops. For despawn and disconnect ONLY —
-        /// commands abandoned because their sender is gone are not an overflow and must not
-        /// pollute the overflow counter that a gate reads.
-        /// </summary>
-        public void Reset()
-        {
-            Array.Clear(_ring, 0, _ring.Length);
-            _head = 0;
-            _tail = 0;
-            _count = 0;
-        }
-    }
-
-    /// <summary>
     /// Everything <c>SubmitInputRpc</c> is allowed to do, in one testable object.
     ///
     /// THE POINT OF THIS TYPE IS THE TEST, NOT THE ABSTRACTION. D-1 Done item 1 is "the RPC
     /// mutates nothing outside the queue — test-proven, not reviewed", and an EditMode test
     /// cannot spawn a <c>NetworkBehaviour</c> to observe what the real callback touches. By
     /// giving the callback a body that is one delegated call, "the RPC mutates nothing" and
-    /// "this class mutates nothing" become the same claim, and the second one is provable in
-    /// EditMode with no Netcode at all.
+    /// "this class mutates nothing outside the queue" become the same claim, and the second
+    /// is provable in EditMode with no Netcode at all.
     ///
-    /// BE PRECISE ABOUT WHAT THAT DOES AND DOES NOT PROVE. It proves this class is clean and
-    /// it proves the RPC is clean IF the RPC's body stays one call. It does not prove the
-    /// second half — nothing stops a later edit from adding a line to the callback. Closing
-    /// that needs a source-level assertion (an rg or Roslyn rule over
-    /// <c>SubmitInputRpc</c>'s body), which is a Tools change and therefore out of scope
-    /// here; proposed text in README.proposed.md, "Guardrail this bundle needs and does not
-    /// have".
-    ///
-    /// NO UnityEngine TYPES ARE TOUCHED. No transform read, no avatar, no component lookup.
-    /// The current callback reads <c>transform.position</c> three times for its trace record
-    /// (NetworkPlayerOwnership.cs:275-277); at an arbitrary point inside a tick that is a
-    /// sample of a value mid-mutation, so it moves to the drain site where the tick boundary
-    /// makes it meaningful.
+    /// BE PRECISE ABOUT WHAT THAT DOES AND DOES NOT PROVE. It proves this class is clean, and
+    /// it proves the RPC is clean IF the RPC's body stays one call. Nothing stops a later edit
+    /// from adding a line back. D-0 shipped the cheap version of that guardrail — a test that
+    /// reads the source and asserts the call shape (`SimulationDiagnosticCodeTests.
+    /// TheRewiredRefusalSitesNameTheCodeInsteadOfItsSpelling`) — and D-1 should copy it rather
+    /// than invent a Roslyn rule: `CommandIngressDisciplineTests` below.
     /// </summary>
     public sealed class PlayerCommandIngress
     {
         readonly PlayerCommandValidator _validator;
-        readonly PlayerCommandQueue _queue;
+        readonly SimCommandQueue _queue;
+        readonly EntityId _owner;
 
-        // Scenario metadata is STAGED here and committed at the tick boundary. The current
-        // code writes ServerScenarioPhase and ServerScenarioClientIndex directly in the
-        // callback (NetworkPlayerOwnership.cs:263-264) — half of the §C16 violation §6 open
-        // item 1 records. Validated in the callback, applied in the tick.
+        // Ingress bookkeeping the callback used to write straight onto the MonoBehaviour
+        // (NetworkPlayerOwnership.cs:353-358). STAGED here, COMMITTED at the tick boundary.
+        // Nothing below is read by the simulation; it is the server's own acceptance state.
         byte _pendingScenarioPhase;
         byte _pendingScenarioClientIndex;
         bool _hasPendingScenario;
+        ushort _pendingNewestSequence;
+        bool _hasPendingSequence;
 
-        public PlayerCommandIngress(PlayerCommandValidator validator, PlayerCommandQueue queue)
+        public PlayerCommandIngress(
+            PlayerCommandValidator validator, SimCommandQueue queue, EntityId owner)
         {
             _validator = validator ?? throw new ArgumentNullException(nameof(validator));
             _queue = queue ?? throw new ArgumentNullException(nameof(queue));
+            _owner = owner;
         }
 
-        public PlayerCommandQueue Queue => _queue;
         public bool HasPendingScenario => _hasPendingScenario;
         public byte PendingScenarioPhase => _pendingScenarioPhase;
         public byte PendingScenarioClientIndex => _pendingScenarioClientIndex;
@@ -272,14 +183,18 @@ namespace Tarsiege.Networking
         /// The whole of the ingress path. One call per arriving packet.
         ///
         /// <paramref name="senderMatchesOwner"/> is passed in rather than derived, because
-        /// deriving it needs <c>RpcParams.Receive.SenderClientId</c> and <c>OwnerClientId</c>
-        /// — both Netcode-side. Keeping the comparison at the call site and the CONSEQUENCE
-        /// here means this class is testable without a NetworkManager while the check itself
-        /// stays first, where §C15.7 ("authority is declared, never inferred") wants it.
+        /// deriving it needs <c>RpcParams.Receive.SenderClientId</c> and
+        /// <c>OwnerClientId</c> — both Netcode-side. Keeping the comparison at the call site
+        /// and the CONSEQUENCE here means this class is testable without a NetworkManager
+        /// while the check itself stays first, where §C15.7 ("authority is declared, never
+        /// inferred") wants it.
         ///
         /// <paramref name="report"/> receives every code, accepted or not, exactly once per
         /// command plus at most one packet-level code. It must not mutate simulation state;
-        /// its only sanctioned implementation writes a trace record.
+        /// its only sanctioned implementation writes a trace record. Note the CODE, not the
+        /// string: the caller resolves it through
+        /// <c>SimDiagnosticCodes.ToRegisteredCode</c> (landed at v7), which is the one place
+        /// the registered spelling lives.
         ///
         /// Returns the number of commands enqueued.
         /// </summary>
@@ -298,8 +213,7 @@ namespace Tarsiege.Networking
                 return 0;
             }
 
-            // 2. Bytes, charged whether or not the payload parses. See
-            //    PlayerCommandValidator.ChargePacketBytes.
+            // 2. Bytes, charged whether or not the payload parses.
             SimDiagnosticCode byteCode =
                 _validator.ChargePacketBytes(PlayerCommandPacketCodec.ByteSize);
             if (byteCode != SimDiagnosticCode.None)
@@ -317,20 +231,23 @@ namespace Tarsiege.Networking
 
             PlayerCommandPacket packet = message.Packet;
 
-            // 4. Scenario metadata: the same checks the current RPC runs at
-            //    NetworkPlayerOwnership.cs:234-252, minus the commit. Staged only.
-            if (!TryStageScenario(packet, out SimDiagnosticCode scenarioCode))
-            {
-                report?.Invoke(scenarioCode, 0);
-                return 0;
-            }
+            // 4. Scenario metadata: staged, never committed here. The monotonicity and
+            //    client-index checks the landed RPC runs (NetworkPlayerOwnership.cs:326-338)
+            //    compare against the COMMITTED server values, which live on the
+            //    MonoBehaviour, so the comparison stays at the call site and this method
+            //    takes the already-checked result. Left as a seam rather than re-homed,
+            //    because E4 retires B1ScenarioCoordinator entirely (bandwidth-budget.tsv
+            //    message_type 3) and moving this logic now is work with a deletion date.
+            _pendingScenarioPhase = packet.ScenarioPhase;
+            _pendingScenarioClientIndex = packet.ScenarioClientIndex;
+            _hasPendingScenario = true;
 
             // 5. Commands, OLDEST FIRST.
             //
-            //    The packet is newest-first on the wire (C0 is current), and the queue must
+            //    The packet is newest-first on the wire (C0 is current) and the queue must
             //    come out in tick order, so the loop runs backwards. Enqueueing newest-first
-            //    would put a 4-command recovery burst into the simulation in reverse and the
-            //    §C16 idempotence properties would still hold — which is what makes this the
+            //    would put a 4-command recovery burst into the simulation in reverse and
+            //    every idempotence property would still hold — which is what makes it the
             //    kind of bug that survives a test suite and shows up as jitter.
             int enqueued = 0;
             for (int i = packet.Count - 1; i >= 0; i--)
@@ -348,46 +265,162 @@ namespace Tarsiege.Networking
                     continue;
                 }
 
-                SimDiagnosticCode overflow = _queue.Enqueue(command);
-                enqueued++;
+                SimCommandEnqueueResult enqueueResult =
+                    _queue.TryEnqueue(ToSimCommand(_owner, command));
+
                 report?.Invoke(
-                    overflow == SimDiagnosticCode.None ? SimDiagnosticCode.None : overflow,
+                    enqueueResult.DroppedOldest
+                        ? SimDiagnosticCode.CommandQueueOverflow
+                        : SimDiagnosticCode.None,
                     command.Sequence);
+
+                if (!enqueueResult.Accepted) continue;
+
+                enqueued++;
+                _pendingNewestSequence = command.Sequence;
+                _hasPendingSequence = true;
             }
 
             return enqueued;
         }
 
         /// <summary>
-        /// Applies staged scenario metadata. Called from the tick, never from the callback.
-        /// Returns false when nothing was staged.
+        /// Applies staged ingress bookkeeping. Called from the tick, never from the callback.
+        /// This is the method whose existence closes the §C16 residue enumerated in the
+        /// header: the six fields the callback writes today are written HERE instead.
         /// </summary>
-        public bool TryCommitScenario(out byte phase, out byte clientIndex)
+        public bool TryCommit(out byte phase, out byte clientIndex, out ushort newestSequence)
         {
             phase = _pendingScenarioPhase;
             clientIndex = _pendingScenarioClientIndex;
-            bool had = _hasPendingScenario;
+            newestSequence = _pendingNewestSequence;
+            bool had = _hasPendingScenario || _hasPendingSequence;
             _hasPendingScenario = false;
+            _hasPendingSequence = false;
             return had;
         }
 
         /// <summary>
-        /// Validates the two B1 evidence bytes and stages them.
+        /// Dequantizes into the LANDED simulation command type. This adapter is the whole
+        /// reason D-1 does not have to rewrite the applier, the ingest system or the queue.
         ///
-        /// The MONOTONICITY and CLIENT-INDEX checks the current RPC performs
-        /// (NetworkPlayerOwnership.cs:241-252) compare against the COMMITTED server values.
-        /// Those live on the MonoBehaviour, so the comparison stays at the call site and this
-        /// method takes the already-checked result. Left as a seam rather than moved, because
-        /// E4 retires B1ScenarioCoordinator entirely (bandwidth-budget.tsv, message_type 3)
-        /// and re-homing this logic now would be work with a scheduled deletion date.
+        /// <para>NOTE WHAT IS LOST HERE AND WHY IT IS THE CENTRAL OPEN QUESTION.
+        /// <c>SimPlayerCommand</c> (SimCommandQueue.cs:6-56) has no <c>Tick</c> field and no
+        /// weapon slot, and its <c>Sequence</c> is a <c>uint</c>. So this conversion widens
+        /// the sequence back out and DROPS the tick and the slot — which makes D-1's own
+        /// acceptance window untestable downstream and makes the weapon intent unreachable
+        /// by the applier. Adding both fields to <c>SimPlayerCommand</c> is therefore part of
+        /// D-1, not a later tidy-up; the atom list at the foot of this file counts them, and
+        /// BUNDLE_PLAN.md §4 folds them into the v8 delta.</para>
         /// </summary>
-        bool TryStageScenario(in PlayerCommandPacket packet, out SimDiagnosticCode code)
-        {
-            _pendingScenarioPhase = packet.ScenarioPhase;
-            _pendingScenarioClientIndex = packet.ScenarioClientIndex;
-            _hasPendingScenario = true;
-            code = SimDiagnosticCode.None;
-            return true;
-        }
+        static SimPlayerCommand ToSimCommand(EntityId owner, in PlayerCommand command) =>
+            new SimPlayerCommand(
+                owner,
+                command.Sequence,
+                command.MoveXUnit,
+                command.MoveYUnit,
+                command.YawDegrees,
+                command.PitchDegrees,
+                (command.Buttons & CommandButton.Jet) != 0,
+                (command.Buttons & CommandButton.Ski) != 0,
+                (command.Buttons & CommandButton.Fire) != 0);
     }
 }
+
+// =========================================================================================
+// EDITS OWED TO THE LANDED `SimCommandQueue`, and one of them is a DEFECT this modernization
+// found rather than a change D-1 wants.
+//
+// ---------------------------------------------------------------------------------------
+// (1) ***THE DRAIN COLLAPSES EVERY PENDING COMMAND FOR AN ENTITY TO THE LAST ONE.***
+//
+// SimCommandQueue.cs:192-207, inside DrainAtAcceptance:
+//
+//     for (int i = 0; i < _count; i++) {
+//         SimPlayerCommand command = _ring[Index(i)];
+//         int existing = -1;
+//         for (int j = 0; j < pendingCount; j++) {
+//             if (_drainScratch[j].Entity.Value != command.Entity.Value) continue;
+//             existing = j; break;
+//         }
+//         if (existing < 0) _drainScratch[pendingCount++] = command;
+//         else              _drainScratch[existing] = command;   // ← OVERWRITE
+//     }
+//
+// If four commands for one entity are queued, THREE ARE DISCARDED and only the newest is
+// applied. That is defensible for a system with no tick on the command — there is no other
+// way to pick — and it is UNSURVIVABLE the moment §C2 redundancy lands, because it makes
+// D-1's Done item 4 ("a packet carrying current + 3 previous accepts each exactly once")
+// false by construction. It also silently deletes exactly the input a player produced during
+// a server hitch, which is the §4 R1 `impaired-150` regression's whole subject.
+//
+// Worse, it is INVISIBLE: the discarded commands are counted as `_applied` at :233
+// (`_applied += pendingCount`, which counts SURVIVORS), and no code is recorded. A command
+// vanishes with no diagnostic — the one outcome §C13 exists to make impossible.
+//
+// D-1 replaces the collapse with tick-ordered application: sort by (Entity, Tick) and apply
+// every command once. That needs `SimPlayerCommand.Tick`, which is (2) below. Until then,
+// nothing that consumes the queue can claim §C16 compliance, and this should be stated in
+// the review rather than discovered at D-3 when prediction starts replaying.
+//
+// ---------------------------------------------------------------------------------------
+// (2) `SimPlayerCommand` GAINS `Tick` AND `WeaponSlot`, and NARROWS `Sequence`.
+//
+// Landed shape (SimCommandQueue.cs:6-34): Entity, Sequence(uint), MoveX, MoveY, YawDegrees,
+// PitchDegrees, SpaceHeld, SkiHeld, FireHeld — nine `[SimField(SimState)]` fields, all floats
+// and bools. It carries no tick, so "which tick does this input belong to" is unanswerable
+// inside the simulation, which is why D-2's acceptance window has nothing to test against.
+//
+// ⚠ THIS STRUCT IS NOT IN `config.tsv`'s `state_struct` table today, so its field list is NOT
+// in the A2-006 surface and adding a field to it moves no atom. That is a coverage hole the
+// R19 widening left (four structs are governed; this one carries live input and is not).
+// D-1 should ADD IT to the table — which turns its nine fields into surface lines and
+// requires a golden vector row, per the rule at check-simulation-boundary.sh:1699-1701. That
+// is a deliberate cost paid once, and it is cheaper here than at D-3 with prediction on top.
+//
+// ---------------------------------------------------------------------------------------
+// (3) THE THREE UNREGISTERED §C13 CODES. SimCommandQueue.cs:105-108 declares:
+//
+//     CodeAccepted                 = string.Empty
+//     CodeDuplicateOrOutOfOrder    = "command.duplicate_or_out_of_order"
+//     CodeCapacityOverflow         = "command.capacity_overflow"
+//     CodeReservedEntity           = "command.reserved_entity"
+//
+// NONE of these is a registered §C13 code. `reason-codes.tsv` registers
+// `duplicate_or_out_of_order` — WITHOUT the `command.` prefix — and does not register
+// `command.capacity_overflow` or `command.reserved_entity` at all. So the strings the queue
+// emits and the strings the registry governs are two vocabularies that merely look alike,
+// and `Tools/evidence/registry.py`'s closure check cannot see the difference because these
+// never reach a trace field it inspects (`NetworkPlayerOwnership.cs:413` passes
+// `SimCommandQueue.CodeCapacityOverflow` into a `command_queue_overflow` evidence record
+// whose event is not in `trace-events.tsv` either).
+//
+// D-1 replaces all four with `SimDiagnosticCode` — `CommandDuplicate`/`CommandStale`,
+// `CommandQueueOverflow`, and for the reserved-entity case `CommandSenderMismatch` (an
+// entity id of 0 is a command claiming an owner that cannot be its sender). The registered
+// spelling then comes from `SimDiagnosticCodes.ToRegisteredCode` and cannot drift.
+//
+// ---------------------------------------------------------------------------------------
+// (4) THE LOCK. `SimCommandQueue` guards every operation with `lock (_gate)`
+// (SimCommandQueue.cs:117, 130-133, 148, 190, 233, 242) and its summary says "Thread-safe
+// bounded ingress ring". The 2026-08-01 draft asserted the opposite for its own queue —
+// "SINGLE PRODUCER, SINGLE CONSUMER, BOTH ON THE MAIN THREAD… no locks… adding them would
+// imply a concurrency this design does not have". One of those is wrong. Netcode delivers
+// RPCs on the main thread and `forbidden-apis.tsv` id THREAD says the tick is
+// single-threaded, so the lock is very likely unnecessary — but "very likely" is not a basis
+// for deleting a lock, and a lock on the ingress path is a place a transport thread can be
+// made to wait by a full ring. D-1 should NOT delete it silently; open question 3.
+//
+// ---------------------------------------------------------------------------------------
+// PRE-DECLARED ATOMS FROM THIS FILE. Nothing in `Tarsiege.Networking` is a surface atom, so
+// the two Networking types above contribute NONE. The Simulation-side edits contribute:
+//
+//   field SimPlayerCommand[1] .. [11]   (nine landed fields + Tick + WeaponSlot, once the
+//                                        config.tsv state_struct row lands)
+//   — plus the message row change, which is PlayerCommand.cs.proposed's and the RPC's.
+//
+// `SimCommandQueue.CodeAccepted` and friends are `static readonly`, not `const`, so their
+// deletion moves no atom. Verified against the landed surface print: no `SimCommandQueue.*`
+// const line exists; only `enumdecl SimCommandQueueResetReason:byte` and its three members,
+// which D-1 does not touch.
+// =========================================================================================

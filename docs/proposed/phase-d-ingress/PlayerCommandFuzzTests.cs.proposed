@@ -1,11 +1,44 @@
 // ---------------------------------------------------------------------------------------
 // PROPOSED CANDIDATE — not compiled, not run, not applied.
 //
-// Target path when applied: Assets/Tests/EditMode/PlayerCommandFuzzTests.cs
-// Bundle: D-1 (docs/MULTIPLAYER_B2_D_EXECUTION_MAP.md:485, :505, Done item 2).
-// Assembly: Tarsiege.Tests.EditMode. Namespace Tarsiege.Tests.Simulation.
+// Target path when applied: Assets/Tests/EditMode/Simulation/PlayerCommandFuzzTests.cs
+// Bundle: D-1, protocol v7 -> v8. Assembly: Tarsiege.Tests.EditMode.
+// Namespace `Tarsiege.Tests` — see the namespace/filter finding in
+// PlayerCommandCodecTests.cs.proposed's header; it is a false-green risk, not a style note.
 //
 // Nothing under Assets/, Tools/, .github/ or Artifacts/ was modified to produce this file.
+// ---------------------------------------------------------------------------------------
+//
+// MODERNIZED 2026-08-06 against ae885a7. THE REACHABLE-CODE SET CHANGED, and since this
+// file's central honesty device is an EXPLICIT reachable set rather than a coverage sweep,
+// the set is the modernization:
+//
+//   PayloadCount / DeterministicRng seeding      unchanged
+//   packet size 55 -> 61, slot offset 3 -> 5     every generator's constants move
+//
+//   CommandRangeInvalid   was reachable only through move-magnitude and pitch. NOW ALSO
+//                         through `WeaponSlot > MaxWeaponSlot` — and that branch is the one
+//                         an UNSTRUCTURED fuzzer actually finds: a uniform byte is out of
+//                         range 247 times in 256, where a uniform Count byte is legal 4
+//                         times in 256. The structured generator must therefore hold the
+//                         slot LEGAL most of the time, or every deep check is starved again
+//                         by a new front branch. This is the same failure the header already
+//                         describes for Count, one layer down.
+//   CommandByteLimit      was reachable only by wrong length. NOW ALSO by a wrong schema
+//                         version in the packet header, which a uniform payload hits 65535
+//                         times in 65536 — so it becomes the DOMINANT verdict unless the
+//                         generator writes a valid header. Assert the minimum acceptance
+//                         rate against that, or the run tests two bytes 100 000 times.
+//   CommandNonFinite      STILL UNREACHABLE, and now it is unreachable against a LANDED
+//                         registry rather than a proposed one: D-0 shipped the code and
+//                         documented the same consequence. Keep it out of the reachable set.
+//   CommandQueueOverflow  NOT reachable from a payload at all — it is the queue's verdict,
+//                         not the decoder's. It belongs to the ingress test, not here.
+//
+// One claim in the header below is now WEAKER than it reads: "no allocation grows with the
+// number of payloads" is asserted of the decoder, and the decoder is allocation-free by
+// construction (`TryDeserialize` takes a span and writes a struct). The ingress path is not
+// in this fixture's scope, so the sentence should not be read as covering it.
 // ---------------------------------------------------------------------------------------
 //
 // WHAT THIS SUITE CAN AND CANNOT CLAIM, stated before the code so it cannot be read as more

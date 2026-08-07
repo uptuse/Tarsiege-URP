@@ -2,11 +2,45 @@
 // PROPOSED CANDIDATE — not compiled, not run, not applied.
 //
 // Target paths when applied (split on apply, mirroring the map's file list):
-//   Assets/Tests/EditMode/PlayerCommandValidatorTests.cs   — D-1 (map:484, :504)
-//   Assets/Tests/EditMode/SimClockSyncTests.cs             — D-2 (map:536, :554-561)
-// Assembly: Tarsiege.Tests.EditMode. Namespace Tarsiege.Tests.Simulation.
+//   Assets/Tests/EditMode/Simulation/PlayerCommandValidatorTests.cs   — D-1
+//   Assets/Tests/EditMode/Simulation/SimClockSyncTests.cs             — D-2
+// Assembly: Tarsiege.Tests.EditMode. Namespace `Tarsiege.Tests` — see the namespace/filter
+// finding in PlayerCommandCodecTests.cs.proposed's header.
 //
 // Nothing under Assets/, Tools/, .github/ or Artifacts/ was modified to produce this file.
+// ---------------------------------------------------------------------------------------
+//
+// MODERNIZED 2026-08-06 against ae885a7. The bounding-invariant tests below are the best
+// thing in this package and are unchanged. Four additions the landed tree forces:
+//
+//  1. `DedupDoesNotDuplicateTheQueuesOwnDedup`. `SimCommandQueue.TryEnqueue` ALREADY dedups,
+//     by scanning pending commands for the same entity and rejecting a non-newer sequence
+//     (SimCommandQueue.cs:150-159). After D-1 there are TWO dedup mechanisms on one path:
+//     this validator's 64-bit shift register and that linear scan. They disagree in a way
+//     that matters — the queue's scan only sees what is still PENDING, so a command
+//     re-delivered after the drain passes it and is caught only here. Neither is redundant
+//     and neither alone is sufficient; the test must pin which one owns which case, or the
+//     next executor deletes the "duplicate".
+//
+//  2. `TheTimeoutPathDoesNotForgeADuplicate`. The landed timeout enqueues a synthesized
+//     command REUSING `_lastServerCommandSequence` (NetworkPlayerOwnership.cs:234-243).
+//     Run through this validator that is a `CommandDuplicate` rejection — the server's own
+//     missing-command substitution would be refused by the server's own dedup. Whatever
+//     `MissingCommandPolicy` replaces it with must not enter through `Accept`.
+//
+//  3. `RateBudgetIsSimStateAndSurvivesARestore`. `CommandRateBudget._credits` is marked
+//     `[SimField(SimFieldClass.SimState)]` precisely so a Shadow or Replay run reproduces
+//     the same rejections. Nothing asserts that today, and the D-3 divergence harness will
+//     read the difference as a prediction bug.
+//
+//  4. `WeaponSlotOutOfRangeIsARangeRejection` — the new reachable branch (§4 of the bundle
+//     plan), asserted here as well as in the fuzzer so the boundary value is pinned by a
+//     named test and not only by a random one.
+//
+// TESTS CONTRIBUTE NO PROTOCOL ATOMS. This file's contribution to the v8 delta is empty, and
+// stating that is part of the enumeration: a bundle whose atom list omits its test files
+// because "tests obviously do not count" has not checked that they sit outside
+// `Assets/Scripts/Simulation`.
 // ---------------------------------------------------------------------------------------
 
 using NUnit.Framework;

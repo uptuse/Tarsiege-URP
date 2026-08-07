@@ -9,6 +9,44 @@
 // Nothing under Assets/, Tools/, .github/ or Artifacts/ was modified to produce this file.
 // ---------------------------------------------------------------------------------------
 //
+// MODERNIZED 2026-08-06 against ae885a7 (protocol v7). ANCHORS RE-DERIVED — the ones this
+// file cited are all dead, and one of them was citing a DIFFERENT MECHANISM than the text
+// claimed:
+//
+//   was cs:28        -> NetworkPlayerOwnership.cs:32   const double CommandTimeoutSeconds = 0.25d
+//   was cs:158-160   -> NetworkPlayerOwnership.cs:229-232  the wall-clock timeout test
+//   was cs:163-165   -> NetworkPlayerOwnership.cs:234-243  the zero-input substitution
+//   was cs:229       -> NetworkPlayerOwnership.cs:316   pitch < -89f || pitch > 89f
+//   was cs:289-290   -> NetworkPlayerOwnership.cs:443-444 IsSequenceNewer
+//                       AND SimCommandQueue.cs:252-253, a second identical copy
+//
+// TWO SUBSTANTIVE CORRECTIONS TO THIS FILE'S OWN ARGUMENT:
+//
+//  (a) THE TIMEOUT PATH IS NOT WHAT THIS FILE SAID IT WAS. The text below describes the
+//      landed behaviour as "the server zeroes external input after 250 ms". It does more
+//      than that: NetworkPlayerOwnership.cs:234-243 SYNTHESIZES AND ENQUEUES A WHOLE
+//      COMMAND — zeroed move, all three action bits false, yaw taken from
+//      `transform.eulerAngles.y`, and REUSING `_lastServerCommandSequence`. So the missing
+//      command is not a substitution at the consumer; it is a fabricated packet in the
+//      ingress queue carrying a sequence the client already used. That interacts directly
+//      with dedup (the validator below would reject it as a duplicate), and it reads the
+//      transform for yaw, which is a simulation value sampled from a transport-adjacent
+//      Update. `MissingCommandPolicy` must therefore REPLACE this, not wrap it.
+//
+//  (b) `SimDiagnosticCode`, `CommandValidationResult`'s codes and the string map are no
+//      longer proposed — they LANDED at v7 (Assets/Scripts/Simulation/
+//      SimulationDiagnosticCodes.cs). Every `SimDiagnosticCode.X` below now resolves
+//      against a real enum, and the registered strings come from
+//      `SimDiagnosticCodes.ToRegisteredCode`. `CommandDiagnosticCodes.cs.proposed` in this
+//      directory is SUPERSEDED and must not be applied.
+//
+// The design below is otherwise intact and the PROPOSED-UNMEASURED markings stand. One is
+// added: see `MaxWeaponSlot` in PlayerCommand.cs.proposed. The complete v8 atom delta —
+// including this file's `PlayerCommandValidator.DedupWindowBits` and the
+// `MissingCommandPolicy` enum — is in docs/proposed/phase-d-1/BUNDLE_PLAN.md §4.
+//
+// ---------------------------------------------------------------------------------------
+//
 // WHAT IS DERIVED AND WHAT IS PROPOSED. §C2 says "every window, history, and budget derives
 // from this table", and most of the numbers below genuinely do. Some do not, and every one
 // of those is marked PROPOSED-UNMEASURED with what would settle it. That distinction is the
@@ -747,3 +785,30 @@ namespace Tarsiege.Simulation
         }
     }
 }
+
+// =========================================================================================
+// PRE-DECLARED ATOM LIST — this file's contribution to the v8 surface delta.
+//
+//   const PlayerCommandValidator.DedupWindowBits=64
+//   enumdecl MissingCommandPolicy:byte
+//   enumv MissingCommandPolicy.HoldLastInput=1
+//   enumv MissingCommandPolicy.ZeroInput=2
+//
+// AND NOTHING ELSE — which is the point of where the tuning values live.
+// `CommandAcceptanceWindow` and `CommandAcceptanceLimits` contribute NO atoms: their values
+// ride `SimulationConfig` at runtime rather than being `public const` in this assembly, so
+// re-tuning a window does not spend a protocol version. The two types' own FIELDS would
+// enter the surface if either joined `config.tsv`'s `state_struct` table; D-1 does not add
+// them (they are D-2's, and D-2 is lane-free by exactly this design).
+//
+// ⚠ THE HOLE THIS PLACEMENT LEAVES, restated because it has now been measured twice.
+// `SimulationConfig`'s LAYOUT is itself a golden row (`SimulationConfig |
+// SimulationConfigLayout | 6b86c1a414fac313 | simconfig|SimulationConfig|1:-:ushort:
+// ProtocolVersion|…`), so parking a window on `SimulationConfig` moves the layout golden and
+// spends a version anyway — the map's §6.3 premise that "SimulationConfig instance fields
+// are lane-free" was formally repudiated (map §5's second annotation, and R25 §6.3 marks
+// §6.3 obsolete in place). The escape is that these values are not FIELDS of
+// SimulationConfig but content hashed into it, which this file asserts and does not prove.
+// Open question for D-2's review, recorded here because D-1's validator is the first
+// consumer.
+// =========================================================================================

@@ -1,12 +1,46 @@
 // ---------------------------------------------------------------------------------------
 // PROPOSED CANDIDATE — not compiled, not run, not applied.
 //
-// Target path when applied: Assets/Tests/EditMode/PlayerCommandCodecTests.cs
-// Bundle: D-1 (docs/MULTIPLAYER_B2_D_EXECUTION_MAP.md:483, :503).
-// Assembly: Tarsiege.Tests.EditMode. Namespace Tarsiege.Tests.Simulation, matching
-// SimulationDurabilityTests.cs:7 — the D-1 MCP gate filters on that namespace.
+// Target path when applied: Assets/Tests/EditMode/Simulation/PlayerCommandCodecTests.cs
+// Bundle: D-1, protocol v7 -> v8. Assembly: Tarsiege.Tests.EditMode.
 //
 // Nothing under Assets/, Tools/, .github/ or Artifacts/ was modified to produce this file.
+// ---------------------------------------------------------------------------------------
+//
+// MODERNIZED 2026-08-06 against ae885a7.
+//
+// ***THE NAMESPACE CLAIM IN THIS HEADER WAS RIGHT AND THE GATE BUILT ON IT IS A FALSE
+// GREEN.*** The old text said "Namespace Tarsiege.Tests.Simulation, matching
+// SimulationDurabilityTests.cs:7 — the D-1 MCP gate filters on that namespace", and
+// `SimulationDurabilityTests.cs:7` really is `namespace Tarsiege.Tests.Simulation`. But
+// almost nothing else is: every file in `Assets/Tests/EditMode/Simulation/` uses plain
+// `Tarsiege.Tests` (C3*, C4*, C5*, and D-0's own `SimulationDiagnosticCodeTests`). So the
+// map's "EditMode filter `Tarsiege.Tests.Simulation`" selects a handful of root-level files
+// and MISSES the entire Simulation folder — a filter matching almost nothing, which the
+// mcp-validation skill names as "the most seductive false-green". D-1 must gate on the FULL
+// EditMode suite with an asserted nonzero count, or fix the filter; it must not inherit the
+// map's filter unexamined. `Assets/Tests/CLAUDE.md` settles the namespace itself: "Match the
+// file you sit next to" — in `Simulation/` that is `Tarsiege.Tests`.
+//
+// FACTS THAT MOVED, all of which this file's assertions depend on:
+//   PlayerCommandCodec.ByteSize          13 -> 14   (WeaponSlot)
+//   PlayerCommandPacketCodec.ByteSize    55 -> 61   (2-byte schema header + 4 * 14)
+//   first command slot offset             3 -> 5
+//   SimDiagnosticCode                    proposed -> LANDED at v7
+//
+// FOUR ASSERTIONS THIS FILE OWES THAT IT DID NOT HAVE:
+//   * `ByteSizeIsTheSumOfItsDeclaredParts` — the literal-size rule moves the arithmetic into
+//     a comment, so a test has to check the comment's sum. This is the price of the literal
+//     (check-simulation-boundary.sh:1643-1648 refuses a non-literal by name).
+//   * `ByteSizeAgreesWithCodecSizesTsv` — `PlayerCommand` gets a `codec-sizes.tsv` row of 14,
+//     which is the same number in two files by necessity. Read the TSV, assert the pair.
+//   * `TheSchemaHeaderIsRejectedWithACodeAndNeverThrows` — the packet decoder deliberately
+//     does NOT use `SimStateBytes.ReadHeader`, which throws `SimStateSchemaException`
+//     (SimStateBytes.cs:53-59). That throw is right for save/restore and wrong for ingress;
+//     the divergence is deliberate and needs a test saying so, or someone will "fix" it.
+//   * `NoGoldenByteSizeCollision` — `C5GoldenVectorRoundTripTests`' re-encode loop dispatches
+//     on `blessed.Length` (:258-264), so a new codec sized 27, 65 or 367 would mis-dispatch
+//     silently. 14 and 61 are clear today; assert it rather than notice it at D-3.
 // ---------------------------------------------------------------------------------------
 
 using System;

@@ -1,4 +1,30 @@
 // ---------------------------------------------------------------------------------------
+// ███ SUPERSEDED 2026-08-06 — DO NOT APPLY. KEPT AS THE RECORD OF A DESIGN THAT LANDED. ███
+//
+// Its subject shipped in D-0 at protocol v7 (`ae885a7`, history row 7):
+// `Assets/Scripts/Simulation/SimulationDiagnosticCodes.cs` declares `SimDiagnosticCode` with
+// all 28 members — including `None = 0` and `CommandQueueOverflow = 27`, the two additions
+// THIS FILE flagged for D-0's owner in notes (a) and (b) below, both of which were adopted.
+// D-0's test is named `DiagnosticCodes_AreUnique_AndOnlyNoneIsZero`, exactly as note (b)
+// recommended.
+//
+// ONE RECOMMENDATION WAS NOT ADOPTED, and the reason belongs here rather than in a commit
+// message. This file proposed `CommandReasonCodes` as `public const string` members in
+// `Tarsiege.Simulation`. A `const` in that assembly IS a protocol surface atom, so the
+// nineteen strings would have been nineteen atoms aliasing rows already permanent in
+// `reason-codes.tsv`, and every future code registration would have spent a protocol version
+// on a duplicate spelling. D-0 shipped `SimDiagnosticCodes.TryGetRegisteredCode` /
+// `ToRegisteredCode` / `IsCommandCategory` with the literals INSIDE the switch arms — no
+// consts, no atoms — and proved the binding with a test that reads `reason-codes.tsv`
+// instead. The switch-not-dictionary argument in this file's docs was adopted verbatim.
+//
+// The retirement instruction in this file's last paragraph — that `duplicate_or_out_of_order`
+// is retired by the change that splits it — is STILL LIVE and is D-1's. See
+// docs/proposed/phase-d-1/BUNDLE_PLAN.md §5.1.
+//
+// Everything below this banner is the 2026-08-01 text, unedited.
+// ---------------------------------------------------------------------------------------
+//
 // PROPOSED CANDIDATE — not compiled, not run, not applied.
 //
 // Target path when applied: MERGED INTO Assets/Scripts/Simulation/SimulationDiagnosticCodes.cs

@@ -2,42 +2,69 @@
 // PROPOSED CANDIDATE — not compiled, not run, not applied.
 //
 // Target path when applied: Assets/Scripts/Simulation/PlayerCommand.cs
-// Bundle: D-1 (docs/MULTIPLAYER_B2_D_EXECUTION_MAP.md:464-519). Assembly: Tarsiege.Simulation.
+// Bundle: D-1, protocol v7 -> v8 (map §5 FIFTH annotation; the fourth annotation's 8->9 is
+// withdrawn). Assembly: Tarsiege.Simulation.
 //
-// Mirrors PlayerMovementState + PlayerMovementStateCodec deliberately: same little-endian
-// byte order, same `ByteSize` const, same offset guard, same throw-on-wrong-length. D-1
-// says so explicitly ("mirrors PlayerMovementStateCodec so A2-006's codec-size arithmetic
-// applies unchanged"), and the arithmetic only applies unchanged if the SHAPE is unchanged.
+// MODERNIZED 2026-08-06 against the landed tree at ae885a7 (protocol v7, D-0's
+// SimDiagnosticCode registry appended as history row 7). Every `file.cs:NN` anchor below was
+// re-derived at that tree per phase-d-ingress/ANCHORS.md; the 2026-08-01 anchors are gone.
 //
 // Nothing under Assets/, Tools/, .github/ or Artifacts/ was modified to produce this file.
 // ---------------------------------------------------------------------------------------
 //
-// THE MAP'S BYTE COUNT DOES NOT SUM. D-1 declares
+// WHAT CHANGED SINCE THE 2026-08-01 DRAFT, and the first two items are not adjustments —
+// they are the draft being wrong about the tree:
 //
-//     readonly struct PlayerCommand { uint Tick; ushort Sequence; sbyte MoveX; sbyte MoveY;
-//                                     ushort Yaw; short Pitch; byte Buttons; }
-//     static class PlayerCommandCodec { const int ByteSize = 12; ... }
+//  1. THE INGRESS QUEUE ALREADY EXISTS, IN SIMULATION. `SimCommandQueue`
+//     (Assets/Scripts/Simulation/SimCommandQueue.cs:103) is a bounded ring with dedup, an
+//     overflow-drops-oldest rule, and a single named drain point — `SimCommandIngestSystem`
+//     (:263), fixed to `SimStage.AcceptAndValidateCommands` and throwing if drained anywhere
+//     else (:184-186). The old draft proposed a SECOND queue in the Networking assembly. That
+//     is the `ReplayEventGate` mistake exactly (charter §2: a parallel ledger is rejected on
+//     sight), and this rewrite composes with the landed queue instead. See
+//     PlayerCommandQueue.cs.proposed, which is now a re-shaping of the landed type rather
+//     than a new one.
 //
-// and those fields are 4+2+1+1+2+2+1 = 13 bytes, not 12. The discrepancy is not cosmetic,
-// because ByteSize is a compile-time const in Assets/Scripts/Simulation and therefore a row
-// in the A2-006 protocol surface (verified: `Tools/check-simulation-boundary.sh
-// --print-surface` lists `const PlayerMovementStateCodec.ByteSize=77`). A wrong constant
-// there is a wrong protocol fingerprint.
+//  2. THE §C16 VIOLATION IS SMALLER THAN THE MAP SAYS, AND THE MAP'S ANCHOR IS DEAD. The map
+//     cites `_avatar.SetExternalInput(...)` inside the RPC at "NetworkPlayerOwnership.cs:
+//     261-264". That call is no longer in the callback: it moved to
+//     `PlayerAvatarCommandApplier.ApplyCommand`
+//     (Assets/Scripts/Runtime/Simulation/SimulationRuntimeBridges.cs:277-285), which runs
+//     from the drain at the acceptance stage. What the callback still mutates is enumerated
+//     in PlayerCommandQueue.cs.proposed; it is five fields and a wall-clock read, not avatar
+//     state. D-1 must not be scoped or reviewed against the larger claim.
 //
-// Two readings, and this candidate picks the second:
+//  3. WEAPON-SWITCH INTENT JOINS THE COMMAND (charter §3, R24 §5's folded deferral). Design
+//     and the R24-trigger argument: `WeaponSlot` below, and BUNDLE_PLAN.md §3.
 //
-//   (a) 12 is right and `Tick` is carried ONCE in the packet header, each redundant copy's
-//       tick being derived by subtracting its index. Saves 12 bytes per packet.
-//   (b) 12 is a slip and the per-command size is 13, tick explicit.
+//  4. POST-R19 CODEC DISCIPLINE. Literal `ByteSize`, declared header framing, and a
+//     `config.tsv` `state_struct` row so the layout clause governs the field list. The
+//     landed reference implementations are `HealthStateCodec` and `ProjectileStateCodec`;
+//     the older expression-valued sizes (`const WeaponControllerStateCodec.ByteSize=
+//     SimStateBytes.HeaderSize + 4 + 8 + ...`, visible in `--print-surface`) are what the
+//     discipline moved away from, because an expression in the surface pins the ARITHMETIC
+//     and not the ANSWER.
 //
-// (a) is only sound while the client's last four SENT commands occupy four CONSECUTIVE
-// ticks, and that is exactly the assumption a stalled or throttled client breaks — which
-// is the case D-2's §4 R1 regression (`ThirtyEightTickServerStall_ClassifiesEveryArriving
-// Command`) exists to exercise. Under (a) a 38-tick stall makes every redundant copy claim
-// a tick its sender never meant, and the server cannot tell that from a client lying about
-// its tick. Twelve bytes per packet at 60 Hz is 720 B/s per client; the ambiguity is
-// unbounded. So: EXPLICIT TICK, ByteSize = 13. Flagged for the D-1 owner rather than
-// decided unilaterally — see README.proposed.md, "Open decisions", item 1.
+//  5. `CommandNonFinite`, `CommandByteLimit`, `CommandQueueOverflow`, `CommandDuplicate`,
+//     `CommandStale` and the rest are no longer proposed — they LANDED at v7 as
+//     `SimDiagnosticCode` (Assets/Scripts/Simulation/SimulationDiagnosticCodes.cs). The
+//     string map is `SimDiagnosticCodes.ToRegisteredCode`. This file consumes both and
+//     declares neither.
+//
+// ---------------------------------------------------------------------------------------
+// THE MAP'S BYTE COUNT STILL DOES NOT SUM, and the answer has moved.
+//
+// The map declares `{ uint Tick; ushort Sequence; sbyte MoveX; sbyte MoveY; ushort Yaw;
+// short Pitch; byte Buttons; }` with `ByteSize = 12`. Those fields are 13 bytes. The 2026-08-01
+// draft resolved this to 13 with an explicit tick, and that reasoning stands unchanged (the
+// alternative — carrying the tick once and deriving each redundant copy's tick by subtracting
+// its index — is only sound while the last four SENT commands occupy four CONSECUTIVE ticks,
+// which is exactly what a stalled client breaks, and D-2's `ThirtyEightTickServerStall_
+// ClassifiesEveryArrivingCommand` regression exists to exercise).
+//
+// D-1 now adds `WeaponSlot`, so the per-command size is 14, and the packet gains a 2-byte
+// schema header, so the packet is 61. Both are LITERAL consts and both are pre-declared
+// atoms — see the atom list at the foot of this file.
 
 using System;
 
@@ -56,9 +83,10 @@ namespace Tarsiege.Simulation
     /// no code path that repeats a command AND synthesizes an edge, because the
     /// representation cannot express one.
     ///
-    /// Values are protocol-visible. Append-only; never renumber. §C2's substep rule
-    /// ("held values apply to both substeps; a pressed edge is consumed once, at a named
-    /// pipeline stage") reads off the same distinction.
+    /// Values are protocol-visible. Append-only; never renumber — the same rule
+    /// <see cref="SimStage"/> states at SimulationPipeline.cs:6 and
+    /// <see cref="SimDiagnosticCode"/> restates, for the same reason: an archived trace
+    /// carries the number.
     /// </summary>
     [Flags]
     public enum CommandButton : byte
@@ -72,13 +100,14 @@ namespace Tarsiege.Simulation
         /// Every bit this protocol version defines. A packet with a bit outside this mask
         /// is REJECTED, not masked-and-accepted.
         ///
-        /// Rejecting is the right call here and it is worth being explicit about why,
-        /// because "ignore unknown bits" is the usual forward-compatibility instinct.
-        /// §C8 already rejects a mismatched peer at connection approval on protocol version
-        /// and content hash, so a correctly-versioned client CANNOT be the source of an
-        /// unknown bit — only a corrupted or hostile one can. Masking would convert a
-        /// detectable protocol violation into a silently different input, which is the
-        /// class of bug §C13 exists to make diagnosable.
+        /// Rejecting is the right call and it is worth being explicit about why, because
+        /// "ignore unknown bits" is the usual forward-compatibility instinct. §C8 already
+        /// rejects a mismatched peer at connection approval on protocol version — and that
+        /// path is LANDED and typed as of v7 (`ConnectionApprovalGate.Decide` returns
+        /// `SimDiagnosticCode.ProtocolVersionMismatch`) — so a correctly-versioned client
+        /// CANNOT be the source of an unknown bit; only a corrupted or hostile one can.
+        /// Masking would convert a detectable protocol violation into a silently different
+        /// input, which is the class of bug §C13 exists to make diagnosable.
         /// </summary>
         DefinedMask = Jet | Ski | Fire
     }
@@ -99,26 +128,35 @@ namespace Tarsiege.Simulation
     }
 
     /// <summary>
-    /// One tick of owner intent. §C15.2: quantized INPUT and action intent only — never a
-    /// displacement, never a hit result, never a position. The x/y/z that
-    /// <c>NetworkPlayerOwnership.Update</c> currently writes into the <c>command_sent</c>
-    /// trace record (NetworkPlayerOwnership.cs:199-201) is diagnosis and stays out of the
-    /// packet; trace-events.tsv already says of those fields "are never read as authority".
+    /// One tick of owner intent. §C16: "carrying quantized input and action intent — never
+    /// displacement, never hit results (§C15.2)." The x/y/z that
+    /// `NetworkPlayerOwnership` writes into the `command_sent` trace record
+    /// (NetworkPlayerOwnership.cs:277-279) is diagnosis and stays out of the packet;
+    /// trace-events.tsv already says of those fields "are never read as authority".
     ///
-    /// EVERY FIELD IS AN INTEGER, AND THAT IS THE POINT. The RPC today takes
+    /// EVERY FIELD IS AN INTEGER, AND THAT IS THE POINT. The landed RPC takes
     /// <c>float moveX, float moveY, float yaw, float pitch</c> and must therefore check
-    /// <c>!Finite(...)</c> on all four (NetworkPlayerOwnership.cs:222-226) before it can
-    /// check anything else — a NaN compares false against every bound, so an unguarded
-    /// range test admits it. Quantizing on the client removes the failure mode rather than
-    /// guarding it: no bit pattern of an sbyte, ushort or short is NaN or infinity, so
-    /// <c>CommandNonFinite</c> is unreachable from a decoded packet. It also removes the
-    /// float-tolerance fudge at NetworkPlayerOwnership.cs:228 (<c>&gt; 1.0001f</c>), because
+    /// <c>!Finite(...)</c> on all four (NetworkPlayerOwnership.cs:309) before it can check
+    /// anything else — a NaN compares false against every bound, so an unguarded range test
+    /// admits it. Quantizing on the client removes the failure mode rather than guarding it:
+    /// no bit pattern of an sbyte, ushort or short is NaN or infinity, so
+    /// <c>SimDiagnosticCode.CommandNonFinite</c> is unreachable from a decoded packet — the
+    /// consequence D-0's registry already records for the code (SimulationDiagnosticCodes.cs)
+    /// and the fuzz gate must not read as "every code is reachable". It also removes the
+    /// float-tolerance fudge at NetworkPlayerOwnership.cs:315 (<c>&gt; 1.0001f</c>), because
     /// the magnitude test becomes exact integer arithmetic.
     ///
-    /// Field order is the wire order and is protocol-visible.
+    /// Field order IS the wire order and is protocol-visible; the `config.tsv` layout clause
+    /// governs the list once the `state_struct` row lands (see the atom list).
     /// </summary>
     public readonly struct PlayerCommand : IEquatable<PlayerCommand>
     {
+        /// <summary>
+        /// Schema version for the PACKET header, not for this struct — one header per
+        /// packet, never one per command. Four headers per packet would be 8 bytes of pure
+        /// repetition at 60 Hz (480 B/s per client) describing four copies of a layout that
+        /// cannot differ inside one packet.
+        /// </summary>
         public const ushort CurrentSchemaVersion = 1;
 
         // --------------------------------------------------------------- quantization
@@ -137,16 +175,17 @@ namespace Tarsiege.Simulation
 
         /// <summary>
         /// Yaw is a ushort over the full turn: 0 -&gt; 0°, 65536 would be 360°. EVERY bit
-        /// pattern is a valid yaw, so yaw has no rejection path at all. This is the
-        /// preferred technique and the reason it is not used for pitch is stated below.
-        /// Resolution is 360/65536 ≈ 0.0055°, far below aim precision at any range.
+        /// pattern is a valid yaw, so yaw has no rejection path at all. Resolution is
+        /// 360/65536 ≈ 0.0055°, far below aim precision at any range. This also deletes the
+        /// landed <c>Mathf.Repeat(yaw, 360f)</c> normalisation at
+        /// NetworkPlayerOwnership.cs:341 — a wrap the encoding performs by construction.
         /// </summary>
         public const float YawDegreesPerUnit = 360f / 65536f;
 
         /// <summary>
         /// Pitch is a short in units of 1/364°, giving ±89° -&gt; ±32396, inside short's
         /// ±32767. Unlike yaw, pitch CAN be out of range, because the legal band (±89°,
-        /// enforced today at NetworkPlayerOwnership.cs:229) is genuinely narrower than the
+        /// enforced today at NetworkPlayerOwnership.cs:316) is genuinely narrower than the
         /// field. Widening the field to make every value legal would mean a pitch encoding
         /// that cannot express the clamp — so this one keeps an explicit bounded check and
         /// a code, and the fuzzer has something real to find.
@@ -156,20 +195,45 @@ namespace Tarsiege.Simulation
         /// <summary>±89° in pitch units. 89 * 364 = 32396.</summary>
         public const short MaxPitchUnits = 32396;
 
+        /// <summary>
+        /// Highest legal value of <see cref="WeaponSlot"/>. 8, against a default kit of
+        /// three (`Loadout.weapons`, Assets/Scripts/Runtime/Core/Loadout.cs:14) and a
+        /// `WeaponController` whose slot list is an unbounded `List&lt;WeaponDefinition&gt;`
+        /// (WeaponController.cs:44).
+        ///
+        /// A WIRE FIELD CANNOT INHERIT AN UNBOUNDED CAPACITY, which is why this constant
+        /// exists rather than deferring to the loadout: the validator must reject an
+        /// out-of-range slot without asking a Runtime type how many slots this player has
+        /// (§C1 forbids the dependency, and the answer is per-player state the ingress path
+        /// deliberately does not read). 8 is headroom, not a measurement — flagged
+        /// PROPOSED-UNMEASURED in BUNDLE_PLAN.md §6. The SERVER still refuses a slot this
+        /// player does not own; that refusal is a gameplay outcome at the tick boundary, not
+        /// an ingress rejection, and the distinction is in BUNDLE_PLAN.md §3.
+        /// </summary>
+        public const byte MaxWeaponSlot = 8;
+
         // --------------------------------------------------------------------- fields
 
         /// <summary>
         /// The AUTHORITATIVE tick this input belongs to, per §C2's single definition of
-        /// "tick". Explicit per command; see the header note on the map's byte count.
-        /// uint, not SimTick(ulong): the wire cost of 8 bytes per copy is not worth
-        /// 2^64 ticks, and uint at 60 Hz wraps after ~2.3 years of continuous match time.
-        /// Wrap is handled, not assumed away — see <see cref="TickMath"/>.
+        /// "tick" (ADR-0003). Explicit per command; see the header note on the byte count.
+        /// uint, not <c>SimTick</c>: the wire cost of 8 bytes per copy is not worth 2^64
+        /// ticks, and uint at 60 Hz wraps after ~2.3 years of continuous match time. Wrap is
+        /// handled, not assumed away — see <see cref="TickMath"/>.
+        ///
+        /// NEW RELATIVE TO THE LANDED TREE. `SimPlayerCommand` (SimCommandQueue.cs:6) has no
+        /// tick at all: it carries `uint Sequence` and nothing that says WHEN. That is why
+        /// the landed queue can only dedup by sequence and why D-2's acceptance window has
+        /// nothing to test against.
         /// </summary>
         public readonly uint Tick;
 
         /// <summary>
         /// Per-client send counter, ushort, wraps every 65536 commands (~18 minutes at
         /// 60 Hz). Wrap is a first-class case, not an edge case — see <see cref="SequenceMath"/>.
+        ///
+        /// NARROWS the landed `SimPlayerCommand.Sequence` (uint, SimCommandQueue.cs:13). The
+        /// narrowing is the reason <see cref="SequenceMath"/> must exist; see its remarks.
         /// </summary>
         public readonly ushort Sequence;
 
@@ -179,9 +243,38 @@ namespace Tarsiege.Simulation
         public readonly short Pitch;
         public readonly CommandButton Buttons;
 
+        /// <summary>
+        /// WEAPON-SWITCH INTENT, and it is a LEVEL for the same reason the buttons are.
+        ///
+        /// 0 means "no weapon selected" — the pre-spawn and no-kit state, and the value a
+        /// zero-filled spare packet slot decodes to. 1..<see cref="MaxWeaponSlot"/> name the
+        /// slot the owner WANTS active, indexed from 1 so that 0 stays unambiguous. Anything
+        /// above <see cref="MaxWeaponSlot"/> is <c>CommandRangeInvalid</c>.
+        ///
+        /// ABSOLUTE SLOT, NEVER "NEXT WEAPON", and this is the whole design. `Cycle(int dir)`
+        /// (WeaponController.cs:236) is the shape the local input path uses today, and it is
+        /// an EDGE: two deliveries of one "cycle forward" advance two slots. §C16's rule that
+        /// a re-sent edge fires a second shot applies verbatim to a re-sent cycle, and §C2's
+        /// redundancy sends every command four times — so a cycle-shaped intent is wrong
+        /// three times out of four by construction. An absolute slot is idempotent: the same
+        /// command delivered four times asserts the same desired slot four times, and
+        /// `SelectSlot(index)` (WeaponController.cs:225) is already the landed API that takes
+        /// it. The local client keeps `Cycle` as an INPUT gesture and resolves it to an
+        /// absolute slot before the command is built.
+        ///
+        /// A byte per command rather than three bits packed into <see cref="Buttons"/>: the
+        /// packing saves 4 bytes per packet and costs a field that means two things, which is
+        /// how a mask bug ships. Rejected alternative recorded in BUNDLE_PLAN.md §6.
+        ///
+        /// PER COMMAND, NOT PER PACKET, because the intent belongs to a TICK — D-3 replays a
+        /// mispredicted stretch and must re-assert the switch at the tick it happened, not at
+        /// the tick the packet arrived.
+        /// </summary>
+        public readonly byte WeaponSlot;
+
         public PlayerCommand(
             uint tick, ushort sequence, sbyte moveX, sbyte moveY,
-            ushort yaw, short pitch, CommandButton buttons)
+            ushort yaw, short pitch, CommandButton buttons, byte weaponSlot)
         {
             Tick = tick;
             Sequence = sequence;
@@ -190,6 +283,7 @@ namespace Tarsiege.Simulation
             Yaw = yaw;
             Pitch = pitch;
             Buttons = buttons;
+            WeaponSlot = weaponSlot;
         }
 
         // ----------------------------------------------------------------- validation
@@ -200,8 +294,8 @@ namespace Tarsiege.Simulation
         /// pure function of the bytes and can be asserted by the codec fuzzer without any
         /// context at all.
         ///
-        /// Returns <c>SimDiagnosticCode.None</c> when every field is inside its declared
-        /// range. Check ORDER is fixed and documented, because §C13's promise is a
+        /// Returns <see cref="SimDiagnosticCode.None"/> when every field is inside its
+        /// declared range. CHECK ORDER IS FIXED AND DOCUMENTED, because §C13's promise is a
         /// DETERMINISTIC reason: a payload violating two rules must always report the same
         /// one, or the same malformed packet produces different diagnoses on different
         /// builds and the code stops being evidence.
@@ -225,6 +319,14 @@ namespace Tarsiege.Simulation
 
             // 4. Undefined button bits. Rejected, never masked — see CommandButton.DefinedMask.
             if (((byte)Buttons & ~(byte)CommandButton.DefinedMask) != 0)
+                return SimDiagnosticCode.CommandRangeInvalid;
+
+            // 5. Weapon slot. This is the SECOND reachable source of CommandRangeInvalid from
+            //    a decoded packet, and it matters to the fuzz gate: before D-1 the only
+            //    reachable range failures were move and pitch, both of which a structured
+            //    generator hits constantly. A slot byte is uniform over 256 values with 9
+            //    legal ones, so an unstructured fuzzer finds this branch and nothing else.
+            if (WeaponSlot > MaxWeaponSlot)
                 return SimDiagnosticCode.CommandRangeInvalid;
 
             // Yaw is deliberately absent: every ushort is a legal yaw by construction.
@@ -263,7 +365,8 @@ namespace Tarsiege.Simulation
             MoveY == other.MoveY &&
             Yaw == other.Yaw &&
             Pitch == other.Pitch &&
-            Buttons == other.Buttons;
+            Buttons == other.Buttons &&
+            WeaponSlot == other.WeaponSlot;
 
         public override bool Equals(object obj) => obj is PlayerCommand other && Equals(other);
 
@@ -276,7 +379,8 @@ namespace Tarsiege.Simulation
                 hash = hash * 397 ^ (MoveX << 8 | (byte)MoveY);
                 hash = hash * 397 ^ Yaw;
                 hash = hash * 397 ^ Pitch;
-                return hash * 397 ^ (byte)Buttons;
+                hash = hash * 397 ^ (byte)Buttons;
+                return hash * 397 ^ WeaponSlot;
             }
         }
 
@@ -284,26 +388,29 @@ namespace Tarsiege.Simulation
         public static bool operator !=(PlayerCommand left, PlayerCommand right) => !left.Equals(right);
 
         public override string ToString() =>
-            $"t{Tick} #{Sequence} move({MoveX},{MoveY}) yaw{Yaw} pitch{Pitch} btn{(byte)Buttons:x2}";
+            $"t{Tick} #{Sequence} move({MoveX},{MoveY}) yaw{Yaw} pitch{Pitch} " +
+            $"btn{(byte)Buttons:x2} slot{WeaponSlot}";
     }
 
     /// <summary>
     /// 16-bit wrap comparison for <see cref="PlayerCommand.Sequence"/>.
     ///
-    /// REPLACES, AND IS NOT MERELY TIDIER THAN, <c>NetworkPlayerOwnership.IsSequenceNewer</c>
-    /// (NetworkPlayerOwnership.cs:289-290):
+    /// REPLACES, AND IS NOT MERELY TIDIER THAN, the landed pair of identical expressions —
+    /// <c>NetworkPlayerOwnership.IsSequenceNewer</c> (NetworkPlayerOwnership.cs:443-444) and
+    /// <c>SimCommandQueue.IsSequenceNewer</c> (SimCommandQueue.cs:252-253), which are the
+    /// same six characters written twice:
     ///
-    ///     static bool IsSequenceNewer(uint candidate, uint baseline) =&gt;
-    ///         unchecked((int)(candidate - baseline)) &gt; 0;
+    ///     unchecked((int)(candidate - baseline)) &gt; 0;
     ///
     /// That expression is CORRECT for its current uint operands — uint subtraction wraps at
-    /// 2^32 and the cast to int reinterprets the top half as negative, which is the standard
-    /// idiom. D-1 describes it as "ad-hoc", and the substantive problem is not that it is
-    /// wrong today but that it SILENTLY STOPS BEING RIGHT when Sequence narrows to ushort:
-    /// C# promotes both ushort operands to int before subtracting, so `candidate - baseline`
+    /// 2^32 and the cast to int reinterprets the top half as negative, the standard idiom.
+    /// The substantive problem is not that it is wrong today but that it SILENTLY STOPS
+    /// BEING RIGHT when Sequence narrows to ushort, which is precisely what D-1 does: C#
+    /// promotes both ushort operands to int before subtracting, so `candidate - baseline`
     /// never wraps, and comparing the result to 0 makes 65535 permanently newer than 0. The
-    /// same six characters, the same test suite, a different meaning. Hence a named type
-    /// with the width in its contract.
+    /// same six characters, the same test suite, a different meaning — and TWO copies of it,
+    /// so a fix applied to one is a fix nobody applied to the other. Hence a named type with
+    /// the width in its contract, and the deletion of both copies in the same change.
     /// </summary>
     public static class SequenceMath
     {
@@ -334,10 +441,9 @@ namespace Tarsiege.Simulation
     public static class TickMath
     {
         /// <summary>
-        /// Signed distance from <paramref name="baseline"/> to <paramref name="candidate"/>,
-        /// in [-2147483648, 2147483647]. Positive means ahead. Wrap-safe while the true gap
-        /// is under 2^31 ticks (~1.1 years at 60 Hz), which the acceptance window bounds to
-        /// a handful.
+        /// Signed distance from <paramref name="baseline"/> to <paramref name="candidate"/>.
+        /// Positive means ahead. Wrap-safe while the true gap is under 2^31 ticks (~1.1 years
+        /// at 60 Hz), which the acceptance window bounds to a handful.
         /// </summary>
         public static int Distance(uint candidate, uint baseline) =>
             unchecked((int)(candidate - baseline));
@@ -348,20 +454,38 @@ namespace Tarsiege.Simulation
 
     /// <summary>
     /// Canonical little-endian codec for one <see cref="PlayerCommand"/>.
-    /// Deliberately shaped like <c>PlayerMovementStateCodec</c>: same const, same guard,
-    /// same throw text style, so A2-006's codec-size arithmetic reads it without a new case.
+    ///
+    /// POST-R19 SHAPE, matching the landed `HealthStateCodec` / `ProjectileStateCodec`
+    /// reference implementations rather than the older expression-sized codecs:
+    /// <see cref="ByteSize"/> is a LITERAL, and the header framing is declared once — on the
+    /// packet, not here (see <see cref="PlayerCommandPacketCodec"/>).
+    ///
+    /// WHY THE LITERAL MATTERS AND IS NOT PEDANTRY. The A2-006 surface prints the const's
+    /// TEXT, not its value: the landed surface carries
+    /// <c>const WeaponControllerStateCodec.ByteSize=SimStateBytes.HeaderSize + 4 + 8 + 4 + 4
+    /// + 1 + 8</c>. That pins the arithmetic and not the answer, so changing
+    /// `SimStateBytes.HeaderSize` would move every expression-sized codec's real width while
+    /// leaving those surface lines byte-identical. A literal cannot do that.
     /// </summary>
     public static class PlayerCommandCodec
     {
+        /// <summary>Component name for every error message, per the landed codec shape.</summary>
+        public const string ComponentName = "PlayerCommand";
+
         /// <summary>
-        /// 13 = 4 (Tick) + 2 (Sequence) + 1 + 1 (Move) + 2 (Yaw) + 2 (Pitch) + 1 (Buttons).
-        /// NOT the 12 in the execution map; see this file's header for why.
+        /// 14 = 4 (Tick) + 2 (Sequence) + 1 (MoveX) + 1 (MoveY) + 2 (Yaw) + 2 (Pitch)
+        ///      + 1 (Buttons) + 1 (WeaponSlot).
         ///
-        /// This const enters the A2-006 protocol surface. Verified empirically: adding a
-        /// const under Assets/Scripts/Simulation moves `surface_fingerprint`. See
-        /// README.proposed.md, "What was measured".
+        /// NOT the 12 in the execution map; see this file's header. A LITERAL, and the gate
+        /// REFUSES anything else by name: `check-simulation-boundary.sh:1643-1648` reports
+        /// "…is not an integer literal — a governed state struct's size const must be a
+        /// literal, or the packed-size cross-check cannot run and this rule silently stops
+        /// governing", with fixture `rule-6s-state-struct-size-not-literal` proving it red.
+        /// The arithmetic lives in this comment, where it is checkable by eye and cannot
+        /// disable the gate that checks it. NO per-command schema header — the header is the
+        /// packet's, once.
         /// </summary>
-        public const int ByteSize = 13;
+        public const int ByteSize = 14;
 
         /// <summary>Allocation-free write. Preferred; the array overload wraps this one.</summary>
         public static void Serialize(in PlayerCommand command, Span<byte> destination)
@@ -377,12 +501,14 @@ namespace Tarsiege.Simulation
             WriteUInt16(destination, ref offset, command.Yaw);
             WriteUInt16(destination, ref offset, unchecked((ushort)command.Pitch));
             destination[offset++] = (byte)command.Buttons;
+            destination[offset++] = command.WeaponSlot;
 
             if (offset != ByteSize)
-                throw new InvalidOperationException($"Command codec wrote {offset}, expected {ByteSize} bytes.");
+                throw new InvalidOperationException(
+                    $"PlayerCommand codec wrote {offset}, expected {ByteSize} bytes.");
         }
 
-        /// <summary>Array-returning form, matching <c>PlayerMovementStateCodec.Serialize</c>.</summary>
+        /// <summary>Array-returning form, matching the landed state codecs.</summary>
         public static byte[] Serialize(in PlayerCommand command)
         {
             var bytes = new byte[ByteSize];
@@ -391,12 +517,19 @@ namespace Tarsiege.Simulation
         }
 
         /// <summary>
-        /// Total decode: EVERY 13-byte sequence produces a PlayerCommand and none throws.
-        /// Range is not the decoder's job — it is <c>PlayerCommand.ValidateFields</c>'s —
-        /// because a decoder that throws on bad input is a decoder a hostile client can use
-        /// to raise exceptions on the server's transport thread. The D-1 fuzz gate's "zero
-        /// exceptions over 100 000 malformed payloads" is a property of this split, not of
-        /// how carefully the fuzzer chooses its bytes.
+        /// Total decode: EVERY 14-byte sequence produces a PlayerCommand and none throws.
+        ///
+        /// THIS IS THE ONE PLACE THE POST-R19 STATE-CODEC SHAPE IS DELIBERATELY NOT COPIED.
+        /// `SimStateBytes.ReadHeader` throws `SimStateSchemaException` on an unknown version
+        /// (SimStateBytes.cs:53-59) and its own comment gives the reason: "a caller that can
+        /// ignore an unknown schema will". That reasoning is right for a SAVE/RESTORE path,
+        /// whose input is this build's own bytes. It is wrong for an INGRESS path, whose
+        /// input is chosen by a remote peer: a decoder that throws on bad input is a
+        /// denial-of-service primitive costing the attacker one malformed packet. So range is
+        /// not the decoder's job — it is <see cref="PlayerCommand.ValidateFields"/>'s — and
+        /// the packet header check below returns a CODE rather than throwing. The D-1 fuzz
+        /// gate's "zero exceptions over 100 000 malformed payloads" is a property of this
+        /// split, not of how carefully the fuzzer chooses its bytes.
         /// </summary>
         public static PlayerCommand Deserialize(ReadOnlySpan<byte> bytes)
         {
@@ -411,8 +544,10 @@ namespace Tarsiege.Simulation
             ushort yaw = ReadUInt16(bytes, ref offset);
             short pitch = unchecked((short)ReadUInt16(bytes, ref offset));
             var buttons = (CommandButton)bytes[offset++];
+            byte weaponSlot = bytes[offset++];
 
-            return new PlayerCommand(tick, sequence, moveX, moveY, yaw, pitch, buttons);
+            return new PlayerCommand(
+                tick, sequence, moveX, moveY, yaw, pitch, buttons, weaponSlot);
         }
 
         internal static void WriteUInt16(Span<byte> bytes, ref int offset, ushort value)
@@ -449,33 +584,32 @@ namespace Tarsiege.Simulation
 
     /// <summary>
     /// One RPC payload: §C2's "current + previous 3" redundancy, plus the two B1 evidence
-    /// bytes the current RPC already carries.
+    /// bytes the landed RPC already carries (NetworkPlayerOwnership.cs:280-281).
     ///
     /// FIXED SIZE, ALWAYS. Four command slots are always present on the wire even when
-    /// <see cref="Count"/> is 1, and slots at or past Count MUST be all-zero. This costs
-    /// up to 39 bytes on a client's first three packets of a session and buys three
-    /// properties that a length-prefixed variable payload cannot have:
+    /// <see cref="Count"/> is 1, and slots at or past Count MUST be all-zero. This costs up
+    /// to 42 bytes on a client's first three packets of a session and buys three properties a
+    /// length-prefixed variable payload cannot have:
     ///
-    ///   * BOUNDED BY CONSTRUCTION. There is no length field for a hostile client to
-    ///     inflate, so "bounded memory" is a property of the type rather than of a check
-    ///     somebody has to keep correct. The parser reads 55 bytes or rejects.
+    ///   * BOUNDED BY CONSTRUCTION. There is no length field for a hostile client to inflate,
+    ///     so "bounded memory" is a property of the type rather than of a check somebody has
+    ///     to keep correct. The parser reads 61 bytes or rejects.
     ///   * EXACT FOR THE GATE. A2-007 sizes an RPC from `Tools/boundary/a2/codec-sizes.tsv`,
-    ///     which maps a type to a FIXED byte count, and its own header says "an unknown type
-    ///     is an ERROR, not a zero". A `byte[]` parameter has no fixed size and therefore no
-    ///     honest row. A fixed struct has exactly one.
+    ///     which maps a type to a FIXED byte count. A `byte[]` parameter has no fixed size and
+    ///     therefore no honest row. A fixed struct has exactly one.
     ///   * ONE CANONICAL ENCODING PER PACKET. §C8's canonical-serialization rule is that the
     ///     hash is built from "normalized protocol values, in a fixed order and byte format".
-    ///     Required zero-fill is what makes that true of a partially-occupied packet:
-    ///     without it, two byte strings decode to the same three commands and disagree about
-    ///     the hash, and the spare bytes are a free covert channel.
+    ///     Required zero-fill is what makes that true of a partially-occupied packet: without
+    ///     it, two byte strings decode to the same three commands and disagree about the hash,
+    ///     and the spare bytes are a free covert channel.
     ///
     /// The struct is unmanaged, but it is serialized THROUGH THE CODEC BELOW rather than by
-    /// Netcode's default unmanaged-struct path. That path writes the C# memory layout,
-    /// including whatever padding the runtime chooses — platform-dependent bytes inside a
-    /// §C8-hashed message, which is the same class of hazard §C8 rules out when it forbids
-    /// hashing "platform-specific collider artifacts". The <c>INetworkSerializable</c>
-    /// implementation belongs in the Networking assembly (§C1 forbids Unity.Netcode here);
-    /// see PlayerCommandQueue.cs.proposed and README.proposed.md.
+    /// Netcode's default unmanaged-struct path, which writes the C# memory layout including
+    /// whatever padding the runtime chooses — platform-dependent bytes inside a §C8-hashed
+    /// message, the same class of hazard §C8 rules out when it forbids hashing
+    /// "platform-specific collider artifacts". The <c>INetworkSerializable</c> implementation
+    /// belongs in the Networking assembly (A2-001 forbids Unity.Netcode here); see
+    /// PlayerCommandQueue.cs.proposed.
     /// </summary>
     public readonly struct PlayerCommandPacket
     {
@@ -491,10 +625,10 @@ namespace Tarsiege.Simulation
 
         /// <summary>
         /// B1 evidence metadata, carried per packet rather than per command because that is
-        /// what it describes and what the RPC carries today
-        /// (NetworkPlayerOwnership.cs:207-209). Both bytes are VALIDATED in the callback and
-        /// COMMITTED at the tick boundary — the current code commits them inline at
-        /// NetworkPlayerOwnership.cs:263-264, which is half of the §C16 violation D-1 closes.
+        /// what it describes and what the landed RPC carries (NetworkPlayerOwnership.cs:280-281).
+        /// Both bytes are VALIDATED in the callback and COMMITTED at the tick boundary — the
+        /// landed code commits them inline at NetworkPlayerOwnership.cs:357-358, which is the
+        /// §C16 residue D-1 closes.
         ///
         /// Retired wholesale when E4 replaces B1ScenarioCoordinator with the load driver;
         /// bandwidth-budget.tsv already says message_type 3 goes at the same time.
@@ -523,11 +657,10 @@ namespace Tarsiege.Simulation
 
         /// <summary>
         /// Indexed access, newest-first. Four named fields rather than an array because
-        /// Tarsiege.Simulation is compiled with <c>allowUnsafeCode: false</c> (see
-        /// Assets/Scripts/Simulation/Tarsiege.Simulation.asmdef), so a fixed-size buffer is
-        /// unavailable and a <c>PlayerCommand[]</c> field would put a heap allocation and a
-        /// nullable reference inside a struct that must stay copyable and allocation-free on
-        /// the transport path.
+        /// Tarsiege.Simulation is compiled with <c>allowUnsafeCode: false</c>, so a
+        /// fixed-size buffer is unavailable and a <c>PlayerCommand[]</c> field would put a
+        /// heap allocation and a nullable reference inside a struct that must stay copyable
+        /// and allocation-free on the transport path.
         /// </summary>
         public PlayerCommand this[int index]
         {
@@ -548,7 +681,15 @@ namespace Tarsiege.Simulation
     /// <summary>
     /// Canonical codec and STRUCTURAL validator for <see cref="PlayerCommandPacket"/>.
     ///
-    /// "Structural" is a deliberate boundary: everything here is a pure function of the 55
+    /// HEADER FRAMING IS DECLARED HERE AND NOWHERE ELSE (post-R19 discipline): two bytes of
+    /// `PlayerCommand.CurrentSchemaVersion` at offset 0, once per packet, written with
+    /// `SimStateBytes.WriteHeader`'s layout and CHECKED WITHOUT ITS THROW — see
+    /// <see cref="TryDeserialize"/> step 2 and the remarks on
+    /// <see cref="PlayerCommandCodec.Deserialize"/>. The `config.tsv` `state_struct` row for
+    /// this type therefore declares framing `header`, matching `HealthState`,
+    /// `PackControllerState` and `ProjectileState` and unlike `PlayerMovementState`'s `none`.
+    ///
+    /// "Structural" is a deliberate boundary: everything here is a pure function of the 61
     /// bytes and needs no per-client history, no server tick and no config. Everything that
     /// does — window, dedup, rate — is <c>PlayerCommandValidator</c>. Keeping the split sharp
     /// is what lets the fuzzer assert "no payload throws and every rejection is coded"
@@ -556,23 +697,35 @@ namespace Tarsiege.Simulation
     /// </summary>
     public static class PlayerCommandPacketCodec
     {
+        /// <summary>Component name for every error message, per the landed codec shape.</summary>
+        public const string ComponentName = "PlayerCommandPacket";
+
         /// <summary>
-        /// 55 = 1 (Count) + 1 (ScenarioPhase) + 1 (ScenarioClientIndex)
-        ///      + 4 * 13 (PlayerCommandCodec.ByteSize).
-        /// Protocol-surface const; needs a codec-sizes.tsv row before A2-007 can size the RPC.
+        /// 61 = 2 (schema header) + 1 (Count) + 1 (ScenarioPhase) + 1 (ScenarioClientIndex)
+        ///      + 4 * 14 (four PlayerCommand slots).
+        ///
+        /// LITERAL, not <c>SimStateBytes.HeaderSize + 3 + PlayerCommandPacket.MaxCommands *
+        /// PlayerCommandCodec.ByteSize</c>, which is what the 2026-08-01 draft wrote and what
+        /// post-R19 discipline rejects: the surface would then pin the arithmetic instead of
+        /// the answer. The arithmetic is stated in this comment, where a reviewer checks it,
+        /// and asserted by `PlayerCommandCodecTests.ByteSizeIsTheSumOfItsDeclaredParts`.
         /// </summary>
-        public const int ByteSize = 3 + PlayerCommandPacket.MaxCommands * PlayerCommandCodec.ByteSize;
+        public const int ByteSize = 61;
+
+        /// <summary>Offset of the first command slot. 2 (header) + 3 (packet fields).</summary>
+        public const int FirstSlotOffset = 5;
 
         public static void Serialize(in PlayerCommandPacket packet, Span<byte> destination)
         {
             if (destination.Length < ByteSize)
                 throw new ArgumentException($"A command packet needs {ByteSize} bytes.", nameof(destination));
 
-            destination[0] = packet.Count;
-            destination[1] = packet.ScenarioPhase;
-            destination[2] = packet.ScenarioClientIndex;
+            int offset = 0;
+            PlayerCommandCodec.WriteUInt16(destination, ref offset, PlayerCommand.CurrentSchemaVersion);
+            destination[offset++] = packet.Count;
+            destination[offset++] = packet.ScenarioPhase;
+            destination[offset++] = packet.ScenarioClientIndex;
 
-            int offset = 3;
             for (int i = 0; i < PlayerCommandPacket.MaxCommands; i++)
             {
                 // Slots past Count are written as the zero command, satisfying the zero-fill
@@ -584,7 +737,8 @@ namespace Tarsiege.Simulation
             }
 
             if (offset != ByteSize)
-                throw new InvalidOperationException($"Packet codec wrote {offset}, expected {ByteSize} bytes.");
+                throw new InvalidOperationException(
+                    $"PlayerCommandPacket codec wrote {offset}, expected {ByteSize} bytes.");
         }
 
         public static byte[] Serialize(in PlayerCommandPacket packet)
@@ -595,23 +749,19 @@ namespace Tarsiege.Simulation
         }
 
         /// <summary>
-        /// Decodes and structurally validates. NEVER THROWS for any 55-byte input, and never
-        /// allocates. Returns false with a code set; <paramref name="packet"/> is
+        /// Decodes and structurally validates. NEVER THROWS for any input of any length, and
+        /// never allocates. Returns false with a code set; <paramref name="packet"/> is
         /// <c>default</c> on failure and must not be read.
         ///
-        /// A short or long buffer is a <c>CommandByteLimit</c> rejection rather than an
-        /// <c>ArgumentException</c>, because on the server this is reached from a transport
-        /// callback: an exception there is a denial-of-service primitive that costs the
-        /// attacker one malformed packet.
-        ///
         /// CHECK ORDER IS PART OF THE CONTRACT (§C13 determinism). Cheapest and most
-        /// structural first, so a packet that is malformed in several ways always reports
-        /// the same code:
-        ///   1. length            -> CommandByteLimit
-        ///   2. Count in 1..4     -> CommandRangeInvalid
-        ///   3. spare-slot zeros  -> CommandRangeInvalid
-        ///   4. per-command range -> CommandRangeInvalid   (newest slot first)
-        ///   5. strict newest-first sequence ordering -> CommandDuplicate
+        /// structural first, so a packet that is malformed in several ways always reports the
+        /// same code:
+        ///   1. length             -> CommandByteLimit
+        ///   2. schema header      -> CommandByteLimit
+        ///   3. Count in 1..4      -> CommandRangeInvalid
+        ///   4. spare-slot zeros   -> CommandRangeInvalid
+        ///   5. per-command range  -> CommandRangeInvalid   (newest slot first)
+        ///   6. strict newest-first sequence ordering -> CommandDuplicate
         /// </summary>
         public static bool TryDeserialize(
             ReadOnlySpan<byte> bytes, out PlayerCommandPacket packet, out SimDiagnosticCode code)
@@ -627,19 +777,34 @@ namespace Tarsiege.Simulation
                 return false;
             }
 
-            byte count = bytes[0];
+            // 2. Schema header. CommandByteLimit rather than a new code: the registry is
+            //    append-only and a wrong schema version is indistinguishable, from the
+            //    server's side, from a peer sending the wrong number of bytes for the layout
+            //    it thinks it has. Arguable — BUNDLE_PLAN.md §6, open question 4.
+            int offset = 0;
+            ushort schema = PlayerCommandCodec.ReadUInt16(bytes, ref offset);
+            if (schema != PlayerCommand.CurrentSchemaVersion)
+            {
+                code = SimDiagnosticCode.CommandByteLimit;
+                return false;
+            }
+
+            byte count = bytes[offset++];
+            byte scenarioPhase = bytes[offset++];
+            byte scenarioClientIndex = bytes[offset++];
+
             if (count == 0 || count > PlayerCommandPacket.MaxCommands)
             {
                 code = SimDiagnosticCode.CommandRangeInvalid;
                 return false;
             }
 
-            // 3. Spare slots must be exactly zero. Checked on the RAW BYTES rather than on a
+            // 4. Spare slots must be exactly zero. Checked on the RAW BYTES rather than on a
             //    decoded command, so "zero" means one byte string and not "any encoding that
             //    happens to decode to a default struct".
             for (int i = count; i < PlayerCommandPacket.MaxCommands; i++)
             {
-                int start = 3 + i * PlayerCommandCodec.ByteSize;
+                int start = FirstSlotOffset + i * PlayerCommandCodec.ByteSize;
                 for (int b = 0; b < PlayerCommandCodec.ByteSize; b++)
                 {
                     if (bytes[start + b] != 0)
@@ -653,11 +818,11 @@ namespace Tarsiege.Simulation
             PlayerCommand c0 = default, c1 = default, c2 = default, c3 = default;
             for (int i = 0; i < count; i++)
             {
-                ReadOnlySpan<byte> slot =
-                    bytes.Slice(3 + i * PlayerCommandCodec.ByteSize, PlayerCommandCodec.ByteSize);
+                ReadOnlySpan<byte> slot = bytes.Slice(
+                    FirstSlotOffset + i * PlayerCommandCodec.ByteSize, PlayerCommandCodec.ByteSize);
                 PlayerCommand command = PlayerCommandCodec.Deserialize(slot);
 
-                // 4. Field ranges, newest slot first, so the reported code belongs to the
+                // 5. Field ranges, newest slot first, so the reported code belongs to the
                 //    command the server would otherwise have acted on soonest.
                 SimDiagnosticCode fieldCode = command.ValidateFields();
                 if (fieldCode != SimDiagnosticCode.None)
@@ -675,19 +840,19 @@ namespace Tarsiege.Simulation
                 }
             }
 
-            // 5. Strictly decreasing sequence, newest first.
+            // 6. Strictly decreasing sequence, newest first.
             //
             //    This is an ABUSE bound, not tidiness. Without it a client packs four
             //    arbitrary sequences into one packet and probes the validator's dedup window
             //    at four times the packet rate — and, worse, an equal pair inside one packet
-            //    would let the same command be counted once as accepted and once as
-            //    duplicate depending on slot order, which breaks the idempotence D-1 Done
-            //    item 3 asserts. Redundancy means "the last N I sent", and the last N I sent
-            //    are strictly decreasing.
+            //    would let the same command be counted once as accepted and once as duplicate
+            //    depending on slot order, which breaks the idempotence D-1 Done item 3
+            //    asserts. Redundancy means "the last N I sent", and the last N I sent are
+            //    strictly decreasing.
             //
-            //    Coded CommandDuplicate rather than CommandRangeInvalid because the failure
-            //    is about sequence relationships, which is what a reader of that code will
-            //    be looking for. Flagged as arguable in README.proposed.md.
+            //    Coded CommandDuplicate rather than CommandRangeInvalid because the failure is
+            //    about sequence relationships, which is what a reader of that code will be
+            //    looking for. Flagged arguable in BUNDLE_PLAN.md §6.
             for (int i = 1; i < count; i++)
             {
                 PlayerCommand newer = i == 1 ? c0 : (i == 2 ? c1 : c2);
@@ -700,9 +865,76 @@ namespace Tarsiege.Simulation
             }
 
             packet = new PlayerCommandPacket(
-                count, bytes[1], bytes[2], c0, c1, c2, c3);
+                count, scenarioPhase, scenarioClientIndex, c0, c1, c2, c3);
             code = SimDiagnosticCode.None;
             return true;
         }
     }
 }
+
+// =========================================================================================
+// PRE-DECLARED ATOM LIST — this file's contribution to the v8 surface delta.
+//
+// Format is the checker's own (`Tools/check-simulation-boundary.sh --print-surface`), so the
+// apply script can grep for these lines verbatim, exactly as v7's did for the enum. The
+// COMPLETE D-1 delta — this file plus the message row, the codec-sizes rows and the config
+// row — is assembled in docs/proposed/phase-d-1/BUNDLE_PLAN.md §4. This list is a part, not
+// the whole.
+//
+//   const PlayerCommand.CurrentSchemaVersion=1
+//   const PlayerCommand.MoveUnit=127
+//   const PlayerCommand.YawDegreesPerUnit=360f / 65536f
+//   const PlayerCommand.PitchDegreesPerUnit=1f / 364f
+//   const PlayerCommand.MaxPitchUnits=32396
+//   const PlayerCommand.MaxWeaponSlot=8
+//   const PlayerCommandCodec.ByteSize=14
+//   const PlayerCommandPacket.MaxCommands=4
+//   const PlayerCommandPacketCodec.ByteSize=61
+//   const PlayerCommandPacketCodec.FirstSlotOffset=5
+//   const PlayerCommandCodec.ComponentName="PlayerCommand"
+//   const PlayerCommandPacketCodec.ComponentName="PlayerCommandPacket"
+//   enumdecl CommandButton:byte
+//   enumv CommandButton.None=0
+//   enumv CommandButton.Jet=1 << 0
+//   enumv CommandButton.Ski=1 << 1
+//   enumv CommandButton.Fire=1 << 2
+//   enumv CommandButton.DefinedMask=Jet | Ski | Fire
+//   field PlayerCommand[1] .. [8]         (once the config.tsv state_struct row lands)
+//   field PlayerCommandPacket[1] .. [7]   (Count, ScenarioPhase, ScenarioClientIndex, C0..C3)
+//
+// ⚠ THE PACKED-SIZE CROSS-CHECK NEEDS TWO NEW `codec-sizes.tsv` TYPES, AND MISSING THEM IS
+// A HARD STOP, NOT A WARNING. That table is keyed by TYPE and its own header says "an
+// unknown type is an ERROR, not a zero". `PlayerCommandPacket`'s fields include four of type
+// `PlayerCommand` and `PlayerCommand`'s include one of type `CommandButton`, neither of
+// which is among the table's eighteen rows, so A2-006 reports "has a field of type X with no
+// declared size in codec-sizes.tsv" (check-simulation-boundary.sh:1687-1688) and the struct
+// stops being governed. Required rows:
+//
+//   CommandButton   1   0   one byte; a [Flags] enum over CommandButton.DefinedMask
+//   PlayerCommand  14   0   one command slot; PlayerCommandCodec.ByteSize
+//
+// The second is a size declared in TWO places — the TSV row and the literal const — which is
+// exactly the duplication the literal rule creates and cannot avoid, because the checker
+// compares them. `PlayerCommandCodecTests` asserts they agree, so the duplication is pinned
+// rather than merely tolerated.
+//
+// ⚠ TWO ATOMS TO CHECK AT WRITE TIME RATHER THAN TRUST FROM THIS LIST.
+//
+//  (a) `YawDegreesPerUnit` and `PitchDegreesPerUnit` are EXPRESSION-valued consts, and the
+//      surface pins the text. That is the same defect this file criticises in
+//      `WeaponControllerStateCodec.ByteSize`. They are left as expressions ONLY because the
+//      decimal expansions (0.0054931640625 and 0.002747252747…) are respectively exact and
+//      NOT exact, so a literal would be a different number. The reviewer should decide
+//      whether to keep the expression, or to redefine pitch in units that divide evenly.
+//      This is open question 5 in BUNDLE_PLAN.md and it is a protocol decision, not a
+//      formatting one.
+//
+//  (b) `enumv` values for `CommandButton` are printed by the scanner as the TEXT after `=`
+//      (`Tools/boundary/a2/lib/scan-cs.awk:110-125` — it only computes a numeric value when
+//      the text is a plain integer). `1 << 0` and `Jet | Ski | Fire` are therefore NOT
+//      normalised to 1 and 7, and A2-004's duplicate-value check cannot see that
+//      `DefinedMask` and a future `= 7` member would collide. Writing the members as plain
+//      integers (`Jet = 1, Ski = 2, Fire = 4, DefinedMask = 7`) restores that check. RECOMMEND
+//      plain integers; the shift form is a readability preference and the duplicate-value gate
+//      is a protocol guarantee.
+// =========================================================================================

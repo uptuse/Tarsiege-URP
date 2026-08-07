@@ -7,6 +7,15 @@ charter).
 theirs; this file exists so the ruling is where D-1's executor will actually meet it rather
 than only in the charter.
 
+> **DISCHARGED 2026-08-06 for this package.** Every `.cs.proposed` file here was modernized
+> against `ae885a7` (protocol v7) and carries its re-derived anchors in its own header, per
+> the per-file rule below. The bundle plan is
+> [`docs/proposed/phase-d-1/BUNDLE_PLAN.md`](../phase-d-1/BUNDLE_PLAN.md); the package is
+> **review input, not an implementation licence** (charter §2 — D-1 is a wire change).
+> `CommandDiagnosticCodes.cs.proposed` is SUPERSEDED: its subject landed in D-0 at v7.
+> **D-1's version is 7 → 8** per map §5's FIFTH annotation, which corrects the fourth's
+> double-count; the "8 → 9" below is withdrawn.
+
 Every `file.cs:NN` anchor in the six `.cs.proposed` files here is **stale** and must be
 re-derived against the landed tree by the executor who modernizes that file — **not** by a
 standalone anchor sweep.
