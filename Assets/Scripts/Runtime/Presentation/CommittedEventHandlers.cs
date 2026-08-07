@@ -62,6 +62,8 @@ namespace Tarsiege
         readonly IEntityInstanceResolver _resolver;
         [SimField(SimFieldClass.Presentation)]
         int _appliedCount;
+        [SimField(SimFieldClass.Presentation)]
+        int _retiredToleratedCount;
 
         public ObjectDestroyedCommitHandler(IEntityInstanceResolver resolver) =>
             _resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));
@@ -69,6 +71,14 @@ namespace Tarsiege
         public ushort EventType => SimulationEventType.ObjectDestroyed;
         public bool IsReady => true;
         public int AppliedCount => _appliedCount;
+
+        /// <summary>
+        /// Kills narrated from a TOMBSTONE rather than from a live victim — the
+        /// <c>commit.victim_retired</c> count. Nonzero is the ordinary shape of a match with
+        /// despawning content in it, not a fault; it is exposed so the condition is COUNTABLE
+        /// rather than merely survivable, which is the difference between this and catching.
+        /// </summary>
+        public int RetiredToleratedCount => _retiredToleratedCount;
 
         public bool TryApply(in SimulationEvent simulationEvent, out string rejectionCode)
         {
@@ -97,6 +107,60 @@ namespace Tarsiege
             if (_resolver.TryResolve(payload.Victim, out IEntityLifecycleInstance instance))
                 victim = (instance as Component)?.GetComponent<Health>();
             if (victim == null) Health.TryFindBound(payload.Victim.Value, out victim);
+
+            // ── THE THIRD SEAM (R27 §2(b)), AND IT IS SCOPED TO ObjectDestroyed ALONE ─────
+            //
+            // The first two seams answer "where is the victim". This one answers a different
+            // and strictly weaker question — "did this victim EXIST" — and it is the only
+            // question that can be answered once the body is gone. R27 §1 ruled that gap
+            // designed rather than accidental: on the server the death, the despawn and the
+            // drain race inside one frontier advance; on a predicting client the frontier lags
+            // by RTT, so the interval between removal and drain is nonzero BY CONSTRUCTION.
+            //
+            // MEASURED CONSEQUENCE OF NOT HAVING IT: a B1 dummy died at
+            // Artifacts/d-1-b1-switch/runs/clean-20-01 t = 48.7126 s, this branch failed, the
+            // commit adapter threw, and SimulationHost latched fatal for the remaining 7.5 s of
+            // the match — which is the whole of D-1's 456 command_future and 786
+            // command_byte_limit. One dummy dying killed the authoritative tick.
+            //
+            // ⚠ THE LATCH RULE IS UNTOUCHED. An entity the tombstone has NEVER SEEN still falls
+            // through to commit.victim_unresolved below and still latches. This is not a catch
+            // around a fatal — it is the legitimate case ceasing to be a failure, which is the
+            // only sanctioned way to retire one (never "fix" a latched fatal by catching it).
+            // A fabricated ObjectDestroyed naming an id that never existed is the
+            // plausible-result substitution the C2 doctrine forbids, and it must stay loud.
+            if (victim == null &&
+                HealthTombstones.TryFindRetired(
+                    payload.Victim.Value, simulationEvent.Key.Tick, out RetiredEntity retired))
+            {
+                Vector3 retiredHitPoint = CommittedEventPresentation.ToWorld(
+                    payload.HitXMillimetres, payload.HitYMillimetres, payload.HitZMillimetres);
+
+                GameObject retiredAttacker = null;
+                if (payload.AttackerValue != 0UL &&
+                    Health.TryFindBound(payload.AttackerValue, out Health retiredAttackerHealth))
+                    retiredAttacker = retiredAttackerHealth.gameObject;
+
+                _appliedCount++;
+                _retiredToleratedCount++;
+
+                // EVERY VICTIM FIELD COMES FROM `retired`, i.e. from the tombstone cached at
+                // unbind — never from the payload (R27bis boundary). The payload's
+                // AttackerTeamRaw is the ATTACKER's team and says nothing about the victim's.
+                GameEvents.RaiseObjectDestroyedRetired(retired, new DamageInfo
+                {
+                    amount = 0f,
+                    type = (DamageType)payload.DamageTypeRaw,
+                    hitPoint = retiredHitPoint,
+                    source = retiredAttacker,
+                    sourceTeam = (Team)payload.AttackerTeamRaw,
+                    selfInflicted = payload.SelfInflicted
+                });
+
+                rejectionCode = string.Empty;
+                return true;
+            }
+
             if (victim == null)
                 return CommittedEventPresentation.Fail(
                     "commit.victim_unresolved", out rejectionCode);

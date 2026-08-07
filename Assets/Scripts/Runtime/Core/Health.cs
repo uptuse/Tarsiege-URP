@@ -105,9 +105,28 @@ namespace Tarsiege
 
         public void UnbindSimulationEgress()
         {
+            RecordTombstone();
             _egress = null;
             _boundEntity = 0UL;
         }
+
+        /// <summary>
+        /// THE SESSION'S UNBIND RECORD (R27 §2(b)). Written at BOTH unbind sites, because an
+        /// identity that vanishes by either route is equally unresolvable at the commit drain
+        /// and the drain cannot tell which route it took.
+        ///
+        /// <para>The four cached fields are exactly what the kill feed needs and nothing more:
+        /// the id to match on, the TEAM and CATEGORY that decide scoring and objective credit,
+        /// and the display token that names the line. They are cached HERE, at unbind, rather
+        /// than carried on the wire — R27 §2 rejected payload self-sufficiency, and R27bis made
+        /// the boundary explicit: every field in the retired-victim channel comes from this
+        /// record, never from a payload.</para>
+        ///
+        /// <para>Called before the fields are cleared, obviously, and harmless when this Health
+        /// never had an identity — <see cref="HealthTombstones.Record"/> ignores entity 0.</para>
+        /// </summary>
+        void RecordTombstone() =>
+            HealthTombstones.Record(_boundEntity, team, category, displayName);
 
         /// <summary>
         /// Authority-only despawn commit, reached from <c>DeathStateCommitSystem</c> at
@@ -169,6 +188,12 @@ namespace Tarsiege
             // The session's bound-Health map must not outlive the object: a stale entry
             // would let the death-state system walk a destroyed Health, and would let a
             // reused entity id resolve to last life's body in the commit window.
+            //
+            // THE TOMBSTONE IS WRITTEN FIRST, and this is the site that actually fired at
+            // Artifacts/d-1-b1-switch/runs/clean-20-01 t = 48.71 s: the B1 dummy's Health went
+            // through here, the identity vanished, and the ObjectDestroyed already in the
+            // committed-event log had nothing left to resolve against. R27 §2(b).
+            RecordTombstone();
             _egress?.UnbindHealth(this);
             _egress = null;
             _boundEntity = 0UL;

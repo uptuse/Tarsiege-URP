@@ -139,6 +139,13 @@ namespace Tarsiege
                     nameof(tick), "tick 0 is the 'no tick' sentinel; the pipeline never executes it");
             _tick = tick;
             _open = true;
+
+            // THE TOMBSTONE RING'S CLOCK, advanced from the pipeline's own tick and from
+            // nowhere else. This is the only site in the unbind path that has a tick at all:
+            // OnDisable fires at end-of-frame with no context, so a tombstone stamped there
+            // would have to invent an age. Stamping it from a wall clock instead would be the
+            // §C16 circularity D-2 spent a bundle removing from the ingress path.
+            HealthTombstones.Advance(tick);
         }
 
         /// <summary>Closed by <c>DeathStateCommitSystem</c> after the last damage stage.</summary>

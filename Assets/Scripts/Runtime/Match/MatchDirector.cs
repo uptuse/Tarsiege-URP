@@ -291,6 +291,27 @@ namespace Tarsiege
                 _core.NotifyTurretDestroyed(info.sourceTeam);
         }
 
+        // ── WHY THERE IS NO RETIRED-VICTIM HANDLER HERE (D-2.5) ──────────────────────────
+        //
+        // R27bis asks both kill-feed consumers to handle the retired path. HudScreen does.
+        // THIS ONE MUST NOT, and the reason is a fact about the content rather than a
+        // preference: the only categories this director scores are Player and BaseObject, and
+        // EVERY prefab in both carries `destroyOnDeath: 0` — the disabled-repairable pattern.
+        // Generator, BaseTurret, ForceField, ForceField_Large, InventoryStation,
+        // PulseSensorMast, VehicleStation and Player all stay in the world at 0 hp, so none of
+        // them ever unbinds, none of them ever gets a tombstone, and a retired handler here
+        // could not be reached by anything. `destroyOnDeath: 1` belongs to deployables,
+        // vehicles, the drone and the sandbox dummy — none of which this director scores.
+        //
+        // Writing it anyway cost something real: the two GameEvents subscription lines took
+        // this file from 16 to 18 SIM004 findings and REGRESSED the Roslyn ratchet, which is a
+        // gate a bundle may not raise. So the dead handler was removed rather than the budget,
+        // and MatchDirectorRetiredScoringTests pins the premise — if a future prefab flips a
+        // Player or BaseObject to destroyOnDeath: 1, that test fails and says that objective
+        // credit for it now needs a consumer, and that the consumer may not be a new static
+        // GameEvents subscription in a simulation-classified file (SIM004: "raise it on the
+        // world instead").
+
         void OnPlayerSpawned(GameObject player)
         {
             if (!MatchAuthority.IsAuthority || _started || !autoStart) return;

@@ -272,6 +272,7 @@ namespace Tarsiege
             BuildPips();
 
             GameEvents.ObjectDestroyed += OnObjectDestroyed;
+            GameEvents.ObjectDestroyedRetired += OnObjectDestroyedRetired;
             GameEvents.PlayerSpawned += OnPlayerSpawnedHud;
             GameEvents.MatchEnded += OnMatchEndedHud;
             GameEvents.PowerChanged += OnPowerChanged;
@@ -289,6 +290,7 @@ namespace Tarsiege
         public void Dispose()
         {
             GameEvents.ObjectDestroyed -= OnObjectDestroyed;
+            GameEvents.ObjectDestroyedRetired -= OnObjectDestroyedRetired;
             GameEvents.PlayerSpawned -= OnPlayerSpawnedHud;
             GameEvents.MatchEnded -= OnMatchEndedHud;
             GameEvents.PowerChanged -= OnPowerChanged;
@@ -1107,6 +1109,44 @@ namespace Tarsiege
                     : "DESTROYED";
                 _deathOverlay.style.display = DisplayStyle.Flex;
             }
+        }
+
+        /// <summary>
+        /// The victim is already gone (R27 §2(b)). Same feed line, sourced from the tombstone.
+        ///
+        /// <para>Deliberately NOT folded into <see cref="OnObjectDestroyed"/> with a null check:
+        /// that method returns on <c>victim == null</c>, and teaching one null to mean two
+        /// different things is the conflation this project keeps splitting. What it cannot do is
+        /// the LOCAL-PLAYER branch — a retired victim has no <c>PlayerAvatar</c> to compare
+        /// against, so there is no death overlay here. That is correct rather than missing: the
+        /// local player's own body is despawned by respawn, not by the commit drain, and it
+        /// still arrives on the live path.</para>
+        /// </summary>
+        void OnObjectDestroyedRetired(RetiredEntity victim, DamageInfo info)
+        {
+            string victimName = string.IsNullOrEmpty(victim.DisplayName)
+                ? "Something" : victim.DisplayName;
+
+            string killerName = null;
+            if (!info.selfInflicted && info.source != null)
+            {
+                var killer = info.source.GetComponentInParent<Health>();
+                if (killer != null)
+                {
+                    var local = LocalPlayerContext.Avatar;
+                    killerName = local != null &&
+                        info.source.GetComponentInParent<PlayerAvatar>() == local
+                        ? "You" : killer.displayName;
+                }
+            }
+
+            string line;
+            if (killerName != null) line = killerName + " » " + victimName;
+            else if (info.selfInflicted && victim.Category == HealthCategory.Player)
+                line = victimName + " died";
+            else line = victimName + " destroyed";
+
+            AddFeedLine(line, killerName == "You");
         }
 
         // Identical notifications inside this window are one event stuttering

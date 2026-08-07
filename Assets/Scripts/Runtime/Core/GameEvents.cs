@@ -38,6 +38,7 @@ namespace Tarsiege
         static void ResetStatics()
         {
             ObjectDestroyed = null;
+            ObjectDestroyedRetired = null;
             PowerChanged = null;
             PlayerSpawned = null;
             Notification = null;
@@ -88,6 +89,30 @@ namespace Tarsiege
         {
             RequireOutsideSimulationTick();
             ObjectDestroyed?.Invoke(victim, info);
+        }
+
+        /// <summary>
+        /// The victim was destroyed and is ALREADY GONE — the commit drain arrived after the
+        /// removal, which R27 §1 ruled is the designed case rather than a fault.
+        ///
+        /// <para>A SEPARATE CHANNEL, not a null <c>Health</c> on the existing one. Both kill-feed
+        /// consumers <c>return</c> on <c>victim == null</c> and would have to be taught to
+        /// distinguish "no victim" from "a victim I can describe but not point at" — and a null
+        /// that means two different things is exactly the conflation this project keeps
+        /// splitting. Subscribers that only care about live victims need no change at all.</para>
+        ///
+        /// <para><b>EVERY FIELD OF <paramref name="victim"/> COMES FROM THE TOMBSTONE CACHED AT
+        /// UNBIND, NEVER FROM A WIRE PAYLOAD</b> (R27bis boundary). The payload's team field is
+        /// the ATTACKER's, and R27 §2 rejected adding the victim's own display data to the
+        /// protocol — so if this data did not survive locally, it does not exist.</para>
+        /// </summary>
+        [field: SimField(SimFieldClass.Presentation)]
+        public static event Action<RetiredEntity, DamageInfo> ObjectDestroyedRetired;
+
+        public static void RaiseObjectDestroyedRetired(in RetiredEntity victim, DamageInfo info)
+        {
+            RequireOutsideSimulationTick();
+            ObjectDestroyedRetired?.Invoke(victim, info);
         }
 
         public static void RaisePowerChanged(Team team, bool powered)
