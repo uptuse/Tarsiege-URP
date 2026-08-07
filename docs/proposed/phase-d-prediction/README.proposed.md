@@ -29,6 +29,43 @@ The split exists for the same reason B2-2's does: everything here is determinist
 checkable. If the reconciliation rule is wrong, it is wrong in a file that can be unit-tested in
 EditMode without a scene, a physics step or a socket.
 
+> **MANIFEST CORRECTED 2026-08-06 — R25 §6.5** (`docs/proposed/phase-d-pre/CHARTER.md`, the
+> binding D-phase charter and the resume point for every D executor).
+>
+> **The 5 files that exist survive as REVIEW INPUT, none as-is.** Each is rewritten against the
+> landed tree before its bundle (charter §2): `PredicateQuantizer` — verify bit-agreement
+> against the landed `StateHashBuilder.AppendQuantized`, promoted to Simulation only in D-3 as
+> designed; `OwnerPredictionTuning` — design intact, the attachment quantum stays
+> **required-and-unset** until the B2-2 artifact exists; `OwnerPredictionHistory` — re-anchor
+> against the landed command queue and §C2 constants; `OwnerCorrection` — **must be rewritten
+> to the post-R19 state-struct discipline** (literal `ByteSize`, declared header framing,
+> `state_struct`/`state_array` rows, golden vectors at its bump); it predates the layout-clause
+> widening entirely; `CorrectionPolicy` — must consume C5's `DeathTick`/`DespawnCommitTick`
+> semantics and emit §C13 codes from D-0's registry.
+>
+> **The 3 files below that DO NOT EXIST are REDESIGNED, not recreated:**
+>
+> | File | Disposition |
+> |---|---|
+> | `ReplayEventGate.cs.proposed` | **Premise FALSIFIED.** C4's `CommittedEventLog` + C5's frontier-gated `Promote` **are** the layer × execution-mode emission rules — landed and load-bearing. The redesign is the **phantom-kill-feed eviction mechanism**, which **landed in D-pre** (`CommittedEventLog.EvictPendingAfter`, argued in `docs/proposed/phase-d-pre/EVICTION_NOTE.md`). Nothing further is owed here. |
+> | `ReconciliationPlan.cs.proposed` | **Redesigned** against the landed host/rollback seams. Owner: D-3. It is the caller of the eviction mechanism above. |
+> | `RemoteSnapshotBuffer.cs.proposed` | **Reassigned to D-6** — it had no owning bundle, and D-6's baseline/state channel is its natural home. **Not built before then.** |
+>
+> ⚠ **`INTEGRATION.md` IS SUPERSEDED AND WAS NEVER IN THIS PACKAGE.** The five sibling links
+> below (`[INTEGRATION.md](INTEGRATION.md)` §3/§5/§6/§7) are **broken today** and always were —
+> the only file of that name is `docs/proposed/sol-b2-prediction/INTEGRATION.md`, a different
+> package. So this correction records **supersession of INTENT, not an edit in place.** The
+> nine-decision consumption gate it described was a monolith designed before the ledger
+> discipline existed; C5 proved the leaner mechanism catches what document review misses (the
+> impossible pre-declaration in ledger entry 2, the salt collision, the ordinal contradiction).
+> **Superseded by: the charter + per-bundle proposals ending in pre-declared atom lists + a
+> per-bundle FINGERPRINT_LEDGER + per-bundle adversarial review.** Every nine-decision citation
+> in this README points there now.
+>
+> **Line anchors in this package are STALE and are regenerated per-file at modernization time**
+> (charter §6.6), never in a standalone sweep — the C5 lesson: regenerate at landing, because a
+> sweep goes stale again before it is used.
+
 | File | Target path | Purpose |
 |---|---|---|
 | `PredicateQuantizer.cs.proposed` | `Assets/Scripts/Simulation/PredicateQuantizer.cs` | Rounding that agrees bit-for-bit with `StateHashBuilder.AppendQuantized` and with B2-2's grid |
@@ -170,3 +207,18 @@ candidate resolutions are in [`INTEGRATION.md`](INTEGRATION.md) §7.1.
 4. Take protocol lane slot 3 (§5 of the execution map) and apply `INTEGRATION.md` §5 as one change.
 5. Run both §C9 gates and the G6 MCP template. Neither gate covers `Assets/Tests/**`, so the test
    candidates can land first and independently.
+
+---
+
+## Line anchors — REGENERATED PER-FILE AT MODERNIZATION TIME (R25 §6.6, 2026-08-06)
+
+Every `file.cs:NN` anchor in this package is **stale** and must be re-derived against the
+landed tree by the executor who modernizes that file — **not** by a standalone anchor sweep.
+
+This is a ruling, not a preference. The C5 lesson is that a sweep goes stale again before it
+is used: anchors drift on every unrelated edit to the file they point into, so a batch
+regeneration is accurate only until the next commit and then quietly wrong in a way that reads
+as authoritative. Regenerating at landing costs the same total effort and is correct at the
+one moment it is consumed.
+
+Charter: `docs/proposed/phase-d-pre/CHARTER.md` §6.6.

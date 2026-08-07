@@ -1070,6 +1070,35 @@ One holder at a time (§G2). Each row is exactly one `protocol-history.tsv` appe
 > `RngStream.WeaponSpread`, so a v5 peer and a v6 peer compute different combat outcomes with
 > no surface line to prove it — the history note is the only record.
 
+> **Renumbered again, and CORRECTED, 2026-08-06 (R25 §6.2 — the D-phase charter,
+> `docs/proposed/phase-d-pre/CHARTER.md`).** Version 6 was consumed by the C5 bundle freeze
+> (protocol-history row 6, staged by `apply-v6-history.sh`). **The TRUE figures are:**
+>
+> | Bundle | TRUE version |
+> |---|---|
+> | D-0 | **7 → 8** |
+> | D-1 | **8 → 9** |
+> | D-3 | **9 → 10** |
+> | D-4 | **conditional — see below** |
+> | D-6 | **next free after D-4's resolution** |
+> | D-5 | follows D-6 |
+> | D-9 | **13 → 14** at the table's own spacing |
+>
+> **D-4's conditional-skip rule:** its scope is reviewed FIRST. v2 shipped the stream
+> discriminator and C5 spent the event machinery; **if nothing survives that review, the slot
+> is SKIPPED — reserved and unspent — and D-6 takes the next number. A skipped slot is
+> RECORDED, never renumbered**, for the same reason the rows below are never renumbered.
+>
+> ⚠ **THE THIRD NOTE ABOVE, AND THE v6 HISTORY ROW ITSELF, PRINT THE ONE-BEHIND FIGURE**
+> ("D-0 6→7"). They were consistently wrong together, and the error passed through a freeze
+> review. **`protocol-history.tsv` is append-only: row 6 stands as written and is not
+> corrected.** This note is the correction. **Executors trust THIS note over the third
+> annotation, over the row's note text, and over the table's own numbers.**
+>
+> The general lesson, which is why the figure drifted at all: a slot reservation is a
+> forecast, not a booking, and every bundle that spends a version silently ages every
+> annotation that counted forward from an older one.
+
 | Slot | Bundle | Version | What moves the surface |
 |:-:|---|:-:|---|
 | 1 | **D-0** | 3 → 4 | `SimDiagnosticCode` — a protocol-visible enum |
@@ -1101,6 +1130,18 @@ Recorded, not fixed. Nothing in `Assets`, `Tools`, `Artifacts` or `.github` was 
    Acceptable for an unpredicted B1 run; unsurvivable once reconciliation exists. **Owner: D-1.**
 2. **`SimulationEventKey` cannot safely deduplicate.** No event type, no server-stream discriminator
    (`SimulationCapabilities.cs:140-178`). Detail in D-4. **Owner: D-4.**
+   > **OBSOLETE — annotated in place 2026-08-06 (R25 §6.3), per this map's own "trust the
+   > annotated table" convention; the item is NOT deleted, because the record of what was open
+   > is the reason the fix is trusted.** Every item here LANDED: the event-type ambiguity and
+   > the server-stream discriminator shipped in **v2** (`SimulationEventKeys.cs` —
+   > `SimulationEventStream`, the tagged `ActionStreamId`, and the per-(source, tick, stream,
+   > sequence) ordinal allocator that removed the per-type-counter trap); the dedup structure
+   > itself is **C4**'s `CommittedEventLog` (bucketed keys, payload digests, key-conflict
+   > reported rather than suppressed); and **C5** spent the machinery on real emitters. The one
+   > thing still open in this area is NOT a key defect — it is that pending events were never
+   > evicted over a rolled-back range, which **D-pre closed**
+   > (`docs/proposed/phase-d-pre/EVICTION_NOTE.md`).
+
 3. **A2-006's surface does not cover `SimulationConfig`.** The surface is "every compile-time constant
    in `Assets/Scripts/Simulation`, every protocol-visible enum member, and `PlayerMovementState`'s
    field layout" plus the network-message table. `SimulationConfig` (`SimulationPrimitives.cs:187-212`)
@@ -1108,6 +1149,15 @@ Recorded, not fixed. Nothing in `Assets`, `Tools`, `Artifacts` or `.github` was 
    bump.** Several bundles here deliberately park tuning values there specifically to stay lane-free —
    which is either a sound design or a hole, depending on a decision only the A2 owner should make.
    **Raise with Codex before D-2 lands.**
+   > **OBSOLETE — annotated in place 2026-08-06 (R25 §6.3).** Closed, and the premise
+   > underneath it was formally repudiated rather than merely overtaken: the **row-1
+   > restatement text in `protocol-history.tsv`** put `SimulationConfig`'s instance-field
+   > layout INTO the surface, so the "SimulationConfig instance fields are lane-free" premise
+   > this item and §6.3's own reasoning rested on is dead. Setting an existing field's value
+   > is still lane-free; **growing the struct is not, and now spends a version.** Any bundle
+   > that planned to park tuning on `SimulationConfig` (D-2 was the named example) needs a
+   > slot. See the fourth annotation in §5 for the TRUE version figures.
+
 4. **Command pacing is wall-clock.** `NetworkPlayerOwnership.Update` paces on
    `Time.realtimeSinceStartupAsDouble` (`:158`, `:174`), not the network tick. **Owner: D-2.**
 5. **There is no match-level tick-overrun signal.** Every `tick_overrun` record in the B1 evidence

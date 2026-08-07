@@ -328,3 +328,18 @@ In every case B2-2 discharges its edge by producing a **decision with the eviden
 `attached_flip_count == 0` across the entire ε sweep would be the cheapest outcome of all: the
 branch is robust, and D-3 skips the mitigation with a measurement behind the decision rather than an
 assumption.
+
+---
+
+## Line anchors — REGENERATED PER-FILE AT MODERNIZATION TIME (R25 §6.6, 2026-08-06)
+
+Every `file.cs:NN` anchor in this package is **stale** and must be re-derived against the
+landed tree by the executor who modernizes that file — **not** by a standalone anchor sweep.
+
+This is a ruling, not a preference. The C5 lesson is that a sweep goes stale again before it
+is used: anchors drift on every unrelated edit to the file they point into, so a batch
+regeneration is accurate only until the next commit and then quietly wrong in a way that reads
+as authoritative. Regenerating at landing costs the same total effort and is correct at the
+one moment it is consumed.
+
+Charter: `docs/proposed/phase-d-pre/CHARTER.md` §6.6.

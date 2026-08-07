@@ -146,7 +146,18 @@ instance `Tarsiege-URP@47449e40`.
 3. Freeze the C2/C3/C4 simulation surface, then consciously bump the protocol and regenerate A2-006
    goldens/history. Do not bless the current fingerprint early.
 4. `StructureShatter` hardening through Unity MCP and focused tests.
-5. C5 then C6; B2/D prediction only after the aggregate and experiment gates.
+5. **C6 analyzer graduation follows C5 on its own schedule; the divergence-harness half is a
+   precondition for D-3's evidence, built with or immediately before D-3; B2-2 runs before and
+   independently of D-3 per map §7; D-0/D-1 (diagnostics, ingress) are not gated on C6 at all —
+   they contain no prediction.**
+   *(Rewritten 2026-08-06 per R25 §1 — `docs/proposed/phase-d-pre/CHARTER.md`. The previous
+   text read "C5 then C6; B2/D prediction only after the aggregate and experiment gates",
+   which reads as "all B2/D waits for C6" and contradicted the demo-path re-sequencing —
+   already the user's standing direction, and already carrying the divergence-harness half of
+   C6 with prediction. The ruling: the demo-path text governs; this one edit reconciles the
+   board, the map and the re-sequencing without touching the other two. B2-2 is an EXPERIMENT,
+   not a prediction bundle — it produces the number line 107 forbids any worker to choose
+   without, so it is an input to the experiment gate, not gated by it.)*
 6. E/F/G runtime integration, real native/scale evidence, server-strip zero, and final adversarial audit.
 7. **6101 shape completeness: hash collider shape params before the content hash gates connections.**
    Manifest row 6101 (landed 2026-08-05) pins which colliders exist, their class, and their

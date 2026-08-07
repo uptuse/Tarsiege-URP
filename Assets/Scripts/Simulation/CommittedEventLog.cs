@@ -511,6 +511,103 @@ namespace Tarsiege.Simulation
             return promoted;
         }
 
+        // ------------------------------------------------------------------ eviction
+
+        /// <summary>
+        /// D-pre: drop every PENDING event caused by a tick a rollback has discarded, and
+        /// release its dedup key. Returns the number evicted.
+        ///
+        /// <para><b>The defect this closes.</b> <see cref="Promote"/> is purely time-gated,
+        /// and this log is deliberately NOT captured/restored (see "Why Presentation, not
+        /// SimState" above). So a rollback that discards a predicted death leaves the
+        /// <c>ObjectDestroyed</c> it already recorded sitting pending; the frontier passes
+        /// its tick and it promotes, and the kill feed fires for a death that did not
+        /// happen. Latent while the only authority is a server that never predicts; live the
+        /// moment D-3 lands prediction. Argued in
+        /// docs/proposed/phase-d-pre/EVICTION_NOTE.md, per charter §2.</para>
+        ///
+        /// <para><b>THE KEY MUST GO WITH THE EVENT, and that is the whole subtlety.</b>
+        /// <see cref="Record"/> registers the key BEFORE queueing, and
+        /// <c>TryRegisterKey</c> suppresses any later event with the same key, type and
+        /// digest — correct for retransmission and replay. If eviction dropped the pending
+        /// event and left the key, the replay that re-runs the corrected tick would
+        /// re-record the event, the log would call it a duplicate, and it would never
+        /// promote AT ALL: the mispredicted line fixed by silencing the real one, with no
+        /// error and no counter. Both halves happen here, and the fixture asserts both.</para>
+        ///
+        /// <para><b>Ready events are untouched, on purpose.</b> A promoted event is at or
+        /// behind the frontier, and a rollback never targets a tick before the frontier —
+        /// the same invariant <c>DeathCommitment.CanCommitDespawn</c> rests on. Evicting
+        /// ready events would be un-committing history, which is
+        /// <see cref="ResetToBaseline"/>'s job and says so in its name. The frontier is not
+        /// moved either: this is about what is PENDING, not what is acknowledged.</para>
+        /// </summary>
+        /// <param name="restoreTick">
+        /// The rollback's restore tick. Events keyed STRICTLY AFTER it are evicted; an event
+        /// keyed AT it was caused by a tick the rollback keeps, so it stays.
+        /// </param>
+        public int EvictPendingAfter(SimTick restoreTick)
+        {
+            int write = 0;
+            int evicted = 0;
+            for (int read = 0; read < _pendingCount; read++)
+            {
+                SimulationEvent pending = _pending[read];
+                if (pending.Key.Tick.Value <= restoreTick.Value)
+                {
+                    // Order-preserving compaction, the same shape Promote uses: the
+                    // survivors keep their relative order, so the next Promote sees the
+                    // sequence it would have seen had nothing been evicted.
+                    _pending[write++] = pending;
+                    continue;
+                }
+
+                ReleaseKey(pending.Key);
+                evicted++;
+            }
+
+            for (int i = write; i < _pendingCount; i++) _pending[i] = default;
+            _pendingCount = write;
+            return evicted;
+        }
+
+        /// <summary>
+        /// Remove one key from its tick bucket. Compacts the bucket rather than leaving a
+        /// hole: <c>TryRegisterKey</c> scans <c>bucket.Count</c> entries linearly, so a hole
+        /// would either be re-matched as a live key or silently shrink the bucket's usable
+        /// capacity depending on how the next writer counted.
+        /// </summary>
+        void ReleaseKey(in SimulationEventKey key)
+        {
+            ref TickBucket bucket = ref _buckets[(int)(key.Tick.Value % (ulong)_buckets.Length)];
+            if (!bucket.Occupied || bucket.Tick != key.Tick) return;
+
+            for (int i = 0; i < bucket.Count; i++)
+            {
+                ref KeyEntry entry = ref bucket.Entries[i];
+                if (entry.Source != key.Source.Value ||
+                    entry.ActionSequence != key.ActionSequence ||
+                    entry.Ordinal != key.PerActionOrdinal)
+                    continue;
+
+                for (int j = i; j < bucket.Count - 1; j++)
+                    bucket.Entries[j] = bucket.Entries[j + 1];
+                bucket.Entries[bucket.Count - 1] = default;
+                bucket.Count--;
+                _retainedKeyCount--;
+                // The same meaning the trim path gives this metric: a key stopped being
+                // remembered. Reused rather than adding a member — SimulationEventMetrics is
+                // protocol-visible and append-only, and D-pre spends zero atoms.
+                Count(SimulationEventMetrics.KeysTrimmed, 1);
+                if (bucket.Count == 0)
+                {
+                    bucket.Occupied = false;
+                    bucket.Tick = default;
+                }
+                return;
+            }
+        }
+
         // ---------------------------------------------------------------------- drain
 
         /// <summary>

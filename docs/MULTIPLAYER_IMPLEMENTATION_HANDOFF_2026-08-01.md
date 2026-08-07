@@ -1896,6 +1896,61 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### D-PRE LANDED; THE CHARTER IS THE RESUME POINT (2026-08-06, twentieth pass)
+
+**If you are resuming from this document, start at
+[`docs/proposed/phase-d-pre/CHARTER.md`](proposed/phase-d-pre/CHARTER.md) (R25, binding).**
+That ruling — not this handoff, not the board, not the execution map — is the D-phase resume
+point, and it settles the sequencing contradiction, the package disposition, the bundle
+structure and the TRUE version map in one place. C5 is CLOSED at protocol v6 (`cde210d`);
+**the next free version is 7**, and D-pre spent none of it.
+
+*What D-pre landed (charter §5 preconditions 1 and 7; precondition 6 — the F17 pair — was
+implemented, measured, and WITHDRAWN at the two-attempt tripwire):*
+
+- **The F17 pair: WITHDRAWN, re-dispositioned to ride D-3** (coordinator correction,
+  2026-08-06 — the paragraph that stood here described the pair as landed; it is not, and the
+  tree's runtime files are byte-identical to `4f50788`). Two findings from the attempt, worth
+  more than the change: **(A) the dormant frontier was load-bearing** —
+  `DeathStateCommitSystem` reads `ConfirmationFrontier.LastAcknowledgedTick`, which is 0
+  forever in an offline server session, so no despawn ever committed (measured:
+  `deathTick=9 commitTick=0 committed=0`); this CORRECTS the C5 M4 ledger claim that
+  `DespawnCommitTick` was inert only because every bound Health answers
+  `death.policy_keeps_entity`. **(B) making commits fire regresses vehicle respawn** —
+  `ClearDeath` refuses and stations revive rather than re-spawn (5 `VehicleRespawnPlayModeTests`
+  red, not blessed, reverted). The F17 enumeration is also incomplete: scene vehicles are
+  `destroyOnDeath = true` and never enter the lifecycle service. Charter §5 precondition 4
+  ("DespawnCommitTick vs the correction gates → D-3") already owns exactly this coupling;
+  the F17 pair moves there with it, and any future attempt needs a scene-authored-despawn
+  plan before deleting the line.
+- **The phantom-kill-feed eviction mechanism** (§2, and the redesign that replaces
+  `ReplayEventGate` — whose premise was falsified because the landed log + frontier-gated
+  `Promote` ARE the layer × mode rules). `CommittedEventLog.EvictPendingAfter` is composed INTO
+  the landed log; no parallel ledger. The choice is argued first in
+  [`EVICTION_NOTE.md`](proposed/phase-d-pre/EVICTION_NOTE.md), which also records
+  authority-only recording as the rejected alternative and why it is the correct fallback.
+- **F20**, §2.1's owed `damageModifier` restore test, never written until now.
+- **The six §6 doc edits**, including board queue item 5 rewritten to §1's exact sentence.
+
+***THE SUBTLETY THAT MADE THE EVICTION WORTH A NOTE BEFORE CODE.*** Dropping the pending event
+is the easy half. `Record` registers the dedup key BEFORE queueing, so an eviction that leaves
+the key makes the corrected replay's re-recorded event look like a retransmission: suppressed
+as a duplicate, **never promoted at all**. The mispredicted kill-feed line would be "fixed" by
+silencing the real one — no error, no counter, one missing kill. Eviction therefore releases
+the key too, and `ALegitimateReRecordAfterEvictionStillPromotes` is the assertion that fails
+against the naive implementation. A fixture that asserted only "the phantom never promotes"
+would pass against the broken version.
+
+*Gates.* Fingerprint **`f6927221b994d563` — UNMOVED**, `--print-surface` diff empty: **zero
+atoms**, as charter §3 requires (the eviction method and the despawn execution are both
+method-level, and a method is not a surface atom — measured after each, not assumed). **All
+eight A2 rules ZERO** — there is no deferral now, so a single atom would have failed the gate
+outright. Ratchet: the same 2 pre-existing findings, no third. EditMode **537 / 506 / 30 / 1**
+(+10 tests, +10 passed), PlayMode unmoved; both red sets byte-identical.
+
+*Process note, held to after last stretch's lock collision:* every Unity invocation this
+stretch was serial — never a build and a suite at once.
+
 ### PROTOCOL v6 FROZEN — C5 CLOSES; post-freeze obligations discharged (2026-08-06, nineteenth pass)
 
 **The bundle is done and the gate is clean.** `cde210d`; `protocol-history.tsv` row 6;
@@ -1976,6 +2031,14 @@ new red shipped, none blessed**.
 set (step 5 / hash items 7-8, C6 analyzer, StructureShatter, E/F/G) is unchanged.
 
 ### C5 MILESTONES 6 + 7 LANDED; v6 STAGED, NOT APPENDED (2026-08-06, eighteenth pass)
+
+> **CORRECTION 2026-08-06:** **v6 was APPENDED** at `cde210d` — `protocol-history.tsv` row 6,
+> fingerprint `f6927221b994d563`, golden sha `aa7a81e2…9b97ddb0`, all eight A2 rules ZERO. This
+> pass's title and its closing "DO NOT run the apply path" instruction were true when written
+> and are false now; anybody resuming from this pass alone would re-stage a completed ritual.
+> See the freeze record (nineteenth pass) and `docs/proposed/phase-d-pre/CHARTER.md`.
+> *Appended, not rewritten — the mine-fatal correction precedent: a pass records what was
+> known at the time, and editing it destroys the evidence that the knowledge moved.*
 
 **The bundle is code-complete and the v6 ritual is written, reviewed-shaped and refusing.**
 Nothing under `Tools/boundary/a2/` was touched: goldens and `protocol-history.tsv` are

@@ -23,6 +23,7 @@ namespace Tarsiege.Tests
         public void TearDown()
         {
             if (_owner != null) Object.DestroyImmediate(_owner);
+            if (_second != null) Object.DestroyImmediate(_second);
         }
 
         Health Create(float max = 150f)
@@ -279,6 +280,75 @@ namespace Tarsiege.Tests
             health.Repair(health.maxHealth);
             Assert.That(health.DeathTick.Value, Is.EqualTo(30UL),
                 "a committed despawn is not revivable; that refusal lives in DeathCommitment");
+        }
+
+        /// <summary>
+        /// D-pre — F20, MIGRATION_PLAN §2.1's owed test, never written until now.
+        ///
+        /// <para><b>The finding.</b> <c>Health.damageModifier</c> is a
+        /// <c>Func&lt;DamageInfo, DamageInfo&gt;</c> — a DELEGATE field, and therefore not
+        /// capturable. §2.1 gives two options: (a) classify it <c>SimConfig</c> and assert it
+        /// is rebound identically on restore, or (b) replace it with an explicit ordered
+        /// modifier list with stable IDs. **(b) is correct and is Phase F scope**; §2.1 says
+        /// C5 must record (a) *with a test that asserts the delegate is non-null after
+        /// restore whenever it was non-null at capture*. That test is this one.</para>
+        ///
+        /// <para><b>What it protects.</b> The only producer today is the shield pack. If a
+        /// restore silently dropped the delegate, a shielded player would keep every visible
+        /// sign of the shield and quietly take full damage after any rollback — a divergence
+        /// with no proximate cause, on the one component whose whole job is to change the
+        /// number. The delegate is classified <c>DerivedCache</c>, which is exactly why the
+        /// state round-trip cannot carry it and why the property has to be asserted about the
+        /// COMPONENT rather than about the struct.</para>
+        /// </summary>
+        [Test]
+        public void TheDamageModifierDelegateSurvivesACaptureRestoreRoundTrip()
+        {
+            Health health = Create(200f);
+            var adapter = new HealthStateAdapter(health);
+
+            // Non-null at capture, and DOING something — a modifier that is installed but
+            // has no effect would let a broken restore pass unnoticed.
+            health.damageModifier = info => { info.amount *= 0.5f; return info; };
+            Assert.That(health.damageModifier, Is.Not.Null);
+
+            byte[] captured = adapter.Capture();
+            Assert.That(captured.Length, Is.EqualTo(HealthStateCodec.ByteSize));
+
+            adapter.Restore(captured);
+
+            // THE ASSERTION §2.1 ASKED FOR: non-null at capture => non-null after restore.
+            Assert.That(health.damageModifier, Is.Not.Null,
+                "F20: the shield modifier was dropped by a state restore — a shielded player " +
+                "would keep every visible sign of the shield and take full damage");
+
+            // And it still MODIFIES. Proven through the shipping damage path rather than by
+            // inspecting the field, because "non-null" and "still the right function" are
+            // different claims.
+            health.destroyOnDeath = false;
+            float before = health.Current;
+            health.ApplyDamage(new DamageInfo { amount = 100f });
+            Assert.That(health.Current, Is.EqualTo(before - 50f).Within(0.001f),
+                "the restored delegate must still halve the damage");
+
+            // The negative half, stated so the property is not vacuous: a Health that never
+            // had a modifier does not acquire one across a restore.
+            Health bare = CreateSecond();
+            var bareAdapter = new HealthStateAdapter(bare);
+            Assert.That(bare.damageModifier, Is.Null);
+            bareAdapter.Restore(bareAdapter.Capture());
+            Assert.That(bare.damageModifier, Is.Null);
+        }
+
+        GameObject _second;
+
+        Health CreateSecond(float max = 100f)
+        {
+            _second = new GameObject("C5HealthDeathRigB");
+            Health health = _second.AddComponent<Health>();
+            health.maxHealth = max;
+            health.SetHealth(max);
+            return health;
         }
 
         [Test]
