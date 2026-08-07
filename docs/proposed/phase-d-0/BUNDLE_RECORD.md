@@ -109,3 +109,14 @@ unstamped pin does **not** compare against the sentinel string (it checks the va
 because the v6 stamping pass replaced the sentinel globally and destroyed the check it was
 meant to protect; a copy stamped with `sed s/__SET_AT_REVIEW__/<sha>/g` here has a
 byte-identical guard block.
+
+## Post-append record — the eaten word (2026-08-06, coordinator)
+
+The v7 apply run emitted `line 250: planned: command not found`: the note string is
+double-quoted, and the one backtick pair in it (`planned`) executed as command
+substitution — history row 7 reads "gains two  rows" where "gains two `planned` rows was
+reviewed. An UNDERclaim with meaning intact; every figure in the row verified correct.
+The row is append-only and stands as written, per the same doctrine as every prior row.
+Template lesson for v8+ (joins the nit-b/nit-c notes): note strings must never contain
+backticks while double-quoted — single-quote the printf format, or write the note via a
+quoted heredoc. The other ten backticks in the script are in comments and harmless.
