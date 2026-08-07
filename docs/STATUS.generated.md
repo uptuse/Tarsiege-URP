@@ -5,7 +5,7 @@
      Sequence and gates live in docs/MULTIPLAYER_PLAN.md.
      This file is the only place volatile status is recorded. -->
 
-**Commit:** `5adcbd5` (working tree dirty)
+**Commit:** `3371526` (working tree dirty)
 **Unity:** 6000.5.3f1
 
 ## Multiplayer packages

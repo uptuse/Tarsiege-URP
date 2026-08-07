@@ -415,6 +415,90 @@ def load_runs(root: Path) -> list[dict[str, Any]]:
     return runs
 
 
+def unexplained_hits(shots: list[dict[str, Any]],
+                     hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The hits no shot of this client's can account for.
+
+    THE DEFECT THIS REPLACES. The predicate here used to be ``hit.seq in {shot.seq}`` — a
+    set membership over one id space. Both events stamp the SAME field,
+    ``NetworkPlayerOwnership._lastServerCommandSequence``, but at DIFFERENT INSTANTS:
+    ``b1_shot_fired`` at the fire call, ``b1_target_hit`` when the damage resolves. For a
+    hitscan weapon those instants are the same tick, so the two sequences are equal and the
+    membership test was true by construction. For a PROJECTILE the impact is a flight later
+    and the shooter's command stream has moved on, so the hit carries a sequence that no
+    shot ever carried.
+
+    Measured, not assumed. Every orphan in every archive is a Spinfusor round at exactly
+    +21 ticks (0.35 s, the 30 m disc flight) — 8 of 48 in the v9 matrix runs, 5 of 25 in the
+    v8 D-1 run — and every Chaingun hit matches its shot's sequence exactly. The scenario
+    was Chaingun-only until D-1 put a projectile in it (`multiplayer-b1-final-*` archives:
+    244 shots, all Chaingun, zero orphans), which is why the check passed for four
+    generations of matrix and then failed on every well-formed run afterwards.
+
+    ``seq`` IS NOT REDEFINED, deliberately. Its confirm-time meaning is what
+    ``hit_confirm_latency_ms`` measures — it joins ``hit_confirmed.seq`` against the
+    client's own ``command_sent`` — so re-stamping it with the launch sequence would fold
+    disc flight time into a network-latency number. One field, two consumers; the consumer
+    that was wrong about it is this one.
+
+    THE PROPERTY, unchanged in force: *every hit is explained by a distinct earlier shot of
+    the same client's*. An injective map hit -> shot where either
+
+      * ``hit.seq == shot.seq`` — the damage resolved inside the fire call. NO time
+        ordering is imposed on this arm: the trace records the hit BEFORE the shot for
+        hitscan (40.6402 vs 40.6418 s at `d-1-b1-switch/runs/clean-20-01`), because damage
+        is applied inside `Fire` and the fired-event is raised after it; or
+      * ``shot.seq < hit.seq and shot.t <= hit.t`` — a delayed impact, strictly later than
+        its launch in BOTH the command stream and wall time.
+
+    No window, no tolerance, no per-weapon table: nothing here can be widened to admit a
+    hit. Surplus hits, a hit before any shot, a hit below every unconsumed shot's sequence,
+    and any hit at all from a client that never fired are all still violations — the
+    fabrications the old predicate caught, it still catches.
+    """
+    remaining = [(number(shot.get("t"), "b1_shot_fired.t"), int(shot["seq"]))
+                 for shot in shots if isinstance(shot.get("seq"), int)]
+    if len(remaining) != len(shots):
+        # A shot with no integer sequence cannot explain anything, and silently dropping it
+        # would let a malformed trace weaken the check.
+        return list(hits)
+
+    consumed = [False] * len(remaining)
+    pending: list[dict[str, Any]] = []
+
+    # Pass 1: the exact arm, run to completion FIRST. A delayed hit that greedily took an
+    # exactly-matching shot would strand the hit that shot actually explains.
+    for hit in hits:
+        if not isinstance(hit.get("seq"), int):
+            pending.append(hit)
+            continue
+        sequence = int(hit["seq"])
+        index = next((i for i, (_, shot_sequence) in enumerate(remaining)
+                      if not consumed[i] and shot_sequence == sequence), None)
+        if index is None:
+            pending.append(hit)
+        else:
+            consumed[index] = True
+
+    # Pass 2: delayed impacts, oldest eligible shot first. Projectiles land in launch order,
+    # so FIFO is the attribution their flight already implies.
+    unexplained: list[dict[str, Any]] = []
+    for hit in sorted(pending, key=lambda event: number(event.get("t"), "b1_target_hit.t")):
+        if not isinstance(hit.get("seq"), int):
+            unexplained.append(hit)
+            continue
+        sequence = int(hit["seq"])
+        time = number(hit.get("t"), "b1_target_hit.t")
+        index = next((i for i, (shot_time, shot_sequence) in enumerate(remaining)
+                      if not consumed[i] and shot_sequence < sequence and shot_time <= time),
+                     None)
+        if index is None:
+            unexplained.append(hit)
+        else:
+            consumed[index] = True
+    return unexplained
+
+
 def scenario_integrity(run: dict[str, Any]) -> tuple[bool, list[str]]:
     server = run["server"]
     violations: list[str] = []
@@ -426,12 +510,11 @@ def scenario_integrity(run: dict[str, Any]) -> tuple[bool, list[str]]:
     if by_event(server, "b1_phase_regression_rejected"):
         violations.append("phase_regression_rejected")
 
-    shot_sequences: dict[int, set[int]] = defaultdict(set)
+    shots_by_client: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for event in by_event(server, "b1_shot_fired"):
         index = event.get("client_index")
-        sequence = event.get("seq")
-        if isinstance(index, int) and isinstance(sequence, int):
-            shot_sequences[index].add(sequence)
+        if isinstance(index, int):
+            shots_by_client[index].append(event)
 
     for client_index in (1, 2):
         phases = [int(event["phase"]) for event in by_event(server, "b1_server_phase")
@@ -457,8 +540,7 @@ def scenario_integrity(run: dict[str, Any]) -> tuple[bool, list[str]]:
 
         hits = [event for event in by_event(server, "b1_target_hit")
                 if event.get("client_index") == client_index]
-        if any(not isinstance(event.get("seq"), int) or
-               int(event["seq"]) not in shot_sequences[client_index] for event in hits):
+        if unexplained_hits(shots_by_client[client_index], hits):
             violations.append(f"client_{client_index}_hit_without_shot")
         confirmations = by_event(run[f"client{client_index}"], "hit_confirmed")
         if len(confirmations) != len(hits):

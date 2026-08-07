@@ -1896,6 +1896,80 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### THE B1 MATRIX RAN — and P3 REFUTES `FutureTicks = 8` (2026-08-07, twenty-fifth pass)
+
+**Record: [`docs/proposed/phase-d-2/BUNDLE_RECORD_D25.md`](proposed/phase-d-2/BUNDLE_RECORD_D25.md) §7.**
+Tree `3371526`, editor lease `claude-fable-multiplayer`. **Zero C# changed, zero atoms, no rebuild** —
+the matrix ran on the same binary `72a5077526c9195b393bf42feee6f00a12552ba6bc645d52ff53a753b616428e`
+that produced the D-2.5 evidence, so nothing about the thing under measurement moved.
+
+**`client_2_hit_without_shot` is a validator defect, dated by the archives.** Every orphan in every
+archive is a **Spinfusor** round at a constant **+21 ticks** (0.35 s, the 30 m disc flight); every
+Chaingun hit matches its shot's sequence exactly; and the pre-D-1 archives (244 shots, Chaingun
+only) have zero orphans. **D-1's weapon-switch walk** (`B1ScenarioCoordinator.cs:207-218`, slot
+1→2→3 on a 4 s cycle) put a projectile in the combat phase. `b1_shot_fired` and `b1_target_hit`
+stamp the SAME field — `NetworkPlayerOwnership._lastServerCommandSequence` — at DIFFERENT instants,
+so `hit.seq in {shot.seq}` was never testing *"no hit without a shot"*, only *"no hit without a
+**simultaneous** shot"*: true by construction for hitscan, false for every projectile ever fired.
+Repaired in `Tools/analyze-b1.py` as an injective hit→shot map with **no window and no tolerance
+constant**; `seq` keeps its confirm-time meaning because `hit_confirm_latency_ms` is built on it.
+Planted red both ways, and an archive sweep in which exactly **4 of 41** run verdicts changed and
+**none was added**.
+
+**THE NUMBER A RESUMER MUST NOT SKIP.** P3's population is **right-censored at `FutureTicks`** — a
+command past the window is rejected as `command_future` and never appears among the accepted, so
+measuring p99 from accepted commands is circular and reads a reassuring 7–8 everywhere. Adding the
+`command_future`-rejected tail (same `delta` field, put there by D-2):
+
+| | calib | clean-20 | imp-20 | clean-50 | imp-50 | clean-100 | imp-100 | clean-150 | imp-150 | ALL |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| **p99** | 7 | 25 ⚠ | 8 | 7 | 8 | 9 | 9 | 10 | 10 | 12 ⚠ |
+| max | 7 | 50 ⚠ | 9 | 7 | 9 | 9 | 10 | 10 | 10 | 50 ⚠ |
+
+⚠ **clean-20's tail is RETRACTED — see the paragraph below.** With that one run set aside,
+`FutureTicks = 8` is still met or exceeded in most conditions and breached outright under 100 ms
+impairment in both matrices, and 23 719 commands were refused as `command_future` in attempt 1.
+D-2's *"p99 = 6, two ticks of margin"* holds only on the clean 0 ms link. **RECORDED, NOT LANDED**
+(§4bis P3): re-tuning belongs to the bundle that argues for it, with the estimator ON/OFF comparison
+neither run provides.
+
+**What is green now:** `calibration_valid` **true**; **zero** scenario-integrity violations across
+all 25 runs; **zero** latched fatals; **zero** dirty logs, with `b1-latency-matrix.sh:207`
+byte-identical and proven live before the run (planted-dirty fires, the v8 latched logs still fire).
+
+**What still blocks `overall_pass`, none of it integrity.** (1) `input_motion_latency` fails in all
+8 conditions and `input_motion_latency_p95_ms` is **null everywhere**, and (2)
+`scheduled_fire_acceptance` fails in all 8 with `accepted_windows` **0** — because **D-1's
+`ReportIngressCode` rewrite (`4d84663`) took `command_accepted` from 14 fields to 6**, dropping
+`move_x`, `move_y`, `fire`, `space`, `ski`, `x`, `y`, `z`. One trace-schema regression, two dead
+analyzer gates, and the P3 table has no input-latency column because of it. (3)
+`stationary_target_hits` fails 7 of 8: **client 1 lands 0 hits from 48 shots in every calibration
+run** while client 2 lands 48 of 48 at identical setup coordinates — undiagnosed; first probe is
+whether `Static Dummy 1` is dead-latched before `BindTargets` runs.
+
+**`commit_tolerated` is 0 in all 25 runs and the count is not evidence:** nothing in `Assets/**`
+emits the event. The registry row and its `commit_victim_retired` carrier exist; the tolerance is
+counted only in-process (`RetiredToleratedCount`). A registered carrier that is never emitted is the
+same defect class as the `protocol_version == 1` pin D-2.5 repaired. Reported, not fixed.
+
+**`impaired-150` is a REPRODUCIBLE CLIENT SHUTOUT, and it is why neither matrix finished.** Attempt 1
+aborted at `impaired-150-02` on *"two-client server evidence missing"* — client 2 took **12 342
+`command_stale`** rejections and **49** accepted commands in the whole run. An independent second
+matrix aborted at `impaired-150-01` with **both** clients shut out (37 accepted / 12 737 stale and
+384 / 11 018). Two matrices, two aborts, one condition (75 ms delay + 15 ms jitter + 2 % loss),
+commands arriving 13–21 ticks late. D-3 should look here first.
+
+**One r1 number is retracted by r2, deliberately recorded rather than quietly dropped.**
+`clean-20-01`'s max delta of 50 with 12 166 `command_future` and 5 tick overruns has **no
+counterpart in r2** (clean-20: p99 8, max 8, zero refusals, zero overruns). That run is local
+contention, not evidence about the window. What survives both matrices is the breach under 100 ms
+impairment — r1 p99 9 / max 10, r2 p99 10 / max 11 with 2 745 refusals — so D-2's *"two ticks of
+margin"* is a clean-link property, not a matrix property. r2 also reproduces `calibration_valid`
+true, zero integrity violations (24/24 `basic_pass`), zero latches and zero dirty logs.
+
+Artifacts: `Artifacts/d-2-5-b1-matrix-full/{analysis.json,p3-delta.json}` and
+`Artifacts/d-2-5-b1-matrix-full-r2/analysis.json`.
+
 ### D-2 IMPLEMENTED; v9 STAGED, NOT APPENDED — AND BOTH D-1 NUMBERS WERE REATTRIBUTED (2026-08-07, twenty-fourth pass)
 
 **Record: [`docs/proposed/phase-d-2/BUNDLE_RECORD.md`](proposed/phase-d-2/BUNDLE_RECORD.md).**
