@@ -213,3 +213,83 @@ D-1's bundle record names which half it already spent.
 
 *Authority: this amendment supersedes R25 §3's D-6 row and §5 precondition 3 on the question of
 what fires when. Everything else in R25 stands.*
+
+---
+
+## R27 — `commit.victim_unresolved` (ruled 2026-08-07, appended verbatim per the R25 precedent)
+
+**1. The design question answered: yes, requiring a victim to resolve at commit-drain time is
+ordering-fragile BY CONSTRUCTION — and the fragility is not the B1 harness's, it is
+structural.** On the server the death, the despawn, and the drain race within one frontier
+advance; on a predicting client the frontier lags by RTT, so the gap between an entity's
+removal and its event's drain is *designed to be nonzero*. §C16 already names this exact
+problem — *"Despawn ordering is defined relative to final state and committed effects… or
+kill feeds and scoring race each other"* — and assigned it to D-8. The latch fired on a
+contract the design knew was incomplete.
+
+**2. Ruled: (b) + (c) layered. (a) REJECTED.**
+- **(a) — payload self-sufficiency — REJECTED.** Display/presentation data in a wire payload
+  is presentation inside the protocol (§C8 excludes it by name), it spends atoms and moves a
+  golden for data the commit layer shouldn't carry, and it still cannot distinguish a real
+  victim from a fabricated one — which is the one thing the resolution check actually buys.
+- **(c) — despawn ordering — ADOPTED as the discipline for lifecycle-owned entities.** The
+  authoritative despawn is already frontier-gated (C5's `DespawnCommitTick`); the drain runs
+  at the same frontier. The rule made concrete: **within a frontier advance, the commit drain
+  precedes despawn execution** — `CommitAdapterSystem` before `DeathStateCommitSystem`'s
+  despawn action in stage/system order, pinned by a test, so a lifecycle-owned victim always
+  outlives its own death report by exactly the interval the design intends. This is a
+  sequencing fix in the current tree, not a redesign.
+- **(b) — scoped tolerance via tombstone — ADOPTED as the safety net for everything (c)
+  cannot govern**, which includes the actual B1 dummy (removed by session/harness code, not
+  by lifecycle despawn). Precisely scoped: **for `ObjectDestroyed` only**, an unresolved
+  victim is tolerated **iff** the lifecycle journal or the session's unbind record answers
+  *"this entity existed and is retired"* — C4's lifecycle already records despawn for late
+  join/replay, and `Health.TryFindBound`'s unbind gains a bounded tombstone (id + team +
+  display token, rollback-window retention). The handler then translates from the payload it
+  already has (victim id, attacker, position, team, damage type — sufficient for the kill
+  feed). **An entity the tombstone has never seen remains `commit.victim_unresolved`, loud
+  and latching** — a fabricated kill-feed line is the plausible-result substitution the C2
+  doctrine forbids, and the latch-on-handler-failure rule itself is untouched (never fix a
+  latched fatal by catching; fix by making the legitimate case not a failure).
+
+**3. Owner: a D-2.5 hotfix, immediately — not D-3, not the harness.** It blocks the B1
+matrix P3 evidence *now*, and patching the harness (keeping dummies alive) would be
+evidence-shaping around a production defect — any despawned victim (a mine's own kill, a
+destroyed turret's last shot) fires the same latch in a real match. Surface cost: **ZERO
+protocol atoms** — (c) is ordering, (b) is Runtime/Presentation + a lifecycle query method
+(a method, not a const) + one new reason code (`commit.victim_retired`, registry TSV, not
+protocol) + the tombstone (SimState-classified, bounded, its retention window pinned to the
+rollback window). No version spend; if anyone later proposes (a)'s payload fields, that is a
+version spend and fails this ruling's §C8 argument anyway. **D-3 inherits the
+generalization**: on predicting clients the tombstone window must span the
+correction/rollback envelope, and it should be designed against the same ledger the
+phantom-kill-feed eviction mechanism (R25 §5, D-pre) already governs — committed narration
+and entity lifetime are two halves of one contract, and D-8's despawn-ordering row consumes
+both.
+
+**4. Evidence bar for D-2.5:** the exact repro inverted — a B1 dummy death with the drain
+arriving after removal produces a kill-feed line and **no latch**; a fabricated
+ObjectDestroyed naming a never-existed entity still latches with `commit.victim_unresolved`;
+the stage-ordering test for (c); then the B1 matrix P3 re-run unblocks with the frozen-clock
+failure mode structurally impossible from this cause.
+
+### Coordinator annex to R27 (2026-08-07): three contact-with-tree corrections pending R27bis
+
+The D-2.5 executor's reconnaissance (correctly stopped, per the R25 citation discipline):
+(i) §2(c)'s named target has no despawn action in the current tree — `DeathStateCommitSystem.TryCommitDespawn`
+only stamps `_despawnCommitTick`; the actual removal sites are `Health.ApplyDamage`'s
+`if (destroyOnDeath) Destroy(gameObject)` (Health.cs:277, in-tick, immediately after
+`TryEmitObjectDestroyed`) and the lifecycle backend's synchronous `TryDespawn` →
+`networkObject.Despawn(false)` (PooledEntityLifecycleBackend.cs:446). Which removal §2(c)
+orders is R27bis's question; moving `DeathStateCommitSystem` across stages is
+determinism-visible (stage-9 `FinalizeStateHash`) and will not be done on a paraphrase.
+(ii) §2(b) under-specified the registry closure: no `commit.*` code is registered today, and
+`registry.py` requires every reason code to name a registered carrier trace event — so
+`commit.victim_retired` needs a new carrier event (the `command_missing` pattern), plus a
+`GameEvents` channel carrying {id, team, category, displayName} because both kill-feed
+consumers return on victim==null and the payload's team field is the ATTACKER's.
+(iii) Retention pin settled at existing consts (`RollbackRetentionTicks` = `MaxRollbackTicks`
+= 16), tombstone in Health.cs at zero atoms, both unbind sites writing it.
+Independent corroboration: `Tools/b1-latency-matrix.sh:207` fails any run with exception
+lines as "dirty application log" — the matrix has been structurally incapable of producing
+P3 since C5, not merely contaminated.
