@@ -353,6 +353,17 @@ namespace Tarsiege.Simulation
 
         public bool HasAcceptedAny => _hasAny;
         public ushort NewestAcceptedSequence => _newestSequence;
+
+        /// <summary>
+        /// Byte-budget credits remaining, and the capacity they are clamped to. D-2's grant/spend
+        /// instrument reads them; nothing writes through here. Exposed because the 786
+        /// <c>command_byte_limit</c> rejections D-1 handed forward could not be diagnosed from
+        /// outside the type — a rejection count says the bucket was empty and says nothing about
+        /// which side of the arithmetic emptied it.
+        /// </summary>
+        public ulong ByteBudgetCredits => _byteBudget.Credits;
+
+        public ulong ByteBudgetCapacityCredits => _byteBudget.CapacityCredits;
         public CommandAcceptanceWindow Window => _window;
         public CommandAcceptanceLimits Limits => _limits;
 

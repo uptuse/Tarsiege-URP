@@ -1896,6 +1896,73 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### D-2 IMPLEMENTED; v9 STAGED, NOT APPENDED — AND BOTH D-1 NUMBERS WERE REATTRIBUTED (2026-08-07, twenty-fourth pass)
+
+**Record: [`docs/proposed/phase-d-2/BUNDLE_RECORD.md`](proposed/phase-d-2/BUNDLE_RECORD.md).**
+Frontier verdict **APPROVE WITH CONDITIONS**; C-D2-1…C-D2-7 plus the Q5 and Q4 rulings were folded
+into `BUNDLE_PLAN.md` §0 *before* implementation.
+
+**THE FINDING THAT REDIRECTED THE BUNDLE, and the thing a resumer must not skip.** Condition
+C-D2-1 required D-1's 786 `command_byte_limit` to be localized BY DATA before anything was tuned.
+Doing that — on the ARCHIVED trace, no new run — showed that **456 `command_future` and 786
+`command_byte_limit` are one event, not two findings**:
+
+```
+t = 48.7126   the sim host LATCHES FATAL on commit.victim_unresolved; the authoritative tick STOPS
+t = 48.8626   every command reads CommandFuture (the 9th tick past the freeze, FutureTicks=8)
+t = 49.8318   PREDICTED byte-bucket exhaustion — grants are metered by the frozen tick, spends by
+              packet arrival: 4096x60 credits / (60 x 61x60) per second = 1.1191 s
+t = 49.8376   OBSERVED first command_byte_limit          residual 0.0058 s = 0.35 ticks
+```
+
+Corroborated twice from archived data: the client's stamp is **flat to 0.68 / 0.59 ticks over 55 s**
+(no drift at all), and the two clean control runs `d-1-two-process` and
+`d-1-two-process-impaired` — neither containing `latched fatal` — carry **zero `command_future`,
+zero `command_byte_limit`, zero `command_stale`** between them. Artifact:
+`Artifacts/d-2-byte-limit-derivation/derivation.json`.
+
+**So: the byte budget does NOT move** (it was never the constraint — 2.24× headroom, never
+consumed); **`MaxSlewTicksPerUpdate = 1` is PROPOSED-UNMEASURED again** (the "argued from data"
+claim is withdrawn); and **the estimator's acceptance criterion was re-preregistered**, because a
+ratio against 456 is a number that cannot fail. The estimator still ships, on the honest argument:
+a bounded, reported slew converts *any* authority-side discontinuity into a ramp the window
+absorbs, and this run is what having no such mechanism costs.
+
+**Five things a resumer should know:**
+
+1. **v9's whole surface cost is FOUR ATOMS** plus the version change-in-place — 393 → 397 lines,
+   `d9a40d1cf64bea87 → 647e6a6d9e040bfd`. **The goldens DO NOT MOVE**, which inverts v8: the apply
+   script writes no golden at all and proves it by `md5` before and after. Getting that direction
+   backwards would void a correct transaction or pass a wrong one.
+2. **The defect is fixed where it lives, and it is not a number.** A tick source that REGRESSES is
+   re-seeded rather than poisoning the grant marker forever; a tick source that FREEZES is counted
+   and reported through the new `command_budget` event at 0.5 s, i.e. *before* the bucket can empty
+   at 1.12 s rather than after 786 rejections have been blamed on the client.
+3. **`command_timeout` IS RETIRED** and the wall-clock bridge is DELETED (C-D2-6). Its successor
+   `command_missing` carries the policy ARM and the RUN LENGTH — the run and not the hold, because
+   the hold saturates at its bound and reporting it would make Q4's bound look self-confirming.
+4. **Q5 is ruled: NGO's tick is a metronome, never a clock.** Sends schedule off
+   `NetworkTickSystem.Tick`; stamps come from `ClientTickEstimator`, which is therefore first-class.
+   And **the estimator NEVER restamps** a queued or sent command (C-D2-2) — D-3's reconciliation
+   replays the history ring by the stamps actually sent.
+5. **`commit.victim_unresolved` NEEDS AN OWNER.** It is a C5-era presentation defect
+   (`CommittedEventHandlers.cs:96-102` → `CommitAdapterSystem.cs:124-128`), it kills a whole match
+   when one dummy dies, and it will invalidate D-3's evidence exactly as it invalidated D-2's.
+   **Reported, not fixed** — the repair is a disposition question in the same territory as R25 §5's
+   phantom-kill-feed eviction mechanism.
+
+**Tests: FULL SUITES, no filters, red set by REFLECTION off `job.Result`.** EditMode **634 / 603 /
+30 / 1** (job `522ac154282946679ee1e06a68ca9ba4`); PlayMode **56 / 53 / 3 / 0** (job
+`547cbe93ccb341f4b90fbddbfbd1cb52`). Against the prior ledger records: **NEW = [] · FIXED = []** in
+both modes, and the EditMode red SET is identical name-by-name — the delta is exactly the 33 tests
+this bundle added, all passing. `reddiff` still reports `REGRESSED` for the same 7 inherited rows
+(jet visuals, ribbon trails, runtime statics, `Jetpack_GroundedHold_LiftsOffQuickly`), every one
+already red at the base tree and belonging to the user's jet-FX work. **Reported, not blessed.**
+
+**For the operator.** `bash Tools/session/apply-v9-history.sh --check` → `ready`, writes nothing
+(md5 of both deny-listed files identical before and after). Four void arms were each proven by an
+actual run, including the exact-line matcher refusing `trace-events.tsv.orig`.
+
 ### PROTOCOL v8 FROZEN — D-1 CLOSES; D-2 OPENS (2026-08-07, twenty-third pass)
 
 **v8 is appended.** History row 8 at `0576a5f`, `surface_fingerprint d9a40d1cf64bea87`,

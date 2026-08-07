@@ -13,6 +13,23 @@
 // Nothing under Assets/, Tools/, .github/ or Artifacts/ was modified to produce this file.
 // ---------------------------------------------------------------------------------------
 //
+// ═══════════════════════════════════════════════════════════════════════════════════════
+// ⚠ AMENDED BY THE REVIEW VERDICT, 2026-08-07. The LANDED file
+// (Assets/Scripts/Simulation/MissingCommandPolicy.cs) differs from this candidate in three
+// reviewed ways, all folded into BUNDLE_PLAN.md §0 before implementation:
+//
+//   C-D2-4  the fill enters NEITHER the validator NOR the queue. It is applier-local
+//           synthesis at apply time, so no sequence a trace could mistake for a client's is
+//           ever minted. The mandated test gains its queue half.
+//   C-D2-6  the consumer-side zeroing bridge (_serverCommandTimedOut / ClearExternalInput)
+//           is DELETED in the same change, and command_timeout RETIRES into command_missing,
+//           which carries the ARM APPLIED and the RUN LENGTH.
+//   Q4      MaxHeldRepeatTicks stays a PROPOSED-UNMEASURED constructor argument, interim 6,
+//           settled from the run-length distribution command_missing now yields.
+//
+// Kept as review input rather than corrected in place.
+// ═══════════════════════════════════════════════════════════════════════════════════════
+//
 // ***THE PREMISE THIS TYPE WAS ORIGINALLY DESIGNED AGAINST NO LONGER EXISTS.***
 //
 // The 2026-08-01 draft designed MissingCommandPolicy to REPLACE a server that fabricated a

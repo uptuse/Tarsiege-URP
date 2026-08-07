@@ -24,6 +24,11 @@ namespace Tarsiege.Tests.Simulation
         sealed class RecordingApplier : ISimCommandApplier
         {
             public readonly List<SimPlayerCommand> Applied = new List<SimPlayerCommand>();
+            public readonly List<uint> Opened = new List<uint>();
+            public readonly List<uint> Closed = new List<uint>();
+
+            public void BeginApplyTick(uint tick) => Opened.Add(tick);
+            public void EndApplyTick(uint tick) => Closed.Add(tick);
             public void ApplyCommand(in SimPlayerCommand command) => Applied.Add(command);
         }
 

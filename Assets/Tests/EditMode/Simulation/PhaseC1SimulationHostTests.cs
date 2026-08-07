@@ -46,6 +46,11 @@ namespace Tarsiege.Tests.Simulation
                 new List<SimPlayerCommand>();
             public bool Accepted { get; private set; }
 
+            public readonly List<uint> Brackets = new List<uint>();
+
+            public void BeginApplyTick(uint tick) => Brackets.Add(tick);
+            public void EndApplyTick(uint tick) { }
+
             public void ApplyCommand(in SimPlayerCommand command)
             {
                 Accepted = true;

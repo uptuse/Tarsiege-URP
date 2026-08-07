@@ -13,6 +13,28 @@
 // Nothing under Assets/, Tools/, .github/ or Artifacts/ was modified to produce this file.
 // ---------------------------------------------------------------------------------------
 //
+// ═══════════════════════════════════════════════════════════════════════════════════════
+// ⚠⚠ SUPERSEDED IN ITS CENTRAL ARGUMENT, 2026-08-07, BY THE DATA IT CITES.
+//
+// This file's argument-from-the-456 is FALSIFIED. Re-deriving the number from the archived
+// trace (C-D2-1's mandate) showed all 456 command_future came from a 0.97 s window in which
+// the server's simulation host was LATCHED FATAL on commit.victim_unresolved — not from
+// drift. The client's stamp is flat to +-0.5 ticks over 55 s. See BUNDLE_PLAN.md §3.
+//
+// What changed in the LANDED file (Assets/Scripts/Simulation/SimClockSync.cs):
+//   * MaxSlewTicksPerUpdate is back to PROPOSED-UNMEASURED, argued from §C2 window geometry
+//     alone, NOT from the 456.
+//   * The estimator's stated purpose is re-ordered: survive a bounded authority
+//     discontinuity without the stamp running away FIRST, jitter absorption second, drift
+//     correction designed-for-and-unobserved third.
+//   * C-D2-2's contract is added and tested: THE ESTIMATOR NEVER RESTAMPS a queued or sent
+//     command; it moves only the next send.
+//   * Q5 is RULED: this is a FIRST-CLASS type. NGO's tick is a metronome, never a clock.
+//
+// This file is kept as the review input, not corrected in place — the same discipline that
+// keeps CommandAcceptance.cs.proposed after D-1 spent half of it.
+// ═══════════════════════════════════════════════════════════════════════════════════════
+//
 // ***WHAT THIS TYPE REPLACES NOW EXISTS, AND IT HAS BEEN MEASURED.***
 //
 // The 2026-08-01 draft argued for an estimator against a server with no tick at all. D-1 put the

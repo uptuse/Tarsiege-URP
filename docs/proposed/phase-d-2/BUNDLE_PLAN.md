@@ -1,8 +1,11 @@
-# D-2 — bundle plan and review input (PROPOSAL ONLY; nothing landed)
+# D-2 — bundle plan and review input
 
-**Status: proposals-first, per charter §2. Zero `Assets/` changes were made producing this
-package.** D-2 is no longer lane-free (map §5, sixth annotation), so it is a version-spending
-bundle and gets frontier review before implementation, on the same terms D-1 did.
+**Status at authoring: proposals-first, per charter §2.** D-2 is no longer lane-free (map §5,
+sixth annotation), so it is a version-spending bundle and got frontier review before
+implementation, on the same terms D-1 did.
+
+**Status now: APPROVED WITH CONDITIONS; conditions folded below in §0 BEFORE any code was
+written, then implemented.** The v9 single-append bundle is the ruled shape.
 
 Written 2026-08-07 against the landed tree at **`0576a5f`** (protocol **v8** frozen, D-1's command
 wire appended as history row 8, `golden_sha256` **ec3e64fd…a137088**). Every line anchor here was
@@ -11,7 +14,111 @@ modernization time, never swept.
 
 ---
 
-## 0. Why this package is a NEW directory, and what happens to the old one
+## 0. THE REVIEW VERDICT, FOLDED — conditions C-D2-1..7 and the two rulings
+
+Frontier adversarial review returned **APPROVE WITH CONDITIONS**. Every condition is folded here
+before implementation, the D-1 pattern. Where a condition contradicts a later section of this
+plan, **this section wins and the later section is rewritten in place** rather than left to
+disagree with itself.
+
+### C-D2-1 — the byte limit is localized BY DATA, and a ceiling raise without a derivation is refused
+
+§3.2 must instrument **per-tick GRANTS AND SPENDS** so the defect is localized by measurement
+rather than by argument. The review's own code reading corrected this plan's leading hypothesis:
+**`GrantThrough` catches up correctly** — it grants one `BeginTick` per elapsed server tick,
+capped at 256, and updates `_lastGrantedTick` afterwards, so a bursty arrival pattern grants
+*exactly* as many ticks as elapsed. Hypothesis (a) as written is **wrong**. The review named the
+charge site as the strong candidate (billing per processed COPY, i.e. 4× the wire rate, or
+charging before dedup) and required a fourth hypothesis:
+
+> **(d) The grant and the spend are metered by DIFFERENT CLOCKS.** Grants are metered by the
+> server's SIM tick (`SimulationHostBootstrap.CurrentSimTickLow32`); spends are metered by packet
+> arrival, i.e. by the client's wall clock. Any condition that stops the sim tick advancing while
+> the transport keeps delivering starves the bucket at the full arrival rate with **zero** grants,
+> and the resulting rejection storm is attributed in the trace to the CLIENT.
+
+**(d) is the confirmed cause. See §3.2, rewritten.** Neither `MaxBytesPerSecond` nor `BurstBytes`
+moves in this bundle.
+
+### C-D2-2 — the estimator never restamps a queued or sent command
+
+`ClientTickEstimator` moves **only the next send**. It may not restamp a command that is already
+queued or already on the wire, because the client history ring is keyed by the stamps actually
+sent and **D-3's reconciliation replays them**: a restamped history entry replays against a tick
+the server never saw the command at. This is contract text on the type, not a convention, and it
+carries a test (`TheEstimatorNeverRestampsACommandItAlreadyProduced`).
+
+### C-D2-3 — slew-artifact composition tests, one per direction
+
+A bounded slew is a change to the tick STAMP, so it interacts with the landed drain. One test per
+direction, and each names the landed clause it composes with:
+
+- **slew DOWN** (estimate moves back one tick) produces two commands stamped at the SAME tick.
+  The landed drain's **clause 4** absorbs it: keep-last by sequence, loser reported
+  `CommandDuplicate`. The test asserts the code, not merely the survivor.
+- **slew UP** (estimate moves forward one tick) leaves a tick with no command. The missing-command
+  policy fills it, and `ButtonEdges.Pressed(x, x) == 0` proves the fill synthesized **no edge**.
+
+### C-D2-4 — the fill enters neither the validator NOR the queue
+
+The original condition (`MissingCommandFill_IsNeverOfferedToTheValidator`) covered half the
+surface. The fill is **applier-local synthesis at apply time**: it never becomes a
+`SimPlayerCommand` in the ring, so no sequence a trace could mistake for a client's is ever
+minted. The mandated test is extended with the queue half
+(`…IsNeverEnqueuedEither`) — asserting the ring's count and the queue's own counters are
+untouched across a filled tick.
+
+### C-D2-5 — the v9 surface diff is EXACTLY four lines
+
+```
+enumdecl MissingCommandPolicy:byte
+enumv MissingCommandPolicy.HoldLastInput=1
+enumv MissingCommandPolicy.ZeroInput=2
+const ClientTickEstimator.MaxSlewTicksPerUpdate=1
+```
+
+**No other `const` lands in `Assets/Scripts/Simulation/**`**, checked the C5/D-1 way — measured
+off `--print-surface`, declared before writing, and asserted in both directions by the apply
+script. (`const SimulationProtocol.Version` moves 8→9 in place, which is a change and not an
+addition; it is declared as one added + one removed, exactly as v8 did.)
+
+### C-D2-6 — the bridge DIES in the change that lands the resolver
+
+`_serverCommandTimedOut` and the `ClearExternalInput()` call in `NetworkPlayerOwnership.Update`
+are **deleted**, not wrapped. They are the last wall-clock acceptance decision in the ingress
+path, and leaving them beside a tick-triggered resolver would ship two missing-command policies
+with different triggers. With them goes their event: **`command_timeout` retires into
+`command_missing`** — a status-field edit in `trace-events.tsv`, the registered-string-wins
+discipline, and re-emission of the old spelling is a **hard error** in `registry.py`, exactly as
+`duplicate_or_out_of_order` was retired at D-1. The successor event carries **the arm applied and
+the run length**, which is also the instrument that settles Q4.
+
+### C-D2-7 — the estimator's acceptance criterion is PRE-REGISTERED as a number before the run
+
+The review's number was: **≥ 90 % reduction of `command_future` on clean-20 (< 46) with ZERO
+`command_stale` introduced**, and it granted leave to argue a different number *into the prereg
+before the run*. **A different number is argued, and §4bis is the prereg.** The reason is
+§3.1/§3.2's finding: the 456 is not drift, so a criterion expressed as a fraction of 456 measures
+a fault the estimator was never the fix for.
+
+### Q5 ruling — the estimator is FIRST-CLASS
+
+**NGO's tick is a metronome, never a clock.** Sends may be SCHEDULED off
+`NetworkTickSystem.Tick`; the STAMP comes from `ClientTickEstimator`. This resolves the ⚠ the
+proposal itself raised at `SimClockSync.cs.proposed:101-104`, and it decides the open question the
+proposal declined to settle: `ClientTickEstimator` is a first-class type, not a thin adapter over
+NGO's estimate. The two mechanisms do not overlap because they answer different questions — *when
+do I send* and *what tick do I claim* — and only the second is protocol.
+
+### Q4 ruling — `MaxHeldRepeatTicks` stays PROPOSED-UNMEASURED
+
+It remains a **constructor argument** (spending no atom), interim value **6**, and is settled from
+the run-length distribution the C-D2-6 instrument yields. It is not promoted to a const in this
+bundle or any other until it is measured.
+
+---
+
+## 0bis. Why this package is a NEW directory, and what happens to the old one
 
 `docs/proposed/phase-d-ingress/CommandAcceptance.cs.proposed` says of itself: *"this candidate is
 ONE file for review; split on apply — `PlayerCommandValidator.cs` → D-1, `SimClockSync.cs` →
@@ -112,69 +219,114 @@ is a hard rule and not a preference. Asserted by
 
 ---
 
-## 3. The two D-1 MEASUREMENTS, as design inputs
+## 3. The two D-1 MEASUREMENTS — RE-DERIVED FROM THE ARCHIVED TRACE, AND BOTH REATTRIBUTED
 
-D-1's two-process evidence (`Artifacts/d-1-b1-switch/runs/clean-20-01`, B1 course-combat, two
-clients, clean link) produced two rejection counts that are **not noise** — they are the first
-real numbers this design has ever had, and each one names a D-2 deliverable.
+> ⚠ **THIS SECTION WAS REWRITTEN DURING IMPLEMENTATION, AND THE REWRITE IS THE BUNDLE'S LARGEST
+> FINDING.** C-D2-1 required the two numbers to be localized BY DATA before anything was tuned.
+> Doing that — on the archived trace, with no new run — showed that **both numbers are downstream
+> artifacts of a single upstream event**, and that the design input this plan's §3.1 originally
+> stated ("one-sided accumulating drift") is **FALSIFIED**. The original text is preserved as
+> §3.0 so the record shows what was proposed against what the data said.
 
-### 3.1 456 `command_future` → the estimator, and the shape of its error
+### 3.0 What §3.1/§3.2 originally claimed (superseded, kept for the record)
 
-D-1's tick bridge **rebases once and never slews** (`PlayerCommandIngress.cs:44-72, 175, 235`):
+> *"456 `command_future` : 0 `command_stale` says the error is ONE-SIDED AND ACCUMULATING, not
+> jitter — the client's stamp drifts AHEAD of the server's. The estimator's first job is drift
+> correction. `MaxSlewTicksPerUpdate = 1` is now argued from data rather than chosen."*
+>
+> *"786 `command_byte_limit` … leading hypothesis (a): `GrantThrough` grants on PACKET ARRIVAL
+> rather than per tick, so a bursty client grants fewer times than ticks elapsed."*
+
+Hypothesis (a) is wrong on a code reading (the review said so, C-D2-1): `GrantThrough` computes
+`elapsed = Distance(serverTick, _lastGrantedTick)`, loops that many `BeginTick()` calls, and then
+sets `_lastGrantedTick = serverTick`. Arrival burstiness changes *when* grants happen, never *how
+many*. The drift claim is wrong on a data reading, below.
+
+### 3.1 THE CLIENT DOES NOT DRIFT. Measured, from the same trace.
+
+`command_sent` carries the client's stamped `tick` since D-1. Plotting `tick − 60·t` over the whole
+run, per client:
 
 ```
-simTick = commandTick + (firstServerTick − firstCommandTick)
+client-1   t=0.47 → +18.7    t=16.1 → +19.2    t=31.7 → +19.2    t=47.3 → +19.2    t=55.1 → +19.1
+client-2   t=0.44 → +21.4    t=15.6 → +21.8    t=30.7 → +21.5    t=45.9 → +21.7    t=53.4 → +21.9
 ```
 
-456 `command_future` rejections in a ~75 s two-client run is the measured cost of that. The
-rejections are `CommandFuture`, not `CommandStale`, and the asymmetry is informative: the client's
-stamp drifts AHEAD of the server's, which is what happens when the client's send loop advances by
-elapsed 60 Hz periods (`NetworkPlayerOwnership.cs:291-303`) while the server's sim tick advances
-on accumulated frame time and loses ticks to hitches.
+**Flat to ±0.5 ticks over 55 seconds.** The client's stamp advances at exactly 60 Hz because
+`NetworkPlayerOwnership.Update` advances it by ELAPSED PERIODS, not by sends — which is the thing
+D-1 got right on purpose. The server's own timebase sample (`tick` events) is likewise 60.0/s in
+every 5 s bucket. **There is no drift to correct, in either direction, in this evidence.**
 
-**What this tells the estimator design, in order of how load-bearing it is:**
+### 3.2 BOTH NUMBERS ARE ONE EVENT: the simulation host LATCHED FATAL at t ≈ 48.71 s
 
-1. **The error is one-sided and accumulating, not jitter.** A symmetric jitter model would have
-   produced roughly equal `CommandFuture` and `CommandStale`. It produced **456 : 0**. So the
-   estimator's job is DRIFT CORRECTION first and jitter absorption second.
-2. **Bounded slew is the right shape and 1 tick/update is defensible.** A one-sided drift of a few
-   hundred rejections over 75 s at 60 Hz is ~0.1 % of commands; a slew of 1 tick per observation
-   corrects a full 12-tick window's error in 200 ms, which is faster than the drift accumulates by
-   orders of magnitude. **`MaxSlewTicksPerUpdate = 1` is now argued from data rather than chosen.**
-3. **The ceiling must catch up as well as slow down.** A rebase-once bridge cannot recover; the
-   estimator must be able to move the stamp in BOTH directions, which is why `EstimateSendTick`
-   returns a target rather than a delta.
-4. **The `CommandFuture` count is itself the regression metric.** D-2's acceptance criterion should
-   be: *the same B1 run with the estimator produces materially fewer `command_future` rejections
-   than 456, and still zero `command_stale`* — a before/after on the same harness, not an
-   absolute threshold nobody can justify.
+The rejections are not spread over the run. They are a cliff:
 
-### 3.2 786 `command_byte_limit` → the byte budget must be RE-DERIVED, not re-guessed
+```
+last command_accepted     t = 48.854      (and none, from either client, for the remaining 7.5 s)
+first command_future      t = 48.8626     456 of them, all inside t ∈ [48.86, 49.83]
+first command_byte_limit  t = 49.8376     786 of them, CONTINUOUS to the last line of the trace
+counts per client         230 / 226 future · 393 / 393 byte_limit   ← symmetric: server-side
+```
 
-`CommandAcceptanceLimits.Default` ships `MaxBytesPerSecond = 8192`, `BurstBytes = 4096`
-(`PlayerCommandValidator.cs:121, 124`), described in its own comment as *"~2x the steady state.
-Arbitrary headroom."* The measured steady state is **61 B × 60 Hz = 3660 B/s**, so 8192 is 2.24×.
+`server.log` says what happened, 919 times:
 
-**786 rejections says the guess is wrong, and the interesting part is WHY it is wrong.** 3660 B/s
-against an 8192 B/s ceiling should never trip. Three candidate explanations, and D-2 must
-distinguish them rather than raise the number:
+```
+InvalidOperationException: commit.victim_unresolved
+  at Tarsiege.CommitAdapterSystem.Tick (…/CommitAdapterSystem.cs:125)
+  at Tarsiege.Simulation.SimPipeline.Tick (…/SimulationPipeline.cs:72)
+  at Tarsiege.SimulationUnity.SimulationHost.Advance (…/SimulationHost.cs:186)
+Rethrow as InvalidOperationException: The simulation host is fatally latched after a partial tick.
+```
 
-- **(a) The grant is not once per tick.** `PlayerCommandIngress.GrantThrough` (`:85-103`) grants on
-  PACKET ARRIVAL, capped at 256 ticks. A client whose packets arrive in bursts grants fewer times
-  than ticks elapsed, so the bucket runs dry while the average rate is legal. **This is the leading
-  hypothesis and it is a DEFECT, not a tuning value.**
-- **(b) The burst is too small for a legitimate arrival burst.** `BurstBytes = 4096` is 67 packets
-  — but credits are `bytes × tickRate`, so the bucket holds `4096 × 60` credits and one packet
-  costs `61 × 60`. That is ~67 packets of reserve, which four-deep redundancy plus jitter can
-  plausibly exceed.
-- **(c) Two clients on one server share nothing** — each has its own validator, so this is NOT
-  cross-client contention. Recorded so the reviewer does not spend time on it.
+`ObjectDestroyedCommitHandler` could not resolve the victim of a B1 combat kill
+(`CommittedEventHandlers.cs:96-102`), the commit adapter threw, `SimulationHost` latched
+`_fatalException`, and **every subsequent `Advance` rethrows before running a tick.** The
+authoritative tick stopped. Everything else follows from that single fact, and the arithmetic
+closes to within a third of a tick:
 
-**The deliverable is a derivation, not a number.** D-2 re-derives `MaxBytesPerSecond` and
-`BurstBytes` from the measured packet-arrival distribution of the same B1 run, states the formula,
-and marks anything still unmeasured. **If (a) is confirmed, the fix is the grant site and the
-budget may not move at all** — which would be the honest outcome and is why "raise the ceiling" is
-explicitly not the plan.
+| Consequence | Mechanism | Predicted | Observed |
+|---|---|---|---|
+| `command_future` starts | `RebaseInverse(serverTick)` is frozen while `commandTick` keeps advancing; the first rejection is the 9th tick past the freeze (`FutureTicks = 8`, inclusive) | freeze at **48.7126** | first future **48.8626** |
+| `command_byte_limit` starts | `GrantThrough`'s `elapsed = Distance(serverTick, _lastGrantedTick)` is **0 forever**, so `BeginTick()` is never called again; spends continue at 60 packets/s | `capacity 4096×60 ÷ (60 × 61×60) = ` **1.1191 s** after the freeze = **49.8318** | first byte_limit **49.8376** |
+| residual | — | — | **0.0058 s = 0.35 ticks** |
+
+**Hypothesis (d) is confirmed, and it is a DEFECT of exactly the kind C-D2-1 refuses to paper over
+with a ceiling raise.** `MaxBytesPerSecond` and `BurstBytes` do not move in this bundle. The steady
+state is 61 B × 60 Hz = 3660 B/s against an 8192 B/s ceiling — **2.24× headroom that was never
+consumed**, because in a healthy run grants outpace spends by that same factor and the bucket sits
+pinned at capacity. There is nothing to re-derive; there was never a shortfall.
+
+**What the defect actually is, stated so it can be fixed rather than described:**
+
+> A frozen or regressing tick source silently converts into a **per-client rate-limit rejection
+> storm attributed to the client**. The one honest signal — *the authority is not advancing* — is
+> the one thing nothing reports. `GrantThrough` cannot tell "no time has passed" from "the clock
+> stopped", and neither can a trace reader, because the trace's own `tick` event samples
+> `NetworkTraceRecorder`'s wall timebase and kept reporting a healthy 60.0/s through the whole
+> freeze.
+
+**The fix, and it is not a number:** the grant site learns to say so. `PlayerCommandIngress` gains
+per-tick grant/spend accounting (C-D2-1's mandated instrument) and a **stalled-authority** report —
+a distinct, registered diagnosis raised when the tick source fails to advance across a bounded
+number of consecutive arrivals, and a **tick-source REGRESSION** refusal, which today silently
+poisons `_lastGrantedTick` forever because `elapsed <= 0` returns without updating it. The
+`commit.victim_unresolved` latch itself is **NOT D-2's to fix** — it is an unrelated C5-era
+presentation defect and is reported, not repaired here (§9).
+
+### 3.3 What this costs D-2's design arguments
+
+| Claim | Status now |
+|---|---|
+| "the error is one-sided and accumulating" | **FALSIFIED.** It is one event, not an accumulation. |
+| "`MaxSlewTicksPerUpdate = 1` is argued from data" | **WITHDRAWN.** Back to PROPOSED-UNMEASURED, argued from the §C2 window geometry alone: 1 tick/update retires a full 12-tick window in 200 ms, and no evidence says 1 rather than 2. The const's own remarks are corrected to say so. |
+| "the estimator's job is DRIFT CORRECTION first" | **RE-ORDERED.** Its job is (i) to survive a bounded authority stall without the stamp running away, and (ii) jitter absorption. Drift correction remains *designed for* and *unobserved*. |
+| "456 `command_future` is the regression metric" | **REJECTED.** A metric contaminated by a fatal latch cannot measure a clock estimator. §4bis pre-registers the replacement. |
+| "the byte budget must be re-derived" | **DISCHARGED WITHOUT MOVING IT.** The derivation says the shipped numbers are correct and were never the constraint. |
+
+**The estimator is still built, and the reason is now the honest one:** a bounded, reported slew
+is what turns *any* authority-side tick discontinuity — a stall, a rebind, a host migration — into
+a ramp the acceptance window absorbs, instead of a step that reads in a trace as the client
+misbehaving. D-1's rebase-once bridge has no such mechanism, and this run is what that costs.
 
 ---
 
@@ -199,6 +351,52 @@ because commands carried no tick.* **D-1 is what made it measurable. D-2 must pr
 **Note what this does NOT need:** no new harness, no new run class, no B2-2-style preregistration
 artifact. It is one field on two existing events, replayed through the existing matrix, and it is
 cheap precisely because D-1 put the tick on the wire.
+
+⚠ **AMENDED BY §3.2.** The `delta` field is still the instrument and the plan above still stands,
+but **the archived clean-20-01 run may not be used as its baseline**: its last 7.5 s carry a
+frozen authority, so every `delta` after t = 48.71 measures the latch and not the client. Any
+matrix run whose server log contains `latched fatal` is an **INVALID RUN** for this measurement,
+by the same rule the B1 preregistration already applies to impairment mismatches.
+
+---
+
+## 4bis. PREREGISTRATION — the estimator's acceptance criterion, fixed BEFORE the run
+
+C-D2-7 pre-registered *"≥ 90 % reduction of `command_future` on clean-20 (< 46) with ZERO
+`command_stale` introduced"* and granted leave to argue a different number into the prereg before
+the run. **A different criterion is argued, and this is it.** Registered 2026-08-07, before any
+D-2 run, at the tree that carries the implementation.
+
+**Why the review's number cannot be used as written.** It is a fraction of 456, and §3.2 shows all
+456 were produced by a latched authority in a 0.97 s window. On a *valid* run (no latch) the
+D-1 bridge's expected `command_future` count is **0**, so "90 % of 456" would be satisfied by a
+run that changed nothing, and equally by a run in which the estimator made things worse. A ratio
+against a contaminated baseline is not a criterion; it is a number that cannot fail.
+
+**The replacement, three clauses, all pre-registered and all refutable:**
+
+| # | Clause | Threshold |
+|---|---|---|
+| **P1** | *The estimator must not introduce rejections on a clean link.* On clean-20, with the estimator ON and a run containing no `latched fatal`, the combined window-rejection count must be **`command_future` ≤ 5 AND `command_stale` = 0**, across both clients, over the full run. Five is one tick's worth of tolerance at connect, not a budget. | absolute |
+| **P2** | *The estimator must beat the bridge under a discontinuity, and this is the clause the whole design exists for.* A **fault-injected** authority stall of 30 ticks (500 ms) is applied deterministically in an EditMode harness against both stampers. The rebase bridge's post-stall rejection run length is `stall + FutureTicks + 1`; the estimator's must be **≤ `stall / MaxSlewTicksPerUpdate` bounded by the window**, i.e. the estimator converts a step into a ramp. **Pass = the estimator's rejection run is strictly shorter than the bridge's on the same injected stall.** | comparative |
+| **P3** | *The Q7 quantity is measured on VALID runs only.* `FutureTicks` is set from p99 of the observed positive `delta` across every condition of the B1 matrix, rounded up, estimator OFF then ON, **excluding any run whose server log contains `latched fatal`**. If p99 ≤ 2 the shipped `FutureTicks = 8` is over-provisioned and is recorded as such rather than changed (changing it spends zero atoms but needs its own argument). | derived |
+
+**Refutation outcomes, all valid deliverables:**
+
+- **P1 fails** → the estimator is worse than the bridge on the case that matters most (the healthy
+  one) and does not ship; the bundle lands the resolver and the instrument alone and the atom list
+  loses its fourth line.
+- **P2 fails** → bounded slew does not do the thing it was designed to do, and the honest reading
+  is that a stall needs an explicit re-seed rather than a slew. Recorded; `MaxSlewTicksPerUpdate`
+  does not get raised to make it pass.
+- **P3 refutes `FutureTicks = 8`** → recorded against Q7 with the measured distribution. The
+  window is a constructor argument and costs no atom, but **it is not re-tuned inside this
+  bundle**: the D-1 discipline is that a measured number is landed by the bundle that argues for
+  it, and D-2's argument is the measurement itself.
+
+**What would make this prereg dishonest, named so it cannot happen quietly:** relaxing P1's 5,
+substituting a ratio for P2's comparison, or admitting a latched run into P3. All three are
+detectable from the artifact, which carries the per-run `latched_fatal` flag.
 
 ---
 
@@ -281,7 +479,19 @@ list, and D-6's row gains a note that it now waits on D-3.
 
 ---
 
-## 7. Open questions for the review seat
+## 7. Open questions for the review seat — ALL SEVEN RULED
+
+| # | Question | Ruling |
+|---|---|---|
+| 1 | v9, or ride D-3? | **v9, single-append.** The proposal's structural argument stands (D-6 would otherwise become transitively blocked by prediction). |
+| 2 | Where does the resolver compose? | **The APPLIER**, as proposed. C-D2-4 hardens it: applier-local synthesis at apply time, never a queued `SimPlayerCommand`. |
+| 3 | Byte budget — defect or tuning? | **DEFECT, confirmed by data** (§3.2), and *not* the hypothesis this plan led with. The numbers do not move. |
+| 4 | `MaxHeldRepeatTicks` | **Stays PROPOSED-UNMEASURED**, constructor argument, interim 6, settled from the run-length distribution `command_missing` now carries. |
+| 5 | Does the cadence move change the stamp's meaning? | **No — the estimator is FIRST-CLASS.** NGO's tick is a metronome, never a clock: sends schedule off `NetworkTickSystem.Tick`, stamps come from `ClientTickEstimator`. |
+| 6 | Retire `command_timeout`? | **Yes**, in this change, into `command_missing`. C-D2-6. |
+| 7 | (raised by C-D2-2) Can the estimator restamp? | **Never.** Only the next send moves. The history ring is keyed by stamps actually sent, and D-3 replays them. |
+
+### The questions as originally posed
 
 1. **Does D-2 spend v9, or do its four atoms ride D-3?** §5.2. The proposal recommends v9 and gives
    the structural reason (D-6 would otherwise become transitively blocked by prediction). **An
@@ -312,13 +522,45 @@ list, and D-6's row gains a note that it now waits on D-3.
 
 ---
 
-## 8. What this package deliberately does NOT contain
+## 8. What this bundle deliberately does NOT contain
 
-- **No `Assets/` change of any kind.** Proposals-first; D-2 is a version-spending bundle.
-- **No apply-v9 script.** Written against the tree the review approves, not against this one — the
-  D-1 lesson.
 - **No prediction, correction payload, history or reconciliation.** D-3's.
 - **No new acceptance window or `TickWindow`.** Both landed at D-1; D-2 measures the window's
   future half and re-tunes a constructor argument, which spends no atom.
 - **No re-derivation of `StaleTicks`.** It is §C2-derived (*"max accepted rewind: 12 ticks"*) and
   D-1's evidence produced **zero** `command_stale` in three runs, so nothing challenges it.
+- **No change to `MaxBytesPerSecond` or `BurstBytes`.** §3.2: the derivation says they were never
+  the constraint. C-D2-1 refuses a ceiling raise, and this bundle does not ask for one.
+- **No re-tune of `FutureTicks`.** D-2 MEASURES it (§4, §4bis P3). Landing the measured value is
+  the job of the bundle that argues for it, and it costs zero atoms whenever that happens.
+
+---
+
+## 9. REPORTED, NOT FIXED — `commit.victim_unresolved` latches the host on a B1 combat kill
+
+Found while discharging C-D2-1. **It is not D-2's, and D-2 does not touch it.** Recorded here
+because it invalidates D-2's own primary evidence source and will invalidate D-3's unless someone
+owns it.
+
+- **Where:** `ObjectDestroyedCommitHandler.TryApply`
+  (`Assets/Scripts/Runtime/Presentation/CommittedEventHandlers.cs:96-102`) returns
+  `commit.victim_unresolved` when neither `IEntityInstanceResolver.TryResolve` nor
+  `Health.TryFindBound` finds the victim; `CommitAdapterSystem.Tick`
+  (`Assets/Scripts/Runtime/Presentation/CommitAdapterSystem.cs:124-128`) turns that into a throw,
+  and `SimulationHost.Advance` latches `_fatalException` permanently.
+- **Trigger observed:** a B1 combat kill at t ≈ 48.71 s of
+  `Artifacts/d-1-b1-switch/runs/clean-20-01`, 919 rethrows to the end of the run. The victim is
+  neither lifecycle-backend content nor an NGO-spawned avatar, so it falls through **both** seams
+  the C5 comment names.
+- **Blast radius:** the authoritative tick stops for the remainder of the match. Clients keep
+  sending; every command is refused, first as `command_future` and then — permanently — as
+  `command_byte_limit`. **A whole match is killed by one dummy dying**, the same shape as the
+  2026-08-05 "one player quits, host latches" incident the applier already carries a comment about
+  (`SimulationRuntimeBridges.cs:330-341`).
+- **Why it is not fixed here:** the repair is a disposition question — a third identity seam, an
+  authority-only recording rule, or fail-open with a counter — in the same territory as the
+  charter's **phantom-kill-feed eviction mechanism** (R25 §5 precondition 1). Fixing it drive-by
+  would be an unreviewed answer to a design question that has an owner.
+- **What D-2 does do about it:** makes the condition VISIBLE from the ingress side, so the next
+  reader is not handed 786 rejections that look like a client fault (§3.2's stalled-authority
+  report). Nothing more.

@@ -42,7 +42,9 @@ namespace Tarsiege.Tests
 
         sealed class NoopApplier : ISimCommandApplier
         {
+            public void BeginApplyTick(uint tick) { }
             public void ApplyCommand(in SimPlayerCommand command) { }
+            public void EndApplyTick(uint tick) { }
         }
 
         static SimulationContentManifest TestManifest()

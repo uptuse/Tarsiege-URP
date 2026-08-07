@@ -210,6 +210,43 @@ namespace Tarsiege
         /// </summary>
         [SimField(SimFieldClass.SimState)]
         readonly List<ulong> _retiredEntities = new List<ulong>(MaxRetiredEntities);
+
+        // ── D-2: the MISSING-command seam. One resolver per registered entity, index-parallel
+        //    with _entities/_avatars, so it is bounded by REGISTRATION and cannot be grown by
+        //    anything a client sends. _appliedThisTick is the drain's own record of who was
+        //    served, reset at BeginApplyTick and read at EndApplyTick.
+        [SimField(SimFieldClass.SimState)]
+        readonly List<MissingCommandResolver> _resolvers = new List<MissingCommandResolver>(16);
+        [SimField(SimFieldClass.TickScratch)]
+        readonly List<bool> _appliedThisTick = new List<bool>(16);
+        [SimField(SimFieldClass.Presentation)]
+        readonly List<bool> _pendingReport = new List<bool>(16);
+        [SimField(SimFieldClass.Presentation)]
+        readonly List<MissingCommandPolicy> _pendingArm = new List<MissingCommandPolicy>(16);
+        [SimField(SimFieldClass.Presentation)]
+        readonly List<uint> _pendingTick = new List<uint>(16);
+        [SimField(SimFieldClass.SimState)]
+        bool _tickOpen;
+        [SimField(SimFieldClass.SimConfig)]
+        MissingCommandPolicy _policy = MissingCommandPolicy.HoldLastInput;
+        [SimField(SimFieldClass.SimConfig)]
+        byte _maxHeldRepeatTicks = DefaultMaxHeldRepeatTicks;
+        [SimField(SimFieldClass.Presentation)]
+        long _missingCommandCount;
+        [SimField(SimFieldClass.Presentation)]
+        long _heldFillCount;
+        [SimField(SimFieldClass.Presentation)]
+        long _zeroFillCount;
+
+        /// <summary>
+        /// §C16's bounded hold, in ticks — Q4's interim value, PROPOSED-UNMEASURED and settled
+        /// from the run-length distribution <c>command_missing</c> now carries. A private const
+        /// in the RUNTIME assembly, deliberately: the same literal in
+        /// <c>Assets/Scripts/Simulation</c> would be an A2-006 surface atom, so re-tuning a
+        /// tuning value would cost a protocol version.
+        /// </summary>
+        const byte DefaultMaxHeldRepeatTicks = 6;
+
         [SimField(SimFieldClass.Presentation)]
         long _unroutedCommandCount;
         [SimField(SimFieldClass.Presentation)]
@@ -254,6 +291,55 @@ namespace Tarsiege
         /// kit is bounded by the loadout, and the two are different bounds on purpose.</summary>
         public long RefusedWeaponSlotCount => _refusedWeaponSlotCount;
 
+        /// <summary>Ticks on which some registered entity received no command. §C16.</summary>
+        public long MissingCommandCount => _missingCommandCount;
+
+        /// <summary>Missing ticks served by <see cref="MissingCommandPolicy.HoldLastInput"/>.</summary>
+        public long HeldFillCount => _heldFillCount;
+
+        /// <summary>Missing ticks served by <see cref="MissingCommandPolicy.ZeroInput"/>.</summary>
+        public long ZeroFillCount => _zeroFillCount;
+
+        /// <summary>
+        /// The arm and the bound this applier resolves missing ticks with. Set once at bind time;
+        /// both are configuration, and neither is a surface atom (Q4).
+        /// </summary>
+        public void ConfigureMissingCommandPolicy(
+            MissingCommandPolicy policy, byte maxHeldRepeatTicks)
+        {
+            if (_tickOpen)
+                throw new InvalidOperationException(
+                    "The missing-command policy may not change inside an open apply bracket.");
+            _policy = policy;
+            _maxHeldRepeatTicks = maxHeldRepeatTicks;
+            for (int i = 0; i < _resolvers.Count; i++)
+                _resolvers[i] = new MissingCommandResolver(policy, maxHeldRepeatTicks);
+        }
+
+        /// <summary>
+        /// The latest fill for <paramref name="entity"/>, taken ONCE. The Networking layer polls
+        /// this at its tick boundary and writes <c>command_missing</c>; take-once is what keeps
+        /// one fill from being reported twice when a frame spans two ticks.
+        /// </summary>
+        public bool TryTakeMissingReport(
+            EntityId entity, out MissingCommandPolicy arm, out int runLength, out uint tick)
+        {
+            arm = MissingCommandPolicy.ZeroInput;
+            runLength = 0;
+            tick = 0u;
+            for (int i = 0; i < _entities.Count; i++)
+            {
+                if (_entities[i] != entity.Value) continue;
+                if (!_pendingReport[i]) return false;
+                _pendingReport[i] = false;
+                arm = _pendingArm[i];
+                runLength = _resolvers[i].RunLength;
+                tick = _pendingTick[i];
+                return true;
+            }
+            return false;
+        }
+
         public bool Register(EntityId entity, PlayerAvatar avatar)
         {
             if (avatar == null) throw new ArgumentNullException(nameof(avatar));
@@ -262,6 +348,11 @@ namespace Tarsiege
 
             _entities.Add(entity.Value);
             _avatars.Add(avatar);
+            _resolvers.Add(new MissingCommandResolver(_policy, _maxHeldRepeatTicks));
+            _appliedThisTick.Add(false);
+            _pendingReport.Add(false);
+            _pendingArm.Add(MissingCommandPolicy.ZeroInput);
+            _pendingTick.Add(0u);
             _retiredEntities.Remove(entity.Value);   // a respawn un-retires the id
             return true;
         }
@@ -274,6 +365,11 @@ namespace Tarsiege
                 Retire(_entities[i]);
                 _entities.RemoveAt(i);
                 _avatars.RemoveAt(i);
+                _resolvers.RemoveAt(i);
+                _appliedThisTick.RemoveAt(i);
+                _pendingReport.RemoveAt(i);
+                _pendingArm.RemoveAt(i);
+                _pendingTick.RemoveAt(i);
                 return true;
             }
             return false;
@@ -287,6 +383,75 @@ namespace Tarsiege
             _retiredEntities.Add(entity);
         }
 
+        /// <summary>
+        /// Opens the drain's apply bracket. Clears the per-entity served flags; nothing else.
+        /// </summary>
+        public void BeginApplyTick(uint tick)
+        {
+            for (int i = 0; i < _appliedThisTick.Count; i++) _appliedThisTick[i] = false;
+            _tickOpen = true;
+        }
+
+        /// <summary>
+        /// Closes the bracket and RESOLVES EVERY ENTITY THE DRAIN DID NOT SERVE.
+        ///
+        /// <para><b>This is §C16's missing-command policy, and it is the whole of it.</b> The
+        /// fill is produced here, at apply time, and handed straight to the avatar through the
+        /// same seam a real command uses. It is never enqueued and never offered to the validator
+        /// (D-2 condition C-D2-4) — a fill carries the last accepted SEQUENCE, so offering it to
+        /// the landed dedup register would be refused as a duplicate with certainty, which is
+        /// precisely the defect that killed D-1's timeout fabricator.</para>
+        ///
+        /// <para>An entity with NO accepted command yet is skipped by the hold arm and served
+        /// neutral by the zero arm, which is the same thing a fresh avatar already sees; either
+        /// way the tick is COUNTED, because "we have never heard from this client" is exactly the
+        /// condition §C16 wants countable.</para>
+        /// </summary>
+        public void EndApplyTick(uint tick)
+        {
+            _tickOpen = false;
+            for (int i = 0; i < _entities.Count; i++)
+            {
+                if (i < _appliedThisTick.Count && _appliedThisTick[i]) continue;
+                PlayerAvatar avatar = _avatars[i];
+                if (avatar == null) continue;
+
+                SimPlayerCommand fill = _resolvers[i].ResolveMissing(
+                    new EntityId(_entities[i]), tick,
+                    out SimDiagnosticCode code, out MissingCommandPolicy arm);
+
+                _missingCommandCount++;
+                if (arm == MissingCommandPolicy.HoldLastInput) _heldFillCount++;
+                else _zeroFillCount++;
+
+                _pendingReport[i] = true;
+                _pendingArm[i] = arm;
+                _pendingTick[i] = tick;
+
+                // LEVELS, exactly as a real command would supply them. A held fill repeats the
+                // previous level, so the consumer's own edge derivation
+                // (`if (held && !_fireHeld) _triggerQueued = true`) yields nothing — the property
+                // is arithmetic, not a masking step this method could forget. The weapon slot is
+                // NOT re-selected on a fill: SelectSlot is idempotent but re-running it every
+                // missing tick would make a stalled link indistinguishable from a switch storm in
+                // the applied/refused counters.
+                avatar.SetExternalInput(
+                    new Vector2(fill.MoveX, fill.MoveY),
+                    fill.SpaceHeld,
+                    fill.SkiHeld,
+                    fill.FireHeld,
+                    fill.YawDegrees,
+                    fill.PitchDegrees);
+
+                // The code is CommandMissing every time, by contract. Referenced so a reader can
+                // see the resolver's diagnosis is not discarded, and so the compiler proves the
+                // out parameter is consumed.
+                if (code != SimDiagnosticCode.CommandMissing)
+                    throw new InvalidOperationException(
+                        "The missing-command resolver reported a code other than CommandMissing.");
+            }
+        }
+
         public void ApplyCommand(in SimPlayerCommand command)
         {
             for (int i = 0; i < _entities.Count; i++)
@@ -294,6 +459,9 @@ namespace Tarsiege
                 if (_entities[i] != command.Entity.Value) continue;
                 PlayerAvatar avatar = _avatars[i];
                 if (avatar == null) break;
+
+                if (i < _appliedThisTick.Count) _appliedThisTick[i] = true;
+                _resolvers[i].Observe(command);
 
                 // WEAPON-SWITCH INTENT, BEFORE the input so a switch and a trigger arriving in
                 // the same command fire the weapon the owner asked for rather than the one it
@@ -353,6 +521,12 @@ namespace Tarsiege
         {
             _entities.Clear();
             _avatars.Clear();
+            _resolvers.Clear();
+            _appliedThisTick.Clear();
+            _pendingReport.Clear();
+            _pendingArm.Clear();
+            _pendingTick.Clear();
+            _tickOpen = false;
         }
     }
 }

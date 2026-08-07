@@ -5,7 +5,7 @@
      Sequence and gates live in docs/MULTIPLAYER_PLAN.md.
      This file is the only place volatile status is recorded. -->
 
-**Commit:** `0576a5f` (working tree dirty)
+**Commit:** `5d03b36` (working tree dirty)
 **Unity:** 6000.5.3f1
 
 ## Multiplayer packages
@@ -33,7 +33,7 @@ Measured by `Tools/boundary/boundary` — Roslyn over 250 files, semantic model 
 | Rule | Violation | Findings | Files | Baseline |
 |---|---|---:|---:|---:|
 | `BND001` | File has no boundary classification | 1 | 1 | 0 |
-| `SIM001` | Wall-clock time in simulation | 67 | 28 | 76 |
+| `SIM001` | Wall-clock time in simulation | 66 | 28 | 76 |
 | `SIM002` | Unseeded randomness in simulation | 2 | 2 | 2 |
 | `SIM003` | Direct Instantiate/Destroy in simulation | 13 | 8 | 13 |
 | `SIM004` | Static GameEvents from simulation | 28 | 9 | 28 |

@@ -25,7 +25,17 @@ places that matter. `BUNDLE_PLAN.md` §1 is the correction table. In short:
 - The missing-command policy no longer replaces a **fabricator** (D-1 deleted it) — it replaces a
   **bridge**, and that bridge is already one of the policy's two arms.
 
-## The two numbers this package is built on
+## ⚠ THE TWO NUMBERS BELOW WERE RE-DERIVED AND BOTH REATTRIBUTED
+
+**Read `BUNDLE_PLAN.md` §3 before citing either.** Discharging condition C-D2-1 (localize the
+byte limit BY DATA) showed that **456 `command_future` and 786 `command_byte_limit` are the same
+event**: the server's simulation host latched fatal on `commit.victim_unresolved` at t ≈ 48.71 s,
+the authoritative tick stopped, the window froze (→ future) and `GrantThrough` stopped granting
+(→ byte_limit, 1.119 s later, predicted to within 0.35 ticks). The client's stamp is flat to
+±0.5 ticks across the whole run. **There is no drift in this evidence**, the byte budget was never
+the constraint, and the numbers below are kept only as the input the package was designed against.
+
+## The two numbers this package was built on (superseded — see above)
 
 D-1's two-process evidence produced the first real measurements this design has ever had.
 `Artifacts/d-1-b1-switch/runs/clean-20-01` — B1 course-combat, two clients, clean link, ~75 s:

@@ -293,8 +293,11 @@ namespace Tarsiege.Tests
 
             // The MonoBehaviour keeps the typed overload — it is what turns every code the
             // ingress path reports into its registered spelling — and it must still exist.
+            // D-2 widened it with the Q7 `delta`; the CLAIM is unchanged and is about the first
+            // two parameters, so the assertion is narrowed to the prefix rather than pinned to a
+            // parameter list that the next instrument will widen again.
             Assert.That(
-                source.Contains("void RejectCommand(ushort sequence, SimDiagnosticCode code) =>"),
+                source.Contains("void RejectCommand(ushort sequence, SimDiagnosticCode code"),
                 Is.True,
                 "the typed refusal overload is gone; the wire spelling would have to be retyped");
             Assert.That(source.Contains("SimDiagnosticCodes.ToRegisteredCode(code)"), Is.True,
@@ -302,7 +305,7 @@ namespace Tarsiege.Tests
 
             // The sender-mismatch refusal, at its D-1 site, still names the code.
             Assert.That(
-                ingress.Contains("report?.Invoke(SimDiagnosticCode.CommandSenderMismatch, 0)"),
+                ingress.Contains("report?.Invoke(SimDiagnosticCode.CommandSenderMismatch, 0"),
                 Is.True,
                 "the sender-mismatch refusal must name SimDiagnosticCode.CommandSenderMismatch");
 

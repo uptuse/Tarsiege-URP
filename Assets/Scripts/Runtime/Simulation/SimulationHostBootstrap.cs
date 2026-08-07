@@ -613,6 +613,28 @@ namespace Tarsiege
         public long AppliedCommandCount => _applier != null ? _applier.AppliedCommandCount : -1L;
 
         /// <summary>
+        /// The command applier, exposed so the Networking layer can drain its §C16 missing-command
+        /// reports at ITS tick boundary. Read-only access to an object whose mutating surface is
+        /// the drain's; nothing outside the drain may call the apply bracket, and nothing does.
+        /// Null before a session is bound.
+        /// </summary>
+        public PlayerAvatarCommandApplier CommandApplier => _applier;
+
+        /// <summary>
+        /// The authoritative tick, and whether it is ADVANCING.
+        ///
+        /// <para>D-2, and it exists because of a measured incident: at
+        /// <c>Artifacts/d-1-b1-switch/runs/clean-20-01</c> t ≈ 48.71 s the host latched fatal, the
+        /// tick froze, and the ingress path — which meters rate grants by this tick and spends by
+        /// packet arrival — produced 786 <c>command_byte_limit</c> rejections attributed to the
+        /// CLIENTS. Nothing reported that the authority had stopped. <c>CurrentSimTickLow32</c>
+        /// alone cannot say so, because "no time has passed" and "the clock stopped" are the same
+        /// observation from one sample.</para>
+        /// </summary>
+        public bool IsSimulationAdvancing =>
+            _sessionBound && _host != null && !_host.IsFatal;
+
+        /// <summary>
         /// Whether the movement stage would tick this motor. Registration and activity
         /// are different claims; an inactive actor is skipped in silence.
         /// </summary>

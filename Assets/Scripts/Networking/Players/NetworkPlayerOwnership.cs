@@ -29,10 +29,43 @@ namespace Tarsiege.Networking
 
 
         const double CommandSendInterval = 1d / NetworkSessionController.AuthoritativeTickRate;
-        const double CommandTimeoutSeconds = 0.25d;
+
+        /// <summary>
+        /// How many consecutive arrivals may observe a frozen authoritative tick before the
+        /// ingress budget is reported as stalled. 30 is half a second at the send rate — long
+        /// enough that a client sending faster than the tick rate never trips it, short enough
+        /// that the 1.12 s it takes a starved byte bucket to empty is reported BEFORE the first
+        /// rejection rather than after 786 of them. A private const in the NETWORKING assembly:
+        /// the same literal under Assets/Scripts/Simulation would be a surface atom.
+        /// </summary>
+        const int AuthorityStallArrivals = 30;
+
+        /// <summary>How often the grant/spend instrument samples, in arrivals. ~1 s at 60 Hz.</summary>
+        const int BudgetSampleArrivals = 60;
+
         double _nextCommandSendAt;
         ushort _nextCommandSequence;
         ushort _lastServerCommandSequence;
+
+        /// <summary>
+        /// D-2's stamper. Owner-client only; the server never constructs one.
+        ///
+        /// <para>REPLACES NOTHING ON THE SERVER. D-1's rebase-once bridge still lives in
+        /// <see cref="PlayerCommandIngress"/> and still maps the client's tick space into the
+        /// server's; what changes is that the client's stamp is now an ESTIMATE OF THE SERVER'S
+        /// TICK with bounded slew, rather than a free-running counter of its own that the server
+        /// rebases once and never corrects.</para>
+        ///
+        /// <para><b>NGO'S TICK IS A METRONOME, NEVER A CLOCK (Q5).</b> The send CADENCE rides
+        /// <c>NetworkTickSystem.Tick</c>; the STAMP comes from here. Taking the stamp from NGO's
+        /// own server-time estimate would make every server-side acceptance decision a function
+        /// of a third party's sync quality, with no bound this project declares and no diagnostic
+        /// when it moves.</para>
+        /// </summary>
+        ClientTickEstimator _tickEstimator;
+        bool _tickSubscribed;
+        int _budgetSampleCountdown;
+        bool _authorityStallReported;
 
         /// <summary>
         /// The client's own monotonic 60 Hz command tick. Advanced by ELAPSED PERIODS, not by
@@ -57,9 +90,16 @@ namespace Tarsiege.Networking
         PlayerCommandValidator _validator;
         PlayerCommandIngress _ingress;
 
-        bool _serverCommandTimedOut;
-        double _lastServerCommandAt;
-bool _hasServerCommand;
+        // _serverCommandTimedOut / _lastServerCommandAt / CommandTimeoutSeconds ARE GONE (D-2,
+        // review condition C-D2-6). They were the LAST WALL-CLOCK ACCEPTANCE DECISION in the
+        // ingress path, and they are circular for the reason §C16 gives: the clock they measured
+        // is the thing under test. The replacement is tick-triggered and lives where it can see
+        // the roster — MissingCommandResolver, composed at PlayerAvatarCommandApplier — and the
+        // bridge is DELETED rather than left beside it, because two missing-command policies with
+        // different triggers is worse than either alone. `command_timeout` retires into
+        // `command_missing` in this same change; writing the old spelling is now a hard error in
+        // registry.py, exactly as duplicate_or_out_of_order became at D-1.
+        bool _hasServerCommand;
         bool _syntheticCommand;
         Vector2 _syntheticMove;
         bool _syntheticSpace;
@@ -172,6 +212,8 @@ bool simulatesMovement = ownerAuthoritativeMovement ? ownsPresentation : simulat
             if (_motor != null) _motor.enableRenderInterpolation = !IsServer;
 if (_motor != null) _motor.enabled = simulatesMovement;
 
+            SubscribeSendCadence();
+
             if (IsServer && _weapons != null) _weapons.Fired += OnAuthoritativeWeaponFired;
 
             // THE SERVER EQUIPS THE AVATAR. Nothing else in a networked session ever did,
@@ -255,44 +297,46 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
             WarnIfOwnerAuthoritativeMovement(ownerAuthoritativeMovement);
         }
 
-void Update()
+        /// <summary>
+        /// THE SEND CADENCE, moved off the wall clock (D-2).
+        ///
+        /// <para>The pre-D-2 send loop lived in <c>Update</c> and paced on
+        /// <c>Time.realtimeSinceStartupAsDouble</c>, which made the send rate a function of the
+        /// render frame rate: below 60 fps a frame spanning three intervals produced ONE packet,
+        /// and above it the loop still sent at most one per frame. Riding
+        /// <c>NetworkTickSystem.Tick</c> makes "one command per tick" a property of the transport's
+        /// own metronome instead of an approximation of it — which is also the only cadence that
+        /// composes with the tick-keyed drain, since the drain applies at most one command per
+        /// entity per tick.</para>
+        ///
+        /// <para><b>THIS IS SCHEDULING, NOT PROTOCOL.</b> The tick this handler fires on decides
+        /// WHEN to send. What tick the command CLAIMS comes from
+        /// <see cref="ClientTickEstimator"/> — see the field's Q5 note. Nothing about the packet
+        /// changes shape; this move contributes no surface atom.</para>
+        /// </summary>
+        void OnClientNetworkTick()
+        {
+            if (!IsSpawned || !IsOwner || !IsClient || IsServer) return;
+            SendOneCommand();
+        }
+
+        void Update()
         {
             if (!IsSpawned) return;
 
-            double now = Time.realtimeSinceStartupAsDouble;
+            // THE TIMEOUT BRIDGE IS GONE. See the _hasServerCommand field comment: D-2 deletes
+            // the 250 ms wall-clock timeout and its ClearExternalInput consumer-zeroing, and the
+            // tick-triggered MissingCommandResolver at the applier replaces both arms.
 
-            // THE TIMEOUT BRIDGE (D-1). What used to be here FABRICATED A WHOLE COMMAND —
-            // zeroed move, all three action bits false, yaw read from transform.eulerAngles.y,
-            // and REUSING _lastServerCommandSequence — and enqueued it. Every one of those is
-            // now wrong: reusing the last sequence means the validator's dedup register rejects
-            // the fabrication as a duplicate, so the timeout path would become a dead input path
-            // reporting a rejection forever; and reading the transform samples a simulation
-            // value mid-tick from a transport-adjacent Update.
-            //
-            // So the synthesizer is REMOVED rather than wrapped. Until D-2's MissingCommandPolicy
-            // exists, the bridge is CONSUMER-SIDE INPUT ZEROING: clear the avatar's external
-            // input directly — no queue, no sequence, no transform read. Strictly less machinery
-            // than the path it replaces, it cannot collide with dedup, and it is exactly the
-            // shape D-2's ZeroInput arm formalises. The evidence record is unchanged.
-            if (IsServer && _hasServerCommand && !_serverCommandTimedOut &&
-                now - _lastServerCommandAt > CommandTimeoutSeconds)
-            {
-                _serverCommandTimedOut = true;
-                if (_avatar != null) _avatar.ClearExternalInput();
-                _trace?.RecordEvidence("command_timeout",
-                    ("cid", OwnerClientId),
-                    ("seq", _lastServerCommandSequence),
-                    ("age_ms", (now - _lastServerCommandAt) * 1000d));
-            }
-
+            // FALLBACK CADENCE ONLY. When NetworkTickSystem is unavailable — no NetworkManager,
+            // or a harness that never starts one — the wall clock still drives sends so an
+            // offline or editor session is not silently mute. A live session subscribes and this
+            // arm never runs, which _tickSubscribed makes explicit rather than incidental.
+            if (_tickSubscribed) return;
             if (!IsOwner || !IsClient || IsServer) return;
-            if (now < _nextCommandSendAt) return;
 
-            // ADVANCE THE COMMAND TICK BY ELAPSED PERIODS, NOT BY SENDS. A frame that spans
-            // three send intervals produces ONE packet but THREE ticks of elapsed time; counting
-            // sends would let a hitching client's stamp fall permanently behind the server's and
-            // every later command would read as stale. The loop is bounded so a long editor
-            // pause cannot spin.
+            double now = Time.realtimeSinceStartupAsDouble;
+            if (now < _nextCommandSendAt) return;
             int periods = 0;
             while (now >= _nextCommandSendAt && periods < 240)
             {
@@ -300,7 +344,22 @@ void Update()
                 periods++;
             }
             if (periods >= 240) _nextCommandSendAt = now + CommandSendInterval;
-            _commandTick = unchecked(_commandTick + (uint)periods);
+            SendOneCommand();
+        }
+
+        /// <summary>
+        /// Builds and submits exactly one command packet. One call = one packet = one sequence.
+        /// </summary>
+        void SendOneCommand()
+        {
+            // THE STAMP. D-1 stamped a free-running 60 Hz counter of the client's own and let the
+            // server rebase it once, never correcting afterwards. D-2 stamps an ESTIMATE OF THE
+            // SERVER'S TICK with bounded slew, so an authority-side discontinuity becomes a ramp
+            // the acceptance window absorbs instead of a step that reads as the client
+            // misbehaving. The estimator NEVER revises a stamp it has already issued
+            // (C-D2-2): this is the only call site, it runs once per send, and _sendHistory holds
+            // the values it returned, not a reference to it.
+            _commandTick = NextCommandTick();
 
             Vector2 move = _syntheticCommand
                 ? _syntheticMove
@@ -366,6 +425,56 @@ void Update()
         }
 
         /// <summary>
+        /// The tick to stamp on the command being built now.
+        ///
+        /// <para>Folds one observation of the server's tick into <see cref="_tickEstimator"/> and
+        /// returns its answer. The observation is NGO's <c>ServerTime.Tick</c> — the only view of
+        /// the authority's tick a client has — and the RTT is NGO's own transport sample. The
+        /// estimator is what turns a noisy, possibly discontinuous observation into a stamp that
+        /// moves by at most <see cref="ClientTickEstimator.MaxSlewTicksPerUpdate"/> per send.</para>
+        ///
+        /// <para>Without a NetworkTickSystem — an offline or harness session — the estimator is
+        /// not consulted at all and the free-running counter is kept, which is exactly D-1's
+        /// behaviour and the only honest answer when there is no authority to estimate.</para>
+        /// </summary>
+        uint NextCommandTick()
+        {
+            NetworkManager manager = NetworkManager;
+            if (manager == null || manager.NetworkTickSystem == null)
+                return unchecked(_commandTick + 1u);
+
+            _tickEstimator ??= new ClientTickEstimator(SimulationProtocol.AuthoritativeTickRate);
+
+            double rtt = 0d;
+            if (manager.NetworkConfig != null &&
+                manager.NetworkConfig.NetworkTransport != null && IsSpawned)
+                rtt = manager.NetworkConfig.NetworkTransport
+                    .GetCurrentRtt(manager.LocalClientId) / 1000d;
+
+            uint observed = unchecked((uint)manager.NetworkTickSystem.ServerTime.Tick);
+            return _tickEstimator.EstimateSendTick(observed, rtt);
+        }
+
+        void SubscribeSendCadence()
+        {
+            if (_tickSubscribed) return;
+            NetworkManager manager = NetworkManager;
+            if (manager == null || manager.NetworkTickSystem == null) return;
+            if (!IsOwner || !IsClient || IsServer) return;
+            manager.NetworkTickSystem.Tick += OnClientNetworkTick;
+            _tickSubscribed = true;
+        }
+
+        void UnsubscribeSendCadence()
+        {
+            if (!_tickSubscribed) return;
+            NetworkManager manager = NetworkManager;
+            if (manager != null && manager.NetworkTickSystem != null)
+                manager.NetworkTickSystem.Tick -= OnClientNetworkTick;
+            _tickSubscribed = false;
+        }
+
+        /// <summary>
         /// Commits the ingress bookkeeping the transport callback STAGED. LateUpdate, because
         /// <c>SimulationHostBootstrap.Update</c> is what advances the host: by LateUpdate this
         /// frame's ticks have run, so this is the tick boundary as seen from a MonoBehaviour.
@@ -374,16 +483,101 @@ void Update()
         /// </summary>
         void LateUpdate()
         {
-            if (!IsServer || !IsSpawned || _ingress == null) return;
+            if (!IsServer || !IsSpawned) return;
+
+            ReportMissingCommands();
+            ReportIngressBudget();
+
+            if (_ingress == null) return;
             if (!_ingress.TryCommit(out byte phase, out byte clientIndex, out ushort newest))
                 return;
 
             _hasServerCommand = true;
-            _serverCommandTimedOut = false;
-            _lastServerCommandAt = Time.realtimeSinceStartupAsDouble;
             _lastServerCommandSequence = newest;
             ServerScenarioPhase = phase;
             ServerScenarioClientIndex = clientIndex;
+        }
+
+        /// <summary>
+        /// Drains the applier's §C16 missing-command reports and writes <c>command_missing</c>.
+        ///
+        /// <para>THE SUCCESSOR TO <c>command_timeout</c>, retired in this same change. The old
+        /// event carried an <c>age_ms</c> off a wall clock; this one carries <b>the arm that ran
+        /// and the run length in ticks</b>, which are the two facts §C16 actually asks for and
+        /// the exact distribution Q4's <c>MaxHeldRepeatTicks</c> must be settled from. Reported
+        /// from the Networking layer because that is where the trace lives; DECIDED at the
+        /// applier, because that is the only site that knows the roster.</para>
+        ///
+        /// <para>Take-once per fill, so a frame spanning two ticks reports two events and a frame
+        /// spanning none reports zero — the run length, not the event count, is the measurement.</para>
+        /// </summary>
+        void ReportMissingCommands()
+        {
+            if (_avatar == null || _trace == null) return;
+            SimulationHostBootstrap bootstrap = SimulationHostBootstrap.Instance;
+            PlayerAvatarCommandApplier applier = bootstrap != null ? bootstrap.CommandApplier : null;
+            if (applier == null) return;
+
+            if (!applier.TryTakeMissingReport(
+                    new EntityId(NetworkObjectId),
+                    out MissingCommandPolicy arm, out int runLength, out uint tick))
+                return;
+
+            _trace.RecordEvidence("command_missing",
+                ("cid", OwnerClientId),
+                ("seq", _lastServerCommandSequence),
+                // REGISTERED-STRING-WINS. Derived from the code, never retyped — the same
+                // discipline D-1's typed RejectCommand overload exists for.
+                ("reason", SimDiagnosticCodes.ToRegisteredCode(SimDiagnosticCode.CommandMissing)),
+                ("arm", arm == MissingCommandPolicy.HoldLastInput ? "hold_last_input" : "zero_input"),
+                ("run", runLength),
+                ("tick", tick));
+        }
+
+        /// <summary>
+        /// The grant/spend instrument (D-2 review condition C-D2-1), sampled rather than streamed.
+        ///
+        /// <para><b>WHY THIS EXISTS AT ALL.</b> D-1 handed forward 786 <c>command_byte_limit</c>
+        /// rejections that could not be diagnosed from the trace, because a rejection count says
+        /// the bucket was empty and says nothing about which side of the arithmetic emptied it.
+        /// The re-derivation found the cause — grants metered by the authoritative tick, spends by
+        /// packet arrival, and a latched host froze the first while the second continued — but it
+        /// found it by reading a stack trace out of a log, which is not a mechanism. This event
+        /// is the mechanism: granted ticks, spent bytes, remaining credits, and the stalled-arrival
+        /// run, so the same diagnosis is one query rather than one inference.</para>
+        ///
+        /// <para>Sampled once per <see cref="BudgetSampleArrivals"/> arrivals (~1 s), and emitted
+        /// IMMEDIATELY the first time the stalled run crosses
+        /// <see cref="AuthorityStallArrivals"/> — which is 0.5 s, i.e. before a starved bucket can
+        /// empty rather than after 786 rejections have been attributed to the client.</para>
+        /// </summary>
+        void ReportIngressBudget()
+        {
+            if (_ingress == null || _trace == null) return;
+
+            bool stalled = _ingress.ConsecutiveStalledArrivals >= AuthorityStallArrivals;
+            if (!stalled) _authorityStallReported = false;
+
+            bool sampleDue = --_budgetSampleCountdown <= 0;
+            bool stallEdge = stalled && !_authorityStallReported;
+            if (!sampleDue && !stallEdge) return;
+
+            if (sampleDue) _budgetSampleCountdown = BudgetSampleArrivals;
+            if (stallEdge) _authorityStallReported = true;
+
+            SimulationHostBootstrap bootstrap = SimulationHostBootstrap.Instance;
+            _trace.RecordEvidence("command_budget",
+                ("cid", OwnerClientId),
+                ("tick", ServerSimTick()),
+                ("granted_ticks", _ingress.GrantedTicks),
+                ("spent_bytes", _ingress.SpentBytes),
+                ("arrivals", _ingress.Arrivals),
+                ("credits", _ingress.ByteBudgetCredits),
+                ("capacity", _ingress.ByteBudgetCapacityCredits),
+                ("stalled_arrivals", _ingress.ConsecutiveStalledArrivals),
+                ("max_stalled_arrivals", _ingress.MaxConsecutiveStalledArrivals),
+                ("tick_regressions", _ingress.TickSourceRegressions),
+                ("advancing", bootstrap != null && bootstrap.IsSimulationAdvancing));
         }
 
         /// <summary>
@@ -545,7 +739,15 @@ void Update()
         /// accepted one — which is how "a command vanished with no diagnostic", the defect the
         /// pre-D-1 drain shipped, becomes impossible to reintroduce quietly.
         /// </summary>
-        void ReportIngressCode(SimDiagnosticCode code, ushort sequence)
+        /// <param name="delta">
+        /// THE Q7 INSTRUMENT. The signed <c>(commandTick − serverTick)</c> the window test
+        /// computed, in ticks, carried onto both events. <c>FutureTicks = 8</c> has been
+        /// PROPOSED-UNMEASURED since it was written for a stated reason — the distribution did not
+        /// exist in any archived trace, because commands carried no tick — and D-1 is what made it
+        /// measurable. This one field is what makes it MEASURED. A trace-schema bump on two
+        /// events; no wire field moves and no protocol atom is spent.
+        /// </param>
+        void ReportIngressCode(SimDiagnosticCode code, ushort sequence, int delta)
         {
             switch (code)
             {
@@ -553,6 +755,7 @@ void Update()
                     _trace?.RecordEvidence("command_accepted",
                         ("cid", OwnerClientId),
                         ("seq", sequence),
+                        ("delta", delta),
                         ("client_index", ServerScenarioClientIndex),
                         ("phase", ServerScenarioPhase));
                     return;
@@ -560,10 +763,11 @@ void Update()
                     _trace?.RecordEvidence("command_rejected",
                         ("cid", OwnerClientId),
                         ("seq", sequence),
+                        ("delta", delta),
                         ("reason", SimDiagnosticCodes.ToRegisteredCode(code)));
                     return;
                 default:
-                    RejectCommand(sequence, code);
+                    RejectCommand(sequence, code, delta);
                     return;
             }
         }
@@ -575,8 +779,8 @@ void Update()
         /// instead of retyping its wire spelling, and the two cannot drift because the
         /// string comes from <see cref="SimDiagnosticCodes"/>.
         /// </summary>
-        void RejectCommand(ushort sequence, SimDiagnosticCode code) =>
-            RejectCommand(sequence, SimDiagnosticCodes.ToRegisteredCode(code));
+        void RejectCommand(ushort sequence, SimDiagnosticCode code, int delta) =>
+            RejectCommand(sequence, SimDiagnosticCodes.ToRegisteredCode(code), delta);
 
         /// <summary>
         /// The string form, now used ONLY by the three <c>scenario_*</c> harness codes and
@@ -588,11 +792,14 @@ void Update()
         /// that splits it, never before". Nothing writes the old spelling any more, and
         /// registry.py's `retired` semantics turn any future write of it into a hard error.</para>
         /// </summary>
-        void RejectCommand(ushort sequence, string reason)
+        void RejectCommand(ushort sequence, string reason) => RejectCommand(sequence, reason, 0);
+
+        void RejectCommand(ushort sequence, string reason, int delta)
         {
             _trace?.RecordEvidence("command_rejected",
                 ("cid", OwnerClientId),
                 ("seq", sequence),
+                ("delta", delta),
                 ("reason", reason ?? "unknown"));
         }
 
@@ -863,6 +1070,7 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
 
         public override void OnNetworkDespawn()
         {
+            UnsubscribeSendCadence();
             if (IsServer && _weapons != null) _weapons.Fired -= OnAuthoritativeWeaponFired;
             if (IsServer && _avatar != null && _avatar.health != null)
             {

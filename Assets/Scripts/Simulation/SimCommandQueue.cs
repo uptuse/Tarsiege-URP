@@ -149,9 +149,34 @@ namespace Tarsiege.Simulation
         }
     }
 
+    /// <summary>
+    /// Consumes drained commands, and — since D-2 — owns the MISSING-command decision.
+    ///
+    /// <para><b>THE TICK BRACKET IS WHY THIS INTERFACE GREW.</b> §C16 needs a named policy for a
+    /// tick on which an entity received no command, and the queue cannot supply it: the queue
+    /// does not know which entities exist, and teaching it the roster would put an unbounded
+    /// per-entity map inside a bounded ring. The applier already holds a roster bounded by
+    /// REGISTRATION rather than by traffic, so the drain brackets the apply loop and the applier
+    /// fills its own gaps at <see cref="EndApplyTick"/>. The fill never becomes a queued
+    /// <see cref="SimPlayerCommand"/> and never reaches the validator (D-2 condition C-D2-4).</para>
+    ///
+    /// <para>Both bracket methods are called EXACTLY ONCE per drain, including on a tick with
+    /// nothing to apply — a tick with an empty queue is precisely the tick a missing-command
+    /// policy exists for, so an implementation that only ran when work arrived would be blind to
+    /// its own subject.</para>
+    /// </summary>
     public interface ISimCommandApplier
     {
+        /// <summary>Opens the apply bracket for <paramref name="tick"/>.</summary>
+        void BeginApplyTick(uint tick);
+
         void ApplyCommand(in SimPlayerCommand command);
+
+        /// <summary>
+        /// Closes the bracket. Anything the implementor owns that was NOT applied this tick is
+        /// its own to resolve here.
+        /// </summary>
+        void EndApplyTick(uint tick);
     }
 
     /// <summary>
@@ -441,11 +466,24 @@ namespace Tarsiege.Simulation
                 _drainScratch[j + 1] = key;
             }
 
-            for (int i = 0; i < pendingCount; i++)
+            // THE BRACKET. Opened even when pendingCount is 0: a tick on which nothing was
+            // applied is exactly the tick §C16's missing-command policy exists for, and an
+            // applier that only saw ticks with work would be blind to its own subject. Closed in
+            // a finally so a throwing applier cannot leave the bracket open — the next tick would
+            // then see a stale "already applied" set and fill nothing.
+            applier.BeginApplyTick(serverTick);
+            try
             {
-                SimPlayerCommand command = _drainScratch[i];
-                _drainScratch[i] = default;
-                applier.ApplyCommand(command);
+                for (int i = 0; i < pendingCount; i++)
+                {
+                    SimPlayerCommand command = _drainScratch[i];
+                    _drainScratch[i] = default;
+                    applier.ApplyCommand(command);
+                }
+            }
+            finally
+            {
+                applier.EndApplyTick(serverTick);
             }
 
             lock (_gate) _applied += pendingCount;

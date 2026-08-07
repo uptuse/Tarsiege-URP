@@ -65,6 +65,49 @@ namespace Tarsiege.Networking
         uint _lastGrantedTick;
         bool _hasGranted;
 
+        // ─────────────────────────────────────────────────────────────────────────────────────
+        // D-2: THE GRANT/SPEND INSTRUMENT, and the defect it was built to localize.
+        //
+        // ***THE MEASUREMENT THAT PUT IT HERE.*** D-1 handed D-2 786 command_byte_limit
+        // rejections against an 8192 B/s ceiling and a 3660 B/s steady state, and the plan's
+        // leading hypothesis was that GrantThrough under-grants on bursty arrival. It does not:
+        // it grants exactly `elapsed` ticks and then advances _lastGrantedTick, so burstiness
+        // moves WHEN grants happen and never HOW MANY. Re-deriving the number from
+        // Artifacts/d-1-b1-switch/runs/clean-20-01 found the real cause, and the arithmetic
+        // closes to a third of a tick:
+        //
+        //   t=48.7126  the server's simulation host LATCHES FATAL (commit.victim_unresolved)
+        //              and the authoritative tick stops. Nothing reports this.
+        //   t=48.8626  every command is CommandFuture — the window is measured against a frozen
+        //              serverTick while the client's stamp keeps advancing (9 ticks later,
+        //              FutureTicks=8 inclusive).
+        //   t=49.8318  PREDICTED bucket exhaustion: elapsed is 0 forever so BeginTick is never
+        //              called again, while spends continue at 60 x 61 B. capacity 4096x60
+        //              credits / (60 x 61 x 60) credits per second = 1.1191 s.
+        //   t=49.8376  OBSERVED first command_byte_limit. Residual 0.0058 s = 0.35 ticks.
+        //
+        // SO THE DEFECT IS NOT THE CEILING AND NOT THE BURST. It is that GRANTS AND SPENDS ARE
+        // METERED BY DIFFERENT CLOCKS — grants by the authoritative sim tick, spends by packet
+        // arrival — and the ingress path cannot tell "no time has passed" from "the clock
+        // stopped". A frozen authority silently becomes a per-client rate-limit storm attributed
+        // to the client, and the trace's own `tick` event samples the transport timebase and
+        // reported a healthy 60.0/s throughout. The budget numbers do not move; the SILENCE does.
+        //
+        // Two repairs, both here, neither a number:
+        //   1. A TICK-SOURCE REGRESSION IS REPAIRED RATHER THAN LATCHED. `elapsed < 0` used to
+        //      return without updating _lastGrantedTick, so a source that restarted its counter
+        //      poisoned the grant path permanently. It now re-seeds and counts.
+        //   2. A STALL IS REPORTED. Consecutive arrivals that observe no tick advance are counted
+        //      and surfaced through the `command_budget` trace event, so the next reader gets the
+        //      authority's state instead of the client's rejection count.
+        // ─────────────────────────────────────────────────────────────────────────────────────
+        long _grantedTicks;
+        long _spentBytes;
+        long _arrivals;
+        int _consecutiveStalledArrivals;
+        int _maxConsecutiveStalledArrivals;
+        long _tickSourceRegressions;
+
         public PlayerCommandIngress(PlayerCommandValidator validator, EntityId owner)
         {
             _validator = validator ?? throw new ArgumentNullException(nameof(validator));
@@ -89,15 +132,73 @@ namespace Tarsiege.Networking
                 _hasGranted = true;
                 _lastGrantedTick = serverTick;
                 _validator.BeginTick();
+                _grantedTicks++;
                 return;
             }
 
             int elapsed = TickMath.Distance(serverTick, _lastGrantedTick);
-            if (elapsed <= 0) return;
+
+            if (elapsed < 0)
+            {
+                // THE TICK SOURCE WENT BACKWARDS. Before D-2 this arm fell through the
+                // `elapsed <= 0` guard WITHOUT updating _lastGrantedTick, so a source that
+                // restarted its counter — a rebind, a host migration, an unbound host answering
+                // 0 — left the grant path dead for the rest of the session while spends
+                // continued. Re-seeding is the only outcome that is not a permanent lie: the
+                // authority is where it says it is, and this client's allowance is not the place
+                // to argue about it. Counted, because a regressing authority is a fact worth
+                // seeing.
+                _tickSourceRegressions++;
+                _lastGrantedTick = serverTick;
+                _consecutiveStalledArrivals = 0;
+                return;
+            }
+
+            if (elapsed == 0)
+            {
+                // No tick has passed SINCE THE LAST ARRIVAL. Ordinary at any send rate above the
+                // tick rate, and indistinguishable from a stopped authority in one sample —
+                // which is the whole defect. The RUN is the discriminator, and the run is what
+                // the trace now carries.
+                _consecutiveStalledArrivals++;
+                if (_consecutiveStalledArrivals > _maxConsecutiveStalledArrivals)
+                    _maxConsecutiveStalledArrivals = _consecutiveStalledArrivals;
+                return;
+            }
+
+            _consecutiveStalledArrivals = 0;
             if (elapsed > 256) elapsed = 256;
             for (int i = 0; i < elapsed; i++) _validator.BeginTick();
+            _grantedTicks += elapsed;
             _lastGrantedTick = serverTick;
         }
+
+        /// <summary>Ticks of rate allowance granted since this ingress was created.</summary>
+        public long GrantedTicks => _grantedTicks;
+
+        /// <summary>Packet bytes charged against the byte budget, accepted or not.</summary>
+        public long SpentBytes => _spentBytes;
+
+        /// <summary>Packets that reached the budget, i.e. survived the sender check.</summary>
+        public long Arrivals => _arrivals;
+
+        /// <summary>
+        /// Arrivals in the CURRENT run that observed no tick advance. A healthy client at 60 Hz
+        /// against a 60 Hz authority runs at 0 or 1; a stopped authority runs without bound, and
+        /// that unbounded run is the signal the D-1 evidence had no way to show.
+        /// </summary>
+        public int ConsecutiveStalledArrivals => _consecutiveStalledArrivals;
+
+        /// <summary>The longest such run seen. Survives the recovery, so a post-hoc read still sees it.</summary>
+        public int MaxConsecutiveStalledArrivals => _maxConsecutiveStalledArrivals;
+
+        /// <summary>Times the observed tick source moved BACKWARDS. Repaired, not latched.</summary>
+        public long TickSourceRegressions => _tickSourceRegressions;
+
+        /// <summary>Byte-budget credits remaining, and capacity. The instrument's live half.</summary>
+        public ulong ByteBudgetCredits => _validator.ByteBudgetCredits;
+
+        public ulong ByteBudgetCapacityCredits => _validator.ByteBudgetCapacityCredits;
 
         /// <summary>
         /// The whole of the ingress path. One call per arriving packet.
@@ -122,7 +223,7 @@ namespace Tarsiege.Networking
             bool senderMatchesOwner,
             uint serverTick,
             Func<SimPlayerCommand, SimCommandEnqueueResult> enqueue,
-            Action<SimDiagnosticCode, ushort> report)
+            Action<SimDiagnosticCode, ushort, int> report)
         {
             if (enqueue == null) throw new ArgumentNullException(nameof(enqueue));
 
@@ -131,10 +232,11 @@ namespace Tarsiege.Networking
             //    otherwise a third party throttles a victim by spoofing volume.
             if (!senderMatchesOwner)
             {
-                report?.Invoke(SimDiagnosticCode.CommandSenderMismatch, 0);
+                report?.Invoke(SimDiagnosticCode.CommandSenderMismatch, 0, 0);
                 return 0;
             }
 
+            _arrivals++;
             GrantThrough(serverTick);
 
             // 2. Bytes, charged whether or not the payload parses. This is the denial-of-service
@@ -144,14 +246,15 @@ namespace Tarsiege.Networking
                 _validator.ChargePacketBytes((uint)PlayerCommandPacketCodec.ByteSize);
             if (byteCode != SimDiagnosticCode.None)
             {
-                report?.Invoke(byteCode, 0);
+                report?.Invoke(byteCode, 0, 0);
                 return 0;
             }
+            _spentBytes += PlayerCommandPacketCodec.ByteSize;
 
             // 3. Structural decode, already performed by the serializer.
             if (message.DecodeCode != SimDiagnosticCode.None)
             {
-                report?.Invoke(message.DecodeCode, 0);
+                report?.Invoke(message.DecodeCode, 0, 0);
                 return 0;
             }
 
@@ -187,6 +290,13 @@ namespace Tarsiege.Networking
             {
                 PlayerCommand command = packet[i];
                 uint simTick = unchecked(command.Tick + _tickBase);
+
+                // THE Q7 INSTRUMENT, in one line. TickWindow.IsWithin already computes exactly
+                // this signed delta and throws it away; carrying it onto command_accepted and
+                // command_rejected is what makes the (commandTick - serverTick) distribution
+                // measurable at all. It is a TRACE-SCHEMA bump on two events, not a protocol
+                // atom — no wire field moves.
+                int delta = TickMath.Distance(command.Tick, RebaseInverse(serverTick));
                 CommandValidationResult result = _validator.Accept(command, RebaseInverse(serverTick));
 
                 if (!result.Accepted)
@@ -195,7 +305,7 @@ namespace Tarsiege.Networking
                     // the expected case, and its rate is the health signal for how much of the
                     // redundancy is doing work. reason-codes.tsv rates command_duplicate `info`
                     // for exactly this reason.
-                    report?.Invoke(result.Code, command.Sequence);
+                    report?.Invoke(result.Code, command.Sequence, delta);
                     continue;
                 }
 
@@ -209,7 +319,7 @@ namespace Tarsiege.Networking
                     // "accepted", which is the exact silent-success this bundle exists to make
                     // impossible — so the one honest thing is to say nothing twice.
                     if (enqueueResult.Code != SimDiagnosticCode.None)
-                        report?.Invoke(enqueueResult.Code, command.Sequence);
+                        report?.Invoke(enqueueResult.Code, command.Sequence, delta);
                     continue;
                 }
 
@@ -217,7 +327,8 @@ namespace Tarsiege.Networking
                     enqueueResult.DroppedOldest
                         ? SimDiagnosticCode.CommandQueueOverflow
                         : SimDiagnosticCode.None,
-                    command.Sequence);
+                    command.Sequence,
+                    delta);
 
                 enqueued++;
                 _pendingNewestSequence = command.Sequence;

@@ -48,13 +48,20 @@ namespace Tarsiege.Tests.Networking
             public readonly List<(SimDiagnosticCode Code, ushort Sequence)> Reports =
                 new List<(SimDiagnosticCode, ushort)>();
 
+            /// <summary>D-2: the signed (commandTick - serverTick) each report carried.</summary>
+            public readonly List<int> Deltas = new List<int>();
+
             public SimCommandEnqueueResult Enqueue(SimPlayerCommand command)
             {
                 Enqueued.Add(command);
                 return new SimCommandEnqueueResult(true, false, SimDiagnosticCode.None);
             }
 
-            public void Report(SimDiagnosticCode code, ushort sequence) => Reports.Add((code, sequence));
+            public void Report(SimDiagnosticCode code, ushort sequence, int delta)
+            {
+                Reports.Add((code, sequence));
+                Deltas.Add(delta);
+            }
         }
 
         [Test]
@@ -233,6 +240,46 @@ namespace Tarsiege.Tests.Networking
                 Assert.That(File.ReadAllText(file).Contains("\"duplicate_or_out_of_order\""),
                             Is.False,
                             file + " still writes the retired code duplicate_or_out_of_order");
+        }
+
+        /// <summary>
+        /// D-2's retirement, observed the same way. <c>command_timeout</c> reported a 250 ms
+        /// WALL-CLOCK gap — the last wall-clock acceptance decision §C16 left in the ingress path,
+        /// circular because the clock it measured is the thing under test. Its successor
+        /// <c>command_missing</c> fires on a TICK the drain served nothing for and carries the
+        /// policy arm and the run length instead of an age. Retired in the change that supersedes
+        /// it, never before: the same rule that governed duplicate_or_out_of_order.
+        /// </summary>
+        [Test]
+        public void TheRetiredTimeoutEventIsWrittenNowhereInTheShippingTree()
+        {
+            string root = Path.GetDirectoryName(Application.dataPath) ?? ".";
+            foreach (string file in Directory.GetFiles(
+                         Path.Combine(root, "Assets/Scripts"), "*.cs", SearchOption.AllDirectories))
+                Assert.That(File.ReadAllText(file).Contains("\"command_timeout\""),
+                            Is.False,
+                            file + " still writes the retired trace event command_timeout; " +
+                            "registry.py turns a retired event appearing in a trace into a failure");
+        }
+
+        /// <summary>
+        /// C-D2-6's other half: the consumer-side zeroing BRIDGE is deleted, not wrapped. Two
+        /// missing-command policies with different triggers is worse than either alone, and a
+        /// wall-clock one beside a tick-triggered one would fire first and mask it.
+        /// </summary>
+        [Test]
+        public void TheWallClockTimeoutBridgeIsGoneFromOwnership()
+        {
+            string root = Path.GetDirectoryName(Application.dataPath) ?? ".";
+            string source = File.ReadAllText(Path.Combine(
+                root, "Assets/Scripts/Networking/Players/NetworkPlayerOwnership.cs"));
+
+            Assert.That(source.Contains("const double CommandTimeoutSeconds"), Is.False,
+                "the 250 ms wall-clock acceptance decision must be gone, not renamed");
+            Assert.That(source.Contains("_serverCommandTimedOut ="), Is.False,
+                "the timeout latch must be gone");
+            Assert.That(source.Contains("_avatar.ClearExternalInput();\n                _trace"),
+                Is.False, "the consumer-side zeroing bridge must be gone");
         }
     }
 }
