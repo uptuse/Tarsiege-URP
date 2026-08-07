@@ -38,3 +38,6 @@ EntityId	8	0	one ulong
 StableContentId	4	0	one uint
 ComponentTypeId	4	0	one uint
 RpcParams	0	0	Netcode fills this from the transport; it is never serialized
+CommandButton	1	0	one byte; a [Flags] enum over CommandButton.DefinedMask. Rejected, never masked, when a bit falls outside the mask.
+PlayerCommand	14	0	one command slot; equals PlayerCommandCodec.ByteSize. Declared in TWO places by necessity — the literal const and this row — because the checker compares them; PlayerCommandCodecTests asserts they agree, so the duplication is pinned rather than merely tolerated.
+PlayerCommandPacketMessage	61	0	the SubmitInputRpc payload: the INetworkSerializable adapter around PlayerCommandPacket, which routes through PlayerCommandPacketCodec so the 61 bytes are the only encoding. Equals PlayerCommandPacketCodec.ByteSize.

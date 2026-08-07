@@ -48,6 +48,7 @@ readonly HashSet<Health> _boundTargets = new HashSet<Health>();
         bool _runStarted;
         bool _readyRecorded;
         bool _lastFire;
+        byte _lastWeaponSlot;
         bool _serverArmed;
         bool _scenarioPlayerCollisionsDisabled;
 
@@ -197,6 +198,25 @@ void DriveClient()
                         ("elapsed", elapsed));
             }
             _lastFire = fire;
+
+            // D-1 EVIDENCE: drive a real weapon-switch INTENT across the combat phase so the
+            // two-process run can prove the round trip — the client asks for a slot, and the
+            // server's own b1_shot_fired record names the weapon it actually fired. The kit is
+            // three, so this walks 1 -> 2 -> 3 on a 4-second cycle. It feeds the same wire
+            // field a human switch would; there is no evidence-only path.
+            if (phase == CombatPhase)
+            {
+                byte slot = (byte)(1 + (((int)(elapsed - CourseEndSeconds) / 4) % 3));
+                if (slot != _lastWeaponSlot)
+                {
+                    _lastWeaponSlot = slot;
+                    _owner.SetSyntheticWeaponSlot(slot);
+                    _trace?.RecordEvidence("b1_switch_intent",
+                        ("client_index", _config.ClientIndex),
+                        ("slot", slot),
+                        ("elapsed", elapsed));
+                }
+            }
 
             _owner.SetSyntheticCommand(move, space, ski, fire, yaw, pitch, phase,
                                        (byte)_config.ClientIndex);

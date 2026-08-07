@@ -1733,6 +1733,19 @@ check_protocol_lock() {
 
     while IFS=$'\t' read -r member canon fp; do
         if [ -z "$member" ]; then continue; fi
+        # DUPLICATE-ID GUARD (D-1). The lookup below is first-match-wins and stops
+        # (`$1 == m { print; exit }`), so a SECOND row for the same wire member is never read:
+        # the stale first row stays the one compared, the gate stays red, and nothing reports
+        # why. SimulationConfigLayout has had this guard since it gained its golden row; a
+        # message schema is the same shape of golden and had none, which is exactly the trap a
+        # CHANGED-member bump walks into when it appends instead of replacing. Fixture:
+        # fixtures/rule-6w-message-golden-row-duplicate.
+        _nmrow="$(awk -F'\t' -v m="$member" '$1 == m { n++ } END { print n + 0 }' "$WORK/gold-msgs.tsv")"
+        if [ "$_nmrow" -gt 1 ]; then
+            emit A2-006 "$(rel "$_gold")" 0 \
+                "$member has $_nmrow ProtocolMessageSchema golden rows — one message, one schema; the lookup is first-match-wins, so every row after the first is unreadable and which one the version was recorded against is unrecoverable. A CHANGED message is a REPLACE in place, never an append."
+            continue
+        fi
         _grow="$(awk -F'\t' -v m="$member" '$1 == m { print; exit }' "$WORK/gold-msgs.tsv")"
         if [ -z "$_grow" ]; then
             emit A2-006 "$(rel "$_gold")" 0 \

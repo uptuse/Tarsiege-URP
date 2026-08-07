@@ -216,6 +216,10 @@ namespace Tarsiege
         long _retiredCommandCount;
         [SimField(SimFieldClass.Presentation)]
         long _appliedCommandCount;
+        [SimField(SimFieldClass.Presentation)]
+        long _appliedWeaponSlotCount;
+        [SimField(SimFieldClass.Presentation)]
+        long _refusedWeaponSlotCount;
 
         /// <summary>
         /// How many retirements are remembered. A command already in the queue when its
@@ -240,6 +244,15 @@ namespace Tarsiege
         /// silent.
         /// </summary>
         public long RetiredCommandCount => _retiredCommandCount;
+
+        /// <summary>Weapon-switch intents the authority honoured. The live half of D-1's
+        /// round-trip claim: the client asked for a slot and the server took it.</summary>
+        public long AppliedWeaponSlotCount => _appliedWeaponSlotCount;
+
+        /// <summary>Weapon-switch intents the authority REFUSED — a slot outside this player's
+        /// kit. Counted rather than thrown: the wire field is bounded by MaxWeaponSlot and the
+        /// kit is bounded by the loadout, and the two are different bounds on purpose.</summary>
+        public long RefusedWeaponSlotCount => _refusedWeaponSlotCount;
 
         public bool Register(EntityId entity, PlayerAvatar avatar)
         {
@@ -282,6 +295,28 @@ namespace Tarsiege
                 PlayerAvatar avatar = _avatars[i];
                 if (avatar == null) break;
 
+                // WEAPON-SWITCH INTENT, BEFORE the input so a switch and a trigger arriving in
+                // the same command fire the weapon the owner asked for rather than the one it
+                // was holding. The intent is an ABSOLUTE 1-based slot; 0 means "no intent
+                // expressed" and is the pre-spawn / no-kit value. Out-of-kit slots are refused
+                // by SelectSlot's own bounds check, which is a GAMEPLAY outcome at the tick
+                // boundary — not an ingress rejection, because the ingress path deliberately
+                // does not read per-player state to find out how many slots this player has.
+                if (command.WeaponSlot > 0 && avatar.weapons != null)
+                {
+                    avatar.weapons.SelectSlot(command.WeaponSlot - 1);
+                    if (avatar.weapons.CurrentSlot == command.WeaponSlot - 1)
+                        _appliedWeaponSlotCount++;
+                    else
+                        _refusedWeaponSlotCount++;
+                }
+
+                // LEVELS, never edges. The edge is derived on this side from CONSECUTIVE
+                // applications — WeaponController.SetFireHeld is the landed deriver
+                // (`if (held && !_fireHeld) _triggerQueued = true`) and ButtonEdges states the
+                // same arithmetic in the Simulation assembly. Nothing synthesizes one, and the
+                // tick-keyed drain is what keeps these applications consecutive: at most one
+                // command per entity per tick means a re-sent command cannot re-arm a trigger.
                 avatar.SetExternalInput(
                     new Vector2(command.MoveX, command.MoveY),
                     command.SpaceHeld,

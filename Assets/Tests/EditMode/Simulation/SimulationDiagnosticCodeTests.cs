@@ -266,11 +266,21 @@ namespace Tarsiege.Tests
         [Test]
         public void TheRewiredRefusalSitesNameTheCodeInsteadOfItsSpelling()
         {
-            // The three sites above are inside an [Rpc] on a NetworkBehaviour, so there is no
-            // unit seam to call. What IS checkable, and what the bundle actually claims, is
-            // that the call sites no longer retype the wire spelling — while the four
-            // refusals whose registered code has no enum member still legitimately do.
+            // D-1 UPDATE, and the assertion is unchanged in substance: a refusal names its
+            // DIAGNOSTIC and derives the wire spelling from it, instead of retyping the
+            // string beside it. What moved is WHERE. D-1 put the wire command behind
+            // PlayerCommandIngress, so the sender-mismatch refusal is raised there and the
+            // MonoBehaviour only resolves the code it is handed. The other two refusals are
+            // GONE ENTIRELY rather than relocated, and that is a stronger outcome than the
+            // rewiring this test was written for:
+            //
+            //   * CommandNonFinite is UNREACHABLE — every wire field is an integer now, and
+            //     no bit pattern of an sbyte, ushort or short is NaN or infinity.
+            //   * CommandRangeInvalid moved into PlayerCommand.ValidateFields, a pure
+            //     function the codec fuzzer exercises without a session.
             string source = File.ReadAllText(Path.Combine(RepoRoot, OwnershipPath));
+            string ingress = File.ReadAllText(Path.Combine(
+                RepoRoot, "Assets/Scripts/Networking/Players/PlayerCommandIngress.cs"));
 
             foreach (string retyped in new[]
                      { "RejectCommand(sequence, \"sender_mismatch\")",
@@ -281,21 +291,29 @@ namespace Tarsiege.Tests
                     "the refusal still retypes the registered string: " + retyped);
             }
 
-            foreach (string typed in new[]
-                     { "RejectCommand(sequence, SimDiagnosticCode.CommandSenderMismatch)",
-                       "RejectCommand(sequence, SimDiagnosticCode.CommandNonFinite)",
-                       "RejectCommand(sequence, SimDiagnosticCode.CommandRangeInvalid)" })
-            {
-                Assert.That(source.Contains(typed), Is.True,
-                    "the typed refusal is missing: " + typed);
-            }
+            // The MonoBehaviour keeps the typed overload — it is what turns every code the
+            // ingress path reports into its registered spelling — and it must still exist.
+            Assert.That(
+                source.Contains("void RejectCommand(ushort sequence, SimDiagnosticCode code) =>"),
+                Is.True,
+                "the typed refusal overload is gone; the wire spelling would have to be retyped");
+            Assert.That(source.Contains("SimDiagnosticCodes.ToRegisteredCode(code)"), Is.True,
+                "the registered spelling must still be DERIVED from the code, never retyped");
 
-            // duplicate_or_out_of_order is RETIRED by the change that splits it into
-            // CommandDuplicate and CommandStale — D-1, not this bundle. Retiring it early
-            // leaves a real rejection with no name; leaving it after the split leaves the
-            // registry describing a code nothing writes. It stays a string until then.
-            Assert.That(source.Contains("RejectCommand(sequence, \"duplicate_or_out_of_order\")"),
-                Is.True, "D-0 must not retire duplicate_or_out_of_order early");
+            // The sender-mismatch refusal, at its D-1 site, still names the code.
+            Assert.That(
+                ingress.Contains("report?.Invoke(SimDiagnosticCode.CommandSenderMismatch, 0)"),
+                Is.True,
+                "the sender-mismatch refusal must name SimDiagnosticCode.CommandSenderMismatch");
+
+            // duplicate_or_out_of_order was RETIRED by D-1 — the change that split it into
+            // CommandDuplicate and CommandStale, which is the only change its own registry row
+            // permitted. D-0 was required NOT to retire it early; D-1 was required to retire
+            // it here and nowhere else. This assertion flipped for that reason and for no
+            // other, and it now guards the opposite mistake: writing a retired code again,
+            // which registry.py turns into a hard error.
+            Assert.That(source.Contains("\"duplicate_or_out_of_order\""), Is.False,
+                "duplicate_or_out_of_order is RETIRED at D-1 and must not be written again");
         }
 
         static Dictionary<string, string> LoadRegistry()

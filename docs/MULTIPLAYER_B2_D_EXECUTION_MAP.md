@@ -1113,6 +1113,26 @@ One holder at a time (§G2). Each row is exactly one `protocol-history.tsv` appe
 > half: an annotation that corrects a figure must re-derive from the ledger, not count
 > forward from another annotation — counting forward is how both errors happened.
 
+> **SIXTH ANNOTATION — 2026-08-06, D-1 (R26 / BUNDLE_PLAN §0 condition C5). D-2 IS NO LONGER
+> LANE-FREE.** The lane-free list below names D-2, on the premise that clock sync and the
+> missing-command policy add no protocol atom. **That premise is now false for one of its two
+> halves.** D-1 carries the wire command and deliberately does NOT carry `MissingCommandPolicy`:
+> the enum has no consumer in D-1, and landing it here would spend three of D-1's atoms on a type
+> D-1 does not use. The enum is a **protocol-visible enum member set in
+> `Assets/Scripts/Simulation`**, so whichever bundle lands it spends a version — and that bundle
+> is **D-2**. Recorded now rather than discovered at D-2's freeze: **D-2 needs a slot, taken after
+> D-1's, and `MissingCommandPolicy` + its `MissingCommandResolver` consumer are its atoms.** The
+> other half of D-2 — the send cadence moving off `Time.realtimeSinceStartupAsDouble` onto
+> `NetworkTickSystem.Tick` — remains lane-free, and `ClientTickEstimator` is lane-free only for as
+> long as it declares no `public const`; `MaxSlewTicksPerUpdate` as drafted is one, and it is D-2's
+> to count. The lane-free list is NOT edited (this map's own "trust the annotated table"
+> convention); this note is the correction, and it is the second time a "lane-free by design"
+> claim has died to the rule that a compile-time constant in the Simulation assembly IS a surface
+> atom — the same rule that killed §6.3's `SimulationConfig` premise.
+>
+> **D-1's own figure is unchanged: 7 → 8**, per the FIFTH annotation, which the ledger corroborates
+> (history row 7 carries version 7).
+
 | Slot | Bundle | Version | What moves the surface |
 |:-:|---|:-:|---|
 | 1 | **D-0** | 3 → 4 | `SimDiagnosticCode` — a protocol-visible enum |

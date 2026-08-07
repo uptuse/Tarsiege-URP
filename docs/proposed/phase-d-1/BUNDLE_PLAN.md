@@ -14,6 +14,32 @@ double-count and is corroborated by the ledger (row 7 carries version 7). The fo
 
 ---
 
+## 0. REVIEW VERDICT — APPROVE WITH CONDITIONS (2026-08-06), and the conditions folded
+
+The frontier adversarial-review seat returned **APPROVE WITH CONDITIONS** on this package. The
+conditions are folded into the sections below **before** implementation, and each is listed here
+with where it landed. Nothing in this section is optional and nothing in it is the executor's
+choice.
+
+| # | Condition | Folded into |
+|---|---|---|
+| **C1** | **Tick-keyed drain**, not batch replay. At acceptance, apply **at most one command per entity per its stamped tick**, window-bounded by `StaleTicks`/`FutureTicks`; a future-tick command **stays queued** rather than being applied early or dropped; same-tick duplicates are **keep-last** and carry a named code. `ButtonEdges` is **server-derived from consecutive commands, never synthesized**. | §2.3 (the defect), §4.7 (the drain design) |
+| **C2** | **Pitch requantized to 1/256°.** `MaxPitchUnits = 22784` (89 × 256, inside `short`). Both quantization consts become **exact decimal literals** — `PitchDegreesPerUnit = 0.00390625f`, `YawDegreesPerUnit = 0.0054931640625f` — with their derivations in adjacent comments. Open question 5 is settled by the second option. | §4.1 |
+| **C3** | **The checker gains the `ProtocolMessageSchema` duplicate-id guard**, the `_nrow > 1` shape `SimulationConfigLayout` already has, with a **planted fixture proven RED first** at the next free rule letter. | §4.5 |
+| **C4** | **`ComponentName` atom lines take the empty-valued form** — `const PlayerCommandCodec.ComponentName=` — because `strip-cs.awk` blanks string literals before the scanner reads them. Verified against the live surface (`const AmmoInventoryStateCodec.ComponentName=`), not assumed. | §4.1 |
+| **C5** | **`MissingCommandPolicy` stays OUT of D-1** — it is D-2's, and D-2 therefore **acquires a protocol dependency**, recorded as a map annotation in the same change. D-2 stops being lane-free; that is the honest outcome and it is recorded rather than dodged. | §4.2, map §5 |
+| **C6** | **The timeout bridge.** The landed fabricated-command synthesizer is **removed**, not wrapped: it reuses `_lastServerCommandSequence`, so under the new validator it would be rejected as a duplicate — a dead input path forever. Until D-2's policy exists, the timeout bridges with **consumer-side input zeroing**: no queue, no sequence, no transform read. | §4.6 |
+| **C7** | **Evidence.** Full suites only — **no MCP filters** (the false-green filter is recorded) — with nonzero counts, the red set pulled by reflection, and reddiff against the inherited baseline; the fuzz suite runs against the **real codec**; and a **two-process** live half proves switch intent round-trips, that a fire TAP inside an induced burst fires exactly once, and that zero `duplicate_or_out_of_order` records are emitted with `command_duplicate`/`command_stale` in their place. Artifacts `d-1-*`. | §8 |
+
+**Open question 1 (the R24 split) is settled by R26**, the dated charter amendment at the foot of
+`docs/proposed/phase-d-pre/CHARTER.md`: trigger-scoped deletion replaces fire-together, D-1 EDITS
+the method (truncation dies, `ApplyLoadout` stays, active slot from the owner's intent stream),
+the trigger comment is rewritten to the narrowed trigger in the same change, and D-6's row is
+corrected to two supersessions plus the residual half. §3 below is the argument R26 ruled on and
+is left as written.
+
+---
+
 ## 1. The six proposal files, and what each one now is
 
 | File | Disposition |
@@ -160,18 +186,44 @@ the v8 apply script can `grep -qxF` it exactly as v7's did.
 ```
 const PlayerCommand.CurrentSchemaVersion=1
 const PlayerCommand.MoveUnit=127
-const PlayerCommand.YawDegreesPerUnit=360f / 65536f      ← see open question 5
-const PlayerCommand.PitchDegreesPerUnit=1f / 364f        ← see open question 5
-const PlayerCommand.MaxPitchUnits=32396
+const PlayerCommand.YawDegreesPerUnit=0.0054931640625f
+const PlayerCommand.PitchDegreesPerUnit=0.00390625f
+const PlayerCommand.MaxPitchUnits=22784
 const PlayerCommand.MaxWeaponSlot=8
 const PlayerCommandCodec.ByteSize=14
-const PlayerCommandCodec.ComponentName="PlayerCommand"
+const PlayerCommandCodec.ComponentName=
 const PlayerCommandPacket.MaxCommands=4
 const PlayerCommandPacketCodec.ByteSize=61
 const PlayerCommandPacketCodec.FirstSlotOffset=5
-const PlayerCommandPacketCodec.ComponentName="PlayerCommandPacket"
+const PlayerCommandPacketCodec.ComponentName=
 const PlayerCommandValidator.DedupWindowBits=64
 ```
+
+**C2 — the quantization consts are exact decimal literals, and pitch is redefined to make that
+possible.** Open question 5 is settled by its second option. `1f / 364f` has no exact decimal
+expansion, so a literal would have been a *different number* — which is why the draft kept an
+expression, and why the expression was unacceptable: the A2-006 surface prints the const's TEXT,
+so an expression pins the arithmetic and not the answer, the same defect this package criticises
+in `WeaponControllerStateCodec.ByteSize`. Redefining pitch in units of **1/256°** removes the
+dilemma instead of trading one defect for another:
+
+```
+PitchDegreesPerUnit = 0.00390625f     = 1/256, exact in binary32 (2^-8)
+MaxPitchUnits       = 22784           = 89 × 256, inside short's ±32767
+YawDegreesPerUnit   = 0.0054931640625f = 360/65536, exact in binary32 (45 × 2^-13)
+```
+
+Both derivations live in the adjacent code comments, where a reviewer checks them by eye and they
+cannot disable the gate that checks them. Resolution loosens from 1/364° to 1/256° — 0.0039° per
+step against a 178° band, which is two orders of magnitude below aim precision at any range and
+buys an exactly-representable protocol constant.
+
+**C4 — `ComponentName` is an EMPTY-VALUED atom line, and this was verified rather than assumed.**
+The scanner reads files that `strip-cs.awk` has already blanked of comments *and string literals*,
+so the value text after `=` is empty. The landed surface proves the shape:
+`const AmmoInventoryStateCodec.ComponentName=`. The apply script's `grep -qxF` therefore matches
+`const PlayerCommandCodec.ComponentName=` exactly, and a declared line carrying `"PlayerCommand"`
+would have voided a correct transaction.
 
 ### 4.2 Enum (new)
 
@@ -183,6 +235,15 @@ enumv CommandButton.Ski=2
 enumv CommandButton.Fire=4
 enumv CommandButton.DefinedMask=7
 ```
+
+**C5 — SETTLED: `MissingCommandPolicy` stays OUT of D-1, and D-2 acquires the dependency.** The
+three atoms below are **not** in D-1's declared delta and the apply script voids if they appear.
+`MissingCommandResolver` and `ClientTickEstimator` stay out with it — they are the policy's
+consumers and have no caller in D-1. The consequence is recorded where an executor will meet it:
+**D-2 is no longer lane-free**, and map §5 gains an annotation saying so in this same change. The
+alternative — carrying the enum here — would spend three of D-1's atoms on a type D-1 does not
+consume, which is exactly the "budget spent on a neighbour's type" the C5 ledger discipline exists
+to catch.
 
 ⚠ **`MissingCommandPolicy` is D-2's and must NOT ride D-1's bump** — the split matters. It
 lives in `CommandAcceptance.cs.proposed` because that file is one candidate for review and
@@ -207,15 +268,26 @@ Three structs join the `state_struct` table, so their whole field lists enter th
 ```
 config.tsv:  state_struct  PlayerCommand        PlayerCommandCodec        ByteSize  none
 config.tsv:  state_struct  PlayerCommandPacket  PlayerCommandPacketCodec  ByteSize  header
-config.tsv:  state_struct  SimPlayerCommand     <none — see open question 2>
 ```
 
-→ `field PlayerCommand[1..8]`, `field PlayerCommandPacket[1..7]`, and (if adopted)
-`field SimPlayerCommand[1..11]`.
+→ `field PlayerCommand[1..8]` and `field PlayerCommandPacket[1..7]`. **Two rows, not three.**
 
-**`SimPlayerCommand` is not governed today**, which is a coverage hole the R19 widening left:
-the struct that carries live input can gain a field without moving an atom. D-1 adding
-`Tick` and `WeaponSlot` to it is the natural moment to close that.
+**Open question 2 is SETTLED: `SimPlayerCommand` does NOT join `config.tsv`, and the hole is
+closed by a MANDATED TOTALITY TEST instead.** The clause requires a *codec* — a codec type and a
+literal size const — and `SimPlayerCommand` has neither and should not grow one: it is the
+in-process shape the applier consumes, not a wire shape, and giving it a codec would create a
+second serialization of the same input with its own golden vector and its own drift. The coverage
+argument survives the refusal, so it is discharged by a different mechanism:
+
+> **`PlayerCommandTotalityTests`** asserts, by reflection, that the `PlayerCommand` →
+> `SimPlayerCommand` mapping is total in BOTH directions: **every wire field of `PlayerCommand` is
+> consumed** by the conversion, and **every field of `SimPlayerCommand` is sourced** from it.
+> Adding a field to either struct and not wiring it FAILS, which is the property governance would
+> have bought, without a second codec.
+
+The test names the two fields that are deliberately not a 1:1 scalar mapping (`Buttons` fans out
+to three bools; `Entity` is supplied by the ingress facade, not by the wire) so an exemption is a
+line a reviewer reads rather than a silent gap.
 
 ### 4.4 `codec-sizes.tsv` — two new rows, and missing them is a HARD STOP
 
@@ -268,6 +340,16 @@ during the append:
 
 - Refuse if the `SubmitInputRpc` row is **absent** (this is a replace, not an append) and
   refuse if it appears **more than once** (the guard the checker lacks — implement it here).
+
+**C3 — and the checker gains that guard TOO, because a guard that lives only in one apply script
+protects only one bump.** D-1 adds the `ProtocolMessageSchema` duplicate-id guard to
+`check-simulation-boundary.sh`, in the `_nrow > 1` shape `SimulationConfigLayout` already has
+(`:1769-1775`): count the golden rows per wire member, and emit A2-006 when a member has more than
+one, naming that first-match-wins makes the second row unreadable and which row the version was
+recorded against unrecoverable. **Planted fixture, proven RED before the guard is trusted**, at
+the next free rule letter — `rule-6w-message-golden-row-duplicate`, since the fixture set runs to
+`6v` today. The apply script's own refusal stays: the two are different defences at different
+moments (the script refuses to *create* a duplicate; the gate refuses to *live with* one).
 - Re-derive `hex` and `inputs` from the checker's own `--print-surface`, never transcribe.
   Both columns move together or the gate reports *"the inputs column must be the text that
   was hashed"* (`:1749`).
@@ -291,6 +373,62 @@ during the append:
   defect this package criticises in `WeaponControllerStateCodec.ByteSize`. Open question 5.
 
 ---
+
+### 4.7 C1 — the tick-keyed drain, and why it is NOT batch replay
+
+§2.3 records the defect: `DrainAtAcceptance` collapses every queued command for an entity to the
+**last** one, silently, uncounted. The obvious repair — apply all four in tick order in one drain
+— is **rejected**, and the reason is the whole of C1. Applying four commands inside one tick is
+batch replay: it steps the same tick's input four times, so a held jet burns four ticks of energy
+in one, and §C2's redundancy (which exists so a LOST packet is recovered, not so a DELIVERED one
+counts four times) becomes an input multiplier. The redundant copies are *the same three ticks
+resent*, and the server has already simulated those ticks.
+
+**The rule, stated so it can be checked:**
+
+1. **At most one command per entity per its stamped tick.** The drain selects, for each entity,
+   the queued command whose `Tick` equals the tick being accepted, and applies exactly that one.
+   Redundant copies of already-simulated ticks are neither applied nor replayed.
+2. **Window-bounded by `StaleTicks` / `FutureTicks`.** A command outside the acceptance window is
+   already refused at ingress (`TickWindow.IsWithin`), so the drain never sees one; the drain's
+   own bound is the same window, asserted rather than re-derived.
+3. **A future-tick command STAYS QUEUED.** It is not applied early and it is not dropped — the
+   ring keeps it until the server reaches its tick. This is the property the landed collapse
+   cannot express, and it is why the ring's clear-on-drain becomes a selective removal.
+4. **Same-tick duplicates are KEEP-LAST, and they carry a NAMED CODE.** Two commands for one
+   entity at one tick is a client that stamped twice; the newer sequence wins and
+   `SimDiagnosticCode.CommandDuplicate` is recorded. The landed behaviour was keep-last with **no
+   code**, which is the one outcome §C13 exists to prevent — the fix is the code, not the choice.
+5. **`ButtonEdges` is SERVER-DERIVED from consecutive commands, never synthesized.** The server
+   holds the previous accepted level per entity and computes `Pressed(current, previous)` at the
+   drain. Nothing anywhere fabricates an edge, and a repeated level yields `x & ~x == 0` by
+   construction — §C16's "a re-sent edge fires a second shot" is discharged by the representation
+   plus this one derivation site, not by a rule each call site remembers.
+
+**The user-visible proof** is C7's live half: a fire TAP inside an induced burst fires **exactly
+once**. Under the landed collapse the tap survives only if it happens to be the last copy; under
+batch replay it fires up to four times; under the tick-keyed drain it fires once.
+
+### 4.6bis C6 — the timeout bridge, and why the synthesizer is REMOVED rather than wrapped
+
+`NetworkPlayerOwnership.Update` (`:231-248`) does not "zero input after 250 ms". It **fabricates a
+whole command** — zeroed move, all three action bits false, yaw read from `transform.eulerAngles.y`,
+and **reusing `_lastServerCommandSequence`** — and enqueues it. Every one of those is now wrong:
+
+- reusing the last sequence means the new validator's dedup register **rejects it as a duplicate**,
+  so the timeout path becomes a dead input path that reports a rejection forever;
+- reading `transform.eulerAngles.y` samples a simulation value from a transport-adjacent `Update`,
+  mid-tick;
+- and it is an *ingress* event fabricated by the *server*, which is precisely what
+  `MissingCommandPolicy` exists to replace — a synthesized fill is a simulation input, not an
+  ingress event.
+
+**So D-1 removes it.** The bridge until D-2's policy lands is **consumer-side input zeroing**: on
+timeout the server clears the avatar's external input directly — **no queue, no sequence, no
+transform read** — and the `command_timeout` evidence record is unchanged. That is strictly less
+machinery than the landed path, it cannot collide with dedup, and it leaves exactly the shape
+D-2's policy replaces. `MaxHeldRepeatTicks` and the hold arm are D-2's; D-1's bridge is the
+`ZeroInput` behaviour without the enum that names it.
 
 ## 5. Registry changes, including the retirement
 
@@ -332,34 +470,68 @@ for a command_missing code once §C13's command split lands."*
 
 ---
 
-## 6. Open questions for the review seat
+## 6. Open questions — DISPOSITIONS (all seven returned by the review seat)
 
-1. **The R24 split (§3).** The charter puts all three deletions in D-6; its own D-1 row says
-   the residual dies at D-1; the code's trigger fires on switch intent. The proposal is that
-   D-1 **edits** the method and D-6 deletes it. Nothing authorizes that intermediate state.
-   **This is a contradiction between the charter and the landed code comment, and it is the
-   one item an executor must not settle alone.**
-2. **Does `SimPlayerCommand` join `config.tsv`?** It carries live input and is ungoverned
-   today. Adding it costs a golden vector row and eleven surface lines, and closes a hole.
-3. **The lock in `SimCommandQueue`.** The landed type is lock-guarded and calls itself
-   thread-safe; the old draft argued the ingress path is single-threaded. One is wrong.
-   Deleting a lock on the strength of "very likely unnecessary" is not acceptable, and a lock
-   on the ingress path is a place a transport thread can be made to wait.
-4. **`CommandByteLimit` for a bad schema header.** The packet decoder reports it for both a
-   wrong length and a wrong schema version. Defensible (from the server's side they are the
-   same peer disagreement) and arguable; a distinct code is an appendable atom.
-5. **Expression-valued quantization consts.** `PitchDegreesPerUnit = 1f / 364f` has no exact
-   decimal, so a literal would be a *different number*. Options: keep the expression and
-   accept that the surface pins arithmetic; or redefine pitch in units that divide evenly
-   (e.g. 1/256°, giving ±89° → ±22784, well inside `short`). The second is a protocol
-   decision with a real argument behind it and should be made before the bump, not after.
-6. **`MaxWeaponSlot = 8` is PROPOSED-UNMEASURED.** The kit is three today and
-   `WeaponController._slots` is an unbounded `List<>`. 8 is headroom, not a measurement.
-7. **`FutureTicks = 8` remains PROPOSED-UNMEASURED**, and still cannot be settled from
-   archived evidence, because commands carry no tick today — so the distribution of
-   `(commandTick − serverTick)` does not exist in any trace. D-2 must produce it.
+1. **The R24 split (§3).** **SETTLED by R26**, the dated charter amendment: trigger-scoped
+   deletion replaces fire-together. D-1 EDITS the method — truncation dies, `ApplyLoadout(kit,
+   armor)` stays, active slot driven by the owner's intent stream — and rewrites the trigger
+   comment at `NetworkPlayerOwnership.cs:607-613` to the narrowed trigger (loadout selection
+   deletes the remainder) in the same change. D-6's row becomes two supersessions plus the
+   residual half. **The client-learns-what-it-asked-not-what-was-granted gap is D-6's** and is
+   named in the bundle record and the HOWTO.
+2. **Does `SimPlayerCommand` join `config.tsv`?** **NO — settled; §4.3.** The clause requires a
+   codec and `SimPlayerCommand` should not grow one. The coverage argument is discharged by the
+   **mandated totality test** instead.
+3. **The lock in `SimCommandQueue`.** **LOCK STAYS, DOCUMENTED.** D-1 does not delete it. "Very
+   likely unnecessary" remains not a basis for deleting a lock, and the ingress path is where a
+   transport thread meets the drain. The `lock (_gate)` regions gain a comment naming the two
+   callers (the RPC callback enqueues; the acceptance stage drains) and the fact that the claim
+   of thread-safety is **asserted by the type and unmeasured**, so a later bundle removing it has
+   to measure rather than reason. Retiring the lock is not D-1's and is not owed to any bundle
+   yet.
+4. **`CommandByteLimit` for a bad schema header.** **KEPT, no new code.** From the server's side a
+   wrong length and a wrong schema version are the same peer disagreement, and the registry is
+   append-only — a distinct code is cheap to add later and impossible to remove. The decoder's
+   comment names the conflation so a trace reader is not surprised.
+5. **Expression-valued quantization consts.** **SETTLED by C2 — the second option.** Pitch is
+   redefined to 1/256°; both consts become exact decimal literals. See §4.1.
+6. **`MaxWeaponSlot = 8` is PROPOSED-UNMEASURED** — **stands, and is MARKED as such in the code**
+   and in the history note. The kit is three today; `WeaponController._slots` is an unbounded
+   `List<>`; 8 is headroom, not a measurement, and a wire field cannot inherit an unbounded
+   capacity.
+7. **`FutureTicks = 8` remains PROPOSED-UNMEASURED** — **stands, and is MARKED as such**. It still
+   cannot be settled from archived evidence, because commands carried no tick before this bundle,
+   so the distribution of `(commandTick − serverTick)` does not exist in any trace. **D-1 is what
+   makes that distribution measurable; D-2 must produce it.**
 
 ---
+
+## 8. C7 — the evidence rule for this bundle
+
+**Full suites only. No MCP filters.** A filtered `run_tests` that matches nothing reports "0
+failed", and `get_test_job`'s shape yields `total 0` and a bogus reddiff `SAME` — a false green
+this repository has already been burned by twice. So: run the whole EditMode suite and the whole
+PlayMode suite, **assert a nonzero test count**, pull the full red set by reflection off
+`job.Result` (the failure list is capped at 25 even in memory), and run `reddiff.py` against the
+**inherited** `expected-failures.tsv` baseline — verdict `SAME` or `IMPROVED`, or a new row with
+reason, owner and expiry in the same change.
+
+**The fuzz suite runs against the REAL codec.** `PlayerCommandFuzzTests` constructs no test
+double: it feeds `PlayerCommandPacketCodec.TryDeserialize` malformed payloads and asserts zero
+exceptions and a named code on every refusal. A fuzzer against a stand-in proves the stand-in.
+
+**The live half is TWO-PROCESS.** Host mode is developer convenience and is never evidence here.
+Three claims, each with a named record in the trace:
+
+1. **Switch intent round-trips.** The client asks for slot 2; the server fires **slot 2's
+   weapon** — networked weapon switching working end to end, which is the demo residual R24
+   recorded and this bundle closes.
+2. **A fire TAP inside an induced burst fires EXACTLY ONCE.** C1's user-visible proof: the tick-
+   keyed drain neither swallows the tap (the landed collapse) nor multiplies it (batch replay).
+3. **Zero `duplicate_or_out_of_order` emissions**, with `command_duplicate` / `command_stale` in
+   their place — the retirement observed rather than asserted.
+
+Artifacts land under `Artifacts/d-1-*`.
 
 ## 7. What this package deliberately does NOT contain
 

@@ -306,7 +306,7 @@ public void EndTick()
             var oncePerTick = new CountingSystem(50, SimStage.BuildSnapshots);
             _host.Register(oncePerTick);
             _queue.TryEnqueue(new SimPlayerCommand(
-                new EntityId(1), 1, 0.5f, 0f, 0f, 0f, false, false, false));
+                new EntityId(1), 0, 1, 0.5f, 0f, 0f, 0f, false, false, false, 0));
 
             int ran = _host.Advance(SimulationHost.TickSeconds * 4d);
 
@@ -375,15 +375,15 @@ public void EndTick()
             var queue = new SimCommandQueue(2);
             var applier = new RecordingApplier();
             queue.TryEnqueue(new SimPlayerCommand(
-                new EntityId(7), 1, 0f, 0f, 0f, 0f, false, false, false));
+                new EntityId(7), 0, 1, 0f, 0f, 0f, 0f, false, false, false, 0));
             queue.TryEnqueue(new SimPlayerCommand(
-                new EntityId(3), 1, 0f, 0f, 0f, 0f, false, false, false));
+                new EntityId(3), 0, 1, 0f, 0f, 0f, 0f, false, false, false, 0));
             SimCommandEnqueueResult overflow = queue.TryEnqueue(new SimPlayerCommand(
-                new EntityId(5), 1, 0f, 0f, 0f, 0f, false, false, false));
+                new EntityId(5), 0, 1, 0f, 0f, 0f, 0f, false, false, false, 0));
 
             Assert.That(overflow.Accepted, Is.True);
             Assert.That(overflow.DroppedOldest, Is.True);
-            Assert.That(overflow.Code, Is.EqualTo(SimCommandQueue.CodeCapacityOverflow));
+            Assert.That(overflow.Code, Is.EqualTo(SimDiagnosticCode.CommandQueueOverflow));
             Assert.That(queue.Count, Is.EqualTo(2));
             Assert.That(queue.DroppedOldestCount, Is.EqualTo(1));
 
@@ -402,7 +402,7 @@ public void EndTick()
         {
             var queue = new SimCommandQueue(2);
             queue.TryEnqueue(new SimPlayerCommand(
-                new EntityId(1), 1, 0f, 0f, 0f, 0f, false, false, false));
+                new EntityId(1), 0, 1, 0f, 0f, 0f, 0f, false, false, false, 0));
 
             Assert.Throws<ArgumentOutOfRangeException>(() =>
                 queue.Reset((SimCommandQueueResetReason)0));

@@ -31,8 +31,31 @@ namespace Tarsiege.Networking
         const double CommandSendInterval = 1d / NetworkSessionController.AuthoritativeTickRate;
         const double CommandTimeoutSeconds = 0.25d;
         double _nextCommandSendAt;
-        uint _nextCommandSequence;
-        uint _lastServerCommandSequence;
+        ushort _nextCommandSequence;
+        ushort _lastServerCommandSequence;
+
+        /// <summary>
+        /// The client's own monotonic 60 Hz command tick. Advanced by ELAPSED PERIODS, not by
+        /// sends: a frame that spans three intervals must advance this by three, or a hitching
+        /// client falls permanently behind the server and every command it sends afterwards
+        /// reads as stale. Rebased into simulation-tick space by
+        /// <see cref="PlayerCommandIngress"/> on first contact — see its D-1 tick-bridge note.
+        /// </summary>
+        uint _commandTick;
+
+        /// <summary>
+        /// §C2's "command packet redundancy: current + previous 3", newest first. Fixed size,
+        /// because the wire's shape is fixed.
+        /// </summary>
+        readonly PlayerCommand[] _sendHistory = new PlayerCommand[PlayerCommandPacket.MaxCommands];
+        int _sendHistoryCount;
+
+        /// <summary>
+        /// Server-side per-client admission. One validator, one ingress facade; both exist only
+        /// on the server, and the RPC body is one delegated call into the facade.
+        /// </summary>
+        PlayerCommandValidator _validator;
+        PlayerCommandIngress _ingress;
 
         bool _serverCommandTimedOut;
         double _lastServerCommandAt;
@@ -48,9 +71,18 @@ bool _hasServerCommand;
         byte _syntheticClientIndex;
 byte _syntheticPhase;
 
+        /// <summary>
+        /// Harness-driven weapon-switch intent, 1-based; 0 = "use the real local intent".
+        /// Exists so the two-process evidence run can prove the ROUND TRIP — the client asks
+        /// for a slot and the server fires that slot's weapon — without a human at a keyboard.
+        /// It feeds the same field of the same command as a real switch; there is no second
+        /// path.
+        /// </summary>
+        byte _syntheticWeaponSlot;
 
-        public uint LastSentCommandSequence => _nextCommandSequence;
-        public uint LastServerCommandSequence => _lastServerCommandSequence;
+
+        public ushort LastSentCommandSequence => _nextCommandSequence;
+        public ushort LastServerCommandSequence => _lastServerCommandSequence;
 
         public byte ServerScenarioClientIndex { get; private set; }
 
@@ -228,19 +260,25 @@ void Update()
             if (!IsSpawned) return;
 
             double now = Time.realtimeSinceStartupAsDouble;
+
+            // THE TIMEOUT BRIDGE (D-1). What used to be here FABRICATED A WHOLE COMMAND —
+            // zeroed move, all three action bits false, yaw read from transform.eulerAngles.y,
+            // and REUSING _lastServerCommandSequence — and enqueued it. Every one of those is
+            // now wrong: reusing the last sequence means the validator's dedup register rejects
+            // the fabrication as a duplicate, so the timeout path would become a dead input path
+            // reporting a rejection forever; and reading the transform samples a simulation
+            // value mid-tick from a transport-adjacent Update.
+            //
+            // So the synthesizer is REMOVED rather than wrapped. Until D-2's MissingCommandPolicy
+            // exists, the bridge is CONSUMER-SIDE INPUT ZEROING: clear the avatar's external
+            // input directly — no queue, no sequence, no transform read. Strictly less machinery
+            // than the path it replaces, it cannot collide with dedup, and it is exactly the
+            // shape D-2's ZeroInput arm formalises. The evidence record is unchanged.
             if (IsServer && _hasServerCommand && !_serverCommandTimedOut &&
                 now - _lastServerCommandAt > CommandTimeoutSeconds)
             {
                 _serverCommandTimedOut = true;
-                TryEnqueueSimulationCommand(
-                    _lastServerCommandSequence,
-                    0f,
-                    0f,
-                    false,
-                    false,
-                    false,
-                    transform.eulerAngles.y,
-                    0f);
+                if (_avatar != null) _avatar.ClearExternalInput();
                 _trace?.RecordEvidence("command_timeout",
                     ("cid", OwnerClientId),
                     ("seq", _lastServerCommandSequence),
@@ -249,7 +287,20 @@ void Update()
 
             if (!IsOwner || !IsClient || IsServer) return;
             if (now < _nextCommandSendAt) return;
-            _nextCommandSendAt = now + CommandSendInterval;
+
+            // ADVANCE THE COMMAND TICK BY ELAPSED PERIODS, NOT BY SENDS. A frame that spans
+            // three send intervals produces ONE packet but THREE ticks of elapsed time; counting
+            // sends would let a hitching client's stamp fall permanently behind the server's and
+            // every later command would read as stale. The loop is bounded so a long editor
+            // pause cannot spin.
+            int periods = 0;
+            while (now >= _nextCommandSendAt && periods < 240)
+            {
+                _nextCommandSendAt += CommandSendInterval;
+                periods++;
+            }
+            if (periods >= 240) _nextCommandSendAt = now + CommandSendInterval;
+            _commandTick = unchecked(_commandTick + (uint)periods);
 
             Vector2 move = _syntheticCommand
                 ? _syntheticMove
@@ -264,9 +315,34 @@ void Update()
                 ? _syntheticPitch
                 : (_avatar != null ? _avatar.PitchDegrees : 0f);
 
-            uint sequence = ++_nextCommandSequence;
+            ushort sequence = unchecked(++_nextCommandSequence);
+
+            // WEAPON-SWITCH INTENT, as an ABSOLUTE slot indexed from 1. The owner's local
+            // WeaponController is the record of what it has ASKED for: Cycle and SelectSlot are
+            // input GESTURES resolved locally, and the resulting absolute slot is what rides the
+            // wire. A cycle-shaped intent would be wrong three times out of four under §C2
+            // redundancy; an absolute slot is idempotent.
+            byte weaponSlot = LocalWeaponSlotIntent();
+
+            var command = new PlayerCommand(
+                _commandTick,
+                sequence,
+                QuantizeAxis(move.x),
+                QuantizeAxis(move.y),
+                QuantizeYaw(yaw),
+                QuantizePitch(pitch),
+                (space ? CommandButton.Jet : CommandButton.None) |
+                (ski ? CommandButton.Ski : CommandButton.None) |
+                (fire ? CommandButton.Fire : CommandButton.None),
+                weaponSlot);
+            command = ClampMoveMagnitude(command);
+
+            PushSendHistory(command);
+
             _trace?.RecordEvidence("command_sent",
                 ("seq", sequence),
+                ("tick", _commandTick),
+                ("slot", weaponSlot),
                 ("client_index", _syntheticClientIndex),
                 ("phase", _syntheticPhase),
                 ("move_x", move.x),
@@ -277,141 +353,219 @@ void Update()
                 ("x", transform.position.x),
                 ("y", transform.position.y),
                 ("z", transform.position.z));
-            SubmitInputRpc(sequence, move.x, move.y, space, ski, fire,
-                           yaw, pitch, _syntheticPhase, _syntheticClientIndex);
+
+            SubmitInputRpc(
+                new PlayerCommandPacketMessage
+                {
+                    Packet = new PlayerCommandPacket(
+                        (byte)_sendHistoryCount,
+                        _syntheticPhase,
+                        _syntheticClientIndex,
+                        _sendHistory[0], _sendHistory[1], _sendHistory[2], _sendHistory[3])
+                });
         }
 
-[Rpc(SendTo.Server, Delivery = RpcDelivery.Unreliable)]
-        void SubmitInputRpc(
-            uint sequence,
-            float moveX,
-            float moveY,
-            bool space,
-            bool ski,
-            bool fire,
-            float yaw,
-            float pitch,
-            byte scenarioPhase,
-            byte scenarioClientIndex,
-            RpcParams rpcParams = default)
+        /// <summary>
+        /// Commits the ingress bookkeeping the transport callback STAGED. LateUpdate, because
+        /// <c>SimulationHostBootstrap.Update</c> is what advances the host: by LateUpdate this
+        /// frame's ticks have run, so this is the tick boundary as seen from a MonoBehaviour.
+        /// The §C16 rule is that a transport callback validates, parses and enqueues and nothing
+        /// else; this is the "and nothing else" made structural.
+        /// </summary>
+        void LateUpdate()
         {
-            if (!IsServer) return;
-            if (rpcParams.Receive.SenderClientId != OwnerClientId)
-            {
-                RejectCommand(sequence, SimDiagnosticCode.CommandSenderMismatch);
-                return;
-            }
-            if (_hasServerCommand && !IsSequenceNewer(sequence, _lastServerCommandSequence))
-            {
-                RejectCommand(sequence, "duplicate_or_out_of_order");
-                return;
-            }
-            if (!Finite(moveX) || !Finite(moveY) || !Finite(yaw) || !Finite(pitch))
-            {
-                RejectCommand(sequence, SimDiagnosticCode.CommandNonFinite);
-                return;
-            }
-            if (Mathf.Abs(moveX) > 1f || Mathf.Abs(moveY) > 1f ||
-                moveX * moveX + moveY * moveY > 1.0001f ||
-                pitch < -89f || pitch > 89f)
-            {
-                RejectCommand(sequence, SimDiagnosticCode.CommandRangeInvalid);
-                return;
-            }
-            if (scenarioPhase > B1ScenarioCoordinator.CompletePhase ||
-                (scenarioPhase > 0 && scenarioClientIndex != 1 && scenarioClientIndex != 2))
-            {
-                RejectCommand(sequence, "scenario_metadata");
-                return;
-            }
-            if (ServerScenarioClientIndex != 0 &&
-                scenarioClientIndex != ServerScenarioClientIndex)
-            {
-                RejectCommand(sequence, "scenario_client_changed");
-                return;
-            }
-            if (ServerScenarioClientIndex != 0 &&
-                !B1ScenarioTimeline.IsMonotonicPhase(ServerScenarioPhase, scenarioPhase))
-            {
-                RejectCommand(sequence, "scenario_phase_regression");
-                return;
-            }
-
-            Vector2 move = new Vector2(moveX, moveY);
-            float safeYaw = Mathf.Repeat(yaw, 360f);
-            if (!TryEnqueueSimulationCommand(
-                    sequence,
-                    move.x,
-                    move.y,
-                    space,
-                    ski,
-                    fire,
-                    safeYaw,
-                    pitch))
+            if (!IsServer || !IsSpawned || _ingress == null) return;
+            if (!_ingress.TryCommit(out byte phase, out byte clientIndex, out ushort newest))
                 return;
 
             _hasServerCommand = true;
             _serverCommandTimedOut = false;
             _lastServerCommandAt = Time.realtimeSinceStartupAsDouble;
-            _lastServerCommandSequence = sequence;
-            ServerScenarioPhase = scenarioPhase;
-            ServerScenarioClientIndex = scenarioClientIndex;
-            _trace?.RecordEvidence("command_accepted",
-                ("cid", OwnerClientId),
-                ("seq", sequence),
-                ("client_index", scenarioClientIndex),
-                ("phase", scenarioPhase),
-                ("move_x", move.x),
-                ("move_y", move.y),
-                ("space", space),
-                ("ski", ski),
-                ("fire", fire),
-                ("x", transform.position.x),
-                ("y", transform.position.y),
-                ("z", transform.position.z));
+            _lastServerCommandSequence = newest;
+            ServerScenarioPhase = phase;
+            ServerScenarioClientIndex = clientIndex;
         }
 
-        bool TryEnqueueSimulationCommand(
-            uint sequence,
-            float moveX,
-            float moveY,
-            bool space,
-            bool ski,
-            bool fire,
-            float yaw,
-            float pitch)
+        /// <summary>
+        /// The slot the owner wants active, 1-based, 0 meaning "no intent expressed". Reads the
+        /// owner's own WeaponController, which is the local record of every SelectSlot/Cycle
+        /// gesture the player has made.
+        /// </summary>
+        byte LocalWeaponSlotIntent()
+        {
+            if (_syntheticWeaponSlot > 0 && _syntheticWeaponSlot <= PlayerCommand.MaxWeaponSlot)
+                return _syntheticWeaponSlot;
+            if (_weapons == null || _weapons.Slots == null || _weapons.Slots.Count == 0) return 0;
+            int oneBased = _weapons.CurrentSlot + 1;
+            if (oneBased < 1 || oneBased > PlayerCommand.MaxWeaponSlot) return 0;
+            return (byte)oneBased;
+        }
+
+        void PushSendHistory(in PlayerCommand command)
+        {
+            for (int i = _sendHistory.Length - 1; i > 0; i--)
+                _sendHistory[i] = _sendHistory[i - 1];
+            _sendHistory[0] = command;
+            if (_sendHistoryCount < _sendHistory.Length) _sendHistoryCount++;
+        }
+
+        static sbyte QuantizeAxis(float value)
+        {
+            if (float.IsNaN(value)) return 0;
+            int units = Mathf.RoundToInt(Mathf.Clamp(value, -1f, 1f) * PlayerCommand.MoveUnit);
+            if (units > PlayerCommand.MoveUnit) units = PlayerCommand.MoveUnit;
+            if (units < -PlayerCommand.MoveUnit) units = -PlayerCommand.MoveUnit;
+            return (sbyte)units;
+        }
+
+        static ushort QuantizeYaw(float degrees)
+        {
+            if (float.IsNaN(degrees) || float.IsInfinity(degrees)) degrees = 0f;
+            float wrapped = Mathf.Repeat(degrees, 360f);
+            int units = Mathf.RoundToInt(wrapped / PlayerCommand.YawDegreesPerUnit);
+            return (ushort)(units & 0xFFFF);
+        }
+
+        static short QuantizePitch(float degrees)
+        {
+            if (float.IsNaN(degrees) || float.IsInfinity(degrees)) degrees = 0f;
+            int units = Mathf.RoundToInt(
+                Mathf.Clamp(degrees, -89f, 89f) / PlayerCommand.PitchDegreesPerUnit);
+            if (units > PlayerCommand.MaxPitchUnits) units = PlayerCommand.MaxPitchUnits;
+            if (units < -PlayerCommand.MaxPitchUnits) units = -PlayerCommand.MaxPitchUnits;
+            return (short)units;
+        }
+
+        /// <summary>
+        /// Independent per-axis rounding can push a legal unit-circle input OUTSIDE the integer
+        /// magnitude bound: (0.71, 0.71) rounds to (90, 90) and 90² + 90² = 16200 &gt; 127² =
+        /// 16129, which the validator rejects as out of range. Shrinking the larger component
+        /// until the bound holds is at most a two-step correction and keeps the direction.
+        /// Doing this on the CLIENT is the point: the server's rejection is a protocol
+        /// statement, not a rounding negotiation.
+        /// </summary>
+        static PlayerCommand ClampMoveMagnitude(in PlayerCommand command)
+        {
+            int x = command.MoveX;
+            int y = command.MoveY;
+            int limit = PlayerCommand.MoveUnit * PlayerCommand.MoveUnit;
+            int guard = 0;
+            while (x * x + y * y > limit && guard++ < 8)
+            {
+                if (Mathf.Abs(x) >= Mathf.Abs(y)) x -= x > 0 ? 1 : -1;
+                else y -= y > 0 ? 1 : -1;
+            }
+            if (x == command.MoveX && y == command.MoveY) return command;
+            return new PlayerCommand(
+                command.Tick, command.Sequence, (sbyte)x, (sbyte)y,
+                command.Yaw, command.Pitch, command.Buttons, command.WeaponSlot);
+        }
+
+        /// <summary>
+        /// §C16: a transport callback VALIDATES, PARSES AND ENQUEUES. Nothing else.
+        ///
+        /// <para>The body is one delegated call plus the two checks that genuinely need Netcode
+        /// state — the sender comparison (§C15.7: authority is declared, never inferred) and the
+        /// B1 scenario-metadata monotonicity, which compares against COMMITTED server values that
+        /// live on this MonoBehaviour. Everything the callback used to write onto this component
+        /// after a successful enqueue is now STAGED in <see cref="PlayerCommandIngress"/> and
+        /// COMMITTED in <see cref="LateUpdate"/>.</para>
+        ///
+        /// <para>THE PARAMETER LIST IS ONE STRUCT, and that is what moves the §C8 message
+        /// fingerprint: A2-006 hashes the declared parameter types, so this row goes from ten
+        /// scalars to <c>PlayerCommandPacketMessage;RpcParams</c>.</para>
+        /// </summary>
+        [Rpc(SendTo.Server, Delivery = RpcDelivery.Unreliable)]
+        void SubmitInputRpc(PlayerCommandPacketMessage message, RpcParams rpcParams = default)
+        {
+            if (!IsServer) return;
+
+            byte scenarioPhase = message.Packet.ScenarioPhase;
+            byte scenarioClientIndex = message.Packet.ScenarioClientIndex;
+            if (message.DecodeCode == SimDiagnosticCode.None)
+            {
+                if (scenarioPhase > B1ScenarioCoordinator.CompletePhase ||
+                    (scenarioPhase > 0 && scenarioClientIndex != 1 && scenarioClientIndex != 2))
+                {
+                    RejectCommand(message.Packet.C0.Sequence, "scenario_metadata");
+                    return;
+                }
+                if (ServerScenarioClientIndex != 0 &&
+                    scenarioClientIndex != ServerScenarioClientIndex)
+                {
+                    RejectCommand(message.Packet.C0.Sequence, "scenario_client_changed");
+                    return;
+                }
+                if (ServerScenarioClientIndex != 0 &&
+                    !B1ScenarioTimeline.IsMonotonicPhase(ServerScenarioPhase, scenarioPhase))
+                {
+                    RejectCommand(message.Packet.C0.Sequence, "scenario_phase_regression");
+                    return;
+                }
+            }
+
+            EnsureIngress();
+            _ingress.Submit(
+                message,
+                rpcParams.Receive.SenderClientId == OwnerClientId,
+                ServerSimTick(),
+                EnqueueAcceptedCommand,
+                ReportIngressCode);
+        }
+
+        void EnsureIngress()
+        {
+            if (_ingress != null) return;
+            _validator = new PlayerCommandValidator(
+                SimulationProtocol.AuthoritativeTickRate,
+                CommandAcceptanceWindow.Default,
+                CommandAcceptanceLimits.Default);
+            _ingress = new PlayerCommandIngress(_validator, new EntityId(NetworkObjectId));
+        }
+
+        static uint ServerSimTick()
+        {
+            SimulationHostBootstrap bootstrap = SimulationHostBootstrap.Instance;
+            return bootstrap != null ? bootstrap.CurrentSimTickLow32 : 0u;
+        }
+
+        SimCommandEnqueueResult EnqueueAcceptedCommand(SimPlayerCommand command)
         {
             SimulationHostBootstrap bootstrap = SimulationHostBootstrap.Instance;
             if (bootstrap == null || !bootstrap.IsSessionBound)
             {
-                RejectCommand(sequence, "simulation_host_unavailable");
-                return false;
+                RejectCommand(command.Sequence, "simulation_host_unavailable");
+                return new SimCommandEnqueueResult(false, false, SimDiagnosticCode.None);
             }
+            return bootstrap.EnqueueCommand(command);
+        }
 
-            var command = new SimPlayerCommand(
-                new EntityId(NetworkObjectId),
-                sequence,
-                moveX,
-                moveY,
-                yaw,
-                pitch,
-                space,
-                ski,
-                fire);
-            SimCommandEnqueueResult result = bootstrap.EnqueueCommand(command);
-            if (!result.Accepted)
+        /// <summary>
+        /// The single §C13 sink for the ingress path. Every outcome is named, including the
+        /// accepted one — which is how "a command vanished with no diagnostic", the defect the
+        /// pre-D-1 drain shipped, becomes impossible to reintroduce quietly.
+        /// </summary>
+        void ReportIngressCode(SimDiagnosticCode code, ushort sequence)
+        {
+            switch (code)
             {
-                RejectCommand(sequence, result.Code);
-                return false;
+                case SimDiagnosticCode.None:
+                    _trace?.RecordEvidence("command_accepted",
+                        ("cid", OwnerClientId),
+                        ("seq", sequence),
+                        ("client_index", ServerScenarioClientIndex),
+                        ("phase", ServerScenarioPhase));
+                    return;
+                case SimDiagnosticCode.CommandQueueOverflow:
+                    _trace?.RecordEvidence("command_rejected",
+                        ("cid", OwnerClientId),
+                        ("seq", sequence),
+                        ("reason", SimDiagnosticCodes.ToRegisteredCode(code)));
+                    return;
+                default:
+                    RejectCommand(sequence, code);
+                    return;
             }
-
-            if (result.DroppedOldest)
-                _trace?.RecordEvidence(
-                    "command_queue_overflow",
-                    ("cid", OwnerClientId),
-                    ("seq", sequence),
-                    ("reason", SimCommandQueue.CodeCapacityOverflow));
-            return true;
         }
 
 /// <summary>
@@ -421,17 +575,20 @@ void Update()
         /// instead of retyping its wire spelling, and the two cannot drift because the
         /// string comes from <see cref="SimDiagnosticCodes"/>.
         /// </summary>
-        void RejectCommand(uint sequence, SimDiagnosticCode code) =>
+        void RejectCommand(ushort sequence, SimDiagnosticCode code) =>
             RejectCommand(sequence, SimDiagnosticCodes.ToRegisteredCode(code));
 
         /// <summary>
-        /// The string form, still used by the refusals whose registered code has no
-        /// <see cref="SimDiagnosticCode"/> member: <c>duplicate_or_out_of_order</c>, which is
-        /// retired by the same change that splits it into CommandDuplicate/CommandStale and
-        /// must not be retired one bundle early, and the three <c>scenario_*</c> harness
-        /// codes, which are B1 evidence plumbing rather than §C13 diagnoses.
+        /// The string form, now used ONLY by the three <c>scenario_*</c> harness codes and
+        /// <c>simulation_host_unavailable</c> — B1 evidence plumbing rather than §C13 diagnoses.
+        ///
+        /// <para><c>duplicate_or_out_of_order</c> IS GONE FROM THIS FILE. D-1 is the change that
+        /// splits it into <c>command_duplicate</c> and <c>command_stale</c>, which is the exact
+        /// condition reason-codes.tsv attaches to its retirement — "retired in the same change
+        /// that splits it, never before". Nothing writes the old spelling any more, and
+        /// registry.py's `retired` semantics turn any future write of it into a hard error.</para>
         /// </summary>
-        void RejectCommand(uint sequence, string reason)
+        void RejectCommand(ushort sequence, string reason)
         {
             _trace?.RecordEvidence("command_rejected",
                 ("cid", OwnerClientId),
@@ -440,10 +597,12 @@ void Update()
         }
 
 
-static bool IsSequenceNewer(uint candidate, uint baseline) =>
-            unchecked((int)(candidate - baseline)) > 0;
-
-static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
+// The local IsSequenceNewer / Finite helpers are GONE. The first was one of two
+// byte-identical copies of `unchecked((int)(candidate - baseline)) > 0`, correct for uint
+// and silently wrong once Sequence narrowed to ushort — replaced by SequenceMath, which
+// carries the width in its contract. The second existed because the RPC took floats; the
+// quantized wire has no bit pattern that is NaN or infinity, so the check has nothing left
+// to reject and SimDiagnosticCode.CommandNonFinite is unreachable from a decoded packet.
 
 /// <summary>Test-harness command source; shipping input continues through PlayerInputRelay.</summary>
 /// <summary>Test-harness command source; shipping input continues through PlayerInputRelay.</summary>
@@ -462,9 +621,14 @@ static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(valu
             _syntheticClientIndex = scenarioClientIndex;
         }
 
+/// <summary>Harness weapon-switch intent. 0 restores the real local intent.</summary>
+        public void SetSyntheticWeaponSlot(byte oneBasedSlot) =>
+            _syntheticWeaponSlot = oneBasedSlot > PlayerCommand.MaxWeaponSlot ? (byte)0 : oneBasedSlot;
+
 public void ClearSyntheticCommand()
         {
             _syntheticCommand = false;
+            _syntheticWeaponSlot = 0;
             _syntheticMove = Vector2.zero;
             _syntheticSpace = false;
             _syntheticSki = false;
@@ -595,51 +759,64 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
         /// loadout is a wire message that does not exist yet; until it does everyone spawns
         /// with the same known kit and the authority is unambiguous.</para>
         ///
-        /// <para>KNOWN RESIDUAL, reported not fixed: the owning CLIENT's replica still has
-        /// an empty <c>WeaponController</c>, because its copy is disabled
-        /// (<c>_weapons.enabled = simulatesGameplay</c>) and nothing replicates the slot
-        /// list. Shooting works — the server decides it — but the client's HUD and
-        /// viewmodel have nothing to show. Closing that is presentation replication and
-        /// wire movement, which this fix is explicitly not.</para>
+        /// <para>THE R24 RESIDUAL IS CLOSED AT D-1. It read: "the owning CLIENT's replica still
+        /// has an empty <c>WeaponController</c> … the client's HUD and viewmodel have nothing to
+        /// show." <see cref="MirrorServerLoadoutForPresentation"/> filled the slot list, and D-1
+        /// removed the one-slot truncation that made the list unswitchable, so the owner now has
+        /// the full kit locally and its switch intent reaches the server. What remains open is a
+        /// DIFFERENT claim, and it is D-6's: the client learns what it ASKED FOR, not what the
+        /// server GRANTED.</para>
         /// </summary>
         static Loadout NetworkSpawnLoadout() => new Loadout();
 
         /// <summary>
-        /// R24 — SCAFFOLDING, WITH ITS DELETION TRIGGER NAMED. The owning client applies the
-        /// server's kit locally for PRESENTATION ONLY. It is correct for exactly one reason:
-        /// <see cref="NetworkSpawnLoadout"/> is a CONSTANT, so both ends derive the same kit
-        /// from the same code with nothing on the wire. **The moment loadout selection or
-        /// weapon-switch intent rides the wire, this method and its call site are deleted in
-        /// that same change** — a mirror of a value that can differ per player is a lie that
-        /// looks like a feature.
+        /// R24 SCAFFOLDING — HALF SPENT AT D-1, WITH THE REMAINING TRIGGER NARROWED. The owning
+        /// client applies the server's kit locally for PRESENTATION ONLY. It is correct for
+        /// exactly one reason: <see cref="NetworkSpawnLoadout"/> is a CONSTANT, so both ends
+        /// derive the same kit from the same code with nothing on the wire. **The moment LOADOUT
+        /// SELECTION rides the wire, this method and its call site are deleted in that same
+        /// change** — a mirror of a value that can differ per player is a lie that looks like a
+        /// feature.
         ///
-        /// <para>WHAT IT MIRRORS, and what it deliberately does not:</para>
+        /// <para>THE TRIGGER WAS A DISJUNCTION AND IS NOW NOT. It read "the moment loadout
+        /// selection OR WEAPON-SWITCH INTENT rides the wire". Weapon-switch intent rode the wire
+        /// at D-1, and it falsified exactly ONE clause of this method: the one-slot truncation.
+        /// It falsified NOTHING ELSE, because a switch is a choice among an ALREADY-FIXED KIT —
+        /// <c>SelectSlot</c> and <c>Cycle</c> only index the slot list, and only <c>SetLoadout</c>
+        /// (reached solely through <c>PlayerAvatar.ApplyLoadout</c>) can change kit MEMBERSHIP,
+        /// which no networked path calls. So the truncation died at D-1 and the derivation did
+        /// not, and the surviving trigger names the one event that can still falsify it. Ruling:
+        /// R26, <c>docs/proposed/phase-d-pre/CHARTER.md</c>.</para>
+        ///
+        /// <para>WHAT IT STILL MIRRORS:</para>
         /// <list type="bullet">
-        /// <item><b>Armour — the real bug.</b> Until now the client predicted movement with
-        /// the prefab's default tuning while the server stepped Medium. That is a live
-        /// divergence in the one system the whole project exists for, and this closes
-        /// it.</item>
-        /// <item><b>One weapon slot, not three.</b> The server fires slot 0; the client is
-        /// given slot 0 and nothing else. R24 asked for a greyed three-slot list, and a
-        /// one-entry list reaches the same honesty with no HUD work and a stronger property:
-        /// there is no switch to render, so <c>SelectSlot</c>/<c>Cycle</c> become no-ops by
-        /// arithmetic (both early-return on a single slot) rather than by a flag someone can
-        /// forget. Recorded as a deviation, not slipped in.</item>
-        /// <item><b>refill: false.</b> No health or energy write — those are replicated, and
-        /// a local refill would fight <c>ApplyReplicated</c>. Grenade and mine counts are set
-        /// once and shown static; ammo is never restocked locally because a locally simulated
-        /// magazine drifts from the server's within one clip.</item>
+        /// <item><b>Armour — the real bug.</b> Without it the client predicts movement with the
+        /// prefab's default tuning while the server steps Medium: a live divergence in the one
+        /// system the whole project exists for.</item>
+        /// <item><b>The FULL kit, no longer truncated.</b> D-1 removed
+        /// <c>RemoveRange(1, ...)</c>. With switch intent on the wire the owner asks for slot 2
+        /// of a list a truncation had cut to one entry, so the truncation stopped being merely
+        /// redundant and became WRONG. The active slot is now driven by the owner's own intent
+        /// stream — the same absolute slot it stamps into every command — instead of by removing
+        /// the choice.</item>
+        /// <item><b>refill: false.</b> No health or energy write — those are replicated, and a
+        /// local refill would fight <c>ApplyReplicated</c>. Ammo is never restocked locally
+        /// because a locally simulated magazine drifts from the server's within one clip.</item>
         /// <item><b>The client's WeaponController stays DISABLED</b> (<c>_weapons.enabled =
-        /// simulatesGameplay</c>, set above). No second firing simulation exists — this only
-        /// fills the slot list the HUD and viewmodel read.</item>
+        /// simulatesGameplay</c>). No second firing simulation exists — this fills the slot list
+        /// the HUD and viewmodel read, and <c>SelectSlot</c> on a disabled controller is a list
+        /// index, not a simulation.</item>
         /// </list>
+        ///
+        /// <para>THE GAP THIS CANNOT CLOSE, NAMED RATHER THAN LEFT TO BE REDISCOVERED: the client
+        /// learns what it ASKED FOR, not what the server GRANTED. A switch refused for ammo,
+        /// death or reload state has no return path until authoritative weapon state reaches the
+        /// client — which is the baseline/state channel, i.e. <b>D-6</b>.
+        /// <c>WeaponControllerState</c> already has a codec; carrying it is that bundle's.</para>
         /// </summary>
         void MirrorServerLoadoutForPresentation()
         {
-            Loadout server = NetworkSpawnLoadout();
-            var mirror = server.Clone();
-            if (mirror.weapons.Count > 1) mirror.weapons.RemoveRange(1, mirror.weapons.Count - 1);
-            _avatar.ApplyLoadout(mirror, refill: false);
+            _avatar.ApplyLoadout(NetworkSpawnLoadout().Clone(), refill: false);
         }
 
         void OnAuthoritativeWeaponFired(WeaponDefinition definition)

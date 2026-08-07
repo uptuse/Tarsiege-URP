@@ -85,6 +85,55 @@ namespace Tarsiege.EditorBuild
                 "the ordering the capture must preserve, and the case a fixed-capacity " +
                 "encoder that writes only the used slots would get wrong.");
 
+            // ---- D-1: the ingress command and its packet -------------------------------
+            //
+            // These two are the FIRST governed structs whose codec is an INGRESS codec, and the
+            // adversarial rows are chosen for that: a wire value a hostile peer can choose, not
+            // a value this build would ever produce.
+
+            Row(sb, "command-default", "PlayerCommand",
+                PlayerCommandCodec.Serialize(default),
+                "Default construction: tick 0, sequence 0, neutral stick, yaw 0, pitch 0, no " +
+                "buttons, slot 0. Proves the zero state is " + PlayerCommandCodec.ByteSize +
+                " bytes and that a zero-filled spare packet slot decodes to exactly this.");
+
+            Row(sb, "command-extremes", "PlayerCommand",
+                PlayerCommandCodec.Serialize(new PlayerCommand(
+                    0xFFFF_FFFEu,
+                    0xFFFE,
+                    PlayerCommand.MoveUnit,
+                    (sbyte)(-PlayerCommand.MoveUnit),
+                    0xFFFF,
+                    (short)(-PlayerCommand.MaxPitchUnits),
+                    CommandButton.DefinedMask,
+                    PlayerCommand.MaxWeaponSlot)),
+                "Every field at a boundary a wrap-blind or sign-blind encoder loses: tick one " +
+                "below the uint wrap, sequence one below the ushort wrap, full deflection with " +
+                "OPPOSITE signs on the two axes, the largest yaw, the most NEGATIVE legal " +
+                "pitch, all three defined button bits, and the highest legal weapon slot.");
+
+            Row(sb, "commandpacket-single", "PlayerCommandPacket",
+                PlayerCommandPacketCodec.Serialize(new PlayerCommandPacket(
+                    1, 0, 0,
+                    new PlayerCommand(7u, 7, 0, PlayerCommand.MoveUnit, 16384, 256,
+                                      CommandButton.Ski, 1),
+                    default, default, default)),
+                "Count 1 with THREE ZERO-FILLED SPARE SLOTS — the required zero-fill that makes " +
+                "a partially-occupied packet have exactly one canonical encoding. Proves the " +
+                "packet is " + PlayerCommandPacketCodec.ByteSize + " bytes whether or not it is full.");
+
+            Row(sb, "commandpacket-full", "PlayerCommandPacket",
+                PlayerCommandPacketCodec.Serialize(new PlayerCommandPacket(
+                    4, 2, 1,
+                    new PlayerCommand(103u, 103, 10, -20, 1000, -512, CommandButton.Fire, 3),
+                    new PlayerCommand(102u, 102, 10, -20, 999, -512, CommandButton.Fire, 3),
+                    new PlayerCommand(101u, 101, 0, 0, 998, -512, CommandButton.None, 2),
+                    new PlayerCommand(100u, 100, 0, 0, 997, -512, CommandButton.None, 2))),
+                "§C2's full redundancy: four slots, STRICTLY DECREASING sequence newest-first, " +
+                "carrying a weapon-switch intent that CHANGES across the burst (slot 2 -> 3) and " +
+                "a fire level that goes down then up. The case a decoder that ignores slot " +
+                "order, or a drain that collapses four copies to one, gets wrong.");
+
             string full = Path.Combine(
                 Path.GetDirectoryName(Application.dataPath) ?? ".", OutputPath);
             Directory.CreateDirectory(Path.GetDirectoryName(full));

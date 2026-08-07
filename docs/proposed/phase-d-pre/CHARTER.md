@@ -154,3 +154,62 @@ correction; "next free version is 7" in §3 was already consistent with these co
 figures. Everything else in this charter stands unchanged. (Recorded here rather than edited
 in place — the ruling text above is verbatim as delivered, error included, per the same
 discipline that keeps history rows append-only.)
+
+---
+
+## R26 — charter amendment, 2026-08-06 (trigger scope; D-6's row corrected)
+
+Delivered by the frontier adversarial-review seat as the **APPROVE WITH CONDITIONS** verdict on
+`docs/proposed/phase-d-1/BUNDLE_PLAN.md` (open question 1: the R24 split). Recorded here as a
+dated amendment rather than edited into §3 or §5, for the same reason the coordinator correction
+above is: the ruling text of R25 stands as delivered.
+
+**The ruling: trigger-scoped deletion replaces fire-together.** R25 §3's D-6 row bundles three
+deletions on the premise that "all three triggers fire together". They do not. The two trigger
+KINDS are different in kind, not merely in date (BUNDLE_PLAN §3's closing note is adopted):
+
+- `_replicatedHealth` carries a **supersession** trigger — *"superseded by D-6's baseline/state
+  channel; delete with it"*. A supersession may wait for its successor, because the thing it
+  supersedes is still correct until the successor exists.
+- R24's mirror carries a **falsification** trigger — *"the moment loadout selection or
+  weapon-switch intent rides the wire…"*. A falsification cannot wait: the code stops being
+  true on the day the wire changes, and D-1 is that day.
+
+**What D-1 does, and it is an EDIT, not a deletion.** D-1 edits
+`MirrorServerLoadoutForPresentation` (`Assets/Scripts/Networking/Players/NetworkPlayerOwnership.cs`):
+
+- **the one-slot truncation DIES** — it is the falsified half. With switch intent on the wire the
+  owner asks for slot 2 of a list the client truncated to one entry, so the truncation is not
+  merely redundant, it is wrong;
+- **`ApplyLoadout(kit, armor)` STAYS** — the kit derivation and the armour application are not
+  falsified. `NetworkSpawnLoadout()` is still a shared constant and loadout selection is still
+  not on the wire, so both ends still derive the same kit from the same code;
+- **the active slot is driven by the owner's own intent stream** — the same absolute slot the
+  owner stamps into its command, applied locally for presentation and authoritatively by the
+  server, rather than by a truncation that removed the choice.
+
+**The comment is rewritten in the same change.** The controlling text at
+`NetworkPlayerOwnership.cs:607-613` is a disjunction over two events; D-1 narrows it to the one
+that actually fires here — **loadout selection deletes the remainder** — so the trigger that
+survives is the one D-6 will honour. A trigger left overbroad after the event it named has
+already occurred is a trigger nobody can act on.
+
+**The named gap.** D-1 cannot supply the authoritative answer: *the client learns what it ASKED
+FOR, not what the server GRANTED.* A switch refused for ammo, death or reload state has no return
+path until authoritative weapon state reaches the client, which is the baseline/state channel —
+**D-6**. This gap is named in D-1's bundle record and in the HOWTO, not left to be rediscovered.
+
+**D-6's row is corrected.** It carries **two supersessions and one residual half**, not three
+fire-together deletions:
+
+| D-6 deletes | Kind |
+|---|---|
+| `_replicatedHealth` NV (v5 row's named supersession) | supersession — the state channel makes it redundant |
+| the R24 **armour derivation** | supersession — authoritative armour reaches the client on the channel |
+| the **residual half** of `MirrorServerLoadoutForPresentation` — the kit derivation and the method itself | residual: the falsified half already died at D-1 |
+
+The single-budgeted deletion therefore still cannot ship alone: D-6 pre-declares all three, and
+D-1's bundle record names which half it already spent.
+
+*Authority: this amendment supersedes R25 §3's D-6 row and §5 precondition 3 on the question of
+what fires when. Everything else in R25 stands.*

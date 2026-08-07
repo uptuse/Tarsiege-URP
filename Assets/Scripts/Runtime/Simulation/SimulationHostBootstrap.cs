@@ -619,6 +619,16 @@ namespace Tarsiege
         public bool IsMovementActive(PlayerMotor motor) =>
             _actors != null && motor != null && _actors.IsActive(motor);
 
+        /// <summary>
+        /// The authoritative simulation tick, truncated to the 32 bits the wire carries
+        /// (<see cref="PlayerCommand.Tick"/>). Truncation is the ENCODING, not a loss:
+        /// <see cref="TickMath"/> compares by wrapped difference, so the low word is sufficient
+        /// for any gap the acceptance window admits. Zero before a session is bound, which is the
+        /// same answer the ingress path would have reached anyway — nothing can be enqueued then.
+        /// </summary>
+        public uint CurrentSimTickLow32 =>
+            _sessionBound && _host != null ? unchecked((uint)_host.CurrentTick.Value) : 0u;
+
         public SimCommandEnqueueResult EnqueueCommand(
             in SimPlayerCommand command)
         {

@@ -1,0 +1,8 @@
+# THE APPEND-BLIND TRAP. A message whose signature CHANGED gets a second
+# ProtocolMessageSchema golden row appended instead of its existing row replaced in place.
+# The golden lookup is first-match-wins and stops (`$1 == m { print; exit }`), so the STALE
+# first row remains the one compared and the appended one is never read — the gate stays red
+# for the wrong reason and nothing says a duplicate exists. SimulationConfigLayout has had a
+# _nrow>1 guard since it gained its golden row; ProtocolMessageSchema had none until D-1, and
+# D-1 is the first bundle to need the CHANGED-member path rather than the NEW-member path.
+A2-006

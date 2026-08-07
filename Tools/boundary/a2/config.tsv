@@ -73,6 +73,8 @@ state_struct	PlayerMovementState	PlayerMovementStateCodec	ByteSize	none
 state_struct	HealthState	HealthStateCodec	ByteSize	header
 state_struct	PackControllerState	PackControllerStateCodec	ByteSize	header
 state_struct	ProjectileState	ProjectileStateCodec	ByteSize	header
+state_struct	PlayerCommand	PlayerCommandCodec	ByteSize	none
+state_struct	PlayerCommandPacket	PlayerCommandPacketCodec	ByteSize	header
 #
 # FIXED-CAPACITY ARRAY FIELDS — repeatable, four columns after the key:
 #   state_array <TAB> <state type> <TAB> <field name> <TAB> <bytes on the wire>

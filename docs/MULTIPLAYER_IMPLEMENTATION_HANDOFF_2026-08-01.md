@@ -1896,6 +1896,80 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### D-1 LANDED; v8 STAGED, NOT APPENDED (2026-08-07, twenty-second pass)
+
+**The wire command exists.** `PlayerCommand` (14 B, headerless, all-integer) and
+`PlayerCommandPacket` (61 B, headered, §C2's current + previous 3 as four fixed zero-filled
+slots) are governed state structs; `SubmitInputRpc` takes ONE struct instead of ten scalars;
+`SimPlayerCommand` gained `Tick` and `WeaponSlot` and narrowed `Sequence` to ushort.
+Record: `docs/proposed/phase-d-1/BUNDLE_RECORD.md`. Version **7 → 8** per map §5's FIFTH
+annotation. Frontier verdict was **APPROVE WITH CONDITIONS**; C1–C7 were folded into
+`BUNDLE_PLAN.md` §0 *before* implementation, and open question 1 was settled by **R26**, a dated
+amendment at the foot of `docs/proposed/phase-d-pre/CHARTER.md`.
+
+**Atoms: 36 added, 2 removed (359 → 393 surface lines), declared before writing and measured
+after — they agree exactly.** `surface_fingerprint 6690025b2c7d4058 → d9a40d1cf64bea87`.
+
+**The four things a resumer should know before touching this area:**
+
+1. **v8 MOVES the goldens, and it is the first CHANGED-member bump.** Four state-struct vectors
+   are appended AND the `SubmitInputRpc` `ProtocolMessageSchema` row is REPLACED IN PLACE. The
+   golden lookup is first-match-wins, so an append would have left the stale row as the one
+   compared with nothing reporting why. D-1 gave the checker the missing duplicate-id guard
+   (fixture `rule-6w`, proven red against the guardless checker first) and the apply script
+   implements refuse-absent / refuse-duplicate / re-derive-both-columns / substitute-in-place /
+   assert-exactly-one-line-differs / **assert golden_sha256 MOVED** — inverting v7's invariance.
+2. **`duplicate_or_out_of_order` is RETIRED.** Writing it again is a hard error in `registry.py`.
+   `command_duplicate` / `command_stale` / `command_rate_excessive` / `command_byte_limit` /
+   `command_queue_overflow` are now `emitted`; `non_finite` is UNREACHABLE and deliberately still
+   registered, so a fuzz gate must not read the registry as "every code is reachable".
+3. **D-2 IS NO LONGER LANE-FREE** (map §5, sixth annotation). `MissingCommandPolicy` stayed out of
+   D-1 on purpose — no consumer here — and it is a Simulation-assembly enum, so D-2 spends a slot.
+   The v8 apply script **voids** if that enum reaches the surface.
+4. **The tick bridge is the interim shape and is marked so.** The client stamps a monotonic 60 Hz
+   counter advanced by ELAPSED PERIODS; the server rebases once on first contact and **never
+   slews**. D-2's `ClientTickEstimator` replaces it, and the live evidence below already shows the
+   cost of having no slew.
+
+**Two-process evidence (never host mode).** Fresh `Builds/Mac/Tarsiege.app`, three runs:
+
+| Run | Result |
+|---|---|
+| `Artifacts/d-1-two-process` (clean, 62 s) | 3694 `command_sent` → **3695 `command_accepted`**, 11079 `command_rejected` — **all 11079 `command_duplicate`**, and 11079 = 3693 × 3 exactly. Every packet's three redundant copies are recognised and refused and exactly one new command is accepted. |
+| `Artifacts/d-1-two-process-impaired` (150 ms delay, 40 ms jitter, 8 % loss, 45 s) | 2643 client ticks → **2634 accepted (99.7 %)** at 294 ms average RTT. §C2 redundancy recovering a lossy link, which is the `impaired-150` regression's subject. |
+| `Artifacts/d-1-b1-switch/runs/clean-20-01` (B1 course-combat, two clients) | **THE SWITCH ROUND TRIP.** Client-1 sent switch intents at t = 30/34/38/42/46 s (slots 1→2→3→1→2) and its commands carry slot 1 × 2498, slot 2 × 541, slot 3 × 240. The server's own `b1_shot_fired` names **Spinfusor × 12 and Chaingun × 40** — the client asked for slot 2 and the authority fired slot 2's weapon. Slot 3 is RepairTool and correctly raises no shot record. |
+
+**`duplicate_or_out_of_order` appears ZERO times in all five traces.** The retirement is observed,
+not asserted.
+
+**Two measured findings handed to D-2, reported not fixed.** The B1 run also produced 456
+`command_future` and 786 `command_byte_limit` rejections. The first is exactly what a rebase with
+**no slew** produces and is the argument for `ClientTickEstimator`; the second says the
+PROPOSED-UNMEASURED byte budget (8192 B/s against a 3660 B/s steady state) is being hit by real
+traffic. Both knobs are marked PROPOSED-UNMEASURED in the code. **D-1 is what makes the
+`(commandTick − serverTick)` distribution measurable at all — no archived trace had it, because
+commands carried no tick.**
+
+**Tests: FULL SUITES, no MCP filters.** EditMode **601 tests, 563 passed, 30 failed, 8 skipped**
+(job `6da416dee58f4547bc25a0f05b1a030a`); PlayMode **56 / 53 / 3 / 0** (job
+`db560f60dbf84eb9bd7b2d1d9f01e926`). The red sets were pulled by **reflection off `job.Result`**
+because the runner caps `failures_so_far` at 25 and the capped view is not a red set. Against the
+pre-D-1 control runs already in `Artifacts/test-ledger/` (`20260807T021755Z-EditMode`,
+`20260807T021924Z-PlayMode`): **EditMode zero new / zero fixed — the same 30 tests; PlayMode zero
+new and TWO fixed.** `reddiff` reports `REGRESSED` against `expected-failures.tsv` for 7 rows
+(6 EditMode + 1 PlayMode: Jetpack visuals, ribbon trails, a runtime-statics test, and
+`Jetpack_GroundedHold_LiftsOffQuickly`) — **every one of them is already red at the base tree and
+belongs to the user's jet-FX work, not to D-1. Reported, not blessed:** blessing another lane's
+red is not this bundle's to do. The 8 skips are `D1CommandGoldenVectorTests`, which **ignores
+itself by name** while the v8 rows are staged and becomes live the moment they land.
+
+**For the operator.** `bash Tools/session/apply-v8-history.sh --check` → `ready`, writes nothing
+(md5 of both deny-listed files identical before and after). `BASE_COMMIT` is the unstamped
+sentinel and voids until stamped; the guard never mentions the sentinel, so a global `sed` cannot
+destroy it. **The history note is written via a QUOTED HEREDOC** — the structural fix for the
+row-7 eaten word, where a backtick pair inside a double-quoted `printf` ran as command
+substitution and a word vanished from an append-only row.
+
 ### D-0 LANDED; v7 STAGED, NOT APPENDED (2026-08-06, twenty-first pass)
 
 **Resume point is still [`docs/proposed/phase-d-pre/CHARTER.md`](proposed/phase-d-pre/CHARTER.md)
@@ -3563,7 +3637,7 @@ review for protocol/enum/wire decisions per the delegation; record every stretch
 
 Then: StructureShatter hardening (acceptance queue 4), C5 (use
 `docs/proposed/phase-c5/MIGRATION_PLAN.md` — B1ScenarioCoordinator is evidence, do
-not modify), C6, then B2 per `docs/MULTIPLAYER_B2_D_EXECUTION_MAP.md`. The owed
+not modify — Amended per the D-1 post-check (2026-08-07): forward-only driver additions that feed real wire fields and register their own trace events are permitted under review; measurement and assertion paths remain frozen), C6, then B2 per `docs/MULTIPLAYER_B2_D_EXECUTION_MAP.md`. The owed
 coordinator pass on that map LANDED (`b6cfefd`, 2026-08-02): §5 slots renumbered +2
 (D-0 now 3→4 … D-9 9→10), D-4 scope reduced (the stream discriminator shipped in
 v2), and the §6.3 SimulationConfig lane-free premise marked obsolete — an executor
