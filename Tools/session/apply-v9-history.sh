@@ -72,7 +72,7 @@ RG_BIN="${RG:-Tools/session/rg-shim.sh}"
 
 # The base commit is stamped at review time. An unset base VOIDS rather than defaulting to
 # HEAD, because "diff against whatever is checked out" is not a freshness pin at all.
-BASE_COMMIT="${TARSIEGE_V9_BASE:-__SET_AT_REVIEW__}"
+BASE_COMMIT="${TARSIEGE_V9_BASE:-d4d9ae1}"
 
 # Row 8's golden digest. v9 does NOT move it; that INVARIANCE is asserted after.
 EXPECT_GOLDEN_SHA="${TARSIEGE_V9_GOLDEN_SHA:-ec3e64fd5b35258278976011fb89d210a07202dc6e573bb1673c510e9a137088}"
