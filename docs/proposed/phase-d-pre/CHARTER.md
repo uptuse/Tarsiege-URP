@@ -140,3 +140,17 @@ does not start. No worker — executor or reviewer — chooses a quantum any oth
 **Protocol surface**: this charter moves nothing. Each D bundle carries its own staged ritual
 at its TRUE number, template-amended per §3. The charter is the resume point for every
 D-phase executor; deviations route back through this seat per the standing delegation.
+
+---
+
+## Coordinator correction — 2026-08-06 (version figures in §3 and §6.2)
+
+The table's version column and §6.2's figures carry a double-count inherited from the drift
+audit: the audit treated the map's third annotation ("D-0 6→7") as pre-v6-append and added
+one, but that annotation already described the post-v6 world. Re-derived from the ledger:
+history row 6 = version 6, so **D-0 bumps 6→7, D-1 7→8, D-3 8→9**, D-4 conditional-skip as
+written, D-6 next after D-4's disposition. The map's FIFTH annotation is the governing
+correction; "next free version is 7" in §3 was already consistent with these corrected
+figures. Everything else in this charter stands unchanged. (Recorded here rather than edited
+in place — the ruling text above is verbatim as delivered, error included, per the same
+discipline that keeps history rows append-only.)

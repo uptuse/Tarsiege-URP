@@ -298,7 +298,7 @@ void Update()
             if (!IsServer) return;
             if (rpcParams.Receive.SenderClientId != OwnerClientId)
             {
-                RejectCommand(sequence, "sender_mismatch");
+                RejectCommand(sequence, SimDiagnosticCode.CommandSenderMismatch);
                 return;
             }
             if (_hasServerCommand && !IsSequenceNewer(sequence, _lastServerCommandSequence))
@@ -308,14 +308,14 @@ void Update()
             }
             if (!Finite(moveX) || !Finite(moveY) || !Finite(yaw) || !Finite(pitch))
             {
-                RejectCommand(sequence, "non_finite");
+                RejectCommand(sequence, SimDiagnosticCode.CommandNonFinite);
                 return;
             }
             if (Mathf.Abs(moveX) > 1f || Mathf.Abs(moveY) > 1f ||
                 moveX * moveX + moveY * moveY > 1.0001f ||
                 pitch < -89f || pitch > 89f)
             {
-                RejectCommand(sequence, "range");
+                RejectCommand(sequence, SimDiagnosticCode.CommandRangeInvalid);
                 return;
             }
             if (scenarioPhase > B1ScenarioCoordinator.CompletePhase ||
@@ -414,7 +414,24 @@ void Update()
             return true;
         }
 
-void RejectCommand(uint sequence, string reason)
+/// <summary>
+        /// The typed refusal. The trace still carries the REGISTERED STRING — a code is
+        /// permanent once archived traces contain it, so renaming one to match a C# member
+        /// would silently reclassify history — but the call site now names the diagnostic
+        /// instead of retyping its wire spelling, and the two cannot drift because the
+        /// string comes from <see cref="SimDiagnosticCodes"/>.
+        /// </summary>
+        void RejectCommand(uint sequence, SimDiagnosticCode code) =>
+            RejectCommand(sequence, SimDiagnosticCodes.ToRegisteredCode(code));
+
+        /// <summary>
+        /// The string form, still used by the refusals whose registered code has no
+        /// <see cref="SimDiagnosticCode"/> member: <c>duplicate_or_out_of_order</c>, which is
+        /// retired by the same change that splits it into CommandDuplicate/CommandStale and
+        /// must not be retired one bundle early, and the three <c>scenario_*</c> harness
+        /// codes, which are B1 evidence plumbing rather than §C13 diagnoses.
+        /// </summary>
+        void RejectCommand(uint sequence, string reason)
         {
             _trace?.RecordEvidence("command_rejected",
                 ("cid", OwnerClientId),

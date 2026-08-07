@@ -216,7 +216,7 @@ namespace Tarsiege.Simulation
 
     public static class SimulationProtocol
     {
-        public const ushort Version = 6;
+        public const ushort Version = 7;
         public const ushort AuthoritativeTickRate = 60;
         public const byte MovementSubsteps = 2;
         public const ushort CommandHistoryTicks = 128;

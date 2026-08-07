@@ -26,10 +26,24 @@ namespace Tarsiege.Networking
     /// </summary>
     public static class ConnectionApprovalGate
     {
-        /// <summary>§C13 code, registered in Tools/boundary/a2/reason-codes.tsv.</summary>
+        /// <summary>
+        /// §C13 code, registered in Tools/boundary/a2/reason-codes.tsv. Kept as a named
+        /// constant, but no longer the SOURCE of the string a refusal carries: the refusal
+        /// names <see cref="SimDiagnosticCode.ProtocolVersionMismatch"/> and the string is
+        /// derived from the registry map, so this constant is now an assertion target rather
+        /// than a second place the spelling lives.
+        /// </summary>
         public const string ProtocolVersionMismatch = "protocol_version_mismatch";
 
-        /// <summary>§C13 code, registered in Tools/boundary/a2/reason-codes.tsv.</summary>
+        /// <summary>
+        /// §C13 code, registered in Tools/boundary/a2/reason-codes.tsv. This one has NO
+        /// <see cref="SimDiagnosticCode"/> member: D-0's enum is exactly the list its bundle
+        /// was licensed to add, and inventing an extra member is a protocol act. The refusal
+        /// therefore still carries the registered string with
+        /// <see cref="SimDiagnosticCode.None"/> as its code, which is the honest
+        /// representation of "registered reason, no typed diagnostic yet" — and the bundle
+        /// that needs the typed form appends the member and spends its own version.
+        /// </summary>
         public const string ApprovalPayloadMalformed = "approval_payload_malformed";
 
         /// <summary>Little-endian <c>ushort</c> at offset 0. Never moves.</summary>
@@ -71,7 +85,7 @@ namespace Tarsiege.Networking
             ushort claimed = (ushort)(
                 payload[VersionOffset] | (payload[VersionOffset + 1] << 8));
             if (claimed != localVersion)
-                return ApprovalDecision.Reject(ProtocolVersionMismatch);
+                return ApprovalDecision.Reject(SimDiagnosticCode.ProtocolVersionMismatch);
 
             // NEXT: once the manifest hash is §C8-complete, compare bytes
             // HashOffset..HashOffset+31 here, rejecting with content_hash_mismatch (already
@@ -91,15 +105,35 @@ namespace Tarsiege.Networking
         public readonly bool Approved;
         public readonly string ReasonCode;
 
-        ApprovalDecision(bool approved, string reasonCode)
+        /// <summary>
+        /// The typed diagnostic behind <see cref="ReasonCode"/>, or
+        /// <see cref="SimDiagnosticCode.None"/> when the registered code has no
+        /// <see cref="SimDiagnosticCode"/> member yet. Never <c>None</c> on a rejection whose
+        /// code IS typed — the string is derived from the code in that case, so a decision
+        /// cannot carry a reason and a diagnostic that disagree.
+        /// </summary>
+        public readonly SimDiagnosticCode Code;
+
+        ApprovalDecision(bool approved, string reasonCode, SimDiagnosticCode code)
         {
             Approved = approved;
             ReasonCode = reasonCode;
+            Code = code;
         }
 
-        public static ApprovalDecision Approve() => new ApprovalDecision(true, string.Empty);
+        public static ApprovalDecision Approve() =>
+            new ApprovalDecision(true, string.Empty, SimDiagnosticCode.None);
 
+        /// <summary>Refuse with a typed code; the wire string comes from the registry map.</summary>
+        public static ApprovalDecision Reject(SimDiagnosticCode code) =>
+            new ApprovalDecision(false, SimDiagnosticCodes.ToRegisteredCode(code), code);
+
+        /// <summary>
+        /// Refuse with a registered string that has no typed member yet. Kept, rather than
+        /// forced through the enum, because forcing it would mean adding an unlicensed enum
+        /// member — a protocol atom — to avoid an awkward-looking signature.
+        /// </summary>
         public static ApprovalDecision Reject(string reasonCode) =>
-            new ApprovalDecision(false, reasonCode);
+            new ApprovalDecision(false, reasonCode, SimDiagnosticCode.None);
     }
 }

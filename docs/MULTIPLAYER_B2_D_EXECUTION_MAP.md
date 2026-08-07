@@ -1099,6 +1099,20 @@ One holder at a time (§G2). Each row is exactly one `protocol-history.tsv` appe
 > forecast, not a booking, and every bundle that spends a version silently ages every
 > annotation that counted forward from an older one.
 
+> **FIFTH ANNOTATION — 2026-08-06, coordinator, correcting the FOURTH.** The fourth note
+> double-counted: the third note's figures ("D-0 6→7") ALREADY included v6's consumption —
+> they were written to describe the world *after* C5's bump — so appending row 6 did not
+> shift them again. Re-derivation from the ledger itself: history row 6 carries version 6;
+> `SimulationProtocol.Version` read 6 at `cde210d`; D-0 therefore bumps **6→7**, which is
+> exactly what D-0's staged transaction does (`Version = 7`, row 7). The third note and
+> row 6's note text were CORRECT; the fourth note's "TRUE figures" are the overcorrection,
+> and its instruction to distrust them is withdrawn. **TRUE figures: D-0 6→7 · D-1 7→8 ·
+> D-3 8→9 · D-4 conditional-skip (rule stands as written) · D-6 next after D-4's
+> disposition · D-5, D-9 follow.** The fourth note's D-4 skip rule and its
+> append-only/never-renumber doctrine stand unchanged. The general lesson gains its second
+> half: an annotation that corrects a figure must re-derive from the ledger, not count
+> forward from another annotation — counting forward is how both errors happened.
+
 | Slot | Bundle | Version | What moves the surface |
 |:-:|---|:-:|---|
 | 1 | **D-0** | 3 → 4 | `SimDiagnosticCode` — a protocol-visible enum |

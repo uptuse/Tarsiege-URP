@@ -1896,6 +1896,97 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### D-0 LANDED; v7 STAGED, NOT APPENDED (2026-08-06, twenty-first pass)
+
+**Resume point is still [`docs/proposed/phase-d-pre/CHARTER.md`](proposed/phase-d-pre/CHARTER.md)
+(R25, binding).** D-0 is a charter §3 SINGLE-APPEND bundle: it landed and staged its bump in one
+stretch, v5-pattern, with **no deferral and no ledger** — the bundle record is
+[`docs/proposed/phase-d-0/BUNDLE_RECORD.md`](proposed/phase-d-0/BUNDLE_RECORD.md), and it is
+deliberately the only record. **The operator has not run the append: `protocol-history.tsv` still
+ends at row 6.**
+
+*What landed.* `SimDiagnosticCode : ushort` in a new
+`Assets/Scripts/Simulation/SimulationDiagnosticCodes.cs` — §C13's machine-readable vocabulary, 28
+members at 0..27 — plus `SimDiagnosticCodes`, the bridge from the enum to the canonical string in
+`reason-codes.tsv`. The four landed refusal sites whose code HAS a member now name the diagnostic
+and derive the string from it instead of retyping it beside it: the three already-emitted command
+refusals in `NetworkPlayerOwnership` (`sender_mismatch`, `non_finite`, `range`) and the
+protocol-version refusal in `ConnectionApprovalGate`, which also gained
+`ApprovalDecision.Code`. Two `planned` rows appended to `reason-codes.tsv`
+(`command_byte_limit`, `command_queue_overflow`) for members that had none. **No behaviour
+changed** — what is accepted and refused is identical; only how a refusal is NAMED moved.
+
+***THE DECISION THAT SAVED NINETEEN ATOMS, and it is the one to read if you read one thing.***
+The D-1 design input (`docs/proposed/phase-d-ingress/CommandDiagnosticCodes.cs.proposed`) sketches
+the enum→string map as `public const string` members in the Simulation namespace. **A `const` in
+`Assets/Scripts/Simulation` IS a surface atom** — the C5 phase-start measurement in this very
+document is the proof — so that shape would have added nineteen atoms that are *aliases for rows
+already permanent in an append-only registry*, and every future code registration would then spend
+a protocol version on a duplicate spelling. The literals live inside the switch arms instead, and
+the enum↔registry binding is proved by a test that READS `reason-codes.tsv`. The measured surface
+addition is therefore **exactly the enum**: 29 lines, pre-declared before the file was written and
+`diff`-confirmed after (`added=30 removed=1`, the pair being `SimulationProtocol.Version` 6→7
+changing in place, itself an atom — the v4 lesson).
+
+*The other three decisions, each recorded because the opposite looked reasonable.*
+**`None = 0` is named** — `default(SimDiagnosticCode)` is 0 whether or not a member claims it, so
+the map's `DiagnosticCodes_AreUniqueAndNonZero` was the wrong test and is now
+`DiagnosticCodes_AreUnique_AndOnlyNoneIsZero`. **Nineteen of twenty-eight members map to a string
+and nine do not**, each for a stated reason (`RelevanceTransition` and `ServerTickOverrun` are ONE
+member against SEVERAL registered codes — a function cannot pick; the baseline/rollback/late-join/
+despawn members have no registered code because choosing a severity and an owner is D-6/D-3/D-7/
+D-8's call, and a guess is permanent). The unmapped set is a literal list in the test, so **a new
+member arriving with no decision fails** rather than falling into a default arm. And
+**`duplicate_or_out_of_order` was NOT retired**: its own registry note says it is retired by the
+change that SPLITS it into `command_duplicate`/`command_stale`, *"never before"* — that is D-1, and
+retiring it early leaves a real rejection with no name for a bundle.
+
+*What D-0 did NOT do, deliberately.* No `ComponentDivergence` struct, no
+`NetworkTraceRecorder.RecordDiagnostic`, no `TryFindFirstDivergingComponent` — the execution map's
+D-0 entry lists them, R25 §3 scopes this bundle to the registry, and the divergence report's only
+consumer is D-3's reconciliation; freezing a struct layout against an unwritten caller is how a
+protocol atom gets spent twice. `approval_payload_malformed` did not get an enum member (that would
+be an unlicensed atom); its refusal carries the registered string with `Code = None` and a test
+asserts exactly that. **The §C16 ingress violation is D-1's and was not touched.**
+
+*v7 is STAGED.* `Tools/session/apply-v7-history.sh`, amended template: exact-line `ALLOWED_PATHS`
+via `grep -qxF` (nit b, with a live self-check that a `.orig` sibling is rejected), all four
+governed sources checked rather than the first (nit c), and **no golden vectors appended** —
+`golden_sha256` **`aa7a81e2…9b97ddb0` is byte-identical across the bump**, because enum membership
+has no golden representation (rows 3 and 4 precedent). That is measured, not asserted: the script
+pins the digest before *and* after and voids on movement, which also discharges the round-trip
+obligation vacuously — there is no appended vector to round-trip. It re-derives the 29 atoms from
+the checker's own `--print-surface` and refuses on a one-line difference in either direction.
+**`--check` → `ready`, zero writes (md5 of `protocol-history.tsv` and the goldens identical
+before and after; the unstamped-pin void path proven the same way).**
+
+***THE v6 STAMPING INCIDENT IS FIXED STRUCTURALLY, NOT WARNED ABOUT.*** In v6 the sentinel
+`__SET_AT_REVIEW__` appeared twice — as the default AND inside the `case` that checked for it — so
+the coordinator's global `sed` at stamping time rewrote the guard along with the value and
+destroyed the check it was protecting. Here **the guard never mentions the sentinel**: it tests the
+value's SHAPE (hex, long enough, resolves to a real commit). Verified rather than claimed — a copy
+stamped with `sed s/__SET_AT_REVIEW__/<sha>/g` has a byte-identical guard block and still voids on
+a non-commit base.
+
+*Gates.* Fingerprint **`f6927221b994d563` → `6690025b2c7d4058`**; golden sha UNMOVED. A2:
+**seven rules ZERO, A2-006 = 1** — the expected staged shape, verbatim *"the surface changed and
+the version moved to 7, but the golden vectors are byte-identical"*, which clears when the operator
+appends row 7 (the v3/v4 shape exactly). Ratchet: the same 2 pre-existing findings, **no third**.
+`registry.py` exit 0 (reason codes 44 → 46), `tsv_lint` exit 0, STATUS current. Suites, both batch:
+EditMode **541 / 510 / 30 / 1** (+8 tests, +8 passed — the eight new fixtures) and PlayMode
+**56 / 51 / 5** (unmoved). **Both red sets byte-identical to d-pre's**; `reddiff` REGRESSED in both
+is the INHERITED verdict (6 / 3 unblessed rows), unchanged — no new red shipped, none blessed.
+
+*A measurement worth keeping, because it will confuse the next executor.* The PlayMode suite reads
+**56 / 53 / 3 in a live editor and 56 / 51 / 5 in batch**: `C4ShippingSceneBindPlayModeTests.
+TheSceneAuthoredDynamicsAreAdoptedNotGuessed` and `DemoLoopTests.MenuPlayDeathRespawnReturnReplay`
+PASS in-editor and fail only in batch. Both readings were taken this stretch, pre- and post-change,
+and the red set is otherwise identical. An executor who measures in-editor and compares against the
+batch figure will think two tests just went green.
+
+*Process note:* every Unity invocation this stretch was serial — never two at once. Editor closed
+at the end; lease `claude-fable-multiplayer` held throughout.
+
 ### D-PRE LANDED; THE CHARTER IS THE RESUME POINT (2026-08-06, twentieth pass)
 
 **If you are resuming from this document, start at

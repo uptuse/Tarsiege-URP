@@ -58,6 +58,16 @@ namespace Tarsiege.Tests.Networking
                 ConnectionApprovalGate.ProtocolVersionMismatch,
                 Is.EqualTo("protocol_version_mismatch"),
                 "the constant must equal the row in reason-codes.tsv verbatim");
+
+            // D-0: the refusal is now TYPED. The string is derived from the code rather than
+            // retyped beside it, so the two cannot disagree — which is the whole reason the
+            // enum and the §C13 registry are bridged instead of merely coexisting.
+            Assert.That(older.Code, Is.EqualTo(SimDiagnosticCode.ProtocolVersionMismatch));
+            Assert.That(newer.Code, Is.EqualTo(SimDiagnosticCode.ProtocolVersionMismatch));
+            Assert.That(
+                SimDiagnosticCodes.ToRegisteredCode(SimDiagnosticCode.ProtocolVersionMismatch),
+                Is.EqualTo(ConnectionApprovalGate.ProtocolVersionMismatch),
+                "the map and the constant must name the same registered row");
         }
 
         [Test]
@@ -79,6 +89,13 @@ namespace Tarsiege.Tests.Networking
                 Assert.That(decision.ReasonCode,
                     Is.EqualTo("approval_payload_malformed"),
                     "a malformed payload is its own operator problem, not a version war");
+
+                // approval_payload_malformed is registered but has NO SimDiagnosticCode
+                // member: D-0's enum is exactly the list it was licensed to add, and
+                // inventing a member to make this line prettier would spend a protocol atom.
+                // None is the honest value for "registered reason, no typed diagnostic yet",
+                // and asserting it here stops the gap from being discovered as a surprise.
+                Assert.That(decision.Code, Is.EqualTo(SimDiagnosticCode.None));
             }
         }
 
@@ -113,7 +130,14 @@ namespace Tarsiege.Tests.Networking
             // Reject(code), so "refused with an inline explanation nobody can aggregate"
             // is unrepresentable rather than merely discouraged.
             Assert.That(ApprovalDecision.Approve().ReasonCode, Is.Empty);
-            Assert.That(ApprovalDecision.Reject("x").Approved, Is.False);
+            Assert.That(ApprovalDecision.Approve().Code, Is.EqualTo(SimDiagnosticCode.None));
+            Assert.That(
+                ApprovalDecision.Reject(SimDiagnosticCode.ContentHashMismatch).Approved,
+                Is.False);
+            Assert.That(
+                ApprovalDecision.Reject(SimDiagnosticCode.ContentHashMismatch).ReasonCode,
+                Is.EqualTo("content_hash_mismatch"),
+                "the typed overload derives the wire string; it never carries an empty one");
             Assert.That(
                 typeof(ApprovalDecision).GetConstructors().Length, Is.Zero,
                 "ApprovalDecision must expose no public constructor");
