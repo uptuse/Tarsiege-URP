@@ -28,21 +28,24 @@ full hash gating (items 7/8), the C6 analyzer, StructureShatter, and phases E/F/
 Branch `claude/hud-playtest-fixes`. Do not switch branches.
 
 ## Forbidden today
-Protocol goldens/history move only via staged user-run scripts. **v9 is staged and unspent** — do
-not add a const, enum member or struct field under `Assets/Scripts/Simulation/` until it is
-appended, or the reviewed atom list stops matching the tree and the script voids.
-**`duplicate_or_out_of_order` is RETIRED** (D-1) and **`command_timeout` is RETIRED** (D-2):
-writing either again is a hard error in `registry.py`, not a warning. **Do not raise
-`MaxBytesPerSecond` or `BurstBytes`** — the derivation says they were never the constraint, and a
-ceiling raise without one is refused. **Do not promote `MaxHeldRepeatTicks` to a const** (Q4). The
-content hash is still not §C8-complete (items 7/8 + step 5 deferred): it must NOT gate a live
-connection.
+Protocol goldens/history move only via staged user-run scripts. **v9 is FROZEN (row 9,
+`d894a5c`); the gate is all-eight-zero with nothing staged** — the next bump (v10, D-3's) starts
+from clean, so any new const/enum/struct-field under `Assets/Scripts/Simulation/` fails A2-006
+immediately. **`duplicate_or_out_of_order` is RETIRED** (D-1) and **`command_timeout` is RETIRED**
+(D-2): writing either again is a hard error in `registry.py`. **Do not raise `MaxBytesPerSecond`
+or `BurstBytes`** — the frozen-clock derivation says they were never the constraint. **Do not
+promote `MaxHeldRepeatTicks` to a const** (Q4). **Do not retune `FutureTicks=8` outside D-3** —
+P3's uncensored tail refuted it under ≥100 ms impairment; the retune belongs to D-3 with that
+data. The content hash is still not §C8-complete (items 7/8 + step 5): it must NOT gate a live
+connection. The B1 dirty-log gate and the integrity predicate are NOT to be loosened.
 
-**OWNER WANTED — `commit.victim_unresolved` latches the simulation host on a B1 combat kill**
-(`Runtime/Presentation/CommittedEventHandlers.cs:96-102` → `CommitAdapterSystem.cs:124-128`). One
-dummy dying kills the whole match's authoritative tick. It invalidated D-2's primary evidence
-source and will invalidate D-3's. **Reported, not fixed** — its repair is a disposition question in
-the same territory as R25 §5's phantom-kill-feed eviction mechanism.
+**`commit.victim_unresolved` is FIXED (D-2.5, R27/R27bis, `71cdbd8`)**: tombstone tolerance
+governs all removal paths today; the dormant §2(c) ordering lands with D-3's F17 pair. B1 matrix
+is VALID again (validator repair + injective hit attribution, `07c905c`); P3 delivered.
+Instrument debts owed to D-3's evidence: `commit_tolerated` never emitted from `Assets/**`;
+`command_accepted` lost 8 fields in D-1 (input-latency evidence gone); stationary client-1 lands
+0/48 (suspect: death-latch before `BindTargets`). `impaired-150` is a reproducible client
+shutout — D-3's first target.
 
 ## Who holds what
 One editor lease, checked with `Tools/session/lease.sh status` — never inferred from
