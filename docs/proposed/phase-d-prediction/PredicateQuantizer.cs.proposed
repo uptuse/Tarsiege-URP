@@ -136,3 +136,39 @@ namespace Tarsiege.Simulation
             quantum > 0f && !float.IsNaN(quantum) && !float.IsInfinity(quantum);
     }
 }
+
+// ══════════════════════════════════════════════════════════════════════════════════════════
+// MODERNIZED 2026-08-07 against the landed tree · PRE-DECLARED ATOMS: **ZERO**
+// ══════════════════════════════════════════════════════════════════════════════════════════
+//
+// BIT-AGREEMENT: VERIFIED, NOT ASSERTED. `StateHashBuilder.AppendQuantized`
+// (SimulationState.cs:97-109) computes
+//     double scaled = value / quantum;
+//     long q = scaled >= 0.0 ? (long)Math.Floor(scaled + 0.5) : (long)Math.Ceiling(scaled - 0.5);
+// and `AttachmentPredicateGrid.QuantizeToStep` (Assets/Tests/PlayMode/AttachmentPredicateGrid.cs:89-100,
+// LANDED — B2-2 is integrated and has been run) computes the same expression, operand for
+// operand, including the same two ArgumentOutOfRangeException guards. `QuantizeToStep` below is
+// that third copy. Round-half-AWAY-from-zero, in double, never `Math.Round` (banker's) and never
+// a float intermediate: three implementations of one rule, and the promotion is what deletes two
+// of them.
+//
+// WHY IT IS STILL WORTH PROMOTING NOW THAT B2-2 SAYS ZERO. The attachment quantum is discharged
+// (verdict `primary_supported`, quantum 0 — see OwnerPredictionTuning's deletion block), so the
+// role this type was designed for is GONE. What survives is narrower and real:
+//   1. de-duplication — the grid's copy and the hash builder's copy agree today by inspection and
+//      by one test; nothing structural keeps them agreeing, and a divergence is silent;
+//   2. `BinEdgeDistance`, which has no equivalent anywhere and is the only way to ask "is this
+//      operand sitting on a rounding cliff" — the question B2-2's `bin_edge_hazard_ticks` needed
+//      and D-3's correction-magnitude gates will need again for any OTHER quantized predicate.
+//
+// ARGUED AGAINST THE DISCHARGED CONSTRAINT, as required: this is NOT the attachment mitigation
+// arriving through a side door. It quantizes nothing by itself; it is arithmetic plus a
+// bin-edge query. If the review judges (1)+(2) insufficient, the honest alternative is to DROP
+// this file from D-3 entirely and leave the two copies where they are — that costs zero atoms
+// either way, which is exactly why the decision can be made on merit rather than on budget.
+//
+// ATOMS: none. No `const`, no enum, no field of a governed struct, no message row. The A2-006
+// surface is consts + protocol-visible enums + governed-struct FIELD rows + SimulationConfig +
+// message rows (`protocol_surface()` in Tools/check-simulation-boundary.sh); a static class of
+// pure functions contributes to none of them. Landing this file MUST leave the fingerprint at
+// 647e6a6d9e040bfd, and the milestone that lands it asserts exactly that.

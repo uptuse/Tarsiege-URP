@@ -308,3 +308,39 @@ namespace Tarsiege.Simulation
         int IndexOf(uint tick) => (int)(tick % (uint)_slots.Length);
     }
 }
+
+// ══════════════════════════════════════════════════════════════════════════════════════════
+// MODERNIZED 2026-08-07 against the landed tree · PRE-DECLARED ATOMS: **ZERO**
+// ══════════════════════════════════════════════════════════════════════════════════════════
+//
+// RE-ANCHORED against what D-1 actually landed:
+//   · `SimulationProtocol.CommandHistoryTicks` = 128 and `MaxRollbackTicks` = 16
+//     (SimulationPrimitives.cs:222-223) — READ, never re-declared here. A second declaration is
+//     how two numbers that must agree stop agreeing.
+//   · `PlayerCommand.Tick` (uint) and `.Sequence` (ushort) exist and are the wire fields
+//     (SimCommandQueue.cs:33,44 for the sim-side mirror `SimPlayerCommand`).
+//   · `SequenceMath` landed at **PlayerCommand.cs:387**, not in a file of its own. Sequence
+//     comparison goes through it and NEVER through a bare `>`: D-1 narrowed Sequence from uint to
+//     ushort, and `unchecked((int)(candidate - baseline)) > 0` is correct for uint and silently
+//     wrong for ushort because C# promotes both operands to int before subtracting, so the
+//     difference never wraps. That defect shipped twice and is the reason SequenceMath exists.
+//   · `PlayerCommandCodec.ByteSize` = 14, `PlayerCommandPacketCodec.ByteSize` = 61
+//     (PlayerCommand.cs:455,686) — the ring's stride is derived from the former, never guessed.
+//
+// `PredictionTickMath` (Distance/IsNewer/IsOlder over uint TICKS) is deliberately NOT merged into
+// `SequenceMath` (ushort SEQUENCES). They are different widths over different id spaces, and the
+// whole lesson of the D-1 narrowing is that a wrap helper which does not carry its width in its
+// contract is a defect waiting for a type change. Two helpers, two widths, no shared body.
+//
+// DESIGN INPUT ADDED BY THE MATRIX — SUSTAINED 150 ms IS NOT A CORNER CASE. Two independent full
+// B1 matrices both ABORTED at `impaired-150` with a client shut out of the authoritative
+// simulation: 12 342 `command_stale` against 49 accepted in one run, and in the other BOTH clients
+// (37/12 737 and 384/11 018), with commands arriving 13-21 ticks late. This ring is 128 ticks, so
+// it survives that arithmetic — but the QUESTION it raises is a design input, not a reassurance:
+// when the acknowledged sequence stops advancing for thousands of ticks, what does the history do?
+// It must not grow, must not silently drop the un-acked prefix, and must report rather than
+// wrap-around into last second's commands. See BUNDLE_PLAN.md OQ-4.
+//
+// ATOMS: none. A `sealed class` is not a governed struct — it appears in no `state_struct` row of
+// Tools/boundary/a2/config.tsv — and this file declares no `const` and no enum. Landing it MUST
+// leave the fingerprint at 647e6a6d9e040bfd.

@@ -540,3 +540,41 @@ namespace Tarsiege.Simulation
         }
     }
 }
+
+// ══════════════════════════════════════════════════════════════════════════════════════════
+// MODERNIZED 2026-08-07 · PRE-DECLARED ATOMS: **1 ENUMDECL + 3 ENUMV + 1 CONST + N DIAGNOSTIC CODES**
+// ══════════════════════════════════════════════════════════════════════════════════════════
+//
+//     enumdecl CorrectionKind:byte
+//     enumv CorrectionKind.None = 1
+//     enumv CorrectionKind.SoftBlend = 2
+//     enumv CorrectionKind.HardSnap = 3
+//     const CorrectionThresholds.CurrentSchemaVersion = 1
+//     enumv SimDiagnosticCode.<each new member>   ← enumerated in BUNDLE_PLAN.md M4, not here
+//
+// D-0's REGISTRY IS THE ONLY SOURCE OF CODES, and it landed: `SimDiagnosticCode`
+// (SimulationDiagnosticCodes.cs) currently holds 29 members, ending at `CommandQueueOverflow = 27`,
+// with `RollbackDepthExceeded = 24`, `PredictedArtifactMergeTimeout = 16` and
+// `PredictedArtifactCancelled = 17` already present — so part of D-3's vocabulary is already
+// spent and must be REUSED rather than re-added under a new name. Every new member is an
+// append at the end (ids are permanent once archived) and every one needs its
+// `ToRegisteredCode` case plus a row in Tools/boundary/a2/reason-codes.tsv naming a REGISTERED
+// CARRIER EVENT — the closure rule that D-2.5's `commit_victim_retired` had to satisfy, and
+// whose absence is what made `commit_tolerated` a dead instrument for a whole bundle.
+//
+// C5's DEATH SEMANTICS ARE CONSUMED, NOT RE-DERIVED. `HealthState.DeathTick` and
+// `HealthState.DespawnCommitTick` are landed fields (HealthState.cs:48,60) with landed invariants
+// (`:84` DespawnCommitTick != 0 requires DeathTick != 0; `:88` DespawnCommitTick >= DeathTick).
+//
+// THE R25 §5 PRECONDITION 4 GATE PARAMETER, made concrete: the correction-magnitude gates must
+// EXPECT exactly one Health-component mismatch per death. The recorded PLAUSIBLE note becomes a
+// declared tolerance — `ExpectedHealthMismatchesPerDeath = 1` — and it is a THRESHOLD rather than
+// a suppression: a second mismatch on the same death is a real divergence and must still be
+// reported. A gate that tolerates "some" mismatches tolerates the defect too.
+//
+// TYPED FIELDS, NEVER A DIGEST — and the reason is a landed defect, re-verified:
+// `PlayerMovementState.SimulationTick` is a PER-PROCESS motor counter, not a network tick, and it
+// is inside both `AppendExact` and `AppendDiagnostic`. Two peers that spawned on different frames
+// produce different `DiagnosticStateDigest` values for identical physical state, permanently.
+// Harmless for §C10 contract 1 (same-process capture/restore) and fatal for contract 3, which is
+// D-3's own territory. See BUNDLE_PLAN.md OQ-2 for the two candidate resolutions.

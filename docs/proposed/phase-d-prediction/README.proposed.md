@@ -1,5 +1,57 @@
 # Phase D-3 — owner prediction, reconciliation and correction · **candidate source**
 
+> ## ⚠ REWRITTEN 2026-08-07 AGAINST THE LANDED TREE (`ba08d4f`) — READ [`BUNDLE_PLAN.md`](BUNDLE_PLAN.md) FIRST
+>
+> This README's body below is the 2026-08-01 text, kept because the design arguments in it are
+> still the design arguments. **Everything about status, dependencies and the attachment quantum
+> is superseded by the two documents this rewrite added:**
+>
+> | Document | What it carries |
+> |---|---|
+> | [`BUNDLE_PLAN.md`](BUNDLE_PLAN.md) | milestones M0–M6, the complete pre-declared atom budget, the four riders (F17+§2(c), eviction generalization, allocator unification, the impaired-150 shutout), and **nine open questions for the frontier review** |
+> | [`FINGERPRINT_LEDGER.md`](FINGERPRINT_LEDGER.md) | seeded at `647e6a6d9e040bfd` / 397 lines / history row 9, one row per milestone, atoms declared **before** landing |
+>
+> **THE HEADLINE CORRECTION: B2-2 RAN, AND THE ATTACHMENT MITIGATION IS UNNECESSARY.**
+> Everything below about "the attachment quantum is parameterized and the gate is named", about
+> `AttachmentMitigation.AwaitingGridEvidence`, and about the `prediction.attachment_mitigation_unset`
+> refusal describes machinery that **no longer exists in this package**. `Artifacts/b2-2-run1/grid.json`
+> and `Artifacts/b2-2-run2/grid.json` (two runs, same decision, every substantive field
+> byte-identical) report verdict `primary_supported` with **`quantum = 0`, `hysteresis = 0`**,
+> `replica_fidelity = 1.0` against the pre-registered 0.90 floor, and `tape.ballistic_detaches = 2`
+> so the branch under test actually fired. All 150 cells report zero attachment flips from
+> ε = 1e-6 to 1e-2. The identity candidate wins the objective, so the answer is *do not quantize*.
+> `AttachmentMitigation` and `AttachmentMitigationSettings` are **deleted** from
+> `OwnerPredictionTuning.cs.proposed`, with the argument recorded at the deletion site —
+> ≈9 surface lines D-3 no longer spends.
+>
+> **Other corrections to the body below, each argued at its file:**
+>
+> - `PredicateQuantizer` — bit-agreement **verified** against the landed
+>   `StateHashBuilder.AppendQuantized` (SimulationState.cs:97-109) and against B2-2's landed
+>   `QuantizeToStep`; its attachment role is gone and its surviving justification is de-duplication
+>   plus `BinEdgeDistance`, argued explicitly against the discharged constraint. **Zero atoms.**
+> - `OwnerPredictionHistory` — re-anchored on the landed D-1 types; `SequenceMath` is at
+>   **PlayerCommand.cs:387**, not a file of its own. **Zero atoms.**
+> - `OwnerCorrection` — rewritten to the post-R19 discipline: `ByteSize` is the **literal 85**
+>   (not `6 + PlayerMovementStateCodec.ByteSize`), framing declared `header`, the `config.tsv`
+>   `state_struct` row is part of the milestone, goldens move at the bump.
+> - `CorrectionPolicy` — consumes the landed `HealthState.DeathTick`/`DespawnCommitTick`
+>   (HealthState.cs:48,60) and D-0's landed registry, **reusing** `RollbackDepthExceeded` = 24
+>   rather than appending a synonym.
+> - `ReconciliationPlan.cs.proposed` — **written** (it never existed), redesigned against the
+>   landed host/rollback seams. **Zero atoms.**
+> - `RemoteSnapshotBuffer` — **confirmed as D-6's**, per charter §2. Not written here.
+> - `ReplayEventGate` — premise falsified; the eviction mechanism landed in D-pre as
+>   `CommittedEventLog.EvictPendingAfter` (CommittedEventLog.cs:549). D-3 is its **caller**, and
+>   owns the client-side generalization only.
+>
+> Every `INTEGRATION.md` link below is **broken and always was** — see the 2026-08-06 manifest
+> correction further down. Those citations now resolve to `BUNDLE_PLAN.md`.
+>
+> **Line anchors in the body below remain stale by design** (charter §6.6): they are regenerated
+> per file at modernization time, and each modernized file carries its own regenerated set.
+
+
 **Written:** 2026-08-01, against commit `32b2318` (working tree dirty).
 **Status:** proposal only. **Nothing in this directory is compiled, imported, or referenced by the
 project.** No file under `Assets/`, `Tools/`, `Artifacts/`, `.github/` or any existing document was

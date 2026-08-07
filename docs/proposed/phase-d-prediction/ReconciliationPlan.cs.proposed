@@ -1,0 +1,156 @@
+// PROPOSED — NOT COMPILED, NOT IMPORTED. Target: Assets/Scripts/Simulation/ReconciliationPlan.cs
+//
+// REDESIGNED 2026-08-07 against the LANDED host/rollback seams (charter §2: the three missing
+// files are redesigned, not recreated). The 2026-08-01 sketch of this file never existed; what
+// follows is written against what C4/C5/D-1/D-2/D-2.5 actually shipped.
+
+using System;
+
+namespace Tarsiege.Simulation
+{
+    /// <summary>
+    /// Decision + history → **what to restore and what to replay**. Pure arithmetic over ticks:
+    /// no engine, no physics, no clock, no allocation, and — deliberately — no ability to
+    /// perform the rollback it plans.
+    ///
+    /// <para><b>WHY A PLAN OBJECT AND NOT A ROLLBACK METHOD.</b> The thing that actually restores
+    /// state is engine-coupled (it walks <c>IComponentStateAdapter</c>s and re-steps
+    /// <c>PlayerMotor</c>), and the thing that decides is arithmetic. Separating them is what makes
+    /// the decision unit-testable in EditMode without a scene — the same split B2-2 used, for the
+    /// same reason. A plan that cannot execute itself also cannot half-execute itself on a
+    /// refusal.</para>
+    /// </summary>
+    public readonly struct ReconciliationPlan
+    {
+        /// <summary>The tick to restore captured state to. Meaningless unless <see cref="ShouldReplay"/>.</summary>
+        public readonly uint RestoreTick;
+
+        /// <summary>
+        /// How many ticks are re-simulated after the restore, INCLUSIVE of neither endpoint's
+        /// surprises: it is exactly the count of history slots strictly newer than
+        /// <see cref="RestoreTick"/> that the owner still holds commands for.
+        /// </summary>
+        public readonly int ReplayTicks;
+
+        public readonly bool ShouldReplay;
+
+        /// <summary>Set when the plan is a refusal. <c>None</c> when it is not.</summary>
+        public readonly SimDiagnosticCode Refusal;
+
+        ReconciliationPlan(uint restoreTick, int replayTicks, bool shouldReplay, SimDiagnosticCode refusal)
+        {
+            RestoreTick = restoreTick;
+            ReplayTicks = replayTicks;
+            ShouldReplay = shouldReplay;
+            Refusal = refusal;
+        }
+
+        public static ReconciliationPlan Replay(uint restoreTick, int replayTicks) =>
+            new ReconciliationPlan(restoreTick, replayTicks, true, SimDiagnosticCode.None);
+
+        /// <summary>Nothing to do. NOT a failure — the common case on a converged client.</summary>
+        public static ReconciliationPlan NoOp() =>
+            new ReconciliationPlan(0u, 0, false, SimDiagnosticCode.None);
+
+        /// <summary>
+        /// A refusal, always coded. Ground rule G3: no bundle returns a bare <c>false</c>, and a
+        /// reconciliation that silently declines is indistinguishable from one that converged.
+        /// </summary>
+        public static ReconciliationPlan Refuse(SimDiagnosticCode code) =>
+            new ReconciliationPlan(0u, 0, false, code);
+    }
+
+    /// <summary>
+    /// THE PLANNER. One entry point, no state, and every refusal named.
+    ///
+    /// <para><b>THE LANDED SEAMS IT IS WRITTEN AGAINST</b> — each verified in the tree, not
+    /// assumed from the 2026-08-01 design:</para>
+    /// <list type="bullet">
+    /// <item><b>Rollback depth is 16 and already has a code.</b>
+    /// <c>SimulationProtocol.MaxRollbackTicks</c> = 16 (SimulationPrimitives.cs:223) and
+    /// <c>SimDiagnosticCode.RollbackDepthExceeded</c> = 24 already exists in D-0's landed registry
+    /// (SimulationDiagnosticCodes.cs). This file REUSES that member and does not append a
+    /// synonym — a second code for one condition splits its count in half forever.</item>
+    /// <item><b>The confirmation frontier is the rollback horizon, and it has a measured
+    /// trap.</b> <c>ConfirmationFrontier.LastAcknowledgedTick</c> is what
+    /// <c>CommitAdapterSystem</c> advances the committed-event log to. D-pre measured that it is
+    /// <b>0 forever in an offline server session</b> (deathTick=9, commitTick=0, committed=0) —
+    /// which is why F17's despawn commits never fired and why the C5 ledger's explanation of that
+    /// inertness was wrong. A planner that reads the frontier must therefore treat 0 as
+    /// "unusable", not as "tick zero".</item>
+    /// <item><b>Event eviction is landed and is this planner's callee.</b>
+    /// <c>CommittedEventLog.EvictPendingAfter(SimTick restoreTick)</c>
+    /// (CommittedEventLog.cs:549) is D-pre's phantom-kill-feed mechanism. The plan does not call
+    /// it — the executor does — but <see cref="ReconciliationPlanner.Plan"/> produces the exact
+    /// <c>RestoreTick</c> that must be passed to it, and the two must never be computed
+    /// twice.</item>
+    /// </list>
+    /// </summary>
+    public static class ReconciliationPlanner
+    {
+        /// <summary>
+        /// <param name="correctionTick">the correction's <c>AuthoritativeTick</c>.</param>
+        /// <param name="localTick">the owner's current predicted tick.</param>
+        /// <param name="historyOldest">oldest tick the history still holds.</param>
+        /// <param name="historyNewest">newest tick the history holds.</param>
+        /// <param name="replayableTicks">
+        /// <c>OwnerPredictionHistory.CountTicksAfter(correctionTick)</c> — how many commands the
+        /// owner can actually re-apply. Passed in rather than read, so this stays allocation-free
+        /// and testable without a history instance.
+        /// </param>
+        ///
+        /// <para><b>THE REFUSAL LADDER IS ORDERED, AND THE ORDER IS THE CONTRACT.</b> Each rung is
+        /// checked before the next, so a correction that is both too old AND too deep reports
+        /// "too old" — the actionable fact. An unordered ladder reports whichever check happened to
+        /// run first, which is a different answer on a different build.</para>
+        /// </summary>
+        public static ReconciliationPlan Plan(
+            uint correctionTick,
+            uint localTick,
+            uint historyOldest,
+            uint historyNewest,
+            int replayableTicks)
+        {
+            // 1. A correction for a tick we have already moved PAST acknowledging is not a
+            //    correction, it is an echo. Not an error: under §C2 redundancy the server may
+            //    restate. Reported as a no-op so the counter can tell "converged" from "refused".
+            if (!PredictionTickMath.IsNewer(correctionTick, historyOldest) &&
+                correctionTick != historyOldest)
+                return ReconciliationPlan.Refuse(SimDiagnosticCode.RollbackDepthExceeded);
+
+            // 2. Beyond the history entirely — the owner cannot replay what it no longer holds.
+            if (PredictionTickMath.IsNewer(correctionTick, historyNewest))
+                return ReconciliationPlan.Refuse(SimDiagnosticCode.CommandFuture);
+
+            // 3. Depth, against the LANDED constant. Never a local literal.
+            int depth = PredictionTickMath.Distance(localTick, correctionTick);
+            if (depth < 0) return ReconciliationPlan.Refuse(SimDiagnosticCode.CommandStale);
+            if (depth > SimulationProtocol.MaxRollbackTicks)
+                return ReconciliationPlan.Refuse(SimDiagnosticCode.RollbackDepthExceeded);
+
+            // 4. Converged. The overwhelmingly common case, and it must be CHEAP and SILENT —
+            //    a no-op that logs is a no-op nobody will leave enabled.
+            if (replayableTicks <= 0) return ReconciliationPlan.NoOp();
+
+            return ReconciliationPlan.Replay(correctionTick, replayableTicks);
+        }
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════════════════
+// PRE-DECLARED ATOMS: **ZERO**
+// ══════════════════════════════════════════════════════════════════════════════════════════
+//
+// No `const`, no enum, no governed struct, no message row. `ReconciliationPlan` is a plain
+// readonly struct that appears in NO `state_struct` row of Tools/boundary/a2/config.tsv and is
+// never serialised — it is a local decision object, and the moment anyone proposes putting one on
+// the wire it becomes a governed struct with a literal ByteSize and a golden, like OwnerCorrection.
+// It reuses `SimDiagnosticCode.RollbackDepthExceeded` (= 24), `CommandFuture` (= 4) and
+// `CommandStale` (= 3), all already in D-0's landed registry, so it appends no code either.
+//
+// Landing this file MUST leave the fingerprint at 647e6a6d9e040bfd.
+//
+// OPEN: rungs 1 and 3 both currently answer `RollbackDepthExceeded`, which is honest (both are
+// "outside the window") but collapses two distinguishable operator actions — grow the history vs
+// reduce the correction latency — into one counter. Splitting them costs one appended enum member.
+// See BUNDLE_PLAN.md OQ-5.

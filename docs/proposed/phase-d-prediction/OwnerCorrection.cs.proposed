@@ -144,26 +144,50 @@ namespace Tarsiege.Simulation
     /// vectors apply unchanged.
     ///
     ///   offset  size  field
-    ///   0        4    AuthoritativeTick     (uint32)
-    ///   4        2    LastAcceptedSequence  (uint16)
-    ///   6       77    PlayerMovementStateCodec payload
+    ///   0        2    SimStateBytes header               (declared framing: `header`)
+    ///   2        4    AuthoritativeTick     (uint32)
+    ///   6        2    LastAcceptedSequence  (uint16)
+    ///   8       77    PlayerMovementStateCodec payload
     ///   ----------------------------------------------
-    ///                 83 = <see cref="ByteSize"/>
+    ///                 85 = <see cref="ByteSize"/>
     ///
-    /// The map requires "Max size ≥ PlayerMovementStateCodec.ByteSize + 8" — 85. This is 83,
-    /// which is inside it: the map's +8 anticipated an 8-byte tick, and §C16's tick domain is
-    /// the 32-bit one D-1's <c>PlayerCommand.Tick</c> already uses. Using a <c>ulong</c> here
-    /// and a <c>uint</c> there would put a narrowing conversion on the reconciliation path,
-    /// which is the one place a silently truncated tick would restore the wrong state.
+    /// <para><b>FRAMED, and the framing is DECLARED rather than inherited.</b> The
+    /// 2026-08-01 draft had no header and totalled 83. Every top-level payload in
+    /// <c>Tools/boundary/a2/config.tsv</c> is <c>header</c> — <c>HealthState</c>,
+    /// <c>PackControllerState</c>, <c>ProjectileState</c>, <c>PlayerCommandPacket</c> — and the
+    /// only two <c>none</c> rows (<c>PlayerMovementState</c>, <c>PlayerCommand</c>) are structs
+    /// nested INSIDE a framed container. A correction is top-level, so it is framed, and the
+    /// bundle's <c>state_struct</c> row says so out loud:</para>
+    /// <code>state_struct  OwnerCorrection  OwnerCorrectionCodec  ByteSize  header</code>
+    ///
+    /// <para>The tick stays 32-bit. §C16's tick domain is the one D-1's
+    /// <c>PlayerCommand.Tick</c> already uses; a <c>ulong</c> here and a <c>uint</c> there would
+    /// put a narrowing conversion on the reconciliation path — the one place a silently truncated
+    /// tick restores the wrong state.</para>
     /// </summary>
     public static class OwnerCorrectionCodec
     {
-        public const int ByteSize = 6 + PlayerMovementStateCodec.ByteSize;
+        /// <summary>
+        /// A LITERAL, and R19 is the reason. It was <c>6 + PlayerMovementStateCodec.ByteSize</c>,
+        /// which is exactly what the post-R19 state-struct discipline forbids: an expression
+        /// silently RE-VALUES itself when its operand moves, so the const that exists to PIN the
+        /// wire size instead TRACKS it, and A2-006's layout clause loses the thing it compares
+        /// against. The derivation lives here and in a test, never in the initializer:
+        ///
+        ///     header 2 + tick 4 + sequence 2 + movement 77 = 85
+        ///
+        /// (<c>SimStateBytes.HeaderSize</c> = 2, SimStateBytes.cs:38;
+        /// <c>PlayerMovementStateCodec.ByteSize</c> = 77, PlayerMovementState.cs:106.)
+        /// The test asserts BOTH that this equals 85 and that it equals the derivation — so a
+        /// movement-state widening fails loudly here instead of silently re-sizing the wire.
+        /// </summary>
+        public const int ByteSize = 85;
 
         public static byte[] Serialize(in OwnerCorrection correction)
         {
             var bytes = new byte[ByteSize];
             int offset = 0;
+            WriteHeader(bytes, ref offset, OwnerCorrection.CurrentSchemaVersion);
             WriteUInt32(bytes, ref offset, correction.AuthoritativeTick);
             WriteUInt16(bytes, ref offset, correction.LastAcceptedSequence);
 
@@ -241,3 +265,50 @@ namespace Tarsiege.Simulation
         }
     }
 }
+
+// ══════════════════════════════════════════════════════════════════════════════════════════
+// MODERNIZED 2026-08-07 · PRE-DECLARED ATOMS: **2 CONST + 3 FIELD + 1 MESSAGE ROW**
+// ══════════════════════════════════════════════════════════════════════════════════════════
+//
+//     const OwnerCorrection.CurrentSchemaVersion = 1
+//     const OwnerCorrectionCodec.ByteSize = 85
+//     field OwnerCorrection[1] AuthoritativeTick uint
+//     field OwnerCorrection[2] LastAcceptedSequence ushort
+//     field OwnerCorrection[3] MovementState PlayerMovementState
+//     message_id 5  NetworkPlayerOwnership.OwnerCorrectionRpc  <=128  Reliable
+//
+// THIS FILE CARRIES THE BUNDLE'S ONLY GOLDEN MOVEMENT, and that is the reason it is its own
+// milestone: message rows enter the fingerprint (the §C8 gap protocol-history.tsv used to
+// concede), and a new governed struct turns every one of its fields into a surface line.
+//
+// REWRITTEN TO THE POST-R19 STATE-STRUCT DISCIPLINE, which this file predates entirely:
+//
+//   1. **ByteSize IS A LITERAL — 85 — NOT AN EXPRESSION.** It was `6 + PlayerMovementStateCodec.ByteSize`,
+//      which is precisely what R19 forbids: an expression silently re-values itself when its
+//      operand moves, so the const that is supposed to PIN the wire size instead TRACKS it, and
+//      the layout clause can no longer catch a layout change. The derivation lives in a comment
+//      and in a test, never in the initializer:
+//          header 2 + AuthoritativeTick 4 + LastAcceptedSequence 2 + PlayerMovementState 77 = 85
+//      (`SimStateBytes.HeaderSize` = 2, SimStateBytes.cs:38; `PlayerMovementStateCodec.ByteSize`
+//      = 77, PlayerMovementState.cs:106.)
+//
+//   2. **FRAMING IS DECLARED `header`, not inherited by accident.** The two `none` rows in
+//      config.tsv (`PlayerMovementState`, `PlayerCommand`) are structs nested INSIDE a framed
+//      container; every top-level payload — `HealthState`, `PackControllerState`,
+//      `ProjectileState`, `PlayerCommandPacket` — is `header`. A correction is a top-level
+//      payload, so it is `header`, and the +2 is in the literal above.
+//
+//   3. **The config.tsv row is part of this milestone, not a follow-up:**
+//          state_struct <TAB> OwnerCorrection <TAB> OwnerCorrectionCodec <TAB> ByteSize <TAB> header
+//      Without the row the struct is UNGOVERNED — outside the layout clause — and its codec can
+//      drift from its fields with every gate green. That is the exact hazard C5 recorded when
+//      config.tsv named `PlayerMovementState` alone.
+//
+//   4. **Golden vectors at the bump.** `ProtocolGoldenVectors` gains an `OwnerCorrection` case and
+//      the golden file is REPLACED (not appended) in the same staged script that appends history
+//      row 10 — with the post-append round-trip test the amended apply-vN template requires, which
+//      exists because a v6 golden turned out to be unreadable AFTER it was blessed.
+//
+// SERVER → OWNER ONLY. There is no reverse path and no type here that carries predicted state
+// onto the wire (§C15.2, §C15.7). `LastAcceptedSequence` is compared through `SequenceMath`
+// (PlayerCommand.cs:387) and never with a bare `>`.

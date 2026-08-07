@@ -17,203 +17,41 @@ using System;
 
 namespace Tarsiege.Simulation
 {
-    /// <summary>
-    /// Which attachment mitigation this match runs. Protocol-visible; append-only, never
-    /// renumbered — the same rule <c>SimStage</c> states at
-    /// <c>SimulationPipeline.cs:6</c>.
-    ///
-    /// This is protocol-visible rather than local because it selects which branch the
-    /// *simulation* takes. Two peers running different members do not disagree about
-    /// presentation; they disagree about whether the avatar is on the ground.
-    /// </summary>
-    public enum AttachmentMitigation : byte
-    {
-        /// <summary>
-        /// No decision has been made. This is what you get by constructing the settings
-        /// without supplying B2-2's answer, and <see cref="AttachmentMitigationSettings.Validate"/>
-        /// rejects it.
-        ///
-        /// It is a real enum member rather than a zero sentinel on purpose. Zero is
-        /// reserved across this assembly (<c>EntityId</c>, <c>ComponentTypeId</c> and
-        /// <c>StableContentId</c> all throw on it), and a default-constructed settings
-        /// struct must fail *validation* with a named reason rather than fail
-        /// *construction* with an exception — a config error should be reportable through
-        /// the same coded path as every other rejection (§C13, ground rule G3).
-        /// </summary>
-        AwaitingGridEvidence = 1,
-
-        /// <summary>
-        /// The primary mitigation: quantize the predicate inputs so both peers land on the
-        /// same side of the discrete comparison. Requires a positive
-        /// <see cref="AttachmentMitigationSettings.QuantumMetres"/>, sourced from B2-2's
-        /// <c>grid.json</c> → <c>recommendation.quantum</c>.
-        /// </summary>
-        PredicateQuantization = 2,
-
-        /// <summary>
-        /// The fallback the execution map names for B2-2's off-ramp: "server-confirmed
-        /// transitions with a local grace window". The owner may predict an attachment
-        /// change, but a disagreement is tolerated for a bounded number of ticks before it
-        /// is corrected, on the theory that a transient predicate flip re-converges without
-        /// intervention. Requires a positive
-        /// <see cref="AttachmentMitigationSettings.DisagreementGraceTicks"/> and forbids a
-        /// quantum — running both would make the measured effect unattributable to either.
-        /// </summary>
-        ServerConfirmedTransitions = 3
-    }
-
-    /// <summary>
-    /// The attachment half of D-3's configuration: the part that is §C8 content, because it
-    /// changes what the simulation computes.
-    ///
-    /// WHY THIS IS A SEPARATE TYPE FROM <see cref="CorrectionThresholds"/>. The §C8 boundary
-    /// runs straight through D-3's tuning and it is easy to put it in the wrong place:
-    ///
-    ///   * These fields select a simulation branch. A client whose quantum differs from the
-    ///     server's takes different branches from the same inputs, which is precisely the
-    ///     incompatibility §C8's handshake exists to refuse. They must be inside
-    ///     <c>SimulationContentHash</c>.
-    ///   * <see cref="CorrectionThresholds"/> decide when a client accepts its own
-    ///     prediction. They change nobody else's state and two peers may legitimately run
-    ///     different values. They must NOT be inside the content hash, or every tuning
-    ///     experiment becomes a compatibility break.
-    ///
-    /// Expressing that as two types rather than one commented struct means the mistake is
-    /// visible in the call that builds the content entry, where a reviewer will see it.
-    ///
-    /// KNOWN HOLE, RECORDED. Execution map §6 open item 3: A2-006's surface does not cover
-    /// <c>SimulationConfig</c>, so a §C8-relevant value parked on a config object moves no
-    /// fingerprint and needs no version bump. <see cref="WriteCanonicalContentPayload"/> is
-    /// the answer for this particular value — folding it into the content manifest makes
-    /// the handshake, not the fingerprint, the thing that catches a mismatch, and D-9's
-    /// <c>MismatchedContentHash_IsRejectedWithContentHashMismatch</c> is the test that
-    /// proves it. That closes the hole here without pretending to close it generally.
-    /// </summary>
-    public readonly struct AttachmentMitigationSettings
-    {
-        public const ushort CurrentSchemaVersion = 1;
-
-        /// <summary>
-        /// Canonical §C8 payload size: schema version (2) + mitigation (1) + quantum (4) +
-        /// grace ticks (1). Declared so <c>ContentManifestForge</c> and the manifest test
-        /// size the buffer from one place.
-        /// </summary>
-        public const int ContentPayloadBytes = 8;
-
-        public readonly AttachmentMitigation Mitigation;
-
-        /// <summary>
-        /// Metres. Zero means "not applicable to this mitigation", never "off by default" —
-        /// <see cref="Validate"/> is what decides whether zero is legal, based on
-        /// <see cref="Mitigation"/>.
-        ///
-        /// **No value is chosen anywhere in this proposal.** It comes from B2-2's
-        /// <c>Artifacts/multiplayer-b2-attachment-&lt;date&gt;/grid.json</c>, field
-        /// <c>recommendation.quantum</c>, produced by
-        /// <c>AttachmentQuantizationGridTests.RecommendedQuantum_IsBelowTheHardCorrectionThreshold</c>
-        /// after <c>TapeExercisesEveryAttachmentTransition</c> has gated the tape. A quantum
-        /// picked without that artifact is a guess about a bifurcation, and the execution
-        /// map's hazard note for D-3 says what happens next: it is a gameplay-visible change
-        /// to ski feel, and if the golden course moves, the quantum is too coarse.
-        /// </summary>
-        public readonly float QuantumMetres;
-
-        /// <summary>
-        /// Ticks (§C2: 60 Hz). How long an owner/server attachment disagreement is tolerated
-        /// before it forces a correction, under
-        /// <see cref="AttachmentMitigation.ServerConfirmedTransitions"/>.
-        ///
-        /// Bounded by <see cref="SimulationProtocol.MaxRollbackTicks"/> and validated
-        /// against it: a grace window longer than the rollback window is unrecoverable by
-        /// construction, because by the time the grace expires the state needed to replay is
-        /// already outside the window and the only remaining correction is a hard snap. A
-        /// mitigation whose success path ends in the failure it was chosen to avoid is not a
-        /// mitigation.
-        /// </summary>
-        public readonly byte DisagreementGraceTicks;
-
-        public AttachmentMitigationSettings(
-            AttachmentMitigation mitigation,
-            float quantumMetres,
-            byte disagreementGraceTicks)
-        {
-            Mitigation = mitigation;
-            QuantumMetres = quantumMetres;
-            DisagreementGraceTicks = disagreementGraceTicks;
-        }
-
-        /// <summary>
-        /// The value a match gets before B2-2 has answered. Present so tests and forges have
-        /// something explicit to construct; it fails <see cref="Validate"/> by design.
-        /// </summary>
-        public static AttachmentMitigationSettings Undecided =>
-            new AttachmentMitigationSettings(AttachmentMitigation.AwaitingGridEvidence, 0f, 0);
-
-        public StateValidationResult Validate()
-        {
-            switch (Mitigation)
-            {
-                case AttachmentMitigation.AwaitingGridEvidence:
-                    // Named separately from every other rejection because the fix is not a
-                    // code change: it is running B2-2 and reading its artifact.
-                    return StateValidationResult.Invalid("prediction.attachment_mitigation_unset");
-
-                case AttachmentMitigation.PredicateQuantization:
-                    if (!PredicateQuantizer.IsUsableQuantum(QuantumMetres))
-                        return StateValidationResult.Invalid("prediction.attachment_quantum_invalid");
-                    // A quantum at or above the hard-correction threshold would place the
-                    // rounding error of the mitigation above the error it exists to prevent.
-                    if (QuantumMetres >= CorrectionBudgets.FrozenHardCorrectionMetres)
-                        return StateValidationResult.Invalid("prediction.attachment_quantum_exceeds_hard_threshold");
-                    if (DisagreementGraceTicks != 0)
-                        return StateValidationResult.Invalid("prediction.attachment_grace_not_applicable");
-                    return StateValidationResult.Valid;
-
-                case AttachmentMitigation.ServerConfirmedTransitions:
-                    if (DisagreementGraceTicks == 0)
-                        return StateValidationResult.Invalid("prediction.attachment_grace_unset");
-                    if (DisagreementGraceTicks > SimulationProtocol.MaxRollbackTicks)
-                        return StateValidationResult.Invalid("prediction.attachment_grace_exceeds_rollback");
-                    if (QuantumMetres != 0f)
-                        return StateValidationResult.Invalid("prediction.attachment_quantum_not_applicable");
-                    return StateValidationResult.Valid;
-
-                default:
-                    return StateValidationResult.Invalid("prediction.attachment_mitigation_undefined");
-            }
-        }
-
-        /// <summary>
-        /// Writes the canonical §C8 payload — little-endian, fixed width, no padding — for a
-        /// <c>SimulationContentEntry</c> of kind <c>MovementTuning</c>.
-        ///
-        /// The float goes out as its IEEE-754 bit pattern rather than as text, matching
-        /// <c>PlayerMovementStateCodec</c>. A decimal rendering would make 0.01 and
-        /// 0.009999999776 the same content, and they are not the same branch.
-        /// </summary>
-        /// <returns>Bytes written; always <see cref="ContentPayloadBytes"/>.</returns>
-        public int WriteCanonicalContentPayload(Span<byte> destination)
-        {
-            if (destination.Length < ContentPayloadBytes)
-                throw new ArgumentException(
-                    $"Attachment mitigation payload needs {ContentPayloadBytes} bytes.",
-                    nameof(destination));
-
-            int offset = 0;
-            destination[offset++] = (byte)CurrentSchemaVersion;
-            destination[offset++] = (byte)(CurrentSchemaVersion >> 8);
-            destination[offset++] = (byte)Mitigation;
-            destination[offset++] = DisagreementGraceTicks;
-
-            uint bits = unchecked((uint)BitConverter.SingleToInt32Bits(QuantumMetres));
-            destination[offset++] = (byte)bits;
-            destination[offset++] = (byte)(bits >> 8);
-            destination[offset++] = (byte)(bits >> 16);
-            destination[offset++] = (byte)(bits >> 24);
-
-            return offset;
-        }
-    }
+    // ══ DELETED 2026-08-07 — B2-2 DISCHARGED THE CONSTRAINT, SO THE KNOB HAS NOTHING TO SELECT ══
+    //
+    // `AttachmentMitigation` (enum, 3 members), `AttachmentMitigationSettings` (struct, 3 fields
+    // + 2 consts) and `OwnerPredictionTuning.Attachment` are GONE. They existed to carry one
+    // number D-3 could not choose — B2-2's attachment quantum — and to fail construction loudly
+    // while it was unknown (`AwaitingGridEvidence` → `prediction.attachment_mitigation_unset`).
+    //
+    // THE NUMBER ARRIVED, AND IT IS ZERO. `Artifacts/b2-2-run1/grid.json` and
+    // `Artifacts/b2-2-run2/grid.json` (two runs, same decision, every substantive field
+    // byte-identical): verdict `primary_supported`, `quantum = 0`, `hysteresis = 0`,
+    // `band_width_m = 0`, with `replica_fidelity = 1.0` against the pre-registered 0.90 floor and
+    // `tape.ballistic_detaches = 2` so the branch under test actually fired. All 150 cells
+    // (5 ε × 6 q × 5 h) report `attached_flip_count` 0 from ε = 1e-6 to 1e-2; the two runs never
+    // separate further than the perturbation itself (1.0003 × ε) and never approach 2 m.
+    //
+    // The objective is `min(quantum/2 + hysteresis)` and the IDENTITY candidate is admissible, so
+    // the winner is *no quantization at all*. The attachment branch is already robust across four
+    // decades of ε. Neither B2-2 outcome this type was built to represent is the outcome:
+    // `PredicateQuantization` has nothing to quantize and `ServerConfirmedTransitions` is the
+    // off-ramp for a refutation that did not happen.
+    //
+    // KEEPING THE ENUM "FOR LATER" WOULD BE THE WORSE ERROR, and the reason is atoms rather than
+    // tidiness: every member of a protocol-visible enum and every field of a governed struct is a
+    // line of the A2-006 surface (`protocol_surface()` emits `enumdecl`, `enumv` and `field`
+    // rows). Shipping a selector whose only admissible value is "do nothing" spends surface on a
+    // decision already made, and freezes it — enum members are permanent once archived. The
+    // measurement is preserved where measurements belong: in the artifact, the bundle record §8.2,
+    // and the board's now-DISCHARGED quantum-constraint line.
+    //
+    // WHAT STILL NEEDS AN ANSWER, and it is NOT this type: whether a *predicting client* sees the
+    // same robustness a two-run same-process sweep saw. B2-2 is §C10 unit-test scaffolding in one
+    // physics scene (its own §9 risk 4) — it cannot see ordering, avatar-vs-avatar collision or
+    // projectile interaction, and B2-3 is the real contract-2 measurement. D-3 therefore does not
+    // re-open the quantum; it records that the mitigation is unnecessary AT THE MEASURED SCOPE and
+    // lets B2-3's envelope speak for the rest. See BUNDLE_PLAN.md open question OQ-1.
 
     /// <summary>
     /// The budgets D-3 is judged against, in one place so the tests and the matrix analyzer
@@ -260,34 +98,73 @@ namespace Tarsiege.Simulation
     /// Carried on the match's <c>SimulationConfig</c> rather than as compile-time constants,
     /// for the reason D-2 states about its own windows: a <c>public const</c> in
     /// <c>Assets/Scripts/Simulation</c> puts the *value* into the A2-006 surface, so tuning
-    /// it later would force a protocol version bump. The attachment half compensates for
-    /// that invisibility by entering the content hash instead
-    /// (<see cref="AttachmentMitigationSettings.WriteCanonicalContentPayload"/>); the local
-    /// half does not need to, and must not.
+    /// it later would force a protocol version bump.
+    ///
+    /// <para>ONE HALF NOW, NOT TWO. The attachment half is deleted above — B2-2 discharged the
+    /// constraint it existed to carry — and with it goes the content-hash payload it used to
+    /// write. What remains is local-only correction tuning, which does not enter the content hash
+    /// and must not: a correction threshold is a client-side comfort decision, and two peers may
+    /// legitimately hold different ones without disagreeing about any authoritative fact.</para>
     /// </summary>
     public readonly struct OwnerPredictionTuning
     {
-        public readonly AttachmentMitigationSettings Attachment;
         public readonly CorrectionThresholds Corrections;
 
-        public OwnerPredictionTuning(
-            in AttachmentMitigationSettings attachment,
-            in CorrectionThresholds corrections)
+        public OwnerPredictionTuning(in CorrectionThresholds corrections)
         {
-            Attachment = attachment;
             Corrections = corrections;
         }
 
         /// <summary>
-        /// Validates both halves and returns the first failure. Called once when the match
-        /// config is built, never per tick: a per-tick validation of immutable configuration
-        /// is a cost with no possible finding.
+        /// Called once when the match config is built, never per tick: a per-tick validation of
+        /// immutable configuration is a cost with no possible finding.
         /// </summary>
-        public StateValidationResult Validate()
-        {
-            StateValidationResult attachment = Attachment.Validate();
-            if (!attachment.IsValid) return attachment;
-            return Corrections.Validate();
-        }
+        public StateValidationResult Validate() => Corrections.Validate();
     }
 }
+
+// ══════════════════════════════════════════════════════════════════════════════════════════
+// MODERNIZED 2026-08-07 · PRE-DECLARED ATOMS: **3 CONST**
+// ══════════════════════════════════════════════════════════════════════════════════════════
+//
+//     const CorrectionBudgets.FrozenHardCorrectionMetres = 2
+//     const CorrectionBudgets.SoftCorrectionsPerSecondCeiling = 2
+//     const CorrectionBudgets.HardSnapsPerTenPlayerMinutesCeiling = 1
+//
+// Down from the pre-B2-2 shape by an entire enum and an entire struct: `AttachmentMitigation`
+// (1 enumdecl + 3 enumv) and `AttachmentMitigationSettings` (2 const + 3 field rows) are deleted
+// above, so **B2-2's discharge is worth roughly nine surface lines that D-3 no longer spends.**
+//
+// THE FutureTicks RETUNE RIDES HERE, AND IT COSTS ZERO ATOMS — verified, not assumed.
+// `CommandAcceptanceWindow.Default => new CommandAcceptanceWindow(8, 12)` is a static PROPERTY
+// returning a constructed value (PlayerCommandValidator.cs:48); 8 and 12 are literals in an
+// expression, not `const` declarations, and `protocol_surface()` emits only CONST/ENUM/FIELD/
+// message rows. Changing them moves no fingerprint. D-2 said as much ("changing it spends zero
+// atoms but needs its own argument"); this is the argument.
+//
+// THE MEASUREMENT, and why the accepted-command p99 is the WRONG number to tune from.
+// Prereg P3 says "p99 of the observed positive delta" — of ACCEPTED commands. That population is
+// RIGHT-CENSORED AT `FutureTicks` ITSELF: a command past the window is rejected as
+// `command_future` and never appears among the accepted, so the estimator can never report a
+// value above the bound it is measuring. Measured that way, every condition of both matrices
+// reads a reassuring 7-8 — i.e. the window, echoed back. Adding the `command_future`-rejected
+// tail (same `delta` field, put on both events by D-2) gives the uncensored distribution:
+//
+//     condition    calib clean-20 imp-20 clean-50 imp-50 clean-100 imp-100 clean-150 imp-150
+//     matrix 1 p99     7    25 (*)     8        7      8         9       9        10      10
+//     matrix 2 p99     7       8       8        7      7         9      10         7       —
+//     max              7    50 (*)     9        8      9        10      11        10      10
+//
+//     (*) RETRACTED — clean-20-01 of matrix 1 has no counterpart in matrix 2 (p99 8, max 8, zero
+//     refusals, zero overruns). That run is local contention, not evidence about the window.
+//
+// WHAT SURVIVES BOTH MATRICES: the window is BREACHED under 100 ms impairment in both (max 10
+// and 11, with 2 745 `command_future` refusals in matrix 2 alone), and 23 719 commands were
+// refused as `command_future` across matrix 1. D-2's "p99 = 6, two ticks of margin" is a CLEAN-
+// LINK property, not a matrix property. Artifacts: Artifacts/d-2-5-b1-matrix-full/p3-delta.json
+// and Artifacts/d-2-5-b1-matrix-full-r2/analysis.json.
+//
+// NO NUMBER IS CHOSEN HERE. Raising `FutureTicks` widens the window an attacker may sit in and
+// interacts with the dedup span (`SpanTicks = FutureTicks + StaleTicks + 1`, and the dedup window
+// must STRICTLY exceed it — PlayerCommandValidator.cs:51-55), so the retune is a milestone with
+// its own argument and its own test, not a literal edit. See BUNDLE_PLAN.md milestone M2 and OQ-3.
