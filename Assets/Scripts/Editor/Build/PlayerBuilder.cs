@@ -13,6 +13,17 @@ namespace Tarsiege.EditorBuild
     public static class PlayerBuilder
     {
         const string ScenePath = "Assets/Scenes/TarsiegeSandbox.unity";
+
+        /// A development player carries the profiler, deep stack traces and unstripped
+        /// debug logging, which costs real framerate — measurably so in the bot-populated
+        /// sandbox. Every player a human plays must therefore be a RELEASE build, and
+        /// development is opt-in: set TARSIEGE_DEV_BUILD=1 (or pass -development) when you
+        /// actually want to attach a profiler. Builds before 2026-08-07 were unconditionally
+        /// development because they only ever fed two-process smoke tests; the first human to
+        /// play one on a laptop found it immediately.
+        static bool DevelopmentRequested =>
+            !string.IsNullOrEmpty(System.Environment.GetEnvironmentVariable("TARSIEGE_DEV_BUILD"))
+            || System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-development") >= 0;
         const string DefaultMacClientPath = "Builds/Mac/Tarsiege.app";
         const string DefaultLinuxClientPath = "Builds/Linux64Client/TarsiegeClient";
         const string DefaultLinuxServerPath = "Builds/Linux64/TarsiegeServer";
@@ -66,7 +77,7 @@ namespace Tarsiege.EditorBuild
                     target = target,
                     targetGroup = BuildTargetGroup.Standalone,
                     subtarget = (int)subtarget,
-                    options = BuildOptions.Development
+                    options = DevelopmentRequested ? BuildOptions.Development : BuildOptions.None
                 };
                 BuildReport report = BuildPipeline.BuildPlayer(options);
                 if (report.summary.result != BuildResult.Succeeded)
