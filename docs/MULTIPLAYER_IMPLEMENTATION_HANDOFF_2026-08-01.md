@@ -1896,6 +1896,76 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### PROTOCOL v8 FROZEN — D-1 CLOSES; D-2 OPENS (2026-08-07, twenty-third pass)
+
+**v8 is appended.** History row 8 at `0576a5f`, `surface_fingerprint d9a40d1cf64bea87`,
+`golden_sha256` **aa7a81e2…9b97ddb0 → ec3e64fd…a137088**. **A2 is all eight rules ZERO.** The
+digest MOVED, which is what the apply script *asserted* rather than assumed — v8 was this
+project's first CHANGED-member bump, so invariance would have meant the write never happened.
+
+**ARM VERIFICATION (the thing a staged bundle owes on the day it lands).** Full EditMode suite,
+batch `-runTests`, no filter, NUnit3 XML at `Artifacts/d-1-arm/editmode.xml`:
+
+```
+staged   601 total · 563 passed · 30 failed · 8 skipped
+armed    601 total · 570 passed · 30 failed · 1 skipped
+delta                    +7            0          −7      ← exactly the arm, nothing else
+```
+
+All seven `D1CommandGoldenVectorTests` now RUN and PASS against the blessed rows. The fixture
+ignored itself by name while the rows were staged and went live the moment they landed, so its
+guard is discharged by measurement. **Red set byte-identical: 30 = 30, NEW = [], FIXED = [].**
+The single remaining skip is a pre-existing `UiSkinTests` ignore that predates this bundle —
+8 − 7 = 1, not 0.
+
+**Builds at v8, and this is the one the user distributes.** `Builds/Mac/Tarsiege.app` (2.6 GB),
+`Builds/Linux64` dedicated server (230 MB), `Builds/Dist/Tarsiege-0576a5f.zip` with the launcher
+beside the app. **`docs/HOWTO_PLAY_WITH_FRIENDS.md`'s spinfusor-kit-only line is retired** and
+replaced with the honest split: *weapon switching works over the network now; choosing your own
+loadout does not*, plus the caveat that the client shows the slot it ASKED for rather than the one
+the server granted (D-6's gap, named where a player will meet it).
+
+---
+
+**D-2 IS OPEN, PROPOSALS-FIRST: `docs/proposed/phase-d-2/`** — `BUNDLE_PLAN.md`,
+`MissingCommandPolicy.cs.proposed`, `SimClockSync.cs.proposed`, `README.md`. Zero `Assets/`
+changes. Four things a resumer should know before scoping it:
+
+1. **The execution map's §D-2 (map:522-577) PREDATES D-1 and is wrong in three places.**
+   `CommandAcceptanceWindow` and `TickWindow` landed at D-1; "lane-free by design" is dead; and
+   the missing-command policy no longer replaces a *fabricator* (D-1 deleted it) but a *bridge*
+   — which is already one of the policy's two arms. `BUNDLE_PLAN.md` §1 is the correction table.
+2. **D-2's whole surface cost is FOUR ATOMS** — three `MissingCommandPolicy` lines and
+   `ClientTickEstimator.MaxSlewTicksPerUpdate`. Re-tuning `FutureTicks` after the measurement
+   spends **zero**, because D-1 kept the window's values off `SimulationConfig` and out of consts.
+   That was the point of doing it that way.
+3. **Whether D-2 spends v9 or its atoms ride D-3 is FOR THE REVIEW SEAT** (§5.2). The proposal
+   recommends v9 as a single-append bundle, on a structural argument rather than a preference:
+   **D-6's baseline validity is expressed in ticks and D-6 is not blocked by D-3, so parking
+   D-2's atoms in D-3 would make D-6 transitively blocked by prediction — a dependency the map's
+   own graph denies.**
+4. **D-1 handed D-2 two measurements, and one of them is probably a DEFECT.** 456
+   `command_future` : 0 `command_stale` says the tick error is one-sided and accumulating, not
+   jitter — drift correction first, and `MaxSlewTicksPerUpdate = 1` is now argued from data. 786
+   `command_byte_limit` against an 8192 B/s ceiling and a 3660 B/s steady state should be
+   impossible; the leading hypothesis is that `PlayerCommandIngress.GrantThrough` grants on
+   **packet arrival** rather than per tick. **A bundle that responds by raising 8192 should be
+   refused.**
+
+**Q7 is now answerable and D-2 owes the answer.** `FutureTicks = 8` has been PROPOSED-UNMEASURED
+since it was written because the `(commandTick − serverTick)` distribution *did not exist in any
+trace* — commands carried no tick. D-1 put the tick on the wire. `BUNDLE_PLAN.md` §4 is the
+measurement plan: one `delta` field on two existing events (a per-event trace-schema bump, not a
+protocol atom), replayed through the existing B1 matrix, with a **pre-registered** acceptance rule
+(p99 of the positive delta, rounded up), captured with the estimator OFF and again ON, and a
+refutation outcome that is a valid deliverable.
+
+**Also closed in this pass:** `phase-d-ingress/CommandAcceptance.cs.proposed` is marked
+**SUPERSEDED-IN-PART** with a banner at its head — its D-1 half landed, its D-2 half is re-homed
+and modernized in `phase-d-2/`. It is KEPT, not deleted: it is the review input D-1 was judged
+against, and deleting it destroys the record of what was proposed versus what landed.
+`phase-d-ingress/ANCHORS.md` carries the per-file disposition table.
+
 ### D-1 LANDED; v8 STAGED, NOT APPENDED (2026-08-07, twenty-second pass)
 
 **The wire command exists.** `PlayerCommand` (14 B, headerless, all-integer) and

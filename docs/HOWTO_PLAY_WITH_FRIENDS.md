@@ -13,9 +13,17 @@ they type it in.
 One machine runs the game **and** plays (that's `host`). Everyone else joins as `client`
 using that machine's IP address. Default port is **7979**.
 
-> **Networked fights are spinfusor-kit-only right now.** Everyone spawns with the same
-> server-chosen kit and weapon switching does not work over the network yet — choosing a
-> loadout needs a message that has not shipped (D-1). Offline play is unaffected.
+> **Weapon switching works over the network now. Choosing your own loadout does not.**
+> Everyone spawns with the same server-chosen kit — Spinfusor, Chaingun, RepairTool — and
+> you can switch freely between those three in a networked game: the server sees the
+> switch and fires the weapon you actually selected. What is still fixed is the KIT
+> itself. There is no loadout screen in a networked match, and picking your own weapons
+> needs authoritative weapon state that has not shipped yet (D-6). Offline play is
+> unaffected — it has always had the full loadout.
+>
+> One honest caveat while you play: your client shows the slot you ASKED for, not the one
+> the server granted. They agree in practice, but a switch the server refuses (no ammo,
+> mid-reload, dead) can leave your HUD briefly optimistic. Closing that is D-6's job.
 
 ## Start a host
 

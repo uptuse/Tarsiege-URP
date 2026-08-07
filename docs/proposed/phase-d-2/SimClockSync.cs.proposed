@@ -1,0 +1,250 @@
+// ---------------------------------------------------------------------------------------
+// PROPOSED CANDIDATE — not compiled, not run, not applied.
+//
+// Target path when applied: Assets/Scripts/Simulation/SimClockSync.cs
+// Bundle: D-2, protocol v8 -> v9 (RECOMMENDED; BUNDLE_PLAN.md §5.2).
+// Assembly: Tarsiege.Simulation.
+//
+// MODERNIZED 2026-08-07 from phase-d-ingress/CommandAcceptance.cs.proposed's D-2 half, against
+// the landed tree at 0576a5f (protocol v8 FROZEN). That file is SUPERSEDED-IN-PART: its D-1
+// half landed, and leaving this half inside it would make a half-landed file read as a whole
+// proposal.
+//
+// Nothing under Assets/, Tools/, .github/ or Artifacts/ was modified to produce this file.
+// ---------------------------------------------------------------------------------------
+//
+// ***WHAT THIS TYPE REPLACES NOW EXISTS, AND IT HAS BEEN MEASURED.***
+//
+// The 2026-08-01 draft argued for an estimator against a server with no tick at all. D-1 put the
+// tick on the wire and shipped a deliberately minimal stand-in for this type — recorded in its
+// own code as the interim shape (PlayerCommandIngress.cs:44-72):
+//
+//     the client stamps a monotonic 60 Hz counter advanced by ELAPSED PERIODS
+//     (NetworkPlayerOwnership.cs:291-303); the server REBASES ONCE on the first accepted
+//     packet's newest command and NEVER SLEWS:
+//
+//         simTick = commandTick + (firstServerTick - firstCommandTick)      (:175)
+//         windowTest against  serverTick - _tickBase                        (:235)
+//
+// SO THIS FILE NO LONGER ARGUES FROM FIRST PRINCIPLES. It argues from a number:
+//
+//   ┌───────────────────────────────────────────────────────────────────────────────────┐
+//   │  Artifacts/d-1-b1-switch/runs/clean-20-01 — B1 course-combat, two clients, clean   │
+//   │  link, ~75 s:   456 command_future   ·   0 command_stale                           │
+//   └───────────────────────────────────────────────────────────────────────────────────┘
+//
+// THE ASYMMETRY IS THE WHOLE FINDING. A jitter model predicts roughly equal CommandFuture and
+// CommandStale. 456 : 0 says the error is ONE-SIDED AND ACCUMULATING — the client's stamp drifts
+// AHEAD of the server's, which is what happens when the client advances by elapsed 60 Hz periods
+// while the server's sim tick advances on accumulated frame time and loses ticks to hitches.
+// The estimator's first job is therefore DRIFT CORRECTION, and jitter absorption second. That is
+// a design input D-1 produced and no archived trace before it could have.
+//
+// ---------------------------------------------------------------------------------------
+// WHAT IS DERIVED AND WHAT IS PROPOSED. §C2 says "every window, history, and budget derives from
+// this table", and most of the numbers in this area genuinely do. The ones that do not are
+// marked PROPOSED-UNMEASURED with what would settle them — the difference between a contract and
+// a guess wearing a contract's clothes.
+//
+//   Derived from §C2 (docs/MULTIPLAYER_DESIGN.md:81-93):
+//     StaleTicks = 12       "Max accepted rewind | 12 ticks (200 ms)" — LANDED at D-1,
+//                           unchallenged: three D-1 runs produced ZERO command_stale.
+//
+//   MEASURED BY D-1, still to be re-derived by D-2:
+//     FutureTicks = 8       PROPOSED-UNMEASURED at D-1 because commands carried no tick.
+//                           D-1 made the (commandTick - serverTick) distribution measurable;
+//                           BUNDLE_PLAN.md §4 is the plan, and its acceptance rule is
+//                           pre-registered: p99 of the observed positive delta, rounded up,
+//                           captured with the estimator OFF and again ON.
+//     MaxBytesPerSecond     786 command_byte_limit in the same run says 8192 B/s against a
+//                           3660 B/s steady state is trippable, which it should not be.
+//                           BUNDLE_PLAN.md §3.2: the leading hypothesis is a DEFECT in
+//                           PlayerCommandIngress.GrantThrough (:85-103), which grants on PACKET
+//                           ARRIVAL rather than per tick — so the fix may be the grant site and
+//                           the numbers may not move at all. A bundle that simply raises 8192
+//                           should be refused.
+//
+//   PROPOSED-UNMEASURED, unchanged:
+//     MaxSlewTicksPerUpdate = 1   see the const's own remarks — now argued from the 456, not
+//                                 merely chosen as "the conservative end".
+
+using System;
+
+namespace Tarsiege.Simulation
+{
+    /// <summary>
+    /// Estimates which server tick the client should STAMP on the command it sends now, so the
+    /// command arrives at or just before the server reaches that tick.
+    ///
+    /// <para>REPLACES D-1's REBASE-ONCE BRIDGE (<c>PlayerCommandIngress</c>'s
+    /// <c>_tickBase</c>/<c>RebaseInverse</c> pair), which is marked in its own code as the
+    /// interim shape and whose two accepted consequences were named there: rate drift between
+    /// two wall clocks over a long match, and a base established one tick late if the client
+    /// hitches at connect. The 456 <c>command_future</c> rejections are the first of those,
+    /// measured.</para>
+    ///
+    /// <para>SLEW, NEVER JUMP. A jump to a newly observed offset re-stamps in-flight commands'
+    /// successors into a different window and produces a burst of CommandFuture or CommandStale
+    /// rejections that look exactly like packet loss in a trace. Bounded slew converts a step in
+    /// the estimate into a ramp the acceptance window absorbs, so the only visible signal is the
+    /// reported slew magnitude.</para>
+    ///
+    /// <para>IT MUST MOVE IN BOTH DIRECTIONS, which the rebase bridge cannot. That is why
+    /// <see cref="EstimateSendTick"/> returns a TARGET rather than a delta: a one-sided
+    /// corrector would fix the 456 and create its mirror image.</para>
+    ///
+    /// <para>Only the STAMP can live in this assembly. The send CADENCE is a different problem
+    /// with the same cause and moves to <c>NetworkTickSystem.Tick</c> in the Networking
+    /// assembly, because A2-001 forbids <c>Time.</c> and <c>NetworkManager</c> inside the
+    /// simulation boundary (Tools/boundary/a2/forbidden-apis.tsv, id TIME).</para>
+    ///
+    /// <para>⚠ OPEN QUESTION 5 LIVES HERE. Moving the cadence onto <c>NetworkTickSystem.Tick</c>
+    /// hands the client a tick counter NGO ALREADY estimates against the server. If the stamp is
+    /// then taken from NGO's estimate rather than from this type, the two mechanisms overlap and
+    /// one is redundant — which is either a simplification or a hidden dependency on NGO's own
+    /// sync quality. <b>That decides whether this is a first-class type or a thin adapter, and
+    /// it must be settled before implementation.</b></para>
+    /// </summary>
+    public sealed class ClientTickEstimator
+    {
+        /// <summary>
+        /// Maximum estimate movement per update, in ticks.
+        ///
+        /// <para>1 is the smallest value that can still converge, and it converges at 60
+        /// ticks/s — a full 12-tick window's worth of error corrected in 200 ms.</para>
+        ///
+        /// <para><b>NOW ARGUED FROM DATA rather than chosen.</b> D-1's measured drift produced
+        /// 456 rejections over ~75 s at 60 Hz across two clients, i.e. of order 0.1 % of
+        /// commands. A corrector that can retire a full window in 200 ms outruns that
+        /// accumulation by orders of magnitude, so the conservative end is also the sufficient
+        /// end and there is nothing to buy by going to 2. Still PROPOSED-UNMEASURED in the
+        /// narrow sense that no evidence says 1 RATHER THAN 2 — the cost of being wrong is
+        /// slower convergence, not rejected commands.</para>
+        ///
+        /// <para>This const IS a surface atom. It is the fourth of D-2's four (BUNDLE_PLAN.md
+        /// §5.1), and it is a const rather than a constructor argument because it is a
+        /// CONTRACT — a peer that slews faster than its counterpart is a peer whose stamps mean
+        /// something different — not a tuning value.</para>
+        /// </summary>
+        public const int MaxSlewTicksPerUpdate = 1;
+
+        [SimField(SimFieldClass.SimConfig)] readonly ushort _tickRate;
+
+        [SimField(SimFieldClass.SimState)] uint _estimate;
+        [SimField(SimFieldClass.SimState)] bool _seeded;
+        [SimField(SimFieldClass.SimState)] int _lastSlewTicks;
+
+        public ClientTickEstimator(ushort tickRate)
+        {
+            if (tickRate == 0) throw new ArgumentOutOfRangeException(nameof(tickRate));
+            _tickRate = tickRate;
+        }
+
+        /// <summary>
+        /// Ticks the last update moved the estimate. Report through <c>ISimDiagnostics</c> — it
+        /// is the signal that distinguishes "the link is bad" from "our clock estimate is
+        /// moving", which a rejection count alone cannot.
+        /// </summary>
+        public int LastSlewTicks => _lastSlewTicks;
+
+        public bool IsSeeded => _seeded;
+
+        /// <summary>
+        /// Folds one observation into the estimate and returns the tick to stamp.
+        ///
+        /// <para>The target is <c>observedServerTick + ceil(rtt/2 in ticks) + 1</c>: half the
+        /// round trip is the one-way delay the command still has to travel, and the +1 is the
+        /// tick boundary it must not miss. CEILING rather than rounding, because under-shooting
+        /// produces a STALE command (rejected, input lost) while over-shooting produces a
+        /// command that WAITS ONE TICK IN THE QUEUE — and since D-1 the wait is real rather than
+        /// hypothetical: the tick-keyed drain retains a future command in the ring instead of
+        /// applying it early or dropping it (SimCommandQueue.cs:355-362). The asymmetry of the
+        /// two failures is the whole argument, and D-1 made the cheap side genuinely cheap.</para>
+        ///
+        /// <para>A non-finite or negative <paramref name="rttSeconds"/> contributes ZERO lead
+        /// rather than throwing: this runs on the client, off a transport-supplied number, and
+        /// an exception here would take out the send path over a bad sample.</para>
+        /// </summary>
+        public uint EstimateSendTick(uint observedServerTick, double rttSeconds)
+        {
+            int leadTicks = 0;
+            if (rttSeconds > 0d && !double.IsNaN(rttSeconds) && !double.IsInfinity(rttSeconds))
+            {
+                double halfTripTicks = rttSeconds * 0.5d * _tickRate;
+
+                // Clamp before casting: a transport reporting an absurd RTT must not be able to
+                // produce an int overflow in the cast, which is unspecified for out-of-range
+                // doubles in an unchecked context.
+                if (halfTripTicks > _tickRate) halfTripTicks = _tickRate; // cap the lead at 1 s
+                leadTicks = (int)Math.Ceiling(halfTripTicks);
+            }
+
+            uint target = unchecked(observedServerTick + (uint)leadTicks + 1u);
+
+            if (!_seeded)
+            {
+                // The first observation is a SEED, not a slew. Slewing from an arbitrary initial
+                // value would take (target / MaxSlewTicksPerUpdate) updates to reach a usable
+                // estimate, during which every command is rejected. This is the one thing D-1's
+                // rebase bridge got right and this type must not lose.
+                _seeded = true;
+                _estimate = target;
+                _lastSlewTicks = 0;
+                return _estimate;
+            }
+
+            int error = TickMath.Distance(target, _estimate);
+            int step = error > MaxSlewTicksPerUpdate ? MaxSlewTicksPerUpdate
+                     : error < -MaxSlewTicksPerUpdate ? -MaxSlewTicksPerUpdate
+                     : error;
+
+            _estimate = unchecked((uint)((long)_estimate + step));
+            _lastSlewTicks = step;
+            return _estimate;
+        }
+
+        /// <summary>
+        /// Advances the estimate by one tick without an observation, for the ticks between
+        /// samples. Separate from <see cref="EstimateSendTick"/> so that "I observed the server"
+        /// and "time passed" cannot be confused — conflating them is how an estimator drifts by
+        /// exactly one tick per missing sample and never reports it, which is a more subtle
+        /// version of the fault that produced D-1's 456.
+        /// </summary>
+        public uint AdvanceOneTick()
+        {
+            if (!_seeded) return 0u;
+            _estimate = unchecked(_estimate + 1u);
+            _lastSlewTicks = 0;
+            return _estimate;
+        }
+    }
+}
+
+// =========================================================================================
+// PRE-DECLARED ATOM LIST — this file's contribution to the v9 surface delta.
+//
+//   const ClientTickEstimator.MaxSlewTicksPerUpdate=1
+//
+// AND NOTHING ELSE from this file. Together with MissingCommandPolicy.cs.proposed's three, that
+// is D-2's ENTIRE declared delta: FOUR LINES.
+//
+// ⚠ WHAT IS DELIBERATELY NOT AN ATOM, and why it matters more than the four that are:
+//
+//   * `CommandAcceptanceWindow` / `CommandAcceptanceLimits` LANDED AT D-1 and D-2 changes only
+//     their VALUES, which are constructor arguments. Re-tuning FutureTicks after the §4
+//     measurement therefore spends ZERO atoms. This is the payoff of D-1's decision to keep
+//     them off `SimulationConfig` — whose instance-field layout IS a golden row
+//     (SimulationConfigLayout), the premise map §6.3 was formally repudiated for assuming
+//     otherwise.
+//   * The send-cadence move (Update -> NetworkTickSystem.Tick) is Networking-assembly code and
+//     contributes NO atom at all. No message changes shape; the 61-byte packet is byte-identical.
+//   * The `delta` instrument for the §4 measurement is a TRACE-SCHEMA bump on two events in
+//     trace-events.tsv, not a protocol atom — the per-event `schema_version` mechanism D-1
+//     already exercised on command_sent and command_accepted.
+//
+// ⚠ IF D-2 LANDS ALONE, THE GOLDENS DO NOT MOVE. Enum membership and a scalar const have no
+// golden representation; rows 3, 4 and 7 are the precedent. The apply script must therefore be
+// the v7 SHAPE (pin the digest before AND after, void on any movement), not the v8 shape (assert
+// the digest MOVED). Getting that backwards would void a correct transaction, or worse, pass a
+// wrong one.
+// =========================================================================================

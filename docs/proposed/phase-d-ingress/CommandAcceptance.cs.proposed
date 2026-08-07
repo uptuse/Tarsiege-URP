@@ -1,3 +1,28 @@
+// =========================================================================================
+// ***SUPERSEDED-IN-PART — 2026-08-07. DO NOT APPLY THIS FILE.***
+//
+// This candidate said of itself that it was ONE file for review and TWO on apply:
+//   PlayerCommandValidator.cs -> D-1        SimClockSync.cs -> D-2
+//
+// D-1 APPLIED ITS HALF. Everything from `CommandAcceptanceWindow` through
+// `PlayerCommandValidator` is LANDED at Assets/Scripts/Simulation/PlayerCommandValidator.cs,
+// frozen at protocol v8 (history row 8, tree 0576a5f).
+//
+// THE D-2 HALF — ClientTickEstimator, MissingCommandPolicy, MissingCommandResolver — IS
+// RE-HOMED AND MODERNIZED AT docs/proposed/phase-d-2/. Read that instead. The design below
+// predates two things that change it:
+//
+//   * D-1 DELETED the timeout fabricator this policy was designed to replace. What it
+//     replaces now is consumer-side input zeroing, which is already one of the policy's two
+//     arms. (phase-d-2/MissingCommandPolicy.cs.proposed)
+//   * D-1 MEASURED the estimator's subject: 456 command_future and 0 command_stale over a
+//     two-client B1 run. The error is one-sided and accumulating, not jitter — which reorders
+//     the estimator's design priorities. (phase-d-2/SimClockSync.cs.proposed)
+//
+// THIS FILE IS KEPT, NOT DELETED. It is the review input D-1 was judged against, and deleting
+// it destroys the record of what was PROPOSED versus what LANDED.
+// =========================================================================================
+
 // ---------------------------------------------------------------------------------------
 // PROPOSED CANDIDATE — not compiled, not run, not applied.
 //

@@ -16,6 +16,21 @@ than only in the charter.
 > **D-1's version is 7 → 8** per map §5's FIFTH annotation, which corrects the fourth's
 > double-count; the "8 → 9" below is withdrawn.
 
+> **CLOSED 2026-08-07 — D-1 LANDED AND v8 IS FROZEN (history row 8, `0576a5f`).** Every
+> `.cs.proposed` in this package has now been consumed or superseded:
+>
+> | File | Disposition |
+> |---|---|
+> | `PlayerCommand.cs.proposed` | **LANDED** as `Assets/Scripts/Simulation/PlayerCommand.cs` (with C2's 1/256° pitch requantization and C4's plain-integer enum members folded in) |
+> | `PlayerCommandQueue.cs.proposed` | **LANDED**, split as designed: `PlayerCommandPacketMessage.cs` + `PlayerCommandIngress.cs` in Networking, plus the edits owed to `SimCommandQueue` — including the tick-keyed drain that replaced the silent collapse this file discovered |
+> | `CommandAcceptance.cs.proposed` | **SUPERSEDED-IN-PART.** Its D-1 half landed as `PlayerCommandValidator.cs`. Its D-2 half — `ClientTickEstimator`, `MissingCommandPolicy`, `MissingCommandResolver` — is **re-homed and modernized in [`docs/proposed/phase-d-2/`](../phase-d-2/README.md)**, because a file whose other half has shipped cannot be modernized in place without lying about which half a reader is looking at. This file is KEPT, not deleted: it is the review input D-1 was judged against. |
+> | `CommandDiagnosticCodes.cs.proposed` | SUPERSEDED at D-0 (unchanged). |
+> | `PlayerCommandCodecTests` / `ValidatorTests` / `FuzzTests` | **LANDED** under `Assets/Tests/EditMode/Simulation/`, joined by `PlayerCommandTotalityTests` (the Q2 mandate), `SimCommandQueueTickDrainTests` (C1), `D1CommandGoldenVectorTests` (the post-append round-trip obligation) and `CommandIngressDisciplineTests`. |
+>
+> The bundle record is [`docs/proposed/phase-d-1/BUNDLE_RECORD.md`]( ../phase-d-1/BUNDLE_RECORD.md);
+> the charter amendment that settled open question 1 is **R26**, at the foot of
+> `docs/proposed/phase-d-pre/CHARTER.md`.
+
 Every `file.cs:NN` anchor in the six `.cs.proposed` files here is **stale** and must be
 re-derived against the landed tree by the executor who modernizes that file — **not** by a
 standalone anchor sweep.

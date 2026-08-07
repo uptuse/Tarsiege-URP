@@ -1,0 +1,254 @@
+// ---------------------------------------------------------------------------------------
+// PROPOSED CANDIDATE — not compiled, not run, not applied.
+//
+// Target path when applied: Assets/Scripts/Simulation/MissingCommandPolicy.cs
+// Bundle: D-2, protocol v8 -> v9 (RECOMMENDED; see BUNDLE_PLAN.md §5.2 — the review seat
+// decides whether D-2 spends its own version or its atoms ride D-3).
+// Assembly: Tarsiege.Simulation.
+//
+// WRITTEN 2026-08-07 against the landed tree at 0576a5f (protocol v8 FROZEN, D-1's command
+// wire appended as history row 8). Every `file.cs:NN` anchor below was re-derived at that
+// tree, per the charter's per-file rule.
+//
+// Nothing under Assets/, Tools/, .github/ or Artifacts/ was modified to produce this file.
+// ---------------------------------------------------------------------------------------
+//
+// ***THE PREMISE THIS TYPE WAS ORIGINALLY DESIGNED AGAINST NO LONGER EXISTS.***
+//
+// The 2026-08-01 draft designed MissingCommandPolicy to REPLACE a server that fabricated a
+// whole command on a 250 ms wall-clock timeout — zeroed move, all action bits false, yaw read
+// from `transform.eulerAngles.y`, and REUSING `_lastServerCommandSequence`. That server is
+// gone. D-1 removed the fabricator, for a reason worth restating because it is the reason this
+// file's shape changes:
+//
+//   the fabrication reused the last accepted sequence, so the D-1 dedup register would have
+//   rejected it as a duplicate — the timeout path would have become a DEAD INPUT PATH that
+//   reported a rejection forever.
+//
+// What D-1 left in its place is CONSUMER-SIDE INPUT ZEROING
+// (NetworkPlayerOwnership.cs:264-286): on timeout the server calls `_avatar.ClearExternalInput()`
+// directly. No queue, no sequence, no transform read.
+//
+// SO THIS TYPE NO LONGER REPLACES A FABRICATOR. IT REPLACES A BRIDGE — AND THE BRIDGE IS
+// ALREADY ONE OF ITS TWO ARMS. `ZeroInput` is what ships today and needs no defence;
+// `HoldLastInput` is the entire new behaviour, and it is the only arm that needs an argument.
+//
+// ---------------------------------------------------------------------------------------
+// THREE THINGS THE LANDED TREE DECIDES FOR THIS DESIGN
+//
+//  1. THE TRIGGER MOVES OFF THE WALL CLOCK. The bridge fires on
+//     `now - _lastServerCommandAt > CommandTimeoutSeconds` (0.25 s,
+//     NetworkPlayerOwnership.cs:32). That is the LAST wall-clock acceptance decision in the
+//     ingress path and it is circular for the reason §C16 gives: the clock it measures is the
+//     thing under test. The policy fires instead when the tick-keyed drain applied nothing for
+//     an entity at a tick it was due one — a fact the drain already computes
+//     (SimCommandQueue.cs:331-433) and currently throws away.
+//
+//  2. THE SAFETY PROPERTY IS ALREADY DISCHARGED BY D-1's REPRESENTATION, and is re-stated here
+//     rather than re-derived. `CommandButton` holds LEVELS (PlayerCommand.cs:32-59), so
+//     repeating a held command yields `ButtonEdges.Pressed(x, x) == 0` (PlayerCommand.cs:70-79)
+//     BY ARITHMETIC. §C16's "pressed edges are never synthesized and never repeated" is a
+//     property of the type, not of a masking step someone in this file could omit. There is no
+//     code below that has to remember the rule.
+//
+//  3. A FILL IS A SIMULATION INPUT, NOT AN INGRESS EVENT, and this is now a HARD rule rather
+//     than a preference. Offering a fill to `PlayerCommandValidator.Accept`
+//     (PlayerCommandValidator.cs:390-415) would either mark a sequence the client never sent,
+//     or — because the fill carries the LAST ACCEPTED sequence — read as a duplicate and be
+//     refused by the landed shift register. The second outcome is certain, which is exactly the
+//     defect that killed the old fabricator. Asserted by
+//     `MissingCommandFill_IsNeverOfferedToTheValidator`.
+
+using System;
+
+namespace Tarsiege.Simulation
+{
+    /// <summary>
+    /// What the simulation consumes on a tick with no command. §C16: "Held input may be
+    /// repeated for a missing command only under an explicit bounded rule."
+    ///
+    /// <para>Protocol-visible values; append-only, never renumbered — the same rule
+    /// <see cref="SimStage"/>, <see cref="SimDiagnosticCode"/> and <see cref="CommandButton"/>
+    /// state, for the same reason: an archived trace carries the number.</para>
+    ///
+    /// <para><b>THESE THREE LINES ARE WHY D-2 IS NO LONGER LANE-FREE.</b> A protocol-visible
+    /// enum in <c>Assets/Scripts/Simulation</c> IS an A2-006 surface atom. D-1 deliberately did
+    /// not carry this enum — it had no consumer there, and landing it would have spent three of
+    /// D-1's atoms on a type D-1 did not use — and map §5's sixth annotation records the
+    /// consequence: whichever bundle lands it spends a version, and that bundle is D-2.</para>
+    /// </summary>
+    public enum MissingCommandPolicy : byte
+    {
+        /// <summary>
+        /// Repeat the last accepted command's LEVEL bits for at most <c>MaxHeldRepeatTicks</c>,
+        /// then fall to zero.
+        ///
+        /// <para>THE NEW BEHAVIOUR, and the only arm that needs an argument. It exists because
+        /// zeroing a held input on a single dropped packet is a visible fault: a player holding
+        /// jet across a 1-packet loss gets a one-tick thrust cut, which at 60 Hz reads as a
+        /// stutter in the one system this project exists for. Holding the LEVEL bridges that
+        /// without inventing input — and cannot fire a second shot, because
+        /// <see cref="ButtonEdges.Pressed"/> of a repeated level is zero by arithmetic.</para>
+        ///
+        /// <para>Bounded, per §C16. The bound is a CONSTRUCTOR ARGUMENT and not a
+        /// <c>public const</c>, deliberately: a const here would be a fourth surface atom spent
+        /// on a tuning value, and re-tuning it would then cost a protocol version. This is the
+        /// same discipline that keeps <see cref="CommandAcceptanceWindow"/>'s values off the
+        /// surface — the payoff D-1 bought by not parking them on <c>SimulationConfig</c>.</para>
+        /// </summary>
+        HoldLastInput = 1,
+
+        /// <summary>
+        /// Substitute a neutral command immediately.
+        ///
+        /// <para>WHAT THE SERVER DOES TODAY, as D-1's bridge: <c>_avatar.ClearExternalInput()</c>
+        /// after a 250 ms wall-clock timeout (NetworkPlayerOwnership.cs:264-286). Naming it here
+        /// is most of what this enum is for — the behaviour already ships, it simply has no name
+        /// and no tick-based trigger.</para>
+        /// </summary>
+        ZeroInput = 2
+    }
+
+    /// <summary>
+    /// Resolves what the simulation consumes on a tick where the drain applied nothing for an
+    /// entity. Pure and stateless except for the hold counter, so §C16's "never synthesizes a
+    /// pressed edge" is testable without a session.
+    ///
+    /// <para><b>WHERE THIS COMPOSES IS AN OPEN QUESTION AND THE PROPOSAL PICKS A SIDE.</b>
+    /// It belongs to the APPLIER (<c>PlayerAvatarCommandApplier</c>,
+    /// Runtime/Simulation/SimulationRuntimeBridges.cs:201-275), because that is the only site
+    /// that knows BOTH which entities exist — a list bounded by registration, not by traffic —
+    /// and which of them the drain applied to this tick. The alternative, teaching
+    /// <see cref="SimCommandQueue"/> the roster, would put an unbounded per-entity map inside a
+    /// bounded ring, which is precisely the attack surface
+    /// <see cref="PlayerCommandValidator"/>'s 64-bit shift register was designed to avoid.
+    /// BUNDLE_PLAN.md §7 open question 2.</para>
+    ///
+    /// <para>ONE INSTANCE PER ENTITY. Nothing here knows what a client id is, and nothing here
+    /// grows: one <see cref="PlayerCommand"/>, one bool, one byte.</para>
+    /// </summary>
+    public sealed class MissingCommandResolver
+    {
+        [SimField(SimFieldClass.SimConfig)] readonly MissingCommandPolicy _policy;
+
+        /// <summary>
+        /// §C16's bounded hold, in ticks. <b>PROPOSED-UNMEASURED.</b> The 2026-08-01 draft used
+        /// 6, borrowed from §C2's 100 ms remote interpolation delay — a RELATED number and not
+        /// the same number, and borrowing it is a convenience rather than a derivation. What
+        /// would settle it: the observed run-length distribution of CONSECUTIVE missing ticks
+        /// per client, which the instrument in BUNDLE_PLAN.md §4 produces from the same B1
+        /// matrix run. Zero means "never hold", which reduces
+        /// <see cref="MissingCommandPolicy.HoldLastInput"/> to <see cref="MissingCommandPolicy.ZeroInput"/>.
+        /// </summary>
+        [SimField(SimFieldClass.SimConfig)] readonly byte _maxHeldRepeatTicks;
+
+        [SimField(SimFieldClass.SimState)] PlayerCommand _lastAccepted;
+        [SimField(SimFieldClass.SimState)] bool _hasLastAccepted;
+        [SimField(SimFieldClass.SimState)] byte _heldTicks;
+
+        public MissingCommandResolver(MissingCommandPolicy policy, byte maxHeldRepeatTicks)
+        {
+            if (!Enum.IsDefined(typeof(MissingCommandPolicy), policy))
+                throw new ArgumentOutOfRangeException(nameof(policy));
+
+            _policy = policy;
+            _maxHeldRepeatTicks = maxHeldRepeatTicks;
+        }
+
+        /// <summary>Consecutive ticks currently served from the held command.</summary>
+        public byte HeldTicks => _heldTicks;
+
+        public bool HasLastAccepted => _hasLastAccepted;
+
+        /// <summary>A real command arrived. Resets the hold budget.</summary>
+        public PlayerCommand Observe(in PlayerCommand command)
+        {
+            _lastAccepted = command;
+            _hasLastAccepted = true;
+            _heldTicks = 0;
+            return command;
+        }
+
+        /// <summary>
+        /// No command for <paramref name="tick"/>. Returns what to simulate, and sets
+        /// <paramref name="code"/> to <see cref="SimDiagnosticCode.CommandMissing"/> EVERY TIME
+        /// — the tick is missing whether or not the policy papers over it, and a diagnostic that
+        /// fired only when the hold expired would under-report the condition by
+        /// <c>MaxHeldRepeatTicks</c>.
+        ///
+        /// <para>THE HELD COMMAND KEEPS ITS ORIGINAL SEQUENCE and takes the CURRENT tick. It is
+        /// not a new command and must NEVER be offered to <see cref="PlayerCommandValidator"/>
+        /// — see this file's header, item 3. That is a hard rule: the landed dedup register
+        /// makes the duplicate outcome certain.</para>
+        ///
+        /// <para>WEAPON SLOT IS HELD, NOT ZEROED, and the reason is D-1's: the slot is an
+        /// ABSOLUTE LEVEL, not an edge (PlayerCommand.cs:200-240). Zeroing it on a dropped
+        /// packet would deselect the player's weapon for a tick, which is a far larger visible
+        /// fault than the missing input — the same argument that keeps yaw held below.</para>
+        /// </summary>
+        public PlayerCommand ResolveMissing(uint tick, out SimDiagnosticCode code)
+        {
+            code = SimDiagnosticCode.CommandMissing;
+
+            bool canHold =
+                _policy == MissingCommandPolicy.HoldLastInput &&
+                _hasLastAccepted &&
+                _heldTicks < _maxHeldRepeatTicks;
+
+            if (!canHold)
+            {
+                // Neutral: zero movement, buttons RELEASED, ORIENTATION AND SLOT PRESERVED.
+                // Zeroing yaw would snap the avatar's facing to due north on a dropped packet,
+                // which is a far larger visible fault than the missing input itself. This is
+                // what D-1's bridge already does through ClearExternalInput, which leaves the
+                // transform alone and only clears move/space/ski/fire.
+                ushort heldYaw = _hasLastAccepted ? _lastAccepted.Yaw : (ushort)0;
+                short heldPitch = _hasLastAccepted ? _lastAccepted.Pitch : (short)0;
+                ushort heldSequence = _hasLastAccepted ? _lastAccepted.Sequence : (ushort)0;
+                byte heldSlot = _hasLastAccepted ? _lastAccepted.WeaponSlot : (byte)0;
+
+                return new PlayerCommand(
+                    tick, heldSequence, 0, 0, heldYaw, heldPitch, CommandButton.None, heldSlot);
+            }
+
+            _heldTicks++;
+
+            // Same LEVEL bits, so ButtonEdges.Pressed(held, previous) is NECESSARILY zero.
+            // §C16's "pressed edges are never synthesized and never repeated" is discharged by
+            // the representation; there is no masking step here that could be omitted, and no
+            // test that could pass while the property is false.
+            return new PlayerCommand(
+                tick,
+                _lastAccepted.Sequence,
+                _lastAccepted.MoveX,
+                _lastAccepted.MoveY,
+                _lastAccepted.Yaw,
+                _lastAccepted.Pitch,
+                _lastAccepted.Buttons,
+                _lastAccepted.WeaponSlot);
+        }
+    }
+}
+
+// =========================================================================================
+// PRE-DECLARED ATOM LIST — this file's contribution to the v9 surface delta.
+//
+//   enumdecl MissingCommandPolicy:byte
+//   enumv MissingCommandPolicy.HoldLastInput=1
+//   enumv MissingCommandPolicy.ZeroInput=2
+//
+// AND NOTHING ELSE. `MissingCommandResolver` contributes NO atom: its two tuning values are
+// CONSTRUCTOR ARGUMENTS, not `public const`. Writing `public const byte MaxHeldRepeatTicks = 6`
+// would add a fourth atom for a value the §4 measurement is expected to change — i.e. it would
+// make re-tuning a bounded hold cost a protocol version. That is the same trap D-1's plan named
+// for the acceptance window, and the same escape.
+//
+// ⚠ THE ENUM MEMBERS ARE PLAIN INTEGERS ALREADY (1, 2), so A2-004's duplicate-value check sees
+// them — the `1 << 0` hazard D-1 hit with CommandButton does not apply here. Recorded so a
+// later editor does not "tidy" them into shifts.
+//
+// ⚠ ENUM MEMBERSHIP HAS NO GOLDEN REPRESENTATION. Rows 3, 4 and 7 are the precedent: a golden
+// row is a byte vector a codec produced, and no codec encodes an enum declaration. If D-2 lands
+// alone, `golden_sha256` should be BYTE-IDENTICAL to row 8's, and the apply script must PIN
+// that digest before and after and void on any movement — the v7 shape, not the v8 shape.
+// =========================================================================================

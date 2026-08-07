@@ -347,6 +347,41 @@ because commands carried no tick.
 
 ---
 
+## 7bis. ARM VERIFICATION — the goldens are blessed and the fixture is live
+
+Run 2026-08-07 at `0576a5f`, **v8 FROZEN** (history row 8, `golden_sha256` **ec3e64fd…a137088**,
+A2 all eight rules **ZERO**). Full EditMode suite in batch
+(`-runTests -testPlatform EditMode`, no filter), NUnit3 XML at `Artifacts/d-1-arm/editmode.xml`.
+
+| | staged (pre-append) | armed (post-append) |
+|---|--:|--:|
+| total | 601 | **601** |
+| passed | 563 | **570** |
+| failed | 30 | **30** |
+| skipped | 8 | **1** |
+
+**The delta is exactly the arm and nothing else: +7 passed, −7 skipped.** All seven
+`D1CommandGoldenVectorTests` now RUN and PASS against the blessed rows —
+`EveryVectorIsExactlyItsCodecByteSize`, `TheDefaultCommandDecodesToTheZeroState`,
+`TheExtremesCommandCarriesEveryBoundaryField`,
+`ThePartiallyOccupiedPacketDecodesAndItsSpareSlotsAreZero`,
+`TheFullPacketCarriesAStrictlyDecreasingBurstAndAChangingWeaponIntent`,
+`TheNewCodecSizesDoNotCollideWithTheExistingOnes`, and
+`ReEncodingEveryGoldenReproducesTheBlessedBytes`. The fixture's `Assert.Ignore` guard is
+therefore discharged by measurement rather than by assumption: it ignored itself while the rows
+were staged and went live the moment they landed.
+
+**Red set BYTE-IDENTICAL to the staged run — 30 = 30, NEW = [], FIXED = [].**
+
+**The one remaining skip is NOT ours.** It is
+`UiSkinTests.SkinLibrary_WhenManifestUnavailable_LeavesElementBackgroundUnset`, a pre-existing
+`Ignored` that predates this bundle. The expectation of "skips 8 → 0" was one high: the arm
+retires exactly the seven ignores this bundle created, and 8 − 7 = 1.
+
+`reddiff` still reports `REGRESSED` against `expected-failures.tsv` for the same **6 inherited
+EditMode rows** (jet visuals, ribbon trails, runtime statics) — unchanged from the staged run,
+already red at the base tree, belonging to the user's jet-FX work. **Reported, not blessed.**
+
 ## 8. For the operator
 
 `bash Tools/session/apply-v8-history.sh --check` reports `ready` and **writes nothing** — proven:
