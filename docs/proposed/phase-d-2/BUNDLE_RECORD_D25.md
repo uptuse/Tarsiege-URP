@@ -149,14 +149,63 @@ unchanged since D-1, **reported not blessed**.
 | status drift | current |
 | compile | 0 `error CS`, all assemblies |
 
+### CORRECTION — the victim at t = 48.71 was NOT the B1 dummy
+
+R27 and this record's §0 both say "a B1 dummy died". **`TargetDummy.prefab` is
+`destroyOnDeath: 0`** — the disabled-repairable pattern — so the dummy never unbinds and never
+retires. It cannot have been the victim. The trace says what was:
+
+```
+48.388  b1_shot_fired  cid 2  weapon Spinfusor        ← a PROJECTILE, lifecycle-owned, pooled
+48.405  b1_shot_fired  cid 1  weapon Spinfusor
+48.7126 (implied) the host latches on commit.victim_unresolved   ≈ disc flight time
+48.738  b1_target_hit  damage 89.98
+```
+
+The unresolvable victim was a **spinfusor disc** — pooled content the lifecycle backend despawns
+**synchronously** on impact, whose `ObjectDestroyed` then drains against a pool slot that has
+already been returned. That is precisely the "lifecycle-owned entity" R27 §2(c) was written for
+and R27bis deferred to D-3, and it is why §2(b)'s tombstone had to govern it in the meantime.
+
+**Everything downstream of the diagnosis is unaffected** — the frozen-clock arithmetic, the
+0.35-tick residual, the two rejection storms — because those follow from the latch, not from which
+entity caused it. What changes is the repro's shape: a live proof needs a **projectile impact**,
+not a dummy death.
+
 ### The B1 matrix P3 re-run
 
-**Status: IN PROGRESS at the time this record was written** (fresh `Builds/Mac/Tarsiege.app` at
-D-2.5 code, then 9 conditions × 2 repetitions). The dirty-log gate at
-`b1-latency-matrix.sh:207` is **untouched**, per R27bis's riding instruction — it proved itself by
-structurally refusing contaminated P3 evidence since C5, and the fix is supposed to make the log
-clean rather than the gate lenient. **If the matrix does not come back clean, this bundle is not
-done**, and the deterministic evidence above does not substitute for it.
+**The validator was repaired first (ruled), and the matrix COLLECTED RUNS FOR THE FIRST TIME
+SINCE v2.** `b1-latency-matrix.sh` and `analyze-b1.py` now assert (1) the three traces agree with
+each other, then (2) that one version equals the build's `SimulationProtocol.Version`, read from
+the source const with a `--protocol-version` / `TARSIEGE_PROTOCOL_VERSION` override. **Ordering is
+load-bearing**: an equals-the-build check placed first fires on the first differing trace and makes
+the agreement check unreachable — a second dead check, which is the defect being repaired. Both
+planted fixtures are red, the control is green, and **`:207` is byte-identical** (`diff`-proven).
+
+**P3 IS STILL NOT OBTAINABLE, and now for an older reason.** The counted conditions never launched:
+`calibration_valid` requires three calibration runs **and** `all(basic_pass)`, and `basic_pass` is
+false on scenario-integrity violation **`client_2_hit_without_shot`** — 8 of 48 hits carry a `seq`
+absent from the shot set, at a consistent +21-tick offset. **It reproduces identically in the v8
+D-1 evidence** (5 of 25), so it predates D-2.5 and is **reported, not fixed**.
+
+**Live before/after, `Artifacts/d-2-5-b1-debug/runs/clean-20-01`, 56.4 s, two clients:**
+
+```
+                        v8 (d-1-b1-switch)        v9 + D-2.5 (this run)
+spinfusor shots fired   12                        16
+latched fatal           YES, permanent at 48.71   NO
+exceptions, 3 logs      919                       0
+last accepted -> end    7.5 s of dead tick        0.04 s
+command_future          456                       0
+command_byte_limit      786                       0
+```
+
+**`commit_tolerated` is 0 in all three runs, and that is stated rather than glossed.** Sixteen
+spinfusor impacts — more than the twelve that latched v8 — produced neither a latch nor a
+tombstone answer, so in these runs the projectiles resolved through the first seam. The absence of
+the failure is strong, but it is **not** the `commit_tolerated > 0` proof: the tolerance path is
+proven deterministically (§5) and **not yet live**. Reproducing it live needs the narrower race the
+v8 run happened to hit.
 
 ---
 

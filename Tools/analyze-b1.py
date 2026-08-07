@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import re
 import statistics
 import sys
 from collections import defaultdict
@@ -38,6 +40,55 @@ def load_json(path: Path) -> dict[str, Any]:
     return value
 
 
+#: The protocol version the BINARIES under test were built at. Read from the source const
+#: rather than hard-coded, and never wildcarded — see `expected_protocol_version`.
+_PROTOCOL_VERSION_SOURCE = (
+    Path(__file__).resolve().parent.parent
+    / "Assets/Scripts/Simulation/SimulationPrimitives.cs")
+
+_PROTOCOL_VERSION_PATTERN = re.compile(
+    r"public\s+const\s+ushort\s+Version\s*=\s*(\d+)\s*;")
+
+
+def expected_protocol_version() -> int:
+    """The version the binaries were built at.
+
+    RULED, AND THE HISTORY MATTERS. This check used to read `!= 1`, a literal frozen when
+    the protocol WAS 1. It has therefore rejected every trace since v2 — including every
+    B1 matrix run — while looking like a working gate, and D-2.5 is where that surfaced:
+    a v9 trace whose `trace_schema` was correct and whose logs were clean was refused on
+    the protocol pin alone, and `Artifacts/d-1-b1-switch/runs/*` turned out to carry no
+    `run.json` because the matrix had never actually collected them.
+
+    A dead check is not a gate. The repair is NOT to wildcard it — that would trade a
+    check that always fails for one that never does. It asserts the traces agree with each
+    other AND with the build, which is the property the pin was reaching for.
+
+    `TARSIEGE_PROTOCOL_VERSION` overrides, for fixtures and for analysing an archived
+    matrix whose binaries predate the current tree.
+    """
+    override = os.environ.get("TARSIEGE_PROTOCOL_VERSION")
+    if override:
+        try:
+            return int(override)
+        except ValueError as exc:
+            raise AnalysisError(
+                f"TARSIEGE_PROTOCOL_VERSION is not an integer: {override!r}") from exc
+    try:
+        text = _PROTOCOL_VERSION_SOURCE.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise AnalysisError(
+            f"cannot read the build protocol version from {_PROTOCOL_VERSION_SOURCE}: {exc}"
+        ) from exc
+    match = _PROTOCOL_VERSION_PATTERN.search(text)
+    if not match:
+        raise AnalysisError(
+            f"SimulationProtocol.Version not found in {_PROTOCOL_VERSION_SOURCE} — the "
+            "declaration moved, and this check must not silently degrade to accepting "
+            "anything")
+    return int(match.group(1))
+
+
 def load_trace(path: Path) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
     previous = -math.inf
@@ -60,8 +111,9 @@ def load_trace(path: Path) -> list[dict[str, Any]]:
         previous = timestamp
         events.append(event)
     starts = [e for e in events if e["ev"] == "session_start"]
-    if len(starts) != 1 or starts[0].get("trace_schema") != 1 or starts[0].get("protocol_version") != 1:
+    if len(starts) != 1 or starts[0].get("trace_schema") != 1:
         raise AnalysisError(f"trace schema/protocol mismatch: {path}")
+
     if not any(e["ev"] == "session_end" for e in events):
         raise AnalysisError(f"trace has no session_end: {path}")
     return events
@@ -313,6 +365,38 @@ def client_metrics(run: dict[str, Any], client_index: int,
     return result
 
 
+def require_one_protocol_version(run: dict[str, Any], directory: Path) -> None:
+    """All three traces in a run must name the SAME protocol version.
+
+    Separate from the per-trace equals-the-build check, and not redundant with it: this one
+    names the disagreement between peers, which is the failure a reader has to act on
+    differently. A server and a client at different versions is a run measuring two
+    protocols, and its numbers describe neither.
+    """
+    seen: dict[str, Any] = {}
+    for role in ("server", "client1", "client2"):
+        starts = [e for e in run[role] if e["ev"] == "session_start"]
+        seen[role] = starts[0].get("protocol_version") if starts else None
+
+    # (1) AGREEMENT FIRST, and the order is load-bearing. Asserting equals-the-build per
+    #     file would fire on the first trace that differs and make this check unreachable —
+    #     a second dead check, which is precisely the defect being repaired here.
+    if len({value for value in seen.values()}) != 1:
+        raise AnalysisError(
+            f"protocol version disagreement in {directory.name}: " +
+            ", ".join(f"{role}={value!r}" for role, value in seen.items()) +
+            " — the three traces must name one protocol")
+
+    # (2) …and that one protocol must be the one the binaries were built at.
+    expected = expected_protocol_version()
+    actual = seen["server"]
+    if actual != expected:
+        raise AnalysisError(
+            f"protocol version mismatch in {directory.name}: the traces carry "
+            f"protocol_version {actual!r} but the binaries were built at {expected} — the run "
+            "measures a peer this tree did not produce")
+
+
 def load_runs(root: Path) -> list[dict[str, Any]]:
     runs: list[dict[str, Any]] = []
     for run_json in sorted((root / "runs").glob("*/run.json")):
@@ -325,6 +409,7 @@ def load_runs(root: Path) -> list[dict[str, Any]]:
             "client1": load_trace(directory / "client-1.ndjson"),
             "client2": load_trace(directory / "client-2.ndjson"),
         })
+        require_one_protocol_version(runs[-1], directory)
     if not runs:
         raise AnalysisError(f"no collected runs under {root / 'runs'}")
     return runs

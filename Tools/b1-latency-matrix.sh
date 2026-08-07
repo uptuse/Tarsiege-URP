@@ -5,7 +5,7 @@ set -u
 set -o pipefail
 
 usage() {
-  echo "usage: $0 [--app PATH] [--out PATH] [--repetitions N] [--calibration-only|--debug]" >&2
+  echo "usage: $0 [--app PATH] [--out PATH] [--repetitions N] [--protocol-version N] [--calibration-only|--debug]" >&2
 }
 
 script_dir="$(cd "$(dirname "$0")" && pwd -P)"
@@ -15,6 +15,7 @@ out_dir="$project_root/Artifacts/multiplayer-b1"
 repetitions=3
 debug=false
 calibration_only=false
+protocol_version="${TARSIEGE_PROTOCOL_VERSION:-}"
 
 while (($# > 0)); do
   case "$1" in
@@ -22,6 +23,7 @@ while (($# > 0)); do
     --out) (($# >= 2)) || { usage; exit 64; }; out_dir="$2"; shift 2 ;;
     --repetitions) (($# >= 2)) || { usage; exit 64; }; repetitions="$2"; shift 2 ;;
     --calibration-only) calibration_only=true; shift ;;
+    --protocol-version) (($# >= 2)) || { usage; exit 64; }; protocol_version="$2"; shift 2 ;;
     --debug) debug=true; repetitions=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage; exit 64 ;;
@@ -37,6 +39,19 @@ if [[ "$debug" == true && "$calibration_only" == true ]]; then
 fi
 if [[ "$app_path" != /* ]]; then app_path="$project_root/$app_path"; fi
 if [[ "$out_dir" != /* ]]; then out_dir="$project_root/$out_dir"; fi
+
+# THE VERSION THE BINARIES WERE BUILT AT. Read from the source const rather than written
+# down, so the check cannot drift from the tree the way the `==1` literal did. An explicit
+# --protocol-version (or TARSIEGE_PROTOCOL_VERSION) overrides, for fixtures and for
+# re-analysing an archived matrix whose binaries predate this tree.
+if [[ -z "$protocol_version" ]]; then
+  protocol_version="$(sed -n 's/.*public[[:space:]]*const[[:space:]]*ushort[[:space:]]*Version[[:space:]]*=[[:space:]]*\([0-9][0-9]*\)[[:space:]]*;.*/\1/p' \
+    "$project_root/Assets/Scripts/Simulation/SimulationPrimitives.cs" | head -1)"
+fi
+[[ "$protocol_version" =~ ^[0-9]+$ ]] || {
+  echo "cannot determine the build protocol version (SimulationProtocol.Version); pass --protocol-version" >&2
+  exit 2
+}
 
 player_dir="$app_path/Contents/MacOS"
 [[ -d "$player_dir" ]] || { echo "development player missing: $app_path" >&2; exit 66; }
@@ -182,11 +197,31 @@ run_condition() {
     return 1
   fi
 
+  # THE PROTOCOL PIN, REPAIRED (D-2.5, ruled). It read `.protocol_version==1` — a literal
+  # frozen when the protocol WAS 1 — so it had rejected every trace since v2 while looking
+  # like a working gate. That is a DEAD CHECK, not a gate, and the repair is not to
+  # wildcard it: a check that never fails is the same defect as one that always does. Two
+  # assertions replace it, and they fail differently on purpose.
+  #
+  #   (1) every trace equals the version THE BINARIES WERE BUILT AT
+  #   (2) the three traces agree WITH EACH OTHER
+  #
+  # (2) is not implied by (1) in any useful way: it names a server/client disagreement,
+  # which is a run measuring two protocols whose numbers describe neither.
+  # (1) AGREEMENT FIRST — see the ordering note in analyze-b1.py: an equals-the-build
+  #     check placed ahead of this one fires first and makes THIS one unreachable.
+  local seen_versions
+  seen_versions="$(for trace in "$server_trace" "$client1_trace" "$client2_trace"; do
+      jq -s -r 'map(select(.ev=="session_start"))[0].protocol_version // "absent"' "$trace"
+    done | sort -u | tr '\n' ' ')"
+  if [[ "$(echo "$seen_versions" | wc -w)" -ne 1 ]]; then
+    echo "$condition repetition $repetition: protocol version disagreement across traces: $seen_versions" >&2; return 1
+  fi
   for trace in "$server_trace" "$client1_trace" "$client2_trace"; do
-    jq -s -e 'all(.[]; type=="object") and
-      any(.[]; .ev=="session_start" and .trace_schema==1 and .protocol_version==1) and
+    jq -s -e --argjson expected "$protocol_version" 'all(.[]; type=="object") and
+      any(.[]; .ev=="session_start" and .trace_schema==1 and .protocol_version==$expected) and
       any(.[]; .ev=="session_end")' "$trace" >/dev/null || {
-      echo "$condition repetition $repetition: invalid trace $trace" >&2; return 1;
+      echo "$condition repetition $repetition: invalid trace $trace (expected protocol_version $protocol_version, built from SimulationProtocol.Version)" >&2; return 1;
     }
   done
   jq -s -e '([.[]|select(.ev=="client_connected" and .cid!=0)]|length == 2) and
