@@ -1545,3 +1545,148 @@ The next entry in this file is **not a milestone** — it is the v6 append, perf
 operator through `Tools/session/apply-v6-history.sh`. If a milestone entry appears after this
 one with a non-empty diff and no version bump behind it, something landed inside a deferral
 that had already been closed out.
+
+---
+
+## Entry 11 — THE v6 APPEND. The deferral closes. (2026-08-06)
+
+> Entry 10's tripwire said the next entry in this file would **not be a milestone** — it
+> would be the append itself, performed by the operator. This is it. Nothing after this line
+> is inside ruling R17's deferral, because there is no longer a deferral to be inside.
+
+| | |
+|---|---|
+| Act | `protocol-history.tsv` row **6**, appended by `Tools/session/apply-v6-history.sh` under a delegated keystroke |
+| Commit | **`cde210d`** ("Protocol v6 FROZEN: the C5 bundle closes") |
+| `SimulationProtocol.Version` | **5 → 6** |
+| `surface_fingerprint` | **`f6927221b994d563`** (was `802b27a191419ace` at Version 5) |
+| `golden_sha256` | `29e73d5a…3068643` → **`aa7a81e2360d8ad017482b55f8689f5853063573d304d1c3e63e4b1a9b97ddb0`** |
+| Golden rows appended | **6** — two each for `HealthState`, `ProjectileState`, `PackControllerState` |
+| A2 | **ALL EIGHT RULES ZERO.** A2-006 `0 OK`. |
+
+### The four findings entry 10 enumerated, and their disposition
+
+| # | Finding | Cleared |
+|---|---|---|
+| 1 | `HealthState` governed with no golden vector row | ✅ two rows |
+| 2 | `ProjectileState` governed with no golden vector row | ✅ two rows |
+| 3 | `PackControllerState` governed with no golden vector row | ✅ two rows |
+| 4 | surface moved / version moved without new vectors | ✅ version 6 + the row + the moved sha |
+
+**Four declared, four cleared, none left over and none unexpected.** That is the property the
+ledger existed to make checkable: R17 opened a hole in a gate for ten milestones, and the
+hole closed at exactly the size it was opened at. The whole bundle spent, against a budget of
+"roughly eleven constant lines and two struct layouts": milestone 0's layout-clause widening,
+1a's seven lines, 1c's three, 3's one, 5's thirty-two — and milestones 2, 4, 6 and 7
+expected-EMPTY and measured empty.
+
+### What the golden sha moving means, and what it does not
+
+It moved because the vectors gained six rows — **not** because any existing row changed. Rows
+`mv-default`, `mv-airborne`, the four `ProtocolMessageSchema` rows and `SimulationConfigLayout`
+are byte-identical across the bump. A reader comparing v5's digest to v6's should read
+"six rows appended", not "the goldens were regenerated": §C6's *"golden serialization vectors
+stay stable unless the protocol version changes"* is satisfied by addition here, and nothing
+that was pinned before is pinned differently now.
+
+### The thing the row says that no number in this table can
+
+Hitscan weapon spread moved from `UnityEngine.Random` to `RngStream.WeaponSpread`.
+`DeterministicRng.AlgorithmVersion` is **unchanged at 1**, so the fingerprint above cannot
+show it and this ledger's own diffs never did. **The history note is the only record**, and it
+also explicitly declines to claim `RngStream.Ai` carries flare seduction — it does not, and
+`protocol-history.tsv` is append-only, so a row that overclaimed could never be corrected.
+
+### Post-freeze obligation, DISCHARGED IN THE SAME STRETCH
+
+The freeze review's recommended first post-freeze change: **the goldens are now EXECUTED.**
+`C5GoldenVectorRoundTripTests` reads the BLESSED file (not the generator's candidate),
+decodes all six rows with the real codecs, and asserts FIELD BY FIELD. The gap it closes is
+precise — A2-006 checks only that a row exists and is the right LENGTH, so a codec that
+swapped two same-width adjacent fields (`DeathTick`/`DespawnCommitTick`,
+`SpawnTick`/`ExpiryTick`, position X/Z) would keep the byte count, the fingerprint and the
+golden sha, pass the gate, and desynchronise two peers. The fixture asserts a zero-count load
+is a failure, so it cannot pass vacuously.
+
+### Armed tripwire — the LAST one this file arms
+
+`SimulationProtocol.Version` is **6** and `protocol-history.tsv`'s last row is **6**. Any
+change that adds a const, an enum member or a struct field under `Assets/Scripts/Simulation/`
+now moves the fingerprint **with no deferral to absorb it** and fails A2-006 immediately —
+which is the ordinary, un-deferred state this project runs in and which C5 borrowed against
+for ten milestones. The next bump is v7 and it starts from a clean gate. Two defects in the
+v6 script's shape are recorded for its author at the top of
+`Tools/session/apply-v6-history.sh` (exact-line `ALLOWED_PATHS` matching; staleness across
+every governed source) — as a template comment, deliberately NOT patched into the spent
+script, because editing a transaction that has already run would falsify the record of what
+was executed.
+
+---
+
+## Entry 11a — CORRECTION: the round-trip test found a defect in the v6 goldens (2026-08-06)
+
+> Rule 1 of this file: *"Append only. Never edit an earlier entry; a correction is a new
+> entry saying so."* Entry 11 records the post-freeze obligation as discharged. It was — and
+> discharging it immediately falsified part of what it was discharging.
+
+**`pack-default` is a golden row that no conforming decoder can read.**
+
+It was generated as `PackControllerStateCodec.Serialize(default(PackControllerState))`, whose
+`TableVersion` is **0**. `PackControllerStateCodec.Deserialize` validates the pack table
+version and refuses anything but `PackTypeIds.TableVersion`:
+
+```
+SimStateSchemaException : PackController.PackTable state schema version 0
+                          is not supported by this build (expected 1)
+```
+
+So the ENCODER produced bytes the DECODER rejects, and that asymmetry is now frozen into the
+blessed vectors at protocol v6.
+
+### Why every gate in the chain passed it
+
+- `--print-surface` / the fingerprint: a golden's CONTENT is not surface. Invisible.
+- A2-006's golden rule: checks a row **EXISTS** for each governed struct. Present. Passed.
+- A2-006's length rule: checks the hex is `PackControllerStateCodec.ByteSize`. 367. Passed.
+- `apply-v6-history.sh`: re-derived the expected LENGTH from the checker's own surface and
+  compared it. 367. Passed — correctly, by its own contract.
+- The generator: `Serialize` does **not** validate `TableVersion`; only `Deserialize` does.
+
+Six independent checks, none of which decodes a byte. **That is precisely the gap entry 11
+says this fixture was written to close, and it closed it on the first run** — which is the
+mechanism working, not a reason to doubt the fixture.
+
+### The general lesson, worth more than this row
+
+**`default(T)` is the wrong shape for a golden vector of any struct with a validated version
+field.** The "zero state" such a vector pins is a state the system can never legitimately
+hold, so it proves nothing about a real capture and actively encodes an illegal one. The
+`health-default` and `projectile-default` rows are fine only because neither struct validates
+a table version on decode — that is luck, not design. A v7 regeneration should build every
+"default" row from a *minimum legal* instance, not from `default(T)`.
+
+### Disposition — NOT fixed here, and why
+
+`Tools/boundary/a2/golden/**` is deny-listed and frozen at v6; correcting the row moves
+`golden_sha256`, which is a protocol act requiring its own bump and its own staged script.
+**Owner: v7.** Until then the defect is RECORDED IN AN EXECUTABLE FORM rather than in prose:
+`C5GoldenVectorRoundTripTests.ThePackGoldensDecodeIncludingBOTHCountPrefixedCollections`
+asserts `Assert.Throws<SimStateSchemaException>` on `pack-default` with the reasoning inline,
+and `ReEncodingEveryGoldenReproducesTheBlessedBytes` skips that one row **by name and with a
+stated reason** rather than behind a silent `try`/`catch`. The day the row is corrected, both
+lines fail and force whoever fixed it to say so.
+
+### A second, smaller correction, recorded because the fixture was wrong first
+
+The fixture initially asserted `DeployedEntities.Length == MaxDeployedEntities` (8) and was
+told **"Expected: 8, But was: 2"**. `Deserialize` allocates **count-sized** arrays while the
+wire carries the full fixed capacity — which is what keeps `ByteSize` a literal — and it
+refuses non-zero padding beyond the count by name. The assertions now pin the counts, which is
+what the codec actually produces. Recorded rather than quietly amended: a fixture that
+asserted a capacity the decoder never returns was measuring its author's assumption.
+
+### Suites after both corrections
+
+EditMode **527 / 496 / 30 / 1** (from 522 / 491 / 30 / 1): **+5 tests, +5 passed**, failure
+count unmoved, red set `only in previous: []`, `only in current: []`. PlayMode **56 / 51 / 5**,
+unmoved, red set byte-identical. **No new red was shipped and none was blessed.**

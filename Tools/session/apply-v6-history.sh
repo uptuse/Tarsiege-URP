@@ -32,6 +32,43 @@
 # records it, and a v5 peer and a v6 peer compute different combat outcomes. The history
 # note is the only place a reader can learn that.
 #
+# ─────────────────────────────────────────────────────────────────────────────────────
+# FOR THE NEXT SCRIPT AUTHOR (v7+). Two defects the v6 freeze review found in the shape
+# below. They are recorded here rather than patched into this file BECAUSE THIS SCRIPT HAS
+# ALREADY RUN: editing a spent transaction's logic would falsify the record of what was
+# actually executed under the operator's hand. Copy the CORRECTED forms, not the ones
+# further down.
+#
+# (b) ALLOWED_PATHS matching must be EXACT-LINE, not substring. The idiom below is
+#         case "$ALLOWED_PATHS" in *"$f"*) ;; *) extra="$extra $f" ;; esac
+#     which admits any changed path that happens to be a SUBSTRING of an allowed one — a
+#     stray `docs/FOO.md.orig` slips through on the strength of `docs/FOO.md`, and every
+#     `X.cs.meta` is admitted by `X.cs` whether or not the author thought about it. That
+#     leniency was load-bearing by accident in v6 (see the .meta note below); relying on an
+#     accident is how the next transaction launders a file nobody reviewed. Use:
+#
+#         if ! printf '%s\n' "$ALLOWED_PATHS" | grep -qxF -- "$f"; then
+#           extra="$extra $f"
+#         fi
+#
+#     and then list every `.meta` EXPLICITLY, which v6 already does.
+#
+# (c) The staleness check must cover EVERY governed source, not the first one. Below it is
+#         [ "$VECTORS" -nt "Assets/Scripts/Simulation/HealthState.cs" ]
+#     which proves the vectors are newer than ONE struct. A change to ProjectileState.cs
+#     after the last generator run leaves stale bytes that still pass, because the length
+#     check only catches a size change — a same-width field reorder sails through. Use:
+#
+#         for src in $GOVERNED_SOURCES; do
+#           [ "$VECTORS" -nt "$src" ] || void "$VECTORS is older than $src — regenerate it"
+#         done
+#
+#     with GOVERNED_SOURCES listing one source file per struct in GOVERNED, and assert the
+#     two lists have the same length so adding a struct to one cannot silently skip the
+#     other. Better still, have the generator stamp the tree sha it ran against into the
+#     vectors header and compare that instead of mtimes, which a checkout can reorder.
+# ─────────────────────────────────────────────────────────────────────────────────────
+#
 # Freshness is git-scoped: it refuses to run (exit 2, no writes) unless the tree differs
 # from the approved base commit ONLY in the reviewed file set.
 # Usage: bash Tools/session/apply-v6-history.sh [--check]   (--check = verify only)

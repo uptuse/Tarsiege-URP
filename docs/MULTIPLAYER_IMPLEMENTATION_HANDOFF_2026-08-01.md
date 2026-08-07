@@ -1896,6 +1896,85 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### PROTOCOL v6 FROZEN — C5 CLOSES; post-freeze obligations discharged (2026-08-06, nineteenth pass)
+
+**The bundle is done and the gate is clean.** `cde210d`; `protocol-history.tsv` row 6;
+**all eight A2 rules ZERO** (A2-006 `0 OK` for the first time since milestone 1a). The frozen
+pair: `surface_fingerprint` **`f6927221b994d563`**, `golden_sha256`
+**`aa7a81e2360d8ad017482b55f8689f5853063573d304d1c3e63e4b1a9b97ddb0`**, six golden rows
+appended, `SimulationProtocol.Version` **6**.
+
+*Ledger entry 11 closes the file.* Entry 10's tripwire predicted the next entry would not be a
+milestone but the append itself, and it is. **Four findings declared, four cleared, none left
+over** — the hole R17 opened for ten milestones closed at exactly the size it was opened at.
+The golden sha moved by ADDITION only: `mv-default`, `mv-airborne`, the four
+`ProtocolMessageSchema` rows and `SimulationConfigLayout` are byte-identical across the bump,
+so §C6's *"vectors stay stable unless the version changes"* is satisfied without anything
+previously pinned being pinned differently.
+
+***The goldens are now EXECUTED, not merely present*** — the freeze review's recommended first
+post-freeze change, and the sharpest thing in this stretch.
+`C5GoldenVectorRoundTripTests` (**5 tests**) reads the BLESSED file rather than the
+generator's candidate, decodes all six rows with the real codecs and asserts **field by
+field**. The gap is precise and worth stating so nobody re-opens it: **A2-006 checks only that
+a row EXISTS and is the right LENGTH.** A codec that swapped two same-width adjacent fields —
+`DeathTick`/`DespawnCommitTick`, `SpawnTick`/`ExpiryTick`, position X/Z — keeps the byte
+count, the fingerprint AND the golden sha, passes the gate, and desynchronises two peers.
+The `projectile-inflight` vector was chosen with negative millimetres, three distinct axes and
+`SpawnTick != ExpiryTick` precisely so a swap or a sign-blind read fails here; the fixture
+also asserts a six-row load, so it cannot pass vacuously by finding nothing.
+
+***AND IT FOUND ONE IMMEDIATELY — in the goldens the operator had just blessed.***
+`pack-default` was generated as `Serialize(default(PackControllerState))`, whose
+`TableVersion` is **0**, and `PackControllerStateCodec.Deserialize` refuses it:
+*"PackController.PackTable state schema version 0 is not supported by this build (expected 1)"*.
+The encoder produced bytes the decoder rejects, and the asymmetry is frozen at v6. **Six
+independent checks passed it** — the fingerprint (a golden's content is not surface), A2-006's
+existence rule, A2-006's length rule, the apply script's re-derived length check, and the
+generator itself (`Serialize` does not validate the table version; only `Deserialize` does).
+None of them decoded a byte. The general lesson is bigger than the row: **`default(T)` is the
+wrong shape for a golden vector of any struct with a validated version field** — the "zero
+state" it pins is a state the system can never legitimately hold. `health-default` and
+`projectile-default` are fine only because neither struct validates one, which is luck rather
+than design. **Owner: v7** — correcting the row moves `golden_sha256`, which is a protocol act
+with its own bump. Until then the defect is recorded EXECUTABLY (an `Assert.Throws` with the
+reasoning inline, and a by-name skip in the re-encode loop) so the day it is fixed, the test
+fails and forces the record to be updated. Ledger **entry 11a** carries it. A second, smaller
+correction is recorded there too: the fixture first asserted the array capacity (8) where the
+decoder returns count-sized arrays (2) — a fixture measuring its author's assumption.
+
+*Two defects in the v6 script's own shape, recorded for v7's author* at the top of
+`Tools/session/apply-v6-history.sh` — **as a template comment, deliberately NOT patched into
+the spent script**, because editing a transaction that has already run would falsify the
+record of what was executed under the operator's hand:
+**(b)** `ALLOWED_PATHS` matching is a SUBSTRING test (`case "$ALLOWED_PATHS" in *"$f"*`), so a
+stray `docs/FOO.md.orig` slips through on the strength of `docs/FOO.md`, and every `X.cs.meta`
+is admitted by `X.cs` whether the author thought about it or not — leniency that was
+load-bearing by accident in v6. Use `grep -qxF`. **(c)** the staleness check compares the
+vectors against ONE governed source; a later change to `ProjectileState.cs` leaves stale bytes
+that still pass, because the length check cannot see a same-width reorder. Loop every governed
+source, or better, have the generator stamp the tree sha it ran against.
+
+*Builds refreshed at v6, and the reason it mattered:* the shipped binaries predated **all** of
+C5's combat determinism — deterministic splash selection, the in-tick projectile, the death
+split, and the hitscan RNG reassignment. See the build record at the end of this pass.
+
+*Builds at v6.* Mac client, Linux client and Linux server all rebuilt (`Tools/build-multiplayer.sh all`,
+exit 0). The native player shells kept their old mtimes — Unity reuses unchanged binaries — so
+freshness was verified where it lives: `TarsiegeServer_Data/Managed/Tarsiege.Simulation.dll`
+and `Tarsiege.Runtime.dll` at 21:24, the Mac app's at 21:10. Dist zip
+**`Builds/Dist/Tarsiege-cde210d.zip`** (1.10 GB, 394 files), `Tarsiege/` containing
+`Tarsiege.app` + the `Tarsiege Server.command` launcher, same layout as `Tarsiege-989cc19.zip`.
+
+*Gates.* A2 **all eight ZERO**. Ratchet: the same 2 pre-existing findings, no third. tsv_lint
+clean, STATUS current. Suites: EditMode **527 / 496 / 30 / 1** (+5 tests, +5 passed) and
+PlayMode **56 / 51 / 5** (unmoved); both red sets `only in previous: []`, `only in current: []`.
+`reddiff` REGRESSED in both is the INHERITED verdict (6 / 3 unblessed rows), unchanged — **no
+new red shipped, none blessed**.
+
+*POSTURE updated:* C5 complete at v6; active work is D ingress + B2/D prediction; the deferred
+set (step 5 / hash items 7-8, C6 analyzer, StructureShatter, E/F/G) is unchanged.
+
 ### C5 MILESTONES 6 + 7 LANDED; v6 STAGED, NOT APPENDED (2026-08-06, eighteenth pass)
 
 **The bundle is code-complete and the v6 ritual is written, reviewed-shaped and refusing.**
