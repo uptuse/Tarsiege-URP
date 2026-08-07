@@ -1,3 +1,14 @@
+// ★ LANDED 2026-08-07 as D-3 M1 → Assets/Scripts/Simulation/PredicateQuantizer.cs
+//   This proposal is now REVIEW INPUT ONLY; the landed file is the source of truth and this
+//   twin is not compiled, not imported, and not to be diffed as if it were.
+//   Deviations from the text below, each argued at the landed site:
+//     · the crefs to OwnerPredictionTuning.AttachmentQuantumMetres and AttachmentMitigation are
+//       dropped — both types were DELETED when B2-2 discharged the attachment quantum, and a
+//       cref to a type that does not exist is a compile warning, not documentation.
+//     · BinEdgeDistance routes its guard through IsUsableQuantum instead of restating it, and
+//       a test asserts the predicate agrees with what QuantizeToStep accepts.
+//   Measured after landing: protocol surface byte-identical, 397 lines, 647e6a6d9e040bfd.
+//
 // PROPOSED — target path: Assets/Scripts/Simulation/PredicateQuantizer.cs
 // Owner: D-3 (new file, no existing owner). Not compiled; see README.proposed.md.
 //

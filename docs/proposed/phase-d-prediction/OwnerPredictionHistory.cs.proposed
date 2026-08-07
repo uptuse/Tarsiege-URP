@@ -1,3 +1,19 @@
+// ★ LANDED 2026-08-07 as D-3 M1 → Assets/Scripts/Simulation/OwnerPredictionHistory.cs
+//   This proposal is now REVIEW INPUT ONLY; the landed file is the source of truth.
+//   Two deviations, both argued at the landed site:
+//     · `PredictionTickMath` IS NOT LANDED. D-1 shipped `TickMath` (PlayerCommand.cs:407-425) —
+//       uint wrap comparison, same width, same purpose — after this proposal was written. The
+//       proposal already flagged itself a DELETE-ON-MERGE candidate against D-2's TickWindow;
+//       the answer turned out to be D-1's TickMath. Declaring a third copy would have
+//       reproduced, on purpose, the exact defect SequenceMath's own header exists to record:
+//       two copies of a wrap helper mean a fix applied to one is a fix nobody applied to the
+//       other. The landed history calls TickMath.
+//     · OQ-4's ruling is implemented (it postdates this text): Acknowledge / UnackedTicks /
+//       UnackedOverflowCount / IsDegraded — drop-oldest + report + a degraded state, and the
+//       ring NEVER refuses its own owner. An owner that has never been acknowledged is not
+//       degraded, mirroring the frontier's "0 is unusable, not tick zero".
+//   Measured after landing: protocol surface byte-identical, 397 lines, 647e6a6d9e040bfd.
+//
 // PROPOSED — target path: Assets/Scripts/Simulation/OwnerPredictionHistory.cs
 // Owner: D-3 (new file, no existing owner). Not compiled; see README.proposed.md.
 //

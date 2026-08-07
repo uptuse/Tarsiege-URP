@@ -350,6 +350,18 @@ namespace Tarsiege.Simulation
     /// judged on is decidable in EditMode from a struct literal, so the ladder can be tested
     /// exhaustively without a scene — and a rule that is only reachable through a PlayMode
     /// scenario is a rule that gets tested once.
+    ///
+    /// <para><b>THIS LADDER OWNS THE ESCALATION DECISION. `ReconciliationPlanner` DOES NOT.</b>
+    /// (Frontier review 2026-08-07, condition C-D3-4; the same paragraph appears at
+    /// <c>ReconciliationPlanner.Plan</c>, and neither file may state it alone.) The package once
+    /// contradicted itself here: this ladder ESCALATES a history gap, an over-deep rollback and a
+    /// sequence mismatch into a <b>hard snap</b>, while the planner REFUSED on the same three
+    /// conditions — leaving the owner diverged with a coded excuse. <b>Escalate, never strand</b>
+    /// is the ruling, and it is sound for a structural reason rather than a stylistic one: the
+    /// correction carries a <b>complete</b> <c>MovementState</c>, so a snap always converges. There
+    /// is no input this ladder can receive for which "do nothing" is a better answer than "snap".
+    /// The planner is arithmetic feeding this decision — echo detection, the restore tick, the
+    /// replayable count — and its only remaining refusal is malformed input.</para>
     /// </summary>
     public static class CorrectionPolicy
     {

@@ -1,3 +1,20 @@
+// ★ LANDED 2026-08-07 as D-3 M1 → Assets/Scripts/Simulation/ReconciliationPlan.cs
+//   This proposal is now REVIEW INPUT ONLY; the landed file is the source of truth. The ladder
+//   below was AMENDED by frontier-review conditions C-D3-4 and C-D3-5 before landing:
+//     · ESCALATE, NEVER STRAND. `CorrectionPolicy`'s ladder is authoritative on escalation; this
+//       planner is arithmetic feeding it. Rungs 1-3's `Refuse` became `Snap` — the correction
+//       carries a COMPLETE MovementState, so snapping always converges, and refusing left the
+//       owner diverged with a coded excuse. The ownership paragraph is stated in BOTH files.
+//     · `Refuse` is now reserved for MALFORMED INPUT (negative replay count, inverted history
+//       bounds), and `WellFormedInputIsNeverRefused` is the test that keeps it that way.
+//     · ECHO vs GENUINELY-OLDER is distinguished by `hasAppliedCorrection` +
+//       `lastAppliedCorrectionTick` (C-D3-5): echo → NoOp, genuinely older → snap. A flag rather
+//       than a sentinel tick, because tick 0 is legal — the frontier's own lesson.
+//     · `PredictionTickMath` is not landed; the planner calls D-1's `TickMath`.
+//     · No enum for the four outcomes: an `enumdecl` plus four `enumv` would be five protocol
+//       atoms to express what three bools express for free.
+//   Measured after landing: protocol surface byte-identical, 397 lines, 647e6a6d9e040bfd.
+//
 // PROPOSED — NOT COMPILED, NOT IMPORTED. Target: Assets/Scripts/Simulation/ReconciliationPlan.cs
 //
 // REDESIGNED 2026-08-07 against the LANDED host/rollback seams (charter §2: the three missing

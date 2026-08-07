@@ -26,3 +26,4 @@ status is generated into `../STATUS.generated.md` and is never hand-written.
 | [0005](0005-relevancy-anticheat-tradeoff.md) | Relevancy visibility policy and its wallhack exposure | **Proposed** |
 | [0006](0006-bots-enter-through-the-simulation-boundary.md) | Bots enter through the simulation boundary, not beside it | Decided |
 | [0007](0007-dynamic-collider-and-scene-entity-identity.md) | Dynamic collider and scene-entity identity | Decided |
+| [0008](0008-network-avatar-entity-id-namespace.md) | The low entity-id band is the network-avatar namespace | Decided |

@@ -6,6 +6,13 @@ document review misses — an impossible pre-declaration, a salt collision, an o
 — because a milestone that cannot state its atoms *before* it lands does not understand its own
 change.
 
+> **AMENDED 2026-08-07**, after the frontier review's APPROVE WITH CONDITIONS verdict and **before
+> any amended milestone landed** — which is the only moment a pre-declared row may legitimately
+> move. Changed: row 3 gains OQ-6's hard cap and OQ-5's split obligation; row 5 gains M5's second
+> TSV delta `[C-D3-1]` and OQ-2's pre-declared golden regeneration; row 4 gains the widened M4 unit
+> `[C-D3-2]` `[C-D3-3]` `[C-D3-8]`; **row H is new** (the divergence harness, `[C-D3-6]`). Row 1 was
+> amended *before* M1 landed and is now filled in with its measured result.
+
 **Rules, and they are not negotiable by an executor.**
 
 1. A row is written **before** the milestone lands, with its atoms enumerated. Filling one in
@@ -49,17 +56,40 @@ tolerance countable in a trace**, so D-3 starts from an evidence source that wor
 | # | Milestone | Pre-declared atoms | Expected fingerprint | Landed | Verified |
 |---|---|---|---|---|---|
 | 0 | Seed | — | `647e6a6d9e040bfd` (397 lines) | ✅ `ba08d4f` | ✅ |
-| 1 | `PredicateQuantizer` + `OwnerPredictionHistory` + `ReconciliationPlan` | **NONE** | `647e6a6d9e040bfd`, byte-identical | ☐ | ☐ |
+| 1 | `PredicateQuantizer` + `OwnerPredictionHistory` + `ReconciliationPlan` (+ `ReconciliationPlanner`) | **NONE** | `647e6a6d9e040bfd`, byte-identical | ✅ working tree, 2026-08-07 | ✅ **MEASURED byte-identical — 397 lines, `647e6a6d9e040bfd`, `diff` empty** |
 | 2 | `FutureTicks` retune | **NONE** — the values are literals in a static property (`CommandAcceptanceWindow.Default`, PlayerCommandValidator.cs:48), not `const` declarations | `647e6a6d9e040bfd`, byte-identical | ☐ | ☐ |
-| 3 | `OwnerPredictionTuning` + `CorrectionPolicy` | `enumdecl CorrectionKind:byte`; `enumv CorrectionKind.{None=1,SoftBlend=2,HardSnap=3}`; `const CorrectionThresholds.CurrentSchemaVersion=1`; `const CorrectionBudgets.{FrozenHardCorrectionMetres=2, SoftCorrectionsPerSecondCeiling=2, HardSnapsPerTenPlayerMinutesCeiling=1}`; **N** appended `SimDiagnosticCode` members (count fixed at row-write time — OQ-6) | MOVES | ☐ | ☐ |
-| 4 | **F17 pair + R27 §2(c) ordering, one unit** | **NONE** — behavioural only | `647e6a6d9e040bfd`, byte-identical | ☐ | ☐ |
-| 5 | `OwnerCorrection` + codec + `config.tsv` row + golden case | `const OwnerCorrection.CurrentSchemaVersion=1`; `const OwnerCorrectionCodec.ByteSize=85` (**literal**); `field OwnerCorrection[1..3]`; `message_id 5 NetworkPlayerOwnership.OwnerCorrectionRpc <=128 Reliable` | MOVES | ☐ | ☐ |
+| 3 | `OwnerPredictionTuning` + `CorrectionPolicy` | `enumdecl CorrectionKind:byte`; `enumv CorrectionKind.{None=1,SoftBlend=2,HardSnap=3}`; `const CorrectionThresholds.CurrentSchemaVersion=1`; `const CorrectionBudgets.{FrozenHardCorrectionMetres=2, SoftCorrectionsPerSecondCeiling=2, HardSnapsPerTenPlayerMinutesCeiling=1}`; **N appended `SimDiagnosticCode` members, N ≤ 6 (HARD CAP, OQ-6)** — the enumeration is written into THIS row before M3 lands, must include OQ-5's "older than history" split member, and may not contain a synonym for any of the 29 landed members | MOVES | ☐ | ☐ |
+| 4 | **F17 pair + R27 §2(c) ordering + frontier self-confirmation + vehicle respawn through the lifecycle, ONE unit** `[C-D3-2]` `[C-D3-3]` `[C-D3-8]` | **NONE** — behavioural only. Three named tests: an offline session commits a despawn; a non-server session never commits one; the stage-ordering test | `647e6a6d9e040bfd`, byte-identical | ☐ | ☐ |
+| 5 | `OwnerCorrection` + codec + **two** TSV rows + golden case | `const OwnerCorrection.CurrentSchemaVersion=1`; `const OwnerCorrectionCodec.ByteSize=85` (**literal**); `field OwnerCorrection[1..3]`; `message_id 5 NetworkPlayerOwnership.OwnerCorrectionRpc <=128 Reliable`. **Declared TSV deltas (not atoms, still pre-declared):** `config.tsv` `state_struct OwnerCorrection…header` **and** `codec-sizes.tsv` `PlayerMovementState 77` `[C-D3-1]`, the latter pinned by a test against `PlayerMovementStateCodec.ByteSize`. **Pre-declared regeneration (OQ-2):** golden-course and hash-trace outputs regenerate here, riding this milestone's existing golden movement — no separate spend | MOVES | ☐ | ☐ |
 | 6 | **Staged v10 append** | version 9→10 in place | `<recorded at staging>` | ☐ | ☐ |
+| **H** | **Divergence harness (MH)** `[C-D3-6]` — R25 §1's precondition for D-3 evidence and the (e)-tripwire detector. Not part of the append chain; ordered before any D-3 evidence claim, not before any milestone | **NONE** | `647e6a6d9e040bfd`, byte-identical | ☐ | ☐ |
 
 **Rows 1, 2 and 4 are the ones most likely to be wrong**, and that is why they are pre-declared as
 zero rather than left unstated: a "small" change that turns out to touch a governed struct or add a
 `const` is exactly the discovery this ledger is for, and it must be made by the fingerprint rather
 than by an executor's recollection.
+
+---
+
+## M1 — landed 2026-08-07, measured
+
+| | |
+|---|---|
+| Landed files | `Assets/Scripts/Simulation/PredicateQuantizer.cs` · `OwnerPredictionHistory.cs` · `ReconciliationPlan.cs` (carries `ReconciliationPlan` + `ReconciliationPlanner`) |
+| Tests | `Assets/Tests/EditMode/Simulation/D3{PredicateQuantizer,OwnerPredictionHistory,ReconciliationPlanner}Tests.cs` — **32 tests, all green** (7 / 13 / 12) |
+| **Surface** | **`--print-surface` byte-identical to the seed. 397 lines. `647e6a6d9e040bfd`. `diff` against the pre-M1 capture is EMPTY.** The zero-atom claim is measured, not asserted |
+| A2 (rg) | all eight rules **ZERO** (A2-008 SKIP: no evidence log presented, which is not a pass and is not claimed as one) |
+| Roslyn ratchet | 2 findings, both inherited (`PlayerAvatar.cs:338`, `SkyDirector.cs:1053`), **no third**. Note: the Roslyn gate's roots are `Runtime` + `Networking`, so it does not scan `Assets/Scripts/Simulation/**` at all — the rg gate is M1's real §C9 coverage |
+| EditMode | **684 / 653 / 30** (was 652 / 621 / 30). +32 total, +32 passed, **red set byte-identical to the pre-M1 control run** — zero new, zero fixed |
+| PlayMode | **65 / 62 / 3**, identical to the control |
+| reddiff | **REGRESSED, inherited and unchanged** — 6 EditMode + 1 PlayMode ids lack a row in `expected-failures.tsv` (Jetpack visual ×2, RibbonTrail ×3, StaticReset ×1, `Jetpack_GroundedHold_LiftsOffQuickly`). All are user-WIP presentation/tuning reds present in the control run. **Reported, never blessed** — M1 adds no row and fixes none |
+
+**Three deviations from the M1 proposals, each argued at its landed site and in the proposal's
+landed banner.** (1) `PredictionTickMath` is NOT landed — D-1 shipped `TickMath` for the same width
+and purpose, so a third copy of a wrap helper was refused. (2) OQ-4's ruling is implemented in the
+history (`Acknowledge` / `UnackedTicks` / `UnackedOverflowCount` / `IsDegraded`), which postdates the
+proposal text. (3) The planner's ladder is the C-D3-4/5 amendment: `Snap` where it used to `Refuse`,
+`Refuse` reserved for malformed input, and an echo parameter. None of the three moves an atom.
 
 ---
 
