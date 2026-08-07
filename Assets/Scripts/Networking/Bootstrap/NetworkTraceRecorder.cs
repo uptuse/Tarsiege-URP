@@ -223,6 +223,8 @@ void OnNetworkTick()
                 ("t_local", local.Time),
                 ("t_server", server.Time));
 
+            DrainCommitTolerances();
+
             if (local.Tick % 30 != 0 || _transport == null) return;
             if (_manager.IsClient)
             {
@@ -240,6 +242,42 @@ void OnNetworkTick()
                         ("cid", clientId),
                         ("n", local.Tick),
                         ("rtt_ms", _transport.GetCurrentRtt(clientId)));
+            }
+        }
+
+        /// <summary>
+        /// Writes the <c>commit_tolerated</c> carrier for every retired-victim tolerance the
+        /// commit drain staged since the last tick.
+        ///
+        /// <para><b>THE GAP THIS CLOSES, measured.</b> D-2.5 registered <c>commit_tolerated</c> and
+        /// the <c>commit_victim_retired</c> code that names it as its carrier, and shipped nothing
+        /// that wrote either. Across 49 B1 matrix runs the count read 0 — and would have read 0
+        /// however many tolerances fired, because the number never left the process. A registered
+        /// carrier nobody emits is the same defect as the <c>protocol_version == 1</c> pin D-2.5
+        /// repaired: a check-shaped thing that cannot report.</para>
+        ///
+        /// <para><b>SERVER ONLY, and the drain is unconditional.</b> The queue is drained even
+        /// when this is not the server, because a queue that fills is a queue that starts dropping
+        /// (<see cref="HealthTombstones.ReportsDroppedCount"/>) — the write is what is gated, not
+        /// the take. <c>cid</c> is <c>ServerClientId</c> because the tolerance belongs to the
+        /// session's commit drain and not to any one client; the victim is named by
+        /// <c>entity</c>, which is the field a reader correlates on.</para>
+        /// </summary>
+        void DrainCommitTolerances()
+        {
+            bool write = _manager != null && _manager.IsServer;
+            while (HealthTombstones.TryTakeToleratedReport(out ulong entity, out ulong tick))
+            {
+                if (!write) continue;
+                Write("commit_tolerated",
+                    ("cid", NetworkManager.ServerClientId),
+                    ("entity", entity),
+                    // REGISTERED-STRING-WINS, the same discipline command_missing follows: the
+                    // spelling is resolved from its single declaration, never retyped here.
+                    // It is a const on HealthTombstones rather than a SimDiagnosticCode member
+                    // because an enum member under Assets/Scripts/Simulation/ is a protocol atom.
+                    ("reason", HealthTombstones.RetiredReasonCode),
+                    ("tick", tick));
             }
         }
 

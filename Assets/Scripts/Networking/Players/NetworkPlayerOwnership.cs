@@ -723,8 +723,40 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
             return bootstrap != null ? bootstrap.CurrentSimTickLow32 : 0u;
         }
 
+        /// <summary>
+        /// THE ACCEPTED COMMAND, STAGED FOR ITS OWN TRACE RECORD.
+        ///
+        /// <para><b>Why a one-slot stash and not a wider callback.</b> D-1 moved acceptance
+        /// reporting into <see cref="ReportIngressCode"/>, whose parameters are a code, a sequence
+        /// and a delta — and in doing so it silently took <c>command_accepted</c> from FOURTEEN
+        /// fields to SIX, dropping <c>move_x</c>, <c>move_y</c>, <c>space</c>, <c>ski</c>,
+        /// <c>fire</c>, <c>x</c>, <c>y</c>, <c>z</c>. Two analyzer gates died with them:
+        /// <c>input_motion_latency</c> (null in all 8 conditions of both full matrices, because
+        /// <c>first_input</c> needs <c>move_*</c>) and <c>scheduled_fire_acceptance</c>
+        /// (<c>accepted_windows</c> 0 everywhere, because window edges are counted off
+        /// <c>fire</c>). Nothing announced it; the analyzer simply stopped being able to measure.</para>
+        ///
+        /// <para><b>The pairing is exact, not hopeful.</b> <see cref="PlayerCommandIngress.Submit"/>
+        /// calls <c>enqueue</c> and then reports THE SAME command, per command, in that order —
+        /// the accepted and queue-overflow arms are the only ones reached after an enqueue. The
+        /// stash is therefore read only when the reported sequence MATCHES what was staged; on a
+        /// mismatch the event is written without the payload fields rather than with another
+        /// command's. `IngressReportsPairWithTheirEnqueuedCommand` pins the ordering so a future
+        /// reordering of Submit fails a test instead of quietly mislabelling a trace.</para>
+        ///
+        /// <para>This keeps the ingress delegate, its "single §C13 sink" contract and every test
+        /// that uses it untouched: the command never leaves the file that already owns it.</para>
+        /// </summary>
+        [SimField(SimFieldClass.Presentation)]
+        bool _hasStagedCommand;
+        [SimField(SimFieldClass.Presentation)]
+        SimPlayerCommand _stagedCommand;
+
         SimCommandEnqueueResult EnqueueAcceptedCommand(SimPlayerCommand command)
         {
+            _hasStagedCommand = true;
+            _stagedCommand = command;
+
             SimulationHostBootstrap bootstrap = SimulationHostBootstrap.Instance;
             if (bootstrap == null || !bootstrap.IsSessionBound)
             {
@@ -752,12 +784,7 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
             switch (code)
             {
                 case SimDiagnosticCode.None:
-                    _trace?.RecordEvidence("command_accepted",
-                        ("cid", OwnerClientId),
-                        ("seq", sequence),
-                        ("delta", delta),
-                        ("client_index", ServerScenarioClientIndex),
-                        ("phase", ServerScenarioPhase));
+                    RecordAcceptedCommand(sequence, delta);
                     return;
                 case SimDiagnosticCode.CommandQueueOverflow:
                     _trace?.RecordEvidence("command_rejected",
@@ -770,6 +797,49 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
                     RejectCommand(sequence, code, delta);
                     return;
             }
+        }
+
+        /// <summary>
+        /// <c>command_accepted</c> with its FOURTEEN declared fields, restored. See
+        /// <see cref="EnqueueAcceptedCommand"/> for what dropped them and what it cost.
+        /// The six-field prefix is byte-order-identical to what D-1 emitted, so archived
+        /// traces and new ones stay comparable on the fields they share.
+        /// </summary>
+        void RecordAcceptedCommand(ushort sequence, int delta)
+        {
+            if (_trace == null) return;
+
+            if (!_hasStagedCommand || _stagedCommand.Sequence != sequence)
+            {
+                // A report with no matching enqueue. It is not reachable through Submit's
+                // accepted arm, and if it ever becomes reachable the honest record is the one
+                // that says nothing about the payload rather than one that names another
+                // command's input.
+                _trace.RecordEvidence("command_accepted",
+                    ("cid", OwnerClientId),
+                    ("seq", sequence),
+                    ("delta", delta),
+                    ("client_index", ServerScenarioClientIndex),
+                    ("phase", ServerScenarioPhase));
+                return;
+            }
+
+            Vector3 position = transform.position;
+            _trace.RecordEvidence("command_accepted",
+                ("cid", OwnerClientId),
+                ("seq", sequence),
+                ("delta", delta),
+                ("client_index", ServerScenarioClientIndex),
+                ("phase", ServerScenarioPhase),
+                ("move_x", _stagedCommand.MoveX),
+                ("move_y", _stagedCommand.MoveY),
+                ("space", _stagedCommand.SpaceHeld),
+                ("ski", _stagedCommand.SkiHeld),
+                ("fire", _stagedCommand.FireHeld),
+                ("x", position.x),
+                ("y", position.y),
+                ("z", position.z));
+            _hasStagedCommand = false;
         }
 
 /// <summary>

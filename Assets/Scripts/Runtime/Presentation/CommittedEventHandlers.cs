@@ -144,6 +144,13 @@ namespace Tarsiege
                 _appliedCount++;
                 _retiredToleratedCount++;
 
+                // THE COUNT LEAVES THE PROCESS HERE. Staged take-once rather than written,
+                // because the trace lives two assemblies up and this line runs inside the
+                // commit window, where a handler that throws latches the host — so it must not
+                // touch I/O. Networking drains it and writes `commit_tolerated`; the
+                // `command_missing` shape exactly.
+                HealthTombstones.ReportTolerated(retired.Entity, simulationEvent.Key.Tick.Value);
+
                 // EVERY VICTIM FIELD COMES FROM `retired`, i.e. from the tombstone cached at
                 // unbind — never from the payload (R27bis boundary). The payload's
                 // AttackerTeamRaw is the ATTACKER's team and says nothing about the victim's.

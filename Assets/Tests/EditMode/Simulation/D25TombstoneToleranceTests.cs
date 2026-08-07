@@ -129,6 +129,85 @@ namespace Tarsiege.Tests.Simulation
         }
 
         /// <summary>
+        /// THE COUNT MUST LEAVE THE PROCESS. D-2.5 registered <c>commit_tolerated</c> and the
+        /// <c>commit_victim_retired</c> code that names it as its carrier — and shipped nothing
+        /// that emitted either, so across 49 B1 matrix runs the count read 0 and would have read
+        /// 0 however many tolerances fired. <c>RetiredToleratedCount</c> alone cannot tell those
+        /// two worlds apart; this staged report is what makes the trace able to.
+        /// </summary>
+        [Test]
+        public void ATolerationStagesATakeOnceReportForTheTrace()
+        {
+            HealthTombstones.Advance(new SimTick(10UL));
+            Health dummy = NewHealth("Static Dummy 1", Team.Beta, HealthCategory.Dummy);
+            dummy.BindSimulationEgress(new NullEgress(), 4242UL);
+            dummy.UnbindSimulationEgress();
+
+            var handler = new ObjectDestroyedCommitHandler(new NoResolver());
+            Assert.That(handler.TryApply(Destroyed(4242UL, 0UL, 10UL), out _), Is.True);
+
+            Assert.That(HealthTombstones.PendingReportCount, Is.EqualTo(1));
+            Assert.That(HealthTombstones.TryTakeToleratedReport(
+                            out ulong entity, out ulong tick), Is.True);
+            Assert.That(entity, Is.EqualTo(4242UL), "the report must name the RETIRED victim");
+            Assert.That(tick, Is.EqualTo(10UL), "and the tick the event was keyed at");
+
+            Assert.That(HealthTombstones.TryTakeToleratedReport(out _, out _), Is.False,
+                        "TAKE-ONCE: a second drain must not re-report the same tolerance, or the "
+                        + "trace would count one event twice");
+            Assert.That(HealthTombstones.ReportsDroppedCount, Is.Zero);
+        }
+
+        /// <summary>
+        /// The planted red for the emission: a victim that never existed still latches, and it
+        /// must stage NOTHING. A reporter that fired on the refusal path would put a
+        /// <c>commit_tolerated</c> line in the trace for an event that was not tolerated — the
+        /// count would then measure failures rather than tolerances, which is worse than no count.
+        /// </summary>
+        [Test]
+        public void AFabricatedVictimStagesNoToleranceReport()
+        {
+            HealthTombstones.Advance(new SimTick(10UL));
+            var handler = new ObjectDestroyedCommitHandler(new NoResolver());
+
+            Assert.That(handler.TryApply(Destroyed(999_999UL, 0UL, 10UL), out _), Is.False);
+
+            Assert.That(HealthTombstones.PendingReportCount, Is.Zero);
+            Assert.That(HealthTombstones.TryTakeToleratedReport(out _, out _), Is.False);
+        }
+
+        /// <summary>
+        /// The queue is BOUNDED and refuses the newest rather than growing or evicting silently.
+        /// Reaching the bound means nobody is draining — in which case the oldest reports are the
+        /// ones a reader can still correlate — and the refusal is counted so the gap is visible.
+        /// </summary>
+        [Test]
+        public void TheToleranceReportQueueIsBoundedAndCountsWhatItRefuses()
+        {
+            int capacity = HealthTombstones.Capacity;
+            for (int i = 1; i <= capacity + 5; i++)
+                HealthTombstones.ReportTolerated((ulong)i, 1UL);
+
+            Assert.That(HealthTombstones.PendingReportCount, Is.EqualTo(capacity));
+            Assert.That(HealthTombstones.ReportsDroppedCount, Is.EqualTo(5));
+
+            Assert.That(HealthTombstones.TryTakeToleratedReport(out ulong first, out _), Is.True);
+            Assert.That(first, Is.EqualTo(1UL), "oldest first — the newest is what was refused");
+        }
+
+        /// <summary>
+        /// The registered spelling has ONE declaration. <c>registry.py</c> forbids a dot in a
+        /// reason code, so R27's <c>commit.victim_retired</c> cannot be registered under that
+        /// name (D-2.5 §3 (iv)); a second copy of the underscored spelling anywhere would be the
+        /// drift that rename would then miss.
+        /// </summary>
+        [Test]
+        public void TheRetiredReasonCodeMatchesTheRegisteredSpelling()
+        {
+            Assert.That(HealthTombstones.RetiredReasonCode, Is.EqualTo("commit_victim_retired"));
+        }
+
+        /// <summary>
         /// EVERY VICTIM FIELD COMES FROM THE TOMBSTONE, NEVER THE PAYLOAD (R27bis boundary).
         /// The payload here carries <c>Team.Beta</c> as the ATTACKER's team while the victim is
         /// <c>Team.Alpha</c> — so a handler that lifted the victim's team off the wire would

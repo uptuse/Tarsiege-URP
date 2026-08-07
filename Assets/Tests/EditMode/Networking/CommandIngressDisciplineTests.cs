@@ -281,5 +281,75 @@ namespace Tarsiege.Tests.Networking
             Assert.That(source.Contains("_avatar.ClearExternalInput();\n                _trace"),
                 Is.False, "the consumer-side zeroing bridge must be gone");
         }
+
+        /// <summary>
+        /// THE PAIRING <c>command_accepted</c> RESTS ON. <see cref="PlayerCommandIngress.Submit"/>
+        /// calls <c>enqueue</c> and then reports THE SAME command, per command, in that order —
+        /// which is why <c>NetworkPlayerOwnership</c> can stage the accepted command in
+        /// <c>EnqueueAcceptedCommand</c> and read it back one call later to write
+        /// <c>move_x</c>/<c>fire</c>/position without widening this delegate.
+        ///
+        /// <para>Unpinned, a future reordering of Submit would not break a build or a test — it
+        /// would relabel every accepted command in the trace with its neighbour's input, and the
+        /// analyzer would report a plausible, wrong <c>accepted_window_ratio</c>. That is exactly
+        /// the plausible-substitution failure the C2 doctrine forbids, so the ordering is a
+        /// contract now.</para>
+        /// </summary>
+        [Test]
+        public void IngressReportsPairWithTheirEnqueuedCommand()
+        {
+            var order = new List<string>();
+            var ingress = new PlayerCommandIngress(NewValidator(), Owner);
+
+            ingress.Submit(
+                Message(3, Cmd(12, 12), Cmd(11, 11), Cmd(10, 10)),
+                senderMatchesOwner: true, serverTick: 12,
+                command =>
+                {
+                    order.Add("enqueue:" + command.Sequence);
+                    return new SimCommandEnqueueResult(true, false, SimDiagnosticCode.None);
+                },
+                (code, sequence, delta) => order.Add(
+                    (code == SimDiagnosticCode.None ? "accept:" : "other:") + sequence));
+
+            Assert.That(order, Is.EqualTo(new List<string>
+            {
+                "enqueue:10", "accept:10",
+                "enqueue:11", "accept:11",
+                "enqueue:12", "accept:12",
+            }), "every acceptance must be reported immediately after ITS OWN enqueue");
+        }
+
+        /// <summary>
+        /// The fourteen fields, restored and pinned. D-1's <c>ReportIngressCode</c> rewrite took
+        /// <c>command_accepted</c> from 14 fields to 6 with no announcement, and two analyzer
+        /// gates — <c>input_motion_latency</c> and <c>scheduled_fire_acceptance</c> — silently
+        /// stopped being measurable in every condition of every B1 matrix afterwards. A source
+        /// read, because the emitter needs a live NGO session to exercise and the regression that
+        /// happened was a field list quietly shrinking.
+        /// </summary>
+        [Test]
+        public void CommandAcceptedCarriesTheFieldsTheAnalyzerMeasures()
+        {
+            string root = Path.GetDirectoryName(Application.dataPath) ?? ".";
+            string source = File.ReadAllText(Path.Combine(
+                root, "Assets/Scripts/Networking/Players/NetworkPlayerOwnership.cs"));
+
+            int start = source.IndexOf(
+                "void RecordAcceptedCommand(", StringComparison.Ordinal);
+            Assert.That(start, Is.GreaterThan(0), "the command_accepted emitter moved");
+            string body = source.Substring(start);
+
+            foreach (string field in new[]
+                     {
+                         "(\"cid\"", "(\"seq\"", "(\"delta\"", "(\"client_index\"", "(\"phase\"",
+                         "(\"move_x\"", "(\"move_y\"", "(\"space\"", "(\"ski\"", "(\"fire\"",
+                         "(\"x\"", "(\"y\"", "(\"z\"",
+                     })
+                Assert.That(body.Contains(field), Is.True,
+                    "command_accepted must carry " + field +
+                    " — analyze-b1.py measures input latency off move_* and fire windows off " +
+                    "fire, and a dropped field turns a gate into a null rather than a failure");
+        }
     }
 }

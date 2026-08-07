@@ -265,6 +265,7 @@ void DriveServer()
                 _nextDiscoveryAt = realtime + DiscoveryInterval;
                 DiscoverServerPlayers();
                 BindTargets();
+                SampleCombatLineOfSight();
             }
 
             if (!_serverArmed)
@@ -465,18 +466,14 @@ void SetupCombat(NetworkPlayerOwnership player)
             Vector3 targetPosition = target.transform.position + Vector3.up;
             avatar.weapons.SetDeterministicAimPointForTests(targetPosition);
 
-            Vector3 position = targetPosition - Vector3.forward * 30f;
-            if (!TrySampleGround(position, out float ground))
-            {
-                FailEvidenceRun("combat_terrain_missing", player);
+            if (!TryPlaceForClearLane(player, motor, avatar, target, targetPosition,
+                                      out Vector3 position, out float standoffYaw))
                 return;
-            }
 
-            position.y = ground + 1f;
-            motor.Teleport(position, Vector3.zero);
-            player.transform.rotation = Quaternion.identity;
+            RecordCombatLineOfSight(clientIndex, avatar, target, targetPosition);
             _trace?.RecordEvidence("b1_combat_setup",
                 ("cid", player.OwnerClientId), ("client_index", clientIndex),
+                ("standoff_yaw", standoffYaw),
                 ("target", target.gameObject.name),
                 ("x", position.x), ("y", position.y), ("z", position.z),
                 ("target_x", targetPosition.x), ("target_y", targetPosition.y),
@@ -484,6 +481,222 @@ void SetupCombat(NetworkPlayerOwnership player)
                 ("weapon", avatar.weapons.Current.name),
                 ("spread_degrees", avatar.weapons.CurrentSpreadDegrees),
                 ("aim_override", true));
+        }
+
+/// <summary>
+        /// Places the shooter at a 30 m stand-off WITH A CLEAR LANE, instead of assuming one.
+        ///
+        /// <para><b>THE DEFECT THIS FIXES, measured.</b> The stand-off used to be
+        /// <c>targetPosition - Vector3.forward * 30f</c>, unconditionally. For Static Dummy 1 that
+        /// lands the shooter behind <b>Wall_7</b>, 9.93 m out: across two full B1 matrices and
+        /// every calibration run, <b>client 1 landed 0 hits from 48 shots</b> while client 2 —
+        /// whose lane happens to be empty — landed 48 of 48. Nothing in the trace said so. The
+        /// harness reported a blocked lane and a broken weapon identically, and
+        /// <c>stationary_target_hits</c> failed 7 of 8 conditions for a reason that was never a
+        /// networking result at all.</para>
+        ///
+        /// <para><b>THE BAND, and why one ray is not enough.</b> The first version of this probe
+        /// fired a single ray immediately after the teleport and reported CLEAR for both clients —
+        /// wrongly. The teleport lifts the body to <c>ground + 1</c> and it then settles, dropping
+        /// the muzzle ~0.46 m, and Wall_7's top edge lies between those two heights. So the lane
+        /// is checked over the whole vertical band the muzzle will occupy while settling; a lane
+        /// that is clear only at spawn height is not clear.</para>
+        ///
+        /// <para><b>It searches rather than hard-codes.</b> Twelve stand-off bearings at 30°
+        /// around the target, the original -Z first so an unobstructed target keeps its historical
+        /// placement byte-for-byte. Hard-coding a corrected offset for Dummy 1 would fit today's
+        /// scene and rot the next time the forge moves a wall; the requirement is "a clear 30 m
+        /// lane", so that is what is solved for. If NO bearing is clear the run FAILS LOUDLY
+        /// (<c>combat_lane_blocked</c>) — the one outcome that must never again be a silent
+        /// 0-of-48.</para>
+        ///
+        /// <para>⚠ <b>THIS IS NOT YET SUFFICIENT, AND THE EVIDENCE IS ITS OWN.</b> At
+        /// <c>Artifacts/d25b-verify</c> the search chose <c>standoff_yaw 0</c> — the historical
+        /// placement — because every band sample read CLEAR at teleport time, and the combat-phase
+        /// probe then recorded <b>12 blocked samples on Wall_7</b> and client 1 again landed 0 of
+        /// 48. The reason is that a setup-time probe cannot see the settled pose: between the
+        /// teleport and the first shot the muzzle moves <b>−0.46 m in Y AND +0.22/+0.25 m in
+        /// X/Z</b> (measured: origin (909.57, 182.65, 900.50) → (909.79, 182.19, 900.75)), and it
+        /// is the lateral drift, not the drop, that brings Wall_7's edge into the lane — the band
+        /// already covered the height. <b>No probe taken before the body settles is sound.</b>
+        /// The fix this wants is a DEFERRED verification: place, let the body settle, and re-run
+        /// <see cref="IsLaneClear"/> on the first combat-phase sample, re-placing then. That is a
+        /// third attempt at one gate and is deliberately NOT made here — it is handed back with
+        /// the measurement above. Until it lands, <c>stationary_target_hits</c> stays red for
+        /// client 1 and the reason is a scene lane, not a networking result.</para>
+        /// </summary>
+        bool TryPlaceForClearLane(
+            NetworkPlayerOwnership player, PlayerMotor motor, PlayerAvatar avatar,
+            Health target, Vector3 aimPoint, out Vector3 placed, out float chosenYaw)
+        {
+            placed = Vector3.zero;
+            chosenYaw = 0f;
+            bool sampledGround = false;
+
+            for (int step = 0; step < 12; step++)
+            {
+                float yaw = step * 30f;
+                Vector3 offset = Quaternion.Euler(0f, yaw, 0f) * (-Vector3.forward * 30f);
+                Vector3 candidate = aimPoint + offset;
+                if (!TrySampleGround(candidate, out float ground)) continue;
+                sampledGround = true;
+
+                candidate.y = ground + 1f;
+                motor.Teleport(candidate, Vector3.zero);
+                player.transform.rotation = Quaternion.identity;
+
+                if (!IsLaneClear(avatar, target, aimPoint)) continue;
+
+                placed = candidate;
+                chosenYaw = yaw;
+                return true;
+            }
+
+            FailEvidenceRun(sampledGround ? "combat_lane_blocked" : "combat_terrain_missing", player);
+            return false;
+        }
+
+        /// <summary>
+        /// True when the shooter's own query reaches <paramref name="target"/> from every height
+        /// the muzzle occupies while the body settles onto the ground. Three samples over the 1 m
+        /// teleport lift: a lane clear at the top and blocked at the bottom is a lane that
+        /// produces 0 hits and a clean-looking setup record.
+        /// </summary>
+        bool IsLaneClear(PlayerAvatar avatar, Health target, Vector3 aimPoint)
+        {
+            Transform muzzle = avatar.weapons.muzzle != null
+                ? avatar.weapons.muzzle : avatar.weapons.transform;
+            for (int i = 0; i < 3; i++)
+            {
+                Vector3 origin = muzzle.position - Vector3.up * (i * 0.5f);
+                Vector3 delta = aimPoint - origin;
+                float distance = delta.magnitude;
+                if (distance <= 0.0001f) return false;
+
+                RaycastHit[] hits = Physics.RaycastAll(
+                    origin, delta / distance, distance,
+                    GameLayers.ProjectileHitMask, QueryTriggerInteraction.Ignore);
+                WeaponHitOrdering.SortCanonical(hits);
+
+                Transform ownerRoot = avatar.transform.root;
+                bool reached = false;
+                for (int h = 0; h < hits.Length; h++)
+                {
+                    Collider collider = hits[h].collider;
+                    if (collider == null) continue;
+                    if (ownerRoot != null && collider.transform.root == ownerRoot) continue;
+                    reached = collider.GetComponentInParent<Health>() == target;
+                    break;
+                }
+                if (!reached) return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// The same probe again DURING the combat phase, bounded to a handful of samples.
+        ///
+        /// <para>The setup-time sample alone proved too weak: it showed BOTH clients clear at
+        /// t = 35.59 s (<c>first_hit</c> the intended dummy, <c>mask_hits</c> 1, target alive and
+        /// not death-latched, and Static Dummy 1 visibly taking turret damage), and client 1 still
+        /// landed 0 of 41 Chaingun rounds over the next twenty seconds. Whatever separates the two
+        /// clients therefore appears AFTER setup, and a probe that only runs at setup cannot see
+        /// it.</para>
+        /// </summary>
+        void SampleCombatLineOfSight()
+        {
+            if (_trace == null || _lineOfSightSamples >= MaxLineOfSightSamples) return;
+            foreach (NetworkPlayerOwnership player in _serverPlayers.Values)
+            {
+                if (player == null) continue;
+                if (!_serverPhases.TryGetValue(player.OwnerClientId, out byte phase) ||
+                    phase != CombatPhase) continue;
+                int index = ClientIndexFor(player);
+                if ((index != 1 && index != 2) ||
+                    !_targetsByIndex.TryGetValue(index, out Health target) || target == null)
+                    continue;
+                var avatar = player.GetComponent<PlayerAvatar>();
+                if (avatar == null) continue;
+                _lineOfSightSamples++;
+                RecordCombatLineOfSight(index, avatar, target, target.transform.position + Vector3.up);
+            }
+        }
+
+        const int MaxLineOfSightSamples = 24;
+        int _lineOfSightSamples;
+
+        /// <summary>
+        /// WHAT THE SHOT ACTUALLY MEETS, recorded once per client at combat setup.
+        ///
+        /// <para><b>Why this exists.</b> Across two full B1 matrices client 1 landed
+        /// <b>0 hits from 48 shots</b> while client 2 landed 48 of 48 — same weapon, same
+        /// 0° spread, same aim override, same 30 m stand-off, and setup coordinates that
+        /// differ only by where their dummies stand. The trace could not say why, because it
+        /// recorded that a shot was fired and that damage was (not) confirmed, and nothing in
+        /// between. A harness that measures hit ratio without ever asserting line of sight
+        /// reports a blocked lane and a broken weapon identically.</para>
+        ///
+        /// <para>It replays the shooter's OWN query — <see cref="Physics.RaycastAll"/> over
+        /// <see cref="GameLayers.ProjectileHitMask"/> with triggers ignored, canonically sorted,
+        /// skipping the owner's hierarchy — so the first row here is the collider the next
+        /// Chaingun round will actually meet. Diagnostic only: it records and never refuses,
+        /// because a harness that fails a run on its own new check cannot be introduced
+        /// mid-evidence.</para>
+        /// </summary>
+        void RecordCombatLineOfSight(
+            int clientIndex, PlayerAvatar avatar, Health target, Vector3 aimPoint)
+        {
+            if (_trace == null || avatar == null || avatar.weapons == null || target == null) return;
+
+            Transform muzzle = avatar.weapons.muzzle != null
+                ? avatar.weapons.muzzle : avatar.weapons.transform;
+            Vector3 origin = muzzle.position;
+            Vector3 delta = aimPoint - origin;
+            float targetDistance = delta.magnitude;
+            if (targetDistance <= 0.0001f) return;
+
+            Transform ownerRoot = avatar.transform.root;
+            RaycastHit[] hits = Physics.RaycastAll(
+                origin, delta / targetDistance, targetDistance + 5f,
+                GameLayers.ProjectileHitMask, QueryTriggerInteraction.Ignore);
+            WeaponHitOrdering.SortCanonical(hits);
+
+            string firstName = "";
+            float firstDistance = -1f;
+            bool firstIsTarget = false;
+            int firstTeam = -1;
+            for (int i = 0; i < hits.Length; i++)
+            {
+                Collider collider = hits[i].collider;
+                if (collider == null) continue;
+                if (ownerRoot != null && collider.transform.root == ownerRoot) continue;
+                Health health = collider.GetComponentInParent<Health>();
+                firstName = collider.gameObject.name;
+                firstDistance = hits[i].distance;
+                firstIsTarget = health == target;
+                firstTeam = health != null ? (int)health.team : -1;
+                break;
+            }
+
+            string weapon = avatar.weapons.Current != null ? avatar.weapons.Current.name : "";
+            _trace.RecordEvidence("b1_combat_line_of_sight",
+                ("client_index", clientIndex),
+                ("weapon", weapon),
+                ("origin_x", origin.x), ("origin_y", origin.y), ("origin_z", origin.z),
+                ("aim_x", aimPoint.x), ("aim_y", aimPoint.y), ("aim_z", aimPoint.z),
+                ("target", target.gameObject.name),
+                ("target_team", (int)target.team),
+                ("target_health", target.Current),
+                ("target_max", target.maxHealth),
+                ("target_alive", target.IsAlive),
+                ("target_dead_latched", target.IsDead),
+                ("target_layer", target.gameObject.layer),
+                ("target_distance", targetDistance),
+                ("mask_hits", hits.Length),
+                ("first_hit", firstName),
+                ("first_hit_team", firstTeam),
+                ("first_hit_distance", firstDistance),
+                ("clear", firstIsTarget));
         }
 
 void BindTargets()

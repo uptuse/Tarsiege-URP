@@ -84,6 +84,20 @@ namespace Tarsiege
     public static class HealthTombstones
     {
         /// <summary>
+        /// The registered §C13 reason code this tolerance reports under, and **the only place it
+        /// is spelled in C#**.
+        ///
+        /// <para>It is a const string here rather than a <c>SimDiagnosticCode</c> member because
+        /// adding an enum member under <c>Assets/Scripts/Simulation/</c> is a PROTOCOL ATOM, and
+        /// R27 §2(b) budgeted zero. The registry
+        /// (<c>Tools/boundary/a2/reason-codes.tsv</c>) already names
+        /// <c>Runtime/Core/HealthTombstones.cs</c> as this code's source, so the spelling lives
+        /// where the registry says it lives. The underscore is not a typo — <c>registry.py</c>
+        /// enforces <c>[a-z][a-z0-9_]*</c> and forbids R27's dotted form (D-2.5 §3 (iv)).</para>
+        /// </summary>
+        public const string RetiredReasonCode = "commit_victim_retired";
+
+        /// <summary>
         /// Ticks a retirement stays answerable. Pinned to the rollback window, NOT declared:
         /// <c>RollbackRetentionTicks</c> is <c>SimulationProtocol.MaxRollbackTicks</c> = 16. A
         /// local literal here would be a second copy of a §C2-derived number that could drift
@@ -108,6 +122,28 @@ namespace Tarsiege
         static long s_recorded;
         [SimField(SimFieldClass.Presentation)]
         static long s_answered;
+        [SimField(SimFieldClass.Presentation)]
+        static ToleratedReport[] s_reports;
+        [SimField(SimFieldClass.Presentation)]
+        static int s_reportRead;
+        [SimField(SimFieldClass.Presentation)]
+        static int s_reportWrite;
+        [SimField(SimFieldClass.Presentation)]
+        static int s_reportCount;
+        [SimField(SimFieldClass.Presentation)]
+        static long s_reportsDropped;
+
+        readonly struct ToleratedReport
+        {
+            public readonly ulong Entity;
+            public readonly ulong Tick;
+
+            public ToleratedReport(ulong entity, ulong tick)
+            {
+                Entity = entity;
+                Tick = tick;
+            }
+        }
 
         /// <summary>
         /// Domain reload is DISABLED on this project (EditorSettings
@@ -125,6 +161,11 @@ namespace Tarsiege
             s_latestTick = 0UL;
             s_recorded = 0L;
             s_answered = 0L;
+            s_reports = null;
+            s_reportRead = 0;
+            s_reportWrite = 0;
+            s_reportCount = 0;
+            s_reportsDropped = 0L;
         }
 
         /// <summary>Retirements currently answerable. Diagnostic; bounded by <see cref="Capacity"/>.</summary>
@@ -137,6 +178,74 @@ namespace Tarsiege
         public static long AnsweredCount => s_answered;
 
         public static SimTick LatestTick => new SimTick(s_latestTick);
+
+        /// <summary>
+        /// Tolerance reports the ring accepted but nobody drained. **Nonzero means the trace is
+        /// missing <c>commit_tolerated</c> lines** — not that a tolerance was mishandled — and the
+        /// only way to reach it is a session with no trace reporter draining. Exposed so the gap
+        /// is countable rather than silent, which is the same argument
+        /// <see cref="AnsweredCount"/> exists for.
+        /// </summary>
+        public static long ReportsDroppedCount => s_reportsDropped;
+
+        /// <summary>Undrained tolerance reports. Diagnostic; bounded by <see cref="Capacity"/>.</summary>
+        public static int PendingReportCount => s_reportCount;
+
+        /// <summary>
+        /// THE TAKE-ONCE TOLERANCE REPORT, and it exists because a counter that never leaves the
+        /// process is not evidence.
+        ///
+        /// <para><b>MEASURED GAP THIS CLOSES.</b> D-2.5 registered <c>commit_tolerated</c> in
+        /// <c>Tools/boundary/a2/trace-events.tsv</c> as the carrier for
+        /// <c>commit_victim_retired</c>, and registered a reason code that names it — but
+        /// NOTHING EMITTED IT. Across 49 matrix runs the count was 0, and it would have been 0
+        /// however many tolerances fired. That is the same defect class as the
+        /// <c>protocol_version == 1</c> pin: a check-shaped thing that cannot report. §5 of the
+        /// D-2.5 record claims "the tolerance is COUNTED… the difference between a scoped
+        /// tolerance and a catch"; until this method existed that claim held in-process only.</para>
+        ///
+        /// <para><b>WHY IT IS A PULL AND NOT A CALLBACK.</b> The tolerance is decided in
+        /// <c>Runtime/Presentation</c>, inside the commit window; the trace lives in
+        /// <c>Assets/Scripts/Networking</c>, which is ABOVE it in the asmdef ladder and cannot be
+        /// called from here. This is the <c>command_missing</c> shape exactly — decided where the
+        /// fact is known, reported where the trace is — and it keeps the commit window free of
+        /// I/O, which matters because a handler that throws latches the host.</para>
+        /// </summary>
+        public static void ReportTolerated(ulong entity, ulong tick)
+        {
+            if (entity == 0UL) return;
+            EnsureReports();
+
+            if (s_reportCount >= s_reports.Length)
+            {
+                // Refuse the NEW report rather than evicting an old one. The queue is sized to
+                // the same bound as the ring, so reaching here means the drain stopped, and in
+                // that state the oldest reports are the ones a reader still has a chance of
+                // correlating. Counted, never silent.
+                s_reportsDropped++;
+                return;
+            }
+
+            s_reports[s_reportWrite] = new ToleratedReport(entity, tick);
+            s_reportWrite = (s_reportWrite + 1) % s_reports.Length;
+            s_reportCount++;
+        }
+
+        /// <summary>Take one pending report, oldest first. False when there is none.</summary>
+        public static bool TryTakeToleratedReport(out ulong entity, out ulong tick)
+        {
+            entity = 0UL;
+            tick = 0UL;
+            if (s_reports == null || s_reportCount == 0) return false;
+
+            ToleratedReport report = s_reports[s_reportRead];
+            s_reports[s_reportRead] = default;
+            s_reportRead = (s_reportRead + 1) % s_reports.Length;
+            s_reportCount--;
+            entity = report.Entity;
+            tick = report.Tick;
+            return true;
+        }
 
         /// <summary>
         /// Advance the ring's clock. Called once per tick from the egress that opens the tick,
@@ -228,6 +337,16 @@ namespace Tarsiege
             for (int i = write; i < s_count; i++) s_ring[i] = default;
             s_count = write;
             s_write = s_count % s_ring.Length;
+        }
+
+        static void EnsureReports()
+        {
+            if (s_reports != null) return;
+            int capacity = Capacity;
+            s_reports = new ToleratedReport[capacity < 1 ? 1 : capacity];
+            s_reportRead = 0;
+            s_reportWrite = 0;
+            s_reportCount = 0;
         }
 
         static void EnsureRing()

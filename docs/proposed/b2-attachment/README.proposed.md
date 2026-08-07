@@ -39,7 +39,7 @@ constant, no protocol-visible enum member, no `[Rpc]`, no `NetworkVariable`.
 
 B2-2 is lane-free and test-only, which has one hard consequence that shapes everything:
 **the motor cannot be quantized here.** Quantizing `gapNow`/`gapAhead` means editing
-`PlayerMotor.BallisticClearsSurface` (`PlayerMotor.cs:780-782`), which is D-3's lane slot 3. So the
+`PlayerMotor.BallisticClearsSurface` (`PlayerMotor.cs:1034-1057`, decision at `:1057`), which is D-3's lane slot 3. So the
 experiment is split along that seam, and the split is stated in the artifact rather than blurred:
 
 **The epsilon axis is closed loop and real.** Two runs of the unmodified `PlayerMotor` from start
@@ -50,7 +50,7 @@ quantum moved them.
 
 **The quantum × hysteresis axis is open loop.** Each tick records the continuous inputs to the
 discrete branch, re-derived through the same public static cast the motor uses
-(`GroundProbe.SampleGroundAt`) and the same arithmetic (`PlayerMotor.cs:759-782`, `:792-816`).
+(`GroundProbe.SampleGroundAt`) and the same arithmetic (`PlayerMotor.cs:1003-1005` the caller, `:1034-1057` the branch).
 `AttachmentPredicateGrid.ReplayBranch` then replays the branch state machine over those recordings
 under each candidate. This is a **replica**, not the motor.
 
@@ -163,7 +163,7 @@ carrying the off-ramp. Per the exec map the bundle succeeds by producing a decis
 ## 6 · Running it — Unity MCP
 
 The MCP client registration is scoped to `/Users/koshy/Tarsiege`, **not**
-`/Users/koshy/Tarsiege-URP` (`docs/MULTIPLAYER_C_EXECUTION_MAP.md:565`). Register the `UnityMCP`
+`/Users/koshy/Tarsiege-URP` (`docs/MULTIPLAYER_C_EXECUTION_MAP.md` §3.1 "Prerequisite — met"). Register the `UnityMCP`
 server for this project directory first, or none of the calls below resolve.
 
 Copy both files to `Assets/Tests/PlayMode/`, then run the standard sequence
@@ -259,7 +259,7 @@ runtime behaviour of §9 item 1.
 **Compile risks — one, and it is not in the C#.**
 
 1. **The replica restates two private constant pairs.** `NearCastUp`/`NearCastDown`
-   (`PlayerMotor.cs:86-87`) and the look-ahead cast spans (`:764-765`) are `private const`, so the
+   (`PlayerMotor.cs:123-124`) and the look-ahead cast spans (`aheadCastUp`/`aheadCastDown`, `:1038-1039`) are `private const`, so the
    recording restates them. That is a source-coupling, not a compile-time reference: if the motor
    changes them, this file still compiles and starts measuring a slightly different predicate. The
    failure surfaces as `replica_fidelity` falling through the gate, which is the intended
@@ -303,7 +303,8 @@ and can proceed on their own schedule regardless of what this grid says.
 
 **What unblocks the primary mitigation.** `verdict == "primary_supported"`. `recommendation.quantum`
 becomes the value D-3 puts on `SimulationConfig` (never a literal) and applies at
-`PlayerMotor.cs:780-782` and `:806-813`; `AttachmentPredicateGrid.QuantizeToStep` becomes
+`PlayerMotor.cs:1057` (the `gapAhead - gapNow > detachClearance` decision) and at its
+operands `:1055-1056`; `AttachmentPredicateGrid.QuantizeToStep` becomes
 `Assets/Scripts/Simulation/PredicateQuantizer.cs`, and D-3's
 `PredicateQuantizerTests.MatchesStateHashBuilderRounding` is the same assertion already passing
 here. `QuantizedPredicates_HoldAttachmentAcrossTheB2Epsilon` consumes
@@ -343,3 +344,117 @@ as authoritative. Regenerating at landing costs the same total effort and is cor
 one moment it is consumed.
 
 Charter: `docs/proposed/phase-d-pre/CHARTER.md` §6.6.
+
+---
+
+## 11 · MODERNIZATION — 2026-08-07, against the landed tree at `45a31e4`
+
+Charter §4 (`docs/proposed/phase-d-pre/CHARTER.md`), proposals-first. **The experiment was NOT
+run**; this pass makes it runnable and pre-registers it. Nothing was copied under `Assets/`.
+
+### 11.1 Anchors regenerated (§6.6 ruling: at modernization time, per file, never a sweep)
+
+`PlayerMotor.cs` is now **1271 lines**; every anchor in this package pointed into the pre-C5 file
+and has been corrected in place above.
+
+| Was | Is | What it names |
+|---|---|---|
+| `:780-782` | **`:1034-1057`**, decision at **`:1057`** | `BallisticClearsSurface`, `gapAhead - gapNow > detachClearance` |
+| `:759-782` | **`:1003-1005`** | the caller — the single shared downward cast feeding both detach test and snap |
+| `:86-87` | **`:123-124`** | `NearCastUp = 1.5f`, `NearCastDown = 4f` |
+| `:764-765` | **`:1038-1039`** | `aheadCastUp = 2f`, `aheadCastDown = 400f` (now method-local consts) |
+| `:806-813` | **`:1055-1056`** | the two operands `gapNow` / `gapAhead` — the quantization site D-3 applies to |
+| `MULTIPLAYER_C_EXECUTION_MAP.md:565` | §3.1 by heading | the MCP prerequisite note |
+
+The §9 item-1 coupling **stands and is now worse-named than before**: `NearCastUp`/`NearCastDown`
+are still `private const`, and the look-ahead spans moved from fields into method-local `const`s
+inside `BallisticClearsSurface`, so they are now unreachable from any test at all. The replica must
+restate them, the coupling is source-only, and it still surfaces as `replica_fidelity` falling
+through the gate rather than as a silent wrong measurement.
+
+### 11.2 THE COMPILE BREAK, and it is not a "test double" problem
+
+The charter anticipated "update the grid's test doubles to the CURRENT `ISimWorldQuery`". Contact
+with the tree says something sharper: **the package declares no `ISimWorldQuery` double at all, and
+does not compile.** `AttachmentQuantizationGridTests.cs:306-307` and `:456` call
+
+```csharp
+GroundProbe.SampleGroundAt(here, NearCastUp, NearCastDown, out RaycastHit nowHit);   // 4 args
+```
+
+against a signature that no longer exists. The landed one (`GroundProbe.cs:220-226`) is
+
+```csharp
+public static bool SampleGroundAt(
+    ISimWorldQuery world, SimQueryHit[] results, Vector3 worldPosition,
+    float up, float down, out SimQueryHit hit)
+```
+
+So three things change together, and `RaycastHit` disappears from the file:
+
+1. the world query is now an **injected capability**, not the static physics scene;
+2. a caller-owned `SimQueryHit[]` results buffer is required;
+3. the out parameter is `SimQueryHit` (`.Point.Y`), not `RaycastHit` (`.point.y`).
+
+**Do not write a new double.** The sibling probe already binds the production offline implementor —
+`AttachmentDeterminismTests.cs:117`: `_player.AddComponent<GroundProbe>().BindWorldQuery(new OfflineWorldQuery())`
+— and the grid must bind the same one, because a hand-written double would measure the double's
+arithmetic rather than the motor's. `_probe.World` is then the query to pass at `:306-307`.
+
+**§8 IS RETRACTED.** "Both files compile clean … zero errors" was true against the pre-C5 tree and
+is false now. It must not be cited as evidence at the next run; the compile proof has to be redone
+after this change.
+
+### 11.3 `ISimWorldQuery` implementor census — REGENERATED, not copied
+
+Three members today: `Raycast`, `SphereCast`, **`OverlapSphere`** (`SimulationCapabilities.cs:192-206`).
+Every implementor in the landed tree, so the next executor knows which to reuse and which are
+inert doubles:
+
+| Implementor | Where | Use here |
+|---|---|---|
+| `OfflineWorldQuery` | `Runtime/AI/OfflineWorldQuery.cs:18` | **the one to bind** — production, offline, no NGO |
+| `UnityPhysicsWorldQuery` | `SimulationUnity/UnityPhysicsWorldQuery.cs:20` | live session path |
+| `C1UnavailableWorldQuery` | `SimulationUnity/FailClosedSimCapabilities.cs:12` | fail-closed sentinel |
+| `NoopWorld` ×5 | `Tests/EditMode/{SimulationDurabilityTests:250, Simulation/PhaseC1SimulationHostTests:20, Simulation/SimCommandQueueTickDrainTests:44, Simulation/D2SlewCompositionTests:70, Simulation/D25TombstoneToleranceTests:542}` | inert doubles — **not** reusable, they answer nothing |
+| `NoopWorld` / `FlatWorld` / `EmptyWorldQuery` | `Tests/PlayMode/{PhaseC1SimulationHostPlayModeTests:20, GroundProbeDerivedCachePlayModeTests:13, C3AvatarAggregateReplayPlayModeTests:20}` | inert doubles |
+
+Regenerate this census at landing, never copy it — C5's lesson, same as the anchors.
+
+### 11.4 The `AttachmentDeterminismTests` anchor — RESOLVED, not retired
+
+It is **live**: `Assets/Tests/PlayMode/AttachmentDeterminismTests.cs` exists, and `RunTrace` is at
+**`:177`** (callers `:243-244`, `:277`, `:303`). §1's "files NOT touched" claim stands, and §9
+item 4's citation of `AttachmentDeterminismTests.RunTrace` resolves. **No retirement is recorded**
+— the charter's third disposition ("or record its retirement") does not apply.
+
+### 11.5 Pre-registration — UNCHANGED, and that is the point
+
+§3's five constants and §4's five verdicts are re-affirmed **verbatim and before any run**, per
+charter §4 and `MULTIPLAYER_E_PREREGISTRATION.md`'s discipline:
+
+- **Hypothesis.** A quantum `q` applied to `gapNow`/`gapAhead` at `PlayerMotor.cs:1055-1057`, with
+  hysteresis `h`, holds the attachment branch identical across a start-position perturbation of
+  ε = `TargetEpsilonMetres` = 1e-3 m, admissibly (§3's three criteria, no partial credit).
+- **The five typed decisions, verbatim:** `primary_supported` · `refuted_no_candidate` ·
+  `refuted_non_ballistic_flips` · `refuted_trajectory_dominates` ·
+  **`instrument_inadequate_replica_fidelity`**.
+- **Acceptance rule.** The quantum is taken **only** from `grid.json` after the tape gate
+  (`ballistic_detaches ≥ 1`) and the fidelity gate (`replica_fidelity ≥ 0.90`) pass. No worker —
+  executor or reviewer — chooses it any other way, and a refutation is a valid deliverable.
+- **Repeatability.** Two runs, **same decision**; a split decision is not a result.
+- **Floors are pre-registered and may not move to fit a number.** If the first run lands
+  `instrument_inadequate_replica_fidelity`, the response is to instrument inside the motor under
+  D-3's lane slot — **not** to lower `ReplicaFidelityFloor`.
+
+### 11.6 Run recipe — for the stretch that runs it, which is NOT this one
+
+In-Unity through MCP with the editor lease held; artifact under
+`Artifacts/multiplayer-b2-attachment-<yyyyMMdd>/grid.json`. §6's six-step sequence stands with two
+corrections: **assert the filtered count is 9** (a filter matching nothing also reports "0 failed"),
+and take the red-set verdict through `Tools/testledger/reddiff.py` rather than by eye. The MCP
+registration note in §6 is obsolete — this project directory is registered and `tarsiege_*` tools
+resolve.
+
+**Blocking order unchanged:** modernization (this section) → compile proof redone → two runs →
+decision. D-3 does not start on a quantum that has not come out of `grid.json`.
