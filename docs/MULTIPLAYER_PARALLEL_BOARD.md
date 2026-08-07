@@ -105,11 +105,27 @@ instance `Tarsiege-URP@47449e40`.
   is a named fatal/query failure. Shape-hit distance must reject negatives, and no default-constructed
   config may silently substitute an unmeasured query quantum.
 - No worker chooses an attachment quantum before the B2-2 artifact supports it.
+  **DISCHARGED 2026-08-07 — and the artifact says the mitigation is UNNECESSARY.** B2-2 ran twice
+  in Unity at `056c0af` (`Artifacts/b2-2-run1/grid.json`, `Artifacts/b2-2-run2/grid.json`;
+  9/9 tests). `tape.ballistic_detaches` = 2 and **`replica_fidelity` = 1.0** against the 0.90
+  floor, so both gates the acceptance rule names are passed and the decision is admissible.
+  Verdict **`primary_supported`** — **with `quantum = 0`, `hysteresis = 0`**: every one of the 150
+  cells (5 ε × 6 q × 5 h) reports `attached_flip_count` 0 from ε = 1e-6 to 1e-2, so the identity
+  candidate wins the `min(quantum/2 + hysteresis)` objective. **The constraint is therefore
+  satisfied by NOT quantizing.** D-3 skips the attachment mitigation on this measurement; applying
+  a quantum of 0 to `SimulationConfig` would be a no-op dressed as a mitigation and is not what
+  this artifact supports. Repeatability: two runs, same decision, every substantive field
+  byte-identical (`utc_date` alone differs). Floors did not move.
 - The interrupted B2-2 proposal remains test-only and deliberately produces one of five typed
   decisions, including `instrument_inadequate_replica_fidelity`; it contains no measured quantum.
   Its stale claim that Unity MCP targets another project is false for the live environment — the
   connected instance is `Tarsiege-URP@47449e40`. Integrate it only after C1, run it in Unity, and
   accept a quantum only from the emitted artifact after the transition and fidelity gates pass.
+  **Superseded by the line above: it is integrated (`Assets/Tests/PlayMode/AttachmentQuantizationGridTests.cs`
+  + `AttachmentPredicateGrid.cs`) and it has been run.** It did not compile as shipped — the landed
+  `GroundProbe.SampleGroundAt` is a 6-arg injected-capability call — and `BuildCourse` was missing a
+  `Physics.SyncTransforms()`, which made its geometry gate pass in isolation and fail after the
+  sweep. Both fixed in the package and in `Assets/`.
 - No local/transcoded run is promoted to native Linux performance evidence.
 - The staged R1 release ledger is independently green (35/35 tests; 63 gates parsed), but R2 is a
   ratchet rather than proof of stripping: `--no-baseline` reports 13 current dedicated-server

@@ -268,6 +268,10 @@ void DriveServer()
                 SampleCombatLineOfSight();
             }
 
+            // OUTSIDE the 0.25 s discovery beat, deliberately: every frame a shooter stands on an
+            // unverified lane is a frame it may be firing down one.
+            AdvanceLaneVerification();
+
             if (!_serverArmed)
             {
                 NetworkPlayerOwnership first = null;
@@ -466,95 +470,165 @@ void SetupCombat(NetworkPlayerOwnership player)
             Vector3 targetPosition = target.transform.position + Vector3.up;
             avatar.weapons.SetDeterministicAimPointForTests(targetPosition);
 
-            if (!TryPlaceForClearLane(player, motor, avatar, target, targetPosition,
-                                      out Vector3 position, out float standoffYaw))
+            // PLACE, THEN VERIFY AFTER THE BODY SETTLES. b1_combat_setup is emitted by
+            // AdvanceLaneVerification once the lane is confirmed from the settled pose — never
+            // here — so the record says where the shooter ACTUALLY stood, and stays exactly one
+            // per client (the integrity check counts it).
+            var pending = new PendingLane
+            {
+                Player = player, Motor = motor, Avatar = avatar, Target = target,
+                ClientIndex = clientIndex, AimPoint = targetPosition, Bearing = 0,
+            };
+            if (!TryPlaceAtBearing(pending, 0, out pending.Placed))
+            {
+                FailEvidenceRun("combat_terrain_missing", player);
                 return;
-
-            RecordCombatLineOfSight(clientIndex, avatar, target, targetPosition);
-            _trace?.RecordEvidence("b1_combat_setup",
-                ("cid", player.OwnerClientId), ("client_index", clientIndex),
-                ("standoff_yaw", standoffYaw),
-                ("target", target.gameObject.name),
-                ("x", position.x), ("y", position.y), ("z", position.z),
-                ("target_x", targetPosition.x), ("target_y", targetPosition.y),
-                ("target_z", targetPosition.z),
-                ("weapon", avatar.weapons.Current.name),
-                ("spread_degrees", avatar.weapons.CurrentSpreadDegrees),
-                ("aim_override", true));
+            }
+            pending.LastPosition = player.transform.position;
+            _pendingLanes[player.OwnerClientId] = pending;
         }
 
-/// <summary>
-        /// Places the shooter at a 30 m stand-off WITH A CLEAR LANE, instead of assuming one.
+        /// <summary>
+        /// ATTEMPT 3, AND THE ONE THE MEASUREMENT ASKED FOR. Attempts 1 and 2 both probed the
+        /// lane at teleport time and both reported CLEAR while client 1 went on to land 0 of 48:
+        /// between the teleport and the first shot the muzzle moves −0.46 m in Y <b>and
+        /// +0.22/+0.25 m in X/Z</b> (measured, <c>Artifacts/d25b-verify</c>), and it is the
+        /// lateral drift — not the drop, which a vertical band already covered — that brings
+        /// <c>Wall_7</c>'s edge into the lane. No probe taken before the body settles is sound.
         ///
-        /// <para><b>THE DEFECT THIS FIXES, measured.</b> The stand-off used to be
-        /// <c>targetPosition - Vector3.forward * 30f</c>, unconditionally. For Static Dummy 1 that
-        /// lands the shooter behind <b>Wall_7</b>, 9.93 m out: across two full B1 matrices and
-        /// every calibration run, <b>client 1 landed 0 hits from 48 shots</b> while client 2 —
-        /// whose lane happens to be empty — landed 48 of 48. Nothing in the trace said so. The
-        /// harness reported a blocked lane and a broken weapon identically, and
-        /// <c>stationary_target_hits</c> failed 7 of 8 conditions for a reason that was never a
-        /// networking result at all.</para>
+        /// <para><b>SETTLED IS ASSERTED, NOT WAITED OUT.</b> A frame-count guess is the same
+        /// class of error as the height guess: it happens to work on this rig at this frame rate.
+        /// The body counts as settled only when its own velocity is under
+        /// <see cref="SettleSpeed"/> AND it has moved less than <see cref="SettleDelta"/> since
+        /// the previous frame, for <see cref="SettleFrames"/> consecutive frames — the two
+        /// together, because a body sliding at constant speed passes the first and a body at the
+        /// top of a bounce passes the second.</para>
         ///
-        /// <para><b>THE BAND, and why one ray is not enough.</b> The first version of this probe
-        /// fired a single ray immediately after the teleport and reported CLEAR for both clients —
-        /// wrongly. The teleport lifts the body to <c>ground + 1</c> and it then settles, dropping
-        /// the muzzle ~0.46 m, and Wall_7's top edge lies between those two heights. So the lane
-        /// is checked over the whole vertical band the muzzle will occupy while settling; a lane
-        /// that is clear only at spawn height is not clear.</para>
-        ///
-        /// <para><b>It searches rather than hard-codes.</b> Twelve stand-off bearings at 30°
-        /// around the target, the original -Z first so an unobstructed target keeps its historical
-        /// placement byte-for-byte. Hard-coding a corrected offset for Dummy 1 would fit today's
-        /// scene and rot the next time the forge moves a wall; the requirement is "a clear 30 m
-        /// lane", so that is what is solved for. If NO bearing is clear the run FAILS LOUDLY
-        /// (<c>combat_lane_blocked</c>) — the one outcome that must never again be a silent
-        /// 0-of-48.</para>
-        ///
-        /// <para>⚠ <b>THIS IS NOT YET SUFFICIENT, AND THE EVIDENCE IS ITS OWN.</b> At
-        /// <c>Artifacts/d25b-verify</c> the search chose <c>standoff_yaw 0</c> — the historical
-        /// placement — because every band sample read CLEAR at teleport time, and the combat-phase
-        /// probe then recorded <b>12 blocked samples on Wall_7</b> and client 1 again landed 0 of
-        /// 48. The reason is that a setup-time probe cannot see the settled pose: between the
-        /// teleport and the first shot the muzzle moves <b>−0.46 m in Y AND +0.22/+0.25 m in
-        /// X/Z</b> (measured: origin (909.57, 182.65, 900.50) → (909.79, 182.19, 900.75)), and it
-        /// is the lateral drift, not the drop, that brings Wall_7's edge into the lane — the band
-        /// already covered the height. <b>No probe taken before the body settles is sound.</b>
-        /// The fix this wants is a DEFERRED verification: place, let the body settle, and re-run
-        /// <see cref="IsLaneClear"/> on the first combat-phase sample, re-placing then. That is a
-        /// third attempt at one gate and is deliberately NOT made here — it is handed back with
-        /// the measurement above. Until it lands, <c>stationary_target_hits</c> stays red for
-        /// client 1 and the reason is a scene lane, not a networking result.</para>
+        /// <para>Blocked ⇒ re-place at the next bearing and start the settle over. Bearings
+        /// exhausted ⇒ <c>combat_lane_blocked</c>, loud, per the standing instruction. Runs every
+        /// frame rather than on the 0.25 s discovery beat, because every frame spent unverified is
+        /// a shot fired down an unproven lane.</para>
         /// </summary>
-        bool TryPlaceForClearLane(
-            NetworkPlayerOwnership player, PlayerMotor motor, PlayerAvatar avatar,
-            Health target, Vector3 aimPoint, out Vector3 placed, out float chosenYaw)
+        void AdvanceLaneVerification()
+        {
+            if (_pendingLanes.Count == 0) return;
+            _laneScratch.Clear();
+            foreach (ulong key in _pendingLanes.Keys) _laneScratch.Add(key);
+
+            for (int i = 0; i < _laneScratch.Count; i++)
+            {
+                ulong key = _laneScratch[i];
+                PendingLane lane = _pendingLanes[key];
+                if (lane.Player == null || lane.Motor == null || lane.Target == null)
+                {
+                    _pendingLanes.Remove(key);
+                    continue;
+                }
+
+                Vector3 position = lane.Player.transform.position;
+                bool still = lane.Motor.Velocity.magnitude < SettleSpeed &&
+                             (position - lane.LastPosition).magnitude < SettleDelta;
+                lane.LastPosition = position;
+                lane.SettleFrames = still ? lane.SettleFrames + 1 : 0;
+                if (lane.SettleFrames < SettleFrames)
+                {
+                    _pendingLanes[key] = lane;
+                    continue;
+                }
+
+                if (IsLaneClear(lane.Avatar, lane.Target, lane.AimPoint))
+                {
+                    RecordCombatLineOfSight(lane.ClientIndex, lane.Avatar, lane.Target, lane.AimPoint);
+                    _trace?.RecordEvidence("b1_combat_setup",
+                        ("cid", lane.Player.OwnerClientId), ("client_index", lane.ClientIndex),
+                        ("standoff_yaw", lane.Bearing * BearingStepDegrees),
+                        ("target", lane.Target.gameObject.name),
+                        ("x", position.x), ("y", position.y), ("z", position.z),
+                        ("target_x", lane.AimPoint.x), ("target_y", lane.AimPoint.y),
+                        ("target_z", lane.AimPoint.z),
+                        ("weapon", lane.Avatar.weapons.Current.name),
+                        ("spread_degrees", lane.Avatar.weapons.CurrentSpreadDegrees),
+                        ("aim_override", true));
+                    _pendingLanes.Remove(key);
+                    continue;
+                }
+
+                // Blocked from the settled pose — record WHAT blocked it before moving, so the
+                // rejected bearing is in the trace and not just the accepted one.
+                RecordCombatLineOfSight(lane.ClientIndex, lane.Avatar, lane.Target, lane.AimPoint);
+
+                int next = lane.Bearing + 1;
+                while (next < BearingCount && !TryPlaceAtBearing(lane, next, out lane.Placed)) next++;
+                if (next >= BearingCount)
+                {
+                    _pendingLanes.Remove(key);
+                    FailEvidenceRun("combat_lane_blocked", lane.Player);
+                    continue;
+                }
+
+                lane.Bearing = next;
+                lane.SettleFrames = 0;
+                lane.LastPosition = lane.Player.transform.position;
+                _pendingLanes[key] = lane;
+            }
+        }
+
+        bool TryPlaceAtBearing(PendingLane lane, int bearing, out Vector3 placed)
         {
             placed = Vector3.zero;
-            chosenYaw = 0f;
-            bool sampledGround = false;
+            Vector3 offset = Quaternion.Euler(0f, bearing * BearingStepDegrees, 0f) *
+                             (-Vector3.forward * 30f);
+            Vector3 candidate = lane.AimPoint + offset;
+            if (!TrySampleGround(candidate, out float ground)) return false;
 
-            for (int step = 0; step < 12; step++)
-            {
-                float yaw = step * 30f;
-                Vector3 offset = Quaternion.Euler(0f, yaw, 0f) * (-Vector3.forward * 30f);
-                Vector3 candidate = aimPoint + offset;
-                if (!TrySampleGround(candidate, out float ground)) continue;
-                sampledGround = true;
-
-                candidate.y = ground + 1f;
-                motor.Teleport(candidate, Vector3.zero);
-                player.transform.rotation = Quaternion.identity;
-
-                if (!IsLaneClear(avatar, target, aimPoint)) continue;
-
-                placed = candidate;
-                chosenYaw = yaw;
-                return true;
-            }
-
-            FailEvidenceRun(sampledGround ? "combat_lane_blocked" : "combat_terrain_missing", player);
-            return false;
+            candidate.y = ground + 1f;
+            lane.Motor.Teleport(candidate, Vector3.zero);
+            lane.Player.transform.rotation = Quaternion.identity;
+            placed = candidate;
+            return true;
         }
+
+        const float SettleSpeed = 0.05f;
+        const float SettleDelta = 0.002f;
+        const int SettleFrames = 3;
+        const int BearingCount = 12;
+        const float BearingStepDegrees = 30f;
+
+        struct PendingLane
+        {
+            public NetworkPlayerOwnership Player;
+            public PlayerMotor Motor;
+            public PlayerAvatar Avatar;
+            public Health Target;
+            public int ClientIndex;
+            public Vector3 AimPoint;
+            public Vector3 Placed;
+            public Vector3 LastPosition;
+            public int Bearing;
+            public int SettleFrames;
+        }
+
+        readonly Dictionary<ulong, PendingLane> _pendingLanes = new Dictionary<ulong, PendingLane>();
+        readonly List<ulong> _laneScratch = new List<ulong>();
+
+/// <summary>
+        /// WHY THE STAND-OFF IS SEARCHED RATHER THAN ASSUMED.
+        ///
+        /// <para>The stand-off used to be <c>targetPosition - Vector3.forward * 30f</c>,
+        /// unconditionally. For Static Dummy 1 that lands the shooter behind <b>Wall_7</b>, 9.93 m
+        /// out: across two full B1 matrices and every calibration run, <b>client 1 landed 0 hits
+        /// from 48 shots</b> while client 2 — whose lane happens to be empty — landed 48 of 48.
+        /// Nothing in the trace said so. The harness reported a blocked lane and a broken weapon
+        /// identically, and <c>stationary_target_hits</c> failed 7 of 8 conditions for a reason
+        /// that was never a networking result at all.</para>
+        ///
+        /// <para>Twelve bearings at 30° around the target, the original -Z FIRST so an
+        /// unobstructed target keeps its historical placement byte-for-byte. Hard-coding a
+        /// corrected offset for Dummy 1 would fit today's scene and rot the next time the forge
+        /// moves a wall; the requirement is "a clear 30 m lane", so that is what is solved for.
+        /// The verification itself is DEFERRED — see <see cref="AdvanceLaneVerification"/> for why
+        /// no check taken before the body settles can be trusted.</para>
+        /// </summary>
 
         /// <summary>
         /// True when the shooter's own query reaches <paramref name="target"/> from every height

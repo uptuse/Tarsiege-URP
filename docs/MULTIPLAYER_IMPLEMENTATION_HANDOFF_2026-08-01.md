@@ -1896,6 +1896,53 @@ BEFORE any version decision: they are not compiled, they move no fingerprint, an
 give the adversarial reviewer code to attack rather than prose. They should be written
 against the LANDED tree, not the 2026-08-01 one — starting with F21.
 
+### B2-2 RAN — THE ATTACHMENT MITIGATION IS UNNECESSARY; client 1's 0/48 is FIXED (2026-08-07, twenty-sixth pass)
+
+**Record: [`docs/proposed/phase-d-2/BUNDLE_RECORD_D25.md`](proposed/phase-d-2/BUNDLE_RECORD_D25.md) §8.**
+Tree `056c0af`, lease `claude-fable-multiplayer`. Surface `647e6a6d9e040bfd`, 397 lines — zero atoms.
+
+**B2-2 DISCHARGED ITS EDGE. Verdict `primary_supported` — and the quantum is ZERO.** Artifacts
+`Artifacts/b2-2-run1/grid.json` and `Artifacts/b2-2-run2/grid.json`. Read the verdict WITH its
+quantum: `quantum = 0`, `hysteresis = 0`, `band_width_m = 0`. The objective is
+`min(quantum/2 + hysteresis)` and the identity candidate is admissible, so the winner is *no
+quantization at all*. Across **150 cells (5 ε × 6 q × 5 h)** every `attached_flip_count` is 0 from
+ε = 1e-6 to 1e-2, `max_position_delta_m` never exceeds 1.0003 × ε, 2 m is never approached, and
+predicate disagreements / bin-edge hazards / baseline branch mutations are 0 everywhere. Gates in
+the order §7 demands: `tape.ballistic_detaches` = **2** (the crest fires the branch under test),
+**`replica_fidelity` = 1.0** against a 0.90 floor.
+
+**So `instrument_inadequate_replica_fidelity` did NOT happen, and D-3's tuning is not blocked.**
+**D-3 SHOULD SKIP THE ATTACHMENT MITIGATION** — with a measurement behind the decision rather than
+an assumption — and must *not* apply a quantum of 0 to `SimulationConfig`, which would be a no-op
+dressed as a mitigation. This is README §7 item 4's "cheapest possible answer for D-3".
+
+**Repeatability exceeded the bar:** two runs, same decision, and every substantive field
+**byte-identical** — `utc_date` is the only key that differs. Floors did not move; the five
+constants were pre-registered before the run and are emitted verbatim into
+`grid.json.preregistration`. **9 of 9 tests, count asserted.**
+
+**Three defects blocked the run and none was a gate relaxation:** the package did not compile
+(`GroundProbe.SampleGroundAt` is a 6-arg injected-capability call now — `OfflineWorldQuery` bound,
+`SimQueryHit`, caller-owned buffer); the geometry gate dereferenced `_probe.World` while building
+no player; and **`BuildCourse` never synced physics**, so the gate passed in isolation and failed
+after the sweep with *"no collider under z = −290.0"* — which reads as a hole in the course and is
+not one.
+
+**CLIENT 1's 0/48 IS FIXED: `0/48 → 47/48`, `stationary_target_hits` GREEN, all nine gates pass.**
+The fix is deferred verification, because attempts 1 and 2 proved no pre-settle check can be
+trusted: the muzzle moves −0.46 m in Y **and +0.22/+0.25 m in X/Z** while the body settles, and it
+is the lateral drift that brings `Wall_7` into the lane. Settled is **asserted** — motor velocity
+< 0.05 m/s AND < 2 mm of movement, three consecutive frames, both together — never a frame count.
+Live at `Artifacts/d25c-lane`: blocked on `Wall_7` at 10.81 m and 10.23 m from the settled pose,
+re-placed, `clear` on Static Dummy 1 at 29.33 m, `b1_combat_setup standoff_yaw=60.0` (client 2
+unmoved at 0.0). The one missed round is the shot fired during the ~0.25 s verification window and
+is reported, not excluded.
+
+**Suites:** EditMode 652/621/30 unchanged; PlayMode **65**/62/3 (+9 B2-2, all passing) with
+`MovementTests`, `ArmorTierTests`, `FixedStepEquivalenceTests` and `AttachmentDeterminismTests`
+unmoved. reddiff REGRESSED on the same 7 inherited user-WIP rows. A2 all eight zero with A2-008
+run against a real evidence log rather than SKIPPED; ratchet's same 2 inherited findings, no third.
+
 ### THE B1 MATRIX RAN — and P3 REFUTES `FutureTicks = 8` (2026-08-07, twenty-fifth pass)
 
 **Record: [`docs/proposed/phase-d-2/BUNDLE_RECORD_D25.md`](proposed/phase-d-2/BUNDLE_RECORD_D25.md) §7.**

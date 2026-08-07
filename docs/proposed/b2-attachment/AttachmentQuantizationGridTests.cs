@@ -114,6 +114,12 @@ namespace Tarsiege.Tests
         GameObject _player;
         PlayerMotor _motor;
         GroundProbe _probe;
+
+        /// <summary>Caller-owned results buffer the landed SampleGroundAt signature requires.</summary>
+        readonly SimQueryHit[] _castHits = new SimQueryHit[8];
+
+        /// <summary>For the geometry gate, which builds no player and so has no bound probe.</summary>
+        readonly OfflineWorldQuery _geometryWorld = new OfflineWorldQuery();
         CharacterController _controller;
         EnergyPool _energy;
 
@@ -175,6 +181,15 @@ namespace Tarsiege.Tests
                 (UpperStartZ + upperEnd) * 0.5f, upperEnd - UpperStartZ);
             _lowerSlab = BuildSlab("CrestLower", LowerAngle, LowerYOffset(),
                 (CrestZ + LowerEndZ) * 0.5f, LowerEndZ - CrestZ);
+
+            // MODERNIZED 2026-08-07 — REQUIRED, and it is an isolation bug rather than a gate
+            // problem. The slabs are created and their transforms written in one frame, and a
+            // query issued before the physics scene has taken those writes finds nothing.
+            // CourseGeometryMatchesItsAnalyticSurface PASSES in isolation and FAILED after the
+            // sweep for exactly this reason ("no collider under z = -290.0"), which reads as a
+            // hole in the course and is not one. Syncing here rather than at the call sites
+            // means no future caller can forget it.
+            Physics.SyncTransforms();
         }
 
         static Vector3 StartPosition()
@@ -192,6 +207,12 @@ namespace Tarsiege.Tests
             _player.transform.position = position;
             _controller = _player.AddComponent<CharacterController>();
             _probe = _player.AddComponent<GroundProbe>();
+            // MODERNIZED 2026-08-07. GroundProbe's queries are an INJECTED capability now, not
+            // the static physics scene. Bind the production offline implementor — the same one
+            // AttachmentDeterminismTests.cs:117 binds — never a hand-written double: a double
+            // would make the replica measure the double's arithmetic instead of the motor's,
+            // which is the exact failure `replica_fidelity` exists to catch.
+            _probe.BindWorldQuery(new OfflineWorldQuery());
             _energy = _player.AddComponent<EnergyPool>();
             _motor = _player.AddComponent<PlayerMotor>();
             _motor.ApplyArmor(armor);
@@ -301,16 +322,17 @@ namespace Tarsiege.Tests
                 Vector3 predicted = here + velocity * lookahead
                                     + Vector3.down * (0.5f * gravity * lookahead * lookahead);
 
-                RaycastHit nowHit;
-                RaycastHit aheadHit;
-                bool haveNow = GroundProbe.SampleGroundAt(here, NearCastUp, NearCastDown, out nowHit);
-                bool haveAhead = GroundProbe.SampleGroundAt(predicted, AheadCastUp, AheadCastDown, out aheadHit);
+                bool haveNow = GroundProbe.SampleGroundAt(
+                    _probe.World, _castHits, here, NearCastUp, NearCastDown, out SimQueryHit nowHit);
+                bool haveAhead = GroundProbe.SampleGroundAt(
+                    _probe.World, _castHits, predicted, AheadCastUp, AheadCastDown,
+                    out SimQueryHit aheadHit);
 
                 // Absent ground the gap is undefined, not zero — the Have* flags carry that,
                 // and every consumer checks them before reading a gap. Zero is used only so
                 // the artifact stays finite.
-                float gapNow = haveNow ? here.y - nowHit.point.y : 0f;
-                float gapAhead = haveAhead ? predicted.y - aheadHit.point.y : 0f;
+                float gapNow = haveNow ? here.y - nowHit.Point.Y : 0f;
+                float gapAhead = haveAhead ? predicted.y - aheadHit.Point.Y : 0f;
 
                 // PlayerMotor.cs:804-805
                 Vector3 n = _probe.Normal;
@@ -452,18 +474,22 @@ namespace Tarsiege.Tests
             foreach (float z in probes)
             {
                 float expected = CourseSurfaceY(z);
-                RaycastHit hit;
+                // A standalone query, NOT _probe.World: this gate runs BuildCourse() without
+                // BuildPlayer(), so there is no probe to borrow one from. Same production
+                // implementor either way — the gate asserts collider placement, and the
+                // world query is how it reaches the colliders.
                 bool hitGround = GroundProbe.SampleGroundAt(
-                    new Vector3(0f, expected, z), 5f, 50f, out hit);
+                    _geometryWorld, _castHits, new Vector3(0f, expected, z), 5f, 50f,
+                    out SimQueryHit hit);
 
                 Assert.IsTrue(hitGround, string.Format(CultureInfo.InvariantCulture,
                     "no collider under z = {0:F1}; the course has a hole there and a cast " +
                     "through it produces a no-ground detach that mimics a ballistic one", z));
-                Assert.AreEqual(expected, hit.point.y, 0.02f,
+                Assert.AreEqual(expected, hit.Point.Y, 0.02f,
                     string.Format(CultureInfo.InvariantCulture,
                         "collider surface at z = {0:F1} is {1:F3} m, analytic surface is " +
                         "{2:F3} m — StartPosition() is derived from the analytic form, so " +
-                        "they must agree", z, hit.point.y, expected));
+                        "they must agree", z, hit.Point.Y, expected));
             }
         }
 

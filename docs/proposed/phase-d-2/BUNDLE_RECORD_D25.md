@@ -435,3 +435,118 @@ matrices `FutureTicks = 8` is met or exceeded in most conditions and is *breache
 100 ms impairment in both (r1 p99 9 / max 10; r2 p99 10 / max 11, 2 745 refusals), so D-2's
 *"two ticks of margin"* is a clean-link property and not a matrix property. The double-digit
 excursions are real; the fifty-tick one is not.
+
+---
+
+## 8. THE LANE FIX (attempt 3, authorized) AND THE B2-2 EXPERIMENT
+
+Landed 2026-08-07 against `056c0af`, editor lease `claude-fable-multiplayer`. Surface
+`647e6a6d9e040bfd`, 397 lines — **zero atoms**.
+
+### 8.1 Client 1's 0/48 is FIXED: `0/48 → 47/48`, and `stationary_target_hits` is green
+
+The fix is **deferred verification**, because attempts 1 and 2 proved that no check taken before
+the body settles can be trusted: between the teleport and the first shot the muzzle moves
+−0.46 m in Y **and +0.22/+0.25 m in X/Z**, and it is the lateral drift that brings `Wall_7`'s edge
+into the lane.
+
+**Settled is asserted, not waited out** — a frame-count guess is the same class of error as the
+height guess. `AdvanceLaneVerification` requires the motor's own velocity under 0.05 m/s **and**
+under 2 mm of movement since the previous frame, for 3 consecutive frames: a body sliding at
+constant speed passes the first alone, a body at the top of a bounce passes the second alone.
+It runs every frame, not on the 0.25 s discovery beat, because every unverified frame is a frame
+the shooter may be firing down an unproven lane. `b1_combat_setup` is emitted **only after the
+lane is confirmed**, so the record says where the shooter actually stood and stays exactly one per
+client (the integrity check counts it).
+
+**Live, `Artifacts/d25c-lane/runs/clean-20-01`:**
+
+```
+t=35.52  ci1  clear=false  first=Wall_7          d=10.81   ← seen from the SETTLED pose
+t=35.63  ci1  clear=false  first=Wall_7          d=10.23   ← re-placed, bearing 30° also unusable
+t=35.77  ci1  clear=TRUE   first=Static Dummy 1  d=29.33   ← bearing 60°, lane confirmed
+b1_combat_setup ci1 standoff_yaw=60.0            (ci2 keeps standoff_yaw=0.0, unmoved)
+```
+
+| | before | after |
+|---|--:|--:|
+| client 1 shots / hits | 48 / **0** | 48 / **47** |
+| client 2 shots / hits | 48 / 48 | 48 / 48 |
+| `stationary_target_hits` | **FAIL** (0.5) | **PASS** (0.98958) |
+
+**All nine analyzer gates pass on this run**, `evaluated: true`, scenario integrity clean, and
+`commit_tolerated` = 1. The single missed round is the shot fired during the ~0.25 s the lane was
+still being verified; it is reported rather than excluded.
+
+The search is bearing-based (12 × 30°, original −Z **first**) rather than a corrected offset for
+Dummy 1: hard-coding would fit today's scene and rot the next time the forge moves a wall.
+`combat_lane_blocked` still fails the run loudly if no bearing is clear.
+
+### 8.2 B2-2 — the experiment RAN. Verdict: `primary_supported`, and **the quantum is ZERO**
+
+Artifacts: **`Artifacts/b2-2-run1/grid.json`**, **`Artifacts/b2-2-run2/grid.json`**
+(fixture path `Artifacts/multiplayer-b2-attachment-20260807/grid.json`, copied per run because the
+date-keyed path would otherwise overwrite). Schema `tarsiege.b2.attachment-grid.v1`, commit
+`056c0af7`, Unity `6000.5.3f1`. **9 of 9 tests, zero failed** — the count asserted, not assumed.
+
+**Three modernization defects had to be fixed before it would run, and none is a gate relaxation:**
+
+1. the package did not compile — `GroundProbe.SampleGroundAt` is a 6-arg injected-capability call
+   now (`OfflineWorldQuery` bound, `SimQueryHit`, caller-owned buffer), not the old 4-arg static;
+2. the geometry gate dereferenced `_probe.World` while building no player — it gets its own
+   `OfflineWorldQuery`;
+3. **`BuildCourse` never synced physics.** The gate PASSED in isolation and FAILED after the sweep
+   with *"no collider under z = −290.0"* — which reads as a hole in the course and is not one.
+   `Physics.SyncTransforms()` now runs inside `BuildCourse`, so no caller can forget it.
+
+**The pre-registered gates, in the order §7 says to read them:**
+
+| | | |
+|---|--:|---|
+| `tape.ballistic_detaches` | **2** (≥ 1) | the crest fires the branch under test — the sweep is not measuring a branch that never executed |
+| `replica_fidelity` | **1.0** | perfect, against a 0.90 floor — **`instrument_inadequate_replica_fidelity` is NOT this run's answer**, the open-loop half is measuring `PlayerMotor`'s branch |
+| `flip_causes_at_target_epsilon` | ballistic 0, jetting 0, grounded 0, no_ground 0 | there are no ε-induced flips to attribute |
+
+**The cells — 150 of them, 5 ε × 6 q × 5 h — are uniformly zero:**
+
+| ε | max attached_flip_count | max_position_delta_m | ticks_to_2 m | disagreements | bin-edge hazard | baseline mutations |
+|--:|--:|--:|--:|--:|--:|--:|
+| 1e-6 | 0 | 0.000004 | never | 0 | 0 | 0 |
+| 1e-5 | 0 | 0.000011 | never | 0 | 0 | 0 |
+| 1e-4 | 0 | 0.000103 | never | 0 | 0 | 0 |
+| **1e-3** | **0** | **0.001003** | never | 0 | 0 | 0 |
+| 1e-2 | 0 | 0.010002 | never | 0 | 0 | 0 |
+
+**READ THE VERDICT WITH ITS QUANTUM, NOT WITHOUT IT.** `recommendation.verdict` is
+`primary_supported` — but `quantum = 0`, `hysteresis = 0`, `band_width_m = 0`. The objective is
+`min(quantum/2 + hysteresis)` and the identity candidate is admissible, so the winner is *no
+quantization at all*. This is README §7 item 4's first bullet, the outcome it calls **"the cheapest
+possible answer for D-3"**: the attachment branch is already robust across four decades of ε, the
+two runs never separate further than the perturbation itself (1.0003 × ε), and 2 m is never
+approached.
+
+**D-3's consequence, stated plainly so nobody builds a no-op:** the attachment mitigation is
+**not needed**, and D-3 should skip it with this measurement behind the decision rather than apply
+a quantum of 0 to `SimulationConfig`. It also does **not** block D-3's tuning — the blocking
+outcome would have been `instrument_inadequate_replica_fidelity`, and fidelity came back 1.0.
+
+**Repeatability — two runs, same decision, and stronger than required:** every substantive field is
+**byte-identical** across the two artifacts; `utc_date` is the only key that differs
+(`17:11:07Z` vs `17:12:18Z`). `cells`, `tape`, `replica_fidelity`, `flip_causes` and
+`recommendation` all compare equal.
+
+**Floors did not move.** `ReplicaFidelityFloor` 0.90, hard floor 0.50, `TargetEpsilonMetres` 1e-3,
+`CoherenceRadiusMetres` 0.25, `HardCorrectionMetres` 2.0 — as pre-registered in §11.5 of the
+package README before the run, and emitted verbatim into `grid.json.preregistration`.
+
+### 8.3 Gates
+
+| Gate | Verdict |
+|---|---|
+| surface | **`647e6a6d9e040bfd`, 397 lines — zero atoms** |
+| A2 | **all eight ZERO**, and A2-008 run against a real evidence log (not SKIP) |
+| Roslyn ratchet | same 2 inherited findings (PlayerAvatar, SkyDirector), **no third** |
+| EditMode | 652 / 621 / **30** — unchanged |
+| PlayMode | **65** / 62 / 3 — +9 B2-2 tests, all passing; `MovementTests`, `ArmorTierTests`, `FixedStepEquivalenceTests`, `AttachmentDeterminismTests` unmoved |
+| reddiff | REGRESSED on the **same 7 inherited user-WIP rows** — unchanged since D-1, reported never blessed |
+| registry / tsv lint / status drift | 47 codes, 49 events, clean, current |
