@@ -189,22 +189,43 @@ namespace Tarsiege.Tests.Simulation
         /// <summary>
         /// Every place in shipping code that names an authority VALUE, with comments
         /// stripped. This is the half reflection cannot see: which literal a call site
-        /// SUPPLIES. Today exactly one composition site supplies one —
-        /// <c>SandboxSimulationSessionInstaller</c>'s <c>Server</c> — and every other
-        /// occurrence is a switch arm or a comparison. M2's client composition will
+        /// SUPPLIES.
+        ///
+        /// <para><b>MOVED BY D-3b M2, deliberately and under review.</b> At M1 exactly
+        /// one composition site supplied a literal — <c>SandboxSimulationSessionInstaller</c>'s
+        /// <c>Server</c> — and M1's own note said <i>"M2's client composition will
         /// legitimately move this table; moving it under review is the mechanism, and
-        /// moving it silently is what this pin prevents.
+        /// moving it silently is what this pin prevents."</i> This is that move, and it
+        /// is stated rather than absorbed. Three rows changed and each is a decision:</para>
+        /// <list type="bullet">
+        /// <item><description><c>SandboxSimulationSessionInstaller|PredictingOwner|3</c>
+        /// — NEW. The §C11 role→authority mapping (<c>AuthorityForRole</c>), the
+        /// dispatch in <c>Start</c>, and the client composition itself
+        /// (<c>InstallPredictingOwner</c>). This is the second authority value ever
+        /// supplied by a composition, and it is supplied for the one role §C11 marks ✅.</description></item>
+        /// <item><description><c>SandboxSimulationSessionInstaller|Server|1</c> —
+        /// unchanged in COUNT and moved in kind: <c>Start</c> no longer names Server
+        /// directly, and <c>AuthorityForRole</c>'s fail-closed default now does.</description></item>
+        /// <item><description><c>SimulationHostBootstrap|PredictingOwner|3</c> — was 1
+        /// (the collider-class switch arm). M2 adds two comparisons, both stand-downs
+        /// rather than grants: <c>RegisterAvatar</c> registers a client's avatar for
+        /// query resolvability without driving it, and <c>AdoptOfflineAvatars</c> adopts
+        /// nothing on a predicting session (§C15.3).</description></item>
+        /// </list>
+        /// <para>Nothing was removed and no row was weakened — the table still fails on
+        /// any literal that appears, moves or vanishes without a milestone saying so.</para>
         /// </summary>
         static readonly string[] ExpectedAuthorityLiterals =
         {
             "Assets/Scripts/Networking/Simulation/PooledEntityLifecycleBackend.cs|PredictingOwner|1",
             "Assets/Scripts/Networking/Simulation/PooledEntityLifecycleBackend.cs|Server|1",
+            "Assets/Scripts/Networking/Simulation/SandboxSimulationSessionInstaller.cs|PredictingOwner|3",
             "Assets/Scripts/Networking/Simulation/SandboxSimulationSessionInstaller.cs|Server|1",
             "Assets/Scripts/Runtime/Presentation/CommitAdapterSystem.cs|Server|2",
             "Assets/Scripts/Runtime/Simulation/DamageEgressSystems.cs|Server|3",
             "Assets/Scripts/Runtime/Simulation/OwnerPredictionPathGuard.cs|PredictingOwner|2",
             "Assets/Scripts/Runtime/Simulation/OwnerPredictionPathGuard.cs|Server|1",
-            "Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs|PredictingOwner|1",
+            "Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs|PredictingOwner|3",
             "Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs|Server|1"
         };
 
@@ -236,16 +257,41 @@ namespace Tarsiege.Tests.Simulation
                 "a SimulationAuthority literal appeared, moved or vanished in shipping " +
                 "code. Found:\n  " + string.Join("\n  ", literals.ToArray()));
 
-            // (c) And the property those two tables exist to protect: the ONLY
-            // composition that supplies a literal today supplies Server, and Server is
-            // ❌ for prediction. Stated over the whole enum so it is total rather than
-            // a spot check.
+            // (c) And the property those two tables exist to protect. THE NAME OF THIS
+            // TEST DATES FROM M1, when Server was the only literal any composition
+            // supplied; D-3b M2 added the client composition, which supplies
+            // PredictingOwner. The pre-declared name is kept — renaming an acceptance
+            // test churns the ledger it is named in — and this paragraph is the
+            // correction rather than a silent drift.
+            //
+            // The invariant that actually matters survives the change and is stated over
+            // the whole enum, so it is total rather than a spot check: exactly one
+            // authority may carry a prediction path, and it is the one the client
+            // composition supplies.
             foreach (SimulationAuthority authority in
                      (SimulationAuthority[])Enum.GetValues(typeof(SimulationAuthority)))
                 Assert.That(
                     OwnerPredictionPathGuard.MayCarryPredictionPath(authority),
                     Is.EqualTo(authority == SimulationAuthority.PredictingOwner),
                     "§C11's Predicts column is ✅ for exactly one role");
+
+            // (d) The composition side of the same fact, so the two tables above cannot
+            // both be updated into agreement with a wrong tree: every process role that
+            // OWNS the simulation composes an authority §C11 marks ❌, and only the pure
+            // client composes the ✅ one.
+            foreach (Tarsiege.Networking.LaunchRole role in
+                     (Tarsiege.Networking.LaunchRole[])Enum.GetValues(
+                         typeof(Tarsiege.Networking.LaunchRole)))
+            {
+                SimulationAuthority composed =
+                    Tarsiege.Networking.SandboxSimulationSessionInstaller
+                        .AuthorityForRole(role);
+                Assert.That(
+                    OwnerPredictionPathGuard.MayCarryPredictionPath(composed),
+                    Is.EqualTo(role == Tarsiege.Networking.LaunchRole.Client),
+                    "role " + role + " composes " + composed + ", which disagrees with " +
+                    "§C11's Predicts column for that role");
+            }
         }
 
         // ------------------------------------------------------------------ marker

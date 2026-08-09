@@ -178,6 +178,19 @@ namespace Tarsiege
         /// than assumed.
         /// </summary>
         public int RegisteredPredictionPathCount => _registeredPredictionPaths;
+
+        /// <summary>
+        /// D-3b M2. The collider classes this session's world query may RESOLVE, chosen
+        /// from the authority at bind (<c>ServerAll</c> for
+        /// <see cref="SimulationAuthority.Server"/>, <c>PredictorDefault</c> for
+        /// <see cref="SimulationAuthority.PredictingOwner"/>). Exposed so the client
+        /// composition's class selection is asserted rather than assumed — it was
+        /// written into the bind switch long before anything exercised it.
+        /// <see cref="SimColliderClassMask.None"/> before a bind, which is not a legal
+        /// query mask and therefore cannot be mistaken for one.
+        /// </summary>
+        public SimColliderClassMask IncludedColliderClasses =>
+            _sessionBound ? _includedColliderClasses : SimColliderClassMask.None;
         public SimulationHost Host => _host;
         public SimCommandQueue Commands => _commands;
         public RuntimeSimDiagnostics Diagnostics => _diagnostics;
@@ -811,6 +824,42 @@ namespace Tarsiege
             RegisterAvatarColliders(entity, avatar);
             BindPackLifecycle(entity, avatar);
             BindHealthIdentity(entity, avatar.health);
+
+            // D-3b M2. REGISTRATION SCOPE vs SIMULATION SCOPE — the distinction
+            // SandboxSimulationSessionInstaller's own layer-mask doc already draws:
+            // "registering more than any query asks for is free; registering less than a
+            // query can return is FATAL." Everything above is registration — collider
+            // identity, health identity, the probe's world binding — and a PredictingOwner
+            // session needs all of it, because its world query resolves through the same
+            // registry and an unattributable collider is a SimWorldQueryException, not a
+            // miss. That gap is not hypothetical: it is the 66 587-exception splash fatal
+            // recorded at RegisterAvatarColliders.
+            //
+            // Everything BELOW is simulation, and a client session takes none of it at M2:
+            //
+            //   _applier   — command routing. A client sends its commands to the
+            //                authority; nothing enqueues locally until M3's controller
+            //                does, and routing without a predictor routes nowhere.
+            //   _actors    — the movement integrator. Driving it here would be prediction
+            //                without a correction path, which is the mirror image of the
+            //                §C11 violation the host guard refuses: simulate, never
+            //                reconcile. M3 registers the owner's motor together with the
+            //                OwnerPredictionController that corrects it.
+            //   _gameplay  — energy, packs and WEAPONS. AvatarGameplaySystem calls
+            //                WeaponController.StepWeaponsAndActions unconditionally, and
+            //                the owning client mirrors the server's loadout for
+            //                presentation (R24), so a registered client gameplay actor
+            //                would FIRE locally — spawning projectiles into a session
+            //                whose lifecycle capability is the C1Unavailable placeholder,
+            //                on top of the server's own replicated shot.
+            //
+            // §C15.3 is the outer bound: D-3b predicts the owner's own avatar and nothing
+            // else, so remote proxies must never reach the sets below either. Returning
+            // true is not a courtesy — the avatar IS registered with this session, and
+            // NetworkPlayerOwnership treats false as a hard failure.
+            if (_sessionAuthority == SimulationAuthority.PredictingOwner)
+                return true;
+
             bool routed = _applier.Register(entity, avatar);
             bool driven = _actors.Add(entity, avatar.motor);
             bool gameplay = _gameplayActors.Register(entity, avatar);
@@ -1186,6 +1235,17 @@ namespace Tarsiege
 
         void AdoptOfflineAvatars()
         {
+            // D-3b M2. A PredictingOwner session NEVER adopts. Adoption reaches past
+            // RegisterAvatar straight into the applier, the motor actors and the gameplay
+            // actors, so the §C15.3 bound stated there — D-3b predicts the owner's own
+            // avatar and nothing else — has to be restated at this second door or it is
+            // only half a rule. In a real client process the role check below already
+            // stands the loop down (a client is LaunchRole.Client, not None); this line
+            // is what makes that a property of the AUTHORITY rather than a coincidence of
+            // the launch argument, and it is what a Role==None harness composing a
+            // predicting session depends on.
+            if (_sessionAuthority == SimulationAuthority.PredictingOwner) return;
+
             if (Networking.LaunchConfigProvider.Current.Role !=
                 Networking.LaunchRole.None)
                 return;

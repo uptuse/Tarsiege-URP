@@ -87,23 +87,27 @@ namespace Tarsiege.Networking
         /// </summary>
         void Start()
         {
-            // WHO COMPOSES AN AUTHORITATIVE SESSION: every process that OWNS the
-            // simulation — the offline sandbox, a listen host, and a dedicated server.
-            // Only a pure client is excluded, because a predicting client's session is
-            // PredictingOwner authority with rollback, which is B2/C5 work and must not
-            // be faked here as a second server.
+            // WHO COMPOSES A SESSION, AND AS WHAT: every process composes one, and the
+            // AUTHORITY is what differs. Every process that OWNS the simulation — the
+            // offline sandbox, a listen host, a dedicated server — composes
+            // SimulationAuthority.Server; a pure client composes
+            // SimulationAuthority.PredictingOwner. AuthorityForRole is that mapping,
+            // pure and total, so §C11's Predicts column is a fact of the code.
             //
             // This was originally offline-only, and the two-process smoke found the
             // consequence immediately: a launched server bound nothing, so every one of
             // the client's 1426 commands came back `simulation_host_unavailable`
             // (Artifacts/multiplayer-smoke, 2026-08-05). "The network path binds
             // elsewhere" was true of nowhere.
+            //
+            // D-3b M2 ENDS THE `client_role` REFUSAL. It stood here with the reason "a
+            // predicting client's session is PredictingOwner authority with rollback …
+            // and must not be faked here as a second server", and the reason is kept
+            // rather than discarded: composing PredictingOwner is the OPPOSITE of faking
+            // a server. The refusal's measured consequence was that a pure client bound
+            // nothing at all, so NetworkPlayerOwnership found no host, switched the motor
+            // off and logged an error — and prediction had no pipeline to hook into.
             LaunchRole role = LaunchConfigProvider.Current.Role;
-            if (role == LaunchRole.Client)
-            {
-                LastRefusal = "client_role";
-                return;
-            }
             if (SimulationHostBootstrap.Instance != null)
             {
                 LastRefusal = "already_composed";
@@ -123,9 +127,33 @@ namespace Tarsiege.Networking
                 return;
             }
 
-            Bootstrap = Install(SimulationAuthority.Server, matchSeed);
+            SimulationAuthority authority = AuthorityForRole(role);
+            Bootstrap = authority == SimulationAuthority.PredictingOwner
+                ? InstallPredictingOwner(matchSeed)
+                : Install(authority, matchSeed);
             LastRefusal = null;
         }
+
+        /// <summary>
+        /// D-3b M2 — the §C11 role→authority mapping, stated as a pure function so it
+        /// can be asserted TOTALLY over <see cref="LaunchRole"/> instead of being
+        /// inferred from a branch inside <see cref="Start"/>.
+        ///
+        /// <para>§C11's Predicts column is ✅ for exactly one role — the owning client —
+        /// and this process spells that
+        /// <see cref="SimulationAuthority.PredictingOwner"/>. Every other role OWNS the
+        /// simulation: the offline sandbox, a listen host and a dedicated server all
+        /// compose as <see cref="SimulationAuthority.Server"/>, which §C11 marks ❌.</para>
+        ///
+        /// <para>The mapping is deliberately TOTAL and fails closed — a role added later
+        /// maps to <c>Server</c>, the authority for which the host-never-predicts guard
+        /// refuses a prediction path, so a new role cannot acquire prediction by being
+        /// forgotten here. It has to be granted on purpose, under review.</para>
+        /// </summary>
+        public static SimulationAuthority AuthorityForRole(LaunchRole role) =>
+            role == LaunchRole.Client
+                ? SimulationAuthority.PredictingOwner
+                : SimulationAuthority.Server;
 
         void OnDestroy()
         {
@@ -203,6 +231,102 @@ namespace Tarsiege.Networking
                 authority,
                 SimulationExecutionMode.Live,
                 capabilities);
+            return bootstrap;
+        }
+
+        /// <summary>
+        /// D-3b M2 — THE CLIENT-SIDE SESSION. Static for the same reason
+        /// <see cref="Install"/> is: a test drives the exact shipping path without a
+        /// scene object of its own.
+        ///
+        /// <para><b>WHAT IT COMPOSES — five systems, and the OMISSION is the design.</b>
+        /// It binds through the FOUR-argument
+        /// <see cref="SimulationHostBootstrap.BindSession(SimulationContentManifest,
+        /// ulong, SimulationAuthority, SimulationExecutionMode)"/> overload, so the
+        /// registered set is exactly command ingest, both movement substeps, avatar
+        /// gameplay and projectiles — the systems that advance an avatar. The C4
+        /// event/lifecycle block (<c>DamageEgressWindowSystem</c>,
+        /// <c>DeathStateCommitSystem</c>, the cue pump, <c>CommitAdapterSystem</c>,
+        /// <c>DespawnExecutionSystem</c>) registers only for a capability-carrying
+        /// session and is therefore ABSENT here, on two grounds:</para>
+        /// <list type="bullet">
+        /// <item><description><b>Every one of them is a Server-authority mechanism.</b>
+        /// <c>DamageEgressSystems</c> returns early unless
+        /// <c>context.Authority == SimulationAuthority.Server</c>, and the commit
+        /// adapter's handlers are the authority's. Composing them on a client would add
+        /// systems that do nothing while reading as if they did — the shape of a
+        /// mechanism that "looks live and drops kills".</description></item>
+        /// <item><description><b>A client has no committed-event INGRESS.</b> The
+        /// <c>ConfirmationFrontier</c> is advanced by the transport ON THE AUTHORITY; a
+        /// commit adapter draining a log nothing records into is not a partial feature,
+        /// it is a false one. Committed effects reaching a client is D-6's snapshot
+        /// channel (§C15.3), not D-3b's.</description></item>
+        /// </list>
+        /// <para>The <c>C1Unavailable*</c> lifecycle/event placeholders the 4-argument
+        /// overload installs THROW on first use, and that is the property this
+        /// composition wants rather than a gap it tolerates (§C9 fail-closed): a client
+        /// that tried to spawn or commit authoritatively must fail loudly instead of
+        /// absorbing the work. Nothing in the five registered systems reaches them —
+        /// they take commands, motors, energy, packs and projectile lists, never
+        /// <c>context.Events</c> or <c>context.Lifecycle</c>.</para>
+        ///
+        /// <para><b>The execution mode is <see cref="SimulationExecutionMode.Prediction"/>,
+        /// FIXED for the session's lifetime</b> (OQ-B4). <c>BindSessionCore</c> takes one
+        /// mode per session and the ruling keeps it that way: a per-tick rollback rides
+        /// the existing <c>context.IsReplay</c> seam rather than widening
+        /// <c>SimContext</c>'s capability set or the
+        /// <see cref="SimulationExecutionMode"/> enum, either of which would be a
+        /// protocol atom in a bundle that pre-declares ZERO. No member is spent —
+        /// <c>Prediction</c> has existed since the enum was written.</para>
+        ///
+        /// <para><b>It registers NO prediction path.</b> M2 composes; M3's
+        /// <c>OwnerPredictionController</c> predicts. Every registration — this
+        /// composition's own systems and anything a later milestone adds through
+        /// <c>SimulationHostBootstrap.RegisterSessionSystem</c> — passes the §C11
+        /// host-never-predicts guard, which is permissive ONLY for
+        /// <c>PredictingOwner</c>. That is what makes this authority load-bearing rather
+        /// than decorative: the same composition miscomposed as <c>Server</c> refuses a
+        /// prediction path BY NAME (<c>HostNeverPredictsException</c>).</para>
+        ///
+        /// <para><b>The manifest, the mask, the map claim and the seed are the SERVER'S.</b>
+        /// Same <see cref="CanonicalManifestSource"/> build, same
+        /// <see cref="SimulationQueryLayerMask"/>, same
+        /// <c>RequireMapColliderRevisionMatch</c>, same seed. A client that hashed a
+        /// different map or seeded a different RNG than the authority is exactly the
+        /// §C8 desync the manifest exists to prevent, and §C15.1's "one integrator" is a
+        /// claim about the same content on both sides, not just the same code.</para>
+        ///
+        /// <para><b>Collider classes come out as
+        /// <c>SimColliderClassMask.PredictorDefault</c></b> — written into
+        /// <c>BindSessionCore</c>'s authority switch long before anything exercised it,
+        /// and exercised for the first time here. The client's queries therefore resolve
+        /// static level, remote authoritative proxies and deterministic dynamics, and
+        /// filter out <c>ServerOnlyDynamic</c>.</para>
+        ///
+        /// <para><b>No <c>NetworkManager</c> is required.</b> The server path needs one
+        /// for the lifecycle backend's content catalog; this composition installs no
+        /// backend and so asks for nothing it does not use. <see cref="Start"/> still
+        /// requires one before dispatching, because a client process without a
+        /// <c>NetworkManager</c> was never going to connect either.</para>
+        ///
+        /// <para>Zero protocol atoms: no const, no enum member, no governed field, and
+        /// nothing under <c>Assets/Scripts/Simulation/</c> is touched.</para>
+        /// </summary>
+        public static SimulationHostBootstrap InstallPredictingOwner(ulong matchSeed)
+        {
+            SimulationContentManifest manifest = CanonicalManifestSource.Build();
+
+            var hostObject = new GameObject("SimulationHost");
+            SimulationHostBootstrap bootstrap =
+                hostObject.AddComponent<SimulationHostBootstrap>();
+            bootstrap.ConfigureWorldQueries(
+                DistanceQuantumMillimetres, SimulationQueryLayerMask);
+            bootstrap.RequireMapColliderRevisionMatch();
+            bootstrap.BindSession(
+                manifest,
+                matchSeed,
+                SimulationAuthority.PredictingOwner,
+                SimulationExecutionMode.Prediction);
             return bootstrap;
         }
     }

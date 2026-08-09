@@ -32,9 +32,15 @@ M5 eviction (window 32 provisional, OQ-B8) → M6 preregistered matrix (envelope
 pending B2-3, OQ-B10) → M7 instrument residue (OQ-B9 site-then-schema). **M0+M1 LANDED
 2026-08-09**: guard live at every registration seam (`RegisterGuarded`, fail-closed on
 unbound authority), C-B1's planted red proven with discrimination, zero atoms measured.
-M3's seam constraint, discovered by the planted red: `RegisterSessionSystem` is usable only
-in the bind→first-`Update` window (pipeline seals on first `Advance`). NEXT: **M2** (client
-`PredictingOwner` composition — no new enum member, OQ-B4 stop stands).
+**M2 LANDED 2026-08-09** (one honest refusal en route — editor wedged by an execute_code
+reload-lock leak, recovered; then a fixture fix that also caught frame≠tick): the first
+`PredictingOwner` session binds and ticks; C4 event block omitted with argument; avatar
+registration stands down to query-resolvability on clients (§C15.3). NEXT: **M3**
+(`OwnerPredictionController` — Runtime/Simulation + §C16 enqueue in the RPC; depth-1
+latest-wins queue OQ-B6; correction defines the counter OQ-B5, `MovementDivergence` must not
+read `SimulationTick`; `SimContextFactory` needs a zero-atom `Create(tick, mode)` overload in
+SimulationUnity for replay ticks — OQ-B4's stop does NOT fire; `RegisterSessionSystem` only
+in the bind→first-`Update` window; the marker pin flips to exactly-one-implementor).
 Resume from the CHARTER (R25–R27bis) + BUNDLE_PLAN + ledger. Executors: Opus; reviews:
 frontier seat. Branch `claude/hud-playtest-fixes`. Do not switch branches.
 
