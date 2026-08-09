@@ -18,11 +18,14 @@ to clear** (Version 9 unbumped; two golden rows unappended — the gate prints t
 schema `95faff30eb71c74f`); A2-007 CLEAN. Candidate goldens staged in
 `Artifacts/protocol-goldens/` (12 rows); `D3CorrectionGoldenVectorTests` self-ignores until
 M6 appends. **MH LANDED**: divergence harness measured zero divergence over 3600 ticks (no
-threshold claimed — §C10), evidence precondition DISCHARGED; result doc FROZEN
-(`docs/MULTIPLAYER_C_DIVERGENCE_RESULT.md`). NEXT: **M6 only** — author
-`Tools/session/apply-v10-history.sh` to the amended §7.3 template → delegated user keystroke;
-no executor runs it. After M6, D-3a closes; D-3b (activation: OwnerPredictionController,
-§C11 host-never-predicts FIRST test, preregistered matrix) is a SEPARATE bundle, not begun.
+threshold claimed — §C10), evidence precondition DISCHARGED; result doc FROZEN.
+**M6 STAGED**: `Tools/session/apply-v10-history.sh` authored, reviewed, `--check` = ready
+(pre `18c84e9edc19dcb7` → post `c84c03cf571ad49e`, A2-006 3→0, base `844d7df`).
+NEXT IS THE USER'S KEYSTROKE, nothing else: `bash Tools/session/apply-v10-history.sh --check`
+then without `--check`, then `D3CorrectionGoldenVectorTests` must report **5/5 live green**
+(0 or 5-skipped = still self-ignoring = the transaction failed). No executor runs the script.
+D-3a closes on that run; D-3b (activation: OwnerPredictionController, §C11
+host-never-predicts FIRST test, preregistered matrix) is a SEPARATE bundle, not begun.
 Resume from the CHARTER (R25–R27bis) + BUNDLE_PLAN + ledger. Executors: Opus; reviews:
 frontier seat. Branch `claude/hud-playtest-fixes`. Do not switch branches.
 
