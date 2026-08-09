@@ -42,6 +42,19 @@ namespace Tarsiege
     /// <summary>
     /// Drains confirmed layer-3 events exactly once at CommitConfirmedEffects.
     /// Server ticks confirm themselves; predicting peers use the injected acknowledgement frontier.
+    ///
+    /// <para><b>D-3 M4 made the first sentence true (C-D3-2).</b> Until then this doc claimed
+    /// self-confirmation and the code only computed it LOCALLY — <c>acknowledged</c> was
+    /// derived per tick and never written back — so <see cref="ConfirmationFrontier"/> sat at
+    /// its <c>ResetTo(0)</c> baseline forever in an offline server session. Nothing in the
+    /// tree ever called <see cref="ConfirmationFrontier.AdvanceTo"/>. Every other reader of
+    /// the frontier therefore read 0, and <c>DeathStateCommitSystem</c>'s despawn commit —
+    /// which refuses <c>death.ahead_of_frontier</c> for any death later than the frontier —
+    /// could never fire: measured <c>deathTick=9 commitTick=0 committed=0</c>. The doc and
+    /// the tree disagreed and the tree won silently. Now the server writes the frontier it
+    /// already computed, and <c>frontier-0-is-unusable</c> STAYS the reader-side discipline:
+    /// self-confirmation makes 0 rare, not impossible, and a reader that starts treating 0
+    /// as tick zero re-opens the same hole from the other side.</para>
     /// </summary>
     public sealed class CommitAdapterSystem : ISimSystem
     {
@@ -51,6 +64,21 @@ namespace Tarsiege
         readonly CommittedEventLog _log;
         [SimField(SimFieldClass.Presentation)]
         readonly IConfirmationFrontier _frontier;
+
+        /// <summary>
+        /// The same frontier, when it is one this system may WRITE (C-D3-2/C-D3-8).
+        ///
+        /// <para><see cref="IConfirmationFrontier"/> is deliberately read-only:
+        /// <see cref="ConfirmationFrontier.AdvanceTo"/> is not on it, so no reader — least of
+        /// all a predicting client's — can advance an acknowledgement it did not receive. A
+        /// server session's frontier IS a concrete <see cref="ConfirmationFrontier"/> (there
+        /// is one construction site, <c>SimulationSessionCapabilities</c>), so the cast
+        /// succeeds exactly where self-confirmation is legitimate and yields null everywhere
+        /// else — a transport-fed or test-fake frontier is simply never written.</para>
+        /// </summary>
+        [SimField(SimFieldClass.Presentation)]
+        readonly ConfirmationFrontier _selfConfirming;
+
         [SimField(SimFieldClass.Presentation)]
         readonly ICommittedEventHandler[] _handlers;
 
@@ -65,6 +93,7 @@ namespace Tarsiege
         {
             _log = log ?? throw new ArgumentNullException(nameof(log));
             _frontier = frontier ?? throw new ArgumentNullException(nameof(frontier));
+            _selfConfirming = frontier as ConfirmationFrontier;
             if (handlers == null) throw new ArgumentNullException(nameof(handlers));
 
             _handlers = new ICommittedEventHandler[handlers.Length];
@@ -128,6 +157,23 @@ namespace Tarsiege
                                 : code);
                 }
             }
+
+            // SELF-CONFIRMATION (C-D3-2), and it happens HERE — after the drain — because
+            // "this tick is confirmed" and "this tick's committed effects have been applied"
+            // are the same claim. A handler that threw above leaves the frontier where it
+            // was, which is the fail-closed answer: an unapplied tick has not been confirmed.
+            //
+            // Server only. A predicting peer's frontier is fed by the transport and by
+            // nothing else — advancing it locally would let a client commit its own
+            // despawns, a server-authority violation dressed as a convenience (C-D3-8).
+            //
+            // Guarded rather than unconditional: AdvanceTo THROWS on a non-monotonic input,
+            // and the frontier is one of the few places where "refuse to move backwards"
+            // must not become "latch fatal because the tick did".
+            if (_selfConfirming != null &&
+                context.Authority == SimulationAuthority.Server &&
+                acknowledged > _selfConfirming.LastAcknowledgedTick)
+                _selfConfirming.AdvanceTo(acknowledged);
         }
 
         ICommittedEventHandler FindHandler(ushort eventType)

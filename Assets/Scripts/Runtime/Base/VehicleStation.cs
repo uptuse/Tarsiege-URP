@@ -29,7 +29,13 @@ namespace Tarsiege
         PoweredObject _powered;
         RepairableSwitch _switch;
         GameObject _liveVehicle;
-        bool _hadLiveVehicle;      // arms the respawn timer on the live→dead transition
+
+        /// <summary>
+        /// D-3 M4 `[C-D3-3]`: the tracked vehicle's <see cref="Health"/>, held so this
+        /// station can be TOLD when its charge is removed instead of noticing afterwards.
+        /// </summary>
+        Health _liveVehicleHealth;
+
         int _respawnTicksLeft = -1; // -1 idle; >0 counting down to a respawn
 
         public bool IsPoweredNow => _powered == null || _powered.IsPowered;
@@ -68,23 +74,56 @@ namespace Tarsiege
                 float sqr = (root.transform.position - transform.position).sqrMagnitude;
                 if (sqr < bestSqr) { bestSqr = sqr; best = root; }
             }
-            if (best != null)
-            {
-                _liveVehicle = best.gameObject;
-                _hadLiveVehicle = true;
-            }
+            if (best != null) TrackLiveVehicle(best.gameObject);
+        }
+
+        /// <summary>
+        /// D-3 M4 `[C-D3-3]` — THE STATION STOPS INFERRING DEATH FROM OBJECT DESTRUCTION.
+        ///
+        /// <para>Until M4 this component armed its timer on <c>_hadLiveVehicle &amp;&amp;
+        /// _liveVehicle == null</c>: it depended on the Unity object ACTUALLY BEING DESTROYED
+        /// inside <c>Health.ApplyDamage</c>, which is the line F17 deletes. It now subscribes
+        /// to <see cref="Health.DespawnExecuted"/>, raised at the single removal site by the
+        /// code that performs the removal — on the authority's committed-despawn path and on
+        /// the ungoverned immediate path alike. That is what "no longer infers death from
+        /// object destruction" costs; swapping one polled predicate for another would have
+        /// been the same defect with a new predicate.</para>
+        /// </summary>
+        void TrackLiveVehicle(GameObject vehicle)
+        {
+            if (_liveVehicleHealth != null)
+                _liveVehicleHealth.DespawnExecuted -= OnLiveVehicleDespawned;
+
+            _liveVehicle = vehicle;
+            _liveVehicleHealth = vehicle != null ? vehicle.GetComponent<Health>() : null;
+
+            if (_liveVehicleHealth != null)
+                _liveVehicleHealth.DespawnExecuted += OnLiveVehicleDespawned;
+        }
+
+        void OnLiveVehicleDespawned(Health health)
+        {
+            // Ignore a notification for something this station no longer owns: SpawnVehicle
+            // replaces its vehicle by destroying the old one, and that removal must not arm
+            // a timer for a charge the station just replaced on purpose.
+            if (health == null || !ReferenceEquals(health, _liveVehicleHealth)) return;
+
+            health.DespawnExecuted -= OnLiveVehicleDespawned;
+            _liveVehicle = null;
+            _liveVehicleHealth = null;
+
+            if (!string.IsNullOrEmpty(defaultVehicleId))
+                _respawnTicksLeft = Mathf.Max(1, Mathf.RoundToInt(respawnSeconds * TickRate));
+        }
+
+        void OnDestroy()
+        {
+            if (_liveVehicleHealth != null)
+                _liveVehicleHealth.DespawnExecuted -= OnLiveVehicleDespawned;
         }
 
         void FixedUpdate()
         {
-            // Live→dead transition: arm the respawn timer.
-            if (_hadLiveVehicle && _liveVehicle == null)
-            {
-                _hadLiveVehicle = false;
-                if (!string.IsNullOrEmpty(defaultVehicleId))
-                    _respawnTicksLeft = Mathf.Max(1, Mathf.RoundToInt(respawnSeconds * TickRate));
-            }
-
             if (_respawnTicksLeft <= 0) return;
             _respawnTicksLeft--;
             if (_respawnTicksLeft != 0) return;
@@ -123,8 +162,7 @@ namespace Tarsiege
         /// </summary>
         public void ForgetLiveVehicle()
         {
-            _liveVehicle = null;
-            _hadLiveVehicle = false;
+            TrackLiveVehicle(null);
             _respawnTicksLeft = -1;
             // The reset restores scene vehicles before stations are told to forget, so
             // re-adopting here keeps the respawn watch alive across match restarts.
@@ -195,7 +233,14 @@ namespace Tarsiege
             }
 
             if (_liveVehicle != null)
-                Destroy(_liveVehicle);
+            {
+                // Stop listening BEFORE the removal: this is the station replacing its own
+                // charge on purpose, not the charge dying, and a notification from it must
+                // not arm a respawn timer for the vehicle being replaced.
+                GameObject previous = _liveVehicle;
+                TrackLiveVehicle(null);
+                Destroy(previous);
+            }
 
             Vector3 pos;
             Quaternion rot;
@@ -210,14 +255,30 @@ namespace Tarsiege
                 rot = transform.rotation;
             }
 
-            _liveVehicle = Instantiate(prefab, pos, rot);
-            _hadLiveVehicle = true;
+            GameObject spawned = Instantiate(prefab, pos, rot);
             _respawnTicksLeft = -1;
 
-            foreach (var h in _liveVehicle.GetComponentsInChildren<Health>())
+            foreach (var h in spawned.GetComponentsInChildren<Health>())
                 h.team = team;
-            foreach (var t in _liveVehicle.GetComponentsInChildren<TargetableEntity>())
+            foreach (var t in spawned.GetComponentsInChildren<TargetableEntity>())
                 t.team = team;
+
+            // D-3 M4 `[C-D3-3]` — THE REGISTRATION DOOR, and the reason it is called before
+            // the station starts tracking. An Instantiate'd vehicle used to enter no service
+            // at all: no entity id, no collider identity, invisible to the death→commit→
+            // despawn discipline, and one splash sweep away from a latched
+            // SimWorldQueryException. The door gives it a simulation-spawned id (bit 50) and
+            // registers its colliders, so the SIMULATION governs it. When there is no
+            // session to register into the door returns default and the vehicle keeps the
+            // pre-M4 ungoverned lifetime — the station's timer still arms, because
+            // DespawnExecuted is raised on both removal branches.
+            if (SimulationHostBootstrap.Instance != null)
+                SimulationHostBootstrap.Instance.RegisterRuntimeSpawnedEntity(
+                    spawned, gameObject);
+
+            // Tracked LAST, after teams and identity are set: the subscription is what this
+            // station's respawn depends on, and it must attach to a finished object.
+            TrackLiveVehicle(spawned);
 
             GameEvents.Notify($"{def.displayName} ready");
         }

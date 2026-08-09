@@ -19,6 +19,18 @@ namespace Tarsiege.Tests
     /// <c>Object.Destroy</c>, which does not land until the end of the frame, so the
     /// dead→respawned transition is not observable in an EditMode test.
     ///
+    /// <b>D-3 M4 — what these fixtures now cover, and what they deliberately do not.</b>
+    /// The station no longer infers death from <c>_liveVehicle == null</c>: it subscribes to
+    /// <see cref="Health.DespawnExecuted"/>, raised at the single removal site by whichever
+    /// branch performs the removal `[C-D3-3]`. The vehicles below are UNBOUND — no session,
+    /// no entity id — so they exercise the ungoverned branch, which is not a fixture
+    /// shortcut but a real shipping configuration (the offline-stepping fallback with no sim
+    /// host, and every <c>destroyOnDeath</c> deployable that never entered a registry). The
+    /// GOVERNED branch — the registration door, the deferred body, the stage-11 executor —
+    /// is covered by <c>D3VehicleLifecyclePlayModeTests</c>, which builds a bound server
+    /// session; splitting them keeps each fixture's failure legible instead of making these
+    /// three station tests depend on a whole simulation host.
+    ///
     /// <b>Neighbour safety.</b> PlayMode tests share one scene, and these fixtures both
     /// count vehicles and run a world-wide reset. Everything below is therefore scoped to
     /// vehicles *this* test created (see <see cref="_baseline"/>) and staged far from the

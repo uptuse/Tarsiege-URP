@@ -533,6 +533,9 @@ namespace Tarsiege.Tests.Simulation
             public bool IsOpen => false;
             public SimTick ExecutingTick => default;
             public bool CanEmit => false;
+            // D-3 M4: false, so a Health bound to this fake keeps the ungoverned immediate
+            // removal. These tests are about identity, and nothing here executes despawns.
+            public bool DefersDespawn => false;
             public bool TryEmitDamageDealt(EntityId victim, Vector3 hitPoint, float amount, bool lethal) => false;
             public bool TryEmitObjectDestroyed(EntityId victim, EntityId attacker, in DamageInfo info) => false;
             public void BindHealth(EntityId entity, Health health) { }

@@ -28,7 +28,17 @@ namespace Tarsiege
         public SimStage Stage => SimStage.AcceptAndValidateCommands;
         public short OrderWithinStage => short.MinValue;
 
-        public void Tick(in SimContext context) => _egress.OpenTick(context.Time.Tick);
+        /// <summary>
+        /// D-3 M4: the window now also carries WHETHER THIS PEER OWNS REMOVAL. The pipeline
+        /// is the only thing that knows both facts at once, and it already tells
+        /// <c>Health</c> the tick — telling it the authority on the same call keeps the
+        /// answer from being re-derived (wrongly, from a host global) inside
+        /// <c>Health.ApplyDamage</c>. The predicate is exactly
+        /// <c>DespawnExecutionSystem</c>'s own guard, written once and read twice.
+        /// </summary>
+        public void Tick(in SimContext context) => _egress.OpenTick(
+            context.Time.Tick,
+            !context.IsReplay && context.Authority == SimulationAuthority.Server);
     }
 
     /// <summary>
@@ -126,6 +136,91 @@ namespace Tarsiege
                 // frame's out-of-tick damage report a stale tick as if it were live.
                 _egress.CloseTick();
             }
+        }
+    }
+
+    /// <summary>
+    /// D-3 M4 — DESPAWN EXECUTION, the second half of the F17 pair, and the system R27 §2(c)
+    /// has been waiting for since R27bis declared the ordering dormant.
+    ///
+    /// <para><b>Why a new system rather than a line in <c>DeathStateCommitSystem</c>.</b>
+    /// The commit is decided at <see cref="SimStage.DamageImpulseAndDeathState"/> (7) and
+    /// R27 §2(c) requires the commit DRAIN to precede the removal. The drain is
+    /// <c>CommitAdapterSystem</c> at <see cref="SimStage.CommitConfirmedEffects"/> (11).
+    /// Moving the death-state system down to 11 is determinism-visible and R27bis refuses
+    /// it outright, so the removal moves UP to 11 instead, ordered after the drain by
+    /// <see cref="OrderWithinStage"/> = <see cref="short.MaxValue"/> against the adapter's 0.
+    /// <c>SimPipeline</c> sorts by (Stage, OrderWithinStage, StableSystemId), so that
+    /// ordering is data, not a registration accident — and
+    /// <c>D3DespawnExecutionTests.TheCommitDrainSchedulesStrictlyBeforeDespawnExecution</c>
+    /// pins it.</para>
+    ///
+    /// <para><b>The one-tick lag is the design, not a delay to be optimised away.</b> A
+    /// death at tick D is latched at stage 7 of D. The frontier that stage 7 compares
+    /// against is written at stage 11 — of the PREVIOUS tick — so the commit lands at stage
+    /// 7 of D+1 and the removal at stage 11 of D+1. A lifecycle-owned victim therefore
+    /// outlives its own death report by exactly the interval the design intends (R27 §2(c)),
+    /// and no test may assume a same-tick despawn.</para>
+    ///
+    /// <para><b>What it does NOT do.</b> It never decides. <c>Health.TryExecuteCommittedDespawn</c>
+    /// refuses unless <c>DespawnCommitTick</c> is already set, and only
+    /// <c>DeathStateCommitSystem</c> sets it, and only at or behind the frontier. This
+    /// system is the hand, never the judgement — which is why its authority guard is a copy
+    /// of the commit system's rather than a weaker one: a predicting peer that executed its
+    /// own despawns would be making an irreversible decision it does not own (C-D3-8).</para>
+    /// </summary>
+    public sealed class DespawnExecutionSystem : ISimSystem
+    {
+        public const uint SystemId = 31;
+
+        [SimField(SimFieldClass.SimConfig)]
+        readonly SimulationDamageEgress _egress;
+
+        /// <summary>
+        /// Scratch, because removal unbinds: <c>Health.OnDisable</c> calls
+        /// <c>UnbindHealth</c>, which mutates the very list
+        /// <see cref="SimulationDamageEgress.BoundEntitiesAscending"/> hands back. Collected
+        /// first, executed second — and reused rather than allocated per tick.
+        /// </summary>
+        [SimField(SimFieldClass.TickScratch)]
+        readonly List<Health> _due = new List<Health>();
+
+        [SimField(SimFieldClass.Presentation)]
+        long _executedDespawns;
+
+        public DespawnExecutionSystem(SimulationDamageEgress egress) =>
+            _egress = egress ?? throw new ArgumentNullException(nameof(egress));
+
+        public uint StableSystemId => SystemId;
+        public SimStage Stage => SimStage.CommitConfirmedEffects;
+        public short OrderWithinStage => short.MaxValue;
+
+        /// <summary>Bodies removed by the committed-despawn path since bind. Diagnostic.</summary>
+        public long ExecutedDespawnCount => _executedDespawns;
+
+        public void Tick(in SimContext context)
+        {
+            // The same guard, in the same words, as DeathStateCommitSystem: removal is the
+            // authority's act, and a replayed tick re-executes a removal that already
+            // happened. C-D3-8 pins that this stays load-bearing.
+            if (context.IsReplay || context.Authority != SimulationAuthority.Server) return;
+
+            _due.Clear();
+            IReadOnlyList<ulong> entities = _egress.BoundEntitiesAscending;
+            for (int i = 0; i < entities.Count; i++)
+            {
+                if (!_egress.TryGetBound(entities[i], out Health health) || health == null)
+                    continue;
+                if (health.DespawnCommitTick.Value == 0UL) continue;
+                _due.Add(health);
+            }
+
+            for (int i = 0; i < _due.Count; i++)
+                if (_due[i] != null && _due[i].TryExecuteCommittedDespawn()) _executedDespawns++;
+
+            // Never hold a body reference between ticks: the objects in here are on their
+            // way to being destroyed, and a retained one would be a fake-null next tick.
+            _due.Clear();
         }
     }
 }

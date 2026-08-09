@@ -110,13 +110,14 @@ namespace Tarsiege.Tests
                 Is.EqualTo(SimulationExecutionMode.Live));
 
             // Five C1/C3/C5 systems plus the C4 cue pump and commit adapter, plus C5
-            // milestone 4's egress-window pair (stage 1 open, stage 7 death state + close).
-            // If PhaseC1's count of five ever moves, this assertion moves with it — by
-            // failing, which is how C5 milestone 5's new stage-6 system was noticed here.
-            Assert.That(bootstrap.Host.SystemCount, Is.EqualTo(9),
+            // milestone 4's egress-window pair (stage 1 open, stage 7 death state + close),
+            // plus D-3 M4's stage-11 despawn executor. If PhaseC1's count of five ever moves,
+            // this assertion moves with it — by failing, which is how C5 milestone 5's new
+            // stage-6 system was noticed here, and D-3 M4's stage-11 one after it.
+            Assert.That(bootstrap.Host.SystemCount, Is.EqualTo(10),
                 "C1 ingest + two movement substeps + C3 gameplay + the C5 projectile " +
                 "system, the C5 M4 window and death-state systems, then the C4 cue pump " +
-                "and commit adapter");
+                "and commit adapter, then D-3 M4's DespawnExecutionSystem");
             Assert.That(bootstrap.Host.IsSealed, Is.True);
 
             yield return null;

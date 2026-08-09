@@ -298,6 +298,16 @@ namespace Tarsiege
                 if (rootHealth != null && !string.IsNullOrEmpty(sv.DisplayName))
                     rootHealth.displayName = sv.DisplayName;
 
+                // D-3 M4 `[C-D3-3]`: the same registration door VehicleStation uses. This
+                // site had the identical unregistered-object problem — a restored scene
+                // vehicle held no entity id and no collider identity — and routing both
+                // through one door is what keeps "runtime-spawned bodies are governed" a
+                // property of the session rather than of whoever remembered to call it.
+                // A restoration is a NEW spawn, not a revive, so it takes a fresh
+                // simulation-spawned id rather than re-deriving the dead one's.
+                if (SimulationHostBootstrap.Instance != null)
+                    SimulationHostBootstrap.Instance.RegisterRuntimeSpawnedEntity(go, null);
+
                 sv.Live = go;
                 vehicles++;
             }

@@ -171,6 +171,13 @@ namespace Tarsiege
         public event Action<Health, DamageInfo> Died;
         [field: SimField(SimFieldClass.Presentation)]
         public event Action<Health> Revived;
+        /// <summary>
+        /// D-3 M4 — raised at the single removal site, immediately before the GameObject is
+        /// destroyed, on BOTH branches (the authority's committed despawn and the ungoverned
+        /// immediate removal). Fires exactly once per body. See <c>ExecuteDespawn</c>.
+        /// </summary>
+        [field: SimField(SimFieldClass.Presentation)]
+        public event Action<Health> DespawnExecuted;
         [field: SimField(SimFieldClass.Presentation)]
         public event Action<float, float> Changed; // (current, max)
 
@@ -299,8 +306,57 @@ namespace Tarsiege
                     new EntityId(_boundEntity), AttackerEntityOf(info.source), info);
                 if (!emitted) GameEvents.RaiseObjectDestroyed(this, info);
 
-                if (destroyOnDeath) Destroy(gameObject);
+                // D-3 M4, F17's pair. The in-tick `Destroy(gameObject)` that used to stand
+                // here is GONE for everything the commit window governs: removing the body
+                // on the death tick made the despawn irreversible one stage before the
+                // authority had committed it, and raced the drain that still had to resolve
+                // this victim (R27 §2(c)). Governed removal now happens at
+                // CommitConfirmedEffects, AFTER the drain, in DespawnExecutionSystem.
+                //
+                // THE FALLBACK IS NOT A HEDGE, IT IS THE OTHER HALF OF THE BOUNDARY.
+                // `DefersDespawn` is true only while the pipeline is executing a
+                // non-replayed tick this peer is the authority for — the one condition
+                // under which something WILL come back for the body. Everything else keeps
+                // the removal it has always had: a Health with no simulation identity, a
+                // session with no sim host at all (the offline-stepping fallback), damage
+                // applied outside a tick, a predicting peer, a replayed tick. Deleting the
+                // line unconditionally would strand every unbound `destroyOnDeath` object —
+                // Drone, Dep_Mine, Dep_Satchel — at 0 hp forever with no removal path.
+                if (destroyOnDeath && !(egressed && _egress.DefersDespawn))
+                    ExecuteDespawn();
             }
+        }
+
+        /// <summary>
+        /// D-3 M4 — the AUTHORITY's removal of a body whose despawn is committed, reached
+        /// from <c>DespawnExecutionSystem</c> at <see cref="SimStage.CommitConfirmedEffects"/>
+        /// and from nowhere else. Refuses when nothing has been committed, so "execute" can
+        /// never mean "decide": the decision is <see cref="TryCommitDespawn"/>'s, made a
+        /// stage earlier against the confirmation frontier.
+        /// </summary>
+        public bool TryExecuteCommittedDespawn()
+        {
+            if (_despawnCommitTick == 0UL) return false;
+            ExecuteDespawn();
+            return true;
+        }
+
+        /// <summary>
+        /// THE ONE REMOVAL SITE, and therefore the one place the notification can be honest.
+        ///
+        /// <para><see cref="DespawnExecuted"/> is raised BEFORE the destruction, while
+        /// <see cref="BoundEntity"/>, <see cref="team"/> and <see cref="displayName"/> are
+        /// still readable — a subscriber handed a destroyed object could only re-derive them
+        /// by guessing. It is the seam that lets <c>VehicleStation</c> stop inferring death
+        /// from Unity's fake-null: an owner is TOLD its charge is gone, by the code that
+        /// removed it, rather than noticing later that a reference went null (C-D3-3 — "a
+        /// station rewritten to poll something else is the same defect with a new
+        /// predicate").</para>
+        /// </summary>
+        void ExecuteDespawn()
+        {
+            DespawnExecuted?.Invoke(this);
+            Destroy(gameObject);
         }
 
         /// <summary>

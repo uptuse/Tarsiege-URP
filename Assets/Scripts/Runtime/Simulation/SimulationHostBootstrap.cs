@@ -107,6 +107,26 @@ namespace Tarsiege
         readonly List<PlayerAvatar> _prunedAvatars = new List<PlayerAvatar>();
 
         /// <summary>
+        /// D-3 M4: colliders registered for each runtime-spawned body (station vehicles,
+        /// world-reset restorations), so reclamation is exact. Same shape and same
+        /// classification as <see cref="_avatarColliders"/>, for the same reasons.
+        /// </summary>
+        [SimField(SimFieldClass.DerivedCache)]
+        readonly Dictionary<GameObject, Collider[]> _runtimeSpawnedColliders =
+            new Dictionary<GameObject, Collider[]>();
+
+        [SimField(SimFieldClass.TickScratch)]
+        readonly List<GameObject> _prunedSpawns = new List<GameObject>();
+
+        /// <summary>
+        /// D-3 M4: the per-session monotonic spawn sequence the runtime-spawn door salts its
+        /// entity ids with. Monotonic is the whole point — it is what makes a respawn unable
+        /// to re-mint its dead predecessor's id while that id is still tombstoned.
+        /// </summary>
+        [SimField(SimFieldClass.SimState)]
+        ulong _nextRuntimeSpawnSequence;
+
+        /// <summary>
         /// Avatars already warned about as foreign-bound, so the R23bis warning is once per
         /// avatar and not once per frame. DerivedCache: it records what was reported, and a
         /// restore that lost it would only re-report.
@@ -366,6 +386,13 @@ namespace Tarsiege
                 _host.Register(_deathState);
                 _host.Register(capabilities.CuePump);
                 _host.Register(capabilities.CommitSystem);
+                // D-3 M4. Registered in the SAME block as the window and the death state,
+                // because the three are one mechanism: without the executor, Health defers a
+                // removal nothing performs. Ordering inside stage 11 is data
+                // (OrderWithinStage short.MaxValue vs the adapter's 0), not this call's
+                // position — see DespawnExecutionSystem's own docs and R27 §2(c).
+                _despawnExecution = new DespawnExecutionSystem(_damageEgress);
+                _host.Register(_despawnExecution);
             }
 
             _sessionCapabilities = capabilities;
@@ -386,6 +413,8 @@ namespace Tarsiege
         SimulationDamageEgress _damageEgress;
         [SimField(SimFieldClass.SimConfig)]
         DeathStateCommitSystem _deathState;
+        [SimField(SimFieldClass.SimConfig)]
+        DespawnExecutionSystem _despawnExecution;
 
         /// <summary>
         /// The session's damage/death egress (C5 milestone 4), or null in a
@@ -405,6 +434,14 @@ namespace Tarsiege
         /// <summary>Despawn commits latched by the stage-7 death system, or −1.</summary>
         public long CommittedDespawnCount =>
             _deathState != null ? _deathState.CommittedDespawnCount : -1L;
+
+        /// <summary>
+        /// Bodies actually removed by the stage-11 executor (D-3 M4), or −1. A session
+        /// reporting commits here but no executions has deferred a removal nothing performs,
+        /// which is the exact failure F17's pair exists to make visible rather than silent.
+        /// </summary>
+        public long ExecutedDespawnCount =>
+            _despawnExecution != null ? _despawnExecution.ExecutedDespawnCount : -1L;
 
         /// <summary>Healths carrying simulation identity in this session, or −1.</summary>
         public int BoundHealthCount =>
@@ -761,6 +798,165 @@ namespace Tarsiege
             if (registered.Count > 0) _avatarColliders[avatar] = registered.ToArray();
         }
 
+        /// <summary>
+        /// D-3 M4 `[C-D3-3]` — THE REGISTRATION DOOR FOR RUNTIME-SPAWNED SCENE FURNITURE,
+        /// and the answer to the enumeration gap that made the other three items of M4
+        /// unsatisfiable.
+        ///
+        /// <para><b>The gap.</b> A vehicle a <c>VehicleStation</c> summons, or one
+        /// <c>MatchWorldReset</c> re-instantiates, entered NO service at all: no lifecycle,
+        /// no entity id, no collider identity. Its <c>Health</c> never appeared in
+        /// <c>SimulationDamageEgress.BoundEntitiesAscending</c>, so the death→commit→despawn
+        /// discipline could not govern it — and its in-mask colliders had no identity, which
+        /// is the R23 class: not working-but-ugly, a latched fatal one splash sweep away
+        /// (<c>SimWorldQueryException</c>, measured at 66 587 exceptions from one turret
+        /// blast in <c>Artifacts/c5-m3-splash-live/</c>).</para>
+        ///
+        /// <para><b>Why the door and not backend spawn-by-content-id.</b> The plan's fuller
+        /// option is a lifecycle spawn keyed on a <c>StableContentId</c>, and it is not
+        /// available here: <c>Vehicle_Shrike</c> and <c>Vehicle_Havoc</c> carry no content id
+        /// and are absent from <c>DefaultNetworkPrefabs</c> (only <c>Vehicle_R35</c> = 7002
+        /// and <c>Vehicle_Sparrow</c> = 7003 exist), and allocating ids is an a2 inventory act
+        /// this zero-atom milestone may not take. §4.1 names the registration door as the
+        /// sanctioned MINIMAL option, and this is it.</para>
+        ///
+        /// <para><b>THE NAMESPACE, AND THE ARGUMENT FOR IT.</b> The id is minted in the
+        /// SIMULATION-SPAWNED band (<c>SimulationSpawnedEntityIds</c>, bit 50) via the same
+        /// <c>DeriveDeployable</c> derivation pack deployables use. Each of the three
+        /// alternatives was rejected for a reason, not by elimination:
+        /// <list type="bullet">
+        /// <item><b>Scene-authored (bit 49) — REJECTED.</b> Re-deriving the predecessor's
+        /// scene key would hand the replacement the DEAD BODY'S id. For
+        /// <c>HealthTombstones.RetentionTicks</c> (= 16) ticks that id still resolves to a
+        /// retired victim, so a kill-feed line drained after the respawn would name the new
+        /// vehicle as the thing that just died — exactly the reuse <c>Health.OnDisable</c>
+        /// warns about ("a reused entity id resolve to last life's body in the commit
+        /// window"). A station-summoned vehicle also has no scene key at all.</item>
+        /// <item><b>Avatar band (bit 48 upward) — REJECTED.</b> D-3 is in the middle of
+        /// DECLARING that band (OQ-8: the guard, the predicate, the ladder comment, ADR-0008).
+        /// Putting vehicles in it while it is being named is how a namespace acquires a
+        /// second meaning nobody wrote down.</item>
+        /// <item><b>Simulation-spawned (bit 50) — CHOSEN.</b> It is what this entity IS: it
+        /// did not exist at scene load, the session created it, and it is not an avatar.</item>
+        /// </list></para>
+        ///
+        /// <para><b>Why the owner is the SPAWNER's scene identity.</b> <c>DeriveDeployable</c>
+        /// hashes (owner, sequence), and every other caller passes an AVATAR id as the owner.
+        /// A bit-49 owner therefore cannot collide with any deployable derivation in the
+        /// tree, which is a property of the input space rather than of hash luck. The
+        /// sequence is a session-monotonic counter, so a respawn can never re-mint its dead
+        /// predecessor's id however many times a pad recycles.</para>
+        ///
+        /// <para>Returns the minted id, or <c>default</c> when there is no session to
+        /// register into — an unbound composition, or the offline-stepping fallback with no
+        /// sim host. That is not a silent failure: the caller's object then has no identity,
+        /// its <c>Health</c> stays unbound, and <c>Health.ApplyDamage</c>'s ungoverned branch
+        /// removes it immediately, exactly as it did before M4.</para>
+        /// </summary>
+        public EntityId RegisterRuntimeSpawnedEntity(GameObject spawned, GameObject spawner)
+        {
+            if (spawned == null || !_sessionBound ||
+                _registry == null || _colliderToken == null)
+                return default;
+            if (_runtimeSpawnedColliders.ContainsKey(spawned)) return default;
+
+            EntityId owner = SceneAuthoredEntityIds.Derive(
+                StableSpawnerKey(spawner != null ? spawner : gameObject));
+            EntityId entity = SimulationSpawnedEntityIds.DeriveDeployable(
+                owner, ++_nextRuntimeSpawnSequence);
+
+            Collider[] all = spawned.GetComponentsInChildren<Collider>(true);
+            var registered = new List<Collider>(all.Length);
+            int ordinal = 0;
+            for (int i = 0; i < all.Length; i++)
+            {
+                Collider collider = all[i];
+                if (collider == null) continue;
+
+                // Registration scope is deliberately wider than any query mask, for the
+                // reason RegisterAvatarColliders records at length: registering narrower
+                // than a query can return is fatal, registering wider is free.
+                _registry.RegisterDynamic(
+                    _colliderToken,
+                    collider,
+                    new SimColliderBinding(
+                        new StableColliderId(
+                            SimColliderIdSpace.DeriveDynamic(entity, ordinal)),
+                        entity,
+                        SimColliderClass.ServerOnlyDynamic));
+                registered.Add(collider);
+                ordinal++;
+            }
+
+            _runtimeSpawnedColliders[spawned] = registered.ToArray();
+
+            // Bind the Health here rather than waiting for BindUnattributedHealths' sweep:
+            // the sweep would find it next Update anyway, and a vehicle that took a hit in
+            // the frame it spawned would otherwise emit through the legacy path for one
+            // frame. Same method, same guards — this is the "seams that KNOW the entity"
+            // caller BindHealthIdentity's own docs describe.
+            BindHealthIdentity(entity, spawned.GetComponent<Health>());
+            return entity;
+        }
+
+        /// <summary>
+        /// A stable, hierarchy-derived key for the spawner. Not the collider forge's exact
+        /// scene key — it does not have to be: this value is a SALT that separates one
+        /// spawner's sequence space from another's, never an id anyone resolves against.
+        /// </summary>
+        static string StableSpawnerKey(GameObject spawner)
+        {
+            string path = spawner.name;
+            for (Transform t = spawner.transform.parent; t != null; t = t.parent)
+                path = t.name + "/" + path;
+            return "/runtime-spawn/" + path;
+        }
+
+        /// <summary>
+        /// The reclamation half, and it exists for the same reason
+        /// <see cref="PruneDestroyedAvatarColliders"/> does: a destroyed body's colliders
+        /// would otherwise pin registry entries for the life of the session — one leak per
+        /// vehicle death. Called off the same per-frame signal, and it uses
+        /// <c>ReferenceEquals</c> for the same reason: Unity reports a DESTROYED object as
+        /// null, and a destroyed object is precisely what a prune arrives holding.
+        /// </summary>
+        void PruneDestroyedRuntimeSpawnedColliders()
+        {
+            if (_colliderToken == null || _registry == null ||
+                _runtimeSpawnedColliders.Count == 0) return;
+
+            _prunedSpawns.Clear();
+            foreach (KeyValuePair<GameObject, Collider[]> pair in _runtimeSpawnedColliders)
+                if (pair.Key == null) _prunedSpawns.Add(pair.Key);
+
+            for (int i = 0; i < _prunedSpawns.Count; i++)
+            {
+                GameObject dead = _prunedSpawns[i];
+                if (!_runtimeSpawnedColliders.TryGetValue(dead, out Collider[] colliders))
+                    continue;
+                for (int j = 0; j < colliders.Length; j++)
+                {
+                    if (ReferenceEquals(colliders[j], null)) continue;
+                    _registry.UnregisterDynamic(_colliderToken, colliders[j]);
+                }
+                _runtimeSpawnedColliders.Remove(dead);
+            }
+
+            _prunedSpawns.Clear();
+        }
+
+        /// <summary>Live runtime-spawned collider registrations. Diagnostic; read by tests.</summary>
+        public int RegisteredRuntimeSpawnedColliderCount
+        {
+            get
+            {
+                int n = 0;
+                foreach (KeyValuePair<GameObject, Collider[]> pair in _runtimeSpawnedColliders)
+                    n += pair.Value != null ? pair.Value.Length : 0;
+                return n;
+            }
+        }
+
         void UnregisterAvatarColliders(PlayerAvatar avatar)
         {
             if (_colliderToken == null || _registry == null || avatar == null) return;
@@ -870,6 +1066,7 @@ namespace Tarsiege
             _actors.PruneDestroyed();
             _gameplayActors.PruneDestroyed();
             PruneDestroyedAvatarColliders();
+            PruneDestroyedRuntimeSpawnedColliders();
             BindUnattributedHealths();
 
             _host.Advance(_clock.ElapsedSeconds);

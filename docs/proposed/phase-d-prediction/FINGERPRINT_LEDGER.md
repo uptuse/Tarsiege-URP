@@ -59,15 +59,24 @@ tolerance countable in a trace**, so D-3 starts from an evidence source that wor
 | 1 | `PredicateQuantizer` + `OwnerPredictionHistory` + `ReconciliationPlan` (+ `ReconciliationPlanner`) | **NONE** | `647e6a6d9e040bfd`, byte-identical | ✅ working tree, 2026-08-07 | ✅ **MEASURED byte-identical — 397 lines, `647e6a6d9e040bfd`, `diff` empty** |
 | 2 | `FutureTicks` retune **8 → 12** (OQ-3) | **NONE** — the values are literals in a static property (`CommandAcceptanceWindow.Default`), not `const` declarations | `647e6a6d9e040bfd`, byte-identical | ✅ working tree, 2026-08-07 | ✅ **MEASURED byte-identical — 397 lines, `diff` empty** |
 | 3 | `OwnerPredictionTuning` + `CorrectionPolicy` | `enumdecl CorrectionKind:byte`; `enumv CorrectionKind.{None=1,SoftBlend=2,HardSnap=3}`; `const CorrectionThresholds.CurrentSchemaVersion=1`; `const CorrectionBudgets.{FrozenHardCorrectionMetres=2, SoftCorrectionsPerSecondCeiling=2, HardSnapsPerTenPlayerMinutesCeiling=1}`; **3 appended `SimDiagnosticCode` members (N = 3, cap 6 — OQ-6), enumerated below** = **11 lines** | MOVES to **`0b9cc29343fbc932`**, 408 lines | ✅ working tree, 2026-08-07 | ✅ **MEASURED: the diff is EXACTLY the 11 pre-declared lines, no twelfth** |
-| 4 | **F17 pair + R27 §2(c) ordering + frontier self-confirmation + vehicle respawn through the lifecycle, ONE unit** `[C-D3-2]` `[C-D3-3]` `[C-D3-8]` | **NONE** — behavioural only. Three named tests: an offline session commits a despawn; a non-server session never commits one; the stage-ordering test | `647e6a6d9e040bfd`, byte-identical | ☐ | ☐ |
+| 4 | **F17 pair + R27 §2(c) ordering + frontier self-confirmation + vehicle respawn through the lifecycle, ONE unit** `[C-D3-2]` `[C-D3-3]` `[C-D3-8]` | **NONE** — behavioural only. Three named tests: an offline session commits a despawn; a non-server session never commits one; the stage-ordering test | **`0b9cc29343fbc932`**, 408 lines, byte-identical *(amended 2026-08-08 pre-landing — see note below the table)* | ✅ working tree, 2026-08-08 | ✅ **MEASURED byte-identical — 408 lines, `0b9cc29343fbc932`, `diff` EMPTY, re-verified independently by the coordinator** |
 | 5 | `OwnerCorrection` + codec + **two** TSV rows + golden case | `const OwnerCorrection.CurrentSchemaVersion=1`; `const OwnerCorrectionCodec.ByteSize=85` (**literal**); `field OwnerCorrection[1..3]`; `message_id 5 NetworkPlayerOwnership.OwnerCorrectionRpc <=128 Reliable`. **Declared TSV deltas (not atoms, still pre-declared):** `config.tsv` `state_struct OwnerCorrection…header` **and** `codec-sizes.tsv` `PlayerMovementState 77` `[C-D3-1]`, the latter pinned by a test against `PlayerMovementStateCodec.ByteSize`. **Pre-declared regeneration (OQ-2):** golden-course and hash-trace outputs regenerate here, riding this milestone's existing golden movement — no separate spend | MOVES | ☐ | ☐ |
 | 6 | **Staged v10 append** | version 9→10 in place | `<recorded at staging>` | ☐ | ☐ |
-| **H** | **Divergence harness (MH)** `[C-D3-6]` — R25 §1's precondition for D-3 evidence and the (e)-tripwire detector. Not part of the append chain; ordered before any D-3 evidence claim, not before any milestone | **NONE** | `647e6a6d9e040bfd`, byte-identical | ☐ | ☐ |
+| **H** | **Divergence harness (MH)** `[C-D3-6]` — R25 §1's precondition for D-3 evidence and the (e)-tripwire detector. Not part of the append chain; ordered before any D-3 evidence claim, not before any milestone | **NONE** | byte-identical to whichever surface it starts from — measured pre AND post at landing, since H may land before or after M5/M6 *(amended 2026-08-08 pre-landing)* | ☐ | ☐ |
 
 **Rows 1, 2 and 4 are the ones most likely to be wrong**, and that is why they are pre-declared as
 zero rather than left unstated: a "small" change that turns out to touch a governed struct or add a
 `const` is exactly the discovery this ledger is for, and it must be made by the fingerprint rather
 than by an executor's recollection.
+
+> **AMENDED 2026-08-08, before M4 landed** — rows 4 and H still carried the SEED fingerprint
+> `647e6a6d9e040bfd` (397 lines) from before the table's amendment for M3's 11 atoms. A zero-atom
+> milestone is byte-identical to the surface it *starts from*, and M4 starts from the post-M3
+> surface: **measured today at `0b9cc29343fbc932…` sha-256, 408 lines** (`--print-surface`, RG via
+> Unity Hub's ripgrep). Row 4 now pins that value; row H pins the *relation* rather than a value,
+> because H is ordered against evidence, not against the append chain, and may legitimately land
+> after M5/M6 have moved the surface. This is the "impossible pre-declaration" class the preamble
+> names, caught by measurement at the only moment a row may move.
 
 ---
 
@@ -99,6 +108,24 @@ four `reason-codes.tsv` rows — the three above plus **`rollback_depth_exceeded
 paths"*, and D-3 built them — and one new `trace-events.tsv` carrier,
 **`prediction_history_overflow`**, because a code whose carrier is unregistered cannot be found in
 a trace.
+
+---
+
+## M4 — landed 2026-08-08, measured. The obstruction-B package did NOT defer to D-8.
+
+| | |
+|---|---|
+| **The four-item bar** | ALL FOUR met as one unit: (1) `Health.cs`'s in-tick `Destroy` deleted for governed removals, despawn EXECUTION added; (2) drain-precedes-execution pinned by a schedule test; (3) frontier self-confirmation, server-only; (4) vehicle respawn through the registration door, event-driven station |
+| **Surface** | **byte-identical, 408 lines, sha-256 `0b9cc29343fbc932…`, `diff` EMPTY** vs the pre-M4 capture — measured by the executor AND re-measured independently by the coordinator. `Assets/Scripts/Simulation/**` untouched |
+| Mechanism | `DespawnExecutionSystem` (SystemId 31, stage 11 `CommitConfirmedEffects`, order `short.MaxValue` vs the adapter's 0 — the removal moved UP to 11 because moving `DeathStateCommitSystem` down is determinism-visible and R27bis refuses it). One-tick lag death→commit→execute is the design. `CommitAdapterSystem` self-confirms AFTER the drain via `frontier as ConfirmationFrontier` — the write capability is off `IConfirmationFrontier`, so a transport-fed or fake frontier is structurally unwritable `[C-D3-8]`. `frontier-0-is-unusable` STAYS, pinned by `FrontierZeroIsStillUnusableAfterSelfConfirmation` |
+| The ungoverned boundary | `DefersDespawn` true only for a non-replayed authoritative pipeline tick; every other case (no sim host / unbound Health / out-of-tick / predicting peer / replay) keeps immediate removal — else every unbound `destroyOnDeath` object strands at 0 hp. Pinned in EditMode (decision, 4 authority×mode combos) and PlayMode (execution) |
+| The door | `RegisterRuntimeSpawnedEntity`: **bit-50 simulation-spawned** id via `DeriveDeployable(bit-49 spawner salt, session-monotonic sequence)` — bit-49 re-derivation REJECTED (hands the replacement its predecessor's still-tombstoned id for 16 ticks), bit 48 REJECTED (mid-declaration under OQ-8). Collider registration + prune mirror the avatar pattern; `MatchWorldReset` routes through the same door |
+| Tests | Three named ledger tests green. New `D3DespawnExecutionTests` (7) + `D3VehicleLifecyclePlayModeTests` (2). EditMode control 712/681/30 → **719/688/30** (+7, red set **byte-identical**); PlayMode control 66/63/3 → **68/65/3** (+2, red set **byte-identical**); reddiff verdicts identical to control (inherited user-WIP rows, reported never blessed). `D25TombstoneToleranceTests` 16/16. **`VehicleRespawnPlayModeTests` 5/5 green in isolation AND in the full run**, both control and post. `C4ProductionLifecycle` 10→11 / `C4ShippingSceneBind` 9→10 SystemCount — those assertions exist to fail exactly like this |
+| Ratchet / A2 | Roslyn identical to control (2 inherited + 2 in an **untracked** user-WIP `WeaponPresentation.cs` — present in control, not M4's); SIM003 13/13, SIM004 28/28 unmoved. A2-006 in the pre-declared M3 deferral shape; A2 self-test 46/0 |
+
+**Deviations, argued at their sites:** executor is a new system, not a `DeathStateCommitSystem` line (R27bis); station learns via an instance event on `Health`, not `GameEvents` (a `GameEvents` raise would push SIM004 to 3 vs baseline 2 — a ratchet regression); execution pinned in PlayMode, decision in EditMode (`Destroy` is illegal in EditMode); `VehicleRespawnPlayModeTests` fixtures stay unbound — they now cover the ungoverned branch (a real shipping configuration), the governed branch has its own fixture.
+
+**Owed / reported, not fixed:** `VehicleRespawnPlayModeTests`' two `expected-failures.tsv` rows are now unexercised debt (the GroundProbe leak they describe no longer fires — removal is its own change per red-set-policy); stale "twelve prefabs" doc comments (`DamageEgressSystems.cs`, `Health.cs` — actual count 20); `tarsiege_console_triage` misclassifies a deliberate `LogWarning` in `SettingsStoreTests` as an error (tool quirk, pre-existing).
 
 ---
 

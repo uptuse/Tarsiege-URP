@@ -121,10 +121,10 @@ namespace Tarsiege.Tests
             Assert.That(bootstrap.Host.IsFatal, Is.False);
             Assert.That(
                 bootstrap.Host.SystemCount,
-                Is.EqualTo(10),
-                "production nine-system event composition (six, plus the C5 projectile " +
-                "system, plus C5 M4's egress window and death-state systems) plus the " +
-                "test emitter");
+                Is.EqualTo(11),
+                "production ten-system event composition (six, plus the C5 projectile " +
+                "system, plus C5 M4's egress window and death-state systems, plus D-3 M4's " +
+                "stage-11 DespawnExecutionSystem) plus the test emitter");
 
             // Host leg: every production handler translated exactly once, and the
             // layer-2b cue played exactly once, in the same host tick.

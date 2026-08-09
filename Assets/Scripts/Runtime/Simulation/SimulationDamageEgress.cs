@@ -58,6 +58,23 @@ namespace Tarsiege
         bool CanEmit { get; }
 
         /// <summary>
+        /// D-3 M4 (F17 pair). True only while the pipeline is executing a tick THIS PEER IS
+        /// THE AUTHORITY FOR — the one condition under which <c>DespawnExecutionSystem</c>
+        /// will later remove a committed-despawn body. <c>Health.ApplyDamage</c> reads it to
+        /// decide whether its removal is DEFERRED into the commit-window discipline or taken
+        /// immediately, and the answer comes from the PIPELINE for the same reason
+        /// <see cref="ExecutingTick"/> does: <c>Health</c> is not a stepped system and may
+        /// not read a host global (MIGRATION_PLAN §6).
+        ///
+        /// <para>False outside a tick, false during replay, false on a predicting peer, and
+        /// false in an eventless or unbound composition — every case in which nothing would
+        /// ever come back to remove the body. That is the whole boundary, and it is why
+        /// deleting <c>Health</c>'s immediate <c>Destroy</c> does not strand a Drone, a
+        /// Dep_Mine or a Dep_Satchel at 0 hp forever.</para>
+        /// </summary>
+        bool DefersDespawn { get; }
+
+        /// <summary>
         /// Record §C5 layer-3 <c>DamageDealt</c>. Returns false when the event could not be
         /// recorded, and a false return means the caller must NOT assume the presentation
         /// happened — <c>Health</c> treats it as "this damage did not leave through the
@@ -94,6 +111,8 @@ namespace Tarsiege
         SimTick _tick;
         [SimField(SimFieldClass.TickScratch)]
         bool _open;
+        [SimField(SimFieldClass.TickScratch)]
+        bool _defersDespawn;
 
         [SimField(SimFieldClass.Presentation)]
         long _damageEvents;
@@ -113,6 +132,7 @@ namespace Tarsiege
         public bool IsOpen => _open;
         public SimTick ExecutingTick => _open ? _tick : default;
         public bool CanEmit => _router != null;
+        public bool DefersDespawn => _open && _defersDespawn;
 
         /// <summary>Committed <c>DamageDealt</c> events recorded since bind. Diagnostic.</summary>
         public long DamageEventCount => _damageEvents;
@@ -132,13 +152,21 @@ namespace Tarsiege
         /// window — the host never executes it, so seeing it means the context is not the
         /// pipeline's.
         /// </summary>
-        public void OpenTick(SimTick tick)
+        /// <param name="defersDespawn">
+        /// D-3 M4. Whether <c>DespawnExecutionSystem</c> will run for this tick — i.e.
+        /// whether this peer is the AUTHORITY and the tick is not a replay. It DEFAULTS TO
+        /// FALSE on purpose: a caller that does not state authority gets the pre-M4
+        /// behaviour (immediate removal), because the failure mode worth being loud about is
+        /// a body nothing ever removes, not a body removed a tick early.
+        /// </param>
+        public void OpenTick(SimTick tick, bool defersDespawn = false)
         {
             if (tick.Value == 0UL)
                 throw new ArgumentOutOfRangeException(
                     nameof(tick), "tick 0 is the 'no tick' sentinel; the pipeline never executes it");
             _tick = tick;
             _open = true;
+            _defersDespawn = defersDespawn;
 
             // THE TOMBSTONE RING'S CLOCK, advanced from the pipeline's own tick and from
             // nowhere else. This is the only site in the unbind path that has a tick at all:
@@ -153,6 +181,7 @@ namespace Tarsiege
         {
             _open = false;
             _tick = default;
+            _defersDespawn = false;
         }
 
         public void BindHealth(EntityId entity, Health health)
