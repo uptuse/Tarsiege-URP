@@ -725,3 +725,61 @@ every ruling below was checked against it, and none spends.
 
 *Executors: Opus. Reviews: frontier seat. Milestones land serially, M0 first. A version spend
 appearing anywhere in this bundle means the design is wrong — stop and hand back.*
+
+---
+
+## 11. FRONTIER REVIEW ADDENDUM — 2026-08-09 — OQ-B12, raised by M4's honest refusal
+
+**The finding (M4 executor, verified against the tree, not relitigated here):** three independent
+tick counters exist — (1) server sim tick, (2) the client's command stamp (the estimator's view of
+NGO server time, rebased into (1) on the server by `PlayerCommandIngress._tickBase`, rebase-once),
+and (3) the client's own sim tick, which keys M3's history. The correction carries (1); nothing
+maps (1)→(3); the server cannot know (3). Wiring `BindOwner` live as-is would hard-snap every tick
+at 60 Hz (rung 1, history never holds the tick) — server-authoritative movement with RTT input
+latency, the momentum regression CLAUDE.md forbids quietly landing — with an occasional
+*accidental* in-window match restoring the owner to an unrelated tick, which is silent corruption
+rather than loud failure. The three candidates the executor named each carry a real defect:
+(D) re-keying the history by command stamp breaks append-once-forward under estimator slew;
+(C) sequence-keyed addressing is ambiguous under §C16 hold-last-input fills (sequences repeat);
+(B) a client-side base estimator is new machinery D-3b does not have.
+
+**RULED — composed (D′), as DIRECTION, gated on a premise-verification recon before any
+implementation:**
+
+1. **The wire value moves into the owner's command-tick space.** The server applies the ingress's
+   existing per-client inverse rebase (the constant established at rebase-once) before publishing
+   `AuthoritativeTick`. The LAYOUT is unchanged — same uint32, same codec, same blessed goldens —
+   and the field's SEMANTIC anchor is re-documented at `OwnerCorrection.AuthoritativeTick` (a
+   wire-interpretation act this review takes explicitly, per the charter's escalation rule; the
+   field is consumed by the owner and no one else, so owner-space expression is coherent).
+2. **The client RECORDS its own correspondence instead of deriving it**: at each predicted tick the
+   history entry carries the (local tick, command stamp, sequence) triple actually applied —
+   instance state, zero atoms. Slew makes the pairs non-affine; recorded pairs do not care.
+3. **Addressing**: look up by stamp; cross-check the found entry's sequence against
+   `LastAcceptedSequence`. `historyHoldsAuthoritativeTick` := stamp found; `sequenceMatchesHistory`
+   := found entry's sequence equals the published one. Rung 3 (`CorrectionSequenceMismatch`)
+   thereby regains its true meaning — a slew-boundary or accounting error surfaces as a DETECTED
+   mismatch, never as silent mis-addressing — and not-found feeds rung 1 honestly.
+4. **Premises the recon must verify against the tree before an implementation executor starts**:
+   (a) the rebase really is once-per-client-per-session — nothing re-rebases on drift;
+   (b) every client prediction consumes a recordable stamp, including under §C16 hold-last-input;
+   (c) slew produces at most local repeat/skip of stamps, and the failure mode at a slew boundary
+   is a rung-3 mismatch, not a plausible wrong entry;
+   (d) the inverse mapping is available (or derivable) on the send path without touching
+   `Assets/Scripts/Simulation/` surface.
+   **If any premise fails, STOP — full (C)+(B) hybrid design review, no improvisation.**
+
+**Side rulings, same review:** `OwnerCorrection.cs:62`'s doc line (which now understates the
+per-tick pairing M4's send side implements) is corrected in the same change — doc-only, zero
+atoms. The `trace-events.tsv` `correction_received` status flip `planned`→`emitted` is APPROVED as
+a declared delta of the server-send commit — the send half makes it genuinely live, and its own
+row note pre-stated the condition. **The send half lands LIVE, not dark**: ~60/s enqueued-but-
+unapplied corrections per client (superseded count climbing, bounded) is the OQ-B2 measurement
+surface and the truthful precondition for M6's matrix; darkening it would make the matrix measure
+a configuration nothing ships.
+
+**Row 4 splits**: the server half keeps row 4 (validation deferred until the editor frees); the
+activation half becomes **row 4b**, gated on this ruling's premise recon — `BindOwner` live wiring,
+`SubmitCommand`, owner motor re-enable, and OQ-B3's two-writers suppression land TOGETHER with the
+(D′) addressing, because each without the others is the strictly-worse free-running state M4's
+hand-back names.

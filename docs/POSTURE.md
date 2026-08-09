@@ -38,11 +38,21 @@ composition (M3) — depth-1 latest-wins slot, restore = wholesale adoption both
 drives the motor directly (NO pipeline re-entry, no SimContext constructed — OQ-B4's stop
 never fired), marker pin flipped to exactly-one-implementor, replay determinism ≤0.02 on the
 22° ramp. `correction_applied`/`prediction_history_overflow` reachable from tests only;
-their trace `status` stays `planned` until M4. NEXT: **M4, THE ACTIVATION UNIT** (row
-amended pre-landing): server send at BuildSnapshots, 60 Hz unconditional (OQ-B1) + client
-live wiring (BindOwner at spawn, SubmitCommand, motor re-enable) + OQ-B3 two-writers
-suppression + bandwidth cells + trace status flips — ONE unit with a refusal seam
-(server-send-only may land alone).
+their trace `status` stays `planned` until M4. **M4 SPLIT 2026-08-09 — the refusal seam fired, as designed.** Server half
+implementation-complete in the WORKING TREE (uncommitted): `OwnerCorrectionSendSystem` at
+stage 10, 60 Hz unconditional, `LastAcceptedSequence` corrected to the per-tick APPLIED
+sequence (the plan's newest-accepted seam was measurably wrong — permanent rung-3 snap);
+editor-free gates green; **Unity validation DEFERRED — lease held by a Codex lane**
+(`codex-jetpack-throw-*`); the executor's deferred checklist expects EditMode 777 (+8),
+PlayMode 83. **Activation half REFUSED → row 4b**: three unbridged tick spaces (server sim /
+client command stamp / client sim) — live BindOwner today = 60 Hz hard snap, the forbidden
+momentum regression. **OQ-B12 RULED (plan §11)**: composed (D′) — server publishes the tick
+in the owner's command-stamp space via the existing per-client rebase constant; client
+records (local tick, stamp, sequence) triples and addresses by stamp with a sequence
+cross-check; gated on a premise recon (a)–(d) NOW RUNNING (read-only). Row 4b = (D′) +
+BindOwner + SubmitCommand + motor re-enable + OQ-B3, ONE unit. Send half lands LIVE not dark
+(OQ-B2 measurement surface). NEXT: premise-recon verdict → row 4b executor; deferred M4
+validation when the editor frees.
 Resume from the CHARTER (R25–R27bis) + BUNDLE_PLAN + ledger. Executors: Opus; reviews:
 frontier seat. Branch `claude/hud-playtest-fixes`. Do not switch branches.
 
