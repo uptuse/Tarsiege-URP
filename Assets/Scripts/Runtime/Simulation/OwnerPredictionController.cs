@@ -222,6 +222,8 @@ namespace Tarsiege
         bool _hasLastRestoreTick;
         [SimField(SimFieldClass.Presentation)]
         uint _lastRestoreTick;
+        [SimField(SimFieldClass.Presentation)]
+        long _evictedPendingEvents;
 
         public OwnerPredictionController(uint stableSystemId)
         {
@@ -301,7 +303,7 @@ namespace Tarsiege
 
         /// <summary>
         /// The restore tick of the most recent executed plan — <b>computed once</b>, by
-        /// <see cref="ReconciliationPlanner.Plan"/>, and the SAME value M5 will hand to
+        /// <see cref="ReconciliationPlanner.Plan"/>, and the SAME value M5 hands to
         /// <c>CommittedEventLog.EvictPendingAfter</c>. Exposed so
         /// <c>TheRestoreTickPassedToEvictionIsThePlansRestoreTickAndIsComputedOnce</c> can
         /// assert the identity rather than re-derive it, which is OQ-7's whole content.
@@ -311,6 +313,21 @@ namespace Tarsiege
             restoreTick = _lastRestoreTick;
             return _hasLastRestoreTick;
         }
+
+        /// <summary>
+        /// D-3b M5 — pending committed events this controller has evicted over rolled-back
+        /// ranges (OQ-7 / R27 §3). Instance state on the
+        /// <see cref="SupersededCorrectionCount"/> pattern: no new trace event, no new
+        /// diagnostic code and no new metric id, because an eviction is the rollback doing
+        /// what it was designed to do rather than a condition an operator acts on.
+        ///
+        /// <para><b>It stays ZERO in every session that composes no event log</b>, which today
+        /// is every predicting client — see <see cref="TryResolveSessionEventLog"/>. That is
+        /// the honest read-out of "the seam is wired and nothing has lit it up yet", and it is
+        /// what <c>D3bEvictionTests.ASessionWithNoEventLogEvictsNothingAndDoesNotThrow</c>
+        /// asserts.</para>
+        /// </summary>
+        public long EvictedPendingEventCount => _evictedPendingEvents;
 
         // ── binding ──────────────────────────────────────────────────────────────────────
 
@@ -638,13 +655,14 @@ namespace Tarsiege
                 _lastRestoreTick = restoreTick;
                 _hasLastRestoreTick = true;
 
-                // ── M5 SEAM, left open on purpose ─────────────────────────────────────────
-                // CommittedEventLog.EvictPendingAfter(new SimTick(restoreTick)) belongs HERE,
-                // with THIS value and no other. It is M5's call (FINGERPRINT_LEDGER row 5) and
-                // M3 does not make it: the client session composes no CommittedEventLog today
-                // (the C4 event block is deliberately absent from InstallPredictingOwner), so
-                // an eviction call here would be a call into a capability that does not exist.
-                // OQ-B7's single-predictor assumption is PINNED at that call, not at this one.
+                // ── M5: THE EVICTION CALL (OQ-7 / R27 §3) ─────────────────────────────────
+                // The phantom-kill-feed mechanism, invoked with THIS value and no other. It is
+                // placed BEFORE the restore and the replay deliberately: the replay re-runs the
+                // corrected ticks and may RE-RECORD the very events being dropped here, and
+                // CommittedEventLog.EvictPendingAfter releases the dedup key with the event so
+                // that re-record is accepted rather than suppressed. Evicting after the replay
+                // would drop the honest re-recording instead of the mispredicted one.
+                EvictPendingEventsAfterRestore(restoreTick, context);
 
                 RestoreAuthoritative(in correction);
                 _history.Rewrite(restoreTick, correction.MovementState);
@@ -653,6 +671,21 @@ namespace Tarsiege
             }
             else
             {
+                // ── M5 evicts NOTHING here, and the omission is argued rather than an
+                // oversight. A snap's ReconciliationPlan carries RestoreTick = 0 by
+                // construction (ReconciliationPlan.Snap), and the struct documents that field
+                // as "meaningless unless ShouldReplay" — so EvictPendingAfter(0) would not be
+                // "the plan's own value computed once", it would be a SECOND, different
+                // computation of the restore point, which is precisely the failure OQ-7 names.
+                // It would also evict every pending event in the session, including deaths no
+                // rollback discarded: over-eviction silences a real kill feed, the worse of the
+                // two failures (EVICTION_NOTE.md).
+                //
+                // What a snap's correct eviction argument WOULD be — the adopted state's own
+                // tick, in the client's log-key space — is a design question BUNDLE_PLAN §3.5
+                // did not assign to M5 (it scopes the call to "M3's replay arm"), and it is
+                // moot until a client composes an event log at all. REPORTED as owed to
+                // whichever bundle gives a predicting client committed-event ingress (D-6).
                 RestoreAuthoritative(in correction);
 
                 // §C5 pairs the two resets and they must happen together: after a snap there is
@@ -745,6 +778,112 @@ namespace Tarsiege
         /// </summary>
         bool TryGetNewestAuthoredSequence(out ushort sequence) =>
             _history.TryGetSequence(_history.NewestTick, out sequence);
+
+        // ── M5: the eviction generalization (OQ-7 / R27 §3) ──────────────────────────────
+
+        /// <summary>
+        /// Drop every PENDING committed event caused by a tick this rollback discards, and
+        /// release its dedup key — <c>CommittedEventLog.EvictPendingAfter</c>, D-pre's landed
+        /// phantom-kill-feed mechanism, called for the first time.
+        ///
+        /// <para><b>ONE LEDGER, AND THE CALL IS SHAPED SO A SECOND ONE IS UNREACHABLE</b>
+        /// (R27 §3; <c>EVICTION_NOTE.md</c> rejects a parallel ledger on sight). This
+        /// controller accepts no log from anybody: there is no constructor parameter, no
+        /// <c>BindEventLog</c> and no setter, because every one of those is a door through
+        /// which a caller could hand it a log that is not the session's. It reads the SESSION'S
+        /// OWN event sink off the <see cref="SimContext"/> it is already ticking with, and
+        /// <c>SimulationSessionCapabilities</c> constructs the router and the commit adapter
+        /// from the same <c>CommittedEventLog</c> instance in one constructor — so "the
+        /// controller evicts from a different log than the commit adapter drains" is not a bug
+        /// this code can express. The restore tick is the OTHER half of the same discipline:
+        /// it is the plan's own <c>RestoreTick</c>, computed once, never re-derived here.</para>
+        ///
+        /// <para><b>OQ-B7 — THE SINGLE-PREDICTOR ASSUMPTION IS PINNED HERE, AND THIS IS THE
+        /// SITE THE RULING NAMES.</b> <c>EvictPendingAfter</c> is SESSION-scoped: it drops
+        /// pending events for every entity in the log, not only the owner's. The frontier
+        /// review ruled that correct — <i>"unscoped is CORRECT while exactly one entity
+        /// predicts: on a predicting client, every pending event in a rolled-back range is
+        /// owner-sourced, so session-scope and owner-scope coincide"</i> — and refused a
+        /// per-entity index, which would be a scoping change to landed C4 structure and a
+        /// design act rather than a D-3b edit. The assumption holds by construction of this
+        /// type: it binds ONE avatar (<see cref="BindOwner"/> replaces, it does not
+        /// accumulate), so a session predicts at most one entity.
+        /// <c>D3bEvictionTests.TheSingleOwnerAssumptionThatMakesUnscopedEvictionCorrectIsPinned</c>
+        /// asserts that mechanically. <b>THE RE-REVIEW TRIGGER, stated so a later bundle cannot
+        /// miss it: ANY SECOND PREDICTED ENTITY — including predicted projectiles — REOPENS
+        /// OQ-B7 BEFORE IT LANDS.</b> At that moment one owner's rollback would evict another
+        /// entity's pending events, and the answer is a review judgement, not an executor's.
+        /// </para>
+        ///
+        /// <para><b>Why this is a documented no-op today and is landed anyway.</b> No shipping
+        /// session that predicts also composes a <c>CommittedEventLog</c>: M2 deliberately
+        /// omitted the C4 event block from <c>InstallPredictingOwner</c>, and that omission
+        /// stands — this milestone does NOT compose an event block on the client so the call
+        /// has something to reach, which would be exactly the false feature M2 refused. The
+        /// seam is landed because D-6's baseline/state channel is already assigned the job of
+        /// giving a client committed-event ingress (§C15.3), and the alternative is D-6
+        /// rediscovering R27 §3 from scratch at the moment the phantom kill feed becomes
+        /// reachable. It is not an unreachable branch either: it is exercised end to end by
+        /// <c>D3bEvictionTests</c> and <c>D3bEvictionPlayModeTests</c>, which tick this
+        /// controller with a session sink over a real log.</para>
+        /// </summary>
+        void EvictPendingEventsAfterRestore(uint restoreTick, in SimContext context)
+        {
+            if (!TryResolveSessionEventLog(in context, out CommittedEventLog log)) return;
+            _evictedPendingEvents += log.EvictPendingAfter(
+                WidenRestoreTick(restoreTick, context.Time.Tick));
+        }
+
+        /// <summary>
+        /// The session's committed-event log, or <c>false</c> when this session composes none.
+        ///
+        /// <para>A <c>PredictingOwner</c> session binds through the four-argument
+        /// <c>BindSession</c> overload, whose event sink is a <c>C1UnavailableEventSink</c>
+        /// placeholder that THROWS on first use (§C9 fail-closed). This is a type test rather
+        /// than a call, so it never touches that placeholder: it asks whether the session has a
+        /// real router and answers no. A session that carries events answers with the router's
+        /// own <c>Log</c>, which is the session's only one.</para>
+        /// </summary>
+        static bool TryResolveSessionEventLog(in SimContext context, out CommittedEventLog log)
+        {
+            log = (context.Events as SimulationEventRouter)?.Log;
+            return log != null;
+        }
+
+        /// <summary>
+        /// <b>THE NAMED WIDENING SEAM, with its wrap rule.</b> The restore tick is a
+        /// <c>uint</c> — <see cref="OwnerPredictionHistory"/> keys on the truncated local sim
+        /// tick — and <c>SimTick.Value</c> is a <c>ulong</c>. An implicit cast would be right
+        /// for the first 2³² ticks and silently wrong afterwards, so the high bits are
+        /// RECONSTRUCTED from the tick the session is currently executing rather than assumed
+        /// to be zero.
+        ///
+        /// <para>The rule: <paramref name="restoreTick"/> is at most
+        /// <c>MaxRollbackTicks</c> behind <paramref name="current"/> (the planner's rung 4
+        /// enforces it), so it belongs to <paramref name="current"/>'s own 2³² lap unless its
+        /// value is GREATER than the current tick's low half — in which case it wrapped and
+        /// belongs to the previous lap.</para>
+        ///
+        /// <para><b>The one-lap guard, and which way it is allowed to be wrong.</b> Inside the
+        /// first lap there is no previous lap to borrow from, so a
+        /// <paramref name="restoreTick"/> above the current low half is not a real past tick at
+        /// all — it can only arrive from a caller bug. The value is then left in the future,
+        /// where <c>EvictPendingAfter</c>'s strictly-after filter evicts LESS. That direction
+        /// is chosen deliberately: under-evicting risks a phantom kill-feed line, over-evicting
+        /// SILENCES A REAL DEATH, and <c>EVICTION_NOTE.md</c> is explicit that silencing the
+        /// real one is the worse of the two.</para>
+        /// </summary>
+        public static SimTick WidenRestoreTick(uint restoreTick, SimTick current)
+        {
+            const ulong lap = 1UL << 32;
+
+            ulong now = current.Value;
+            uint low = unchecked((uint)now);
+            ulong lapBase = now - low;
+
+            if (restoreTick > low && lapBase >= lap) lapBase -= lap;
+            return new SimTick(lapBase + restoreTick);
+        }
 
         /// <summary>
         /// Adopt the server's <see cref="PlayerMovementState"/> WHOLESALE — ruling OQ-B5.

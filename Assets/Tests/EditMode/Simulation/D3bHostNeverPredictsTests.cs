@@ -168,6 +168,25 @@ namespace Tarsiege.Tests.Simulation
         /// added later FAILS this test rather than escaping the guard — which is the
         /// property §7.1 asks for and the reason this is an inventory rather than a
         /// spot check on the two seams we happen to know about.
+        ///
+        /// <para><b>MOVED BY D-3b M5, and this paragraph is the §C11 review the pin's own
+        /// message demands.</b> One row is ADDED —
+        /// <c>Tarsiege.Runtime|Tarsiege.HealthTombstones.BindSessionAuthority</c> — and nothing
+        /// else changes. The pin fired exactly as designed: M5 taught the tombstone ring to
+        /// select its retention window from the session's authority (ruling OQ-B8, the client's
+        /// window is the correction envelope rather than the rollback depth), and any new member
+        /// that can be HANDED an authority has to be looked at before it lands.</para>
+        ///
+        /// <para><b>The review, stated rather than assumed: it is not a composition entry point
+        /// and it cannot become one.</b> It composes no session, registers no
+        /// <c>ISimSystem</c>, constructs no <c>SimContext</c> and returns nothing — it READS the
+        /// authority and selects between two integers. There is no path from it to
+        /// <c>RegisterGuarded</c>, so it cannot grant a prediction path to a session §C11 marks
+        /// ❌; the guard in front of every registration is untouched and still the only door.
+        /// The alternative — taking a <c>bool</c> so the pin would not fire — was rejected: it
+        /// would re-express the authority as an opinion at the call site, which is precisely the
+        /// second place a window could be decided and disagree with the role that justifies
+        /// it.</para>
         /// </summary>
         static readonly string[] ExpectedAuthorityMembers =
         {
@@ -176,6 +195,7 @@ namespace Tarsiege.Tests.Simulation
             "Tarsiege.Networking|Tarsiege.Networking.SandboxSimulationSessionInstaller.Install",
             "Tarsiege.Networking|Tarsiege.Networking.SessionCapabilitiesInstaller.Build",
             "Tarsiege.Networking|Tarsiege.Networking.SessionCapabilitiesInstaller.BuildFromNetworkPrefabs",
+            "Tarsiege.Runtime|Tarsiege.HealthTombstones.BindSessionAuthority",
             "Tarsiege.Runtime|Tarsiege.OwnerPredictionPathGuard.DescribeAuthority",
             "Tarsiege.Runtime|Tarsiege.OwnerPredictionPathGuard.MayCarryPredictionPath",
             "Tarsiege.Runtime|Tarsiege.OwnerPredictionPathGuard.VerifyCompositionOrThrow",
@@ -248,6 +268,18 @@ namespace Tarsiege.Tests.Simulation
         /// <para>No row is removed, no count falls, and no other file moves — the motor
         /// re-enable, the <c>BindOwner</c> call and OQ-B3's suppression all name ownership and
         /// prediction-path handles rather than authority values.</para>
+        ///
+        /// <para><b>MOVED AGAIN BY D-3b M5, and exactly one row is ADDED:</b>
+        /// <c>Assets/Scripts/Runtime/Core/HealthTombstones.cs|PredictingOwner|1</c>. It is the
+        /// single comparison that selects the tombstone retention window from the session's
+        /// authority (ruling OQ-B8), and it is a SELECTION rather than a grant: it decides how
+        /// long a retired identity stays answerable, never who may predict. The §C11 review is
+        /// written out at <see cref="ExpectedAuthorityMembers"/>, whose reflective half fires on
+        /// the same change. Nothing else moves — M5's call site in
+        /// <c>SimulationHostBootstrap.BindSessionCore</c> passes the authority VARIABLE, so the
+        /// <c>SimulationHostBootstrap.cs</c> counts are unchanged, which is itself worth
+        /// asserting: a milestone that quietly added a literal there would be widening §C11's
+        /// surface.</para>
         /// </summary>
         static readonly string[] ExpectedAuthorityLiterals =
         {
@@ -256,6 +288,7 @@ namespace Tarsiege.Tests.Simulation
             "Assets/Scripts/Networking/Simulation/PooledEntityLifecycleBackend.cs|Server|1",
             "Assets/Scripts/Networking/Simulation/SandboxSimulationSessionInstaller.cs|PredictingOwner|3",
             "Assets/Scripts/Networking/Simulation/SandboxSimulationSessionInstaller.cs|Server|1",
+            "Assets/Scripts/Runtime/Core/HealthTombstones.cs|PredictingOwner|1",
             "Assets/Scripts/Runtime/Presentation/CommitAdapterSystem.cs|Server|2",
             "Assets/Scripts/Runtime/Simulation/DamageEgressSystems.cs|Server|3",
             "Assets/Scripts/Runtime/Simulation/OwnerPredictionPathGuard.cs|PredictingOwner|2",

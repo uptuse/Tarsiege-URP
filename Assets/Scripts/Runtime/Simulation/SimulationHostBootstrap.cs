@@ -421,6 +421,13 @@ namespace Tarsiege
             _sessionAuthority = authority;
             _registeredPredictionPaths = 0;
 
+            // D-3b M5 (ruling OQ-B8). The tombstone window is selected from the SAME assignment
+            // the §C11 guard reads, at the same moment, so the identity-survival window and the
+            // authority that justifies it cannot disagree: an authority retains for the rollback
+            // depth, a predicting owner for the correction envelope. Neither const moves — see
+            // HealthTombstones.PredictingOwnerRetentionTicks for the derivation.
+            HealthTombstones.BindSessionAuthority(authority);
+
             _host.Bind(contexts, _commands, _clock, _actors);
             RegisterGuarded(new SimCommandIngestSystem(
                 CommandIngestSystemId, _commands, _applier));
@@ -1035,7 +1042,7 @@ namespace Tarsiege
         /// <list type="bullet">
         /// <item><b>Scene-authored (bit 49) — REJECTED.</b> Re-deriving the predecessor's
         /// scene key would hand the replacement the DEAD BODY'S id. For
-        /// <c>HealthTombstones.RetentionTicks</c> (= 16) ticks that id still resolves to a
+        /// <c>HealthTombstones.ServerRetentionTicks</c> (= 16) ticks that id still resolves to a
         /// retired victim, so a kill-feed line drained after the respawn would name the new
         /// vehicle as the thing that just died — exactly the reuse <c>Health.OnDisable</c>
         /// warns about ("a reused entity id resolve to last life's body in the commit

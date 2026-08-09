@@ -64,22 +64,28 @@ namespace Tarsiege
     /// contract). Until then <b>this tombstone governs Destroy, TryDespawn and session unbind
     /// alike.</b></para>
     ///
-    /// <para><b>BOUNDED TWICE, and both bounds are pinned to existing constants so this costs
-    /// ZERO protocol atoms.</b> Retention is
-    /// <see cref="CommittedEventProtocol.RollbackRetentionTicks"/> ticks — the same window the
-    /// committed-event log retains keys for, which is the correct pin because the question
-    /// "could an event for this entity still be in flight" and the question "how long must the
-    /// identity survive" are the same question. Capacity is that window times
-    /// <see cref="CommittedEventProtocol.MaxCommittedEventsPerTick"/>, the log's own per-tick
-    /// bound, so the ring cannot hold more retirements than the log can hold events about them.
-    /// Neither number is declared here; both are read from the Simulation assembly, where they
-    /// already are.</para>
+    /// <para><b>BOUNDED TWICE, and both bounds COMPOSE existing constants so this costs ZERO
+    /// protocol atoms.</b> Retention is <see cref="ServerRetentionTicks"/> —
+    /// <see cref="CommittedEventProtocol.RollbackRetentionTicks"/>, the same window the
+    /// committed-event log retains keys for — on a session that owns the simulation, and
+    /// <see cref="PredictingOwnerRetentionTicks"/> on one that predicts. Capacity is the
+    /// selected window times <see cref="CommittedEventProtocol.MaxCommittedEventsPerTick"/>, the
+    /// log's own per-tick bound, so the ring cannot hold more retirements than the log can hold
+    /// events about them. No number is declared here; all of them are read from the Simulation
+    /// assembly, where they already are.</para>
     ///
-    /// <para>D-3 INHERITS THE GENERALIZATION (R27 §2): on predicting clients this window must
-    /// span the correction/rollback envelope, and it should be designed against the same ledger
-    /// that governs the phantom-kill-feed eviction mechanism (R25 §5, D-pre) — committed
-    /// narration and entity lifetime are two halves of one contract, and D-8's despawn-ordering
-    /// row consumes both.</para>
+    /// <para><b>D-3b M5 DISCHARGED R27 §3's GENERALIZATION</b> (ruling OQ-B8): on a predicting
+    /// client this window spans the correction/rollback envelope rather than the rollback depth
+    /// alone, because the client's frontier lags the authority by a round trip and the two
+    /// questions above come apart there. It is designed against the SAME ledger that governs
+    /// the phantom-kill-feed eviction — <c>CommittedEventLog</c>, whose
+    /// <c>EvictPendingAfter</c> the owner's rollback now calls
+    /// (<c>OwnerPredictionController.EvictPendingEventsAfterRestore</c>) — never a parallel
+    /// one, which <c>EVICTION_NOTE.md</c> rejects on sight. Committed narration and entity
+    /// lifetime are two halves of one contract, and D-8's despawn-ordering row consumes both.
+    /// The value is PROVISIONAL-OVERPROVISIONED; see
+    /// <see cref="PredictingOwnerRetentionTicks"/> for the derivation and the re-pin
+    /// trigger.</para>
     /// </summary>
     public static class HealthTombstones
     {
@@ -98,17 +104,117 @@ namespace Tarsiege
         public const string RetiredReasonCode = "commit_victim_retired";
 
         /// <summary>
-        /// Ticks a retirement stays answerable. Pinned to the rollback window, NOT declared:
+        /// THE AUTHORITY'S WINDOW. Ticks a retirement stays answerable on a session that OWNS
+        /// the simulation. Pinned to the rollback window, NOT declared:
         /// <c>RollbackRetentionTicks</c> is <c>SimulationProtocol.MaxRollbackTicks</c> = 16. A
         /// local literal here would be a second copy of a §C2-derived number that could drift
         /// away from the log it has to agree with.
+        ///
+        /// <para><b>D-3b M5 did not move this number and must not be read as having done so.</b>
+        /// Retuning <c>RollbackRetentionTicks</c> or <c>MaxRollbackTicks</c> is a protocol atom
+        /// AND a §C2 timebase change — the A2-006 surface prints const VALUES — and the D-3b
+        /// ledger names it as row 5's trap by name. The client's window below is a SECOND
+        /// property composed from the same const, which is trap 2's sanctioned safe form.</para>
         /// </summary>
-        public static int RetentionTicks => CommittedEventProtocol.RollbackRetentionTicks;
+        public static int ServerRetentionTicks => CommittedEventProtocol.RollbackRetentionTicks;
 
-        /// <summary>Ring capacity, derived the same way the log derives its own key bound.</summary>
+        /// <summary>
+        /// THE PREDICTING CLIENT'S WINDOW — <b>2 × <c>RollbackRetentionTicks</c> = 32 ticks,
+        /// ruling OQ-B8, and it is PROVISIONAL-OVERPROVISIONED rather than measured.</b>
+        ///
+        /// <para><b>Why the server's number is wrong on a client, which is R27 §3's
+        /// generalization.</b> <see cref="ServerRetentionTicks"/> is pinned to the rollback
+        /// window because on the AUTHORITY the two questions <i>"could an event for this entity
+        /// still be in flight"</i> and <i>"how long must the identity survive"</i> are the same
+        /// question — the authority's frontier is its own tick. On a predicting client they come
+        /// apart: the client's frontier lags the authority by a round trip, so an event about an
+        /// entity the client retired can still arrive an RTT after the rollback window has
+        /// closed, and the retirement it needs would already be gone. The identity has to
+        /// outlive BOTH the rollback depth and the correction latency, not just the deeper of
+        /// them.</para>
+        ///
+        /// <para><b>The derivation, stated so a later bundle re-pins it from data instead of
+        /// re-deriving it from scratch:</b> rollback depth (16 ticks) + an RTT allowance that
+        /// the <c>impaired-150</c> envelope bounds at roughly 9–10 ticks at 60 Hz, rounded up to
+        /// the doubling. The doubling is chosen over 26 because it composes from the const
+        /// instead of adding a second number, so a retune of <c>RollbackRetentionTicks</c> moves
+        /// the client window WITH it rather than silently diverging —
+        /// <c>D3bEvictionTests.TheClientRetentionWindowSpansTheCorrectionEnvelope</c> pins that
+        /// arithmetic rather than the literal 32.</para>
+        ///
+        /// <para><b>THE CIRCULARITY THE RULING BROKE, and the re-review trigger.</b> The
+        /// measurement that would pin the RTT allowance is the D-3 matrix that D-3b's own M6
+        /// builds, so the number could not be measured before it was needed. The review ruled
+        /// bounded over-provision now, measured re-pin later: <b>M6 measures the true envelope
+        /// and a later bundle re-pins this property from that data.</b> Over-provision is the
+        /// safe direction — a window that is too LONG keeps an identity answerable slightly
+        /// past its usefulness, while one that is too SHORT latches the simulation host fatal
+        /// on the very failure R27 §2(b) exists to make survivable.</para>
+        ///
+        /// <para>This is R27 §3's assigned generalization and NOT a §C2 window redefinition: no
+        /// const moves, nothing under <c>Assets/Scripts/Simulation/</c> is touched, and the
+        /// value is a Runtime static property that composes.</para>
+        /// </summary>
+        public static int PredictingOwnerRetentionTicks =>
+            2 * CommittedEventProtocol.RollbackRetentionTicks;
+
+        /// <summary>
+        /// Which of the two windows this process's session selected. <c>false</c> — the
+        /// authority's — is the fail-safe default and the value <see cref="ResetStatics"/>
+        /// restores, so a process that never bound a session behaves exactly as it did before
+        /// M5.
+        /// </summary>
+        [SimField(SimFieldClass.SimConfig)]
+        static bool s_predictingOwner;
+
+        /// <summary>
+        /// Ticks a retirement stays answerable in THIS session — the authority's window, or the
+        /// predicting client's re-derivation of it. Selected by
+        /// <see cref="BindSessionAuthority"/> at bind, never by a caller at a use site.
+        /// </summary>
+        public static int RetentionTicks =>
+            s_predictingOwner ? PredictingOwnerRetentionTicks : ServerRetentionTicks;
+
+        /// <summary>
+        /// D-3b M5 — SELECT THE WINDOW FROM THE SESSION'S OWN AUTHORITY, at the one place a
+        /// session's authority becomes a fact (<c>SimulationHostBootstrap.BindSessionCore</c>,
+        /// the same assignment the §C11 host-never-predicts guard reads).
+        ///
+        /// <para><b>It is bound rather than configured, and that is the one-ledger discipline
+        /// again.</b> A settable "retention ticks" knob would be a second place the window is
+        /// decided and a way for it to disagree with the authority that justifies it. Taking the
+        /// <see cref="SimulationAuthority"/> instead means the window cannot be set to a value
+        /// the session's role does not imply, and a role added later maps to the authority's
+        /// window — the same fail-closed totality <c>AuthorityForRole</c> has.</para>
+        ///
+        /// <para>Changing the window invalidates the ring, because <see cref="Capacity"/> is
+        /// derived from it — so a real change clears the ring and the report queue. That is also
+        /// correct on its own terms: retirements from a previous session answering lookups in
+        /// this one is exactly the stale-identity failure <see cref="ResetStatics"/> exists to
+        /// prevent.</para>
+        /// </summary>
+        public static void BindSessionAuthority(SimulationAuthority authority)
+        {
+            bool predicting = authority == SimulationAuthority.PredictingOwner;
+            if (predicting == s_predictingOwner) return;
+
+            s_predictingOwner = predicting;
+            s_ring = null;
+            s_count = 0;
+            s_write = 0;
+            s_reports = null;
+            s_reportRead = 0;
+            s_reportWrite = 0;
+            s_reportCount = 0;
+        }
+
+        /// <summary>
+        /// Ring capacity, derived the same way the log derives its own key bound — from THIS
+        /// session's <see cref="RetentionTicks"/>, so a client's longer window cannot hold fewer
+        /// retirements than the events it has to answer for.
+        /// </summary>
         public static int Capacity =>
-            CommittedEventProtocol.RollbackRetentionTicks *
-            CommittedEventProtocol.MaxCommittedEventsPerTick;
+            RetentionTicks * CommittedEventProtocol.MaxCommittedEventsPerTick;
 
         [SimField(SimFieldClass.SimState)]
         static RetiredEntity[] s_ring;
@@ -166,6 +272,10 @@ namespace Tarsiege
             s_reportWrite = 0;
             s_reportCount = 0;
             s_reportsDropped = 0L;
+            // The AUTHORITY's window is the fail-safe default: a process with no bound session
+            // must behave exactly as it did before M5, and a client's longer window must not
+            // survive into the next play session (domain reload is disabled on this project).
+            s_predictingOwner = false;
         }
 
         /// <summary>Retirements currently answerable. Diagnostic; bounded by <see cref="Capacity"/>.</summary>

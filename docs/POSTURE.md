@@ -60,10 +60,15 @@ M3-era 0xBEEF forge is wrap-ambiguous under sequence addressing — rung-4 door 
 arithmetic in the fixture). Structural fact recorded: rung 3 and a replay are mutually
 exclusive by construction. PROVISIONAL thresholds live in the composition root
 (`SandboxSimulationSessionInstaller`) — **M6's preregistration must PIN soft-position
-0.25 m as a measured decision**. NEXT: **M5** (eviction — `EvictPendingAfter(RestoreTick)`
-from the replay arm, seam already open and pinned; client tombstone window 32 provisional,
-OQ-B8), then **M6** (preregistered matrix — envelope UNCLAIMED pending B2-3, OQ-B10;
-`impaired-150` first target), then M7 (instrument residue, OQ-B9 site-then-schema).
+0.25 m as a measured decision**. **M5 LANDED 2026-08-09**: eviction wired from the replay arm (one-ledger STRUCTURAL — the
+controller resolves the session's own log, no injection surface; wrap-safe widening; OQ-B7
+pinned at the site; snap-arm eviction scoped out to D-6 — `Snap.RestoreTick=0` makes it a
+second restore-point computation, OQ-7's named failure); tombstone retention split 16
+server / 32 predicting-owner (composed off the const, selected at `BindSessionAuthority`).
+NEXT: **M6** (preregistered matrix — manifest first, output dir empty, hashes before run 1;
+envelope UNCLAIMED pending B2-3, OQ-B10; `impaired-150` first target; must PIN the
+provisional soft-position 0.25 m as a measured decision), then M7 (instrument residue,
+OQ-B9 site-then-schema).
 Known ambient hazards: this editor accumulates state (`timeScale` 0.02 found once, reset);
 untracked `JetpackThrowIKDriver.cs:45` sets `timeScale = 0f` with no restore.
 Resume from the CHARTER (R25–R27bis) + BUNDLE_PLAN + ledger. Executors: Opus; reviews:
