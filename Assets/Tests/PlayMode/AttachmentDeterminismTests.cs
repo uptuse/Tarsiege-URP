@@ -144,27 +144,23 @@ namespace Tarsiege.Tests
         /// jet off (detach), fall, land and reattach, then carve. Roughly 8 seconds at
         /// 120 Hz. Scripted rather than recorded so the harness has no asset dependency.
         /// </summary>
+        /// <remarks>
+        /// MIGRATED to <see cref="Tarsiege.Simulation.GoldenCourse"/> (C6 Part B / D-3 MH).
+        /// The segment list that used to sit here is now the single source read by this probe
+        /// and by both divergence processes, because a divergence envelope measured on a
+        /// different eight seconds is not comparable to this probe's sensitivity numbers —
+        /// which is the entire reason the divergence harness extends it. The stream is
+        /// byte-identical to the one this method built before the migration; that identity is
+        /// pinned by <c>GoldenCourseTests.TheStreamMatchesTheAttachmentProbesOriginalSegments</c>,
+        /// so a future edit to the course cannot quietly change what this file measures.
+        /// </remarks>
         static List<Command> BuildSkiCourse()
         {
-            var cmds = new List<Command>(960);
-            var forward = new Vector2(0f, 1f);
-            var carveLeft = new Vector2(-0.7f, 0.7f);
-            var carveRight = new Vector2(0.7f, 0.7f);
-
-            void Hold(int ticks, Vector2 move, bool space, bool ski)
-            {
-                for (int i = 0; i < ticks; i++) cmds.Add(new Command(move, space, ski));
-            }
-
-            Hold(180, forward, false, true);      // settle onto the surface and build speed
-            Hold(120, carveRight, false, true);   // carve — stresses the attachment constraint laterally
-            Hold(60, forward, true, false);       // jet burst — forces a detach
-            Hold(90, forward, false, false);      // airborne, no ski input
-            Hold(150, forward, false, true);      // land + reattach under ski
-            Hold(120, carveLeft, false, true);    // carve the other way
-            Hold(60, forward, true, true);        // jet WHILE skiing — the ambiguous case
-            Hold(180, forward, false, true);      // settle back onto the line
-
+            Tarsiege.Simulation.GoldenCourseCommand[] course = Tarsiege.Simulation.GoldenCourse.Commands();
+            var cmds = new List<Command>(course.Length);
+            for (int i = 0; i < course.Length; i++)
+                cmds.Add(new Command(
+                    new Vector2(course[i].MoveX, course[i].MoveZ), course[i].Space, course[i].Ski));
             return cmds;
         }
 

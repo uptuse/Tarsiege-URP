@@ -107,6 +107,13 @@ namespace Tarsiege.Tests
             return motor;
         }
 
+        /// <summary>
+        /// This file's own course — the same stream as
+        /// <c>FixedStepEquivalenceTests.ApplyCourseInput</c>, and NOT
+        /// <see cref="Tarsiege.Simulation.GoldenCourse"/>. Recorded residual, not oversight:
+        /// see that method's remarks for the three measured differences and why migrating it
+        /// would be a silent re-tune of a passing gate rather than a refactor.
+        /// </summary>
         static void ApplyGoldenInput(PlayerMotor motor, int substep)
         {
             motor.moveInput = substep < 180

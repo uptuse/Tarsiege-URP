@@ -1,6 +1,6 @@
 # Posture — what is live right now
 
-Last-Reviewed: 2026-08-08 (D-3 M1–M5)
+Last-Reviewed: 2026-08-08 (D-3 M1–M5 + MH)
 
 Hand-written and deliberately short. This is the ONLY hand-maintained volatile file in the repo:
 it answers what is active, what is forbidden today, and what comes next. It states no background,
@@ -17,11 +17,14 @@ the vehicle registration door at zero atoms. **A2-006 red with exactly 3 finding
 to clear** (Version 9 unbumped; two golden rows unappended — the gate prints the exact rows,
 schema `95faff30eb71c74f`); A2-007 CLEAN. Candidate goldens staged in
 `Artifacts/protocol-goldens/` (12 rows); `D3CorrectionGoldenVectorTests` self-ignores until
-M6 appends. NEXT: **MH** (divergence harness — before ANY D-3 evidence claim), then **M6**
-(author `Tools/session/apply-v10-history.sh` to the amended §7.3 template → delegated user
-keystroke; no executor runs it). Resume from the CHARTER (R25–R27bis) + BUNDLE_PLAN + ledger.
-Executors: Opus; reviews: frontier seat. Branch `claude/hud-playtest-fixes`. Do not switch
-branches.
+M6 appends. **MH LANDED**: divergence harness measured zero divergence over 3600 ticks (no
+threshold claimed — §C10), evidence precondition DISCHARGED; result doc FROZEN
+(`docs/MULTIPLAYER_C_DIVERGENCE_RESULT.md`). NEXT: **M6 only** — author
+`Tools/session/apply-v10-history.sh` to the amended §7.3 template → delegated user keystroke;
+no executor runs it. After M6, D-3a closes; D-3b (activation: OwnerPredictionController,
+§C11 host-never-predicts FIRST test, preregistered matrix) is a SEPARATE bundle, not begun.
+Resume from the CHARTER (R25–R27bis) + BUNDLE_PLAN + ledger. Executors: Opus; reviews:
+frontier seat. Branch `claude/hud-playtest-fixes`. Do not switch branches.
 
 ## Forbidden today
 Protocol goldens/history move only via staged user-run scripts. **v9 is FROZEN (row 9,

@@ -41,6 +41,38 @@ namespace Tarsiege.Tests
             return motor;
         }
 
+        /// <summary>
+        /// This file's own course. NOT <see cref="Tarsiege.Simulation.GoldenCourse"/>, and
+        /// that is a recorded residual, not an oversight.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// C6 Part B unified the golden course into <c>GoldenCourse</c> and migrated
+        /// <c>AttachmentDeterminismTests</c> onto it byte-identically. This copy was NOT
+        /// migrated, because migrating it would change what this test measures rather than
+        /// where it reads it from. The three differences, measured rather than recalled:
+        /// </para>
+        /// <list type="bullet">
+        /// <item>move vector — this course carves left from tick 510 to the end; the golden
+        /// course goes forward 450-599, carves left 600-719, then forward to 959;</item>
+        /// <item>jet window — this course jets at [780,840); the golden course jets at
+        /// [720,780) and holds ski through it;</item>
+        /// <item>scene — this fixture uses a 160-wide ramp and sets
+        /// <c>Physics.gravity = -20</c>; the golden course's reference geometry is 120 wide
+        /// and inherits project gravity.</item>
+        /// </list>
+        /// <para>
+        /// The ski windows do coincide ([300,450) in both). The assertions here — 0.02 m /
+        /// 0.02 m/s and <c>attachmentMismatchFrames == 0</c> — are tolerances empirically
+        /// tuned to THIS trajectory on THIS ramp, and no golden hash pins them, so a
+        /// migration would be a silent re-tune of a passing gate. Unifying it is a deliberate
+        /// change with its own re-measurement, not a refactor.
+        /// </para>
+        /// <para>
+        /// <c>PhaseC1SimulationHostPlayModeTests.ApplyGoldenInput</c> is the same stream again
+        /// and carries the same residual.
+        /// </para>
+        /// </remarks>
         static void ApplyCourseInput(PlayerMotor motor, int tick)
         {
             motor.moveInput = tick < 180
