@@ -86,12 +86,93 @@ namespace Tarsiege.Networking
         /// </summary>
         public static OwnerPredictionController PredictionController { get; private set; }
 
+        /// <summary>
+        /// D-3b M4 — the session's owner-correction send side, or null in every composition
+        /// that is not authoritative.
+        ///
+        /// <para>Published for the same reason <see cref="PredictionController"/> is, and it is
+        /// the MIRROR IMAGE of it: registration and per-owner binding are separated by the
+        /// pipeline seal, so the composition registers the system with NO owners and the
+        /// ownership seam adds one when NGO spawns an avatar. The two handles are never both
+        /// non-null — a process either has authority or predicts, never both (§C11) — and
+        /// <see cref="Install"/> and <see cref="InstallPredictingOwner"/> each clear the
+        /// other's.</para>
+        /// </summary>
+        public static OwnerCorrectionSendSystem CorrectionSender { get; private set; }
+
+        /// <summary>
+        /// D-3b row 4b — the correction policy the owner binds with. <b>PROVISIONAL AND
+        /// UNPREREGISTERED, and it is labelled so rather than quietly shipped.</b>
+        ///
+        /// <para><b>The tension this resolves, stated instead of hidden.</b>
+        /// <see cref="CorrectionThresholds"/> deliberately ships no default — <i>"a default
+        /// written into a type would be a threshold nobody preregistered"</i> — and
+        /// <c>OwnerPredictionController</c> owns none of its own (C-D3-4). But
+        /// <c>BindOwner</c> cannot be called without one, and row 4b's job is to call it. The
+        /// shipping numbers are D-3 MATRIX PARAMETERS and belong in
+        /// <c>docs/MULTIPLAYER_D3_PREREGISTRATION.md</c>, which <b>M6 writes</b>. So the values
+        /// live HERE — in the composition root, one assembly below the type that refuses to
+        /// carry them, where they are configuration rather than a default — and M6 re-pins them
+        /// from the matrix. That is OQ-B8's landed shape (a PROVISIONAL value with its
+        /// derivation stated at the site and a named re-pin), not a new liberty.</para>
+        ///
+        /// <para><b>Every number is derived from something already frozen; none is invented to
+        /// taste.</b></para>
+        /// <list type="bullet">
+        /// <item><description><b>Hard position = <see cref="CorrectionBudgets.FrozenHardCorrectionMetres"/></b>
+        /// (2.0 m). The B1-preregistered allowance for maximum unexpected authoritative
+        /// discontinuity, and the CEILING <c>Validate</c> already enforces. Taking the ceiling
+        /// itself is the least-inventive choice available and makes the value traceable to a
+        /// document rather than to an executor.</description></item>
+        /// <item><description><b>Soft position = 0.25 m</b>, one twentieth of the ~5 m the
+        /// impaired-150 runs failed at and above the millimetre quantum every payload in this
+        /// project uses. THIS IS THE ONE FREE NUMBER and M6 is what settles it.</description></item>
+        /// <item><description><b>Hard velocity = 20 m/s, soft = 0.5 m/s.</b> The pair the M3
+        /// PlayMode fixture already drives the landed controller with, kept identical so the
+        /// shipping composition and the measured one are not two different experiments.</description></item>
+        /// <item><description><b>Blend = 8 ticks</b> (133 ms), half
+        /// <c>SimulationProtocol.MaxRollbackTicks</c>, which <c>Validate</c> caps it by — a blend
+        /// longer than the rollback window would still be decaying one error when the next
+        /// arrives.</description></item>
+        /// <item><description><b>Offset cap = the hard threshold</b>, its validated floor: every
+        /// error a soft correction can carry is below the hard threshold by definition.</description></item>
+        /// </list>
+        ///
+        /// <para>A static property rather than a <c>const</c>, and in <c>Tarsiege.Networking</c>
+        /// rather than <c>Assets/Scripts/Simulation/</c> — both for the reason
+        /// <c>CommandAcceptanceWindow.Default</c> is shaped that way: the A2-006 surface prints a
+        /// <c>const</c>'s name AND value, so a tuning value one rung up would cost a protocol
+        /// version to retune.</para>
+        /// </summary>
+        public static CorrectionThresholds ProvisionalOwnerCorrectionThresholds =>
+            new CorrectionThresholds(
+                0.25f,
+                CorrectionBudgets.FrozenHardCorrectionMetres,
+                0.5f,
+                20f,
+                8,
+                CorrectionBudgets.FrozenHardCorrectionMetres);
+
+        /// <summary>
+        /// Consecutive ticks of branch disagreement tolerated before the ladder escalates.
+        /// PROVISIONAL on the same terms as <see cref="ProvisionalOwnerCorrectionThresholds"/>
+        /// and re-pinned by the same milestone.
+        ///
+        /// <para>2, and the derivation is the branch itself rather than a feel: an attachment
+        /// disagreement that survives two whole ticks (33 ms) is no longer a one-tick input
+        /// timing difference, and a bifurcation's error GROWS at the rate of gravity. Zero would
+        /// snap on every transient edge; anything near the 16-tick rollback window would let a
+        /// real bifurcation run for a quarter of a second before it was answered.</para>
+        /// </summary>
+        public static int ProvisionalBranchDisagreementGraceTicks => 2;
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()
         {
             Bootstrap = null;
             LastRefusal = null;
             PredictionController = null;
+            CorrectionSender = null;
         }
 
         /// <summary>
@@ -182,6 +263,7 @@ namespace Tarsiege.Networking
             Bootstrap = null;
             LastRefusal = null;
             PredictionController = null;
+            CorrectionSender = null;
             if (host != null) Destroy(host.gameObject);
         }
 
@@ -200,6 +282,7 @@ namespace Tarsiege.Networking
             Bootstrap = null;
             LastRefusal = null;
             PredictionController = null;
+            CorrectionSender = null;
             if (host != null) DestroyImmediate(host.gameObject);
         }
 
@@ -214,6 +297,7 @@ namespace Tarsiege.Networking
             // every registration seam enforces it. Clearing the handle here keeps the static
             // from surviving a client session into a server one in the same process.
             PredictionController = null;
+            CorrectionSender = null;
 
             NetworkManager manager = NetworkManager.Singleton;
             if (manager == null)
@@ -255,6 +339,20 @@ namespace Tarsiege.Networking
                 authority,
                 SimulationExecutionMode.Live,
                 capabilities);
+
+            // D-3b M4 — THE SERVER SEND SIDE, registered through the ONE public seam and
+            // inside the bind→first-Update window, exactly as M3's controller is on the other
+            // side. It is registered with NO owners: the pipeline seals on the host's first
+            // Advance and the avatars NGO will own do not exist for many frames yet, so the
+            // ownership seam adds each one through CorrectionSender when it spawns.
+            //
+            // Registered here rather than in BindSessionCore because the send is a TRANSPORT
+            // act: Tarsiege.Runtime sits below the assembly that owns the RPC, so the
+            // authoritative composition root is the lowest place that can name it. That is the
+            // same split the trace drains already follow.
+            var sender = new OwnerCorrectionSendSystem();
+            bootstrap.RegisterSessionSystem(sender);
+            CorrectionSender = sender;
             return bootstrap;
         }
 
@@ -349,6 +447,11 @@ namespace Tarsiege.Networking
         /// </summary>
         public static SimulationHostBootstrap InstallPredictingOwner(ulong matchSeed)
         {
+            // D-3b M4's mirror of Install's own line: a predicting client has no authority, so
+            // it publishes no corrections. Clearing keeps a server session's sender from
+            // surviving into a client one in the same process (a PlayMode run is one process).
+            CorrectionSender = null;
+
             SimulationContentManifest manifest = CanonicalManifestSource.Build();
 
             var hostObject = new GameObject("SimulationHost");

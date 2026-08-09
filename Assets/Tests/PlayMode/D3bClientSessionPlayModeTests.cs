@@ -64,6 +64,17 @@ namespace Tarsiege.Tests
         /// <para>M2 must not move this. The client session is composed through a
         /// DIFFERENT overload rather than by subtracting systems from this one, which is
         /// why "unchanged" is a claim worth asserting rather than an obvious one.</para>
+        ///
+        /// <para><b>MOVED BY D-3b M4, deliberately — and it is the AUTHORITATIVE schedule's
+        /// first change in this bundle.</b> M4 lands §C16's server send side, so the
+        /// authoritative composition gains exactly one row:
+        /// <c>OwnerCorrectionSendSystem</c> at stage 10 (<c>BuildSnapshots</c>), between
+        /// <c>DeathStateCommitSystem</c> (stage 7) and the stage-11 commit block. The
+        /// position is the claim: a correction reports the AUTHORITATIVE state of a tick, so
+        /// it is built after <c>FinalizeStateHash</c> (9) and before
+        /// <c>CommitConfirmedEffects</c> (11). M2's assertion that it must not perturb the
+        /// server composition stands for M2; M4's perturbation is pre-declared in
+        /// FINGERPRINT_LEDGER row 4 rather than discovered here.</para>
         /// </summary>
         static readonly uint[] ExpectedServerSchedule =
         {
@@ -74,6 +85,7 @@ namespace Tarsiege.Tests
             AvatarGameplaySystem.SystemId,              // stage 5
             ProjectileSystem.SystemId,                  // stage 6
             DeathStateCommitSystem.SystemId,            // stage 7, order short.MaxValue
+            OwnerCorrectionSendSystem.SystemId,         // stage 10, order 0   (D-3b M4)
             LocalCuePumpSystem.SystemId,                // stage 11, order -1
             CommitAdapterSystem.SystemId,               // stage 11, order 0
             DespawnExecutionSystem.SystemId             // stage 11, order short.MaxValue
@@ -272,6 +284,10 @@ namespace Tarsiege.Tests
                 "and it must arrive with NO owner bound — the avatar does not exist yet, and " +
                 "a controller that predicted something at composition time would be " +
                 "predicting a body nobody owns");
+            Assert.That(SandboxSimulationSessionInstaller.CorrectionSender, Is.Null,
+                "D-3b M4, §C11 on the EGRESS side: a predicting client has no authority, so " +
+                "it composes no owner-correction send side. A client publishing corrections " +
+                "would be telling its peers what its own prediction thinks");
 
             // Now let it actually run. A session asserted about but never ticked is a
             // session nothing has been proven about.
@@ -372,8 +388,22 @@ namespace Tarsiege.Tests
             _bootstrap.Host.Pipeline.CopyScheduleTo(schedule);
             Assert.That(schedule, Is.EqualTo(new List<uint>(ExpectedServerSchedule)),
                 "M2 adds a client composition; it must not perturb the authoritative " +
-                "one by a single system or a single position. Found: " +
+                "one by a single system or a single position. M4 adds exactly ONE row to " +
+                "the authoritative schedule — the §C16 send side at stage 10 — and it is " +
+                "pinned by position, not merely by presence. Found: " +
                 string.Join(",", schedule.ConvertAll(id => id.ToString()).ToArray()));
+
+            Assert.That(SandboxSimulationSessionInstaller.CorrectionSender, Is.Not.Null,
+                "D-3b M4: an authoritative session publishes the handle the ownership seam " +
+                "registers owners into. A null handle means every avatar spawns into a " +
+                "silent skip and the send side is composed but unreachable");
+            Assert.That(
+                SandboxSimulationSessionInstaller.CorrectionSender.SourceCount, Is.Zero,
+                "and it is composed with NO owners: the pipeline seals on the first Advance " +
+                "while the avatars it will publish do not exist for many frames yet");
+            Assert.That(SandboxSimulationSessionInstaller.PredictionController, Is.Null,
+                "§C11: the two handles are never both non-null — a process either has " +
+                "authority or predicts");
 
             Assert.That(_bootstrap.SessionAuthority,
                 Is.EqualTo(SimulationAuthority.Server));

@@ -51,12 +51,21 @@ hold-last-input entries share stamp AND sequence (cross-check blind), and the qu
 due-now application of late commands breaks the tick identity in routine operation; the
 pre-registered STOP fired as designed. **Ruled instead: pure sequence-keyed addressing,
 L\* = newest entry with applied sequence ≤ Q — no wire change, no rebase; holds/fills
-become honest divergence; the mirror-beat hazard dissolves under ≤.** Row 4b = ≤-newest
-addressing + BindOwner + SubmitCommand + motor re-enable + OQ-B3 + the `_tickBase`
-unbound-source latch guard (latent bug, recon (a)), ONE unit; its convergence claims must be
-EditMode-pinned BEFORE live wiring. Send half lands LIVE not dark (OQ-B2 surface). NEXT:
-row 4b executor (code-only while the editor is held by the Codex lane; Unity validation of
-M4-server + 4b runs together when the lease frees).
+become honest divergence; the mirror-beat hazard dissolves under ≤.** **M4 + 4b LANDED AND VALIDATED 2026-08-09 — OWNER PREDICTION IS LIVE.** Two-process
+evidence on a clean link: `correction_received` 59.9/s, `correction_applied` 0.205/s
+(0.34%), exhaustion/mismatch/overflow all ZERO, zero hard snaps (four soft blends in the
+63 ms connect burst, then quiescence — the ladder never left rung 0). En route: one CS0012
+STOP (predicate relocated to `PredictedOwnerTransformPolicy`), one fixture rebuild (the
+M3-era 0xBEEF forge is wrap-ambiguous under sequence addressing — rung-4 door now, with the
+arithmetic in the fixture). Structural fact recorded: rung 3 and a replay are mutually
+exclusive by construction. PROVISIONAL thresholds live in the composition root
+(`SandboxSimulationSessionInstaller`) — **M6's preregistration must PIN soft-position
+0.25 m as a measured decision**. NEXT: **M5** (eviction — `EvictPendingAfter(RestoreTick)`
+from the replay arm, seam already open and pinned; client tombstone window 32 provisional,
+OQ-B8), then **M6** (preregistered matrix — envelope UNCLAIMED pending B2-3, OQ-B10;
+`impaired-150` first target), then M7 (instrument residue, OQ-B9 site-then-schema).
+Known ambient hazards: this editor accumulates state (`timeScale` 0.02 found once, reset);
+untracked `JetpackThrowIKDriver.cs:45` sets `timeScale = 0f` with no restore.
 Resume from the CHARTER (R25–R27bis) + BUNDLE_PLAN + ledger. Executors: Opus; reviews:
 frontier seat. Branch `claude/hud-playtest-fixes`. Do not switch branches.
 

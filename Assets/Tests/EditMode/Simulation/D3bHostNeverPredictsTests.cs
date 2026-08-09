@@ -214,9 +214,44 @@ namespace Tarsiege.Tests.Simulation
         /// </list>
         /// <para>Nothing was removed and no row was weakened — the table still fails on
         /// any literal that appears, moves or vanishes without a milestone saying so.</para>
+        ///
+        /// <para><b>MOVED AGAIN BY D-3b M4, and exactly one row is added.</b>
+        /// <c>OwnerCorrectionSendSystem|Server|1</c> — NEW, and it is a REFUSAL rather than a
+        /// grant: the §C16 send side publishes only under an explicit
+        /// <c>SimulationAuthority.Server</c> and treats every other value — including the
+        /// default an unbound session carries — as not-authoritative. That is §C11's EGRESS
+        /// direction (M1's guard is the ingress one: an authoritative session may not register
+        /// an <c>IOwnerPredictionPath</c>), and it is the only new authority literal M4
+        /// supplies. <c>SandboxSimulationSessionInstaller</c>'s counts are unchanged: M4
+        /// registers the send system inside the existing <c>Install</c> arm and names no
+        /// further authority value.</para>
+        ///
+        /// <para><b>MOVED AGAIN BY D-3b ROW 4b, and exactly one COUNT changes.</b>
+        /// <c>SimulationHostBootstrap|PredictingOwner|3 → 4</c>. This pin's own message demands
+        /// the milestone that adds a composition entry point update it deliberately, so this
+        /// paragraph is that milestone doing it.</para>
+        ///
+        /// <para>The fourth literal is <c>RegisterPredictedOwner</c>'s guard, and — like M2's
+        /// two and unlike a grant — <b>it is a REFUSAL</b>: the method that hands the owner's
+        /// motor to the movement substeps refuses to run for any authority except
+        /// <c>PredictingOwner</c>, fail-closed in the same direction M1's guard is. It is the
+        /// exact complement of the two M2 rows above it. Those two are stand-downs — a
+        /// <c>PredictingOwner</c> session registers an avatar for query resolvability and adopts
+        /// nothing — and this is the one thing M2 deliberately withheld and named as a later
+        /// milestone's to claim: <i>"M3 registers the owner's motor together with the
+        /// OwnerPredictionController that corrects it"</i>. Row 4b is where that happened, and
+        /// the §C15.3 bound is what makes it a separate named door rather than a flag on
+        /// <c>RegisterAvatar</c>: D-3b predicts the OWNER's own avatar and nothing else, so a
+        /// remote proxy reaching the movement integrator is a compile-time impossibility rather
+        /// than an argument at a call site.</para>
+        ///
+        /// <para>No row is removed, no count falls, and no other file moves — the motor
+        /// re-enable, the <c>BindOwner</c> call and OQ-B3's suppression all name ownership and
+        /// prediction-path handles rather than authority values.</para>
         /// </summary>
         static readonly string[] ExpectedAuthorityLiterals =
         {
+            "Assets/Scripts/Networking/Simulation/OwnerCorrectionSendSystem.cs|Server|1",
             "Assets/Scripts/Networking/Simulation/PooledEntityLifecycleBackend.cs|PredictingOwner|1",
             "Assets/Scripts/Networking/Simulation/PooledEntityLifecycleBackend.cs|Server|1",
             "Assets/Scripts/Networking/Simulation/SandboxSimulationSessionInstaller.cs|PredictingOwner|3",
@@ -225,7 +260,7 @@ namespace Tarsiege.Tests.Simulation
             "Assets/Scripts/Runtime/Simulation/DamageEgressSystems.cs|Server|3",
             "Assets/Scripts/Runtime/Simulation/OwnerPredictionPathGuard.cs|PredictingOwner|2",
             "Assets/Scripts/Runtime/Simulation/OwnerPredictionPathGuard.cs|Server|1",
-            "Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs|PredictingOwner|3",
+            "Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs|PredictingOwner|4",
             "Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs|Server|1"
         };
 

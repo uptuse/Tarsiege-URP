@@ -58,6 +58,20 @@ namespace Tarsiege
     /// register one and forget the other — and the guard's whole value is that there is ONE
     /// door.</para>
     ///
+    /// <para><b>A CORRECTION IS ADDRESSED BY SEQUENCE, NEVER BY TICK</b> (ruling OQ-B12bis,
+    /// BUNDLE_PLAN §12). Three tick counters exist and none of them maps onto another: the
+    /// server's sim tick, the client's command stamp, and the client's own sim tick — which is
+    /// what keys <see cref="OwnerPredictionHistory"/>. <c>OwnerCorrection.AuthoritativeTick</c>
+    /// is in the FIRST space and stays there, serving only as the opaque monotonic ECHO ANCHOR
+    /// it already served as. The addressing key is <c>LastAcceptedSequence</c> (= Q, the
+    /// per-tick APPLIED sequence M4's send side publishes), which is §C15/§C16's own wording:
+    /// <i>"the last accepted command sequence, so the client knows exactly what to replay
+    /// from"</i>. The resolution rule is <b>L* := the NEWEST local entry whose applied sequence
+    /// is ≤ Q</b> (<see cref="SequenceMath"/> ordering) — see
+    /// <see cref="TryResolveNewestAtOrBefore"/>, which states why ≤ and not =. Everything below
+    /// L* is the LANDED tick-keyed machinery, unchanged: it is simply FED a local tick that was
+    /// found by sequence instead of one that was read off the wire.</para>
+    ///
     /// <para><b>THE QUEUE IS A DEPTH-1 LATEST-WINS SLOT</b> (ruling OQ-B6, §C16's
     /// "replaceable state" reading). A newer correction SUPERSEDES an unprocessed older one;
     /// the superseded count is instance state (<see cref="SupersededCorrectionCount"/>) on the
@@ -171,6 +185,8 @@ namespace Tarsiege
         bool _hasLastCommand;
         [SimField(SimFieldClass.Presentation)]
         long _heldCommandTicks;
+        [SimField(SimFieldClass.Presentation)]
+        long _overwrittenStagedCommands;
 
         // ── C-D3-5: the echo rung's anchor ───────────────────────────────────────────────
         [SimField(SimFieldClass.SimState)]
@@ -232,6 +248,17 @@ namespace Tarsiege
         // ── read-only surface for tests, gates and the trace drain ───────────────────────
 
         public bool IsOwnerBound => _ownerBound;
+
+        /// <summary>
+        /// Whether THIS avatar is the one bound. The ownership seam asks before it releases: a
+        /// session holds one controller and several avatars despawn through it, so an
+        /// unconditional <see cref="ReleaseOwner"/> on any despawn would unbind the owner when
+        /// a remote proxy left. Reference identity, not Unity's <c>==</c> — a destroyed avatar
+        /// must still be recognised as the one that was bound, which is exactly the case a
+        /// null-comparing check would get wrong.
+        /// </summary>
+        public bool IsBoundTo(PlayerAvatar avatar) =>
+            _ownerBound && ReferenceEquals(_avatar, avatar);
         public OwnerPredictionHistory History => _history;
         public OwnerReconciliationCounters Counters => _counters;
 
@@ -252,6 +279,22 @@ namespace Tarsiege
         public long ReplayCount => _replays;
         public long SnapCount => _snaps;
         public long HeldCommandTickCount => _heldCommandTicks;
+
+        /// <summary>
+        /// Commands handed to <see cref="SubmitCommand"/> that replaced an earlier one before
+        /// the tick could consume it — the MIRROR BEAT, counted rather than silent.
+        ///
+        /// <para>The send cadence and the sim clock are both 60 Hz and are not the same clock,
+        /// so a sim tick can span two sends. The staged slot is latest-wins, which means the
+        /// overtaken command is SENT but never locally predicted; under the ≤ addressing rule
+        /// that is ordinary rather than a hazard (a Q the client never recorded falls through to
+        /// the nearest earlier entry and the recorded &gt; Q commands are replayed — §12(3)(ii)).
+        /// It is counted anyway, because "the client predicted every command it sent" and "the
+        /// client predicted most of them" are different facts and M6's matrix has to be able to
+        /// tell them apart. Same pattern as <see cref="SupersededCorrectionCount"/>: instance
+        /// state, no new trace event, no new diagnostic code.</para>
+        /// </summary>
+        public long OverwrittenStagedCommandCount => _overwrittenStagedCommands;
         public long DroppedCorrectionReportCount => _droppedReports;
         public bool HasAppliedCorrection => _hasAppliedCorrection;
         public uint LastAppliedCorrectionTick => _lastAppliedCorrectionTick;
@@ -367,11 +410,17 @@ namespace Tarsiege
 
         /// <summary>
         /// The owner's own input for the tick about to run — the SAME
-        /// <see cref="PlayerCommand"/> that goes on the wire, so the tick→sequence mapping the
-        /// correction is cross-checked against is the one the server actually saw.
+        /// <see cref="PlayerCommand"/> that goes on the wire, so the sequence the correction is
+        /// addressed by is one this owner really authored.
+        ///
+        /// <para><b>LATEST-WINS, and the overtaken command is COUNTED rather than dropped in
+        /// silence</b> — see <see cref="OverwrittenStagedCommandCount"/>. Recording the
+        /// overtaken command instead is not available: the history is append-once-forward and
+        /// there is exactly one local tick to attribute it to.</para>
         /// </summary>
         public void SubmitCommand(in PlayerCommand command)
         {
+            if (_hasStagedCommand) _overwrittenStagedCommands++;
             _stagedCommand = command;
             _hasStagedCommand = true;
         }
@@ -440,7 +489,6 @@ namespace Tarsiege
 
         void Reconcile(in OwnerCorrection correction, in SimContext context)
         {
-            uint correctionTick = correction.AuthoritativeTick;
             ComponentTypeId component = PlayerMotorStateAdapter.StableComponentType;
 
             // 0 — REFUSAL, and it is the only path that touches nothing. The codec already
@@ -458,22 +506,51 @@ namespace Tarsiege
                 return;
             }
 
-            bool historyHolds = _history.Contains(correctionTick);
-
-            // "Pass true when the client cannot check — it must not manufacture a mismatch it
-            // did not observe" (CorrectionPolicy.Evaluate's own parameter contract).
+            // ── ADDRESSING, ruling OQ-B12bis (BUNDLE_PLAN §12) ────────────────────────────
+            //
+            // Q is the correction's LastAcceptedSequence — the sequence of the command the
+            // authority APPLIED at the tick it is reporting. L* is the newest LOCAL tick whose
+            // recorded command sequence is not newer than Q. `correctionTick` below is L*, in
+            // the CLIENT's own sim-tick space, which is the space every line after this one is
+            // written in. `correction.AuthoritativeTick` stays in the SERVER's space and is
+            // read only where server space is what is meant: the echo anchor and the trace.
+            //
+            // THE TWO POLICY BOOLEANS ARE RESTATED BY THE SAME RULING:
+            //   historyHolds   := an entry with sequence ≤ Q exists in the retained window.
+            //                    Not-found is rung 1 (`rollback_history_exhausted`) and is
+            //                    honest — even the oldest thing retained is newer than what the
+            //                    server says it applied, so there is nothing to restore to.
+            //   sequenceMatches:= Q is NOT ahead of this owner's own newest AUTHORED sequence.
+            //                    Q ahead means the server claims to have applied a command this
+            //                    client never sent, which is accounting corruption and is rung 3
+            //                    (`correction_sequence_mismatch`) — its true meaning, restored.
+            //                    An owner that has authored nothing cannot check, and
+            //                    CorrectionPolicy.Evaluate's own parameter contract is explicit:
+            //                    "pass true when the client cannot check — it must not
+            //                    manufacture a mismatch it did not observe".
+            ushort accepted = correction.LastAcceptedSequence;
+            bool historyHolds = TryResolveNewestAtOrBefore(accepted, out uint correctionTick);
             bool sequenceMatches =
-                !_history.TryGetSequence(correctionTick, out ushort recorded) ||
-                recorded == correction.LastAcceptedSequence;
-
-            int replayTickCount = _history.CountTicksAfter(correctionTick);
+                !TryGetNewestAuthoredSequence(out ushort newestAuthored) ||
+                !SequenceMath.IsNewer(accepted, newestAuthored);
 
             // The owner's current predicted tick is the newest one it has RECORDED: the tick
             // now executing has not been simulated yet (this system runs at stage 1, before the
             // movement substeps). An empty history has no meaningful bounds — OldestTick and
-            // NewestTick both read 0 — so the correction's own tick is passed instead and the
+            // NewestTick both read 0 — so all three bounds collapse onto one value and the
             // planner escalates, which is the answer its own header describes.
+            //
+            // A NON-EMPTY history that holds no entry at or before Q is addressed one tick
+            // BEFORE its oldest: that is the exact arithmetic statement "the correction names a
+            // point strictly older than everything retained", and it is what makes the planner
+            // reach rung 2 and answer RollbackHistoryExhausted — the code §12(4) names for this
+            // case — instead of this method inventing a plan of its own.
             bool empty = _history.IsEmpty;
+            if (!historyHolds)
+                correctionTick = empty ? 0u : unchecked(_history.OldestTick - 1u);
+
+            int replayTickCount = _history.CountTicksAfter(correctionTick);
+
             uint localTick = empty ? correctionTick : _history.NewestTick;
             uint oldest = empty ? correctionTick : _history.OldestTick;
             uint newest = empty ? correctionTick : _history.NewestTick;
@@ -506,14 +583,25 @@ namespace Tarsiege
                 component);
             _counters.Observe(decision);
 
+            // THE ECHO RUNG IS THE ONE RUNG EXPRESSED IN SERVER TICK SPACE, and §12(4) keeps it
+            // there: "Echo: unchanged, anchored on AuthoritativeTick in server space". Rungs 0
+            // and 2-5 are arithmetic over the CLIENT's history, so they are expressed in L*'s
+            // space. The planner takes ONE tick, so the echo verdict is decided HERE — the only
+            // place holding both spaces — and handed to the planner as the pair it already
+            // evaluates: rung 1 fires exactly when this owner has already folded in a correction
+            // at or after this one's AuthoritativeTick, and rung 0's malformed-input refusal
+            // still runs in front of it, where the planner's own ordering contract puts it.
+            bool isEcho = _hasAppliedCorrection &&
+                !TickMath.IsAhead(correction.AuthoritativeTick, _lastAppliedCorrectionTick);
+
             ReconciliationPlan plan = ReconciliationPlanner.Plan(
                 correctionTick,
                 localTick,
                 oldest,
                 newest,
                 replayTickCount,
-                _hasAppliedCorrection,
-                _lastAppliedCorrectionTick);
+                isEcho,
+                correctionTick);
 
             // A REFUSAL is not a correction: emit nothing, count nothing as a correction, and
             // DO NOT touch the motor. Folding it into the correction rate would let a peer
@@ -528,7 +616,9 @@ namespace Tarsiege
             // for either would inflate exactly the rate the D-3 budgets measure.
             if (!decision.RequiresRestore)
             {
-                _history.Acknowledge(correctionTick);
+                // The acknowledgement mark is a LOCAL tick — UnackedTicks counts retained ticks
+                // after it — so it moves only when the correction really resolved to one.
+                if (historyHolds) _history.Acknowledge(correctionTick);
                 return;
             }
 
@@ -575,16 +665,86 @@ namespace Tarsiege
                 _snaps++;
             }
 
+            // SERVER SPACE, both of them, and deliberately: the echo anchor is compared against
+            // the next correction's AuthoritativeTick, and the trace's `tick` is the field a
+            // reader correlates with the SERVER's own record of the same correction.
             _hasAppliedCorrection = true;
-            _lastAppliedCorrectionTick = correctionTick;
-            _history.Acknowledge(correctionTick);
+            _lastAppliedCorrectionTick = correction.AuthoritativeTick;
+            if (historyHolds) _history.Acknowledge(correctionTick);
 
             StageCorrectionReport(
                 decision.Kind == CorrectionKind.SoftBlend,
                 decision.ErrorMagnitude,
                 SimDiagnosticCodes.ToRegisteredCode(decision.Code),
-                correctionTick);
+                correction.AuthoritativeTick);
         }
+
+        // ── §12's resolution rule ────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// <b>L* := the NEWEST retained local tick whose recorded command sequence is not newer
+        /// than <paramref name="sequence"/></b> (ruling OQ-B12bis, BUNDLE_PLAN §12(2)).
+        ///
+        /// <para><b>WHY ≤ AND NOT =.</b> Two ordinary, routine situations produce a Q that no
+        /// single local tick uniquely owns, and an exact match answers both of them wrongly:</para>
+        /// <list type="bullet">
+        /// <item><description><b>Holds.</b> §C16's hold-last-input arm reuses the previous
+        /// <see cref="PlayerCommand"/> unchanged — same stamp AND same sequence — on both sides,
+        /// so a run of consecutive entries carries one Q. NEWEST-with-Q is the client's FINAL
+        /// Q-application state, which is the right comparison point; any difference arising from
+        /// how long each side held Q is GENUINE divergence, measured honestly and answered by the
+        /// ladder rather than hidden inside an addressing choice.</description></item>
+        /// <item><description><b>The mirror beat.</b> A command can be SENT and never locally
+        /// predicted (two sends inside one sim tick — see
+        /// <see cref="OverwrittenStagedCommandCount"/>), so the server can apply a Q this history
+        /// never recorded. Under ≤ that falls through to the nearest EARLIER entry, adopts the
+        /// server's state there and replays exactly the recorded &gt; Q commands, which is the
+        /// correct convergence. Under = it would have been a rung-1 hard snap at the clock-beat
+        /// frequency — 60 Hz of hard snaps is the momentum regression this project forbids.</description></item>
+        /// </list>
+        ///
+        /// <para>The scan is newest-backward, so the FIRST entry that is not newer than
+        /// <paramref name="sequence"/> is by construction the newest such entry, and it stops
+        /// there. Worst case is <see cref="OwnerPredictionHistory.Count"/> comparisons; the
+        /// expected case is a handful, because Q trails the newest authored sequence by about
+        /// one round trip. Allocation-free, as §C15.5 requires of anything on the tick path.</para>
+        ///
+        /// <para><b>It lives here and not on the history</b> — the ledger permits either. The
+        /// history's own <c>CountTicksAfter</c> states the division being followed: <i>"the
+        /// history's job is to answer questions about what it holds, not to decide policy about
+        /// them"</i>. Which entry a correction ADDRESSES is a §C16 policy, and this type is the
+        /// one that executes §C16 policy. Everything the scan needs is already public on the
+        /// history (<c>Count</c>, <c>NewestTick</c>, <c>TryGetSequence</c>), so expressing it
+        /// here also keeps <c>Assets/Scripts/Simulation/</c> untouched by this milestone, which
+        /// is a claim the A2-006 fingerprint can measure rather than one an executor asserts.</para>
+        /// </summary>
+        bool TryResolveNewestAtOrBefore(ushort sequence, out uint tick)
+        {
+            tick = 0u;
+            int count = _history.Count;
+            if (count == 0) return false;
+
+            uint candidate = _history.NewestTick;
+            for (int i = 0; i < count; i++, candidate = unchecked(candidate - 1u))
+            {
+                // The history is contiguous by construction (append-once-forward), so a miss
+                // means the ring moved underneath this scan. Stop rather than skip: continuing
+                // past a hole could return an entry from a previous lap.
+                if (!_history.TryGetSequence(candidate, out ushort recorded)) break;
+                if (SequenceMath.IsNewer(recorded, sequence)) continue;
+                tick = candidate;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// The newest sequence this owner has AUTHORED and recorded, or <c>false</c> when it has
+        /// recorded nothing. The upper bound Q is checked against: a Q ahead of it names a
+        /// command the client never sent.
+        /// </summary>
+        bool TryGetNewestAuthoredSequence(out ushort sequence) =>
+            _history.TryGetSequence(_history.NewestTick, out sequence);
 
         /// <summary>
         /// Adopt the server's <see cref="PlayerMovementState"/> WHOLESALE — ruling OQ-B5.

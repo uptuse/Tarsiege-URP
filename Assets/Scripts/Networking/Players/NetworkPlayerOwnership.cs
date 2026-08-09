@@ -16,7 +16,7 @@ namespace Tarsiege.Networking
     [DisallowMultipleComponent]
     [RequireComponent(typeof(NetworkObject))]
     [RequireComponent(typeof(PlayerAvatar))]
-    public sealed class NetworkPlayerOwnership : NetworkBehaviour
+    public sealed class NetworkPlayerOwnership : NetworkBehaviour, IOwnerCorrectionSource
     {
         PlayerAvatar _avatar;
         PlayerInputRelay _input;
@@ -190,6 +190,24 @@ void Awake()
             bool ownsPresentation = IsOwner && IsClient;
             bool simulatesGameplay = IsServer;
 
+            // D-3b row 4b — DOES THIS PROCESS PREDICT THIS AVATAR? Exactly one avatar in one
+            // process may answer yes: the owner's own, on a pure client whose composition
+            // actually built a prediction path. The controller handle is the single source —
+            // SandboxSimulationSessionInstaller publishes it ONLY from InstallPredictingOwner
+            // and clears it in Install — so "the session predicts" and "this component predicts"
+            // cannot drift apart. `!IsServer` is belt AND braces on top of that: §C11 marks a
+            // host ❌ for prediction, and the M1 guard would have refused the registration in the
+            // first place.
+            //
+            // FAIL CLOSED. No controller means no correction path, and a motor advanced without
+            // one is prediction that can never be reconciled — the mirror image of the §C11
+            // violation the host guard refuses. The answer then is the pre-D-3b behaviour:
+            // the client does not simulate, and it interpolates the server's transform.
+            OwnerPredictionController predictionPath =
+                SandboxSimulationSessionInstaller.PredictionController;
+            bool predictsOwnMovement = ownsPresentation && !IsServer && predictionPath != null;
+            bool boundPrediction = false;
+
             // PHASE 1: movement is OWNER-authoritative (NetworkTransform.AuthorityMode =
             // Owner). If the server also advanced the motor it would drive
             // CharacterController.Move against a transform the interpolator is writing,
@@ -199,7 +217,15 @@ void Awake()
                 _netTransform != null && !_netTransform.IsServerAuthoritative();
 
 
-bool simulatesMovement = ownerAuthoritativeMovement ? ownsPresentation : simulatesGameplay;
+// D-3b row 4b: `|| predictsOwnMovement` is THE OWNER MOTOR RE-ENABLE. Under the shipping
+            // server-authoritative NetworkTransform this expression evaluated to IsServer, so an
+            // owning client's motor was switched OFF and its avatar was moved entirely by the
+            // interpolator — server-authoritative movement with a full RTT of input latency,
+            // which is the momentum regression D-3 exists to end. The motor comes back on for
+            // the predicting owner and for nobody else; every remote proxy still interpolates.
+bool simulatesMovement =
+                (ownerAuthoritativeMovement ? ownsPresentation : simulatesGameplay) ||
+                predictsOwnMovement;
 
             if (_input != null) _input.enabled = ownsPresentation;
             if (_interaction != null) _interaction.enabled = ownsPresentation;
@@ -292,7 +318,51 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
                 if (!simulationHost.RegisterAvatar(entity, _avatar))
                     throw new System.InvalidOperationException(
                         "The network avatar could not be registered with the serial host.");
+
+                // D-3b row 4b — THE LIVE LOOP CLOSES HERE, and the three calls are one act.
+                //
+                // RegisterPredictedOwner hands the owner's motor to the movement substeps (and
+                // so sets DrivenExternally, without which the controller's replay bracket
+                // THROWS); BindOwner gives the controller the avatar and the client-local
+                // policy; the suppression below removes the second writer the first two create.
+                // Any one of them alone is the strictly-worse free-running state the M4
+                // hand-back names — a motor with no correction path, a controller with no
+                // owner, or a predicted transform an interpolator overwrites every frame.
+                //
+                // The thresholds are the COMPOSITION's, not this component's, for the reason
+                // CorrectionThresholds ships no default: see
+                // SandboxSimulationSessionInstaller.ProvisionalOwnerCorrectionThresholds, which
+                // states its own provisional status and names M6 as the milestone that re-pins
+                // it from the preregistered matrix.
+                if (predictsOwnMovement)
+                {
+                    simulationHost.RegisterPredictedOwner(entity, _avatar);
+                    predictionPath.BindOwner(
+                        _avatar,
+                        SandboxSimulationSessionInstaller.ProvisionalOwnerCorrectionThresholds,
+                        SandboxSimulationSessionInstaller.ProvisionalBranchDisagreementGraceTicks);
+                    boundPrediction = true;
+                }
             }
+
+            // Keyed on the BIND having happened, not on the intent to bind: the block above can
+            // be skipped entirely (no bound host), and suppressing the interpolator for an owner
+            // that is not predicting would leave an avatar with no writer at all.
+            ApplyPredictedOwnerTransformSuppression(boundPrediction);
+
+            // D-3b M4 — THE SERVER SEND SIDE's per-owner registration.
+            //
+            // EVERY server-side player object registers, INCLUDING a listen host's own. The
+            // §C11 refusal lives in TryBuildCorrection rather than here on purpose: a filter
+            // applied at registration would make "a host sends itself no correction" a property
+            // of a line nobody tests, while a refusal in the build path is the tested one.
+            //
+            // The sender is null in every composition that is not authoritative (a pure client
+            // publishes nothing) and in an offline sandbox with no session, and a null handle
+            // is the ordinary case rather than a failure — which is why this is a silent skip
+            // and the block above is a throw.
+            if (IsServer)
+                SandboxSimulationSessionInstaller.CorrectionSender?.Register(this);
 
             WarnIfOwnerAuthoritativeMovement(ownerAuthoritativeMovement);
         }
@@ -397,6 +467,24 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
             command = ClampMoveMagnitude(command);
 
             PushSendHistory(command);
+
+            // D-3b row 4b — THE OWNER PREDICTS EXACTLY WHAT IT SENT. The controller is fed the
+            // command AFTER quantization and after ClampMoveMagnitude, so the input the local
+            // motor integrates is bit-for-bit the input the server will integrate: §C15.1's "one
+            // integrator" is a claim about the same code AND the same numbers. Feeding it the
+            // pre-quantized floats would make every tick diverge by a rounding step and would
+            // charge that divergence to the network.
+            //
+            // Fed here rather than from a tick hook because THIS is the moment a sequence is
+            // minted (`_nextCommandSequence` above): the sequence is what a correction is
+            // addressed by (OQ-B12bis), so a command the history recorded but the wire never
+            // carried — or the reverse — would be an addressing key that names nothing.
+            // A send that outruns the sim clock overwrites the staged slot and is COUNTED there
+            // (OwnerPredictionController.OverwrittenStagedCommandCount); under ≤ addressing a
+            // sequence that was sent but never locally predicted resolves to the nearest earlier
+            // entry, which is ordinary rather than a fault.
+            if (IsOwner && !IsServer)
+                SandboxSimulationSessionInstaller.PredictionController?.SubmitCommand(command);
 
             _trace?.RecordEvidence("command_sent",
                 ("seq", sequence),
@@ -711,7 +799,8 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
                 rpcParams.Receive.SenderClientId == OwnerClientId,
                 ServerSimTick(),
                 EnqueueAcceptedCommand,
-                ReportIngressCode);
+                ReportIngressCode,
+                ServerSimTickIsBound());
         }
 
         void EnsureIngress()
@@ -728,6 +817,18 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
         {
             SimulationHostBootstrap bootstrap = SimulationHostBootstrap.Instance;
             return bootstrap != null ? bootstrap.CurrentSimTickLow32 : 0u;
+        }
+
+        /// <summary>
+        /// Whether <see cref="ServerSimTick"/>'s answer is an OBSERVATION rather than a
+        /// placeholder. <c>CurrentSimTickLow32</c> answers 0 for "no session bound" and 0 is
+        /// also a legal tick, so the two are indistinguishable at the reading — which is
+        /// precisely why <see cref="PlayerCommandIngress"/> is told, and does not guess.
+        /// </summary>
+        static bool ServerSimTickIsBound()
+        {
+            SimulationHostBootstrap bootstrap = SimulationHostBootstrap.Instance;
+            return bootstrap != null && bootstrap.IsSessionBound;
         }
 
         /// <summary>
@@ -1125,6 +1226,78 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
         }
 
         /// <summary>
+        /// D-3b M4 — THE SERVER SIDE OF §C16's correction channel, built at the one moment the
+        /// state it reports is final.
+        ///
+        /// <para><b>Every field comes from an existing seam and nothing is invented here.</b>
+        /// <paramref name="authoritativeTick"/> is the tick the pipeline is building, handed in
+        /// by <see cref="OwnerCorrectionSendSystem"/> at <c>SimStage.BuildSnapshots</c>;
+        /// <c>MovementState</c> is <c>PlayerMotor.CaptureSimulationState()</c>, the same capture
+        /// the rollback seam uses; and the sequence is the one the applier actually applied for
+        /// this entity — see below.</para>
+        ///
+        /// <para><b>THE SEQUENCE SEAM WAS MOVED, AND THE MOVE IS THE POINT.</b> BUNDLE_PLAN
+        /// §3.4 named <see cref="_lastServerCommandSequence"/>. That field is the NEWEST
+        /// sequence the ingress ACCEPTED, committed at the frame boundary — and with §C2's
+        /// four-command redundancy and a future acceptance window it runs AHEAD of the command
+        /// this tick applied. The consumer compares the published value against the sequence
+        /// the owner recorded FOR THIS TICK
+        /// (<c>OwnerPredictionController.Reconcile</c>), so publishing newest-accepted would
+        /// report a mismatch on essentially every correction and drive the ladder's rung 3 into
+        /// a permanent hard snap. DESIGN §C15 is the binding statement — <i>"the last accepted
+        /// command sequence, so the client knows exactly what to replay from"</i> — and "what
+        /// to replay from" is a per-tick pairing. <c>PlayerAvatarCommandApplier</c> is the only
+        /// site that holds it.</para>
+        ///
+        /// <para><b>§C11's send-side twin, and it is the reason a listen host is safe.</b> An
+        /// avatar this process OWNS gets no correction: a host has authority, §C11 marks it ❌
+        /// for prediction, and M1's guard means it carries no <c>IOwnerPredictionPath</c> for a
+        /// self-correction to feed. The refusal is here rather than at registration so it is on
+        /// the tested path (<c>D3bOwnerCorrectionSendTests.AHostSendsItselfNoCorrection</c>).
+        /// It is belt AND braces: were this line absent, the loopback would still find
+        /// <c>SandboxSimulationSessionInstaller.PredictionController</c> null on an
+        /// authoritative process and <c>OwnerCorrectionIngress.Accept</c> would refuse — but a
+        /// host publishing corrections to itself at 60 Hz would still be paying the bandwidth
+        /// and writing <c>correction_received</c> for work nothing does.</para>
+        ///
+        /// <para>Returns <c>false</c>, and publishes nothing, when this process is not the
+        /// authority, the object is not spawned, there is no motor to capture, the owner is
+        /// this process, or the applier has never served this entity a command. The last is a
+        /// real state rather than an error — a freshly spawned avatar before its owner's first
+        /// packet — and publishing sequence 0 for it would read as "replay from your first
+        /// command", which is a lie the owner would act on.</para>
+        /// </summary>
+        bool IOwnerCorrectionSource.TryBuildCorrection(
+            uint authoritativeTick, out OwnerCorrection correction)
+        {
+            correction = default;
+            if (!IsServer || !IsSpawned) return false;
+            if (IsOwner) return false;                     // §C11: a host corrects no self
+            if (_motor == null) return false;
+
+            SimulationHostBootstrap bootstrap = SimulationHostBootstrap.Instance;
+            PlayerAvatarCommandApplier applier =
+                bootstrap != null ? bootstrap.CommandApplier : null;
+            if (applier == null) return false;
+            if (!applier.TryGetLastAppliedSequence(
+                    new EntityId(NetworkObjectId), out ushort sequence))
+                return false;
+
+            correction = new OwnerCorrection(
+                authoritativeTick, sequence, _motor.CaptureSimulationState());
+            return true;
+        }
+
+        /// <summary>
+        /// One correction, to one owner, over the landed message id 5. The RPC's own
+        /// <c>SendTo.Owner</c> attribute is what makes "only the owner receives it" a property
+        /// of the declaration rather than of this call — see
+        /// <see cref="OwnerCorrectionRpc"/>.
+        /// </summary>
+        void IOwnerCorrectionSource.SendCorrection(in OwnerCorrection correction) =>
+            OwnerCorrectionRpc(new OwnerCorrectionMessage { Correction = correction });
+
+        /// <summary>
         /// §C16's server-to-owner correction channel. D-3a landed the TRANSPORT and the payload;
         /// <b>D-3b M3 turns this body from a recorder into an ENQUEUE, and into nothing more.</b>
         ///
@@ -1225,6 +1398,30 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
 
 
         /// <summary>
+        /// D-3b row 4b, ruling OQ-B3 — applies <see cref="PredictedOwnerTransformPolicy"/>, and
+        /// applies it rather than restating it.
+        ///
+        /// <para><b>The RULE lives in its own file and this is only the application of it.</b>
+        /// The rule is a total function over four booleans and must be asserted over its whole
+        /// truth table; naming this <c>NetworkBehaviour</c> to do that would require
+        /// <c>Unity.Netcode.Runtime</c> in the test assemblies, which declare
+        /// <c>overrideReferences: true</c> and do not carry it (CS0012). Moving the rule to a
+        /// plain static type in this same folder and assembly is the fix
+        /// <c>Assets/Tests/CLAUDE.md</c> prefers — no asmdef reference is added, and asmdef
+        /// references are a serial-only surface.</para>
+        ///
+        /// <para>The component is RE-ENABLED rather than left suppressed when prediction is off,
+        /// because a <c>NetworkObject</c> is RECYCLED across a respawn and a stale suppression
+        /// would leave a proxy that never moves again.</para>
+        /// </summary>
+        void ApplyPredictedOwnerTransformSuppression(bool predictsOwnMovement)
+        {
+            if (_netTransform == null) return;
+            _netTransform.enabled = !PredictedOwnerTransformPolicy.Suppresses(
+                IsOwner, IsClient, IsServer, predictsOwnMovement);
+        }
+
+        /// <summary>
         /// PHASE 1 ONLY. Delete together with the owner-authoritative NetworkTransform when
         /// Phase 2 lands. Loud and permanent on purpose: owner authority over position is
         /// acceptable while there is no combat, and unacceptable the moment there is.
@@ -1252,6 +1449,25 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
             if (!IsServer)
                 _replicatedHealth.OnValueChanged -= OnReplicatedHealthChanged;
             _serverRespawnPending = false;
+            // D-3b M4. Unregistered unconditionally rather than under `IsServer`: the flags a
+            // despawn observes are not guaranteed to be the ones the spawn registered under,
+            // and an unregister that finds nothing is a no-op by contract. A source left behind
+            // is a destroyed component the send system would call into every tick.
+            SandboxSimulationSessionInstaller.CorrectionSender?.Unregister(this);
+
+            // D-3b row 4b — the mirror of the bind, and unconditional for the same reason the
+            // unregister above is: the flags a despawn observes are not guaranteed to be the
+            // ones the spawn bound under. ReleaseOwner on a controller that never held this
+            // avatar is not a no-op, so it is gated on the avatar identity the controller
+            // actually holds — otherwise a second player's despawn would unbind the first.
+            // The suppression is lifted in the same breath: a recycled NetworkObject that
+            // respawned as a remote proxy with a disabled NetworkTransform would never move.
+            OwnerPredictionController predictionPath =
+                SandboxSimulationSessionInstaller.PredictionController;
+            if (predictionPath != null && predictionPath.IsBoundTo(_avatar))
+                predictionPath.ReleaseOwner();
+            if (_netTransform != null) _netTransform.enabled = true;
+
             SimulationHostBootstrap bootstrap = SimulationHostBootstrap.Instance;
             if (bootstrap != null && bootstrap.IsSessionBound && _avatar != null)
                 bootstrap.UnregisterAvatar(_avatar);

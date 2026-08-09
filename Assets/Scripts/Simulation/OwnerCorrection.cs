@@ -59,9 +59,27 @@ namespace Tarsiege.Simulation
         public readonly uint AuthoritativeTick;
 
         /// <summary>
-        /// The highest command sequence the server had accepted when this correction was built.
-        /// 16-bit and wrap-compared through D-1's <c>SequenceMath</c>, never with a bare
-        /// <c>&gt;</c>.
+        /// The sequence of the command the authority APPLIED at
+        /// <see cref="AuthoritativeTick"/> — a per-tick pairing, not a high-water mark. 16-bit
+        /// and wrap-compared through D-1's <c>SequenceMath</c>, never with a bare <c>&gt;</c>.
+        ///
+        /// <para><b>THE DOC LINE THIS REPLACES SAID "the highest command sequence the server had
+        /// accepted", AND THE SENDER MEASURED IT WRONG.</b> The newest-ACCEPTED sequence runs
+        /// ahead of the applied one under §C2's four-command redundancy and a future acceptance
+        /// window, so publishing it drove the consumer's ladder into a permanent rung-3 hard
+        /// snap. D-3b M4 moved the seam to <c>PlayerAvatarCommandApplier</c>'s per-entity applied
+        /// sequence; this line follows it. §C15's wording is the binding one — <i>"the last
+        /// accepted command sequence, so the client knows exactly what to replay from"</i> — and
+        /// "what to replay from" is a per-tick pairing. A held tick (§C16 hold-last-input) serves
+        /// a fill carrying the same sequence it holds, so a run of held ticks legitimately
+        /// reports one sequence.</para>
+        ///
+        /// <para><b>IT IS THE ADDRESSING KEY, AND THE TICK IS NOT</b> (ruling OQ-B12bis,
+        /// <c>docs/proposed/phase-d-activation/BUNDLE_PLAN.md</c> §12). The owner resolves the
+        /// NEWEST local history entry whose applied sequence is ≤ this value and reconciles
+        /// there; <see cref="AuthoritativeTick"/> is consumed only as the opaque monotonic echo
+        /// anchor, because the server's tick space and the owner's are unrelated counters.
+        /// Because a run of held ticks shares one sequence, the rule is ≤ and not =.</para>
         /// </summary>
         [SimField(SimFieldClass.SimState)]
         public readonly ushort LastAcceptedSequence;

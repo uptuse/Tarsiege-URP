@@ -181,6 +181,25 @@ namespace Tarsiege.Tests
             return states;
         }
 
+        /// <summary>
+        /// The same state with <c>Skiing</c> flipped and every other field byte-identical —
+        /// row 4b's trajectory-neutral escalation lever.
+        ///
+        /// <para><c>MovementDivergence</c> counts <c>SkiingDisagrees</c> inside
+        /// <c>AnyBranchDisagreement</c>, so this trips the ladder's branch rung with position
+        /// and velocity error at EXACTLY zero. It cannot change the trajectory:
+        /// <c>PlayerMotor:764</c> assigns <c>_skiing = _attached || (skiHeld &amp;&amp;
+        /// effectiveGrounded &amp;&amp; _skiExitTimer &gt; 0f)</c> at the top of every substep,
+        /// ahead of every read of it, so a restored value is dead on arrival. <c>Attached</c> is
+        /// deliberately NOT flipped — that one IS an initial condition the integrator consumes.</para>
+        /// </summary>
+        static PlayerMovementState WithSkiingFlipped(in PlayerMovementState state)
+        {
+            PlayerMovementState flipped = state;
+            flipped.Skiing = !state.Skiing;
+            return flipped;
+        }
+
         static Vector3 Position(in PlayerMovementState state) =>
             new Vector3(state.Position.X, state.Position.Y, state.Position.Z);
 
@@ -211,23 +230,58 @@ namespace Tarsiege.Tests
                 "the ramp must actually have moved the avatar across the replay range — a " +
                 "stationary trajectory reproduces itself trivially");
 
-            // THE DOOR: a correction that carries the owner's OWN recorded state at
-            // CorrectionTick, with a sequence the owner never sent. Rung 3 of the ladder
-            // ("the two peers do not agree on what this tick means") forces a restore while
-            // the STATE is identical — so anything the replay changes is the resets' doing
-            // and nothing else. Using a divergent state instead would confound the property
-            // under test with the divergence that provoked it.
+            // THE DOOR — REBUILT AT ROW 4b, and the property it protects is unchanged.
+            //
+            // It still carries the owner's OWN recorded state at CorrectionTick, so anything
+            // the replay changes is the RESETS' doing and nothing else; using a divergent
+            // state would confound the property under test with the divergence that provoked
+            // it. What changed is the LEVER that makes the ladder demand a restore.
+            //
+            // The M3 door forged `LastAcceptedSequence = 0xBEEF` — "a sequence the owner never
+            // sent" — to trip rung 3. Under OQ-B12bis (BUNDLE_PLAN §12) the sequence is no
+            // longer a cross-check against a tick-addressed entry, it is THE ADDRESSING KEY, so
+            // that forge no longer means what it used to mean. Measured, not assumed: 0xBEEF is
+            // 48879 and the history's newest sequence is 40, a true gap of 48839 — beyond the
+            // 32768 at which SequenceMath's own contract says wrap is ambiguous. Every entry
+            // therefore reads as NEWER than Q, nothing resolves, and the honest answer is
+            // rung 1 `rollback_history_exhausted` → the planner's snap arm → history reset →
+            // ZERO ticks replayed. Correct behaviour; the wrong door.
+            //
+            // AND RUNG 3 CANNOT BE THE DOOR ANY MORE, structurally rather than incidentally:
+            // rung 3 requires Q to be ahead of the newest sequence this owner authored, and
+            // under the ≤ rule any such Q resolves to the NEWEST entry — which has nothing
+            // after it to replay. "The server names a command I never sent" and "restore me
+            // fifteen ticks back" are now mutually exclusive, which is the design being
+            // honest rather than the test being weakened.
+            //
+            // THE NEW DOOR IS RUNG 4, and it is chosen because it is the one escalation that
+            // is TRAJECTORY-NEUTRAL. Q is a REAL authored sequence (the one recorded at
+            // CorrectionTick), so addressing resolves to CorrectionTick with fifteen ticks
+            // after it. The state is byte-identical except `Skiing`, which is flipped: that
+            // makes MovementDivergence.SkiingDisagrees true — so AnyBranchDisagreement fires
+            // and, with the grace window at 0, escalates on the first disagreement — while
+            // leaving position and velocity error EXACTLY zero. The flip cannot perturb the
+            // replay: PlayerMotor:764 recomputes `_skiing` from `_attached`, `skiHeld`,
+            // `effectiveGrounded` and `_skiExitTimer` at the top of every substep, before any
+            // use of it, so the restored value is overwritten before it is ever read. And that
+            // claim is not taken on trust either — `attachmentMismatches` below compares
+            // Skiing across every replayed tick and would catch it if it were false.
             Assert.That(
                 controller.History.TryGetPredictedState(
                     CorrectionTick, out PlayerMovementState authoritative),
                 Is.True);
+            Assert.That(
+                controller.History.TryGetSequence(
+                    CorrectionTick, out ushort authoritativeSequence),
+                Is.True);
 
             controller.EnqueueCorrection(
-                new OwnerCorrection(CorrectionTick, 0xBEEF, authoritative));
+                new OwnerCorrection(
+                    CorrectionTick, authoritativeSequence, WithSkiingFlipped(authoritative)));
             ForwardTick(controller, avatar.motor, LastForwardTick + 1u);
 
             Assert.That(controller.Counters.HardSnaps, Is.EqualTo(1L),
-                "the sequence mismatch must have reached the ladder — if it did not, no " +
+                "the branch disagreement must have reached the ladder — if it did not, no " +
                 "restore happened and this test measured nothing");
             Assert.That(controller.ReplayedTickCount, Is.GreaterThan(0L),
                 "and the plan must have REPLAYED rather than snapped: a snap discards the " +
@@ -363,12 +417,21 @@ namespace Tarsiege.Tests
                 "nothing has been restored yet — a restore tick that existed here would be " +
                 "a leftover, and OQ-7 is precisely about the value being computed ONCE");
 
+            // The same row-4b door as ReplayFromHistoryReproducesThePredictionItReplaces, and
+            // for the same reason: Q must be a REAL authored sequence or the ≤ rule resolves
+            // nothing and the plan snaps instead of replaying — see that test for the measured
+            // arithmetic. The escalation is the trajectory-neutral Skiing flip.
             Assert.That(
                 controller.History.TryGetPredictedState(
                     CorrectionTick, out PlayerMovementState authoritative),
                 Is.True);
+            Assert.That(
+                controller.History.TryGetSequence(
+                    CorrectionTick, out ushort authoritativeSequence),
+                Is.True);
             controller.EnqueueCorrection(
-                new OwnerCorrection(CorrectionTick, 0xBEEF, authoritative));
+                new OwnerCorrection(
+                    CorrectionTick, authoritativeSequence, WithSkiingFlipped(authoritative)));
 
             // Capture the planner's own inputs at the moment the controller will use them:
             // the append for LastForwardTick happens inside the next Tick, so the planner

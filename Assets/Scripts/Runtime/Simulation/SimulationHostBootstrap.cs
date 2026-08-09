@@ -878,6 +878,54 @@ namespace Tarsiege
         }
 
         /// <summary>
+        /// D-3b row 4b — THE ONE AVATAR A PREDICTING CLIENT DRIVES: its own owner's.
+        ///
+        /// <para><b>Why this is a second door and not a flag on <see cref="RegisterAvatar"/>.</b>
+        /// Ownership is a Netcode fact and <see cref="RegisterAvatar"/> has no way to see it; a
+        /// bool parameter would make "predict this one" the caller's word against a method whose
+        /// every other caller passes false. A named entry point makes the §C15.3 bound —
+        /// <i>D-3b predicts the OWNER's own avatar and nothing else</i> — visible at the call
+        /// site and greppable, and it makes a remote proxy reaching the movement integrator a
+        /// compile-time impossibility rather than an argument.</para>
+        ///
+        /// <para><b>It adds the motor to the movement actors and NOTHING else</b>, which is the
+        /// exact half <see cref="RegisterAvatar"/>'s <c>PredictingOwner</c> stand-down withheld
+        /// at M2 and named as M3's to claim. The other two stay withheld and the reasons are
+        /// unchanged: the applier would route commands a client never receives (the owner's own
+        /// input arrives through <c>OwnerPredictionController.SubmitCommand</c>, not through a
+        /// queue), and a registered gameplay actor would FIRE the owner's mirrored loadout
+        /// locally into a session whose lifecycle capability is the <c>C1Unavailable</c>
+        /// placeholder.</para>
+        ///
+        /// <para>Adding the motor is what sets <c>PlayerMotor.DrivenExternally</c>, and that is
+        /// load-bearing twice over: it stops the motor's own <c>Update</c> from advancing a
+        /// second, unaligned integrator, and it is what makes the controller's replay bracket
+        /// legal — <c>BeginExternalTick</c> THROWS on a motor the host does not own.</para>
+        ///
+        /// <para>Refuses on any authority but <see cref="SimulationAuthority.PredictingOwner"/>,
+        /// fail-closed in the same direction the §C11 guard is: a host or a dedicated server
+        /// reaching this method is a composition error, not a case to absorb.</para>
+        /// </summary>
+        /// <returns><c>false</c> when the motor was already registered — a recycled
+        /// <c>NetworkObject</c> can spawn twice, and a second registration is a no-op by
+        /// contract rather than a failure.</returns>
+        public bool RegisterPredictedOwner(EntityId entity, PlayerAvatar avatar)
+        {
+            EnsureBound();
+            if (_sessionAuthority != SimulationAuthority.PredictingOwner)
+                throw new InvalidOperationException(
+                    "Only a PredictingOwner session may drive an avatar's motor locally; §C11 " +
+                    "marks every authoritative role ❌ for prediction.");
+            if (avatar == null) throw new ArgumentNullException(nameof(avatar));
+            if (avatar.motor == null)
+                throw new InvalidOperationException(
+                    "A predicted owner requires a PlayerMotor: §C15.1 confines prediction to " +
+                    "the motor's own integrator.");
+
+            return _actors.Add(entity, avatar.motor);
+        }
+
+        /// <summary>
         /// ADR-0007 identity for the avatar's own colliders.
         ///
         /// <para>WHY THIS EXISTS, and why it did not until now: an avatar's

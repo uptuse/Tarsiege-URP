@@ -217,6 +217,34 @@ namespace Tarsiege
         //    served, reset at BeginApplyTick and read at EndApplyTick.
         [SimField(SimFieldClass.SimState)]
         readonly List<MissingCommandResolver> _resolvers = new List<MissingCommandResolver>(16);
+
+        // ── D-3b M4: the sequence the owner correction reports, per entity.
+        //
+        //    THE SEAM WAS VERIFIED RATHER THAN ASSUMED, and the verification moved it.
+        //    BUNDLE_PLAN §3.4 named `NetworkPlayerOwnership._lastServerCommandSequence` as the
+        //    source for OwnerCorrection.LastAcceptedSequence. That field is the NEWEST sequence
+        //    the ingress ACCEPTED, which under §C2 redundancy and a FutureTicks=12 acceptance
+        //    window runs ahead of the command actually applied at the tick being published —
+        //    typically by several sequences, and never behind. The consumer compares it against
+        //    the sequence the owner recorded FOR THAT TICK
+        //    (OwnerPredictionController.Reconcile: `_history.TryGetSequence(correctionTick,
+        //    out recorded) && recorded == correction.LastAcceptedSequence`), so publishing the
+        //    newest-accepted value would report a mismatch on essentially every correction and
+        //    drive the ladder's rung 3 into a permanent hard snap.
+        //
+        //    DESIGN §C15's wording is the binding one — "the last accepted command sequence, so
+        //    the client knows exactly what to replay from" — and "what to replay from" is a
+        //    per-tick pairing. This list is that pairing: the sequence of the command APPLIED at
+        //    the last tick this entity was served.
+        //
+        //    A MISSING TICK DOES NOT MOVE IT. EndApplyTick serves a fill, and a fill carries the
+        //    last accepted sequence by construction (see its own note on why a fill is never
+        //    offered to the validator). So a held tick reports the same sequence as the tick it
+        //    holds, which is exactly what the owner recorded for it.
+        [SimField(SimFieldClass.SimState)]
+        readonly List<ushort> _lastAppliedSequence = new List<ushort>(16);
+        [SimField(SimFieldClass.SimState)]
+        readonly List<bool> _hasAppliedSequence = new List<bool>(16);
         [SimField(SimFieldClass.TickScratch)]
         readonly List<bool> _appliedThisTick = new List<bool>(16);
         [SimField(SimFieldClass.Presentation)]
@@ -340,6 +368,32 @@ namespace Tarsiege
             return false;
         }
 
+        /// <summary>
+        /// D-3b M4 — the sequence of the command this entity's last SERVED tick actually
+        /// applied, or <c>false</c> when it has never been served one.
+        ///
+        /// <para>This is what <c>OwnerCorrection.LastAcceptedSequence</c> publishes. See the
+        /// <c>_lastAppliedSequence</c> field note for why the newest-accepted sequence — which
+        /// is what BUNDLE_PLAN §3.4 named — is a different quantity and the wrong one.</para>
+        ///
+        /// <para><c>false</c> on an entity that has never had a command applied is a real
+        /// state, not a lookup failure: a freshly spawned avatar before its owner's first
+        /// packet. The caller publishes no correction for it rather than publishing 0, because
+        /// 0 is a legal sequence and would read as "we replayed from your first command".</para>
+        /// </summary>
+        public bool TryGetLastAppliedSequence(EntityId entity, out ushort sequence)
+        {
+            sequence = 0;
+            for (int i = 0; i < _entities.Count; i++)
+            {
+                if (_entities[i] != entity.Value) continue;
+                if (i >= _hasAppliedSequence.Count || !_hasAppliedSequence[i]) return false;
+                sequence = _lastAppliedSequence[i];
+                return true;
+            }
+            return false;
+        }
+
         public bool Register(EntityId entity, PlayerAvatar avatar)
         {
             if (avatar == null) throw new ArgumentNullException(nameof(avatar));
@@ -349,6 +403,8 @@ namespace Tarsiege
             _entities.Add(entity.Value);
             _avatars.Add(avatar);
             _resolvers.Add(new MissingCommandResolver(_policy, _maxHeldRepeatTicks));
+            _lastAppliedSequence.Add(0);
+            _hasAppliedSequence.Add(false);
             _appliedThisTick.Add(false);
             _pendingReport.Add(false);
             _pendingArm.Add(MissingCommandPolicy.ZeroInput);
@@ -366,6 +422,8 @@ namespace Tarsiege
                 _entities.RemoveAt(i);
                 _avatars.RemoveAt(i);
                 _resolvers.RemoveAt(i);
+                _lastAppliedSequence.RemoveAt(i);
+                _hasAppliedSequence.RemoveAt(i);
                 _appliedThisTick.RemoveAt(i);
                 _pendingReport.RemoveAt(i);
                 _pendingArm.RemoveAt(i);
@@ -463,6 +521,15 @@ namespace Tarsiege
                 if (i < _appliedThisTick.Count) _appliedThisTick[i] = true;
                 _resolvers[i].Observe(command);
 
+                // D-3b M4. Recorded HERE, on the applied path, and nowhere else: this is the
+                // one site that knows which command produced this tick's input, which is the
+                // pairing OwnerCorrection.LastAcceptedSequence has to publish.
+                if (i < _lastAppliedSequence.Count)
+                {
+                    _lastAppliedSequence[i] = command.Sequence;
+                    _hasAppliedSequence[i] = true;
+                }
+
                 // WEAPON-SWITCH INTENT, BEFORE the input so a switch and a trigger arriving in
                 // the same command fire the weapon the owner asked for rather than the one it
                 // was holding. The intent is an ABSOLUTE 1-based slot; 0 means "no intent
@@ -522,6 +589,8 @@ namespace Tarsiege
             _entities.Clear();
             _avatars.Clear();
             _resolvers.Clear();
+            _lastAppliedSequence.Clear();
+            _hasAppliedSequence.Clear();
             _appliedThisTick.Clear();
             _pendingReport.Clear();
             _pendingArm.Clear();

@@ -218,12 +218,26 @@ namespace Tarsiege.Networking
         /// <para>Returns the number of commands handed to <paramref name="enqueue"/> and
         /// accepted.</para>
         /// </summary>
+        /// <param name="tickSourceBound">
+        /// Whether <paramref name="serverTick"/> is a REAL observation of the authoritative
+        /// clock. D-3b row 4b, recon (a): <c>NetworkPlayerOwnership.ServerSimTick()</c> answers
+        /// <c>0</c> when no session is bound — a legal tick value and an unusable one — and the
+        /// rebase below is REBASE-ONCE, so a packet arriving in that window latched
+        /// <c>_tickBase = 0 - commandTick</c> and every acceptance decision for the rest of the
+        /// session was measured against a base taken from nothing. The same discipline the
+        /// confirmation frontier already states: <b>0 is unusable, not tick zero</b>.
+        ///
+        /// <para>Defaulted <c>true</c> because every other caller is a test that supplies a real
+        /// tick; the one production call site passes the answer explicitly rather than relying
+        /// on the default.</para>
+        /// </param>
         public int Submit(
             in PlayerCommandPacketMessage message,
             bool senderMatchesOwner,
             uint serverTick,
             Func<SimPlayerCommand, SimCommandEnqueueResult> enqueue,
-            Action<SimDiagnosticCode, ushort, int> report)
+            Action<SimDiagnosticCode, ushort, int> report,
+            bool tickSourceBound = true)
         {
             if (enqueue == null) throw new ArgumentNullException(nameof(enqueue));
 
@@ -272,7 +286,16 @@ namespace Tarsiege.Networking
 
             // The tick base is established from the NEWEST command in the first packet that gets
             // this far, so a burst of redundant copies cannot rebase from an old one.
-            if (!_hasTickBase)
+            //
+            // AND ONLY FROM A BOUND TICK SOURCE (D-3b row 4b, OQ-B12bis §12(5)). The rebase is
+            // REBASE-ONCE by design — nothing re-rebases on drift — so latching it from an
+            // unbound host's 0 poisons every acceptance decision for the rest of the session,
+            // silently and permanently. Refusing to latch costs this packet nothing that is not
+            // already lost: with no bound host the enqueue below answers
+            // `simulation_host_unavailable` anyway, so the commands were never going to be
+            // simulated. What it buys is that the FIRST packet after the host binds establishes
+            // the base, which is the packet whose serverTick means something.
+            if (!_hasTickBase && tickSourceBound)
             {
                 _hasTickBase = true;
                 _tickBase = unchecked(serverTick - packet.C0.Tick);
