@@ -29,7 +29,12 @@ M0–M7, ALL ZERO ATOMS (a version spend = the design is wrong, stop). Order: M0
 **M1 §C11 host-never-predicts guard with a planted red (C-B1)** → M2 client composition
 (reviewed widening, OQ-B11) → M3 controller → M4 send side (60 Hz unconditional, OQ-B1) →
 M5 eviction (window 32 provisional, OQ-B8) → M6 preregistered matrix (envelope UNCLAIMED
-pending B2-3, OQ-B10) → M7 instrument residue (OQ-B9 site-then-schema). NEXT: M0+M1.
+pending B2-3, OQ-B10) → M7 instrument residue (OQ-B9 site-then-schema). **M0+M1 LANDED
+2026-08-09**: guard live at every registration seam (`RegisterGuarded`, fail-closed on
+unbound authority), C-B1's planted red proven with discrimination, zero atoms measured.
+M3's seam constraint, discovered by the planted red: `RegisterSessionSystem` is usable only
+in the bind→first-`Update` window (pipeline seals on first `Advance`). NEXT: **M2** (client
+`PredictingOwner` composition — no new enum member, OQ-B4 stop stands).
 Resume from the CHARTER (R25–R27bis) + BUNDLE_PLAN + ledger. Executors: Opus; reviews:
 frontier seat. Branch `claude/hud-playtest-fixes`. Do not switch branches.
 

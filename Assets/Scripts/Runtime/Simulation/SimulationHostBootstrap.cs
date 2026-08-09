@@ -74,6 +74,26 @@ namespace Tarsiege
         [SimField(SimFieldClass.SimConfig)]
         bool _sessionBound;
 
+        /// <summary>
+        /// D-3b M1. The authority this session bound with, retained so the §C11
+        /// host-never-predicts guard has something to key on AFTER the bind — the
+        /// public registration seam is used by later milestones, long after
+        /// <c>BindSessionCore</c>'s local has gone out of scope. Default 0 is not a
+        /// defined <see cref="SimulationAuthority"/> member, which is the fail-closed
+        /// direction: an unbound session is treated as authoritative by the guard.
+        /// </summary>
+        [SimField(SimFieldClass.SimConfig)]
+        SimulationAuthority _sessionAuthority;
+
+        /// <summary>
+        /// D-3b M1. How many <see cref="IOwnerPredictionPath"/> systems this session
+        /// registered. It is the guard's evidence rather than the guard itself: G1
+        /// asserts it is ZERO for a <see cref="SimulationAuthority.Server"/> session
+        /// against the ACTUAL registered set, not against a promise.
+        /// </summary>
+        [SimField(SimFieldClass.DerivedCache)]
+        int _registeredPredictionPaths;
+
         [SimField(SimFieldClass.SimConfig)]
         bool _worldQueryConfigured;
 
@@ -142,6 +162,22 @@ namespace Tarsiege
 
         public static SimulationHostBootstrap Instance => s_Instance;
         public bool IsSessionBound => _sessionBound;
+
+        /// <summary>
+        /// D-3b M1. The authority this session bound with. Before the bind it is the
+        /// undefined default, which the §C11 guard treats as authoritative — the safe
+        /// direction, since only an explicit
+        /// <see cref="SimulationAuthority.PredictingOwner"/> permits a prediction path.
+        /// </summary>
+        public SimulationAuthority SessionAuthority => _sessionAuthority;
+
+        /// <summary>
+        /// D-3b M1. The number of <see cref="IOwnerPredictionPath"/> systems actually
+        /// registered into this session. Zero on every authoritative composition, by
+        /// <see cref="OwnerPredictionPathGuard"/> — asserted over the real set rather
+        /// than assumed.
+        /// </summary>
+        public int RegisteredPredictionPathCount => _registeredPredictionPaths;
         public SimulationHost Host => _host;
         public SimCommandQueue Commands => _commands;
         public RuntimeSimDiagnostics Diagnostics => _diagnostics;
@@ -354,14 +390,21 @@ namespace Tarsiege
                     : (ISimEventSink)new C1UnavailableEventSink(),
                 _diagnostics);
 
+            // D-3b M1. The authority is recorded BEFORE the first registration, because
+            // every registration below routes through RegisterGuarded and the §C11
+            // host-never-predicts guard reads it. Recording it afterwards would leave
+            // the composition's own systems ungoverned — the exact window §7.1 names.
+            _sessionAuthority = authority;
+            _registeredPredictionPaths = 0;
+
             _host.Bind(contexts, _commands, _clock, _actors);
-            _host.Register(new SimCommandIngestSystem(
+            RegisterGuarded(new SimCommandIngestSystem(
                 CommandIngestSystemId, _commands, _applier));
-            _host.Register(new SimMovementSubstepSystem(
+            RegisterGuarded(new SimMovementSubstepSystem(
                 MovementSubstep1SystemId, SimStage.MovementSubstep1, _actors));
-            _host.Register(new SimMovementSubstepSystem(
+            RegisterGuarded(new SimMovementSubstepSystem(
                 MovementSubstep2SystemId, SimStage.MovementSubstep2, _actors));
-            _host.Register(new AvatarGameplaySystem(_gameplayActors));
+            RegisterGuarded(new AvatarGameplaySystem(_gameplayActors));
             // C5 milestone 5. Stage 6 (ProjectilesAndCollisions) has carried this name
             // since the pipeline was sealed and has had nothing registered in it: a
             // projectile was a MonoBehaviour whose Update ran outside the tick entirely.
@@ -369,7 +412,7 @@ namespace Tarsiege
             // stage and takes its first step on the NEXT tick — which is the pre-C5
             // ordering too (Update never ran in the same frame as the spawn).
             _projectiles = new ProjectileSystem(_gameplayActors);
-            _host.Register(_projectiles);
+            RegisterGuarded(_projectiles);
             if (capabilities != null)
             {
                 // C5 milestone 4. Two systems, and the pair is the mechanism: the window
@@ -381,23 +424,80 @@ namespace Tarsiege
                 // there is nothing to emit into, and a window with no egress would be a
                 // mechanism that looks live and drops kills.
                 _damageEgress = new SimulationDamageEgress(capabilities.Router);
-                _host.Register(new DamageEgressWindowSystem(_damageEgress));
+                RegisterGuarded(new DamageEgressWindowSystem(_damageEgress));
                 _deathState = new DeathStateCommitSystem(_damageEgress, capabilities.Frontier);
-                _host.Register(_deathState);
-                _host.Register(capabilities.CuePump);
-                _host.Register(capabilities.CommitSystem);
+                RegisterGuarded(_deathState);
+                RegisterGuarded(capabilities.CuePump);
+                RegisterGuarded(capabilities.CommitSystem);
                 // D-3 M4. Registered in the SAME block as the window and the death state,
                 // because the three are one mechanism: without the executor, Health defers a
                 // removal nothing performs. Ordering inside stage 11 is data
                 // (OrderWithinStage short.MaxValue vs the adapter's 0), not this call's
                 // position — see DespawnExecutionSystem's own docs and R27 §2(c).
                 _despawnExecution = new DespawnExecutionSystem(_damageEgress);
-                _host.Register(_despawnExecution);
+                RegisterGuarded(_despawnExecution);
             }
+
+            // D-3b M1. The composition-level twin of the per-registration guard: what
+            // the session ACTUALLY ended up carrying, re-checked once against §C11. It
+            // is redundant with RegisterGuarded by construction, and that is the point —
+            // a future registration that finds some other route into the pipeline still
+            // has to survive this line.
+            OwnerPredictionPathGuard.VerifyCompositionOrThrow(
+                _sessionAuthority, _registeredPredictionPaths);
 
             _sessionCapabilities = capabilities;
             _sessionBound = true;
             enabled = true;
+        }
+
+        /// <summary>
+        /// D-3b M1 — the session's ONE public registration seam, and the only route by
+        /// which a later milestone may add a system to a bound session.
+        ///
+        /// <para>It exists so the §C11 host-never-predicts guard has a single door to
+        /// stand in. M3's <c>OwnerPredictionController</c> registers through here; an
+        /// authoritative session that is asked to carry an
+        /// <see cref="IOwnerPredictionPath"/> refuses BY NAME
+        /// (<see cref="HostNeverPredictsException"/>) rather than skipping the
+        /// registration — a silently skipped system is indistinguishable from one that
+        /// never existed, which is the false green this guard exists to prevent.</para>
+        ///
+        /// <para><b>The window is bind-to-first-tick, measured not assumed.</b>
+        /// <c>SimPipeline</c> seals itself on the host's first <c>Advance</c>
+        /// (<c>SimulationPipeline.cs</c>) and a sealed pipeline refuses every
+        /// registration by name. So a later milestone registers here between
+        /// <see cref="BindSession(SimulationContentManifest, ulong, SimulationAuthority,
+        /// SimulationExecutionMode, SimulationSessionCapabilities)"/> and the first
+        /// <c>Update</c> — which is the shipping order already
+        /// (<c>SandboxSimulationSessionInstaller</c> composes in <c>Start</c>). The §C11
+        /// guard deliberately runs BEFORE the pipeline is consulted, so a prediction
+        /// path offered to an authoritative session is refused as a §C11 violation
+        /// rather than as a sealing error, whichever comes first in time.</para>
+        /// </summary>
+        public void RegisterSessionSystem(ISimSystem system)
+        {
+            if (system == null) throw new ArgumentNullException(nameof(system));
+            if (!_sessionBound)
+                throw new InvalidOperationException(
+                    "A system may only be registered into a BOUND session; the " +
+                    "composition's own systems are registered by BindSession.");
+            RegisterGuarded(system);
+        }
+
+        /// <summary>
+        /// Every registration this session performs goes through here — the ones
+        /// <see cref="BindSessionCore"/> installs and the ones
+        /// <see cref="RegisterSessionSystem"/> adds later. The guard runs BEFORE the
+        /// pipeline sees the system, so a refused prediction path leaves the pipeline
+        /// exactly as it was.
+        /// </summary>
+        void RegisterGuarded(ISimSystem system)
+        {
+            OwnerPredictionPathGuard.VerifyRegistrationOrThrow(_sessionAuthority, system);
+            _host.Register(system);
+            if (OwnerPredictionPathGuard.IsPredictionPath(system))
+                _registeredPredictionPaths++;
         }
 
         /// <summary>

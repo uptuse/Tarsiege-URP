@@ -1,0 +1,392 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Text.RegularExpressions;
+using NUnit.Framework;
+using Tarsiege.Simulation;
+using UnityEngine;
+
+namespace Tarsiege.Tests.Simulation
+{
+    /// <summary>
+    /// D-3b M1 — the §C11 host-never-predicts guard, the activation bundle's FIRST
+    /// landed test. It lands BEFORE anything compiles against a controller, because
+    /// §7.1's argument is mechanical: <i>the window between "the controller compiles"
+    /// and "the role gate exists" is exactly the window in which a host build silently
+    /// becomes its own client.</i> A guard authored after the controller is a guard
+    /// authored against a tree that already had the hole.
+    ///
+    /// <para><b>The planted red, condition C-B1.</b> A guard that asserts a negative
+    /// against a tree where the positive does not yet exist passes VACUOUSLY, and a
+    /// vacuous guard is the false green this repository's tooling convention exists to
+    /// prevent (<i>"every new gate ships a planted failing fixture — prove it red before
+    /// trusting green"</i>). So <see cref="PlantedPredictionPath"/> below is a real
+    /// <see cref="ISimSystem"/> that really implements
+    /// <see cref="IOwnerPredictionPath"/>, and
+    /// <see cref="ThePlantedPredictionPathIsRefused"/> asserts the guard REFUSES it by
+    /// name. Its bound-composition twin —
+    /// <c>D3bHostNeverPredictsPlayModeTests.ThePlantedPredictionPathIsRefused</c> —
+    /// registers the same double into a real <c>SimulationAuthority.Server</c> session
+    /// through the shipping installer, which is the miscomposition fixture C-B1
+    /// requires. Neither test is satisfied by "today's tree happens to be clean".</para>
+    ///
+    /// <para><b>Why the bound-session assertions are PlayMode, measured rather than
+    /// assumed.</b> <c>AddComponent&lt;SimulationHostBootstrap&gt;()</c> in EDIT mode
+    /// leaves <c>Instance</c> null and <c>Host</c> null — Unity does not run
+    /// <c>Awake</c> for a non-<c>ExecuteAlways</c> MonoBehaviour outside play mode — so
+    /// any assertion over a BOUND composition is PlayMode by construction. That is the
+    /// existing precedent too (<c>C4MapRevisionBindGuardPlayModeTests</c>,
+    /// <c>C4ShippingSceneBindPlayModeTests</c>). What stays here is the guard's
+    /// DECISION, which is a pure static and needs no session at all, plus the two
+    /// reflective inventories that make a FUTURE entry point fail rather than escape.
+    /// </para>
+    ///
+    /// <para>Zero protocol atoms: nothing in this milestone lives under
+    /// <c>Assets/Scripts/Simulation/</c>.</para>
+    /// </summary>
+    public sealed class D3bHostNeverPredictsTests
+    {
+        /// <summary>
+        /// The planted prediction path — a do-nothing <see cref="ISimSystem"/> whose
+        /// only property is that it IS an <see cref="IOwnerPredictionPath"/>. Its
+        /// stable id sits far outside every production id so it can be registered into
+        /// a real session without colliding with one.
+        /// </summary>
+        sealed class PlantedPredictionPath : ISimSystem, IOwnerPredictionPath
+        {
+            public uint StableSystemId => 90211U;
+            public SimStage Stage => SimStage.AcceptAndValidateCommands;
+            public short OrderWithinStage => -1;
+            public int TickCount { get; private set; }
+            public void Tick(in SimContext context) { TickCount++; }
+        }
+
+        /// <summary>
+        /// The negative control: identical in every respect EXCEPT the marker. Without
+        /// it, a guard that threw on every registration would pass every assertion
+        /// below — which is the other half of vacuity.
+        /// </summary>
+        sealed class PlainSystem : ISimSystem
+        {
+            public uint StableSystemId => 90212U;
+            public SimStage Stage => SimStage.AcceptAndValidateCommands;
+            public short OrderWithinStage => -1;
+            public void Tick(in SimContext context) { }
+        }
+
+        // ------------------------------------------------------------------ G2
+
+        [Test]
+        public void RegisteringAPredictionPathIntoAServerSessionThrowsByName()
+        {
+            var planted = new PlantedPredictionPath();
+
+            HostNeverPredictsException thrown =
+                Assert.Throws<HostNeverPredictsException>(
+                    () => OwnerPredictionPathGuard.VerifyRegistrationOrThrow(
+                        SimulationAuthority.Server, planted),
+                    "a Server-authority session asked to register an " +
+                    "IOwnerPredictionPath must REFUSE, not skip — a silently skipped " +
+                    "system is indistinguishable from one that never existed");
+
+            Assert.That(thrown.Message, Does.Contain("host-never-predicts"),
+                "the refusal must name the rule it enforces");
+            Assert.That(thrown.Message, Does.Contain(OwnerPredictionPathGuard.ContractAnchor),
+                "the refusal must cite §C11, the contract clause it comes from");
+            Assert.That(thrown.Message, Does.Contain("IOwnerPredictionPath"),
+                "the refusal must name the marker, so the operator knows what to remove");
+            Assert.That(thrown.Message, Does.Contain(typeof(PlantedPredictionPath).FullName),
+                "the refusal must name the offending type, not just the category");
+            Assert.That(thrown.Message, Does.Contain("Server"),
+                "the refusal must name the authority that made it a violation");
+        }
+
+        // --------------------------------------------------- the planted red (C-B1)
+
+        [Test]
+        public void ThePlantedPredictionPathIsRefused()
+        {
+            // Every authority that §C11 marks ❌ — Server (offline, listen host and
+            // dedicated server all compose as this), Observer (remote client), and the
+            // undefined default an unbound session carries, which is fail-closed.
+            SimulationAuthority[] refusing =
+            {
+                SimulationAuthority.Server,
+                SimulationAuthority.Observer,
+                default(SimulationAuthority)
+            };
+
+            foreach (SimulationAuthority authority in refusing)
+            {
+                Assert.Throws<HostNeverPredictsException>(
+                    () => OwnerPredictionPathGuard.VerifyRegistrationOrThrow(
+                        authority, new PlantedPredictionPath()),
+                    "authority " + authority + " is ❌ in the §C11 Predicts column and " +
+                    "must refuse a prediction path");
+                Assert.Throws<HostNeverPredictsException>(
+                    () => OwnerPredictionPathGuard.VerifyCompositionOrThrow(authority, 1),
+                    "the composition-level twin must refuse the same case");
+                Assert.That(
+                    OwnerPredictionPathGuard.MayCarryPredictionPath(authority), Is.False);
+            }
+
+            // The other direction, so the guard is not a blanket refusal: the ONE role
+            // §C11 marks ✅ is permitted, and a system without the marker is permitted
+            // everywhere. A guard that threw on everything would pass the block above
+            // and be worthless.
+            Assert.DoesNotThrow(
+                () => OwnerPredictionPathGuard.VerifyRegistrationOrThrow(
+                    SimulationAuthority.PredictingOwner, new PlantedPredictionPath()),
+                "the owning client is the one role §C11 marks ✅");
+            Assert.That(
+                OwnerPredictionPathGuard.MayCarryPredictionPath(
+                    SimulationAuthority.PredictingOwner), Is.True);
+            Assert.DoesNotThrow(
+                () => OwnerPredictionPathGuard.VerifyRegistrationOrThrow(
+                    SimulationAuthority.Server, new PlainSystem()),
+                "a system that is not a prediction path is not this guard's business");
+            Assert.DoesNotThrow(
+                () => OwnerPredictionPathGuard.VerifyCompositionOrThrow(
+                    SimulationAuthority.Server, 0),
+                "a Server session carrying zero prediction paths is the normal case");
+
+            // And the marker itself is load-bearing: the double is refused BECAUSE it
+            // carries IOwnerPredictionPath, not because of its type name or its id.
+            Assert.That(
+                OwnerPredictionPathGuard.IsPredictionPath(new PlantedPredictionPath()),
+                Is.True);
+            Assert.That(
+                OwnerPredictionPathGuard.IsPredictionPath(new PlainSystem()), Is.False);
+        }
+
+        // ------------------------------------------------------------------ G3
+
+        /// <summary>
+        /// Every member in Runtime or Networking that accepts a
+        /// <see cref="SimulationAuthority"/>. Pinned so a NEW composition entry point
+        /// added later FAILS this test rather than escaping the guard — which is the
+        /// property §7.1 asks for and the reason this is an inventory rather than a
+        /// spot check on the two seams we happen to know about.
+        /// </summary>
+        static readonly string[] ExpectedAuthorityMembers =
+        {
+            "Tarsiege.Networking|Tarsiege.Networking.PooledEntityLifecycleBackend.IsAuthorized",
+            "Tarsiege.Networking|Tarsiege.Networking.PooledEntityLifecycleBackend.Tarsiege.SimulationUnity.IEntityLifecycleBackend.IsAuthorized",
+            "Tarsiege.Networking|Tarsiege.Networking.SandboxSimulationSessionInstaller.Install",
+            "Tarsiege.Networking|Tarsiege.Networking.SessionCapabilitiesInstaller.Build",
+            "Tarsiege.Networking|Tarsiege.Networking.SessionCapabilitiesInstaller.BuildFromNetworkPrefabs",
+            "Tarsiege.Runtime|Tarsiege.OwnerPredictionPathGuard.DescribeAuthority",
+            "Tarsiege.Runtime|Tarsiege.OwnerPredictionPathGuard.MayCarryPredictionPath",
+            "Tarsiege.Runtime|Tarsiege.OwnerPredictionPathGuard.VerifyCompositionOrThrow",
+            "Tarsiege.Runtime|Tarsiege.OwnerPredictionPathGuard.VerifyRegistrationOrThrow",
+            "Tarsiege.Runtime|Tarsiege.SimulationHostBootstrap.BindSession",
+            "Tarsiege.Runtime|Tarsiege.SimulationHostBootstrap.BindSession",
+            "Tarsiege.Runtime|Tarsiege.SimulationHostBootstrap.BindSessionCore",
+            "Tarsiege.Runtime|Tarsiege.SimulationSessionCapabilities..ctor"
+        };
+
+        /// <summary>
+        /// Every place in shipping code that names an authority VALUE, with comments
+        /// stripped. This is the half reflection cannot see: which literal a call site
+        /// SUPPLIES. Today exactly one composition site supplies one —
+        /// <c>SandboxSimulationSessionInstaller</c>'s <c>Server</c> — and every other
+        /// occurrence is a switch arm or a comparison. M2's client composition will
+        /// legitimately move this table; moving it under review is the mechanism, and
+        /// moving it silently is what this pin prevents.
+        /// </summary>
+        static readonly string[] ExpectedAuthorityLiterals =
+        {
+            "Assets/Scripts/Networking/Simulation/PooledEntityLifecycleBackend.cs|PredictingOwner|1",
+            "Assets/Scripts/Networking/Simulation/PooledEntityLifecycleBackend.cs|Server|1",
+            "Assets/Scripts/Networking/Simulation/SandboxSimulationSessionInstaller.cs|Server|1",
+            "Assets/Scripts/Runtime/Presentation/CommitAdapterSystem.cs|Server|2",
+            "Assets/Scripts/Runtime/Simulation/DamageEgressSystems.cs|Server|3",
+            "Assets/Scripts/Runtime/Simulation/OwnerPredictionPathGuard.cs|PredictingOwner|2",
+            "Assets/Scripts/Runtime/Simulation/OwnerPredictionPathGuard.cs|Server|1",
+            "Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs|PredictingOwner|1",
+            "Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs|Server|1"
+        };
+
+        [Test]
+        public void EveryCompositionEntryPointYieldsServerAuthority()
+        {
+            // (a) The reflective half: who can be HANDED an authority.
+            List<string> members = AuthorityAcceptingMembers();
+            Assert.That(members, Is.Not.Empty,
+                "the reflective enumeration found nothing at all — the inventory would " +
+                "then pass vacuously, which is the failure mode this test exists for");
+            Assert.That(
+                members,
+                Is.EqualTo(new List<string>(ExpectedAuthorityMembers)),
+                "the set of members that accept a SimulationAuthority has moved. A NEW " +
+                "composition entry point must be reviewed against §C11 before it lands " +
+                "— update this pin deliberately, in the milestone that adds the entry " +
+                "point, never as a drive-by. Found:\n  " + string.Join("\n  ", members.ToArray()));
+
+            // (b) The source half: who SUPPLIES a literal authority value. Reflection
+            // cannot see a call site's constant; this is the declared degradation §3.1
+            // allows, recorded at the site rather than left implicit.
+            List<string> literals = AuthorityLiteralSites();
+            Assert.That(literals, Is.Not.Empty,
+                "the source scan found nothing — check the scan root before trusting it");
+            Assert.That(
+                literals,
+                Is.EqualTo(new List<string>(ExpectedAuthorityLiterals)),
+                "a SimulationAuthority literal appeared, moved or vanished in shipping " +
+                "code. Found:\n  " + string.Join("\n  ", literals.ToArray()));
+
+            // (c) And the property those two tables exist to protect: the ONLY
+            // composition that supplies a literal today supplies Server, and Server is
+            // ❌ for prediction. Stated over the whole enum so it is total rather than
+            // a spot check.
+            foreach (SimulationAuthority authority in
+                     (SimulationAuthority[])Enum.GetValues(typeof(SimulationAuthority)))
+                Assert.That(
+                    OwnerPredictionPathGuard.MayCarryPredictionPath(authority),
+                    Is.EqualTo(authority == SimulationAuthority.PredictingOwner),
+                    "§C11's Predicts column is ✅ for exactly one role");
+        }
+
+        // ------------------------------------------------------------------ marker
+
+        [Test]
+        public void TheMarkerHasNoImplementorOutsideTestsUntilTheControllerLands()
+        {
+            var production = new List<string>();
+            var inTests = new List<string>();
+
+            foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                string name = assembly.GetName().Name;
+                if (!name.StartsWith("Tarsiege", StringComparison.Ordinal)) continue;
+
+                Type[] types;
+                try { types = assembly.GetTypes(); }
+                catch (ReflectionTypeLoadException loaded) { types = loaded.Types; }
+
+                foreach (Type type in types)
+                {
+                    if (type == null) continue;
+                    if (type.IsInterface) continue;
+                    if (!typeof(IOwnerPredictionPath).IsAssignableFrom(type)) continue;
+                    if (name.Contains("Tests")) inTests.Add(name + "|" + type.FullName);
+                    else production.Add(name + "|" + type.FullName);
+                }
+            }
+
+            // Non-vacuity first: this fixture's own double must be visible, or the scan
+            // proves nothing about the production half below.
+            Assert.That(inTests, Is.Not.Empty,
+                "the reflective scan cannot see this fixture's own PlantedPredictionPath " +
+                "— it is measuring nothing, and the production assertion below would " +
+                "pass for the wrong reason");
+
+            Assert.That(
+                production,
+                Is.Empty,
+                "M1 lands the marker and the guard and NOTHING that implements the " +
+                "marker; M3's OwnerPredictionController is the first and only " +
+                "production implementor, and it arrives with this pin updated to name " +
+                "it. A second implementor is a stop, not a feature. Found:\n  " +
+                string.Join("\n  ", production.ToArray()));
+        }
+
+        // ------------------------------------------------------------------ helpers
+
+        static List<string> AuthorityAcceptingMembers()
+        {
+            var wanted = new HashSet<string> { "Tarsiege.Runtime", "Tarsiege.Networking" };
+            Type authority = typeof(SimulationAuthority);
+            const BindingFlags Flags =
+                BindingFlags.Instance | BindingFlags.Static |
+                BindingFlags.Public | BindingFlags.NonPublic |
+                BindingFlags.DeclaredOnly;
+
+            var found = new List<string>();
+            foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                string assemblyName = assembly.GetName().Name;
+                if (!wanted.Contains(assemblyName)) continue;
+
+                Type[] types;
+                try { types = assembly.GetTypes(); }
+                catch (ReflectionTypeLoadException loaded) { types = loaded.Types; }
+
+                foreach (Type type in types)
+                {
+                    if (type == null) continue;
+                    foreach (MethodInfo method in type.GetMethods(Flags))
+                        if (Accepts(method, authority))
+                            found.Add(assemblyName + "|" + type.FullName + "." + method.Name);
+                    foreach (ConstructorInfo constructor in type.GetConstructors(Flags))
+                        if (Accepts(constructor, authority))
+                            found.Add(assemblyName + "|" + type.FullName + "..ctor");
+                }
+            }
+
+            found.Sort(StringComparer.Ordinal);
+            return found;
+        }
+
+        static bool Accepts(MethodBase member, Type parameterType)
+        {
+            ParameterInfo[] parameters = member.GetParameters();
+            for (int i = 0; i < parameters.Length; i++)
+                if (parameters[i].ParameterType == parameterType) return true;
+            return false;
+        }
+
+        static readonly Regex AuthorityToken =
+            new Regex(@"SimulationAuthority\.([A-Za-z_][A-Za-z0-9_]*)", RegexOptions.Compiled);
+        static readonly Regex BlockComment =
+            new Regex(@"/\*.*?\*/", RegexOptions.Compiled | RegexOptions.Singleline);
+
+        static List<string> AuthorityLiteralSites()
+        {
+            string scripts = Path.Combine(Application.dataPath, "Scripts");
+            Assert.That(Directory.Exists(scripts), Is.True,
+                "the shipping-script root moved; the scan below would report an empty " +
+                "inventory and pass for the wrong reason");
+
+            var counts = new SortedDictionary<string, int>(StringComparer.Ordinal);
+            foreach (string file in
+                     Directory.GetFiles(scripts, "*.cs", SearchOption.AllDirectories))
+            {
+                string relative =
+                    "Assets/Scripts/" +
+                    file.Substring(scripts.Length).TrimStart(Path.DirectorySeparatorChar, '/')
+                        .Replace(Path.DirectorySeparatorChar, '/');
+
+                foreach (Match match in AuthorityToken.Matches(StripComments(File.ReadAllText(file))))
+                {
+                    string key = relative + "|" + match.Groups[1].Value;
+                    counts[key] = counts.TryGetValue(key, out int n) ? n + 1 : 1;
+                }
+            }
+
+            var rows = new List<string>();
+            foreach (KeyValuePair<string, int> entry in counts)
+                rows.Add(entry.Key + "|" + entry.Value);
+            return rows;
+        }
+
+        /// <summary>
+        /// Comments are stripped so the pin above tracks CODE. Without this, editing a
+        /// doc comment that mentions an authority by name would fail an unrelated
+        /// milestone's gate — a gate that cries wolf is a gate that gets loosened.
+        /// </summary>
+        static string StripComments(string source)
+        {
+            string withoutBlocks = BlockComment.Replace(source, string.Empty);
+            var kept = new List<string>();
+            foreach (string line in withoutBlocks.Split('\n'))
+            {
+                if (line.TrimStart().StartsWith("//", StringComparison.Ordinal)) continue;
+                int slashes = line.IndexOf("//", StringComparison.Ordinal);
+                kept.Add(slashes >= 0 ? line.Substring(0, slashes) : line);
+            }
+            return string.Join("\n", kept.ToArray());
+        }
+    }
+}
