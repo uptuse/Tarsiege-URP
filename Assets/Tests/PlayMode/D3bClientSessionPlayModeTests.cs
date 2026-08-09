@@ -80,15 +80,24 @@ namespace Tarsiege.Tests
         };
 
         /// <summary>
-        /// The client schedule: command ingest, both movement substeps, avatar gameplay,
-        /// projectiles. Exactly the systems that advance an avatar, and none of the
-        /// Server-authority event/lifecycle block — see
+        /// The client schedule: the owner-prediction path, command ingest, both movement
+        /// substeps, avatar gameplay, projectiles. Exactly the systems that advance an avatar,
+        /// and none of the Server-authority event/lifecycle block — see
         /// <c>SandboxSimulationSessionInstaller.InstallPredictingOwner</c> for why each
         /// omission is a decision rather than an oversight.
+        ///
+        /// <para><b>MOVED BY D-3b M3, deliberately.</b> M2 pinned five systems and asserted
+        /// zero prediction paths, which is what stopped M2 from quietly becoming M3. M3 is now
+        /// landing, and it adds exactly one row: <c>OwnerPredictionController</c> at stage 1,
+        /// <c>OrderWithinStage</c> -1 — <b>before</b> <c>SimCommandIngestSystem</c> (order 0),
+        /// because a tick that consumes a correction must roll back and replay before it
+        /// ingests this tick's command (§C16). The schedule is the SEALED execution order, so
+        /// that "before" is asserted here rather than asserted about a set.</para>
         /// </summary>
         static readonly uint[] ExpectedClientSchedule =
         {
-            SimulationHostBootstrap.CommandIngestSystemId,
+            SimulationHostBootstrap.OwnerPredictionSystemId, // stage 1, order -1
+            SimulationHostBootstrap.CommandIngestSystemId,   // stage 1, order 0
             SimulationHostBootstrap.MovementSubstep1SystemId,
             SimulationHostBootstrap.MovementSubstep2SystemId,
             AvatarGameplaySystem.SystemId,
@@ -211,6 +220,17 @@ namespace Tarsiege.Tests
 
         // -------------------------------------- OQ-B11 acceptance (a): binds and ticks
 
+        /// <summary>
+        /// <b>THE NAME DATES FROM M2, WHEN THE ANSWER WAS ZERO.</b> M2's own note said it: this
+        /// test <i>"is what stops M2 from quietly becoming M3"</i>, and the pre-declared name
+        /// is kept because renaming an acceptance test churns the ledger row it is named in
+        /// (the same correction <c>EveryCompositionEntryPointYieldsServerAuthority</c> carries
+        /// after M2 moved its tables). D-3b M3 has now landed the controller, so the count is
+        /// <b>exactly one</b> — and the assertion is strictly stronger than the old one rather
+        /// than weaker: "zero" would pass for a session that registered nothing at all, while
+        /// "exactly one, at this position in the sealed schedule, and it is a prediction path
+        /// the §C11 guard recognises" cannot.
+        /// </summary>
         [UnityTest]
         public IEnumerator APredictingOwnerSessionRegistersNoPredictionPathAtM2()
         {
@@ -236,11 +256,22 @@ namespace Tarsiege.Tests
             // The system set, exactly. Non-vacuity comes first: a composition that
             // registered nothing would satisfy "no prediction path" for the wrong reason.
             Assert.That(bootstrap.Host.SystemCount, Is.EqualTo(ExpectedClientSchedule.Length),
-                "the client composes the five systems that advance an avatar and none of " +
-                "the Server-authority event/lifecycle block");
-            Assert.That(bootstrap.RegisteredPredictionPathCount, Is.Zero,
-                "M2 COMPOSES; M3 predicts. A prediction path appearing here would mean " +
-                "the milestone smuggled M3 in");
+                "the client composes the systems that advance an avatar plus M3's one " +
+                "prediction path, and none of the Server-authority event/lifecycle block");
+            Assert.That(bootstrap.RegisteredPredictionPathCount, Is.EqualTo(1),
+                "M2 composed; M3 predicts. EXACTLY ONE prediction path — a second would be " +
+                "a stop, and zero would mean M3's registration silently missed the " +
+                "bind→first-Update window the seam is only open in");
+            Assert.That(
+                SandboxSimulationSessionInstaller.PredictionController, Is.Not.Null,
+                "the composition must publish its controller: registration and owner " +
+                "BINDING are separated by the sealing seam, so the ownership seam has to be " +
+                "able to find it later");
+            Assert.That(
+                SandboxSimulationSessionInstaller.PredictionController.IsOwnerBound, Is.False,
+                "and it must arrive with NO owner bound — the avatar does not exist yet, and " +
+                "a controller that predicted something at composition time would be " +
+                "predicting a body nobody owns");
 
             // Now let it actually run. A session asserted about but never ticked is a
             // session nothing has been proven about.
@@ -262,8 +293,14 @@ namespace Tarsiege.Tests
                 "the client's sealed schedule, in execution order. Found: " +
                 string.Join(",", schedule.ConvertAll(id => id.ToString()).ToArray()));
 
-            Assert.That(bootstrap.RegisteredPredictionPathCount, Is.Zero,
-                "still zero after real ticks");
+            Assert.That(bootstrap.RegisteredPredictionPathCount, Is.EqualTo(1),
+                "still exactly one after real ticks");
+            Assert.That(
+                SandboxSimulationSessionInstaller.PredictionController.PredictedTickCount,
+                Is.Zero,
+                "and it predicted NOTHING across those ticks, because no owner is bound — a " +
+                "controller that predicted without an avatar would be predicting a default " +
+                "struct and appending it to a history the next correction would replay");
 
             // §C15.3 — D-3b predicts the owner's own avatar and NOTHING else. Offline
             // adoption reaches past RegisterAvatar into the applier, the motor actors and

@@ -32,15 +32,17 @@ M5 eviction (window 32 provisional, OQ-B8) → M6 preregistered matrix (envelope
 pending B2-3, OQ-B10) → M7 instrument residue (OQ-B9 site-then-schema). **M0+M1 LANDED
 2026-08-09**: guard live at every registration seam (`RegisterGuarded`, fail-closed on
 unbound authority), C-B1's planted red proven with discrimination, zero atoms measured.
-**M2 LANDED 2026-08-09** (one honest refusal en route — editor wedged by an execute_code
-reload-lock leak, recovered; then a fixture fix that also caught frame≠tick): the first
-`PredictingOwner` session binds and ticks; C4 event block omitted with argument; avatar
-registration stands down to query-resolvability on clients (§C15.3). NEXT: **M3**
-(`OwnerPredictionController` — Runtime/Simulation + §C16 enqueue in the RPC; depth-1
-latest-wins queue OQ-B6; correction defines the counter OQ-B5, `MovementDivergence` must not
-read `SimulationTick`; `SimContextFactory` needs a zero-atom `Create(tick, mode)` overload in
-SimulationUnity for replay ticks — OQ-B4's stop does NOT fire; `RegisterSessionSystem` only
-in the bind→first-`Update` window; the marker pin flips to exactly-one-implementor).
+**M2 + M3 LANDED 2026-08-09**: the first `PredictingOwner` session binds and ticks (M2, one
+honest refusal en route — wedged editor, recovered); `OwnerPredictionController` is live in
+composition (M3) — depth-1 latest-wins slot, restore = wholesale adoption both arms, replay
+drives the motor directly (NO pipeline re-entry, no SimContext constructed — OQ-B4's stop
+never fired), marker pin flipped to exactly-one-implementor, replay determinism ≤0.02 on the
+22° ramp. `correction_applied`/`prediction_history_overflow` reachable from tests only;
+their trace `status` stays `planned` until M4. NEXT: **M4, THE ACTIVATION UNIT** (row
+amended pre-landing): server send at BuildSnapshots, 60 Hz unconditional (OQ-B1) + client
+live wiring (BindOwner at spawn, SubmitCommand, motor re-enable) + OQ-B3 two-writers
+suppression + bandwidth cells + trace status flips — ONE unit with a refusal seam
+(server-send-only may land alone).
 Resume from the CHARTER (R25–R27bis) + BUNDLE_PLAN + ledger. Executors: Opus; reviews:
 frontier seat. Branch `claude/hud-playtest-fixes`. Do not switch branches.
 

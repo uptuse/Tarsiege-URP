@@ -483,7 +483,14 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
         /// </summary>
         void LateUpdate()
         {
-            if (!IsServer || !IsSpawned) return;
+            if (!IsSpawned) return;
+
+            // D-3b M3. The owner's own prediction reports, gated exactly as the send cadence
+            // is (OnClientNetworkTick): a pure owning client and nothing else. A host is
+            // excluded by §C11 and carries no prediction path to drain in the first place.
+            if (IsOwner && IsClient && !IsServer) ReportOwnerPrediction();
+
+            if (!IsServer) return;
 
             ReportMissingCommands();
             ReportIngressBudget();
@@ -1118,26 +1125,30 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
         }
 
         /// <summary>
-        /// §C16's server-to-owner correction channel. D-3 M5 lands the TRANSPORT and the payload;
-        /// it does not land prediction.
+        /// §C16's server-to-owner correction channel. D-3a landed the TRANSPORT and the payload;
+        /// <b>D-3b M3 turns this body from a recorder into an ENQUEUE, and into nothing more.</b>
         ///
-        /// <para><b>THIS METHOD APPLIES NOTHING, AND THAT IS THE MILESTONE.</b> D-3 is two bundles
-        /// (BUNDLE_PLAN §7.1). D-3a — this one — is mechanism: every new type is constructed by
-        /// tests and by nothing else, and NO live code path invokes this RPC. The thing that would
-        /// consume a correction is <c>OwnerPredictionController</c>, and it belongs to D-3b
-        /// together with the §C11 host-never-predicts guard that must be its FIRST test. Applying
-        /// a correction here, before that guard exists, is precisely how a host build silently
-        /// becomes its own client — so the body records evidence and returns.</para>
+        /// <para><b>IT STILL APPLIES NOTHING.</b> §C16 permits a transport callback exactly three
+        /// things — <i>validate, parse, enqueue</i> — and the simulation consumes the result at a
+        /// named §C3 tick boundary, which for a correction is <c>accept commands</c> (stage 1).
+        /// The parse happened inside <see cref="OwnerCorrectionMessage"/>; the validate-and-enqueue
+        /// half is <see cref="OwnerCorrectionIngress.Accept"/>, a facade with no motor to reach.
+        /// <c>OwnerPredictionController</c> drains the slot INSIDE its own tick.</para>
+        ///
+        /// <para><b>The queue is a depth-1 latest-wins slot</b> (ruling OQ-B6): a newer correction
+        /// supersedes an unprocessed older one and the supersession is counted on the controller.
+        /// Under sustained impairment a Reliable 60 Hz stream would otherwise accumulate.</para>
         ///
         /// <para><b>RELIABLE, per the pre-declared message row</b> (protocol-messages.tsv id 5,
-        /// max 192 = 85-byte payload + 48-byte framing allowance, with headroom). The §C16
-        /// "replaceable state" case for Unreliable is recorded at
-        /// <c>OwnerCorrection</c> and is D-3b's to reopen with measurement.</para>
+        /// max 192 = 85-byte payload + 48-byte framing allowance, with headroom). Ruling OQ-B2:
+        /// D-3b MEASURES retransmission cost under impairment and DEFERS any delivery change —
+        /// the delivery column is protocol surface and this bundle pre-declares zero atoms.</para>
         ///
-        /// <para><c>DecodeCode</c> is read rather than ignored: <see cref="OwnerCorrectionMessage"/>
-        /// cannot refuse a malformed payload at the transport boundary, so it carries the failure
-        /// as data and this is the caller that must not treat a default-constructed correction as
-        /// a real one.</para>
+        /// <para><c>correction_received</c> is still written, and it is still a SEPARATE EVENT
+        /// from <c>correction_applied</c>: receipt and application are different facts, and a
+        /// correction that arrives, supersedes another and is then found to be an echo has been
+        /// received and has applied nothing. <c>DecodeCode</c> is read rather than ignored — a
+        /// payload that failed to decode never reaches the slot.</para>
         /// </summary>
         [Rpc(SendTo.Owner, Delivery = RpcDelivery.Reliable)]
         void OwnerCorrectionRpc(OwnerCorrectionMessage message)
@@ -1151,10 +1162,58 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
                 return;
             }
 
+            OwnerCorrectionIngress.Accept(
+                in message, SandboxSimulationSessionInstaller.PredictionController);
+
             _trace?.RecordEvidence("correction_received",
                 ("accepted", true),
                 ("tick", message.Correction.AuthoritativeTick),
                 ("seq", message.Correction.LastAcceptedSequence));
+        }
+
+        /// <summary>
+        /// Drains the owner-prediction path's two staged trace events and writes them.
+        ///
+        /// <para><b>Reported from Networking, DECIDED in Runtime</b> — the same split
+        /// <see cref="ReportMissingCommands"/> follows, and for the same structural reason:
+        /// <c>Tarsiege.Runtime</c> sits below the assembly the NDJSON trace lives in, so the
+        /// controller stages and this drains. Both are drains rather than levels, so a rate is a
+        /// rate rather than a function of how often anyone looked.</para>
+        ///
+        /// <para>Called from <see cref="LateUpdate"/>: <c>SimulationHostBootstrap.Update</c> is
+        /// what advances the host, so by LateUpdate this frame's ticks have run. A frame can span
+        /// several ticks, which is why the correction drain is a loop and not a single take.</para>
+        /// </summary>
+        void ReportOwnerPrediction()
+        {
+            if (_trace == null) return;
+            OwnerPredictionController controller =
+                SandboxSimulationSessionInstaller.PredictionController;
+            if (controller == null) return;
+
+            while (controller.TryTakeCorrectionReport(
+                       out bool blend, out float magnitude, out string reason, out uint tick))
+            {
+                _trace.RecordEvidence("correction_applied",
+                    ("blend", blend),
+                    ("magnitude", magnitude),
+                    // REGISTERED-STRING-WINS: the spelling is resolved from the diagnostic code
+                    // by SimDiagnosticCodes.ToRegisteredCode at the decision site and carried
+                    // here, never retyped.
+                    ("reason", reason),
+                    ("tick", tick));
+            }
+
+            if (controller.TryTakeOverflowReport(
+                    out int dropped, out uint newestTick, out int unackedTicks))
+            {
+                _trace.RecordEvidence("prediction_history_overflow",
+                    ("dropped", dropped),
+                    ("newest_tick", newestTick),
+                    ("reason", SimDiagnosticCodes.ToRegisteredCode(
+                        SimDiagnosticCode.PredictionHistoryOverflow)),
+                    ("unacked_ticks", unackedTicks));
+            }
         }
 
 

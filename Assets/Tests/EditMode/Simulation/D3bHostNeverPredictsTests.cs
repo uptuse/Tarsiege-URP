@@ -296,8 +296,19 @@ namespace Tarsiege.Tests.Simulation
 
         // ------------------------------------------------------------------ marker
 
+        /// <summary>
+        /// <b>THE M1 PIN, FLIPPED BY M3 — and the flip was designed at M1.</b> M1 landed this
+        /// as <c>TheMarkerHasNoImplementorOutsideTestsUntilTheControllerLands</c> with the
+        /// stated succession: <i>"M3's OwnerPredictionController is the first and only
+        /// production implementor, and it arrives with this pin updated to name it."</i> This
+        /// is that update, under the pre-declared name from the M1 hand-back
+        /// (<c>TheMarkerHasExactlyOneImplementorOutsideTests</c>), and it is a STRENGTHENING
+        /// rather than a relaxation: "none" became "exactly this one, by name", so a second
+        /// implementor still fails — <i>a second prediction path is a stop, not a
+        /// feature</i> — and so does a DIFFERENT one.
+        /// </summary>
         [Test]
-        public void TheMarkerHasNoImplementorOutsideTestsUntilTheControllerLands()
+        public void TheMarkerHasExactlyOneImplementorOutsideTests()
         {
             var production = new List<string>();
             var inTests = new List<string>();
@@ -330,12 +341,34 @@ namespace Tarsiege.Tests.Simulation
 
             Assert.That(
                 production,
-                Is.Empty,
-                "M1 lands the marker and the guard and NOTHING that implements the " +
-                "marker; M3's OwnerPredictionController is the first and only " +
-                "production implementor, and it arrives with this pin updated to name " +
-                "it. A second implementor is a stop, not a feature. Found:\n  " +
+                Is.EqualTo(new List<string>
+                {
+                    "Tarsiege.Runtime|Tarsiege.OwnerPredictionController"
+                }),
+                "EXACTLY ONE production implementor, named. M1 landed the marker and the " +
+                "guard and nothing that implements it; M3's OwnerPredictionController is " +
+                "the first and only production implementor. A second one is a stop, not a " +
+                "feature — and so is this one moving assembly, because the §C11 guard is " +
+                "written against the Runtime/Networking pair. Found:\n  " +
                 string.Join("\n  ", production.ToArray()));
+
+            // The pin is about a TYPE, so it is only worth anything if that type is really
+            // the thing the session registers. Two facts make it so, and both are cheap:
+            // the controller is an ISimSystem (it can enter a pipeline at all) and the guard
+            // recognises an instance of it as a prediction path (it cannot enter an
+            // authoritative one).
+            Assert.That(
+                typeof(ISimSystem).IsAssignableFrom(typeof(OwnerPredictionController)),
+                Is.True,
+                "a prediction path that is not a pipeline system could never be registered, " +
+                "and the guard standing at the registration seam would govern nothing");
+            Assert.Throws<HostNeverPredictsException>(
+                () => OwnerPredictionPathGuard.VerifyRegistrationOrThrow(
+                    SimulationAuthority.Server,
+                    new OwnerPredictionController(
+                        SimulationHostBootstrap.OwnerPredictionSystemId)),
+                "the REAL controller, not merely this fixture's double, must be refused by " +
+                "an authoritative session");
         }
 
         // ------------------------------------------------------------------ helpers

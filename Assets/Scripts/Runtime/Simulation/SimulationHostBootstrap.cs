@@ -19,6 +19,17 @@ namespace Tarsiege
         public const uint MovementSubstep1SystemId = 1;
         public const uint MovementSubstep2SystemId = 2;
         public const uint CommandIngestSystemId = 10;
+
+        /// <summary>
+        /// D-3b M3 — <c>OwnerPredictionController</c>'s stable id. A <c>const</c> in
+        /// <c>Tarsiege.Runtime</c>, deliberately: the A2-006 surface prints every
+        /// <c>const</c>'s name AND value, but it is rooted at
+        /// <c>Assets/Scripts/Simulation/</c>, so the same literal one rung up would be a
+        /// protocol atom in a bundle that pre-declares zero. Every other system id on this
+        /// type is here for the same reason.
+        /// </summary>
+        public const uint OwnerPredictionSystemId = 11;
+
         public const int DefaultCommandQueueCapacity = 32;
         public const ulong LocalEntityIdBase = 1UL << 48;
 

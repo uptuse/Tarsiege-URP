@@ -70,11 +70,28 @@ namespace Tarsiege.Networking
         public static SimulationHostBootstrap Bootstrap { get; private set; }
         public static string LastRefusal { get; private set; }
 
+        /// <summary>
+        /// D-3b M3 — the session's owner-prediction path, or null in every composition that
+        /// is not a predicting client.
+        ///
+        /// <para><b>Published because REGISTRATION and BINDING are separated by the seam.</b>
+        /// <c>SimPipeline</c> seals on the host's first <c>Advance</c>, so a system may only be
+        /// registered between <c>BindSession</c> and the first <c>Update</c> — while the
+        /// owner's avatar does not exist until NGO spawns it, many frames later. The
+        /// composition therefore registers the controller with no owner and the ownership seam
+        /// finds it here to bind one and to feed it corrections. A static handle beside
+        /// <see cref="Bootstrap"/>, cleared everywhere <see cref="Bootstrap"/> is: a live
+        /// handle outliving its session is the leak that once made ten unrelated PlayMode
+        /// tests inherit a session.</para>
+        /// </summary>
+        public static OwnerPredictionController PredictionController { get; private set; }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()
         {
             Bootstrap = null;
             LastRefusal = null;
+            PredictionController = null;
         }
 
         /// <summary>
@@ -164,6 +181,7 @@ namespace Tarsiege.Networking
             SimulationHostBootstrap host = Bootstrap;
             Bootstrap = null;
             LastRefusal = null;
+            PredictionController = null;
             if (host != null) Destroy(host.gameObject);
         }
 
@@ -181,6 +199,7 @@ namespace Tarsiege.Networking
                 Bootstrap != null ? Bootstrap : SimulationHostBootstrap.Instance;
             Bootstrap = null;
             LastRefusal = null;
+            PredictionController = null;
             if (host != null) DestroyImmediate(host.gameObject);
         }
 
@@ -191,6 +210,11 @@ namespace Tarsiege.Networking
         public static SimulationHostBootstrap Install(
             SimulationAuthority authority, ulong matchSeed)
         {
+            // An authoritative session carries no prediction path — §C11, and the guard at
+            // every registration seam enforces it. Clearing the handle here keeps the static
+            // from surviving a client session into a server one in the same process.
+            PredictionController = null;
+
             NetworkManager manager = NetworkManager.Singleton;
             if (manager == null)
                 throw new InvalidOperationException(
@@ -279,14 +303,25 @@ namespace Tarsiege.Networking
         /// protocol atom in a bundle that pre-declares ZERO. No member is spent —
         /// <c>Prediction</c> has existed since the enum was written.</para>
         ///
-        /// <para><b>It registers NO prediction path.</b> M2 composes; M3's
-        /// <c>OwnerPredictionController</c> predicts. Every registration — this
-        /// composition's own systems and anything a later milestone adds through
-        /// <c>SimulationHostBootstrap.RegisterSessionSystem</c> — passes the §C11
-        /// host-never-predicts guard, which is permissive ONLY for
+        /// <para><b>D-3b M3 REGISTERS THE PREDICTION PATH, and it registers it HERE.</b> M2's
+        /// note said "M2 composes; M3's <c>OwnerPredictionController</c> predicts" — this is
+        /// M3, and the sixth system is that controller. It is registered at COMPOSITION rather
+        /// than when the owner's avatar spawns because the seam allows nothing else:
+        /// <c>SimPipeline</c> seals on the host's first <c>Advance</c> and a sealed pipeline
+        /// refuses every registration by name, so the window is bind→first-<c>Update</c> and
+        /// an avatar that appears many frames later has missed it. The controller is therefore
+        /// registered with NO owner — its <c>Tick</c> is a no-op until
+        /// <c>BindOwner</c> — and the ownership seam binds one through
+        /// <see cref="PredictionController"/>.</para>
+        ///
+        /// <para>Every registration — this composition's own systems and anything a later
+        /// milestone adds through <c>SimulationHostBootstrap.RegisterSessionSystem</c> —
+        /// passes the §C11 host-never-predicts guard, which is permissive ONLY for
         /// <c>PredictingOwner</c>. That is what makes this authority load-bearing rather
         /// than decorative: the same composition miscomposed as <c>Server</c> refuses a
-        /// prediction path BY NAME (<c>HostNeverPredictsException</c>).</para>
+        /// prediction path BY NAME (<c>HostNeverPredictsException</c>), which
+        /// <c>D3bClientSessionPlayModeTests.AMiscomposedClientSessionIsRefusedByTheM1Guard</c>
+        /// measures against a real miscomposition fixture.</para>
         ///
         /// <para><b>The manifest, the mask, the map claim and the seed are the SERVER'S.</b>
         /// Same <see cref="CanonicalManifestSource"/> build, same
@@ -327,6 +362,14 @@ namespace Tarsiege.Networking
                 matchSeed,
                 SimulationAuthority.PredictingOwner,
                 SimulationExecutionMode.Prediction);
+
+            // D-3b M3. Inside the bind→first-Update window, through the ONE public
+            // registration seam, so the §C11 guard stands in front of it: this exact call
+            // against a Server-authority session throws HostNeverPredictsException.
+            var controller = new OwnerPredictionController(
+                SimulationHostBootstrap.OwnerPredictionSystemId);
+            bootstrap.RegisterSessionSystem(controller);
+            PredictionController = controller;
             return bootstrap;
         }
     }
