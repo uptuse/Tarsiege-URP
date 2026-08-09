@@ -1,0 +1,146 @@
+# D-3b — FINGERPRINT LEDGER
+
+Per charter §3 and the D-3a precedent: a per-bundle ledger with **pre-declared atoms**, seeded at
+the current all-green state and one row per milestone. A milestone that cannot state its atoms
+*before* it lands does not understand its own change.
+
+**This ledger is unlike every one before it in exactly one way: the "pre-declared atoms" column is
+`NONE` on every row, and the "expected fingerprint" column is the same value on every row.** That is
+not a shortcut — it is the bundle's defining constraint, stated as data so a violation is a
+measurement rather than an argument. POSTURE: *"D-3b is activation and pre-declares ZERO atoms: a
+version spend appearing in it means the design is wrong — stop."*
+
+**Rules, and they are not negotiable by an executor.**
+
+1. A row is written **before** the milestone lands, with its atoms enumerated. Filling one in
+   afterwards is the failure mode this file exists to prevent.
+2. A milestone declaring 0 atoms must **prove** it: `--print-surface | shasum -a 256`
+   **byte-identical** to the seed, and the line count unchanged at **414**. Not "no findings" —
+   identical, with `diff` against the M0 capture EMPTY.
+3. The surface is `const` (name **and value**) + protocol-visible `enumdecl`/`enumv` + governed-struct
+   `field` rows + `SimulationConfig` layout + message rows
+   (`Tools/check-simulation-boundary.sh:1586-1597` `protocol_surface()`, rooted at `SIM_ROOT` =
+   `Assets/Scripts/Simulation`, `:273`). A `sealed class`, an interface, a local struct, a static
+   method and a literal inside a static property are **not** surface — each is load-bearing in this
+   bundle and each is **verified by measurement**, not by citing this rule.
+4. **No milestone appends history and no milestone bumps `SimulationProtocol.Version`.** Unlike D-3a
+   there is no M6-equivalent: this bundle stages nothing, writes no `apply-vN` script, and moves no
+   golden. **If a milestone discovers it needs one, that is a STOP and a hand-back — not a new row.**
+5. Goldens do not move. `Tools/boundary/a2/golden/**`, `protocol-history.tsv`,
+   `evidence-baseline.tsv` and `Tools/boundary/baseline.json` are deny-listed and stay untouched;
+   arguing with the hook means the executor is wrong.
+6. **A milestone may also fail by moving A2-003/A2-005.** Both are inherited user-WIP red (1 and 3
+   findings, `Player.prefab` + `SpinfusorBE`). They are required **UNCHANGED**, never zero and never
+   blessed — the v10 append script's own scoped post-verify is the precedent.
+
+---
+
+## Seed — the state this bundle starts from
+
+| | |
+|---|---|
+| Tree | `3a14f8a` (branch `claude/hud-playtest-fixes` — **do not switch**) |
+| Protocol version | **10** — FROZEN, blessed 2026-08-09, **nothing staged** |
+| Surface fingerprint | **`c84c03cf571ad49e`** |
+| Surface lines | **414** |
+| `golden_sha256` | `44dc8771a34bac67f18d1a7beeb5e4663227a120d122500e781d7350535671e7` |
+| History row | **10** (of 10 — the next free version is 11 and **this bundle does not take it**) |
+| A2 | **A2-006 = 0** with all six governed rules ZERO; A2-007 CLEAN; A2-003 / A2-005 at **1 / 3**, inherited user-WIP, required *unchanged* |
+| Roslyn ratchet | 2 inherited findings (`PlayerAvatar`, `SkyDirector`) + 2 in the untracked user-WIP `WeaponPresentation.cs` |
+| EditMode | **749 / 718 / 30 / 1** (total / passed / failed / skipped) — red set the same inherited 30 |
+| PlayMode | 72 / 69 / 3 |
+| reddiff | inherited user-WIP rows, **reported, never blessed** |
+| Evidence precondition | **DISCHARGED** — MH measured 3600 ticks across two processes, **zero divergence**; no pass threshold claimed (§C10: cross-process agreement is not a guarantee) |
+
+**What the seed does NOT include, and it matters for row 6.** OQ-1 tripwire 2's precondition —
+**B2-3's separate-process envelope** — does not exist in the tree. The matrix may be built and run
+without it; the **verdict** may not claim its envelope without it. See OQ-B10.
+
+---
+
+## Rows
+
+| # | Milestone | Pre-declared atoms | Expected fingerprint | Landed | Verified |
+|---|---|---|---|---|---|
+| **0** | **Seed + baseline capture.** Re-measure `--print-surface` on the real tree, write it to a file, and record the control test counts. Nothing else. | — | `c84c03cf571ad49e` (414 lines) | ☐ | ☐ |
+| **1** | **§C11 host-never-predicts guard — the bundle's FIRST landed test.** `IOwnerPredictionPath` marker (Runtime, **an interface is not surface**) + assertions G1–G4 + the **planted red** (a test-double prediction path registered into a `Server` session must FAIL the guard). Lands before anything compiles against a controller. | **NONE** | `c84c03cf571ad49e`, byte-identical, 414 lines | ☐ | ☐ |
+| **2** | **Client-side session composition** — `SimulationAuthority.PredictingOwner`, replacing the `client_role` refusal at `SandboxSimulationSessionInstaller.cs:101-106`. Registers **no** prediction path; M1's guard is extended to assert that. Uses only existing enum members. | **NONE** — `PredictingOwner` (`SimulationPrimitives.cs:175`) and every `SimulationExecutionMode` member (`:179-185`) already exist. **A new execution-mode member would be an `enumv` — STOP, do not append (OQ-B4).** | `c84c03cf571ad49e`, byte-identical | ☐ | ☐ |
+| **3** | **`OwnerPredictionController`** — Runtime half (`Runtime/Simulation/`, **not** `Runtime/Presentation/**`) + the §C16 enqueue half in `OwnerCorrectionRpc`. Stage hook at `SimStage.AcceptAndValidateCommands` = 1. Emits `correction_applied` and `prediction_history_overflow` — both already registered (`trace-events.tsv:87`, `:88`). | **NONE** — a `sealed class` in Runtime, an `ISimSystem` registration and a trace emission are not surface. **No threshold of its own** (C-D3-4: the policy's ladder is authoritative), so no literal needs a home. | `c84c03cf571ad49e`, byte-identical | ☐ | ☐ |
+| **4** | **Server send side** — construct `OwnerCorrection` at `SimStage.BuildSnapshots` = 10, send over the landed message id 5. **Declared TSV delta (not an atom, still pre-declared):** the `bandwidth-budget.tsv` `message_type 5` cells, all *not-allocated* since M5, filled with the ruled cadence **in the same change**. | **NONE** — no new type, no new message row, no new field on `OwnerCorrection`. **A delivery or max-size change to message 5 IS surface — OQ-B2, not an executor's call.** | `c84c03cf571ad49e`, byte-identical | ☐ | ☐ |
+| **5** | **Eviction generalization (OQ-7 / R27 §3)** — `EvictPendingAfter(plan.RestoreTick)` called once from M3's replay arm; the client tombstone window re-derived as a **Runtime static property**. | **NONE** — and the trap is named: **do not change the VALUE of `SimulationProtocol.MaxRollbackTicks`** (`SimulationPrimitives.cs:223`) **or `CommittedEventProtocol.RollbackRetentionTicks`** (`SimulationEventKeys.cs:121`). The surface prints const *values*, so a retune is an atom AND a §C2 timebase change. | `c84c03cf571ad49e`, byte-identical | ☐ | ☐ |
+| **6** | **Preregistered D-3 matrix** — `Tools/d3-prediction-matrix.sh` + `docs/MULTIPLAYER_D3_PREREGISTRATION.md` + `Tools/analyze-d3-prediction.py`, to `b1-latency-matrix.sh`'s discipline (manifest first, output dir absent/empty, hashes before run 1, dirty-log gate **unloosened**, exit codes 0/1/2/64/66/69/73). Carries **OQ-1 tripwire 1** (attach-edge correction-clustering counter) and reads the **OQ-4 degraded state**. | **NONE** — `Tools/**` and `docs/**` only. **A new evidence codec, if one is needed, goes in `Networking/Evidence/`** — MH's landed precedent, whose five consts would have been five atoms. | `c84c03cf571ad49e`, byte-identical (measured **pre AND post**, since M6 may land at any point after M3) | ☐ | ☐ |
+| **7** | **Instrument residue** — the `command_accepted` `required_fields` pin (OQ-B9) + regression pins on `056c0af`'s two live instruments. | **NONE** — a `trace-events.tsv` schema bump is not a protocol atom (D-2's precedent, stated in the row's own note). | `c84c03cf571ad49e`, byte-identical | ☐ | ☐ |
+
+**Rows 2, 3 and 5 are the ones most likely to be wrong**, and that is why they are pre-declared as
+zero rather than left unstated. Row 2 touches session composition, which is where a new
+`SimulationExecutionMode` member would want to appear; row 3 is the largest new type in the bundle
+and the most likely to want a threshold const; row 5 is one line away from "just widen
+`RollbackRetentionTicks` to 24" — which is an atom, a §C2 change, and a stop, in that order. Each
+discovery must be made **by the fingerprint**, not by an executor's recollection.
+
+---
+
+## The zero-atom traps, enumerated once
+
+Copied here from `BUNDLE_PLAN.md` §2 because the ledger is what an executor consults at landing.
+
+| # | Trap | The landed precedent that proves the safe form |
+|---|---|---|
+| 1 | Any `const` under `Assets/Scripts/Simulation/` — the surface prints its **value** | `CommandAcceptanceWindow.Default` (M2, measured byte-identical); `GoldenCourse` (MH) — literals in **static properties** |
+| 2 | Retuning `MaxRollbackTicks` (16) or `RollbackRetentionTicks` | `HealthTombstones.RetentionTicks` (`Runtime/Core/HealthTombstones.cs:106`) — a Runtime **static property** that composes, never redeclares |
+| 3 | A fourth `SimDiagnosticCode` member | `CorrectionPayloadInvalid` **REFUSED** at M5; `CommandRangeInvalid` reused for all three rejection paths |
+| 4 | A fourth `CorrectionKind` member | `ReconciliationPlan.cs:19-26` — four outcomes carried as `readonly bool`, an enum refused to avoid five atoms |
+| 5 | A new field on `OwnerCorrection` or `PlayerMovementState` | M5's `WHAT IS DELIBERATELY ABSENT` block; `ByteSize = 85` stays the **literal** (`OwnerCorrection.cs:191`) |
+| 6 | A second message row | message id 5 exists and is sufficient for M4 |
+| 7 | Changing message 5's delivery or max size | surface — **OQ-B2** |
+| 8 | A new evidence codec under Simulation | `DivergenceState0`'s codec lives in `Networking/Evidence/` (MH row) |
+| 9 | Assuming an interface / `sealed class` / static method is not surface | ledger rule 3 — **verified at every D-3a milestone, never assumed** |
+
+---
+
+## Named acceptance tests, pre-declared per row
+
+A row's tests are declared with the row, for the same reason its atoms are: a test named after the
+fact is a test written to whatever landed.
+
+| Row | Tests |
+|---|---|
+| 1 | `D3bHostNeverPredictsTests.AnAuthoritativeSessionRegistersNoPredictionPath` · `.RegisteringAPredictionPathIntoAServerSessionThrowsByName` · `.EveryCompositionEntryPointYieldsServerAuthority` · `.TheMarkerHasExactlyOneImplementorOutsideTests` · `D3bHostNeverPredictsPlayModeTests.AHostProcessCarriesNoEnabledPredictionPath` · **`.ThePlantedPredictionPathIsRefused` (the planted red)** |
+| 2 | `D3bClientSessionCompositionTests.AClientRoleComposesAPredictingOwnerSession` · `.APredictingOwnerSessionRegistersNoPredictionPathAtM2` · `.AClientSessionSelectsPredictorColliderClasses` · `.TheServerCompositionIsUnchangedByteForByteInItsSystemSet` · `D3bClientSessionPlayModeTests.AConnectedClientNoLongerLogsNoBoundCanonicalSimulationHost` |
+| 3 | `D3bOwnerPredictionControllerTests.APredictedTickAppendsExactlyOneHistoryEntry` · `.AnEchoCorrectionEmitsNothingAndMovesNothing` · `.ARefusedCorrectionMovesNothingAndIsNotCountedAsACorrection` · `.ASnapEmitsCorrectionAppliedWithBlendFalse` · `.ABlendEmitsCorrectionAppliedWithBlendTrue` · **`.ReplayFromHistoryReproducesThePredictionItReplaces`** · `.ReplayReAppliesCommandsAndNotStates` · `.TheRestoreTickPassedToEvictionIsThePlansRestoreTickAndIsComputedOnce` · `.AnOverflowReportEmitsPredictionHistoryOverflowWithUnackedTicks` · `.TheControllerContainsNoThresholdOfItsOwn` · `D3bCorrectionIngressTests.TheRpcEnqueuesAndAppliesNothingInsideTheCallback` |
+| 4 | `D3bOwnerCorrectionSendTests.TheServerBuildsACorrectionAtBuildSnapshots` · `.ACorrectionIsSentOnlyToTheOwner` · `.NonOwningClientsReceiveNoCorrection` · **`.TheCommandLayoutIsUnchangedAndCarriesNoDisplacement` (§C15.2)** · `.TheDeclaredBandwidthRowMatchesTheMeasuredSendRate` · `.AHostSendsItselfNoCorrection` |
+| 5 | `D3bEvictionTests.AReplayEvictsPendingEventsAfterTheRestoreTick` · **`.AMispredictedDeathNeverPromotes`** · **`.ALegitimatelyReRecordedEventStillPromotes`** · `.EvictionUsesThePlansRestoreTickAndComputesItOnce` · `.EventsAtOrBeforeTheRestoreTickAreUntouched` · `.ReadyEventsAreUntouched` · `.TheClientRetentionWindowSpansTheCorrectionEnvelope` · `.TheServerRetentionWindowIsUnchanged` |
+| 6 | `analyze-d3-prediction.py --self-test` with planted fixtures proving **each verdict reachable in both directions**; `d3-prediction-matrix.sh` refusal paths exercised and quoted (64 / 66 / 69 / 73 / dirty-log 1 / version-unreadable 2) |
+| 7 | `D3bInstrumentTests.CommandAcceptedDeclaresEveryFieldTheAnalyzerReads` · `.TheCommitToleranceCarrierIsStillEmittedFromAssets` · `registry.py` closure green in the same change |
+
+---
+
+## Reported at seeding, not fixed
+
+These were measured while writing this ledger. Each is recorded here so a later executor does not
+rediscover it as news, and none is acted on by this bundle.
+
+1. **POSTURE's instrument-debt list is stale on three of four items.** Commit **`056c0af`** (an
+   ancestor of the D-3a seed `ba08d4f`) landed the first `commit_tolerated` emission
+   (`Assets/Scripts/Networking/Bootstrap/NetworkTraceRecorder.cs:266-282`), restored
+   `command_accepted`'s eight dropped fields (`NetworkPlayerOwnership.cs:811-844`), and **refuted**
+   the stated client-1 suspect (the death-latch) with data, naming `Wall_7` at 9.93 m as the cause.
+   POSTURE (Last-Reviewed 2026-08-08, lines 30-32 and 53-57) still lists all three as open.
+   **Reported to the user; POSTURE is not edited by this bundle.**
+2. **A live contradiction between the trace registry and the tree.**
+   `Tools/boundary/a2/trace-events.tsv:71` declares `command_accepted` at schema 3 with **7**
+   `required_fields`, and its own note states that `x`/`y`/`z` were removed at schema 2 because
+   *"they were transform reads taken inside the transport callback… removing them is part of closing
+   the §C16 residue."* `NetworkPlayerOwnership.cs:830` reads `transform.position` inside that same
+   callback again and `:831-844` emits **14** fields. The registry treats `required_fields` as a
+   minimum (`Tools/evidence/registry.py:281-288`), so nothing fails today — which is exactly why the
+   D-1 regression was silent the first time. **OQ-B9.**
+3. **There is no client-side simulation session, and a networked client's motor is switched off.**
+   `SandboxSimulationSessionInstaller.cs:101-106` refuses on `LaunchRole.Client`;
+   `NetworkPlayerOwnership.cs:281-288` then finds `SimulationHostBootstrap.Instance` null, sets
+   `_motor.enabled = false` and logs an error. `BUNDLE_PLAN` §7.1's three-item contents list for
+   D-3b does not name this; row **2** above exists because of it. **OQ-B11 asks whether it is even
+   this bundle's.**
+4. **`Tools/forge-graph.tsv:39`** — `EmitProtocolGoldenVectors`' input globs still omit
+   `PlayerCommand.cs` and `OwnerCorrection.cs` (owed since M5). One cell fixes it; it is outside
+   D-3b's declared delta, and D-3b moves no golden, so the false pass it enables cannot fire here.

@@ -1,0 +1,727 @@
+# D-3b — BUNDLE PLAN · ACTIVATION (owner prediction, live)
+
+**Proposal space only.** Written 2026-08-09 against the landed tree at `3a14f8a` (branch
+`claude/hud-playtest-fixes`). Nothing under `Assets/`, `Tools/`, `Artifacts/` or `.github/` was
+modified to produce it. C5/D-3a-shaped per charter §3: pre-declared atom lists per milestone, a
+`FINGERPRINT_LEDGER.md` seeded at the current all-green v10 state, declared refusals, and — unlike
+every bundle before it — **no staged append at all**, because it pre-declares zero atoms.
+
+**Authority.** `docs/MULTIPLAYER_DESIGN.md` is the contract; where this plan disagrees with it,
+**this plan is wrong**. `docs/proposed/phase-d-pre/CHARTER.md` (R25 + coordinator correction + R26
++ R27 + annex + R27bis) is the D-phase charter. `docs/proposed/phase-d-prediction/BUNDLE_PLAN.md`
+§7.1 defines this bundle's contents and its first test; §4.2 assigns OQ-7; §5 carries OQ-1's two
+tripwires. `docs/POSTURE.md` is the authority on whether this lane is open.
+
+> **THE ZERO-ATOM PLEDGE IS THIS BUNDLE'S DEFINING CONSTRAINT.** POSTURE states it as a stop
+> condition, not a target: *"D-3b is activation and pre-declares ZERO atoms: a version spend
+> appearing in it means the design is wrong — stop."* v10 is frozen with **nothing staged**, so any
+> new `const`, `enum` member or governed-struct field under `Assets/Scripts/Simulation/` fails
+> A2-006 on the next run — immediately, loudly, with no deferral available. Every milestone below
+> declares **0**, and §2 enumerates the specific traps by name and by file:line.
+
+---
+
+## 0. What D-3a left, verified against the CURRENT tree
+
+D-3a closed at protocol **v10** (history row 10, surface `c84c03cf571ad49e`, 414 lines, golden
+`44dc8771…5671e7`, A2-006 zero with all six governed rules zero; A2-003/005 inherited user-WIP at
+1/3, required unchanged). Every seam this plan builds on was re-verified by reading the file — the
+D-3a documents' line numbers have drifted and are not reused.
+
+| Landed mechanism | Where it is now | What D-3b does with it |
+|---|---|---|
+| `PredicateQuantizer` | `Assets/Scripts/Simulation/PredicateQuantizer.cs` | unchanged; the divergence measure already consumes it |
+| `OwnerPredictionHistory` | `Assets/Scripts/Simulation/OwnerPredictionHistory.cs` — `Append` :205, `Rewrite` :247, `Acknowledge` :125, `UnackedTicks` :142, `UnackedOverflowCount` :149, `TryTakeOverflowReport` :169, `IsDegraded` :186, `CountTicksAfter` :343, `TryGetSlot` :298 | the controller owns one instance per predicted owner; `TryTakeOverflowReport` is the drain behind `prediction_history_overflow` |
+| `ReconciliationPlan` + `ReconciliationPlanner` | `Assets/Scripts/Simulation/ReconciliationPlan.cs` — `RestoreTick` :30, `ReplayTicks` :36, `ShouldReplay` :39, `ShouldSnap` :45, `IsRefusal` :53, `Planner.Plan(…)` :173 (7 parameters, ending `hasAppliedCorrection` / `lastAppliedCorrectionTick`) | arithmetic only; the controller supplies every parameter and executes the plan |
+| `CorrectionPolicy` | `Assets/Scripts/Simulation/CorrectionPolicy.cs` — `CorrectionKind` :12, `CorrectionThresholds` :66, `MovementDivergence.Measure` :257, `CorrectionDecision` :291, `Evaluate(…)` :417 (8 parameters), `Refuse` :477, `OwnerReconciliationCounters` :490 | the ladder is authoritative (C-D3-4/5); the controller never re-decides |
+| `OwnerPredictionTuning` | `Assets/Scripts/Simulation/OwnerPredictionTuning.cs` — `CorrectionBudgets` :42 (three `const float`, :54/:62/:72), `CorrectionGates` :99 (**static properties**, :106/:124), `OwnerPredictionTuning` :141 | the budgets are the matrix's pass columns; `CorrectionGates.ExpectedHealthMismatchesPerDeath` is charter §5 precondition 4, already landed |
+| `OwnerCorrection` + codec | `Assets/Scripts/Simulation/OwnerCorrection.cs` — struct :46, `CurrentSchemaVersion` :48, `AuthoritativeTick` :59, `LastAcceptedSequence` :67, `MovementState` :71, `OwnerCorrectionParseResult` :95, `OwnerCorrectionCodec` :170, `ByteSize = 85` **literal** :191, `Serialize` :193, `TryDeserialize` :235 | the server constructs it; the owner consumes it. **No field is added.** |
+| `OwnerCorrectionMessage` + RPC | `Assets/Scripts/Networking/Players/OwnerCorrectionMessage.cs`; `NetworkPlayerOwnership.OwnerCorrectionRpc` at `NetworkPlayerOwnership.cs:1142-1158` (`[Rpc(SendTo.Owner, Delivery = RpcDelivery.Reliable)]`, message id 5, max 192) | the RPC body stops being a recorder and becomes an **enqueue** (§C16) — it still applies nothing |
+| Rollback seams | `Assets/Scripts/Runtime/Movement/PlayerMotor.cs` — `CaptureSimulationState()` :466, `RestoreSimulationState(in PlayerMovementState)` :490 | these ARE the rollback seams. `RestoreSimulationState` **throws** `ArgumentException` on an invalid state (:492-496) — see §3.3's refusal rule |
+| Eviction | `Assets/Scripts/Simulation/CommittedEventLog.cs:549` `EvictPendingAfter(SimTick restoreTick)` (order-preserving compaction + `ReleaseKey`, both halves) | D-3b is its **first and only caller** (`EVICTION_NOTE.md`: *"Nothing calls it yet… `ReconciliationPlan` (D-3) is the caller"*) |
+| Client tombstone pin | `Assets/Scripts/Runtime/Core/HealthTombstones.cs:106` `RetentionTicks => CommittedEventProtocol.RollbackRetentionTicks` (= `SimulationProtocol.MaxRollbackTicks` = 16, `SimulationEventKeys.cs:121` / `SimulationPrimitives.cs:223`) | re-derived against the correction envelope — as a **static property in Runtime**, never by moving the const (§2) |
+| Trace events registered-but-unemitted | `Tools/boundary/a2/trace-events.tsv:87` `correction_applied` (`blend,ev,magnitude,reason,t,tick`), `:88` `prediction_history_overflow` (`dropped,ev,newest_tick,reason,t,unacked_ticks`) | D-3b is the emitter both rows already name |
+| MH | `Tools/divergence-two-process.sh`, `Tools/analyze-divergence.py`, `Assets/Scripts/Simulation/GoldenCourse.cs` | the evidence precondition, DISCHARGED (3600 ticks, zero divergence, no threshold claimed) |
+
+### 0.1 The composition seams, and the gap nobody wrote down
+
+The three seams §7.1 names are real and this plan cites them exactly:
+
+- `Assets/Scripts/Networking/Simulation/SandboxSimulationSessionInstaller.cs:88-128` — `Start()`
+  composes the session. **It refuses on `LaunchRole.Client`** (`:101-106`, `LastRefusal =
+  "client_role"`) with the stated reason: *"a predicting client's session is `PredictingOwner`
+  authority with rollback, which is B2/C5 work and must not be faked here as a second server"*
+  (`:92-94`). It installs `SimulationAuthority.Server` and nothing else (`:126`).
+- `Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs:255-401` — `BindSessionCore`. It
+  takes `authority` and one `executionMode` for the session's lifetime, selects collider classes off
+  authority (`:282-289`, `PredictingOwner => SimColliderClassMask.PredictorDefault` at `:285-286`),
+  builds the `SimContextFactory` (`:342-355`) and registers the system set (`:357-396`). The tick is
+  advanced from `Update` at `:1072`.
+- `Assets/Scripts/Simulation/SimulationPrimitives.cs:172-177` — `SimulationAuthority { Server = 1,
+  PredictingOwner = 2, Observer = 3 }`; `:179-185` — `SimulationExecutionMode { Live, Prediction,
+  Replay, Shadow }`.
+
+**The gap: there is no client-side simulation session at all, and today a networked client's motor
+is switched off.** `NetworkPlayerOwnership.OnNetworkSpawn` reads
+`SimulationHostBootstrap.Instance` at `:281`; when it is null — which is *every* pure client,
+because the installer refused — it sets `_motor.enabled = false` and logs an error (`:284-288`).
+The prefab is server-authoritative (`Assets/Scripts/Editor/Build/PrefabForge.cs:803` `const bool
+OwnerAuthoritativeMovement = false`, applied at `:823-825`), so `simulatesMovement` is `IsServer`
+(`NetworkPlayerOwnership.cs:198-202`) and the client is *unpredicted by construction* — which is
+exactly what B1 was built to measure and exactly what D-3b must change.
+
+`BUNDLE_PLAN` §7.1 lists D-3b's contents as three items (controller, stage hook, matrix). **It is
+four**: the client session composition is a prerequisite of all three and is pre-declared as M2
+below rather than discovered inside M3. This is the one place this plan adds scope to §7.1, and it
+adds it as a milestone with its own row rather than as an unstated part of another.
+
+### 0.2 Three of POSTURE's four instrument debts are already discharged — verified
+
+POSTURE (Last-Reviewed 2026-08-08) lists four debts owed to D-3's evidence. Commit **`056c0af`**
+(*"Instruments live: commit_tolerated first emission, 8 fields restored, client-1 diagnosed to a
+wall"*, an ancestor of the D-3a seed `ba08d4f`) discharged or advanced three of them:
+
+| POSTURE's claim | The tree, at `3a14f8a` |
+|---|---|
+| `commit_tolerated` never emitted from `Assets/**` | **FALSE.** `Assets/Scripts/Networking/Bootstrap/NetworkTraceRecorder.cs:266-282` `DrainCommitTolerances()` writes it, server-gated, drain unconditional |
+| `command_accepted` lost 8 fields in D-1 (input-latency evidence gone) | **RESTORED.** `NetworkPlayerOwnership.cs:811-844` emits all fourteen via the one-slot stash documented at `:726-749`; the commit records `input_motion_latency` and `scheduled_fire_acceptance` FAIL→PASS |
+| stationary client-1 lands 0/48, **suspect: death-latch before `BindTargets`** | **SUSPECT REFUTED, cause named, fix NOT landed.** `056c0af` measured the dummy alive at 98140/100000 and identified `Wall_7` at 9.93 m in client 1's lane; the deferred-verification fix *correctly stopped at the two-attempt tripwire* |
+| `impaired-150` reproducible shutout is the matrix's first target | **STANDS**, unchanged |
+
+This is reported, not fixed: POSTURE is the user's file and this bundle does not edit it. §7 states
+which residue D-3b owns.
+
+---
+
+## 1. Milestones, in dependency order
+
+**No deferral declaration is needed, because there is nothing to defer.** D-3b holds no staged
+append, writes no `apply-vN` script, and moves no golden. The ledger's fingerprint column is
+therefore a single value repeated — `c84c03cf571ad49e`, 414 lines — and a row that fails to
+reproduce it byte-identically is a stop, not a finding.
+
+| # | Milestone | Atoms | Fingerprint after |
+|---|---|--:|---|
+| **M0** | **Seed the ledger + capture the baseline surface.** Record `c84c03cf571ad49e` / 414 lines / history row 10 / golden `44dc8771…5671e7`, and capture `--print-surface` to a file that every later milestone diffs against. | — | `c84c03cf571ad49e` |
+| **M1** | **The §C11 host-never-predicts guard — the bundle's FIRST landed test.** A marker interface + the guard + a **planted red** proving the guard can fail. Lands before anything compiles against a controller. | **0** | unmoved |
+| **M2** | **The client-side session composition** (`PredictingOwner` + a prediction execution mode), the gap §0.1 names. Composition only — it registers no prediction path, and M1's guard governs it from the first line. | **0** | unmoved |
+| **M3** | **`OwnerPredictionController`** — the Runtime half (motor, history, policy, planner, rollback+replay) and the Networking half (the RPC becomes an enqueue, §C16). Emits `correction_applied` and `prediction_history_overflow`. | **0** | unmoved |
+| **M4** | **The server send side** — what constructs `OwnerCorrection`, on what cadence, respecting §C15.2. Fills the `bandwidth-budget.tsv` message-5 row that D-3a left all-not-allocated. | **0** | unmoved |
+| **M5** | **The eviction generalization** (OQ-7 / R27 §3): `ReconciliationPlan.RestoreTick` becomes `EvictPendingAfter`'s argument, computed once; the client tombstone window is re-derived against the correction envelope. | **0** | unmoved |
+| **M6** | **The preregistered D-3 matrix** — `Tools/d3-prediction-matrix.sh` + `docs/MULTIPLAYER_D3_PREREGISTRATION.md` + the analyzer, to `b1-latency-matrix.sh`'s discipline. Carries OQ-1 tripwire 1. | **0** | unmoved |
+| **M7** | **Instrument residue** — what §0.2 leaves owed, decided rather than inherited. | **0** | unmoved |
+
+**Ordering rules, and two of them are not negotiable.**
+
+1. **M1 precedes every other milestone.** Not "is in the bundle" — precedes. §7.1's argument is
+   mechanical: *"the window between 'the controller compiles' and 'the role gate exists' is exactly
+   the window in which a host build silently becomes its own client."* A guard authored after the
+   controller is a guard authored against a tree that already had the hole.
+2. **M2 precedes M3.** A controller with no session to tick in cannot be tested anywhere but in a
+   fake, and a prediction path first exercised in a fake is a prediction path whose first real
+   composition is unreviewed.
+3. **M6 may be BUILT at any point after M3**, but its *verdict* is gated twice: by MH (discharged)
+   and by OQ-1 tripwire 2 — **B2-3's separate-process envelope must exist before D-3's verdict
+   claims its envelope.** B2-3 does not exist in the tree. See §6.4.
+4. M4 and M5 are independent of each other and both depend on M3.
+5. M7 may land at any point; it is ordered against the matrix's *evidence*, like MH was.
+
+---
+
+## 2. The atom budget — ZERO, and the traps that would break it
+
+The A2-006 surface is `const NAME=VALUE` + protocol-visible `enumdecl`/`enumv` + governed-struct
+`field` rows + `SimulationConfig` layout + message rows
+(`Tools/check-simulation-boundary.sh:1586-1597` `protocol_surface()`), rooted at
+`Assets/Scripts/Simulation/` (`SIM_ROOT`, `:273`).
+
+```
+D-3b pre-declared atoms, all milestones:   0
+D-3b declared TSV deltas that are NOT atoms:
+    bandwidth-budget.tsv   message_type 5 cells filled (M4)
+    trace-events.tsv       command_accepted schema bump, IF OQ-B9 rules for it (M7)
+```
+
+**Named traps.** Each is a way a zero-atom milestone silently becomes a version spend.
+
+1. **No `const` anywhere under `Assets/Scripts/Simulation/`.** The surface prints the const's
+   **VALUE**, so even a private tuning number moves the fingerprint. Every literal this bundle needs
+   goes in a **static property** — M2's landed precedent is `CommandAcceptanceWindow.Default`
+   (`PlayerCommandValidator.cs`, ledger row 2: *"the values are literals in a static property, not
+   `const` declarations"*), and MH's is `GoldenCourse`.
+2. **Do not change the VALUE of `SimulationProtocol.MaxRollbackTicks`** (`SimulationPrimitives.cs:223`,
+   = 16) **or `CommittedEventProtocol.RollbackRetentionTicks`** (`SimulationEventKeys.cs:121`).
+   M5's re-derived client window is a Runtime static property that *composes with* these, never a
+   retune of them. A retune is an atom AND a §C2 timebase change, which is a DESIGN act.
+3. **No new `SimDiagnosticCode` member.** OQ-6 fixed the set at **N = 3** (ids 28/29/30) against a
+   cap of 6, and the cap was a pre-declaration, not a budget to draw down. Every condition D-3b can
+   reach already has a code: `RollbackHistoryExhausted`, `RollbackDepthExceeded`,
+   `CorrectionSequenceMismatch`, `PredictionHistoryOverflow`, `AttachmentThreshold`,
+   `PositionThreshold`, `VelocityThreshold`, `CommandRangeInvalid`,
+   `StateHashMismatchByComponent`. **A condition with no code is a signal the design is wrong**, not
+   a licence to append — the M5 precedent is `CorrectionPayloadInvalid`, refused at landing.
+4. **No new enum and no new member of `CorrectionKind`.** A "Replay" or "NoOp" kind is the tempting
+   fourth member; `ReconciliationPlan` already carries those as `readonly bool` fields, and its own
+   header (`ReconciliationPlan.cs:19-26`) records that an enum for its four outcomes was refused
+   precisely to avoid five atoms.
+5. **No new field on `OwnerCorrection` or `PlayerMovementState`.** If the controller needs a datum
+   the correction does not carry, the answer is to derive it locally or to stop — not to widen a
+   governed struct. `OwnerCorrectionCodec.ByteSize` stays the literal `85` (`OwnerCorrection.cs:191`);
+   the gate refuses a non-literal by name (`check-simulation-boundary.sh:1640-1650`).
+6. **No new message row.** Message id 5 exists and is sufficient for M4. A second message —
+   an ack, a request-full-state, anything — is a `protocol-messages.tsv` row, which is surface.
+7. **Delivery and max-size on message 5 are surface.** OQ-B2 exists because "revisit Unreliable
+   with measurement" cannot be executed inside a zero-atom bundle.
+8. **A new evidence codec goes in `Networking/Evidence/`, not Simulation.** MH's landed precedent:
+   `DivergenceState0`'s codec was placed there *because its five consts would have been five atoms*
+   (ledger, MH row). M6's matrix artifacts follow it.
+9. **An interface, a `sealed class`, a static method and a literal inside a static property are not
+   surface** — ledger rule 3, verified rather than assumed at every D-3a milestone. M1's marker
+   interface and M3's controller rest on this, and each proves it by measurement rather than by
+   citing this sentence.
+
+**The proof obligation, per ledger rule 2:** every milestone captures `--print-surface | shasum -a
+256` before and after and asserts **byte-identical** output at 414 lines. *"Not 'no findings' —
+identical."*
+
+---
+
+## 3. The milestones
+
+### 3.1 M1 — the §C11 host-never-predicts guard
+
+**What §C11 actually says**, and it is a table, not a sentence
+(`docs/MULTIPLAYER_DESIGN.md` §C11):
+
+| Role | Predicts |
+|---|:-:|
+| Offline | ❌ |
+| Owning client | ✅ |
+| **Listen host** | ❌ |
+| Dedicated server | ❌ |
+| Remote client | ❌ |
+
+with the reason stated: *"A host has authority, so it must not also predict — predicting on top of
+authority double-simulates and bypasses the correction path."* Note that **offline is also ❌** —
+the sandbox is `SimulationAuthority.Server` (`SandboxSimulationSessionInstaller.cs:126`), so one
+guard covers offline, host and dedicated server, and it covers them by *authority*, not by
+`NetworkManager.IsHost`. Keying the guard off NGO role would leave the offline sandbox ungoverned
+and would put a `Unity.Netcode` dependency into the assembly that must not have one.
+
+**What the guard mechanically asserts.**
+
+> **An authoritative session never constructs, registers, or ticks a prediction path.**
+
+Made checkable by one marker, declared in Runtime (not Simulation — trap 1/9):
+
+```
+Assets/Scripts/Runtime/Simulation/IOwnerPredictionPath.cs
+    interface IOwnerPredictionPath { }          // zero atoms: an interface in Runtime
+```
+
+`OwnerPredictionController` (M3) implements it. Nothing else does, ever — and that is itself
+asserted, by reflection over the Runtime and Networking assemblies, so a second prediction path
+cannot appear outside the guard's reach.
+
+**The four assertions, and where each binds:**
+
+| # | Assertion | Bound at | Kind |
+|---|---|---|---|
+| G1 | `BindSessionCore` with `authority == SimulationAuthority.Server` produces a registered system set containing **no** `IOwnerPredictionPath`. Asserted over the *actual* set, by the `SystemCount`/enumeration pattern `C4ProductionLifecycleTests` and `C4ShippingSceneBindTests` already use. | `SimulationHostBootstrap.cs:357-396` | EditMode |
+| G2 | Registering an `IOwnerPredictionPath` into a `Server`-authority session **throws by name** (§C9 fail-closed, the `C1Unavailable*` precedent at `:350-354`). Not "is skipped" — a silently skipped system is indistinguishable from one that never existed. | `SimulationHostBootstrap.Register` path | EditMode |
+| G3 | Every composition entry point that yields authority is enumerated and each is asserted `Server`: `SandboxSimulationSessionInstaller.Start` (`:88-128`), `SandboxSimulationSessionInstaller.Install` (`:163`), and both `BindSession` overloads (`:227`, `:240`). The enumeration is by reflection over call sites, so a **new** installer added later fails the guard rather than escaping it. | as cited | EditMode |
+| G4 | **In a host process** (`NetworkManager.StartHost`), the owner avatar carries no enabled `IOwnerPredictionPath`, and `AdoptOfflineAvatars` (`SimulationHostBootstrap.cs:1065`) running alongside `RegisterAvatar` (`:700`) does not produce one either. | PlayMode | PlayMode |
+
+**The planted red — the reason M1 is a milestone and not a paragraph.** A guard that asserts a
+negative against a tree where the positive does not yet exist passes vacuously, and a vacuous guard
+is the exact false green this repository's tooling convention exists to prevent (*"every new gate
+ships a planted failing fixture — prove it red before trusting green"*). M1 therefore lands a test
+double — a do-nothing `ISimSystem` implementing `IOwnerPredictionPath` — and asserts that
+registering it into a `Server` session **fails G1 and G2**. The guard is proven red in the same
+change that proves it green.
+
+**What refuses honestly to where.** If G3's reflective enumeration cannot be written without
+reaching across the asmdef ladder (`Tarsiege.Runtime` may not reference `Tarsiege.Networking`), G3
+degrades to a **test-assembly** enumeration in `Assets/Tests/` — which can reference both — and the
+degradation is recorded at the site. It does not degrade to "we checked the two we knew about."
+
+**Pre-declared atoms: 0.** One interface and one test file, both outside `Assets/Scripts/Simulation/`.
+
+**Named acceptance tests:** `D3bHostNeverPredictsTests.AnAuthoritativeSessionRegistersNoPredictionPath`
+· `.RegisteringAPredictionPathIntoAServerSessionThrowsByName` ·
+`.EveryCompositionEntryPointYieldsServerAuthority` ·
+`.TheMarkerHasExactlyOneImplementorOutsideTests` ·
+`D3bHostNeverPredictsPlayModeTests.AHostProcessCarriesNoEnabledPredictionPath` · and the planted red
+`.ThePlantedPredictionPathIsRefused`.
+
+### 3.2 M2 — the client-side session composition
+
+**The problem, restated from §0.1:** a pure client composes nothing, and its motor is disabled at
+`NetworkPlayerOwnership.cs:284`. Prediction cannot be "hooked into the §C3 pipeline" on a client
+because there is no client pipeline instance.
+
+**What M2 lands.** A composition path that binds `SimulationHostBootstrap` on a client with
+`SimulationAuthority.PredictingOwner`, reusing the machinery that already anticipates it:
+
+- collider classes: `SimColliderClassMask.PredictorDefault` (`SimulationHostBootstrap.cs:285-286`),
+  already written and never exercised;
+- lifecycle authority: `PooledEntityLifecycleBackend.cs:150` already has the `PredictingOwner` arm;
+- the refusal at `SandboxSimulationSessionInstaller.cs:101-106` is replaced by a **client
+  composition**, not deleted — the refusal's stated reason (*"must not be faked here as a second
+  server"*) is honoured by composing `PredictingOwner`, which is the opposite of faking a server.
+
+**What M2 does NOT land: the prediction path itself.** M2's session registers exactly the systems a
+predicting client needs *without* prediction — command ingest, movement substeps, gameplay,
+projectiles — and **M1's guard governs it from the first line**: G1 is extended to assert that a
+`PredictingOwner` session at M2 also registers no `IOwnerPredictionPath`, so M2 cannot smuggle M3 in.
+
+**The two hard questions M2 surfaces and does not answer** — both go to §8:
+
+- the **execution mode** (OQ-B4): `BindSessionCore` takes one `SimulationExecutionMode` for the
+  session's lifetime (`:255-260`, `:342-355`), but a predicting client's forward tick and its replay
+  are different modes, and `DamageEgressSystems.cs:41/:113/:206` and `CommitAdapterSystem.cs:136/:174`
+  gate on `Authority == Server` **and** `!IsReplay`;
+- the **NetworkTransform conflict** (OQ-B3): with prediction live, a server-authoritative
+  `NetworkTransform` and a predicted `PlayerMotor` are two writers of one transform
+  (`PrefabForge.cs:803`, `NetworkPlayerOwnership.cs:198-213` and its "PHASE 1 ONLY" note at `:1168-1172`).
+
+**Pre-declared atoms: 0.** `SimulationAuthority.PredictingOwner` and every
+`SimulationExecutionMode` member already exist; M2 spends no enum member. If a *new* execution mode
+turns out to be required, that is an `enumv` — **stop and escalate**, do not append.
+
+**Named acceptance tests:** `D3bClientSessionCompositionTests.AClientRoleComposesAPredictingOwnerSession`
+· `.APredictingOwnerSessionRegistersNoPredictionPathAtM2` ·
+`.AClientSessionSelectsPredictorColliderClasses` ·
+`.TheServerCompositionIsUnchangedByteForByteInItsSystemSet` ·
+`D3bClientSessionPlayModeTests.AConnectedClientNoLongerLogsNoBoundCanonicalSimulationHost`.
+
+**What refuses honestly to where.** If composing a client session cannot be done without moving
+`DeathStateCommitSystem` or any other system across a stage, **M2 refuses** — R27bis already ruled a
+cross-stage move determinism-visible and refused it, and that ruling is not D-3b's to reopen. A
+refusal here defers the whole activation and is a valid deliverable.
+
+### 3.3 M3 — `OwnerPredictionController`
+
+**Placement is forced by the asmdef ladder, and it forces a split.** The ladder is
+`Tarsiege.Simulation` → `Simulation.Unity` → `Runtime` → `Networking`. A `NetworkBehaviour` cannot
+live in Runtime; `PlayerMotor` (`Runtime/Movement/`) and `SimulationHostBootstrap`
+(`Runtime/Simulation/`) cannot be reached from Simulation. And `Runtime/Presentation/**` is
+presentation-only — **forbidden for gameplay state or rules**, which prediction unambiguously is.
+
+| Half | File | Owns |
+|---|---|---|
+| the simulation half | `Assets/Scripts/Runtime/Simulation/OwnerPredictionController.cs` | `PlayerMotor` capture/restore, one `OwnerPredictionHistory`, the bounded correction queue, the §C3 stage hook (`ISimSystem`), `IOwnerPredictionPath`. **No `Unity.Netcode` reference.** |
+| the transport half | `Assets/Scripts/Networking/Players/NetworkPlayerOwnership.cs` (`OwnerCorrectionRpc`, `:1142-1158`) | parse → validate → **enqueue**. Nothing else. |
+
+**This split is not a convenience; it is §C16 written down.** *"Network callbacks only validate,
+parse, and enqueue bounded data. Simulation consumes it at named §C3 tick boundaries… An incoming
+owner correction enters a reconciliation queue, consumed at `accept commands`."* The stage hook is
+therefore **`SimStage.AcceptAndValidateCommands` = 1** (`SimulationPipeline.cs:9`), ordered before
+`SimCommandIngestSystem` so the tick that consumes a correction replays *before* it ingests this
+tick's command.
+
+**The composition, per predicted tick:**
+
+```
+stage 1  AcceptAndValidateCommands
+  ├─ drain at most one correction from the bounded queue          (§C16 ingress)
+  │    ├─ OwnerCorrectionParseResult already rejected?  →  CorrectionPolicy.Refuse(CommandRangeInvalid, …)
+  │    ├─ MovementDivergence.Measure(predicted, correction.MovementState, …)   CorrectionPolicy.cs:257
+  │    ├─ history.Contains(tick) → historyHoldsAuthoritativeTick
+  │    ├─ history.TryGetSequence(tick) vs correction.LastAcceptedSequence → sequenceMatchesHistory
+  │    ├─ history.CountTicksAfter(tick) → replayTickCount
+  │    ├─ CorrectionPolicy.Evaluate(…)                            CorrectionPolicy.cs:417   → CorrectionDecision
+  │    ├─ counters.Observe(decision)                              CorrectionPolicy.cs:516
+  │    ├─ ReconciliationPlanner.Plan(…)                           ReconciliationPlan.cs:173 → ReconciliationPlan
+  │    │     (hasAppliedCorrection / lastAppliedCorrectionTick are the controller's own state — C-D3-5)
+  │    ├─ plan.IsRefusal      → emit nothing, count the refusal, DO NOT touch the motor
+  │    ├─ plan is NoOp (echo) → emit nothing; §C2 redundancy is not an event
+  │    ├─ plan.ShouldSnap     → motor.RestoreSimulationState(correction.MovementState)
+  │    └─ plan.ShouldReplay   → motor.RestoreSimulationState(history state at RestoreTick)
+  │                             CommittedEventLog.EvictPendingAfter(RestoreTick)      ← M5, computed ONCE
+  │                             for t in (RestoreTick, localTick]:
+  │                                 re-apply history.TryGetSlot(t).command through the SAME motor path
+  │                                 history.Rewrite(t, motor.CaptureSimulationState())
+  │    └─ emit `correction_applied` (blend | snap, magnitude, reason, tick)
+  ├─ history.Acknowledge(correction.AuthoritativeTick)
+  └─ if history.TryTakeOverflowReport(out dropped) → emit `prediction_history_overflow`
+                                                     (dropped, newest_tick, unacked_ticks, reason)
+stages 3–4  MovementSubstep1/2   — the owner's forward prediction, the SAME PlayerMotor.Tick (§C15.1)
+after the tick: history.Append(tick, command, motor.CaptureSimulationState())
+```
+
+**Five things this shape gets right on purpose.**
+
+1. **The plan is executed, never re-decided.** C-D3-4's ruling is that `CorrectionPolicy`'s ladder is
+   authoritative and `ReconciliationPlanner` is arithmetic; the controller is the third party and it
+   *executes*. It contains no threshold, no ladder and no `if (magnitude > …)`.
+2. **`RestoreTick` is computed once** and is the same value passed to `EvictPendingAfter` — OQ-7's
+   whole content (`ReconciliationPlan.cs:125` and `D3ReconciliationPlannerTests.cs:42` both already
+   say so in the tree).
+3. **Replay re-applies commands, never states.** The history holds both (`Slot` at
+   `OwnerPredictionHistory.cs:46-51`); replay reads the *command* and re-runs the motor, then
+   `Rewrite`s the corrected state. Replaying stored states would make prediction a playback and
+   would make §C15.1's "one integrator" a lie.
+4. **`correction_applied` is emitted only when state MOVED.** An echo is a `NoOp` and a refusal is
+   not a correction — the registry rows say so (`reason-codes.tsv:72-79`, and
+   `CorrectionPolicy.cs:466-476`: *"folding it into the soft-correction rate would let a peer
+   spamming garbage blow the '< 2/s' budget without ever moving the avatar"*). Getting this wrong
+   inflates exactly the number the D-3 budgets measure.
+5. **`prediction_history_overflow` is a separate event** carrying `dropped` *and* `unacked_ticks`,
+   per `trace-events.tsv:88`; `unacked_ticks == Capacity` is the legible form of `IsDegraded`
+   (`OwnerPredictionHistory.cs:186`), which the matrix reads (§6).
+
+**The refusal rules, stated because each is a way to fail silently.**
+
+- **`PlayerMotor.RestoreSimulationState` throws** on an invalid state (`PlayerMotor.cs:492-496`). A
+  throw from the correction path would latch a fatal, and *never fix a latched fatal by catching* —
+  so the controller **must not reach it with an unvalidated state**. The codec already validates
+  (`OwnerCorrection.cs:235` → `OwnerCorrectionParseResult`), and the controller asserts the
+  parse result before restore. If a validated state can still fail `Validate()`, that is a defect in
+  the codec, reported, not caught here.
+- **`RestoreSimulationState` resets `_accumulator = 0d`, `_appliedStepOffset`, `_walkableCos`,
+  `_collisionNormalCount` and calls `_probe.ResetNormal()`** (`PlayerMotor.cs:526-532`). Whether a
+  replay that restores mid-history reproduces the original trajectory *through those resets* is a
+  measurable property, and M3 measures it (`ReplayFromHistoryReproducesThePredictionItReplaces`)
+  rather than assuming it. **If it does not reproduce, M3 refuses** and the whole activation defers
+  with findings — a replay that does not reproduce is a correction loop that corrects its own
+  replay.
+- **`RestoreSimulationState` also writes `_simulationTickCount = state.SimulationTick`**
+  (`PlayerMotor.cs:514`) — the server's per-process motor counter, which OQ-2 ruled stays in both
+  `AppendExact` and `AppendDiagnostic`. That is OQ-B5, and M3 does not decide it.
+- **If a bounded queue is required and its overflow policy is not ruled, M3 lands the queue with
+  drop-oldest-and-count** — OQ-4's shape, because the same argument applies — **and records that the
+  choice is provisional pending OQ-B6.** It does not invent a second policy quietly.
+
+**Pre-declared atoms: 0.** A `sealed class` in Runtime, an interface, a stage registration and a
+trace emission are none of them surface. Every threshold it reads is `CorrectionThresholds`, already
+landed; every literal it needs is a static property.
+
+**Named acceptance tests:** `D3bOwnerPredictionControllerTests.` —
+`.APredictedTickAppendsExactlyOneHistoryEntry` ·
+`.AnEchoCorrectionEmitsNothingAndMovesNothing` ·
+`.ARefusedCorrectionMovesNothingAndIsNotCountedAsACorrection` ·
+`.ASnapEmitsCorrectionAppliedWithBlendFalse` ·
+`.ABlendEmitsCorrectionAppliedWithBlendTrue` ·
+`.ReplayFromHistoryReproducesThePredictionItReplaces` ·
+`.ReplayReAppliesCommandsAndNotStates` ·
+`.TheRestoreTickPassedToEvictionIsThePlansRestoreTickAndIsComputedOnce` ·
+`.AnOverflowReportEmitsPredictionHistoryOverflowWithUnackedTicks` ·
+`.TheControllerContainsNoThresholdOfItsOwn` (reflection over its fields — the C-D3-4 ownership
+assertion) · `D3bCorrectionIngressTests.TheRpcEnqueuesAndAppliesNothingInsideTheCallback` (§C16).
+
+### 3.4 M4 — the server send side
+
+**What constructs the correction.** The server already holds every field:
+`PlayerMotor.CaptureSimulationState()` (`:466`) for `MovementState`, its own tick for
+`AuthoritativeTick`, and the last accepted sequence — `NetworkPlayerOwnership._lastServerCommandSequence`,
+already used at `:1108`. Construction is `new OwnerCorrection(…)` (`OwnerCorrection.cs:73`) →
+`OwnerCorrectionCodec.Serialize` (`:193`) → `OwnerCorrectionMessage` → `OwnerCorrectionRpc`
+(`SendTo.Owner`, id 5). **No new type, no new message, no new field.**
+
+**Where it fires, and this is the part that is a §C3 question rather than a scheduling one.** The
+correction reports the *authoritative* state of a tick, so it is built after that tick's state is
+final: **`SimStage.BuildSnapshots` = 10** is the declared stage, after `FinalizeStateHash` (9) and
+before `CommitConfirmedEffects` (11). Building it in a Unity `Update` would sample a mid-tick
+transform — the precise defect D-1's schema-2 note removed from `command_accepted` and the one
+§C16's ingress discipline exists to forbid on the other side.
+
+**§C15.2 compliance, stated as an assertion rather than an intention.** §C15.2 is
+*"Commands carry input — never displacement, never hit results"*, i.e. the constraint is on the
+**upstream** direction. `OwnerCorrection` is server→owner and carries a complete `PlayerMovementState`
+by design, which is what makes "escalate, never strand" possible (C-D3-4). M4 therefore asserts the
+*converse*: **`PlayerCommand`'s layout is unchanged and the client sends no position.** The test
+reads the command codec's byte size and field list and fails on any growth
+(`PlayerCommandCodec.ByteSize` = 14, D-1's pin, and `PlayerCommandCodecTests` is the worked
+precedent).
+
+**The cadence is OQ-B1 and M4 does not choose it.** §C2's table says *"Owner correction rate — 60
+Hz, owner only"*; a divergence-gated send would spend less and would make silence ambiguous. Either
+answer must fill the `bandwidth-budget.tsv` `message_type 5` row that D-3a landed with **all cells
+not-allocated** (M5's ledger row: *"charged `per_client_downstream`, all cells not-allocated — D-3a
+sends none"*), and filling that row with whatever the code happens to do is how a budget stops being
+a budget. M4 lands the send path with the ruled cadence and the ledger row **in the same change**.
+
+**Pre-declared atoms: 0.** The declared TSV delta is the `bandwidth-budget.tsv` message-5 cells,
+which are a ledger row and not surface — the same class as D-3a's `trace-events.tsv` and
+`config.tsv` deltas.
+
+**Named acceptance tests:** `D3bOwnerCorrectionSendTests.TheServerBuildsACorrectionAtBuildSnapshots`
+· `.ACorrectionIsSentOnlyToTheOwner` · `.NonOwningClientsReceiveNoCorrection` ·
+`.TheCommandLayoutIsUnchangedAndCarriesNoDisplacement` (§C15.2) ·
+`.TheDeclaredBandwidthRowMatchesTheMeasuredSendRate` · `.AHostSendsItselfNoCorrection` (the M1
+guard's send-side twin).
+
+**What refuses honestly to where.** If the ruled cadence cannot be met inside the declared
+`per_client_downstream` budget at 16v16 (ADR-0004's working figure), **M4 reports the arithmetic and
+refuses** rather than quietly sending less than it declared. A send rate that differs from its
+ledger row is the `MaxBytesPerSecond` class of defect POSTURE already forbids reopening.
+
+### 3.5 M5 — the eviction generalization (OQ-7, R27 §3)
+
+**The server half is landed and has no caller.** `CommittedEventLog.EvictPendingAfter(SimTick)`
+(`CommittedEventLog.cs:549`) drops pending events keyed strictly after the restore tick **and
+releases their dedup keys** — both halves, because dropping the event and leaving the key would fix
+the mispredicted kill feed by silencing the real one (`EVICTION_NOTE.md` §"The subtlety that makes
+or breaks it"; the same argument is in the tree at `CommittedEventLog.cs:529-537`).
+
+**What M5 lands.**
+
+1. **The call.** In M3's replay arm, `EvictPendingAfter(plan.RestoreTick)` is invoked with the plan's
+   own value. `RestoreTick` is a `uint` (`ReconciliationPlan.cs:30`) and `SimTick.Value` is a `ulong`
+   (`SimulationPrimitives.cs:5-9`) — the widening is a named seam with a wrap rule, not an implicit
+   cast, and it is tested at the wrap boundary. Two computations of the restore tick is the failure
+   OQ-7 names; the test that pins it already exists in spirit at
+   `D3ReconciliationPlannerTests.cs:42`.
+2. **The client tombstone window, re-derived.** `HealthTombstones.RetentionTicks`
+   (`Runtime/Core/HealthTombstones.cs:106`) is pinned to `RollbackRetentionTicks` = 16 because on a
+   *server* "could an event still be in flight" and "how long must the identity survive" are the same
+   question. On a predicting client the frontier lags by RTT, so they come apart. The re-derivation
+   is a **Runtime static property** composing the existing consts with an RTT allowance — never a
+   change to `RollbackRetentionTicks` itself (trap 2). **The number is OQ-B8**, and M5 lands the
+   *shape* with the ruled value.
+3. **Scope, unchanged from `EVICTION_NOTE.md`:** ready events are not evicted, the frontier is not
+   moved, no new reason code, no new metric id, no new const.
+
+**Pre-declared atoms: 0.**
+
+**Named acceptance tests:** `D3bEvictionTests.AReplayEvictsPendingEventsAfterTheRestoreTick` ·
+`.AMispredictedDeathNeverPromotes` (the phantom-kill-feed assertion) ·
+`.ALegitimatelyReRecordedEventStillPromotes` (the assertion that fails against the naive
+implementation) · `.EvictionUsesThePlansRestoreTickAndComputesItOnce` ·
+`.EventsAtOrBeforeTheRestoreTickAreUntouched` · `.ReadyEventsAreUntouched` ·
+`.TheClientRetentionWindowSpansTheCorrectionEnvelope` ·
+`.TheServerRetentionWindowIsUnchanged`.
+
+**What refuses honestly to where.** If the client's log turns out to be session-scoped in a way that
+makes one owner's rollback evict another entity's pending events (OQ-B7), **M5 refuses the call and
+reports** rather than scoping `CommittedEventLog` — the log is landed C4 structure and a scoping
+change to it is a design act, not a D-3b edit.
+
+### 3.6 M6 — the preregistered D-3 matrix
+
+**The discipline is copied from `Tools/b1-latency-matrix.sh` (335 lines) verbatim in shape**, and
+the copies are deliberate — `divergence-two-process.sh:16-22` already records why these helpers are
+duplicated inline rather than factored.
+
+| Requirement | B1's mechanism, cited | D-3's |
+|---|---|---|
+| Preregistration exists and is hashed **before run 1** | `b1-latency-matrix.sh:70-73` — refuses `exit 66` if absent, then `shasum -a 256` of both the prereg doc and the resolved player binary | `docs/MULTIPLAYER_D3_PREREGISTRATION.md`, same treatment |
+| Output directory absent or empty | `:64-67`, **exit 73** | identical |
+| Provenance in the manifest before any run | `:74-94` — commit, **dirty-tree flag** from worktree *and* index, Unity version, UTC start, `status:"collecting"` | identical, plus the **surface fingerprint** `c84c03cf571ad49e` (D-3b's zero-atom pledge is part of the run's provenance) |
+| Protocol version read from source, never a literal | `:43-54` (the dead `==1` pin lesson, `:200-212`) | identical |
+| Dirty application log refuses the run | `:242-245` — `rg` for `NullReferenceException\|InvalidOperationException\|ArgumentException\|Assertion failed`, `return 1` → manifest `failed` → **exit 1**. R27bis: *"it is NOT to be loosened; the fix makes the log clean, the gate stays"* | identical, **unloosened** |
+| Exit codes | 0 pass · 1 measured failure · 2 cannot determine version · 64 usage · 66 missing input · 69 missing tool · 73 non-empty output dir | identical |
+| A calibration condition gates the counted grid | `:292-302` — aborts before any counted condition launches | identical |
+| Analyzer with planted fixtures | `Tools/analyze-b1.py` (no `--self-test`; fixtures in `Tools/test-analyze-b1.py`) — `analyze-divergence.py:437-520` is the **better** precedent (`--self-test`, six planted cases, both verdict directions) | `Tools/analyze-d3-prediction.py`, stdlib-only, `--self-test`, **proven red before trusted green** |
+
+**The grid.** The same nine conditions B1 uses (`b1-latency-matrix.sh:261-274`:
+`calibration-0 clean-20 impaired-20 clean-50 impaired-50 clean-100 impaired-100 clean-150
+impaired-150`), because the comparison that matters is **predicted vs the unpredicted B1 baseline at
+the same condition**, and a different grid makes that comparison unavailable. `impaired-150` is the
+first target (POSTURE) and is expected to be the hardest.
+
+**The measured columns, and every one of them has a landed source.**
+
+| Column | Source | Budget |
+|---|---|---|
+| soft corrections / sec | `correction_applied` with `blend=true` (`trace-events.tsv:87`) | `CorrectionBudgets.SoftCorrectionsPerSecondCeiling` = 2.0 (`OwnerPredictionTuning.cs:62`) |
+| hard snaps / 10 player-minutes | `correction_applied` with `blend=false` | `CorrectionBudgets.HardSnapsPerTenPlayerMinutesCeiling` = 1.0 (`:72`) |
+| frozen-hard-correction metres | `correction_applied.magnitude` | `CorrectionBudgets.FrozenHardCorrectionMetres` = 2.0 (`:54`) |
+| **OQ-4 degraded state** | `prediction_history_overflow.unacked_ticks` vs history `Capacity`; `dropped` integrates without differencing (`trace-events.tsv:88`) | none — **a number, not a threshold** |
+| **OQ-1 tripwire 1: attach-edge correction clustering** | `correction_applied` whose `reason` is `correction_attachment_threshold` (`reason-codes.tsv:74`), bucketed against ski-attach/detach edges | none — clustering is the signal |
+| input latency | `command_accepted.move_x/move_y` (restored, §0.2) — B1's `input_motion_latency` gate | the B1 bound, for comparability |
+| health-mismatch allowance | `CorrectionGates.ExpectedHealthMismatchesPerDeath` = 1 (`OwnerPredictionTuning.cs:106`) — charter §5 precondition 4, landed | one per death, exactly |
+
+**OQ-1 tripwire 1 is a *counter*, not a gate.** B2-2 measured attachment robustness in one physics
+scene, same-process; the tripwire exists so that a bifurcation the grid could not see *"shows up as
+clustering rather than as noise."* A clustering counter that also carried a pass/fail threshold
+would convert an unmeasured risk into a measured-looking one.
+
+**Tripwire 2 bounds the VERDICT, not the build.** The matrix may be authored, run and reported
+without B2-3. **It may not claim its envelope without B2-3's separate-process contract-2 result**,
+which does not exist in the tree. §6.4 records this as a declared non-deliverable; OQ-B10 asks the
+review whether D-3b stops at "measured, scope-bounded" or waits.
+
+**Pre-declared atoms: 0** — `Tools/**` and `docs/**` only.
+
+**Named acceptance tests / self-tests:** `analyze-d3-prediction.py --self-test` with planted
+fixtures proving **each verdict reachable in both directions** (measured / void / could-not-run, and
+a planted real divergence that is still *measured*, per `analyze-divergence.py`'s pattern);
+`d3-prediction-matrix.sh` refusal paths exercised and quoted in the hand-back (bad usage 64, missing
+prereg 66, missing tool 69, non-empty output dir 73, dirty log 1, version unreadable 2).
+
+### 3.7 M7 — the instrument residue
+
+§0.2 measured that three of POSTURE's four debts are discharged or advanced. What remains, and who
+owns it:
+
+| Residue | D-3b's disposition | Reason |
+|---|---|---|
+| `command_accepted`'s restored fields are **not in its registry `required_fields`** (`trace-events.tsv:71` declares 7; the code emits 14 at `NetworkPlayerOwnership.cs:831-844`) | **D-3b OWNS it**, subject to OQ-B9 | The D-1 regression that killed `input_motion_latency` in all 16 matrix conditions can recur *silently* while the fields are optional, and M6's matrix depends on them. A trace-schema bump is zero protocol atoms (D-2's precedent, `trace-events.tsv:71`'s own note) |
+| The restored `x/y/z` are `transform.position` read **inside the transport callback** (`:830`) — the exact read the row's SCHEMA 2 note says was removed to close the §C16 residue | **D-3b REPORTS it; the review decides** (OQ-B9) | A contradiction between a registry note and the tree. D-3b is the bundle that makes §C16's ingress discipline load-bearing, so it must not re-declare a §C16-questionable read as *required* without a ruling |
+| stationary client-1 lands 0/48 — **suspect refuted**, cause is `Wall_7` at 9.93 m in client 1's lane; the fix stopped at the two-attempt tripwire (`056c0af`) | **DEFERRED, with the correction to POSTURE reported** | It is a B1 *scenario-geometry* defect, not a prediction defect; fixing it inside D-3b would be a drive-by in a harness whose preregistration D-3b's matrix compares against. The `combat_lane_blocked` instrument already names the blocker |
+| `impaired-150` reproducible shutout | **MEASURED, not fixed** | OQ-4 already ruled the degradation product truth: *"sustained ~150 ms degrades toward server-authoritative feel by design."* A bundle that claimed to have fixed it *"should be read as having moved the cost somewhere the matrix is not looking"* |
+| `Tools/forge-graph.tsv:39` — `EmitProtocolGoldenVectors` input globs omit `PlayerCommand.cs` and `OwnerCorrection.cs` | **DEFERRED, reported** (owed since M5) | One cell fixes it; it is outside D-3b's declared delta and D-3b moves no golden, so the false pass it enables cannot fire in this bundle |
+
+**Pre-declared atoms: 0.**
+
+**Named acceptance tests:** `D3bInstrumentTests.CommandAcceptedDeclaresEveryFieldTheAnalyzerReads`
+(the pin that makes a second silent regression impossible) ·
+`.TheCommitTolerantCarrierIsStillEmittedFromAssets` (a regression pin on `056c0af`'s first non-zero)
+· `registry.py` closure re-verified green in the same change.
+
+---
+
+## 4. What must be true before the bundle starts
+
+1. **POSTURE says D-3b is open.** It says so today (*"NEXT: open D-3b (activation) — proposals-first
+   per charter §2: bundle plan + ledger seeded, frontier review, THEN executors"*), and this document
+   is the first half of that.
+2. **This plan has passed frontier review.** Charter §2: proposals-first; §7.1's split exists
+   precisely so a mechanism bundle is not judged on behaviour it was never wired to produce, and the
+   converse holds — an activation bundle is not started on a plan nobody reviewed.
+3. **The editor lease is held** for any Unity-mutating step (`Tools/session/lease.sh`), and the
+   primary worktree's user-owned WIP (A2-003/005 at 1/3) is **preserved and reported, never fixed
+   drive-by**.
+4. **The v10 surface is re-measured at M0** rather than trusted from this document.
+
+---
+
+## 5. Gates, per milestone
+
+| Milestone | Gate class (root contract §Gates) |
+|---|---|
+| M1, M2, M3, M4, M5 | `Runtime/**` + `Networking/**` → Roslyn ratchet vs baseline + EditMode/PlayMode + **A2-006 fingerprint byte-identical** + reddiff `SAME`/`IMPROVED` |
+| M3, M5 | additionally: no file under `Assets/Scripts/Simulation/**` is modified — asserted by `git diff --name-only`, not by recollection |
+| M6 | `Tools/**` → tsv lint if the graph changed; the analyzer's `--self-test` **proven red** before green; no Unity gate (the matrix runs built players, not the editor) |
+| M7 | trace-registry closure (`registry.py`) + status drift check if a generated number moves |
+| every milestone | test counts asserted **nonzero** (a filter matching nothing reports "0 failed"), and never green off a `clear_stuck` job |
+
+**Host-mode editor evidence is developer convenience and never evidence** for any claim in this
+bundle — which is more than usually load-bearing here, since M1 exists because host mode is where
+the defect lives.
+
+---
+
+## 6. What this bundle deliberately does NOT do
+
+1. **No `RemoteSnapshotBuffer`.** Charter §2 assigns it to **D-6**; R25 §3's D-6 row is where it
+   lives. Confirmed, not re-litigated.
+2. **No interpolation or extrapolation of remote avatars.** §C15.3 forbids remote gameplay
+   prediction outright and confines smoothing to presentation with a declared horizon; the
+   interpolation buffer is D-6's with the snapshot channel. D-3b predicts **the owner's own avatar
+   and nothing else.**
+3. **No Unreliable-delivery revisit** unless it is *measured here* — and even measured, the change
+   is a `protocol-messages.tsv` delivery column, which is surface. M5's ledger recorded *"Reliable
+   stands; D-3b may revisit with measurement"*; §8's OQ-B2 asks the review to reconcile that with the
+   zero-atom pledge rather than letting an executor resolve it by writing code.
+4. **No new diagnostic code, no new enum member, no new governed field, no new message.** §2's traps.
+5. **No version spend, no staged apply script, no golden movement.** D-3b has no M6-equivalent by
+   construction. If one becomes necessary, that is the POSTURE stop condition, and the correct action
+   is to **stop and hand back**, not to write the script.
+6. **No `FutureTicks` retune.** D-3 M2 spent it (8 → 12, measured against an observed max of 11) and
+   POSTURE forbids retuning it outside D-3.
+7. **No raising `MaxBytesPerSecond` or `BurstBytes`** (POSTURE: *"the frozen-clock derivation says
+   they were never the constraint"*).
+8. **No loosening of the B1 dirty-log gate or the integrity predicate** (R27bis riding instruction;
+   POSTURE).
+9. **No B2-3.** The separate-process attachment envelope is OQ-1 tripwire 2's precondition for D-3's
+   *verdict*. D-3b names it and does not build it. §8 OQ-B10.
+10. **No vehicle or driver prediction.** §C11's per-role prediction table has a `driver` row and
+    §C15.1 confines `PlayerMotor.Tick` to *infantry avatars*; a vehicle integrator is its own
+    locomotion under the same rule and is not this bundle's.
+11. **No content-hash gating of a live connection.** POSTURE: the content hash is still not
+    §C8-complete.
+12. **No fix for `impaired-150`, and no fix for client-1's 0/48.** §3.7.
+13. **No promotion of any `docs/proposed/**` file into `Assets/`.** A proposal is not an integrated
+    phase.
+14. **No edit to POSTURE, to any contract document, to a decided ADR, or to any deny-listed path.**
+    §0.2's finding is *reported*, not applied.
+
+---
+
+## 7. Ownership, stated once so two files cannot disagree
+
+C-D3-4/5 established one owner per decision, and D-3b adds a third party without adding a third
+decider:
+
+| Decision | Owner | D-3b's role |
+|---|---|---|
+| Is this correction a soft blend, a hard snap, or nothing? | **`CorrectionPolicy.Evaluate`** (`CorrectionPolicy.cs:417`) — escalate, never strand | the controller calls it and obeys |
+| What tick do we restore to, how many ticks replay, is it an echo? | **`ReconciliationPlanner.Plan`** (`ReconciliationPlan.cs:173`) — arithmetic, not judgement | the controller calls it and obeys |
+| Does the owner keep predicting when acknowledgements stop? | **`OwnerPredictionHistory`** (OQ-4: drop-oldest + report + degraded, never refuse) | the controller reports it |
+| When does state actually move, and what is written to the trace? | **`OwnerPredictionController`** | this bundle |
+| What the numbers must be | **the review** (§8) | this bundle asks |
+
+This paragraph is to be restated at the head of `OwnerPredictionController.cs` in the same words —
+a contradiction between two files is only prevented by each file naming the other as the owner.
+
+---
+
+## 8. Open questions for the frontier review
+
+Every row is a question an executor **must not** answer, with the reason it cannot.
+
+| # | Question | Why an executor cannot settle it |
+|---|---|---|
+| **OQ-B1** | **Correction cadence.** §C2's table says *"Owner correction rate — 60 Hz, owner only"*. Does the server send every tick unconditionally, or only when `MovementDivergence` exceeds a soft threshold? Unconditional makes silence unambiguous and feeds the planner's echo rung (`ReconciliationPlan.cs:173` rung 1) by design; divergence-gated spends far less but makes "no correction" mean either "converged" or "not sent". | It is a §C2 contract number weighed against a bandwidth ledger. The `bandwidth-budget.tsv` `message_type 5` row is **all-not-allocated** today, and filling it from whatever the code does is how a budget stops being one. Also a 16v16 arithmetic question (ADR-0004) that outruns one milestone's scope. |
+| **OQ-B2** | **Reliable vs Unreliable on message 5.** M5's ledger recorded *"Reliable stands; D-3b may revisit with measurement."* The delivery column is part of the message row, which is **protocol surface** — so "revisit" is a version spend inside a bundle that pre-declares zero. Does D-3b (a) measure and defer the change to a later bundle, (b) get an explicit carve-out from the zero-atom pledge, or (c) not measure at all? | It decides whether the bundle can keep its defining constraint. An executor choosing (b) would spend a version POSTURE says means the design is wrong. |
+| **OQ-B3** | **The Phase-1 `NetworkTransform`.** With prediction live, a server-authoritative `NetworkTransform` and a predicted `PlayerMotor` are two writers of the owner's transform (`PrefabForge.cs:803`/`:823-825`; `NetworkPlayerOwnership.cs:198-213`, `:1168-1172` *"PHASE 1 ONLY. Delete together with the owner-authoritative NetworkTransform when Phase 2 lands"*). Does D-3b disable it for the owner, delete it, or keep it for remotes only? | It changes a **forge-generated prefab** — a serial-only surface — and it retires a scaffolding whose remote-side replacement (`RemoteSnapshotBuffer`, §C15.3 interpolation) is **D-6's** and does not exist. Deleting it for remotes too would leave remote avatars with no position source at all. |
+| **OQ-B4** | **The client session's execution mode.** `BindSessionCore` takes ONE `SimulationExecutionMode` for the session's lifetime (`SimulationHostBootstrap.cs:255-260`, `:342-355`), yet a predicting client's forward tick is `Prediction` and its replay is `Replay`, and landed systems gate on `!context.IsReplay` (`DamageEgressSystems.cs:41`, `:113`, `:206`; `CommitAdapterSystem.cs:136`, `:174`). Per-tick mode, or one mode plus a separate replay flag? | `SimulationExecutionMode` is a protocol-visible enum (`SimulationPrimitives.cs:179-185`) and `SimContext` is §C4's **fixed** capability set. Both answers touch a contract; one of them may cost an atom, which is the stop condition. |
+| **OQ-B5** | **OQ-2's residual, now live.** `PlayerMotor.RestoreSimulationState` writes `_simulationTickCount = state.SimulationTick` (`PlayerMotor.cs:514`) — the **server's** per-process motor counter — into the client's motor, and OQ-2 ruled that field stays inside both `AppendExact` and `AppendDiagnostic`. After a snap the client adopts the server's counter; after replaying N ticks it reads server+N while the client had predicted past it. Is the post-correction counter defined by the correction, or re-derived locally? | OQ-2 ruled the field stays and cross-peer digest comparison is forbidden; whether a **correction may overwrite it** is the half that ruling did not reach. Getting it wrong makes every post-correction `ExactStateHash` disagree *by design*, which is indistinguishable from the divergence MH exists to detect. |
+| **OQ-B6** | **The reconciliation queue's bound and overflow policy.** §C16 requires a bounded queue. Under `impaired-150` a Reliable 60 Hz stream accumulates. Drop-oldest-and-count (OQ-4's shape) or keep-newest-only (§C16's *"replaceable state"* reading, since a later correction supersedes an earlier one)? | It is the client-side twin of OQ-4 and needs the same kind of ruling. Keep-newest-only also interacts with the planner's echo rung — a superseded correction never seen is not an echo — so the two cannot be decided separately. |
+| **OQ-B7** | **The eviction call's scope.** `EvictPendingAfter` is on the **session's** `CommittedEventLog` (`SimulationSessionCapabilities.cs:51`). On a predicting client, does one owner's rollback evict pending events for *every* entity in the session, or must eviction be scoped to the owner's entity? | Scoping a landed C4 structure is a design change, and `EVICTION_NOTE.md` rejects a parallel ledger *on sight* — so "add a per-entity index" is not an executor's call. The unscoped answer may also be correct (one predicting client, one rollback, one log), and saying which is a review judgement. |
+| **OQ-B8** | **The client tombstone window's value.** It is pinned at 16 (`HealthTombstones.cs:106` → `SimulationEventKeys.cs:121` → `SimulationPrimitives.cs:223`) on server-correct reasoning. On a client the frontier lags by RTT, so the derivation should be *rollback depth + an RTT allowance* — but the measurement that would pin the allowance is the D-3 matrix **this same bundle builds**. Measured-later pin, or bounded over-provision now? | A circularity the review must break. It is also a §C2-adjacent budget number, and §C2 says no other document may redefine a window. |
+| **OQ-B9** | **`command_accepted`, both halves.** (a) Should its `required_fields` be bumped to schema 4 declaring all fourteen (`trace-events.tsv:71` declares 7; `NetworkPlayerOwnership.cs:831-844` emits 14), so the D-1 regression cannot recur silently? (b) The restored `x/y/z` are `transform.position` read **inside the transport callback** (`:830`) — the exact read the row's own SCHEMA 2 note says was removed *"part of closing the §C16 residue"*. | (a) and (b) point opposite ways: making the fields **required** makes a §C16-questionable read mandatory. It is a live contradiction between a registry note and the tree, and D-3b is the bundle that makes §C16 ingress discipline load-bearing — so it must not resolve it by preference. |
+| **OQ-B10** | **The verdict's envelope.** OQ-1 tripwire 2: *"B2-3's separate-process envelope must exist before D-3's verdict claims its envelope."* B2-3 does not exist in the tree. Does D-3b (a) build and run the matrix and stop at "measured, scope-bounded to B2-2's one-scene same-process evidence, envelope unclaimed", or (b) hold the verdict until B2-3 runs, or (c) does the review widen B2-2's authority a second time? | OQ-1's own answer names the reason: *"scope of an experiment's authority is a review judgement, not an implementation choice."* An executor choosing (a) would be writing the scope bound it is not allowed to write. |
+| **OQ-B11** | **Does M2's client composition belong to D-3b at all?** §7.1 lists three contents; §0.1 measures a fourth (there is no client session, and the client's motor is switched off at `NetworkPlayerOwnership.cs:284`). Is the composition D-3b's, or does it deserve its own bundle with its own review — given that it is the first time a second authority value is exercised anywhere in the tree? | It is a scope question about a bundle boundary, which is what §7.1's split was for. An executor discovering it mid-M3 and absorbing it is precisely the failure §7.1 exists to prevent. |
+
+---
+
+## 9. Reporting obligations
+
+1. **The three POSTURE corrections in §0.2** are reported to the user with their commit
+   (`056c0af`) and file:line, and POSTURE is **not edited by this bundle**.
+2. **The `command_accepted` §C16 contradiction** (`trace-events.tsv:71` vs
+   `NetworkPlayerOwnership.cs:830`) is reported with OQ-B9 whether or not the review rules on it.
+3. Every milestone's hand-back carries the surface fingerprint measured before and after, the test
+   counts (nonzero, asserted), the reddiff verdict, the Roslyn ratchet delta, and the standard
+   **"deliberately NOT in this commit"** paragraph.
+4. **A refusal is a deliverable.** M2, M3, M4 and M5 each name what they refuse to and where it goes.
+   A forced milestone is not a deliverable, and partial credit is the failure mode — M4's four-item
+   bar in D-3a is the precedent.
+
+---
+
+## 10. FRONTIER REVIEW — 2026-08-09 — **APPROVE WITH RULINGS**
+
+Reviewed by the frontier seat against the current tree (HEAD `3a14f8a`), with the §8 table taken
+verbatim. Every open question is now ruled; §8 stands as the record of what was asked and why an
+executor could not answer it. The bundle's zero-atom pledge is CONFIRMED as a hard constraint:
+every ruling below was checked against it, and none spends.
+
+| # | Ruling |
+|---|---|
+| **OQ-B1** | **Unconditional 60 Hz, owner only — §C2's number is the contract, not a starting point.** Silence becomes unambiguous and the planner's echo rung is fed by design. The `message_type 5` ledger row is filled FROM THE CONTRACT (rate = 60/s per owner, size = 85 + framing) as *allocated-by-contract, not-measured*; M6 measures. Divergence-gating is a future §C2 amendment — a design act, not a tuning knob. |
+| **OQ-B2** | **(a).** D-3b MEASURES retransmission cost under impairment and DEFERS any delivery change to a later bundle's version spend. The zero-atom pledge is inviolate; measurement without change costs nothing. |
+| **OQ-B3** | **Owner-side runtime suppression, remotes untouched, deletion deferred to D-6.** While the owner predicts, the predicted motor is the transform's only writer and the Phase-1 `NetworkTransform` is suppressed AT RUNTIME keyed on (ownership ∧ prediction enabled), with a two-writers test. Remote proxies keep it — their replacement (`RemoteSnapshotBuffer`, §C15.3) is D-6's and does not exist. Prefer the runtime mechanism; if a forge/prefab edit proves unavoidable, it is DECLARED in the milestone row before landing, never discovered after. |
+| **OQ-B4** | **Reuse the existing per-tick `IsReplay` seam; the session's `SimulationExecutionMode` stays fixed for its lifetime.** The landed replay path already expresses per-tick replay against a fixed session mode, and every D-3a system gates on `context.IsReplay` — the client's rollback+replay rides the same seam. Any change to the `SimulationExecutionMode` enum or to `SimContext`'s capability set is a **STOP and re-review**, not an atom to spend. |
+| **OQ-B5** | **The correction defines the counter.** A restore is wholesale adoption of the server's `MovementState` — `SimulationTick` included — and replay advances it deterministically from there; that is what makes post-correction state self-reproducible. Condition attached: **`MovementDivergence.Measure` must not read `SimulationTick`** (verify; if it does, fixing it is a behavioural zero-atom change in M3). Cross-peer digest comparison stays forbidden, restated at the restore site. |
+| **OQ-B6** | **Keep-newest-only — a depth-1 latest-wins slot, per §C16's replaceable-state reading.** A superseded correction is counted (instance state, the `UnackedOverflowCount` pattern — no new event, no new code) and never processed; it is not an echo, and the echo rung is anchored on the last-APPLIED tick, which supersession does not disturb. OQ-4's principle carries: report, never refuse, never strand. |
+| **OQ-B7** | **Unscoped is CORRECT while exactly one entity predicts** — on a predicting client, every pending event in a rolled-back range is owner-sourced, so session-scope and owner-scope coincide. The single-predictor assumption is PINNED (a test + a doc line at the call site naming the re-review trigger: any second predicted entity — including predicted projectiles — reopens this question before it lands). No per-entity index; the parallel-ledger rejection stands. |
+| **OQ-B8** | **Bounded over-provision now, measured re-pin later.** The client tombstone window = **2 × `RollbackRetentionTicks` = 32 ticks**, a Runtime static property, documented PROVISIONAL-OVERPROVISIONED with this derivation: rollback depth (16) + an RTT allowance the impaired-150 envelope bounds at ~9–10 ticks, rounded up to the doubling. M6 measures the true envelope; a later bundle re-pins from data. This is R27 §3's assigned generalization, not a §C2 window redefinition. |
+| **OQ-B9** | **Fix the site, then make the fields required — in that order.** First establish where the emission actually runs (the staged-commit path vs the transport callback proper). If it is the sim-side staged-commit, the read is already legitimate: bump `command_accepted` to schema 4 with all fourteen fields REQUIRED and REWRITE the registry note to name the legitimate site (the current note describes a removal the tree undid — the contradiction dies either way). If it is genuinely inside the transport callback, MOVE the sampling to the staged-commit point, then bump. Making fields required is the recurrence guard the D-1 regression lacked; making them required while the read is illegitimate is forbidden. Owned by M7. |
+| **OQ-B10** | **(a), and the scope sentence is written HERE so no executor writes it:** *"Measured under this preregistration; envelope bounded by B2-2's one-scene, same-process evidence; the separate-process envelope is UNCLAIMED pending B2-3."* That sentence goes in the matrix result doc verbatim. B2-2's authority is not widened a second time; the verdict is not held hostage to B2-3's schedule. |
+| **OQ-B11** | **M2 stays in D-3b** — an explicitly reviewed widening, the C-D3-3 precedent: the failure mode §7.1 guards against is *silent mid-milestone absorption*, and a pre-declared, reviewed, refusal-capable row is its opposite. Order pinned: M1's guard is green before M2 composes anything, and M2's acceptance includes the guard FIRING against a deliberately miscomposed client session. If M2 proves too big, it refuses honestly to its own bundle with findings — the M4 precedent. |
+
+**Conditions:**
+- **C-B1** — M1's planted red must fail for the RIGHT reason (the guard detecting a registered
+  prediction path), and is removed only by the guard passing against a real miscomposition
+  fixture. A vacuous pass is the failure mode M1 exists to prevent.
+- **C-B2** — POSTURE's stale instrument rows (three of four, discharged at `056c0af`) are
+  corrected by the COORDINATOR at bundle opening, and M7 is re-scoped to what actually remains:
+  the `impaired-150` shutout as the matrix's first target, and OQ-B9's site-then-schema fix.
+
+*Executors: Opus. Reviews: frontier seat. Milestones land serially, M0 first. A version spend
+appearing anywhere in this bundle means the design is wrong — stop and hand back.*

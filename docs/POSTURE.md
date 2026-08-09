@@ -1,6 +1,6 @@
 # Posture — what is live right now
 
-Last-Reviewed: 2026-08-08 (D-3 M1–M5 + MH)
+Last-Reviewed: 2026-08-09 (D-3a closed at v10; D-3b open, reviewed)
 
 Hand-written and deliberately short. This is the ONLY hand-maintained volatile file in the repo:
 it answers what is active, what is forbidden today, and what comes next. It states no background,
@@ -22,14 +22,14 @@ chat; `apply-v10-history.sh` exited `frozen`. **v10 IS LIVE**: surface `c84c03cf
 (414 lines), golden `44dc8771…5671e7`, history row 10, A2-006 ZERO with all six governed
 rules zero (A2-003/005 unchanged, inherited user-WIP). `D3CorrectionGoldenVectorTests` 5/5
 live green; EditMode 749/718/30/1, red set the same inherited 30. MH's zero-divergence
-measurement stands as the evidence precondition. NEXT: **open D-3b (activation)** —
-proposals-first per charter §2: bundle plan + ledger seeded, frontier review, THEN executors.
-Contents per BUNDLE_PLAN §7.1: `OwnerPredictionController` + §C3 stage hook + the
-preregistered live matrix (manifest first, output dir empty, hashes before run 1); **its
-FIRST test is the §C11 host-never-predicts guard, before anything else compiles against the
-controller.** Instrument debts owed to its evidence: `commit_tolerated` never emitted from
-`Assets/**`; `command_accepted` lost 8 fields in D-1; stationary client-1 lands 0/48;
-`impaired-150` is the first target.
+measurement stands as the evidence precondition. **D-3b IS OPEN**: plan + ledger authored
+(`docs/proposed/phase-d-activation/`), frontier review returned **APPROVE WITH RULINGS**
+(plan §10 — 11 rulings OQ-B1..B11 + conditions C-B1/C-B2, all folded). Eight milestones
+M0–M7, ALL ZERO ATOMS (a version spend = the design is wrong, stop). Order: M0 baseline →
+**M1 §C11 host-never-predicts guard with a planted red (C-B1)** → M2 client composition
+(reviewed widening, OQ-B11) → M3 controller → M4 send side (60 Hz unconditional, OQ-B1) →
+M5 eviction (window 32 provisional, OQ-B8) → M6 preregistered matrix (envelope UNCLAIMED
+pending B2-3, OQ-B10) → M7 instrument residue (OQ-B9 site-then-schema). NEXT: M0+M1.
 Resume from the CHARTER (R25–R27bis) + BUNDLE_PLAN + ledger. Executors: Opus; reviews:
 frontier seat. Branch `claude/hud-playtest-fixes`. Do not switch branches.
 
@@ -51,10 +51,12 @@ connection. The B1 dirty-log gate and the integrity predicate are NOT to be loos
 governs ungoverned removal paths; **§2(c) is LIVE as of M4** — governed removal is deferred,
 drain-then-execute, pinned by a schedule test; frontier-0-is-unusable STAYS. B1 matrix
 is VALID again (validator repair + injective hit attribution, `07c905c`); P3 delivered.
-Instrument debts owed to D-3's evidence: `commit_tolerated` never emitted from `Assets/**`;
-`command_accepted` lost 8 fields in D-1 (input-latency evidence gone); stationary client-1 lands
-0/48 (suspect: death-latch before `BindTargets`). `impaired-150` is a reproducible client
-shutout — D-3's first target.
+Instrument debts CORRECTED 2026-08-09 — three of four were STALE, discharged at `056c0af`
+(ancestor of the D-3a seed): `commit_tolerated` EMITS (`NetworkTraceRecorder.cs:272`);
+`command_accepted` emits 14 fields again; client-1 was diagnosed to `Wall_7` at 9.93 m, NOT a
+death-latch (stopped at the two-attempt tripwire). Still owed: the `impaired-150` shutout (the
+D-3b matrix's first target) and OQ-B9's registry-note contradiction (fix the read site, then
+require all 14 fields).
 
 ## Who holds what
 One editor lease, checked with `Tools/session/lease.sh status` — never inferred from
