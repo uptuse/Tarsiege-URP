@@ -783,3 +783,61 @@ activation half becomes **row 4b**, gated on this ruling's premise recon — `Bi
 `SubmitCommand`, owner motor re-enable, and OQ-B3's two-writers suppression land TOGETHER with the
 (D′) addressing, because each without the others is the strictly-worse free-running state M4's
 hand-back names.
+
+---
+
+## 12. FRONTIER REVIEW — 2026-08-09 — OQ-B12bis: (D′) is SUPERSEDED; the STOP gate fired and worked
+
+The §11 ruling pre-registered four premises and a STOP condition. The recon **falsified premise
+(c)**: §C16 hold-last-input produces consecutive history entries with the SAME stamp and the SAME
+sequence (`OwnerPredictionController.cs:428` — the held tick reuses the previous `PlayerCommand`
+struct, no restamping), so the sequence cross-check cannot discriminate between them and a
+plausible wrong entry is silently addressable — the exact failure class §11 claimed to eliminate.
+Worse, the recon found the dominant source of tick-space non-affinity is not the estimator at all:
+`SimCommandQueue.cs:382` applies a late-but-in-window command at the CURRENT server tick, not its
+stamped one, so the `T ↔ T−base` identity §11 leaned on breaks in routine operation. **(D′) is
+dead. Recorded here, superseded, not edited away.**
+
+**RULED — OQ-B12bis, pure sequence-keyed addressing with the ≤-newest resolution rule:**
+
+1. **The wire changes NOT AT ALL.** `AuthoritativeTick` keeps its server-space meaning and serves
+   exactly what M3 already uses it for: the opaque, monotonic echo anchor. No rebase, no inverse,
+   no re-documentation of the field. `LastAcceptedSequence` (= Q, the per-tick APPLIED sequence
+   M4's send side publishes) becomes the sole addressing key — which is §C15/§C16's own wording:
+   *"the last accepted command sequence, so the client knows exactly what to replay from."* The
+   design's text always said the sequence is the replay anchor; the tick never was.
+2. **The resolution rule: L\* := the NEWEST local history entry whose applied sequence is ≤ Q**
+   (SequenceMath ordering; entries already carry the whole `PlayerCommand`, so no new field —
+   recon (f)). Restore the correction's `MovementState` at L\*, rewrite, replay `(L\*, newest]`
+   through the landed M3 machinery, which stays tick-keyed beneath — it is simply FED a local
+   tick found by sequence.
+3. **Why ≤ and not =.** (i) Holds: entries repeating Q span consecutive local ticks; NEWEST-with-Q
+   is the client's final Q-application state — the right comparison point, and any off-by-hold
+   difference between how long each side held Q is GENUINE divergence, measured honestly and
+   blended/snapped by the ladder, not an addressing error. (ii) The mirror hazard recon (b)
+   found — a command SENT but never locally predicted because two sends beat one sim tick —
+   dissolves: Q-not-recorded falls through to the nearest earlier entry, adopts the server's
+   Q-state there, and replays the recorded > Q commands, which is exactly the correct
+   convergence. What §11 would have answered with a rung-1 hard snap at the clock-beat frequency
+   is normal operation under ≤.
+4. **The ladder's rungs keep true meanings.** Not-found (even the oldest retained entry is > Q):
+   rung 1, `rollback_history_exhausted`, honest — grow the history. Q AHEAD of the client's own
+   newest authored sequence: rung 3, `correction_sequence_mismatch`, honest — the server claims a
+   command the client never sent; fix command accounting. Echo: unchanged, anchored on
+   `AuthoritativeTick` in server space.
+5. **Standing preconditions from recon (a), named as row-4b items:** the ingress must REFUSE to
+   latch `_tickBase` from an unbound tick source (`ServerSimTick()` returning 0 currently latches
+   a garbage base forever — a latent production bug, zero atoms, Networking); and
+   ownership-change remains a named tripwire (no such path exists today; if one ever lands, a
+   fresh estimator against a latched base breaks the pairing — re-review before landing it).
+6. **(B) is unnecessary.** No client-side base estimator; no new machinery. Zero atoms throughout;
+   `Assets/Scripts/Simulation/` gains at most a read-only newest-≤ lookup method on the history
+   (methods are not surface), or the scan lives on the controller — implementer's choice, argued
+   at the site.
+
+Row 4b's unit is restated under this ruling: the ≤-newest addressing + live `BindOwner`/
+`ReleaseOwner` + `SubmitCommand` + owner motor re-enable + OQ-B3 two-writers suppression + the
+tick-base latch guard, ONE unit, refusal seam intact. The §11 premise-gating pattern is retained:
+this ruling's own load-bearing claims — the ≤ rule's convergence under holds/fills/mirror-beat —
+must be pinned by EditMode tests BEFORE the live wiring lands, so a falsified claim stops the unit
+rather than shipping inside it.

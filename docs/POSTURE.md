@@ -46,13 +46,17 @@ editor-free gates green; **Unity validation DEFERRED — lease held by a Codex l
 (`codex-jetpack-throw-*`); the executor's deferred checklist expects EditMode 777 (+8),
 PlayMode 83. **Activation half REFUSED → row 4b**: three unbridged tick spaces (server sim /
 client command stamp / client sim) — live BindOwner today = 60 Hz hard snap, the forbidden
-momentum regression. **OQ-B12 RULED (plan §11)**: composed (D′) — server publishes the tick
-in the owner's command-stamp space via the existing per-client rebase constant; client
-records (local tick, stamp, sequence) triples and addresses by stamp with a sequence
-cross-check; gated on a premise recon (a)–(d) NOW RUNNING (read-only). Row 4b = (D′) +
-BindOwner + SubmitCommand + motor re-enable + OQ-B3, ONE unit. Send half lands LIVE not dark
-(OQ-B2 measurement surface). NEXT: premise-recon verdict → row 4b executor; deferred M4
-validation when the editor frees.
+momentum regression. **OQ-B12 (D′) SUPERSEDED BY OQ-B12bis (plan §12)** — the premise recon FALSIFIED (c):
+hold-last-input entries share stamp AND sequence (cross-check blind), and the queue's
+due-now application of late commands breaks the tick identity in routine operation; the
+pre-registered STOP fired as designed. **Ruled instead: pure sequence-keyed addressing,
+L\* = newest entry with applied sequence ≤ Q — no wire change, no rebase; holds/fills
+become honest divergence; the mirror-beat hazard dissolves under ≤.** Row 4b = ≤-newest
+addressing + BindOwner + SubmitCommand + motor re-enable + OQ-B3 + the `_tickBase`
+unbound-source latch guard (latent bug, recon (a)), ONE unit; its convergence claims must be
+EditMode-pinned BEFORE live wiring. Send half lands LIVE not dark (OQ-B2 surface). NEXT:
+row 4b executor (code-only while the editor is held by the Codex lane; Unity validation of
+M4-server + 4b runs together when the lease frees).
 Resume from the CHARTER (R25–R27bis) + BUNDLE_PLAN + ledger. Executors: Opus; reviews:
 frontier seat. Branch `claude/hud-playtest-fixes`. Do not switch branches.
 
