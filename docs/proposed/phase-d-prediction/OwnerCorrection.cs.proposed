@@ -1,3 +1,44 @@
+// ★ LANDED 2026-08-08 as D-3 M5 → Assets/Scripts/Simulation/OwnerCorrection.cs
+//   (+ Assets/Scripts/Networking/Players/OwnerCorrectionMessage.cs, the wrapper this file's
+//   header argues for). This proposal is now REVIEW INPUT ONLY; the landed files are the source
+//   of truth and this twin is not compiled, not imported, and not to be diffed as if it were.
+//   Deviations from the text below, each argued at the landed site:
+//     · TryDeserialize's 2-byte HEADER-OFFSET DEFECT is FIXED. The text below writes the
+//       SimStateBytes header first (tick at 2, sequence at 6, movement at 8) but reads the tick
+//       from offset 0 and slices the movement at 6, and never validates the schema word at all.
+//       Every field would have come back shifted by two, and the golden vector emitted from that
+//       codec would have frozen the defect into the blessed file at M6. The landed codec reads
+//       through SimStateBytes.ReadHeader and pins the offsets in a test that reads named bytes,
+//       because a reader and writer that share a mistake still round-trip.
+//     · `SimDiagnosticCode.CorrectionPayloadInvalid` is REFUSED and every rejection reuses
+//       `CommandRangeInvalid` — already ReconciliationPlanner's malformed-input code
+//       (ReconciliationPlan.cs:187). OQ-6 fixed D-3's diagnostic-code set at three members at M3
+//       (N=3 against a cap of 6) and the pre-declared atom list has no enumv, so a fourth member
+//       would be an unpre-declared protocol atom bought for a condition an existing code names.
+//       ValidationCode keeps the three causes distinguishable under the one counter.
+//     · DELIVERY IS RELIABLE, over this file's own Unreliable prose. The pre-declared message row
+//       is the reviewed decision (FINGERPRINT_LEDGER row 5); the §C16 replaceable-state argument
+//       is recorded at the landed site as D-3b's to reopen with measurement.
+//     · The message row's budget is 192, not the pre-declared 128: 85 payload + 48
+//       rpc_framing_allowance_bytes = 133, so A2-007 fires on 128 by arithmetic.
+//     · THREE TSV rows, not two — `codec-sizes.tsv OwnerCorrectionMessage 85` was omitted from
+//       the original pre-declaration and A2-007's wire_size requires it for any RPC parameter
+//       type ("an unknown type is an ERROR, not a zero").
+//     · NO `ComponentName` const, unlike every other codec here. The A2-006 surface prints every
+//       const under Assets/Scripts/Simulation, so the convenience const would have been a seventh
+//       atom; the two component strings are literals for that reason and no other.
+//     · TWO TSV rows beyond the three pre-declared, both gate-compelled rather than chosen and
+//       both reported as deviations: `trace-events.tsv correction_received` (the RPC's evidence
+//       carrier — receipt is not application, so it is not correction_applied) and
+//       `bandwidth-budget.tsv message_type 5`, which Tools/evidence/registry.py fails closed
+//       without ("a declared network message with no ledger row fails").
+//   Measured after landing: surface 414 lines, 18c84e9edc19dcb7 — the diff against the post-M4
+//   surface (408 lines, 0b9cc29343fbc932) is EXACTLY the 6 pre-declared atoms, plus the `msgs`
+//   count line moving 4 → 5, which is a function of the message rows and cannot stay put when
+//   one is added. No seventh atom. A2-007 CLEAN; A2-006 red in the declared deferral shape
+//   (fingerprint moved with Version still 9; OwnerCorrection has no golden vector row; the RPC
+//   has no ProtocolMessageSchema golden row) — all three wait for M6's staged v10 append.
+//
 // PROPOSED — target path: Assets/Scripts/Simulation/OwnerCorrection.cs
 // Owner: D-3 (new file, no existing owner). Not compiled; see README.proposed.md.
 //

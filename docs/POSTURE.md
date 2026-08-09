@@ -1,6 +1,6 @@
 # Posture — what is live right now
 
-Last-Reviewed: 2026-08-08 (D-3 M1–M4)
+Last-Reviewed: 2026-08-08 (D-3 M1–M5)
 
 Hand-written and deliberately short. This is the ONLY hand-maintained volatile file in the repo:
 it answers what is active, what is forbidden today, and what comes next. It states no background,
@@ -8,16 +8,18 @@ no rationale, and nothing already in `MULTIPLAYER_DESIGN.md`, `MULTIPLAYER_PLAN.
 If it starts growing sections, it has become a second handoff doc — cut it back.
 
 ## Active lane
-**D-3 IN FLIGHT — milestones M1–M4 LANDED AND MEASURED** (ledger:
+**D-3 IN FLIGHT — milestones M1–M5 LANDED AND MEASURED** (ledger:
 `docs/proposed/phase-d-prediction/FINGERPRINT_LEDGER.md`). v9 is FROZEN (row 9, `d894a5c`);
-B2-2 discharged the attachment mitigation (quantum ZERO). The D-3 bundle runs under its
-declared deferral: surface `0b9cc29343fbc932` (408 lines) — M4 landed at ZERO atoms, measured
-byte-identical; A2-006 red in the expected deferral shape until M6 stages v10. **M4 landed the
-F17 pair + §2(c) ordering (DespawnExecutionSystem, stage 11 after the drain) + frontier
-self-confirmation + the vehicle registration door — the obstruction-B package did NOT defer.**
-NEXT: **M5** (OwnerCorrection + codec + two TSV rows + golden case, the golden-moving
-milestone), MH (divergence harness, before any evidence claim), M6 (staged v10 → delegated
-keystroke). Resume from the CHARTER (R25–R27bis) + the D-3 BUNDLE_PLAN + the ledger.
+B2-2 discharged the attachment mitigation (quantum ZERO). Surface now **`18c84e9edc19dcb7`
+(414 lines)** after M5's 6 pre-declared atoms (OwnerCorrection + codec + message id 5,
+Reliable, max 192). M4 landed the F17 pair + §2(c) ordering + frontier self-confirmation +
+the vehicle registration door at zero atoms. **A2-006 red with exactly 3 findings, all M6's
+to clear** (Version 9 unbumped; two golden rows unappended — the gate prints the exact rows,
+schema `95faff30eb71c74f`); A2-007 CLEAN. Candidate goldens staged in
+`Artifacts/protocol-goldens/` (12 rows); `D3CorrectionGoldenVectorTests` self-ignores until
+M6 appends. NEXT: **MH** (divergence harness — before ANY D-3 evidence claim), then **M6**
+(author `Tools/session/apply-v10-history.sh` to the amended §7.3 template → delegated user
+keystroke; no executor runs it). Resume from the CHARTER (R25–R27bis) + BUNDLE_PLAN + ledger.
 Executors: Opus; reviews: frontier seat. Branch `claude/hud-playtest-fixes`. Do not switch
 branches.
 

@@ -1117,6 +1117,46 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
                 ("damage", damage));
         }
 
+        /// <summary>
+        /// §C16's server-to-owner correction channel. D-3 M5 lands the TRANSPORT and the payload;
+        /// it does not land prediction.
+        ///
+        /// <para><b>THIS METHOD APPLIES NOTHING, AND THAT IS THE MILESTONE.</b> D-3 is two bundles
+        /// (BUNDLE_PLAN §7.1). D-3a — this one — is mechanism: every new type is constructed by
+        /// tests and by nothing else, and NO live code path invokes this RPC. The thing that would
+        /// consume a correction is <c>OwnerPredictionController</c>, and it belongs to D-3b
+        /// together with the §C11 host-never-predicts guard that must be its FIRST test. Applying
+        /// a correction here, before that guard exists, is precisely how a host build silently
+        /// becomes its own client — so the body records evidence and returns.</para>
+        ///
+        /// <para><b>RELIABLE, per the pre-declared message row</b> (protocol-messages.tsv id 5,
+        /// max 192 = 85-byte payload + 48-byte framing allowance, with headroom). The §C16
+        /// "replaceable state" case for Unreliable is recorded at
+        /// <c>OwnerCorrection</c> and is D-3b's to reopen with measurement.</para>
+        ///
+        /// <para><c>DecodeCode</c> is read rather than ignored: <see cref="OwnerCorrectionMessage"/>
+        /// cannot refuse a malformed payload at the transport boundary, so it carries the failure
+        /// as data and this is the caller that must not treat a default-constructed correction as
+        /// a real one.</para>
+        /// </summary>
+        [Rpc(SendTo.Owner, Delivery = RpcDelivery.Reliable)]
+        void OwnerCorrectionRpc(OwnerCorrectionMessage message)
+        {
+            if (message.DecodeCode != SimDiagnosticCode.None)
+            {
+                _trace?.RecordEvidence("correction_received",
+                    ("accepted", false),
+                    ("code", message.DecodeCode.ToString()),
+                    ("validation", message.DecodeValidationCode ?? ""));
+                return;
+            }
+
+            _trace?.RecordEvidence("correction_received",
+                ("accepted", true),
+                ("tick", message.Correction.AuthoritativeTick),
+                ("seq", message.Correction.LastAcceptedSequence));
+        }
+
 
 
 

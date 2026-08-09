@@ -118,8 +118,14 @@ M5  const    OwnerCorrectionCodec.ByteSize = 85            ← LITERAL (R19), ne
 M5  field    OwnerCorrection[1] AuthoritativeTick uint
 M5  field    OwnerCorrection[2] LastAcceptedSequence ushort
 M5  field    OwnerCorrection[3] MovementState PlayerMovementState
-M5  message  5  NetworkPlayerOwnership.OwnerCorrectionRpc  <=128  Reliable
+M5  message  5  NetworkPlayerOwnership.OwnerCorrectionRpc  <=192  Reliable
 ```
+
+> **AMENDED 2026-08-08, pre-M5:** the message row's budget was `<=128` and that number is
+> arithmetically impossible — 85 payload + 48 `rpc_framing_allowance_bytes` = 133, so A2-007
+> fires on the declared value by design. Now 192. The TSV delta below also gains a third row
+> (`OwnerCorrectionMessage 85`) for the same gate's `wire_size` rule. Full note in the
+> FINGERPRINT_LEDGER's second amendment block.
 
 **Total: 8 fixed atoms + 3 field rows + 1 message row + N diagnostic codes.** M1, M2 and M4 are
 zero. `ByteSize = 85` derives as header 2 + 4 + 2 + 77 (`SimStateBytes.HeaderSize` = 2,
@@ -127,11 +133,14 @@ SimStateBytes.cs:38; `PlayerMovementStateCodec.ByteSize` = 77, PlayerMovementSta
 written as the literal with the derivation in a comment and a test — R19's rule, because an
 expression re-values itself when its operand moves and stops pinning anything.
 
-**M5's declared TSV delta is TWO rows, both part of the milestone, neither a follow-up.**
+**M5's declared TSV delta is THREE rows** *(amended 2026-08-08 pre-landing — was two; the
+wrapper's own size row is required by A2-007's `wire_size`)*, all part of the milestone, none a
+follow-up.
 
 ```
 config.tsv        state_struct	OwnerCorrection	OwnerCorrectionCodec	ByteSize	header
 codec-sizes.tsv   PlayerMovementState	77	0	one movement snapshot; equals PlayerMovementStateCodec.ByteSize
+codec-sizes.tsv   OwnerCorrectionMessage	85	0	the OwnerCorrectionRpc payload; equals OwnerCorrectionCodec.ByteSize
 ```
 
 Framing is `header` because every top-level payload in the table is (`HealthState`,

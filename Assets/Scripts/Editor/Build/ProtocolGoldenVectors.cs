@@ -134,11 +134,62 @@ namespace Tarsiege.EditorBuild
                 "a fire level that goes down then up. The case a decoder that ignores slot " +
                 "order, or a drain that collapses four copies to one, gets wrong.");
 
+            // ---- D-3: the owner correction ---------------------------------------------
+            //
+            // The first governed struct that WRAPS another governed struct: OwnerCorrection[3] is
+            // a PlayerMovementState, and the 77 bytes it contributes are the same 77 the movement
+            // codec writes standalone. The adversarial row is chosen for that seam — a nested
+            // encoder that re-frames, re-orders or drops the inner payload's flag byte produces a
+            // vector of the right LENGTH and the wrong bytes, which is the one failure a
+            // length-only check cannot see.
+            //
+            // It is also the first codec whose header offset is load-bearing on the READ path: the
+            // reviewed proposal read the tick from offset 0 rather than 2. These vectors are
+            // produced by the corrected codec, so the blessed file pins the header at 0..1 and the
+            // tick at 2..5 rather than freezing that defect.
+
+            Row(sb, "correction-default", "OwnerCorrection",
+                OwnerCorrectionCodec.Serialize(default),
+                "Default construction: schema header 1, tick 0, sequence 0, and a zeroed " +
+                "movement state. Proves the zero state is " + OwnerCorrectionCodec.ByteSize +
+                " bytes — 2 of header ahead of 83 of payload — and not an empty buffer, and " +
+                "that the header is written even when every field is zero.");
+
+            Row(sb, "correction-extremes", "OwnerCorrection",
+                OwnerCorrectionCodec.Serialize(ExtremeCorrection()),
+                "Every field at a boundary a wrap-blind, sign-blind or nesting-blind encoder " +
+                "loses: tick one below the uint wrap, sequence one below the ushort wrap, and a " +
+                "movement state with NEGATIVE components in all four vectors, a SimulationTick " +
+                "well past 32 bits, the legal extremes of the two clamped scalars (DiveRamp 1, " +
+                "LastLandingQuality 0 — opposite ends, so a swapped pair is visible), and ALL " +
+                "FIVE flag bits set in the single shared packed byte.");
+
             string full = Path.Combine(
                 Path.GetDirectoryName(Application.dataPath) ?? ".", OutputPath);
             Directory.CreateDirectory(Path.GetDirectoryName(full));
             File.WriteAllText(full, sb.ToString());
             return full;
+        }
+
+        static OwnerCorrection ExtremeCorrection()
+        {
+            var movement = default(PlayerMovementState);
+            movement.Position = new SimVec3(-1250.5f, 396.842f, -0.007f);
+            movement.PreviousPosition = new SimVec3(-1249.25f, 396.5f, -0.006f);
+            movement.Velocity = new SimVec3(-65.5f, 0f, 65.5f);
+            movement.Acceleration = new SimVec3(0f, -9.81f, -0.25f);
+            movement.SimulationTick = 1234567890123L;
+            movement.DiveRamp = 1f;
+            movement.GroundExemptTimer = 0.125f;
+            movement.SkiExitTimer = 0.25f;
+            movement.ReattachTimer = 0.5f;
+            movement.LastLandingQuality = 0f;
+            movement.WasGrounded = true;
+            movement.Skiing = true;
+            movement.Jetting = true;
+            movement.Diving = true;
+            movement.Attached = true;
+            return new OwnerCorrection(0xFFFF_FFFEu, 0xFFFE, movement);
         }
 
         static ProjectileState InFlightProjectile()

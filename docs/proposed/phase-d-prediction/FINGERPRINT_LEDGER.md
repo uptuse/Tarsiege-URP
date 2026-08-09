@@ -60,7 +60,7 @@ tolerance countable in a trace**, so D-3 starts from an evidence source that wor
 | 2 | `FutureTicks` retune **8 → 12** (OQ-3) | **NONE** — the values are literals in a static property (`CommandAcceptanceWindow.Default`), not `const` declarations | `647e6a6d9e040bfd`, byte-identical | ✅ working tree, 2026-08-07 | ✅ **MEASURED byte-identical — 397 lines, `diff` empty** |
 | 3 | `OwnerPredictionTuning` + `CorrectionPolicy` | `enumdecl CorrectionKind:byte`; `enumv CorrectionKind.{None=1,SoftBlend=2,HardSnap=3}`; `const CorrectionThresholds.CurrentSchemaVersion=1`; `const CorrectionBudgets.{FrozenHardCorrectionMetres=2, SoftCorrectionsPerSecondCeiling=2, HardSnapsPerTenPlayerMinutesCeiling=1}`; **3 appended `SimDiagnosticCode` members (N = 3, cap 6 — OQ-6), enumerated below** = **11 lines** | MOVES to **`0b9cc29343fbc932`**, 408 lines | ✅ working tree, 2026-08-07 | ✅ **MEASURED: the diff is EXACTLY the 11 pre-declared lines, no twelfth** |
 | 4 | **F17 pair + R27 §2(c) ordering + frontier self-confirmation + vehicle respawn through the lifecycle, ONE unit** `[C-D3-2]` `[C-D3-3]` `[C-D3-8]` | **NONE** — behavioural only. Three named tests: an offline session commits a despawn; a non-server session never commits one; the stage-ordering test | **`0b9cc29343fbc932`**, 408 lines, byte-identical *(amended 2026-08-08 pre-landing — see note below the table)* | ✅ working tree, 2026-08-08 | ✅ **MEASURED byte-identical — 408 lines, `0b9cc29343fbc932`, `diff` EMPTY, re-verified independently by the coordinator** |
-| 5 | `OwnerCorrection` + codec + **two** TSV rows + golden case | `const OwnerCorrection.CurrentSchemaVersion=1`; `const OwnerCorrectionCodec.ByteSize=85` (**literal**); `field OwnerCorrection[1..3]`; `message_id 5 NetworkPlayerOwnership.OwnerCorrectionRpc <=128 Reliable`. **Declared TSV deltas (not atoms, still pre-declared):** `config.tsv` `state_struct OwnerCorrection…header` **and** `codec-sizes.tsv` `PlayerMovementState 77` `[C-D3-1]`, the latter pinned by a test against `PlayerMovementStateCodec.ByteSize`. **Pre-declared regeneration (OQ-2):** golden-course and hash-trace outputs regenerate here, riding this milestone's existing golden movement — no separate spend | MOVES | ☐ | ☐ |
+| 5 | `OwnerCorrection` + codec + **three** TSV rows + golden case *(amended 2026-08-08 pre-landing — see note below the table)* | `const OwnerCorrection.CurrentSchemaVersion=1`; `const OwnerCorrectionCodec.ByteSize=85` (**literal**); `field OwnerCorrection[1..3]`; `message_id 5 NetworkPlayerOwnership.OwnerCorrectionRpc <=192 Reliable` *(was `<=128` — arithmetically impossible: 85 payload + 48 `rpc_framing_allowance_bytes` = 133 > 128, A2-007 fires by design; 192 gives headroom under the 1200 ceiling)*. **Declared TSV deltas (not atoms, still pre-declared):** `config.tsv` `state_struct OwnerCorrection…header`, `codec-sizes.tsv` `PlayerMovementState 77` `[C-D3-1]` (pinned by a test against `PlayerMovementStateCodec.ByteSize`), **and `codec-sizes.tsv` `OwnerCorrectionMessage 85`** *(was omitted — A2-007's `wire_size` refuses any RPC parameter type absent from the table, "an unknown type is an ERROR, not a zero"; `PlayerCommandPacketMessage 61` is the precedent)*, plus the `protocol-messages.tsv` row 5 itself (editable, not deny-listed — the v5/v8 scripts *verify* the row, they do not write it). **Pre-declared regeneration (OQ-2):** golden-course and hash-trace outputs regenerate here, riding this milestone's existing golden movement — no separate spend | MOVES | ✅ working tree, 2026-08-08 | ✅ **MEASURED: the surface diff is EXACTLY the 6 pre-declared lines** (+ the derived `msgs 4→5` count line, a `wc -l` over message ids, documented in `MULTIPLAYER_A2_LINT.md:262` — not an atom). **414 lines, `18c84e9edc19dcb7`**, re-measured independently by the coordinator |
 | 6 | **Staged v10 append** | version 9→10 in place | `<recorded at staging>` | ☐ | ☐ |
 | **H** | **Divergence harness (MH)** `[C-D3-6]` — R25 §1's precondition for D-3 evidence and the (e)-tripwire detector. Not part of the append chain; ordered before any D-3 evidence claim, not before any milestone | **NONE** | byte-identical to whichever surface it starts from — measured pre AND post at landing, since H may land before or after M5/M6 *(amended 2026-08-08 pre-landing)* | ☐ | ☐ |
 
@@ -77,6 +77,21 @@ than by an executor's recollection.
 > because H is ordered against evidence, not against the append chain, and may legitimately land
 > after M5/M6 have moved the surface. This is the "impossible pre-declaration" class the preamble
 > names, caught by measurement at the only moment a row may move.
+
+> **AMENDED 2026-08-08 (second), before M5 landed** — row 5 carried two defects the M5
+> reconnaissance caught by arithmetic and by reading the gate: (1) `max_size 128` cannot hold an
+> 85-byte payload plus the 48-byte `rpc_framing_allowance_bytes` (= 133) — A2-007 fires on the
+> declared number by design; the row now says **192**. (2) "TWO TSV rows" omitted the wrapper's
+> own `codec-sizes.tsv` row (`OwnerCorrectionMessage 85`), which A2-007's `wire_size` requires for
+> any RPC parameter type — the same necessity that produced `PlayerCommandPacketMessage 61`. Three
+> rulings recorded for M5's landing, none of which moves an atom: the proposal's
+> `CorrectionPayloadInvalid` diagnostic code is REFUSED (OQ-6 fixed the set at M3, N = 3, and the
+> pre-declared atom list has no `enumv`) — the malformed-payload path REUSES `CommandRangeInvalid`,
+> already the planner's malformed-input code; the proposal prose's Unreliable-delivery argument
+> loses to the pre-declared **Reliable** (the atom row is the reviewed decision; D-3b may revisit
+> with measurement); and the proposal's `TryDeserialize` 2-byte header-offset defect is corrected
+> at landing rather than golden-frozen — the exact `pack-default` failure class the round-trip
+> test exists for.
 
 ---
 
@@ -108,6 +123,24 @@ four `reason-codes.tsv` rows — the three above plus **`rollback_depth_exceeded
 paths"*, and D-3 built them — and one new `trace-events.tsv` carrier,
 **`prediction_history_overflow`**, because a code whose carrier is unregistered cannot be found in
 a trace.
+
+---
+
+## M5 — landed 2026-08-08, measured. The bundle's only golden movement, staged not appended.
+
+| | |
+|---|---|
+| **Surface** | 408 → **414 lines**, `0b9cc29343fbc932` → **`18c84e9edc19dcb7`** (full sha256 `18c84e9e…aed2c47`). The diff is **EXACTLY the 6 pre-declared lines** plus the derived `msgs` count — no seventh atom. Measured by the executor and re-measured independently by the coordinator |
+| Landed | `Assets/Scripts/Simulation/OwnerCorrection.cs` (struct + `OwnerCorrectionParseResult` + codec, `ByteSize = 85` literal, derivation `2+4+2+77` in comment + test); `Assets/Scripts/Networking/Players/OwnerCorrectionMessage.cs` (`INetworkSerializable` wrapper, `PlayerCommandPacketMessage` pattern); `OwnerCorrectionRpc` on `NetworkPlayerOwnership` (`SendTo.Owner`, **Reliable**, applies NOTHING — records `correction_received`; the controller is D-3b's, whose first test is the §C11 host-never-predicts guard) |
+| Rulings honoured | header-offset defect FIXED (tick at 2, seq at 6, movement at 8 — `TheHeaderIsAtZeroAndTheTickAtTwo` reads named bytes, since a reader and writer sharing the mistake still round-trip); `CommandRangeInvalid` REUSED for all three rejection paths (`correction.byte_length` / `correction.schema_version` / movement validation) — `CorrectionPayloadInvalid` refused per OQ-6; Reliable stands; max **192**; no `ComponentName` const |
+| TSV rows | the three pre-declared (`config.tsv` state_struct row; `codec-sizes.tsv` `PlayerMovementState 77` `[C-D3-1]` + `OwnerCorrectionMessage 85`) + `protocol-messages.tsv` row 5 (fingerprint `95faff30eb71c74f` read off the gate's own emission, not guessed) |
+| **Deviations, gate-compelled, coordinator-approved** | `trace-events.tsv` **`correction_received`** carrier (receipt ≠ application; an event whose carrier is unregistered cannot be found in a trace — M3's precedent) and `bandwidth-budget.tsv` **`message_type 5`** (registry.py E9 fails a declared message with no ledger row; charged `per_client_downstream`, all cells not-allocated — D-3a sends none). Neither is a surface atom |
+| Gates | A2-006 **3 findings, all M6's to clear** (fingerprint moved at Version 9; no `OwnerCorrection` golden row — rule 6q by design; no `ProtocolMessageSchema` golden row — the gate prints the exact row M6 appends, schema `95faff30eb71c74f`). **A2-007 CLEAN** — 192 and the wrapper size row did their job. A2-001/2/4/8 zero; A2-003/005 inherited. Self-test 46/0. Roslyn identical to control (2 inherited + 2 untracked user-WIP). registry.py OK (51 codes, 51 events, 12 ledger rows) |
+| Tests | EditMode control 719/688/30 → **738/702/30** (+19: 14 live green in `D3OwnerCorrectionCodecTests`, 5 self-ignoring by name in `D3CorrectionGoldenVectorTests` until M6 appends). PlayMode 68/65/3 unchanged. Red sets **byte-identical**; reddiff SAME. D1/C5 golden round-trip suites stayed green. Smoke pass |
+| Goldens | candidates only, `Artifacts/protocol-goldens/state-vectors.tsv` 10 → 12 rows: `correction-default` + `correction-extremes`, both 85 bytes, **decoded independently in Python** (not through the codec that wrote them) — schema 1 at 0, tick at 2, sequence at 6, 77-byte movement at 8. Deny-listed goldens untouched; the blessed rows are M6's |
+| OQ-2 | hash appends STAY (no digest field shipped — `WHAT IS DELIBERATELY ABSENT` doc in `OwnerCorrection.cs`); golden-course/hash-trace are test-held, nothing regenerated silently |
+
+**Owed / reported, not fixed:** `Tools/forge-graph.tsv:39` — `EmitProtocolGoldenVectors` input globs omit `PlayerCommand.cs` (D-1's gap) and now `OwnerCorrection.cs`: a codec change that does not touch `ProtocolGoldenVectors.cs` silently skips the step, a false pass (one cell fixes it; outside M5's declared delta). `STATUS.generated.md` left stale on purpose — regenerating would bake the user's uncommitted WeaponPresentation findings into a tracked generated file.
 
 ---
 
