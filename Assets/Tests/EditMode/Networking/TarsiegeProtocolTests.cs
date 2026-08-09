@@ -20,7 +20,7 @@ namespace Tarsiege.Tests.Networking
             // identity constants, row 3 the SimulationContentKind widening, row 2 the
             // C2+C3+C4 freeze. Each move is an adversarially-approved bump this pin makes
             // conscious.
-            Assert.That(TarsiegeProtocol.Version, Is.EqualTo(9));
+            Assert.That(TarsiegeProtocol.Version, Is.EqualTo(10));
             Assert.That(TarsiegeProtocol.TraceSchemaVersion, Is.EqualTo(1));
         }
     }

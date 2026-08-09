@@ -17,23 +17,29 @@ the vehicle registration door at zero atoms. **A2-006 red with exactly 3 finding
 to clear** (Version 9 unbumped; two golden rows unappended — the gate prints the exact rows,
 schema `95faff30eb71c74f`); A2-007 CLEAN. Candidate goldens staged in
 `Artifacts/protocol-goldens/` (12 rows); `D3CorrectionGoldenVectorTests` self-ignores until
-M6 appends. **MH LANDED**: divergence harness measured zero divergence over 3600 ticks (no
-threshold claimed — §C10), evidence precondition DISCHARGED; result doc FROZEN.
-**M6 STAGED**: `Tools/session/apply-v10-history.sh` authored, reviewed, `--check` = ready
-(pre `18c84e9edc19dcb7` → post `c84c03cf571ad49e`, A2-006 3→0, base `844d7df`).
-NEXT IS THE USER'S KEYSTROKE, nothing else: `bash Tools/session/apply-v10-history.sh --check`
-then without `--check`, then `D3CorrectionGoldenVectorTests` must report **5/5 live green**
-(0 or 5-skipped = still self-ignoring = the transaction failed). No executor runs the script.
-D-3a closes on that run; D-3b (activation: OwnerPredictionController, §C11
-host-never-predicts FIRST test, preregistered matrix) is a SEPARATE bundle, not begun.
+M6 appends. **D-3a is CLOSED.** M6 BLESSED 2026-08-09 — the user delegated the keystroke explicitly in
+chat; `apply-v10-history.sh` exited `frozen`. **v10 IS LIVE**: surface `c84c03cf571ad49e`
+(414 lines), golden `44dc8771…5671e7`, history row 10, A2-006 ZERO with all six governed
+rules zero (A2-003/005 unchanged, inherited user-WIP). `D3CorrectionGoldenVectorTests` 5/5
+live green; EditMode 749/718/30/1, red set the same inherited 30. MH's zero-divergence
+measurement stands as the evidence precondition. NEXT: **open D-3b (activation)** —
+proposals-first per charter §2: bundle plan + ledger seeded, frontier review, THEN executors.
+Contents per BUNDLE_PLAN §7.1: `OwnerPredictionController` + §C3 stage hook + the
+preregistered live matrix (manifest first, output dir empty, hashes before run 1); **its
+FIRST test is the §C11 host-never-predicts guard, before anything else compiles against the
+controller.** Instrument debts owed to its evidence: `commit_tolerated` never emitted from
+`Assets/**`; `command_accepted` lost 8 fields in D-1; stationary client-1 lands 0/48;
+`impaired-150` is the first target.
 Resume from the CHARTER (R25–R27bis) + BUNDLE_PLAN + ledger. Executors: Opus; reviews:
 frontier seat. Branch `claude/hud-playtest-fixes`. Do not switch branches.
 
 ## Forbidden today
-Protocol goldens/history move only via staged user-run scripts. **v9 is FROZEN (row 9,
-`d894a5c`); the gate is all-eight-zero with nothing staged** — the next bump (v10, D-3's) starts
-from clean, so any new const/enum/struct-field under `Assets/Scripts/Simulation/` fails A2-006
-immediately. **`duplicate_or_out_of_order` is RETIRED** (D-1) and **`command_timeout` is RETIRED**
+Protocol goldens/history move only via staged user-run scripts. **v10 is FROZEN (row 10,
+blessed 2026-08-09); the gate is six-governed-rules-zero with nothing staged** (A2-003/005
+inherited user-WIP, required unchanged) — the next bump starts from clean, so any new
+const/enum/struct-field under `Assets/Scripts/Simulation/` fails A2-006 immediately. D-3b is
+activation and pre-declares ZERO atoms: a version spend appearing in it means the design is
+wrong — stop. **`duplicate_or_out_of_order` is RETIRED** (D-1) and **`command_timeout` is RETIRED**
 (D-2): writing either again is a hard error in `registry.py`. **Do not raise `MaxBytesPerSecond`
 or `BurstBytes`** — the frozen-clock derivation says they were never the constraint. **Do not
 promote `MaxHeldRepeatTicks` to a const** (Q4). **Do not retune `FutureTicks=8` outside D-3** —
