@@ -1,6 +1,6 @@
 # Posture — what is live right now
 
-Last-Reviewed: 2026-08-09 (D-3a closed at v10; D-3b open, reviewed)
+Last-Reviewed: 2026-08-10 (D-3b M0–M6 landed; M6 measured the absorbing-snap defect)
 
 Hand-written and deliberately short. This is the ONLY hand-maintained volatile file in the repo:
 it answers what is active, what is forbidden today, and what comes next. It states no background,
@@ -65,10 +65,18 @@ controller resolves the session's own log, no injection surface; wrap-safe widen
 pinned at the site; snap-arm eviction scoped out to D-6 — `Snap.RestoreTick=0` makes it a
 second restore-point computation, OQ-7's named failure); tombstone retention split 16
 server / 32 predicting-owner (composed off the const, selected at `BindSessionAuthority`).
-NEXT: **M6** (preregistered matrix — manifest first, output dir empty, hashes before run 1;
-envelope UNCLAIMED pending B2-3, OQ-B10; `impaired-150` first target; must PIN the
-provisional soft-position 0.25 m as a measured decision), then M7 (instrument residue,
-OQ-B9 site-then-schema).
+**M6 LANDED AND MEASURED 2026-08-10** (`docs/MULTIPLAYER_D3_B1_RESULT.md`, FROZEN; matrix
+`Artifacts/d-3-prediction-matrix/`, verdict `measured`, 27/27 collected, zero atoms pre+post):
+**the exhausted-snap loop is an ABSORBING STATE** — snap-arm `_history.Reset()` + Q lag 4–8
+ticks (measured) + unconditional 60 Hz ⇒ one hard snap latches server-follower mode at ~0 m
+forever, EVERY condition incl. clean-20 (a/r 0.96–0.99, all `rollback_history_exhausted`);
+impairment inverts it (impaired-20 a/r 0.12), corroborating; M4b's soft-only burst never
+engaged the latch. **The Runtime fix is NOT landed and belongs to a new pre-declared row —
+user ruling needed before anyone codes it.** §6 pin: **D3 CONFIRMED 0.25 m** (n=53, caveat:
+53/56 from clean-150; literal unmoved). 60 Hz contract measured delivered; tripwire 1 quiet;
+OQ-4 never entered; `correction_sequence_mismatch` 0; B1's impaired-150 command shutout DID
+NOT RECUR (candidate: FutureTicks 8→12, unclaimed). NEXT: **user ruling on the loop-fix row**,
+then M7 (instrument residue, OQ-B9 site-then-schema).
 Known ambient hazards: this editor accumulates state (`timeScale` 0.02 found once, reset);
 untracked `JetpackThrowIKDriver.cs:45` sets `timeScale = 0f` with no restore.
 Resume from the CHARTER (R25–R27bis) + BUNDLE_PLAN + ledger. Executors: Opus; reviews:
