@@ -17,6 +17,8 @@ namespace Tarsiege
     {
         [Tooltip("1P viewmodel socket. Auto-resolved from a 'ViewmodelSocket' child.")]
         public Transform viewmodelSocket;
+        [Tooltip("Complete 1P arms-and-weapon rig. Weapon framing moves this root as one unit.")]
+        public Transform firstPersonRig;
         [Tooltip("3P weapon socket. Auto-resolved from a 'WeaponSocket_R' child.")]
         public Transform weaponSocket3P;
 
@@ -32,15 +34,15 @@ namespace Tarsiege
         static readonly Dictionary<string, string> DefaultViewmodels =
             new Dictionary<string, string>
             {
-                { "Chaingun", "tf_weapon_a" },
-                { "Blaster", "tf_weapon_a" },
-                { "LaserRifle", "tf_sniper_a" },
-                { "Spinfusor", "weapon_spinfusor" },
+                { "Chaingun", "gun_chaingun" },
+                { "Blaster", "gun_blaster" },
+                { "LaserRifle", "gun_laser" },
+                { "Spinfusor", "gun_spinfusor" },
                 // The spinfusor model is now unmistakably a disc launcher (visible
                 // disc in an open cradle), so the GL no longer borrows it.
-                { "GrenadeLauncher", "weapon_generic" },
-                { "Plasma", "weapon_generic" },
-                { "Mortar", "weapon_generic" },
+                { "GrenadeLauncher", "gun_grenade" },
+                { "Plasma", "gun_plasma" },
+                { "Mortar", "gun_mortar" },
                 { "MissileLauncher", "weapon_generic" },
                 { "Shocklance", "weapon_generic" },
                 { "Elf", "weapon_generic" },
@@ -50,6 +52,8 @@ namespace Tarsiege
             };
 
         WeaponController _weapons;
+        WeaponPresentation _activeFirstPerson;
+        WeaponPresentation _activeThirdPerson;
         bool _subscribed;
 
         void Awake() => _weapons = GetComponent<WeaponController>();
@@ -68,8 +72,15 @@ namespace Tarsiege
             if (_weapons != null && _subscribed)
             {
                 _weapons.WeaponChanged -= OnWeaponChanged;
+                _weapons.Fired -= OnFired;
                 _subscribed = false;
             }
+        }
+
+        void LateUpdate()
+        {
+            BindLeftHandTarget(viewmodelSocket, _activeFirstPerson);
+            BindLeftHandTarget(weaponSocket3P, _activeThirdPerson);
         }
 
         void Subscribe()
@@ -77,6 +88,7 @@ namespace Tarsiege
             if (_weapons != null && !_subscribed)
             {
                 _weapons.WeaponChanged += OnWeaponChanged;
+                _weapons.Fired += OnFired;
                 _subscribed = true;
             }
         }
@@ -84,8 +96,11 @@ namespace Tarsiege
         /// <summary>Find sockets by the names CharacterForge uses. Re-callable.</summary>
         public void Resolve()
         {
+            if (firstPersonRig == null)
+                firstPersonRig = FindDeep(transform, "FirstPersonRig");
             if (viewmodelSocket == null)
-                viewmodelSocket = FindDeep(transform, "ViewmodelSocket");
+                viewmodelSocket = FindActiveDeep(firstPersonRig != null ? firstPersonRig : transform,
+                    "ViewmodelSocket");
             if (weaponSocket3P == null)
                 weaponSocket3P = FindDeep(transform, "WeaponSocket_R");
         }
@@ -103,6 +118,17 @@ namespace Tarsiege
         {
             if (activeBodyRoot == null) return;
             weaponSocket3P = FindDeep(activeBodyRoot, "WeaponSocket_R");
+            if (_weapons != null) OnWeaponChanged(_weapons.Current);
+        }
+
+        /// <summary>Rebind both presentation rigs after an armor-tier switch.</summary>
+        public void RebindArmorTier(Transform activeFirstPersonTier,
+                                    Transform activeThirdPersonTier)
+        {
+            if (activeFirstPersonTier != null)
+                viewmodelSocket = FindDeep(activeFirstPersonTier, "ViewmodelSocket");
+            if (activeThirdPersonTier != null)
+                weaponSocket3P = FindDeep(activeThirdPersonTier, "WeaponSocket_R");
             if (_weapons != null) OnWeaponChanged(_weapons.Current);
         }
 
@@ -131,13 +157,67 @@ namespace Tarsiege
             CurrentViewmodelId = id;
 
             MuzzleVisual = null;
+            _activeFirstPerson = null;
+            _activeThirdPerson = null;
             Transform active1P = ShowOnly(viewmodelSocket, "VM_", id);
             if (active1P != null)
-                MuzzleVisual = FindDeep(active1P, "MuzzleVisual");
+            {
+                WeaponPresentation presentation =
+                    active1P.GetComponent<WeaponPresentation>();
+                if (presentation != null)
+                {
+                    presentation.ApplyFirstPersonRigPose(firstPersonRig);
+                    MuzzleVisual = presentation.muzzleVisual;
+                    _activeFirstPerson = presentation;
+                    BindLeftHandTarget(viewmodelSocket, presentation);
+                }
+                else MuzzleVisual = FindDeep(active1P, "MuzzleVisual");
+            }
             ShowOnly(weaponSocket3P, "W3P_", id);
+
+            Transform active3P = weaponSocket3P != null
+                ? weaponSocket3P.Find("W3P_" + id)
+                : null;
+            if (active3P != null)
+            {
+                WeaponPresentation presentation = active3P.GetComponent<WeaponPresentation>();
+                if (presentation != null)
+                {
+                    _activeThirdPerson = presentation;
+                    BindLeftHandTarget(weaponSocket3P, presentation);
+                }
+            }
 
             if (id == "weapon_generic" && def != null)
                 TintGeneric(def);
+        }
+
+        void OnFired(WeaponDefinition def)
+        {
+            string id = ResolveViewmodelId(def);
+            NotifyFired(viewmodelSocket != null ? viewmodelSocket.Find("VM_" + id) : null);
+            NotifyFired(weaponSocket3P != null ? weaponSocket3P.Find("W3P_" + id) : null);
+        }
+
+        static void NotifyFired(Transform weapon)
+        {
+            if (weapon == null) return;
+            WeaponPresentation presentation = weapon.GetComponent<WeaponPresentation>();
+            if (presentation != null)
+            {
+                presentation.NotifyFired();
+                return;
+            }
+        }
+
+        static void BindLeftHandTarget(Transform socket, WeaponPresentation presentation)
+        {
+            if (socket == null || presentation == null || presentation.gripL == null) return;
+            presentation.ResolveReachableGrip(socket.GetComponentInParent<Animator>());
+            Transform target = socket.Find("LeftHandIKTarget");
+            if (target == null) return;
+            target.SetPositionAndRotation(presentation.gripL.position,
+                                          presentation.gripL.rotation);
         }
 
         /// <summary>Activate socket child named prefix+id, hide the rest.</summary>
@@ -184,6 +264,18 @@ namespace Tarsiege
                 Transform c = t.GetChild(i);
                 if (c.name == childName) return c;
                 Transform found = FindDeep(c, childName);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        static Transform FindActiveDeep(Transform t, string childName)
+        {
+            if (t == null || !t.gameObject.activeInHierarchy) return null;
+            if (t.name == childName) return t;
+            for (int i = 0; i < t.childCount; i++)
+            {
+                Transform found = FindActiveDeep(t.GetChild(i), childName);
                 if (found != null) return found;
             }
             return null;

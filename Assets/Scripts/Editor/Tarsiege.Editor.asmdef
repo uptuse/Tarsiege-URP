@@ -15,7 +15,9 @@
         "Unity.RenderPipelines.Core.Runtime",
         "Unity.RenderPipelines.Core.Editor",
         "Unity.Mathematics",
-        "Unity.Animation.Rigging"
+        "Unity.Animation.Rigging",
+        "glTFast",
+        "glTFast.Export"
     ],
     "includePlatforms": [
         "Editor"

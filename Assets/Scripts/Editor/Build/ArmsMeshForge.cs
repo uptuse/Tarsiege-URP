@@ -57,6 +57,14 @@ namespace Tarsiege.EditorBuild
         /// Returns the number of renderers that still draw something.
         /// </summary>
         internal static int SliceInPlace(GameObject root, string assetPrefix)
+            => SliceInPlace(root, null, assetPrefix);
+
+        /// <summary>
+        /// Humanoid-aware arm slicing. Vendor rigs use unrelated bone naming schemes,
+        /// so descendants of the avatar's upper-arm bones are authoritative; legacy
+        /// name matching remains only as a fallback for non-humanoid imports.
+        /// </summary>
+        internal static int SliceInPlace(GameObject root, Animator animator, string assetPrefix)
         {
             Forge.EnsureFolder(MeshDir.TrimEnd('/'));
             int kept = 0;
@@ -75,7 +83,7 @@ namespace Tarsiege.EditorBuild
                     continue;
                 }
 
-                bool[] armBone = ArmBoneFlags(smr.bones);
+                bool[] armBone = ArmBoneFlags(smr.bones, animator);
                 Mesh sliced = Slice(src, armBone, assetPrefix + "_" + smr.name);
                 if (sliced == null)
                 {
@@ -95,11 +103,23 @@ namespace Tarsiege.EditorBuild
             return kept;
         }
 
-        static bool[] ArmBoneFlags(Transform[] bones)
+        static bool[] ArmBoneFlags(Transform[] bones, Animator animator)
         {
             var flags = new bool[bones != null ? bones.Length : 0];
+            Transform left = animator != null
+                ? animator.GetBoneTransform(HumanBodyBones.LeftUpperArm)
+                : null;
+            Transform right = animator != null
+                ? animator.GetBoneTransform(HumanBodyBones.RightUpperArm)
+                : null;
             for (int i = 0; i < flags.Length; i++)
-                flags[i] = bones[i] != null && IsArmBone(bones[i].name);
+            {
+                Transform bone = bones[i];
+                flags[i] = bone != null &&
+                    ((left != null && (bone == left || bone.IsChildOf(left))) ||
+                     (right != null && (bone == right || bone.IsChildOf(right))) ||
+                     ((left == null || right == null) && IsArmBone(bone.name)));
+            }
             return flags;
         }
 

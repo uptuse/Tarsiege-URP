@@ -69,6 +69,9 @@ namespace Tarsiege.EditorBuild
 
         /// <summary>Locked-in feel-test guns as real viewmodels. Also chained from CharacterForge.Run.</summary>
         public static void ForgeLockedGuns() => Guard(LockedGunForge.Run);
+
+        /// <summary>Turntable renders of every gun prefab for Tools/gun-viewer. Needs graphics.</summary>
+        public static void ForgeGunViewer() => Guard(GunViewerForge.Run);
         /// <summary>Smooth decimated collision proxies for heavy imported colliders.</summary>
         public static void ForgeCollisionProxies() => Guard(CollisionProxyForge.Run);
         /// <summary>Optional SunGraphica UI skin. Exits cleanly (with an actionable warning) when the source archive is absent.</summary>

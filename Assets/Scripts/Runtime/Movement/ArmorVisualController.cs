@@ -50,7 +50,9 @@ namespace Tarsiege
         ViewmodelController _viewmodel;
         readonly List<Transform> _sockets = new List<Transform>();
         readonly List<Transform> _tiers = new List<Transform>();
+        readonly List<Transform> _firstPersonTiers = new List<Transform>();
         Transform _activeTier;
+        Transform _activeFirstPersonTier;
         Transform _firstPersonRig;
         bool _subscribed;
         bool _resolved;
@@ -135,6 +137,10 @@ namespace Tarsiege
                         _tiers.Add(t);
             }
             _firstPersonRig = FindDeep(transform, "FirstPersonRig");
+            if (_firstPersonRig != null)
+                foreach (Transform t in _firstPersonRig)
+                    if (t.name.StartsWith(TierPrefix, System.StringComparison.Ordinal))
+                        _firstPersonTiers.Add(t);
         }
 
         /// <summary>
@@ -155,17 +161,31 @@ namespace Tarsiege
                 if (t.name == TierPrefix + "Medium") fallback = t;
             }
             if (target == null) target = fallback ?? _tiers[0];
-            if (target == _activeTier) return;
+            Transform firstPersonTarget = FindTier(_firstPersonTiers, want);
+            if (firstPersonTarget == null)
+                firstPersonTarget = FindTier(_firstPersonTiers, TierPrefix + "Medium");
+            if (target == _activeTier && firstPersonTarget == _activeFirstPersonTier) return;
 
             _activeTier = target;
+            _activeFirstPersonTier = firstPersonTarget;
             foreach (Transform t in _tiers) t.gameObject.SetActive(t == target);
+            foreach (Transform t in _firstPersonTiers)
+                t.gameObject.SetActive(t == firstPersonTarget);
 
             // Order matters: the animator must rebind before the viewmodel asks the
             // new body for its socket, and the renderer sweep comes last so it sees
             // the settled hierarchy.
             if (_animDriver != null) _animDriver.ResolveAnimators();
-            if (_viewmodel != null) _viewmodel.RebindThirdPerson(target);
+            if (_viewmodel != null)
+                _viewmodel.RebindArmorTier(firstPersonTarget, target);
             if (_camMode != null) _camMode.RefreshRenderers();
+        }
+
+        static Transform FindTier(List<Transform> tiers, string name)
+        {
+            foreach (Transform tier in tiers)
+                if (tier.name == name) return tier;
+            return null;
         }
 
         /// <summary>
@@ -360,11 +380,18 @@ namespace Tarsiege
 
             if (_firstPersonRig != null)
             {
-                Transform arms = FindDeep(_firstPersonRig, "Arms");
-                if (arms != null)
-                    foreach (var r in arms.GetComponentsInChildren<Renderer>(true))
-                        r.SetPropertyBlock(apply ? mpb : null);
+                foreach (Transform tier in _firstPersonTiers)
+                    foreach (var r in tier.GetComponentsInChildren<Renderer>(true))
+                        if (!IsUnderViewmodelSocket(r.transform))
+                            r.SetPropertyBlock(apply ? mpb : null);
             }
+        }
+
+        static bool IsUnderViewmodelSocket(Transform t)
+        {
+            for (Transform p = t; p != null; p = p.parent)
+                if (p.name == "ViewmodelSocket") return true;
+            return false;
         }
 
         static Transform FindDeep(Transform root, string childName)
