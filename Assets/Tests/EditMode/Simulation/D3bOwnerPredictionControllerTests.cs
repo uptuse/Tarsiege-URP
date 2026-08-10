@@ -283,12 +283,28 @@ namespace Tarsiege.Tests.Simulation
             Assert.That(controller.LastAppliedCorrectionTick, Is.EqualTo(6u));
         }
 
+        /// <summary>
+        /// <b>ROW 6b (OQ-B13, BUNDLE_PLAN §13) MOVED THE RETAINED-HISTORY FORM OF THIS TEST TO
+        /// PLAYMODE, and the reason is the same measured constraint this file opens with.</b>
+        /// The exhausted snap now HARVESTS the in-flight commands and re-drives them through the
+        /// motor before recording them, so an exhausted snap on a NON-EMPTY history steps
+        /// <c>PlayerMotor.Tick</c> — which an edit-mode motor cannot do, because it never ran
+        /// <c>Awake</c> and has no <c>GroundProbe</c>. It is asserted, far more strongly, by
+        /// <c>D3bExhaustedConvergenceTests</c> (PlayMode): the harvested set, its order, its
+        /// sequences, the rollback cap, the §C5 branch reset AND the absorbing-state pin.
+        ///
+        /// <para>What stays here is the DECISION, which is what this file is for: an exhausted
+        /// correction on an owner with nothing in flight escalates to a hard snap, emits
+        /// <c>correction_applied</c> with <c>blend = false</c> under OQ-5's split code, and adopts
+        /// the authoritative state wholesale. Nothing is in flight, so the harvest is empty and
+        /// the re-record does not run — which is itself part of §13's contract rather than a
+        /// convenience.</para>
+        /// </summary>
         [Test]
         public void ASnapEmitsCorrectionAppliedWithBlendFalse()
         {
             PlayerAvatar avatar = BuildOwner();
             OwnerPredictionController controller = Bind(avatar, Thresholds());
-            Drive(controller, 200u, 206u);       // history holds 200..205
 
             // A correction for a tick the history never held. Rung 1 of the ladder: there is
             // nothing to restore to, so it ESCALATES to a hard snap rather than stranding the
@@ -314,9 +330,13 @@ namespace Tarsiege.Tests.Simulation
 
             Assert.That(avatar.motor.SimulationPosition.x, Is.EqualTo(9f).Within(1e-4f));
             Assert.That(controller.History.IsEmpty, Is.True,
-                "§C5 pairs the history reset with the snap: after taking authority wholesale " +
-                "there is nothing replayable to converge from, and a retained prediction " +
-                "would be a prediction of a state that no longer exists");
+                "§C5 pairs the history reset with the snap, and with NOTHING IN FLIGHT there is " +
+                "nothing for §13's anchored re-record to put back: the reset stands alone, " +
+                "exactly as it did before OQ-B13. The in-flight case is " +
+                "D3bExhaustedConvergenceTests.TheExhaustedSnapReplaysOnlyInFlightCommands");
+            Assert.That(controller.ReplayedTickCount, Is.Zero,
+                "and no command was re-driven — an owner with an empty history has none to " +
+                "re-drive, which is the boundary condition §13's harvest is defined at");
         }
 
         [Test]

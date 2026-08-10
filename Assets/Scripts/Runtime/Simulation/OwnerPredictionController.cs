@@ -225,6 +225,26 @@ namespace Tarsiege
         [SimField(SimFieldClass.Presentation)]
         long _evictedPendingEvents;
 
+        /// <summary>
+        /// D-3b row 6b (OQ-B13, BUNDLE_PLAN §13) — the anchored re-record's scratch buffer, and
+        /// the ONLY state the ruling needed to add.
+        ///
+        /// <para><b>Its length IS the rollback contract, composed rather than restated.</b>
+        /// <see cref="SimulationProtocol.MaxRollbackTicks"/> is the landed constant every other
+        /// depth decision reads (<c>ReconciliationPlanner</c> rung 4, <c>CorrectionPolicy</c>
+        /// rung 2); writing <c>16</c> here would be a second, mutable copy of a frozen number,
+        /// and the two would agree right up until one was tuned. <b>The value does not move</b> —
+        /// row 6b pre-declares ZERO protocol atoms and M5's trap is restated at the site: this is
+        /// a Runtime instance field sized by a Simulation const, never a const of its own.</para>
+        ///
+        /// <para>Pre-allocated because the snap arm is on the tick path and §C15.5 forbids it to
+        /// allocate; an instance field rather than a static because the Runtime assembly's
+        /// mutable-static budget is a gate.</para>
+        /// </summary>
+        [SimField(SimFieldClass.TickScratch)]
+        readonly PlayerCommand[] _inFlightCommands =
+            new PlayerCommand[SimulationProtocol.MaxRollbackTicks];
+
         public OwnerPredictionController(uint stableSystemId)
         {
             if (stableSystemId == 0)
@@ -686,6 +706,13 @@ namespace Tarsiege
                 // did not assign to M5 (it scopes the call to "M3's replay arm"), and it is
                 // moot until a client composes an event log at all. REPORTED as owed to
                 // whichever bundle gives a predicting client committed-event ingress (D-6).
+                //
+                // ── ROW 6b / OQ-B13 (BUNDLE_PLAN §13): THE ANCHORED RE-RECORD ─────────────
+                // The harvest runs FIRST because Reset destroys what it reads. Everything
+                // after it is unchanged; see RerecordInFlight for why the snap survives its
+                // own reset.
+                int inFlight = HarvestInFlight(accepted);
+
                 RestoreAuthoritative(in correction);
 
                 // §C5 pairs the two resets and they must happen together: after a snap there is
@@ -696,6 +723,8 @@ namespace Tarsiege
                 _counters.ResetBranchCounter();
                 _hasPendingTick = false;
                 _snaps++;
+
+                RerecordInFlight(inFlight, in context);
             }
 
             // SERVER SPACE, both of them, and deliberately: the echo anchor is compared against
@@ -957,6 +986,147 @@ namespace Tarsiege
                 }
 
                 _history.Rewrite(tick, _motor.CaptureSimulationState());
+                _replayedTicks++;
+            }
+        }
+
+        // ── row 6b: the anchored re-record (OQ-B13, BUNDLE_PLAN §13) ─────────────────────
+
+        /// <summary>
+        /// <b>THE IN-FLIGHT SET: every retained command the authority has NOT yet accepted.</b>
+        /// Collected into <see cref="_inFlightCommands"/> in oldest→newest order and returned as
+        /// a count; nothing is allocated and the history is left untouched, because this runs
+        /// BEFORE <c>Reset</c> destroys the thing it is reading.
+        ///
+        /// <para><b>The membership rule is the addressing rule's complement.</b>
+        /// <see cref="TryResolveNewestAtOrBefore"/> answers "which entry does Q address"; this
+        /// answers "which entries are newer than Q", which is the same ≤ boundary read from the
+        /// other side. Sequences compare through <see cref="SequenceMath"/> and never through a
+        /// bare <c>&gt;</c> — they are 16-bit and they wrap, and a bare comparison here would
+        /// harvest a lap-old command as if it were in flight.</para>
+        ///
+        /// <para><b>Why the scan is newest-backward and STOPS at the first accepted entry.</b>
+        /// The history is contiguous and its sequences are non-decreasing (§C16's hold arm
+        /// repeats one, it never goes backwards), so the newest-most run of unaccepted commands
+        /// is exactly the prefix this walk collects; the first entry that is not newer than Q is
+        /// the last thing the server confirmed and everything below it is confirmed too. Stopping
+        /// there is also what makes the walk O(in-flight) rather than O(Count) on the tick path.</para>
+        ///
+        /// <para><b>The cap is the ROLLBACK CONTRACT, and it is a bound on honesty rather than a
+        /// tuning knob</b> (§13, "bounded honesty at depth"). At most
+        /// <see cref="SimulationProtocol.MaxRollbackTicks"/> commands are re-driven — the buffer's
+        /// own length — so a client whose acknowledgements have stalled for longer than the
+        /// rollback window re-anchors on the newest window it may legally re-run, and corrections
+        /// naming older sequences go on exhausting under their own code. That degradation is
+        /// OQ-4's ruled server-authoritative behaviour under sustained impairment, MEASURED
+        /// rather than masked. The steady-state gap is the measured acknowledgement lag (4-8
+        /// ticks, mode 7 — result doc §2), well inside the window.</para>
+        /// </summary>
+        int HarvestInFlight(ushort accepted)
+        {
+            int retained = _history.Count;
+            if (retained == 0) return 0;
+
+            int window = _inFlightCommands.Length;
+            int count = 0;
+            uint candidate = _history.NewestTick;
+
+            for (int i = 0; i < retained && count < window;
+                 i++, candidate = unchecked(candidate - 1u))
+            {
+                // A miss means the ring moved underneath this scan, which the contiguity
+                // invariant says cannot happen; stopping is the same answer TryResolve gives,
+                // and continuing past a hole could harvest an entry from a previous lap.
+                if (!_history.TryGetSlot(candidate, out PlayerCommand command, out _)) break;
+                if (!SequenceMath.IsNewer(command.Sequence, accepted)) break;
+                _inFlightCommands[count++] = command;
+            }
+
+            // Collected newest-first; re-driven oldest-first. The order is not cosmetic — the
+            // commands are a trajectory, and re-applying them out of order would re-simulate a
+            // sequence of inputs this owner never sent.
+            for (int head = 0, tail = count - 1; head < tail; head++, tail--)
+            {
+                PlayerCommand swap = _inFlightCommands[head];
+                _inFlightCommands[head] = _inFlightCommands[tail];
+                _inFlightCommands[tail] = swap;
+            }
+
+            return count;
+        }
+
+        /// <summary>
+        /// <b>RE-DRIVE THE IN-FLIGHT COMMANDS FROM THE ADOPTED WIRE STATE, AND RECORD WHAT THEY
+        /// PRODUCE.</b> Ruling OQ-B13 / BUNDLE_PLAN §13 design (A) — "the exhausted snap becomes
+        /// a rollback anchored at the wire state, using the machinery the non-snap arm already
+        /// lands".
+        ///
+        /// <para><b>The defect this exists to dissolve</b> (M6, <c>MULTIPLAYER_D3_B1_RESULT.md</c>
+        /// §2, quantified). Pairing the restore with <c>Reset</c> left the oldest retained
+        /// sequence equal to the newest authored, while Q trails authorship by the wire+apply lag
+        /// (4-8 ticks, never ≤ 0, n = 3 289). OQ-B1's unconditional 60 Hz stream then delivered
+        /// the next correction after ONE tick of regrowth, ≤-addressing found nothing, and the
+        /// snap reset the history again: a 60 Hz exhausted-snap loop at ~0 m that ONE hard snap
+        /// engaged permanently, on every measured condition including clean loopback. Retaining
+        /// the in-flight window across the reset makes the next correction resolve its own
+        /// sequence EXACTLY, so the ladder answers rung 0 unless the divergence is real. <b>The
+        /// loop dissolves by construction, not by tuning</b> — there is no new threshold here and
+        /// no rung was re-weighted.</para>
+        ///
+        /// <para><b>It is the SAME seam <see cref="Replay"/> uses</b>: <c>ApplyCommand</c> then
+        /// <c>BeginExternalTick / Tick(dt) × substeps / EndExternalTick</c>, the bracket
+        /// <c>PlayerMotorMovementActor</c> and <c>SimMovementSubstepSystem</c> drive between them.
+        /// §C15.1's "one integrator" is a claim about exactly this, and a second stepping path
+        /// would falsify it silently. It <c>Append</c>s rather than <c>Rewrite</c>s only because
+        /// the history it is writing into was just emptied — the command it records is the
+        /// HARVESTED one, so a re-record still never invents or revises a command, and the
+        /// sequence the next correction addresses rides in that command rather than in the key.
+        /// No <see cref="SimContext"/> is constructed for a re-driven tick (ruling OQ-B4), for
+        /// the reason <see cref="Replay"/> gives.</para>
+        ///
+        /// <para><b>THE KEYS END ONE TICK BEFORE THE TICK NOW EXECUTING, and that is plumbing
+        /// rather than taste.</b> The controller appends the outcome of tick T-1 at the top of
+        /// tick T (step 1) and stages tick T's own prediction at the bottom (step 4), so the very
+        /// next append will carry the key <c>T</c>. <see cref="OwnerPredictionHistory.Append"/> is
+        /// append-once-forward and THROWS on a gap or a repeat, so the re-records must land on
+        /// <c>T-count … T-1</c> for that next append to be contiguous. Ending them at <c>T</c>
+        /// instead would double-book the key step 4 is about to produce, and the history would
+        /// refuse it — loudly, but one tick later and somewhere else.</para>
+        ///
+        /// <para><b>What it deliberately does NOT touch.</b> The snap has already happened: the
+        /// counters, the <c>_snaps</c> tally, the branch-counter reset and the cleared
+        /// <c>_hasPendingTick</c> all stand, and <c>_lastRestoreTick</c> stays unset because a
+        /// snap's plan carries no restore tick (the OQ-7 argument at the eviction site is
+        /// unchanged, and M5's snap-arm eviction is still scoped out to D-6). The re-driven ticks
+        /// ARE counted in <see cref="ReplayedTickCount"/>, because the motor really re-ran them
+        /// and that count is what the D-3 matrix reads the replay cost off; leaving them out
+        /// would make the fix look free.</para>
+        /// </summary>
+        void RerecordInFlight(int count, in SimContext context)
+        {
+            if (count == 0) return;
+
+            float substepSeconds = (float)context.Time.SubstepSeconds;
+            int substeps = context.Time.SubstepsPerTick;
+            uint key = unchecked((uint)context.Time.Tick.Value - (uint)count);
+
+            for (int i = 0; i < count; i++, key = unchecked(key + 1u))
+            {
+                ApplyCommand(in _inFlightCommands[i]);
+
+                _motor.BeginExternalTick();
+                try
+                {
+                    for (int substep = 0; substep < substeps; substep++)
+                        _motor.Tick(substepSeconds);
+                }
+                finally
+                {
+                    _motor.EndExternalTick();
+                }
+
+                _history.Append(
+                    key, _inFlightCommands[i], _motor.CaptureSimulationState());
                 _replayedTicks++;
             }
         }

@@ -305,18 +305,27 @@ namespace Tarsiege.Tests.Simulation
 
         // ---------------------------------------------------------------- (iv) THE RUNGS
 
+        /// <summary>
+        /// §12(4). Not-found — even the oldest retained entry is newer than Q — is honest rung 1:
+        /// there is nothing to restore to, and the operator action is "grow the history", which
+        /// is why OQ-5 split this code from <c>RollbackDepthExceeded</c>.
+        ///
+        /// <para><b>ROW 6b (OQ-B13, §13) MOVED THE RETAINED-HISTORY FORM OF THIS PIN TO
+        /// PLAYMODE.</b> The rung is unchanged and the addressing arithmetic is unchanged — what
+        /// changed is what the snap arm DOES afterwards: it now harvests the in-flight commands
+        /// and re-drives them through <c>PlayerMotor.Tick</c>, which an edit-mode motor cannot do
+        /// (this file's own header measures why). The retained-history form, with the harvested
+        /// set and its sequences asserted entry by entry, is
+        /// <c>D3bExhaustedConvergenceTests.TheExhaustedSnapReplaysOnlyInFlightCommands</c> and
+        /// <c>.TheSeededHistoryResolvesTheNextSequenceExactly</c>. What is pinned HERE is the
+        /// unchanged half: an unresolvable Q answers rung 1 under its own code, in server tick
+        /// space, and escalates rather than stranding.</para>
+        /// </summary>
         [Test]
         public void ASequenceOlderThanEverythingRetainedIsRungOne()
         {
-            // §12(4). Not-found — even the oldest retained entry is newer than Q — is honest
-            // rung 1: there is nothing to restore to, and the operator action is "grow the
-            // history", which is why OQ-5 split this code from RollbackDepthExceeded.
             PlayerAvatar avatar = BuildOwner();
             OwnerPredictionController controller = Bind(avatar, Thresholds());
-
-            for (uint tick = 1u; tick <= 6u; tick++)
-                Predict(controller, avatar, tick, (ushort)(200 + tick),
-                        new Vector3(0f, 0f, tick));
 
             controller.EnqueueCorrection(
                 new OwnerCorrection(5030u, 100, StateAt(new Vector3(9f, 0f, 0f))));
@@ -335,7 +344,8 @@ namespace Tarsiege.Tests.Simulation
                 "with the server's own record of the same correction");
             Assert.That(controller.Counters.HardSnaps, Is.EqualTo(1L));
             Assert.That(controller.History.IsEmpty, Is.True,
-                "§C5 pairs the history reset with the snap");
+                "§C5 pairs the history reset with the snap — and with nothing in flight, §13's " +
+                "anchored re-record has nothing to put back");
         }
 
         [Test]
