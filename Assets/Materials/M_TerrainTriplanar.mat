@@ -111,7 +111,7 @@ Material:
     - _TriplanarScale: 0.008928572
     - _TriplanarSharpness: 5
     - _TriplanarSlopeEnd: 0.55
-    - _TriplanarSlopeStart: 0.25
+    - _TriplanarSlopeStart: 0.12
     - _TriplanarStrength: 1
     m_Colors:
     - _BaseColor: {r: 1, g: 1, b: 1, a: 1}

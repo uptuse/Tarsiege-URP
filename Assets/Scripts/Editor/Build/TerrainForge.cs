@@ -1,21 +1,28 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using UnityEditor;
 using UnityEngine;
 
 namespace Tarsiege.EditorBuild
 {
     /// <summary>
-    /// Generates the 4096x4096 m green-valley TerrainData (2049 heightmap, 1024
+    /// Generates the 4096x4096 m green-valley TerrainData (4097 heightmap, 1024
     /// alphamap), six splat layers with slope/height/curvature rules, and a rock
     /// scatter JSON for SceneForge. Deterministic: seed 1337.
     /// </summary>
     internal static class TerrainForge
     {
         const int Seed = 1337;
-        const int HRes = 2049;           // heightmap resolution
+        // Macro landforms deliberately remain on the proven 2 m grid. The finished
+        // TerrainData is twice as dense so a second, texture-aligned pass can express
+        // real 2-10 m surface forms without regenerating or eroding the whole map at a
+        // different scale.
+        const int MacroHRes = 2049;
+        const int HRes = 4097;           // finished heightmap resolution (1 m posts)
         const int ARes = 1024;           // alphamap resolution
         const int NLayers = 4;           // MUST stay 4 — see LayerDefs (single-pass terrain)
         const float Size = 4096f;        // meters
@@ -42,6 +49,14 @@ namespace Tarsiege.EditorBuild
         /// smoothness different), so running RepaintTerrainSurfaces silently reverted
         /// tuning. Both paths now read this table. Do not fork it again.
         /// </summary>
+        internal enum SurfaceFamily
+        {
+            BaseGround,
+            MacroVisual,
+            Cliff,
+            WornGround,
+        }
+
         internal readonly struct LayerDef
         {
             internal readonly string slug;
@@ -55,15 +70,20 @@ namespace Tarsiege.EditorBuild
             // at different tiles without colliding on Layer_{slug}.asset — e.g. the macro
             // layer reusing the base rock at 512 m. Null → the asset is named for the slug.
             internal readonly string assetKey;
+            internal readonly SurfaceFamily surfaceFamily;
+            internal readonly float maxSurfaceLift;
 
             internal LayerDef(string slug, float tile, Color fallback, Vector2 offset,
                               float normalScale, float smoothness, Vector4 remapMax,
+                              SurfaceFamily surfaceFamily, float maxSurfaceLift,
                               string assetKey = null)
             {
                 this.slug = slug; this.tile = tile; this.fallback = fallback;
                 this.offset = offset; this.normalScale = normalScale;
                 this.smoothness = smoothness; this.remapMax = remapMax;
                 this.assetKey = assetKey;
+                this.surfaceFamily = surfaceFamily;
+                this.maxSurfaceLift = maxSurfaceLift;
             }
 
             /// <summary>Unique per-layer asset/name — the slug unless an assetKey overrides it.</summary>
@@ -89,7 +109,8 @@ namespace Tarsiege.EditorBuild
             // Base cover. Green with embedded stone, so the displacement pass reads as
             // rock under moss rather than as lumpy grass.
             new LayerDef("rocky_terrain_02", 26f, new Color(0.34f, 0.42f, 0.26f),
-                new Vector2(7.3f, 13.7f), 1.18f, 0.07f, new Vector4(0.62f, 0.80f, 0.55f, 1f)),
+                new Vector2(7.3f, 13.7f), 1.18f, 0.07f, new Vector4(0.62f, 0.80f, 0.55f, 1f),
+                SurfaceFamily.BaseGround, 1.10f),
             // Macro. Rides everywhere the base cover lives; its whole job is to break the
             // detail layer's repeat at distance, which is why it is 512 m.
             //
@@ -101,6 +122,7 @@ namespace Tarsiege.EditorBuild
             // distinct TerrainLayer asset from the base's own Layer_rocky_terrain_02.
             new LayerDef("rocky_terrain_02", 512f, new Color(0.30f, 0.40f, 0.24f),
                 new Vector2(173f, 289f), 0.55f, 0.06f, new Vector4(0.55f, 0.72f, 0.48f, 1f),
+                SurfaceFamily.MacroVisual, 0f,
                 assetKey: "rocky_terrain_02_macro"),
             // Cliffs. The ONLY true vertical rock-face scan in the set — every Poly Haven
             // aerial_* source is shot top-down and smears on a vertical face even through
@@ -108,7 +130,8 @@ namespace Tarsiege.EditorBuild
             // and the one carrying the large displacement amplitude. Its 112 m tile is
             // load-bearing: _TriplanarScale is derived from it.
             new LayerDef("rock_face_03", 112f, new Color(0.25f, 0.24f, 0.24f),
-                new Vector2(41.9f, 17.1f), 1.35f, 0.15f, new Vector4(0.48f, 0.60f, 0.44f, 1f)),
+                new Vector2(41.9f, 17.1f), 1.35f, 0.15f, new Vector4(0.48f, 0.60f, 0.44f, 1f),
+                SurfaceFamily.Cliff, 62f),
             // Worn ground: valley path, scree and base aprons resolve here. Was
             // grass_path_2 — a pale dusty gravel that read as a milky, characterless wash
             // across every base apron. Swapped for aerial_rocks_04: a top-down capture of
@@ -123,7 +146,8 @@ namespace Tarsiege.EditorBuild
             // OPPOSITE case to the old 9 m grass gravel, whose features were fine — same
             // reasoning, inverted. Normals decisive, smoothness low: it is rock.
             new LayerDef("aerial_rocks_04", 90f, new Color(0.30f, 0.34f, 0.24f),
-                new Vector2(29.7f, 53.2f), 1.30f, 0.05f, new Vector4(0.70f, 0.80f, 0.58f, 1f)),
+                new Vector2(29.7f, 53.2f), 1.30f, 0.05f, new Vector4(0.70f, 0.80f, 0.58f, 1f),
+                SurfaceFamily.WornGround, 2.00f),
         };
 
         /// <summary>
@@ -132,6 +156,15 @@ namespace Tarsiege.EditorBuild
         /// and its RidgeLayers membership.
         /// </summary>
         internal const int RockLayer = 2;
+
+        /// <summary>
+        /// Diagnostic mode: paint the cliff scan over the entire map and drive the ground
+        /// from the cliff's own depth map, so the successful cliff treatment can be judged
+        /// on flat ground. Env-gated rather than a config edit because it destroys the
+        /// green palette by design — it is an experiment, not a look.
+        /// </summary>
+        internal static bool RockProof =>
+            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TARSIEGE_ROCK_PROOF"));
 
         /// <summary>
         /// Terrain edge length in metres. Exposed because the shader's parallax depth is
@@ -143,8 +176,77 @@ namespace Tarsiege.EditorBuild
         internal static int LayerCount => LayerDefs.Length;
         internal static string LayerSlug(int i) => LayerDefs[i].slug;
         internal static float LayerTile(int i) => LayerDefs[i].tile;
+        internal static LayerDef LayerDefinition(int i) => LayerDefs[i];
         /// <summary>Per-layer TerrainLayer asset name (distinct even when the slug repeats).</summary>
         internal static string LayerAssetName(int i) => LayerDefs[i].AssetName;
+
+        /// <summary>
+        /// Canonical description of every setting and source file that makes the approved
+        /// texture-driven microrelief. TerrainMicroreliefGuard fingerprints this string;
+        /// changing any physical layer, UV, source image, sampling rule, cap, or terrain
+        /// resolution invalidates approval before a forge can touch TerrainData.
+        /// </summary>
+        internal static string CurrentMicroreliefPolicyDescriptor()
+        {
+            var text = new StringBuilder(2048);
+            // The two base-ground layers intentionally share source maps. Hash each
+            // physical file once per policy evaluation so guard checks stay cheap while
+            // still detecting every byte-level source change.
+            var sourceHashes = new Dictionary<string, string>(StringComparer.Ordinal);
+            text.AppendLine("tarsiege-terrain-microrelief/v1");
+            text.AppendFormat(CultureInfo.InvariantCulture,
+                "terrain=macro:{0};height:{1};alpha:{2};size:{3:R};range:{4:R};seed:{5}\n",
+                MacroHRes, HRes, ARes, Size, Height, Seed);
+            text.AppendLine("exclusions=oriented-structure-footprints-v1;feather=4m");
+            // The proof repaints and reshapes the whole map, so it must move the
+            // fingerprint — otherwise an env var silently rewrites approved terrain.
+            text.AppendLine("rockProof=" + (RockProof ? "true" : "false"));
+            text.AppendLine(TerrainSurfaceForge.CurrentPolicyDescriptor());
+
+            for (int i = 0; i < LayerDefs.Length; i++)
+            {
+                LayerDef layer = LayerDefs[i];
+                text.AppendFormat(CultureInfo.InvariantCulture,
+                    "layer:{0};family:{1};slug:{2};asset:{3};tile:{4:R};offset:{5:R},{6:R};lift:{7:R}\n",
+                    i, layer.surfaceFamily, layer.slug, layer.AssetName, layer.tile,
+                    layer.offset.x, layer.offset.y, layer.maxSurfaceLift);
+                AppendSourceFingerprint(text, sourceHashes, layer.slug, "_diff.jpg", "_diff.png");
+                AppendSourceFingerprint(text, sourceHashes, layer.slug, "_nor.png", null);
+                AppendSourceFingerprint(text, sourceHashes, layer.slug, "_disp.png", null);
+            }
+            return text.ToString();
+        }
+
+        static void AppendSourceFingerprint(StringBuilder text,
+                                            Dictionary<string, string> sourceHashes,
+                                            string slug,
+                                            string preferredSuffix, string fallbackSuffix)
+        {
+            string path = TerrainTextures.Resolve(slug, preferredSuffix);
+            if (path == null && fallbackSuffix != null)
+                path = TerrainTextures.Resolve(slug, fallbackSuffix);
+            string hash = "missing";
+            if (path != null && !sourceHashes.TryGetValue(path, out hash))
+            {
+                hash = FileSha256(Forge.ToAbsolute(path));
+                sourceHashes.Add(path, hash);
+            }
+            text.Append("source:").Append(slug).Append(':').Append(preferredSuffix)
+                .Append(";path:").Append(path ?? "missing").Append(";sha256:")
+                .Append(hash)
+                .AppendLine();
+        }
+
+        static string FileSha256(string path)
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(File.ReadAllBytes(path));
+                var text = new StringBuilder(hash.Length * 2);
+                for (int i = 0; i < hash.Length; i++) text.Append(hash[i].ToString("x2"));
+                return text.ToString();
+            }
+        }
 
         /// <summary>
         /// Applies every non-texture setting for a layer. Shared by CreateLayers (fresh
@@ -171,6 +273,11 @@ namespace Tarsiege.EditorBuild
 
         internal static void Run()
         {
+            // This is intentionally first. A policy mismatch must abort before a new
+            // TerrainData asset, AO bake, or scatter file can overwrite the approved map.
+            TerrainMicroreliefGuard.RequireApprovedPolicy();
+            TerrainMicroreliefGuard.MarkGenerationStarted();
+
             var authoring = AssetDatabase.LoadAssetAtPath<EnvironmentAuthoringProfile>(
                 "Assets/Resources/Data/Presentation/EnvironmentAuthoring.asset");
             if (authoring != null && authoring.PrimaryRoute?.worldPoints?.Length >= 2)
@@ -179,9 +286,10 @@ namespace Tarsiege.EditorBuild
             InitPolyline();
 
             Debug.Log("[Forge] TerrainForge: building heightmap...");
-            float[,] heights = BuildHeightmap();
+            float[,] macroHeights = BuildHeightmap();
             Debug.Log("[Forge] TerrainForge: thermal erosion...");
-            ThermalErosion(heights, 30);
+            ThermalErosion(macroHeights, 30);
+            float[,] heights = UpsampleHeights(macroHeights, HRes);
 
             TerrainData td = CreateTerrainData();
             // Unity 6 clears TerrainData heights when newly-created TerrainLayer
@@ -202,18 +310,15 @@ namespace Tarsiege.EditorBuild
             // CliffRibbonForge.Sculpt (contour terraces, read as a quarry); both are
             // left in the repo and uncalled.
             Debug.Log("[Forge] TerrainForge: shaping surface from layer depth maps...");
-            var layerSpec = new (string slug, float tile)[LayerDefs.Length];
-            for (int i = 0; i < LayerDefs.Length; i++)
-                layerSpec[i] = (LayerDefs[i].slug, LayerDefs[i].tile);
             float[,] cavity = TerrainSurfaceForge.Run(
-                td, Size, splat, layerSpec, new[] { SiteA, SiteB });
+                td, Size, splat, LayerDefs, BuildReliefExclusions());
             heights = td.GetHeights(0, 0, HRes, HRes);
 
             Debug.Log("[Forge] TerrainForge: repainting splats over the new surface...");
             splat = PaintSplats(td, heights);
             // Vegetation gathers in the hollows the displacement just created; rock and
             // scree hold the ridges.
-            TerrainSurfaceForge.BiasSplat(splat, cavity, HRes);
+            TerrainSurfaceForge.BiasSplat(splat, cavity);
             td.SetAlphamaps(0, 0, splat);
 
             Debug.Log("[Forge] TerrainForge: baking terrain occlusion...");
@@ -234,6 +339,7 @@ namespace Tarsiege.EditorBuild
             // than in Pipeline.cs because PipelineSteps bypasses Pipeline entirely.
             Debug.Log("[Forge] TerrainForge: re-deriving terrain material...");
             MaterialForge.CreateTerrainTriplanar();
+            TerrainMicroreliefGuard.MarkGenerated();
         }
 
         // ----------------------------------------------------------------- noise
@@ -418,15 +524,15 @@ namespace Tarsiege.EditorBuild
 
         static float[,] BuildHeightmap()
         {
-            var h = new float[HRes, HRes];
+            var h = new float[MacroHRes, MacroHRes];
             float half = Size * 0.5f;
 
-            for (int iy = 0; iy < HRes; iy++)
+            for (int iy = 0; iy < MacroHRes; iy++)
             {
-                float z = iy / (float)(HRes - 1) * Size;
-                for (int ix = 0; ix < HRes; ix++)
+                float z = iy / (float)(MacroHRes - 1) * Size;
+                for (int ix = 0; ix < MacroHRes; ix++)
                 {
-                    float x = ix / (float)(HRes - 1) * Size;
+                    float x = ix / (float)(MacroHRes - 1) * Size;
 
                     // Domain-warped 5-octave FBM base (feature ~1200 m, warp +/-150 m).
                     float wx = x + (Fbm(x, z, 1200f, _offsWarpX) * 2f - 1f) * 150f;
@@ -467,14 +573,15 @@ namespace Tarsiege.EditorBuild
         {
             // Talus threshold: 0.6 slope over 2 m cells -> 1.2 m -> normalized by 600.
             const float talus = 1.2f / Height;
-            var delta = new float[HRes, HRes];
+            int res = h.GetLength(0);
+            var delta = new float[res, res];
 
             for (int it = 0; it < iterations; it++)
             {
                 Array.Clear(delta, 0, delta.Length);
-                for (int iy = 1; iy < HRes - 1; iy++)
+                for (int iy = 1; iy < res - 1; iy++)
                 {
-                    for (int ix = 1; ix < HRes - 1; ix++)
+                    for (int ix = 1; ix < res - 1; ix++)
                     {
                         float c = h[iy, ix];
                         // lowest 4-neighbor
@@ -495,9 +602,90 @@ namespace Tarsiege.EditorBuild
                         }
                     }
                 }
-                for (int iy = 0; iy < HRes; iy++)
-                    for (int ix = 0; ix < HRes; ix++)
+                for (int iy = 0; iy < res; iy++)
+                    for (int ix = 0; ix < res; ix++)
                         h[iy, ix] += delta[iy, ix];
+            }
+        }
+
+        /// <summary>
+        /// Resamples the proven 2 m macro terrain onto the 1 m surface grid. Sampling
+        /// exactly at every other destination post reproduces the source bit-for-bit;
+        /// the inserted posts are only interpolation, so increasing the TerrainData
+        /// resolution cannot redesign the valley or alter the erosion result.
+        /// </summary>
+        internal static float[,] UpsampleHeights(float[,] source, int destinationResolution)
+        {
+            int srcRes = source.GetLength(0);
+            if (source.GetLength(1) != srcRes)
+                throw new ArgumentException("Height source must be square.", nameof(source));
+            if (destinationResolution < 2)
+                throw new ArgumentOutOfRangeException(nameof(destinationResolution));
+
+            var result = new float[destinationResolution, destinationResolution];
+            float ratio = (srcRes - 1f) / (destinationResolution - 1f);
+            for (int z = 0; z < destinationResolution; z++)
+            {
+                float fz = z * ratio;
+                int z0 = Mathf.FloorToInt(fz);
+                int z1 = Mathf.Min(z0 + 1, srcRes - 1);
+                float tz = fz - z0;
+                for (int x = 0; x < destinationResolution; x++)
+                {
+                    float fx = x * ratio;
+                    int x0 = Mathf.FloorToInt(fx);
+                    int x1 = Mathf.Min(x0 + 1, srcRes - 1);
+                    float tx = fx - x0;
+                    float a = Mathf.Lerp(source[z0, x0], source[z0, x1], tx);
+                    float b = Mathf.Lerp(source[z1, x0], source[z1, x1], tx);
+                    result[z, x] = Mathf.Lerp(a, b, tz);
+                }
+            }
+            return result;
+        }
+
+        static TerrainSurfaceForge.ReliefExclusion[] BuildReliefExclusions()
+        {
+            var exclusions = new List<TerrainSurfaceForge.ReliefExclusion>();
+            AddBaseReliefExclusions(exclusions, SiteA, SiteB, true);
+            AddBaseReliefExclusions(exclusions, SiteB, SiteA, false);
+            return exclusions.ToArray();
+        }
+
+        static void AddBaseReliefExclusions(
+            List<TerrainSurfaceForge.ReliefExclusion> dst,
+            Vector2 site, Vector2 toward, bool alpha)
+        {
+            Vector2 forward = (toward - site).normalized;
+            Vector2 right = new Vector2(forward.y, -forward.x);
+
+            Vector2 At(float r, float f) => site + right * r + forward * f;
+            void Box(float r, float f, float halfR, float halfF) => dst.Add(
+                TerrainSurfaceForge.ReliefExclusion.Box(
+                    At(r, f), right, new Vector2(halfR, halfF), 4f));
+
+            // Shared 96x64 halls and the 76 m diameter foundation disc.
+            Box(0f, alpha ? 0f : 8f, 52f, 36f);
+            Box(0f, 0f, 40f, 40f);
+
+            if (alpha)
+            {
+                // Vehicle bay, inventory pads and their immediate spawn/door clearance.
+                Box(55f, -16f, 14f, 22f);
+                Box(-12f, -20f, 5f, 5f);
+                Box(12f, -20f, 5f, 5f);
+                Box(58f, -15f, 17f, 18f);
+                Box(0f, 76f, 12f, 18f); // main gate approach
+                dst.Add(TerrainSurfaceForge.ReliefExclusion.Ring(site, 91f, 99f, 4f));
+            }
+            else
+            {
+                // Beta's flanking bastions, rear spawns/inventory, and gate wall pair.
+                Box(-34f, -10f, 28f, 20f);
+                Box(34f, -10f, 28f, 20f);
+                Box(0f, 58f, 28f, 14f);
+                Box(0f, 46f, 7f, 7f);
+                Box(0f, -45f, 14f, 8f);
             }
         }
 
@@ -644,7 +832,8 @@ namespace Tarsiege.EditorBuild
         {
             int nLayers = LayerDefs.Length;
             var map = new float[ARes, ARes, NLayers];
-            float hScale = (HRes - 1) / (float)(ARes - 1);
+            int hres = heights.GetLength(0);
+            float hScale = (hres - 1) / (float)(ARes - 1);
 
             for (int iy = 0; iy < ARes; iy++)
             {
@@ -655,8 +844,8 @@ namespace Tarsiege.EditorBuild
                     float nx = ix / (float)(ARes - 1);
                     float x = nx * Size;
 
-                    int hy = Mathf.Clamp(Mathf.RoundToInt(iy * hScale), 1, HRes - 2);
-                    int hx = Mathf.Clamp(Mathf.RoundToInt(ix * hScale), 1, HRes - 2);
+                    int hy = Mathf.Clamp(Mathf.RoundToInt(iy * hScale), 1, hres - 2);
+                    int hx = Mathf.Clamp(Mathf.RoundToInt(ix * hScale), 1, hres - 2);
                     float hf = heights[hy, hx];
                     float slope = td.GetSteepness(nx, nz); // degrees
                     // Laplacian curvature: positive = concave (neighbors higher).
@@ -785,6 +974,16 @@ namespace Tarsiege.EditorBuild
                     }
                     for (int l = 0; l < NLayers; l++)
                         map[iy, ix, l] = w[l] / sum;
+
+                    if (RockProof)
+                    {
+                        // Diagnostic: the whole map wears the cliff scan. This answers one
+                        // question and only one — whether the cliff READ survives on ground
+                        // that is not vertical — so it deliberately discards the painted
+                        // geology rather than blending with it.
+                        for (int l = 0; l < NLayers; l++)
+                            map[iy, ix, l] = l == RockLayer ? 1f : 0f;
+                    }
                 }
             }
             td.SetAlphamaps(0, 0, map);

@@ -188,6 +188,52 @@ namespace Tarsiege.EditorBuild
                 pos = AlphaLocal(20f, -60f), lookAt = AlphaLocal(0f, -32f),
                 heightOffset = 0f, lookHeight = 6f, pov = PovMode.ThirdPerson,
             },
+
+            // --- texture-driven microrelief evidence -----------------------------
+            // Eye height, looking nearly level along the ground: the only framing
+            // that shows whether a rock in the terrain texture is actually a rock in
+            // the heightmap. A vista shot cannot answer that at any resolution — the
+            // relief in question is 1-2 m and reads only in raking near-field light.
+            // lookHeight sits BELOW the camera so the shot pitches down the surface
+            // rather than into the sky.
+            //
+            // relief_flatspot is the diagnosed failure coordinate: TerrainData varied
+            // 0.142 m over the 20 m around it while the renderer drew metres of rock.
+            ["relief_flatspot"] = new Bookmark
+            {
+                pos = new Vector2(928f, 930.8f), lookAt = new Vector2(968f, 962f),
+                heightOffset = 1.7f, lookHeight = 0.4f,
+            },
+            ["relief_plain"] = new Bookmark
+            {
+                pos = new Vector2(1420f, 1500f), lookAt = new Vector2(1480f, 1560f),
+                heightOffset = 1.7f, lookHeight = 0.4f,
+            },
+            ["relief_slope"] = new Bookmark
+            {
+                pos = new Vector2(1900f, 1980f), lookAt = new Vector2(1960f, 2040f),
+                heightOffset = 1.7f, lookHeight = 0.6f,
+            },
+            // Base yard: the traversal/snag check. Structures sit on excluded ground, so
+            // the yard must stay walkable while the ground beyond the wall must not be.
+            // Framed down the gate approach (+fwd, toward Beta) rather than out the door
+            // side: -fwd faces the plateau's own shadowed cliff, which renders as a black
+            // wall at any exposure and shows nothing about the ground.
+            ["relief_baseyard"] = new Bookmark
+            {
+                pos = AlphaLocal(0f, 110f), lookAt = AlphaLocal(0f, 210f),
+                heightOffset = 1.7f, lookHeight = 1.0f,
+            },
+            // The unambiguous one: knee height, pitched down at ground 9 m ahead, in open
+            // terrain the correlation pass scores highest. At this framing a raised stone
+            // has to show its own silhouette and cast its own shadow — a normal map or a
+            // parallax offset cannot fake either, so this shot separates real geometry
+            // from shading tricks by construction.
+            ["relief_closeup"] = new Bookmark
+            {
+                pos = new Vector2(1424f, 1504f), lookAt = new Vector2(1430f, 1511f),
+                heightOffset = 1.2f, lookHeight = -0.6f,
+            },
         };
 
         internal static void Run()

@@ -29,90 +29,151 @@ namespace Tarsiege.EditorBuild
     ///                            Tarsiege/TerrainTriplanar, so crevices read dark at
     ///                            no runtime cost.
     ///
-    /// Hard limit, unchanged: the heightmap has a point every 2 m. Nothing finer than
-    /// roughly 4 m can exist as shape here at any amplitude — that stays the normal
-    /// map's job.
+    /// The finished heightmap has a point every metre. Texture forms below roughly two
+    /// metres remain the normal map's job; everything this pass raises is real terrain
+    /// and therefore part of the collider.
     /// </summary>
     internal static class TerrainSurfaceForge
     {
-        /// <summary>
-        /// Peak GEOMETRY displacement per layer, in metres, indexed to
-        /// TerrainForge.LayerDefs: base ground / aerial macro / rock cliffs / worn path.
-        ///
-        /// This pass moves the heightmap, which IS the collider. It is not where
-        /// close-range detail belongs — that is the shader's per-pixel parallax, which
-        /// pops the texture's own features (stones, cracks, moss) without touching
-        /// geometry. The division of labour is deliberate: parallax makes the TEXTURE
-        /// pop, this pass shapes the TERRAIN, and the two are tuned independently.
-        ///
-        /// 2026-08-03 tuning history:
-        ///   {1.2, 2.0, 62, 2.5}  original — ground invisible, cliffs good.
-        ///   {62, 62, 62, 62}     diagnostic push — proved the mechanism, but the small
-        ///                        ground tiles (26 m base, 9 m path) quilted the whole
-        ///                        surface into aggressive mini-waves. Confirmed on foot:
-        ///                        too much terrain, not enough texture.
-        ///   {6, 12, 62, 3}       lowered amplitude — wrong lever. Shrinking the waves
-        ///                        kept their MACRO character (26-49 m swells), just
-        ///                        smaller. The complaint was scale, not height.
-        ///   {9,12,62,6}+FS 0.32  over-corrected: FeatureScale 0.32 put base features at
-        ///                        ~8 m, right at the 2 m-post floor where they resolve to
-        ///                        no information and come out FLATTER than coarser. "All
-        ///                        the height went away." The documented 13/31 m failure.
-        ///   {20,12,62,10}+FS0.65 ↓ here. Middle band: base features ~17 m — finer than
-        ///                        the 26-49 m waves, but well clear of the vanish-floor —
-        ///                        with amplitude back up so the relief is clearly there.
-        static readonly float[] LayerAmplitude = { 20f, 12f, 62f, 34f };
+        // The successful cliff treatment is intentionally frozen. Its world projection
+        // ignores TerrainLayer offsets, exactly like the triplanar shader, and it keeps
+        // the old 2 m mip choice even though the finished heightmap now has 1 m posts.
+        static readonly float[] CliffScaleRatios = { 1.0f, 0.42f, 1.9f };
+        static readonly float[] CliffScaleWeights = { 0.50f, 0.30f, 0.20f };
+        const float CliffReferenceSpacing = 2f;
+
+        // Ordinary-ground relief is Lipschitz-limited. 0.60 m/m (~31°) lets a 2 m
+        // boulder shoulder out of the ground within a 3-4 m run — steep enough to read
+        // as a real rock at player level — while still making a 34 m path spike
+        // structurally impossible and keeping every bump a ski ramp, never a wall.
+        // 0.95 m/m is 43.5 deg. The number is chosen against the shader, not by eye:
+        // triplanar rock now fades in from 0.12 (~28 deg), so ground shoulders at this
+        // slope sit well inside the band and get world-projected rock instead of the
+        // stretched planar sample. The proof ran 1.2 (50 deg) and every fold came out the
+        // same knife edge; backing off keeps the facets while leaving them skiable ramps.
+        const float MaxGroundGradientMetresPerMetre = 0.95f;
 
         /// <summary>
-        /// Displacement MODE per layer — the fix for "the technique makes mini-hills".
-        ///
-        /// TRUE = raise-only: the heightmap lifts ONLY where this material's depth rises
-        /// above its ground level (LiftBaseline). Rocks and artifacts protrude from flat
-        /// ground like a dropped mesh; the gaps between them stay at the base terrain
-        /// height. FALSE = centred: the old symmetric push, which digs the gaps DOWN as
-        /// much as it raises the rock — on flat ground that rolls the whole surface into
-        /// hills, but on a steep cliff the recesses read as craggy strata, so cliffs keep
-        /// it. Ground/rock layers raise; cliffs and the broad macro layer stay centred.
+        /// Amplitude of the cliff scan's forms when they shape ordinary ground. Well under
+        /// the proof's 6 m — that was a diagnostic, and at 6 m the map stopped being
+        /// skiable. This buys outcrop-scale rock while the base and worn layers keep
+        /// supplying the metre-scale variation on top.
         /// </summary>
-        static readonly bool[] RaiseOnly = { true, false, false, true };
+        const float CliffShapeLiftMetres = 6.0f;
+
+        // Hard ceiling on base+worn lift combined, metres. The per-layer maxSurfaceLift
+        // values already bound each source; this only stops the two from stacking past
+        // what the exclusion feathers and gradient limiter were tuned for.
+        // These caps have to clear CliffShapeLiftMetres or the cap silently becomes the
+        // amplitude — a 6 m shape clipped at 4 m is a 4 m shape with its tops sheared
+        // flat, which reads as mesas and would look like the dial did nothing.
+        const float MaxCombinedGroundLiftMetres = 6.5f;
+        const float MaxCombinedGroundCutMetres = 2.8f;
+
+        // ---- Rock proof (TARSIEGE_ROCK_PROOF). Amplitude and slope are picked from the
+        // shader, not from taste: TarsiegeSteepMask fades triplanar rock in over
+        // 1-normalY = 0.25..0.55, i.e. 41 deg to 63 deg. Ordinary ground tops out at
+        // atan(0.72) = 36 deg and therefore never qualifies, which is why it shades like
+        // a field however tall its bumps get. 1.2 m/m is atan -> 50 deg: inside the band.
+        const float ProofLiftMetres = 6f;
+        const float ProofGradientMetresPerMetre = 1.2f;
+
+        // Ground octaves. The cliff treatment reads as rock and the ground did not, and
+        // the reason was structural rather than a matter of tuning: cliffs sum THREE
+        // scales of the same depth map while ground sampled exactly one mip. One octave
+        // can only produce one feature size, which is precisely the "uniform rolling
+        // swells" look — every bump the same width, no small stones riding the big
+        // forms. These ratios mirror CliffScaleRatios (deliberately non-harmonic so the
+        // octaves cannot phase-lock into a visible grid) at ground proportions.
+        static readonly float[] GroundScaleRatios = { 1.0f, 0.43f, 2.1f };
+        static readonly float[] GroundScaleWeights = { 0.50f, 0.30f, 0.20f };
 
         /// <summary>
-        /// For raise-only layers, sampled depth at or below this is flat ground and
-        /// contributes no lift; above it the feature stands up. Higher = only the tallest
-        /// rock protrudes and more of the surface stays flat.
+        /// Where the blended source height stops cutting and starts raising. The pass
+        /// used to be raise-only, which meant every feature bulged UP from the macro
+        /// surface and nothing ever sat below it — so the ground had no hollows, and
+        /// without hollows there is no self-shadowing and rock reads as upholstery.
+        /// Cliffs have always been signed (their `- 0.5f` centring); this is the same
+        /// idea with the zero point biased so the ground still gains volume overall.
         /// </summary>
-        static readonly float[] LiftBaseline = { 0.45f, 0.5f, 0.5f, 0.42f };
+        const float GroundReliefCenter = 0.45f;
 
         /// <summary>
-        /// Multiplies the sampling scale PER LAYER, decoupling displacement wavelength
-        /// from the visual tile size. This is the fix for "displaced, but not so macro".
-        ///
-        /// The displacement reads the depth map at tile × ScaleRatios. For the 26 m base
-        /// that is 26/11/49 m — so one bump in the texture becomes a 26-49 m terrain
-        /// swell, which on flat ground reads as corrugation. The cliff layer WANTS that
-        /// (112 m tile → 50-100 m facets read as rock strata), but the ground does not.
-        ///
-        /// Shrinking the ground layers here samples the SAME depth map at ~8-15 m, so the
-        /// heightmap follows the texture's medium features — the parts worth elevating —
-        /// rather than tiling its overall shape into waves. Kept at 1.0 for cliffs (big
-        /// facets stay) and the 512 m macro layer (broad swells are not the problem).
-        ///
-        /// Hard floor: the heightmap has a 2 m post, so nothing finer than ~4 m survives
-        /// as geometry no matter how small this goes. Individual-stone pop is the
-        /// shader's per-pixel parallax, a separate pass; this only reaches down to the
-        /// coarse-clump scale the heightmap can actually hold.
-        static readonly float[] FeatureScale = { 0.50f, 1.0f, 1.0f, 0.25f };
-
-        /// <summary>Sample each layer at its own tile size plus two harmonics.</summary>
-        static readonly float[] ScaleRatios = { 1.0f, 0.42f, 1.9f };
-        static readonly float[] ScaleWeights = { 0.50f, 0.30f, 0.20f };
-
-        /// <summary>
-        /// Sites stay flat. Buildings are seated on the terrain by SceneForge afterwards,
-        /// and a plateau that undulates puts a base hall on a slope.
+        /// How deep the signed component may cut, as a fraction of a layer's lift. Cuts
+        /// are bounded well below raises: a dip is free speed to a skier, but a deep one
+        /// next to a structure is a trap, and the exclusions only protect the structure
+        /// itself.
         /// </summary>
-        const float SiteProtectRadius = 190f;
-        const float SiteProtectFeather = 90f;
+        const float GroundCutFraction = 0.45f;
+
+        // Keep the complete displacement shape. The former fine-minus-coarse pass then
+        // discarded everything below the 75th positive-residual percentile. In practice
+        // that left 86-87% of the visible ground on one macro plane and mapped the few
+        // surviving crests toward the same cap: exactly the uniformly extruded-rock look
+        // this pass exists to avoid. A robust 10th-99th remap removes only the source's
+        // arbitrary baseline and outliers while preserving the ordering of every height
+        // between them. The mild exponent keeps low ground quiet without quantising it.
+        const float GroundLowPercentile = 0.10f;
+        const float GroundHighPercentile = 0.99f;
+        const float GroundReliefExponent = 1.25f;
+
+        internal enum ReliefExclusionShape { Box, Ring }
+
+        internal readonly struct ReliefExclusion
+        {
+            internal readonly ReliefExclusionShape shape;
+            internal readonly Vector2 center;
+            internal readonly Vector2 right;
+            internal readonly Vector2 halfExtents;
+            internal readonly float innerRadius;
+            internal readonly float outerRadius;
+            internal readonly float feather;
+
+            ReliefExclusion(ReliefExclusionShape shape, Vector2 center, Vector2 right,
+                            Vector2 halfExtents, float innerRadius, float outerRadius,
+                            float feather)
+            {
+                this.shape = shape;
+                this.center = center;
+                this.right = right.sqrMagnitude > 0f ? right.normalized : Vector2.right;
+                this.halfExtents = halfExtents;
+                this.innerRadius = innerRadius;
+                this.outerRadius = outerRadius;
+                this.feather = Mathf.Max(0.001f, feather);
+            }
+
+            internal static ReliefExclusion Box(Vector2 center, Vector2 right,
+                                                 Vector2 halfExtents, float feather) =>
+                new ReliefExclusion(ReliefExclusionShape.Box, center, right,
+                    halfExtents, 0f, 0f, feather);
+
+            internal static ReliefExclusion Ring(Vector2 center, float innerRadius,
+                                                  float outerRadius, float feather) =>
+                new ReliefExclusion(ReliefExclusionShape.Ring, center, Vector2.right,
+                    Vector2.zero, innerRadius, outerRadius, feather);
+
+            /// <summary>0 on protected structure ground, 1 after the short feather.</summary>
+            internal float Weight(Vector2 world)
+            {
+                float distance;
+                if (shape == ReliefExclusionShape.Ring)
+                {
+                    float radius = Vector2.Distance(world, center);
+                    distance = radius < innerRadius ? innerRadius - radius
+                             : radius > outerRadius ? radius - outerRadius : 0f;
+                }
+                else
+                {
+                    Vector2 d = world - center;
+                    Vector2 forward = new Vector2(-right.y, right.x);
+                    float dx = Mathf.Max(0f, Mathf.Abs(Vector2.Dot(d, right)) - halfExtents.x);
+                    float dz = Mathf.Max(0f, Mathf.Abs(Vector2.Dot(d, forward)) - halfExtents.y);
+                    distance = Mathf.Sqrt(dx * dx + dz * dz);
+                }
+                float t = Mathf.Clamp01(distance / feather);
+                return t * t * (3f - 2f * t);
+            }
+        }
 
         // ---- Splat bias (grass into crevices).
         /// <summary>How far cavity may shift a layer's weight, 0-1.</summary>
@@ -131,6 +192,7 @@ namespace Tarsiege.EditorBuild
         // 10 m+, so 4 m/texel still resolves their contact ring; the darkening READ comes
         // from strength and reach below, not from texel count.
         const int AoResolution = 1024;
+        const int ContactAoResolution = 2048;
         const int AoDirections = 8;
         const int AoSteps = 12;
 
@@ -151,13 +213,50 @@ namespace Tarsiege.EditorBuild
         internal const string AoPath = "Assets/Settings/TarsiegeTerrainAO.png";
 
         /// <summary>
+        /// The algorithm half of TerrainForge.CurrentMicroreliefPolicyDescriptor. Keep
+        /// this machine-readable: changing one of these constants changes the approved
+        /// fingerprint and blocks both terrain forge and player build until the user
+        /// explicitly approves the new policy in the Editor.
+        /// </summary>
+        internal static string CurrentPolicyDescriptor() => string.Format(
+            System.Globalization.CultureInfo.InvariantCulture,
+            "surface=cliff-shaped-ground-v3;cliffShapeLift:" +
+                CliffShapeLiftMetres.ToString(
+                    "R", System.Globalization.CultureInfo.InvariantCulture) + ";" +
+            "low:{0:R};high:{1:R};exponent:{2:R};" +
+            "groundMipBias:-1;raiseOnly:false;splat:bilinear;gradient:{3:R};" +
+            "groundScales:" + string.Join(",", System.Array.ConvertAll(
+                GroundScaleRatios, r => r.ToString(
+                    "R", System.Globalization.CultureInfo.InvariantCulture))) + ";" +
+            "groundWeights:" + string.Join(",", System.Array.ConvertAll(
+                GroundScaleWeights, w => w.ToString(
+                    "R", System.Globalization.CultureInfo.InvariantCulture))) + ";" +
+            "groundCenter:" + GroundReliefCenter.ToString(
+                "R", System.Globalization.CultureInfo.InvariantCulture) + ";" +
+            "cutFraction:" + GroundCutFraction.ToString(
+                "R", System.Globalization.CultureInfo.InvariantCulture) + ";" +
+            "liftCap:" + MaxCombinedGroundLiftMetres.ToString(
+                "R", System.Globalization.CultureInfo.InvariantCulture) + ";" +
+            "cutCap:" + MaxCombinedGroundCutMetres.ToString(
+                "R", System.Globalization.CultureInfo.InvariantCulture) + ";" +
+            "cliff:centered-legacy-v1;cliffSpacing:{4:R};cliffScales:{5:R},{6:R},{7:R};" +
+            "cliffWeights:{8:R},{9:R},{10:R};parallax:cliff-only-v1;" +
+            "aoMacro:{11};aoContact:{12};aoReach:{13:R};aoStrength:{14:R};" +
+            "localRadii:2,4,8;localDirections:8;localStrength:0.35",
+            GroundLowPercentile, GroundHighPercentile, GroundReliefExponent,
+            MaxGroundGradientMetresPerMetre, CliffReferenceSpacing,
+            CliffScaleRatios[0], CliffScaleRatios[1], CliffScaleRatios[2],
+            CliffScaleWeights[0], CliffScaleWeights[1], CliffScaleWeights[2],
+            AoResolution, ContactAoResolution, AoReachMetres, AoStrength);
+
+        /// <summary>
         /// Displaces the heightmap from every layer's depth map and returns the cavity
         /// field of the result (positive = concave). Writes the heights back to
         /// <paramref name="td"/>.
         /// </summary>
         internal static float[,] Run(TerrainData td, float terrainSize, float[,,] splat,
-                                     (string slug, float tile)[] layers,
-                                     Vector2[] protectedSites)
+                                     TerrainForge.LayerDef[] layers,
+                                     ReliefExclusion[] exclusions)
         {
             int hres = td.heightmapResolution;
             float heightRange = td.size.y;
@@ -185,110 +284,310 @@ namespace Tarsiege.EditorBuild
             }
 
             float[,] heights = td.GetHeights(0, 0, hres, hres);
-            var original = (float[,])heights.Clone();
-
-            // Precompute mip level per layer per harmonic.
-            var levels = new int[layerCount][];
+            var groundLevels = new int[layerCount][];
+            var thresholdLow = new float[layerCount][];
+            var thresholdHigh = new float[layerCount][];
+            var cliffLevels = new int[layerCount][];
             for (int i = 0; i < layerCount; i++)
             {
                 if (pyramids[i] == null) continue;
-                levels[i] = new int[ScaleRatios.Length];
-                float featureScale = i < FeatureScale.Length ? FeatureScale[i] : 1f;
-                for (int s = 0; s < ScaleRatios.Length; s++)
-                    levels[i][s] = PickMip(pyramids[i].Count, baseSizes[i],
-                                           layers[i].tile * ScaleRatios[s] * featureScale, spacing);
+                if (layers[i].surfaceFamily == TerrainForge.SurfaceFamily.Cliff)
+                {
+                    cliffLevels[i] = new int[CliffScaleRatios.Length];
+                    for (int s = 0; s < CliffScaleRatios.Length; s++)
+                        cliffLevels[i][s] = PickMip(pyramids[i].Count, baseSizes[i],
+                            layers[i].tile * CliffScaleRatios[s], CliffReferenceSpacing);
+                    // Deliberately NO continue. The cliff scan now ALSO gets ground octaves,
+                    // because it supplies the big rock forms for ordinary ground — that is
+                    // the hybrid. The proof established that the cliff's shapes read as rock
+                    // on ground that is not vertical, while its 112 m tile has no texel
+                    // density underfoot. So the cliff drives SHAPE everywhere and the green
+                    // layers keep their own fine tiling for COLOUR.
+                }
+                if (layers[i].surfaceFamily == TerrainForge.SurfaceFamily.MacroVisual)
+                    continue;
+
+                groundLevels[i] = new int[GroundScaleRatios.Length];
+                thresholdLow[i] = new float[GroundScaleRatios.Length];
+                thresholdHigh[i] = new float[GroundScaleRatios.Length];
+                for (int s = 0; s < GroundScaleRatios.Length; s++)
+                {
+                    groundLevels[i][s] = PickGroundMip(pyramids[i].Count, baseSizes[i],
+                        layers[i].tile * GroundScaleRatios[s], spacing);
+                    GroundThresholds(pyramids[i][groundLevels[i][s]],
+                                     out thresholdLow[i][s], out thresholdHigh[i][s]);
+                }
             }
 
-            float biggest = 0f;
+            int baseIndex = FindFamily(layers, TerrainForge.SurfaceFamily.BaseGround);
+            int macroIndex = FindFamily(layers, TerrainForge.SurfaceFamily.MacroVisual);
+            int cliffIndex = FindFamily(layers, TerrainForge.SurfaceFamily.Cliff);
+            int wornIndex = FindFamily(layers, TerrainForge.SurfaceFamily.WornGround);
+
+            var detailLift = new float[hres, hres];
+            float biggestBase = 0f, biggestWorn = 0f;
             for (int z = 0; z < hres; z++)
             {
                 float wz = z * spacing;
                 for (int x = 0; x < hres; x++)
                 {
                     float wx = x * spacing;
-                    float protect = SiteProtection(wx, wz, protectedSites);
+                    Vector2 world = new Vector2(wx, wz);
+                    float protect = ExclusionWeight(world, exclusions);
                     if (protect <= 0.001f) continue;
 
-                    // Splat is a coarser grid than the heightmap; nearest is fine since
-                    // the alphamap is itself smooth.
-                    int az = Mathf.Clamp(Mathf.RoundToInt(z * (aRes - 1) / (float)(hres - 1)), 0, aRes - 1);
-                    int ax = Mathf.Clamp(Mathf.RoundToInt(x * (aRes - 1) / (float)(hres - 1)), 0, aRes - 1);
+                    float baseShare = baseIndex >= 0 ? SampleSplat(splat, baseIndex, wx / terrainSize, wz / terrainSize) : 0f;
+                    if (macroIndex >= 0)
+                        baseShare += SampleSplat(splat, macroIndex, wx / terrainSize, wz / terrainSize);
+                    float wornShare = wornIndex >= 0 ? SampleSplat(splat, wornIndex, wx / terrainSize, wz / terrainSize) : 0f;
 
-                    float push = 0f;
-                    for (int i = 0; i < layerCount; i++)
+                    float baseLift = 0f;
+                    if (baseIndex >= 0 && pyramids[baseIndex] != null && baseShare > 0.002f)
                     {
-                        if (pyramids[i] == null) continue;
-                        float share = splat[az, ax, i];
-                        if (share <= 0.002f) continue;
-
-                        float sum = 0f;
-                        float featureScale = i < FeatureScale.Length ? FeatureScale[i] : 1f;
-                        for (int s = 0; s < ScaleRatios.Length; s++)
-                        {
-                            float scale = layers[i].tile * ScaleRatios[s] * featureScale;
-                            int level = levels[i][s];
-                            sum += ScaleWeights[s] * SampleBilinear(
-                                pyramids[i][level], baseSizes[i] >> level, wx / scale, wz / scale);
-                        }
-                        // How sampled depth becomes displacement — see RaiseOnly.
-                        float disp;
-                        if (RaiseOnly[i])
-                        {
-                            // Lift ONLY where the material rises above its ground level, so
-                            // rock forms stand up and the gaps stay flat (the dropped-mesh
-                            // hack). LINEAR, not squared: squaring only lifted the very
-                            // peaks and left the rock reading flat (~3-5 m). Linear puts the
-                            // whole rock form up; the baseline still holds the gaps flat.
-                            float bl = LiftBaseline[i];
-                            disp = Mathf.Clamp01((sum - bl) / Mathf.Max(1e-3f, 1f - bl));
-                        }
-                        else
-                        {
-                            // Centred: symmetric in/out, for cliff faceting.
-                            disp = (sum - 0.5f) * 2f;
-                        }
-                        push += share * disp * LayerAmplitude[i];
+                        baseLift = baseShare * Signed(SampleGroundRelief(
+                            pyramids[baseIndex], baseSizes[baseIndex], layers[baseIndex],
+                            groundLevels[baseIndex],
+                            thresholdLow[baseIndex], thresholdHigh[baseIndex], world),
+                            layers[baseIndex].maxSurfaceLift);
+                        biggestBase = Mathf.Max(biggestBase, Mathf.Abs(baseLift));
                     }
 
-                    push *= protect;
-                    heights[z, x] = Mathf.Clamp01(heights[z, x] + push / heightRange);
-                    float moved = Mathf.Abs(push);
-                    if (moved > biggest) biggest = moved;
+                    float wornLift = 0f;
+                    if (wornIndex >= 0 && pyramids[wornIndex] != null && wornShare > 0.002f)
+                    {
+                        wornLift = wornShare * Signed(SampleGroundRelief(
+                            pyramids[wornIndex], baseSizes[wornIndex], layers[wornIndex],
+                            groundLevels[wornIndex],
+                            thresholdLow[wornIndex], thresholdHigh[wornIndex], world),
+                            layers[wornIndex].maxSurfaceLift);
+                        biggestWorn = Mathf.Max(biggestWorn, Mathf.Abs(wornLift));
+                    }
+                    // The hybrid's load-bearing term: the cliff scan's forms, at ground
+                    // amplitude, on ground that is painted green. Weighted by how much of
+                    // this point is ordinary ground so it hands over to the real 62 m
+                    // vertical-face push rather than adding to it on true cliffs.
+                    float shapeLift = 0f;
+                    if (cliffIndex >= 0 && pyramids[cliffIndex] != null &&
+                        groundLevels[cliffIndex] != null)
+                    {
+                        float groundShare = Mathf.Clamp01(baseShare + wornShare);
+                        if (groundShare > 0.002f)
+                            shapeLift = groundShare * Signed(SampleGroundRelief(
+                                pyramids[cliffIndex], baseSizes[cliffIndex], layers[cliffIndex],
+                                groundLevels[cliffIndex],
+                                thresholdLow[cliffIndex], thresholdHigh[cliffIndex], world),
+                                CliffShapeLiftMetres);
+                    }
+
+                    float liftCap = TerrainForge.RockProof
+                        ? ProofLiftMetres : MaxCombinedGroundLiftMetres;
+                    float cutCap = TerrainForge.RockProof
+                        ? ProofLiftMetres * GroundCutFraction : MaxCombinedGroundCutMetres;
+                    detailLift[z, x] = Mathf.Clamp(
+                        (baseLift + wornLift + shapeLift) * protect, -cutCap, liftCap);
+                }
+            }
+
+            LimitDetailGradient(detailLift, (TerrainForge.RockProof
+                ? ProofGradientMetresPerMetre
+                : MaxGroundGradientMetresPerMetre) * spacing);
+
+            float biggestCliff = 0f;
+            for (int z = 0; z < hres; z++)
+            {
+                float wz = z * spacing;
+                for (int x = 0; x < hres; x++)
+                {
+                    float wx = x * spacing;
+                    float cliffPush = 0f;
+                    if (!TerrainForge.RockProof &&
+                        cliffIndex >= 0 && pyramids[cliffIndex] != null)
+                    {
+                        float share = SampleSplat(splat, cliffIndex, wx / terrainSize, wz / terrainSize);
+                        if (share > 0.002f)
+                        {
+                            float sum = 0f;
+                            for (int s = 0; s < CliffScaleRatios.Length; s++)
+                            {
+                                float scale = layers[cliffIndex].tile * CliffScaleRatios[s];
+                                int level = cliffLevels[cliffIndex][s];
+                                sum += CliffScaleWeights[s] * SampleBilinear(
+                                    pyramids[cliffIndex][level], baseSizes[cliffIndex] >> level,
+                                    wx / scale, wz / scale);
+                            }
+                            cliffPush = share * (sum - 0.5f) * 2f * layers[cliffIndex].maxSurfaceLift;
+                            biggestCliff = Mathf.Max(biggestCliff, Mathf.Abs(cliffPush));
+                        }
+                    }
+                    heights[z, x] = Mathf.Clamp01(
+                        heights[z, x] + (detailLift[z, x] + cliffPush) / heightRange);
                 }
             }
 
             td.SetHeights(0, 0, heights);
             EditorUtility.SetDirty(td);
 
-            float[,] cavity = Cavity(heights, hres, heightRange, spacing);
+            float[,] cavity = Cavity(heights, hres, heightRange, spacing, aRes);
             Debug.Log(string.Format(
-                "[TerrainSurface] Displaced from {0}/{1} layer depth maps; largest move {2:F1} m.",
-                loaded, layerCount, biggest));
+                "[TerrainSurface] {0}/{1} depth maps. Ground <= {2:F2} m, worn <= {3:F2} m, cliff <= {4:F1} m.",
+                loaded, layerCount, biggestBase, biggestWorn, biggestCliff));
             return cavity;
+        }
+
+        static int FindFamily(TerrainForge.LayerDef[] layers, TerrainForge.SurfaceFamily family)
+        {
+            for (int i = 0; i < layers.Length; i++)
+                if (layers[i].surfaceFamily == family) return i;
+            return -1;
+        }
+
+        internal static Vector2 LayerUv(Vector2 world, TerrainForge.LayerDef layer) =>
+            LayerUvScaled(world, layer, layer.tile);
+
+        /// <summary>Layer UV at an arbitrary tile size — one octave's projection.</summary>
+        internal static Vector2 LayerUvScaled(Vector2 world, TerrainForge.LayerDef layer,
+                                              float scale) =>
+            new Vector2((world.x + layer.offset.x) / scale,
+                        (world.y + layer.offset.y) / scale);
+
+        /// <summary>
+        /// Signed, multi-octave ground displacement in -1..1. Each octave is normalised
+        /// against its OWN mip's percentiles before blending — a coarse mip has been box
+        /// filtered toward its mean, so sharing one octave's thresholds would flatten the
+        /// others to a whisper and undo the point of summing them.
+        /// </summary>
+        static float SampleGroundRelief(List<float[]> pyramid, int baseSize,
+                                        TerrainForge.LayerDef layer, int[] levels,
+                                        float[] low, float[] high, Vector2 world)
+        {
+            float blended = 0f;
+            for (int s = 0; s < GroundScaleRatios.Length; s++)
+            {
+                int level = levels[s];
+                Vector2 uv = LayerUvScaled(world, layer, layer.tile * GroundScaleRatios[s]);
+                float sample = SampleBilinear(pyramid[level], baseSize >> level, uv.x, uv.y);
+                blended += GroundScaleWeights[s] * GroundRelief(sample, low[s], high[s]);
+            }
+            return Mathf.Clamp((blended - GroundReliefCenter) /
+                               Mathf.Max(1e-4f, 1f - GroundReliefCenter), -1f, 1f);
+        }
+
+        /// <summary>
+        /// Applies a layer's amplitude to signed relief, with cuts held to a fraction of
+        /// raises. Returns metres.
+        /// </summary>
+        internal static float Signed(float signedRelief, float maxLift) =>
+            signedRelief >= 0f
+                ? signedRelief * maxLift
+                : signedRelief * maxLift * GroundCutFraction;
+
+        /// <summary>
+        /// Converts source displacement to raise-only terrain relief without losing the
+        /// source's relative heights. Values below the robust floor remain on the macro
+        /// terrain; intermediate stones all retain distinct heights; only true top-end
+        /// outliers reach one. Octave blending signs the RESULT of this — the per-octave
+        /// normalisation itself stays 0-1 so each scale contributes its full range.
+        /// </summary>
+        internal static float GroundRelief(float height, float low, float high)
+        {
+            float t = Mathf.Clamp01((height - low) / Mathf.Max(1e-5f, high - low));
+            return Mathf.Pow(t, GroundReliefExponent);
+        }
+
+        static void GroundThresholds(float[] map, out float low, out float high)
+        {
+            if (map == null || map.Length < 4)
+            {
+                low = 0f;
+                high = 1f;
+                return;
+            }
+            var ordered = (float[])map.Clone();
+            System.Array.Sort(ordered);
+            low = ordered[Mathf.Clamp(
+                Mathf.RoundToInt((ordered.Length - 1) * GroundLowPercentile),
+                0, ordered.Length - 1)];
+            high = ordered[Mathf.Clamp(
+                Mathf.RoundToInt((ordered.Length - 1) * GroundHighPercentile),
+                0, ordered.Length - 1)];
+            if (high <= low + 1e-5f) high = low + 1e-5f;
+        }
+
+        static float SampleSplat(float[,,] splat, int layer, float u, float v)
+        {
+            int height = splat.GetLength(0), width = splat.GetLength(1);
+            float fx = Mathf.Clamp01(u) * (width - 1);
+            float fy = Mathf.Clamp01(v) * (height - 1);
+            int x0 = Mathf.FloorToInt(fx), y0 = Mathf.FloorToInt(fy);
+            int x1 = Mathf.Min(x0 + 1, width - 1), y1 = Mathf.Min(y0 + 1, height - 1);
+            float tx = fx - x0, ty = fy - y0;
+            float a = Mathf.Lerp(splat[y0, x0, layer], splat[y0, x1, layer], tx);
+            float b = Mathf.Lerp(splat[y1, x0, layer], splat[y1, x1, layer], tx);
+            return Mathf.Lerp(a, b, ty);
+        }
+
+        static float ExclusionWeight(Vector2 world, ReliefExclusion[] exclusions)
+        {
+            if (exclusions == null) return 1f;
+            float weight = 1f;
+            for (int i = 0; i < exclusions.Length; i++)
+                weight = Mathf.Min(weight, exclusions[i].Weight(world));
+            return weight;
+        }
+
+        /// <summary>
+        /// Two directional relaxation passes impose an axis-aligned Lipschitz bound, so
+        /// no post-to-post step can exceed maxDelta in either direction. This is the
+        /// guard that keeps every feature a ski ramp rather than a wall the motor can
+        /// catch on; it now bounds cuts as well as raises, since the pass gained a
+        /// signed component and a sharp-edged pit snags exactly like a sharp-edged step.
+        /// </summary>
+        internal static void LimitDetailGradient(float[,] detail, float maxDelta)
+        {
+            int height = detail.GetLength(0), width = detail.GetLength(1);
+            for (int y = 0; y < height; y++)
+                for (int x = 0; x < width; x++)
+                {
+                    float value = detail[y, x];
+                    if (x > 0) value = Mathf.Min(value, detail[y, x - 1] + maxDelta);
+                    if (y > 0) value = Mathf.Min(value, detail[y - 1, x] + maxDelta);
+                    detail[y, x] = value;
+                }
+            for (int y = height - 1; y >= 0; y--)
+                for (int x = width - 1; x >= 0; x--)
+                {
+                    float value = detail[y, x];
+                    if (x + 1 < width) value = Mathf.Min(value, detail[y, x + 1] + maxDelta);
+                    if (y + 1 < height) value = Mathf.Min(value, detail[y + 1, x] + maxDelta);
+                    detail[y, x] = value;
+                }
         }
 
         /// <summary>
         /// Concavity of the surface: how far each point sits below the average of its
         /// neighbours, in metres, normalised to roughly 0-1. Positive means a hollow.
         /// </summary>
-        static float[,] Cavity(float[,] heights, int hres, float heightRange, float spacing)
+        static float[,] Cavity(float[,] heights, int hres, float heightRange, float spacing,
+                               int outputResolution)
         {
-            var cavity = new float[hres, hres];
-            // Widened stencil: a 1-sample cross only sees 2 m and would call the whole
-            // cliff flat. 3 samples reads dips a player can actually stand in.
-            const int R = 3;
+            var cavity = new float[outputResolution, outputResolution];
+            const int R = 3; // metres on the 1 m surface grid
             float norm = 1f / Mathf.Max(1f, R * spacing * 0.6f);
 
-            for (int z = 0; z < hres; z++)
+            for (int oz = 0; oz < outputResolution; oz++)
             {
+                int z = Mathf.Clamp(Mathf.RoundToInt(oz * (hres - 1) /
+                    (float)(outputResolution - 1)), 0, hres - 1);
                 int zm = Mathf.Max(0, z - R), zp = Mathf.Min(hres - 1, z + R);
-                for (int x = 0; x < hres; x++)
+                for (int ox = 0; ox < outputResolution; ox++)
                 {
+                    int x = Mathf.Clamp(Mathf.RoundToInt(ox * (hres - 1) /
+                        (float)(outputResolution - 1)), 0, hres - 1);
                     int xm = Mathf.Max(0, x - R), xp = Mathf.Min(hres - 1, x + R);
                     float around = (heights[zm, x] + heights[zp, x] +
                                     heights[z, xm] + heights[z, xp]) * 0.25f;
                     float delta = (around - heights[z, x]) * heightRange;
-                    cavity[z, x] = Mathf.Clamp(delta * norm, -1f, 1f);
+                    cavity[oz, ox] = Mathf.Clamp(delta * norm, -1f, 1f);
                 }
             }
             return cavity;
@@ -301,18 +600,18 @@ namespace Tarsiege.EditorBuild
         /// clears detailPrototypes and keeps a material meadow), so there are no detail
         /// instances to bias — doing it in the splat gets the same read for free.
         /// </summary>
-        internal static void BiasSplat(float[,,] splat, float[,] cavity, int hres)
+        internal static void BiasSplat(float[,,] splat, float[,] cavity)
         {
             int aRes = splat.GetLength(0);
             int layers = splat.GetLength(2);
+            if (cavity.GetLength(0) != aRes || cavity.GetLength(1) != aRes)
+                throw new System.ArgumentException("Cavity must match the alphamap resolution.");
 
             for (int az = 0; az < aRes; az++)
             {
-                int hz = Mathf.Clamp(Mathf.RoundToInt(az * (hres - 1) / (float)(aRes - 1)), 0, hres - 1);
                 for (int ax = 0; ax < aRes; ax++)
                 {
-                    int hx = Mathf.Clamp(Mathf.RoundToInt(ax * (hres - 1) / (float)(aRes - 1)), 0, hres - 1);
-                    float c = cavity[hz, hx];
+                    float c = cavity[az, ax];
                     if (Mathf.Abs(c) < 0.02f) continue;
 
                     float gain = 1f + SplatBiasStrength * c;
@@ -347,7 +646,10 @@ namespace Tarsiege.EditorBuild
             float spacing = terrainSize / (hres - 1);
             float[,] heights = td.GetHeights(0, 0, hres, hres);
 
-            var pixels = new Color32[AoResolution * AoResolution];
+            // Preserve the proven long-range horizon bake at 1024. Running that same
+            // O(res^2 * directions * steps) algorithm at 2048 previously exhausted the
+            // editor process; a separate bounded stencil supplies the missing local read.
+            var macroAo = new float[AoResolution * AoResolution];
             float stepMetres = AoReachMetres / AoSteps;
 
             for (int y = 0; y < AoResolution; y++)
@@ -378,14 +680,53 @@ namespace Tarsiege.EditorBuild
                         occlusion += highest / Mathf.Sqrt(1f + highest * highest);
                     }
                     occlusion /= AoDirections;
-
-                    float ao = Mathf.Clamp01(1f - occlusion * AoStrength);
-                    byte b = (byte)Mathf.RoundToInt(ao * 255f);
-                    pixels[y * AoResolution + x] = new Color32(b, b, b, 255);
+                    macroAo[y * AoResolution + x] = Mathf.Clamp01(1f - occlusion * AoStrength);
                 }
             }
 
-            var tex = new Texture2D(AoResolution, AoResolution, TextureFormat.RGBA32, false, true);
+            var pixels = new Color32[ContactAoResolution * ContactAoResolution];
+            int[] radii = { 2, 4, 8 };
+            const int localDirections = 8;
+            const float localStrength = 0.35f;
+            for (int y = 0; y < ContactAoResolution; y++)
+            {
+                float v = y / (float)(ContactAoResolution - 1);
+                float wz = v * terrainSize;
+                for (int x = 0; x < ContactAoResolution; x++)
+                {
+                    float u = x / (float)(ContactAoResolution - 1);
+                    float wx = u * terrainSize;
+                    float h0 = SampleHeight(heights, hres, spacing, wx, wz) * heightRange;
+                    float localOcclusion = 0f;
+
+                    for (int r = 0; r < radii.Length; r++)
+                    {
+                        float radius = radii[r];
+                        float around = 0f;
+                        for (int d = 0; d < localDirections; d++)
+                        {
+                            float angle = d * Mathf.PI * 2f / localDirections;
+                            around += SampleHeight(heights, hres, spacing,
+                                wx + Mathf.Cos(angle) * radius,
+                                wz + Mathf.Sin(angle) * radius) * heightRange;
+                        }
+                        around /= localDirections;
+                        // Symmetric neighbour averaging cancels a planar slope; only a
+                        // local hollow or the foot of raised texture geometry survives.
+                        float cavity = Mathf.Max(0f, around - h0);
+                        localOcclusion = Mathf.Max(localOcclusion,
+                            Mathf.Clamp01(cavity / Mathf.Max(0.10f, radius * 0.08f)));
+                    }
+
+                    float macro = SampleBilinearClamp(macroAo, AoResolution, u, v);
+                    float local = 1f - localOcclusion * localStrength;
+                    byte b = (byte)Mathf.RoundToInt(Mathf.Clamp01(macro * local) * 255f);
+                    pixels[y * ContactAoResolution + x] = new Color32(b, b, b, 255);
+                }
+            }
+
+            var tex = new Texture2D(ContactAoResolution, ContactAoResolution,
+                                    TextureFormat.RGBA32, false, true);
             tex.SetPixels32(pixels);
             tex.Apply();
             File.WriteAllBytes(Forge.ToAbsolute(AoPath), tex.EncodeToPNG());
@@ -398,31 +739,15 @@ namespace Tarsiege.EditorBuild
                 importer.textureType = TextureImporterType.SingleChannel;
                 importer.sRGBTexture = false;
                 importer.wrapMode = TextureWrapMode.Clamp;
-                importer.maxTextureSize = AoResolution;
+                importer.maxTextureSize = ContactAoResolution;
                 importer.SaveAndReimport();
             }
 
-            Debug.Log("[TerrainSurface] Baked occlusion -> " + AoPath);
+            Debug.Log("[TerrainSurface] Baked 1024 horizon + 2048 local contact occlusion -> " + AoPath);
             return AssetDatabase.LoadAssetAtPath<Texture2D>(AoPath);
         }
 
         // ------------------------------------------------------------------ helpers
-
-        /// <summary>1 away from bases, falling to 0 over the protected radius.</summary>
-        static float SiteProtection(float wx, float wz, Vector2[] sites)
-        {
-            if (sites == null) return 1f;
-            var p = new Vector2(wx, wz);
-            float weakest = 1f;
-            for (int i = 0; i < sites.Length; i++)
-            {
-                float d = Vector2.Distance(p, sites[i]);
-                float t = Mathf.InverseLerp(SiteProtectRadius,
-                                            SiteProtectRadius + SiteProtectFeather, d);
-                weakest = Mathf.Min(weakest, t * t * (3f - 2f * t));
-            }
-            return weakest;
-        }
 
         static float SampleHeight(float[,] h, int hres, float spacing, float wx, float wz)
         {
@@ -444,6 +769,19 @@ namespace Tarsiege.EditorBuild
             return mipCount - 1;
         }
 
+        /// <summary>
+        /// Ground uses the finest source mip the 1 m height grid can represent. PickMip
+        /// returns the first mip whose texel is already coarser than a terrain post, so
+        /// step back once: roughly two source texels per smallest physical form. This is
+        /// what retains the requested ~2 m stones instead of blurring them to 3-4 m.
+        /// </summary>
+        internal static int PickGroundMip(int mipCount, int baseSize, float scale,
+                                          float spacing) =>
+            Mathf.Max(0, PickMip(mipCount, baseSize, scale, spacing) - 1);
+
+        internal static int PickCliffMipForTests(int mipCount, int baseSize, float scale) =>
+            PickMip(mipCount, baseSize, scale, CliffReferenceSpacing);
+
         static float SampleBilinear(float[] map, int size, float u, float v)
         {
             float fx = u * size, fy = v * size;
@@ -451,6 +789,18 @@ namespace Tarsiege.EditorBuild
             float tx = fx - x0, ty = fy - y0;
             int x1 = Wrap(x0 + 1, size), y1 = Wrap(y0 + 1, size);
             x0 = Wrap(x0, size); y0 = Wrap(y0, size);
+            float a = Mathf.Lerp(map[y0 * size + x0], map[y0 * size + x1], tx);
+            float b = Mathf.Lerp(map[y1 * size + x0], map[y1 * size + x1], tx);
+            return Mathf.Lerp(a, b, ty);
+        }
+
+        static float SampleBilinearClamp(float[] map, int size, float u, float v)
+        {
+            float fx = Mathf.Clamp01(u) * (size - 1);
+            float fy = Mathf.Clamp01(v) * (size - 1);
+            int x0 = Mathf.FloorToInt(fx), y0 = Mathf.FloorToInt(fy);
+            int x1 = Mathf.Min(x0 + 1, size - 1), y1 = Mathf.Min(y0 + 1, size - 1);
+            float tx = fx - x0, ty = fy - y0;
             float a = Mathf.Lerp(map[y0 * size + x0], map[y0 * size + x1], tx);
             float b = Mathf.Lerp(map[y1 * size + x0], map[y1 * size + x1], tx);
             return Mathf.Lerp(a, b, ty);
