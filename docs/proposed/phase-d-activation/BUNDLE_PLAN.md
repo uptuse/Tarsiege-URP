@@ -841,3 +841,64 @@ tick-base latch guard, ONE unit, refusal seam intact. The §11 premise-gating pa
 this ruling's own load-bearing claims — the ≤ rule's convergence under holds/fills/mirror-beat —
 must be pinned by EditMode tests BEFORE the live wiring lands, so a falsified claim stops the unit
 rather than shipping inside it.
+
+---
+
+## 13. OQ-B13 — the absorbing exhausted-snap loop (M6's measured defect), RULED 2026-08-10
+
+**The finding (result doc §2, quantified):** rung 1 is an absorbing state. The snap arm pairs
+`RestoreAuthoritative` with `_history.Reset()` (§C5's pairing, `OwnerPredictionController.cs:695`);
+post-reset the oldest retained sequence is the newest authored; Q trails authorship by the
+wire+apply lag (measured 4–8 ticks, mode 7, never ≤ 0, n = 3,289 on clean-20 loopback); OQ-B1's
+unconditional 60 Hz stream delivers the next correction after ONE tick of regrowth. `≤`-addressing
+therefore finds nothing, rung 1 snaps, the snap resets — a 60 Hz exhausted-snap loop at ~0 m that
+one hard snap engages permanently. Every M6 condition including clean-20 ran inside it
+(applied/received 0.96–0.99, wholly `rollback_history_exhausted`); impairment *inverted* it
+(impaired-20: 0.12 — loss opens regrow gaps ≥ lag), which is the mechanism's own signature. M4b's
+connect burst was soft-only (no reset), so the latch was latent in the landed evidence, not absent.
+
+**Candidates weighed, two rejected with the hazard named:**
+
+- **(B) seed-only** — after reset, seed one entry at the adopted state carrying Q. REJECTED: the
+  next corrections (Q+1 … Q+lag) all resolve to the seed, whose state is the server's tick-T
+  state; at speed the comparison is stale by up to `lag` server ticks (~0.8 m/tick at ski speed),
+  manufacturing threshold corrections out of the fix itself.
+- **(C) post-reset addressing amnesty** — treat Q ≤ the adopted sequence as echo. REJECTED: it
+  widens rung 1's echo semantics (§12(4) anchors echo on `AuthoritativeTick`, deliberately), and
+  it answers None to corrections that may carry REAL divergence during the amnesty window —
+  a false-echo is the planner lying about having measured something.
+- **(A) anchored re-record — RULED.** The exhausted snap becomes a rollback anchored at the wire
+  state, using the machinery the non-snap arm already lands: BEFORE `Reset`, harvest the retained
+  in-flight `(command, sequence)` pairs with sequence > Q, newest-most `MaxRollbackTicks` of them
+  (COMPOSED off the const — the value does not move); `RestoreAuthoritative`; `Reset` (the §C5
+  pairing stands — branch grace resets, budget tallies survive); re-drive the harvested commands
+  through the SAME seam `Replay` uses (`ApplyCommand` → `BeginExternalTick`/`Tick ×substeps`/
+  `EndExternalTick`) and `Append` each re-record into the fresh history with its harvested
+  sequence under synthetic contiguous tick keys ending at the current client tick. The next
+  correction (Q+1) then resolves its own sequence EXACTLY, and the ladder answers rung 0 unless
+  divergence is real. The loop dissolves by construction, not by tuning.
+
+**Why (A) is expressible at zero atoms, and the refusal seam if it is not:** the harvest needs
+only `OldestTick`/`NewestTick` + `TryGetSlot` (command carries its own sequence) and the
+re-record needs only `Append` — all landed `OwnerPredictionHistory` API. The scratch buffer is a
+Runtime instance field sized by the const it composes. **If any part cannot be expressed without
+editing `Assets/Scripts/Simulation/**` or minting a const/enum/field, the executor STOPS and
+hands back with the finding — that is a design gap, not an implementation detail.**
+
+**Bounded honesty at depth:** when the gap Q→newest exceeds `MaxRollbackTicks`, only the newest
+window is re-recorded; corrections naming older sequences still exhaust and re-anchor. Under
+sustained ≥150 ms impairment that is OQ-4's ruled server-authoritative degradation, measured not
+masked. The steady-state gap is the measured lag (4–8), well inside 16.
+
+**Pre-pinned before wiring (the §11/§12 premise-gating pattern, retained):** the absorbing-state
+regression pin must FAIL against the pre-fix controller (C-B1 discrimination discipline) before
+the fix lands, in the same change.
+
+**Measurement:** rebuild players, re-run the matrix under the SAME frozen preregistration
+(`prereg_sha256` unchanged — the experiment is unchanged; the program is not) into
+`Artifacts/d-3-prediction-matrix-r2/`, new manifest, executable hash recorded; result document
+`docs/MULTIPLAYER_D3_B1_RESULT_R2.md`, §0's sentence verbatim first, with a header recording why
+an R2 exists. R1 stays frozen as the defect's record. The §6 soft-position pin is NOT re-opened by
+R2 (M6 recorded branch D3 with its caveat; a later bundle re-pins — unchanged).
+
+**Pre-declared atoms: 0.** Ledger row 6b carries the milestone.
