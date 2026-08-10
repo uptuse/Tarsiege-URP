@@ -25,11 +25,10 @@ namespace Tarsiege
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Bootstrap()
         {
-            var go = new GameObject("BES_ViewmodelWatcher");
-            go.hideFlags = HideFlags.HideInHierarchy;
-            DontDestroyOnLoad(go);
-            go.AddComponent<BESViewmodelWatcher>();
+            // SpinfusorBE is retired. Kept as a no-op for serialized compatibility.
         }
+
+        void Awake() => enabled = false;
 
         void Update()
         {

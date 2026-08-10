@@ -63,22 +63,10 @@ namespace Tarsiege.EditorBuild
 
         public static void Run()
         {
-            CleanLegacyAssets();
-            // Keep the legacy material/projectile generation below for the fired disc
-            // and backwards-compatible assets; the held weapon now comes from the
-            // canonical Blender-authored visual forge.
-            BuildMaterials();
-            BuildMeshes();
-            SpinfusorVisualForge.Run();
-            BuildAudio();
-            BuildProjectilePrefab();
-            BuildWeaponDef();
-            InjectViewmodel(ArmsPrefabPath, "ViewmodelSocket", "VM_" + ViewmodelId,
-                            new Vector3(0.26f, -0.28f, 0.42f), firstPerson: true);
-            InjectViewmodel(BodyPrefabPath, "WeaponSocket_R", "W3P_" + ViewmodelId,
-                            Vector3.zero, firstPerson: false);
-            AssetDatabase.SaveAssets();
-            Debug.Log("[BloodEagleForge] Blood Eagle Spinfusor forged.");
+            // SpinfusorBE is retired. Keep this entry point so old automation remains
+            // valid, but converge it on the one canonical AMK-48 disc launcher.
+            LockedGunForge.Run();
+            Debug.Log("[BloodEagleForge] SpinfusorBE retired; canonical Spinfusor refreshed.");
         }
 
         /// <summary>Removes assets from the pre-Resources layout of earlier runs.</summary>

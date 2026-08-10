@@ -8,26 +8,23 @@ namespace Tarsiege.Tests
     public class SpinfusorVisualPlayModeTests
     {
         [UnityTest]
-        public IEnumerator CanonicalVisuals_InstantiateEnableAndAnimateWithoutErrors()
+        public IEnumerator CanonicalVisual_InstantiatesAndEnablesWithoutErrors()
         {
-            LogAssert.ignoreFailingMessages = false;
-            foreach (string resource in new[]
-            {
-                "Weapons/Spinfusors/SpinfusorAlphaVisual",
-                "Weapons/Spinfusors/SpinfusorBloodEagleVisual"
-            })
-            {
-                var prefab = Resources.Load<GameObject>(resource);
-                Assert.IsNotNull(prefab, resource);
-                var instance = Object.Instantiate(prefab);
-                instance.SetActive(true);
-                yield return null;
-                yield return null;
-                Assert.IsNotNull(instance.GetComponent<LODGroup>(), resource);
-                Assert.IsNotNull(FindDeep(instance.transform, "MuzzleVisual"), resource);
-                Object.Destroy(instance);
-                yield return null;
-            }
+            var prefab = Resources.Load<GameObject>(
+                "Prefabs/Character/TerraformerArms_1P");
+            Assert.IsNotNull(prefab);
+            var instance = Object.Instantiate(prefab);
+            Transform spinfusor = FindDeep(instance.transform, "VM_gun_spinfusor");
+            Assert.IsNotNull(spinfusor);
+            spinfusor.gameObject.SetActive(true);
+            yield return null;
+            yield return null;
+            Assert.Greater(spinfusor.GetComponentsInChildren<Renderer>(true).Length, 0);
+            Assert.IsNotNull(FindDeep(spinfusor, "DiscProjectile"));
+            Assert.IsNotNull(FindDeep(spinfusor, "MuzzleVisual"));
+            Assert.IsNull(FindDeep(instance.transform, "VM_weapon_spinfusor_be"));
+            Object.Destroy(instance);
+            yield return null;
         }
 
         static Transform FindDeep(Transform root, string name)
