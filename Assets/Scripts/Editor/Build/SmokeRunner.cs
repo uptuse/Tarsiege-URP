@@ -380,6 +380,7 @@ namespace Tarsiege.EditorBuild
             }
             CastChain("Traversal", ArchitectureForge.TraversalMainLocal);
             CastChain("SideRoom", ArchitectureForge.TraversalSideLocal);
+            CastChain("CommandTower", ArchitectureForge.TowerTraversalLocal);
 
             // Shrike clearance through the 10×6 m vehicle door (wing collider 8.2 m).
             Vector3 door = bt.TransformPoint(ArchitectureForge.VehicleDoorLocal);
@@ -387,6 +388,48 @@ namespace Tarsiege.EditorBuild
                 ArchitectureForge.VehicleDoorClearHalfExtents, bt.rotation, mask,
                 QueryTriggerInteraction.Ignore);
             Check(!doorBlocked, "Shrike clearance box through the vehicle door");
+
+            // Reusable VehicleStation bay: authored as roof + two side walls with
+            // local +/-Z open. Verify both the prefab wiring and a widest-vehicle
+            // volume travelling completely through the live scene instance.
+            GameObject stationPrefab = Resources.Load<GameObject>(
+                TarsiegePaths.BasePrefabDir + "VehicleStation");
+            Check(stationPrefab != null, "VehicleStation prefab");
+            if (stationPrefab != null)
+            {
+                Check(stationPrefab.transform.Find("VehicleBay/Shell") != null,
+                    "VehicleStation drive-through bay shell");
+                Check(stationPrefab.transform.Find("VehicleBay/BayRoofCollider") != null &&
+                      stationPrefab.transform.Find("VehicleBay/BayWallLCollider") != null &&
+                      stationPrefab.transform.Find("VehicleBay/BayWallRCollider") != null,
+                    "VehicleStation bay roof + two side-wall collider contract");
+                Check(stationPrefab.transform.Find("SpawnAnchor") != null,
+                    "VehicleStation spawn anchor preserved");
+            }
+
+            var stations = UnityEngine.Object.FindObjectsByType<VehicleStation>(
+                FindObjectsInactive.Include);
+            Check(stations.Length >= 1, "VehicleStation scene instance");
+            foreach (VehicleStation station in stations)
+            {
+                Transform st = station.transform;
+                Vector3 start = st.TransformPoint(PrefabForge.VehicleBayTraverseStartLocal);
+                Vector3 end = st.TransformPoint(PrefabForge.VehicleBayTraverseEndLocal);
+                Vector3 delta = end - start;
+                bool startBlocked = Physics.CheckBox(start,
+                    PrefabForge.VehicleBayClearHalfExtents, st.rotation, mask,
+                    QueryTriggerInteraction.Ignore);
+                bool endBlocked = Physics.CheckBox(end,
+                    PrefabForge.VehicleBayClearHalfExtents, st.rotation, mask,
+                    QueryTriggerInteraction.Ignore);
+                bool pathBlocked = Physics.BoxCast(start,
+                    PrefabForge.VehicleBayClearHalfExtents, delta.normalized,
+                    out RaycastHit bayHit, st.rotation, delta.magnitude, mask,
+                    QueryTriggerInteraction.Ignore);
+                Check(!startBlocked && !endBlocked && !pathBlocked,
+                    "Open-ended widest-vehicle clearance through '" + station.name + "'" +
+                    (pathBlocked ? " (hit " + bayHit.collider.name + ")" : ""));
+            }
 
             // Generators actually sit inside the generator hall (local AABB).
             int gensInside = 0;

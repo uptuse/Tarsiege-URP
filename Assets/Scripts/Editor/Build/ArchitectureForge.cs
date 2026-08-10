@@ -66,6 +66,19 @@ namespace Tarsiege.EditorBuild
             new Vector3(-11f, 0.6f, -4f),
         };
 
+        // Roof approach -> command-tower doorway -> hollow lift volume -> observation
+        // ring -> open sky. The vertical legs deliberately pass through the 8 x 7 m
+        // landing aperture; SmokeRunner capsule-casts this chain after every forge.
+        internal static readonly Vector3[] TowerTraversalLocal =
+        {
+            new Vector3(0f, 26.6f, 4f),
+            new Vector3(0f, 26.6f, 9f),
+            new Vector3(0f, 26.6f, 14f),
+            new Vector3(0f, 27.0f, 18f),
+            new Vector3(0f, 35.0f, 18f),
+            new Vector3(0f, 42.6f, 18f),
+        };
+
         /// <summary>Vehicle-door center (sill level) in building-local space.</summary>
         internal static readonly Vector3 VehicleDoorLocal = new Vector3(0f, FloorTop, -32f);
 
@@ -132,7 +145,30 @@ namespace Tarsiege.EditorBuild
 
         struct BoxDef { public Vector3 center, size, euler; }
 
-        struct TrimBox { public Vector3 center, size; public bool interiorMat; }
+        enum SurfaceBucket { Exterior, Interior, TrimExterior, TrimInterior, Floor }
+
+        struct TrimBox
+        {
+            public Vector3 center, size, euler;
+            public bool interiorMat;
+        }
+
+        struct ChamferBoxDef
+        {
+            public Vector3 center, size, euler;
+            public float chamfer;
+            public SurfaceBucket bucket;
+            public bool collide;
+        }
+
+        struct TaperedDef
+        {
+            public Vector3 baseCenter, euler;
+            public Vector2 bottomSize, topSize;
+            public float height;
+            public SurfaceBucket bucket;
+            public bool collide;
+        }
 
         class BuildingPlan
         {
@@ -146,6 +182,8 @@ namespace Tarsiege.EditorBuild
             public List<LightSpec> lights = new List<LightSpec>();
             public List<AnchorSpec> anchors = new List<AnchorSpec>();
             public List<TrimBox> trims = new List<TrimBox>();
+            public List<ChamferBoxDef> chamfered = new List<ChamferBoxDef>();
+            public List<TaperedDef> tapered = new List<TaperedDef>();
             public List<BoxDef> interiorDeco = new List<BoxDef>();     // colliderless greeble
                                                                        // (pipes/ducts/conduit)
                                                                        // in the interior bucket
@@ -368,8 +406,50 @@ namespace Tarsiege.EditorBuild
                 extB.Box(Matrix4x4.TRS(d.center, Quaternion.Euler(d.euler), Vector3.one), d.size);
                 colliders.Add(d);
             }
+
+            MeshBuilder Bucket(SurfaceBucket bucket)
+            {
+                switch (bucket)
+                {
+                    case SurfaceBucket.Interior: return intB;
+                    case SurfaceBucket.TrimExterior: return trimExtB;
+                    case SurfaceBucket.TrimInterior: return trimIntB;
+                    case SurfaceBucket.Floor: return floorB;
+                    default: return extB;
+                }
+            }
+
+            foreach (ChamferBoxDef d in plan.chamfered)
+            {
+                Bucket(d.bucket).ChamferBox(
+                    Matrix4x4.TRS(d.center, Quaternion.Euler(d.euler), Vector3.one),
+                    d.size, d.chamfer);
+                if (d.collide)
+                    colliders.Add(new BoxDef { center = d.center, size = d.size, euler = d.euler });
+            }
+            foreach (TaperedDef d in plan.tapered)
+            {
+                Bucket(d.bucket).TrapezoidPrism(
+                    Matrix4x4.TRS(d.baseCenter, Quaternion.Euler(d.euler), Vector3.one),
+                    d.bottomSize, d.topSize, d.height);
+                if (d.collide)
+                {
+                    Vector2 footprint = new Vector2(
+                        Mathf.Max(d.bottomSize.x, d.topSize.x),
+                        Mathf.Max(d.bottomSize.y, d.topSize.y));
+                    Vector3 center = d.baseCenter + Quaternion.Euler(d.euler) *
+                        (Vector3.up * (d.height * 0.5f));
+                    colliders.Add(new BoxDef
+                    {
+                        center = center,
+                        size = new Vector3(footprint.x, d.height, footprint.y),
+                        euler = d.euler,
+                    });
+                }
+            }
             foreach (TrimBox t in plan.trims)
-                (t.interiorMat ? trimIntB : trimExtB).Box(t.center, t.size);
+                (t.interiorMat ? trimIntB : trimExtB).Box(
+                    Matrix4x4.TRS(t.center, Quaternion.Euler(t.euler), Vector3.one), t.size);
             foreach (BoxDef d in plan.interiorDeco) // greeble: render-only, no collider
                 intB.Box(Matrix4x4.TRS(d.center, Quaternion.Euler(d.euler), Vector3.one), d.size);
 
@@ -561,7 +641,10 @@ namespace Tarsiege.EditorBuild
             {
                 var go = new GameObject("ReflectionProbe");
                 go.transform.SetParent(root.transform, false);
-                go.transform.localPosition = new Vector3(0f, 10f, 0f);
+                // Raised/enlarged for the roof command tower while still enclosing the
+                // original hall and annex. OnAwake keeps the larger influence volume
+                // from changing the steady-state render cost.
+                go.transform.localPosition = new Vector3(0f, 18f, 0f);
                 var probe = go.AddComponent<ReflectionProbe>();
                 // OnAwake instead of EveryFrame: two 256px six-face probes were a
                 // permanent GPU tax during traversal. A refresh on scenario changes
@@ -570,7 +653,7 @@ namespace Tarsiege.EditorBuild
                 probe.refreshMode = UnityEngine.Rendering.ReflectionProbeRefreshMode.OnAwake;
                 probe.timeSlicingMode =
                     UnityEngine.Rendering.ReflectionProbeTimeSlicingMode.AllFacesAtOnce;
-                probe.size = new Vector3(120f, 40f, 120f);
+                probe.size = new Vector3(120f, 60f, 120f);
                 probe.resolution = 256;
                 probe.blendDistance = 8f;
                 probe.boxProjection = true;
@@ -712,6 +795,159 @@ namespace Tarsiege.EditorBuild
                 width = 8f,
             });
 
+            // ---- v5 exterior silhouette pass. Thin chamfered crowns sit directly
+            // on the structural roof slabs, so the existing walkable BoxColliders
+            // remain authoritative while the rendered outline loses its hard cube
+            // corners. Tapered corner armor and leaned doorway ribs create a broad /
+            // medium / small detail hierarchy without adding renderer children.
+            void Chamfer(Vector3 center, Vector3 size, float chamfer,
+                SurfaceBucket bucket = SurfaceBucket.Exterior, Vector3 euler = default,
+                bool collide = false)
+            {
+                p.chamfered.Add(new ChamferBoxDef
+                {
+                    center = center,
+                    size = size,
+                    euler = euler,
+                    chamfer = chamfer,
+                    bucket = bucket,
+                    collide = collide,
+                });
+            }
+
+            void Taper(Vector3 baseCenter, Vector2 bottom, Vector2 top, float height,
+                SurfaceBucket bucket = SurfaceBucket.Exterior, Vector3 euler = default,
+                bool collide = false)
+            {
+                p.tapered.Add(new TaperedDef
+                {
+                    baseCenter = baseCenter,
+                    bottomSize = bottom,
+                    topSize = top,
+                    height = height,
+                    euler = euler,
+                    bucket = bucket,
+                    collide = collide,
+                });
+            }
+
+            void Outline(Vector2[] points, float y, float thickness, bool interior = false)
+            {
+                for (int i = 0; i < points.Length; i++)
+                {
+                    Vector2 a = points[i];
+                    Vector2 b = points[(i + 1) % points.Length];
+                    Vector2 d = b - a;
+                    Quaternion q = Quaternion.LookRotation(new Vector3(d.x, 0f, d.y));
+                    p.trims.Add(new TrimBox
+                    {
+                        center = new Vector3((a.x + b.x) * 0.5f, y, (a.y + b.y) * 0.5f),
+                        size = new Vector3(thickness, thickness, d.magnitude),
+                        euler = q.eulerAngles,
+                        interiorMat = interior,
+                    });
+                }
+            }
+
+            Vector2[] mainCrown =
+            {
+                new Vector2(-44.4f, -8.8f), new Vector2(44.4f, -8.8f),
+                new Vector2(48.8f, -4.4f), new Vector2(48.8f, 28.4f),
+                new Vector2(44.4f, 32.8f), new Vector2(-44.4f, 32.8f),
+                new Vector2(-48.8f, 28.4f), new Vector2(-48.8f, -4.4f),
+            };
+            Vector2[] annexCrown =
+            {
+                new Vector2(-29.8f, -32.8f), new Vector2(29.8f, -32.8f),
+                new Vector2(32.8f, -29.8f), new Vector2(32.8f, -10.2f),
+                new Vector2(29.8f, -7.2f), new Vector2(-29.8f, -7.2f),
+                new Vector2(-32.8f, -10.2f), new Vector2(-32.8f, -29.8f),
+            };
+            Chamfer(new Vector3(0f, 26.25f, 12f), new Vector3(97.6f, 0.5f, 41.6f), 4.4f);
+            Chamfer(new Vector3(0f, 14.25f, -20f), new Vector3(65.6f, 0.5f, 25.6f), 3f);
+            Outline(mainCrown, 26.56f, 0.24f);
+            Outline(annexCrown, 14.56f, 0.22f);
+
+            foreach (float x in new[] { -47.8f, 47.8f })
+            {
+                foreach (float z in new[] { -5.2f, 29.2f })
+                {
+                    Taper(new Vector3(x, FloorTop, z), new Vector2(5.4f, 7.2f),
+                        new Vector2(2.8f, 4.2f), 7.2f);
+                    Taper(new Vector3(x, 19f, z), new Vector2(2.8f, 4.2f),
+                        new Vector2(5.2f, 7f), 7f);
+                }
+            }
+            foreach (float x in new[] { -31.5f, 31.5f })
+                Taper(new Vector3(x, FloorTop, -29.7f), new Vector2(4.4f, 5.4f),
+                    new Vector2(2.4f, 3.2f), 6.5f);
+
+            Chamfer(new Vector3(-18f, 7f, -32.55f), new Vector3(1.6f, 12f, 1.1f),
+                0.28f, euler: new Vector3(0f, 0f, -12f));
+            Chamfer(new Vector3(18f, 7f, -32.55f), new Vector3(1.6f, 12f, 1.1f),
+                0.28f, euler: new Vector3(0f, 0f, 12f));
+
+            // ---- v5 roof command tower. Two real octagonal wall rings retain a
+            // hollow interior. The lower front run has a full-size roof doorway; the
+            // upper ring has broad observation openings and no roof cap. Four floor
+            // slabs form the mid-level landing around an 8 x 7 m jetpack aperture.
+            const float TowerBaseY = 26f;
+            const float TowerMidY = 34f;
+            const float TowerTopY = 42f;
+            Vector2[] towerLower =
+            {
+                new Vector2(-8f, 9f), new Vector2(8f, 9f),
+                new Vector2(11f, 12f), new Vector2(11f, 24f),
+                new Vector2(8f, 27f), new Vector2(-8f, 27f),
+                new Vector2(-11f, 24f), new Vector2(-11f, 12f),
+            };
+            var towerDoor = W(towerLower[0].x, towerLower[0].y,
+                towerLower[1].x, towerLower[1].y, TowerMidY - TowerBaseY,
+                -0.43f, baseY: TowerBaseY);
+            towerDoor.openings.Add(new Opening(8f, 4f, 5f, 0.4f, true));
+            for (int i = 1; i < towerLower.Length; i++)
+            {
+                Vector2 a = towerLower[i];
+                Vector2 b = towerLower[(i + 1) % towerLower.Length];
+                W(a.x, a.y, b.x, b.y, TowerMidY - TowerBaseY, -0.43f,
+                    baseY: TowerBaseY);
+            }
+
+            Vector2[] towerUpper =
+            {
+                new Vector2(-6f, 11f), new Vector2(6f, 11f),
+                new Vector2(8f, 13f), new Vector2(8f, 23f),
+                new Vector2(6f, 25f), new Vector2(-6f, 25f),
+                new Vector2(-8f, 23f), new Vector2(-8f, 13f),
+            };
+            for (int i = 0; i < towerUpper.Length; i++)
+            {
+                Vector2 a = towerUpper[i];
+                Vector2 b = towerUpper[(i + 1) % towerUpper.Length];
+                var wall = W(a.x, a.y, b.x, b.y, TowerTopY - TowerMidY,
+                    -0.43f, baseY: TowerMidY);
+                float len = Vector2.Distance(a, b);
+                if (i % 2 == 0)
+                    wall.openings.Add(new Opening(len * 0.5f,
+                        i == 0 || i == 4 ? 6f : 5f, 4.8f, 1.2f, true));
+            }
+
+            // Observation-ring floor around the central 8 x 7 m aperture.
+            p.slabs.Add(new SlabSpec { rect = new Rect(-7.6f, 11.4f, 15.2f, 3.1f), topY = TowerMidY, thickness = 0.6f });
+            p.slabs.Add(new SlabSpec { rect = new Rect(-7.6f, 21.5f, 15.2f, 3.1f), topY = TowerMidY, thickness = 0.6f });
+            p.slabs.Add(new SlabSpec { rect = new Rect(-7.6f, 14.5f, 3.6f, 7f), topY = TowerMidY, thickness = 0.6f });
+            p.slabs.Add(new SlabSpec { rect = new Rect(4f, 14.5f, 3.6f, 7f), topY = TowerMidY, thickness = 0.6f });
+
+            Outline(towerLower, TowerMidY + 0.12f, 0.28f);
+            Outline(towerUpper, TowerTopY + 0.08f, 0.3f);
+            foreach (float x in new[] { -9.5f, 9.5f })
+            {
+                Taper(new Vector3(x, TowerBaseY, 11.5f), new Vector2(2.4f, 3.6f),
+                    new Vector2(1.2f, 2f), TowerMidY - TowerBaseY);
+                Taper(new Vector3(x, TowerBaseY, 24.5f), new Vector2(2.4f, 3.6f),
+                    new Vector2(1.2f, 2f), TowerMidY - TowerBaseY);
+            }
+
             // ---- parapets (1.2 m) with gaps where the ramps land.
             void Parapet(float cx, float cz, float sx, float sz, float topY)
             {
@@ -778,6 +1014,8 @@ namespace Tarsiege.EditorBuild
             p.rooms.Add(new RoomSpec { name = "WestDeck", rect = new Rect(-48f, -8f, 30f, 12f), floorY = 8.4f, ceilingY = 25.2f });
             p.rooms.Add(new RoomSpec { name = "Barracks", rect = new Rect(-47.6f, 4f, 21.6f, 27.6f), floorY = FloorTop, ceilingY = 25.2f });
             p.rooms.Add(new RoomSpec { name = "StorageWing", rect = new Rect(20f, 4f, 27.6f, 27.6f), floorY = FloorTop, ceilingY = 25.2f });
+            p.rooms.Add(new RoomSpec { name = "CommandTower", rect = new Rect(-10.6f, 9.4f, 21.2f, 17.2f), floorY = 26f, ceilingY = 33.4f });
+            p.rooms.Add(new RoomSpec { name = "ObservationRing", rect = new Rect(-7.6f, 11.4f, 15.2f, 13.2f), floorY = 34f, ceilingY = 42f });
 
             // ---- interior lighting budget (v3): 2 shadowed spots + 10 shadowless
             // points = 12 (MaxLightsPerBuilding). New rooms get one point each;

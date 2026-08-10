@@ -389,7 +389,7 @@ namespace Tarsiege.Tests
         }
 
         [UnityTest]
-        public IEnumerator JetpackPhaseFour_AllFourSkiInputsStayGroundCoupledAndFinite()
+        public IEnumerator JetpackPhaseFour_MediumSkiInputsStayGroundCoupledAndFinite()
         {
             BuildRamp(0f);
             var prefab = Resources.Load<GameObject>("Prefabs/Player/Player");
@@ -458,7 +458,7 @@ namespace Tarsiege.Tests
                 Assert.IsTrue(IsFinite(root.localRotation));
                 foreach (string corner in new[] { "UL", "UR", "LL", "LR" })
                 {
-                    Transform pivot = FindDeep(root, "JetPivot_" + corner);
+                    Transform pivot = FindDeep(root, "JetPivot_Medium_" + corner);
                     Assert.IsNotNull(pivot);
                     Assert.IsTrue(IsFinite(pivot.localPosition));
                     Assert.IsTrue(IsFinite(pivot.localRotation));
@@ -470,6 +470,64 @@ namespace Tarsiege.Tests
                 else if (input == Vector2.left)
                     CaptureJetpack(_player.transform,
                         "phase4_left_carve.png");
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator JetpackSkiLaunchAndMagneticReseatWorkAtSixFourTwoPods()
+        {
+            BuildRamp(0f);
+            var prefab = Resources.Load<GameObject>("Prefabs/Player/Player");
+            Assert.IsNotNull(prefab);
+            foreach (string tier in new[] { "Light", "Medium", "Heavy" })
+            {
+                _player = Object.Instantiate(prefab,
+                    new Vector3(0f, SurfaceY(0f, 0f) + 1f, 0f),
+                    Quaternion.identity);
+                _motor = _player.GetComponent<PlayerMotor>();
+                var probe = _player.GetComponent<GroundProbe>();
+                if (probe != null) probe.BindWorldQuery(new OfflineWorldQuery());
+                var relay = _player.GetComponent<PlayerInputRelay>();
+                if (relay != null) Object.Destroy(relay);
+                _motor.ApplyArmor(LoadArmor(tier));
+                var controller = _player.GetComponent<JetpackVisualController>();
+                var electricField = _player.GetComponentInChildren<JetpackSkiElectricField>(true);
+                Assert.IsNotNull(controller);
+                Assert.IsNotNull(electricField);
+                bool reseated = false;
+                controller.SkiReseated += () => reseated = true;
+
+                for (int frame = 0; frame < 45; frame++) yield return null;
+                Assert.IsTrue(_motor.Grounded, tier + " failed to settle.");
+                Assert.AreEqual(0, electricField.ActiveBoltCount,
+                    tier + " electricity appeared before rotor spin.");
+                _motor.skiHeld = true;
+                for (int frame = 0; frame < 60; frame++) yield return null;
+
+                Assert.AreEqual(2, controller.SkiRotorCount,
+                    tier + " must deploy exactly two ski rails.");
+                Assert.IsTrue(controller.SkiDeployed,
+                    tier + " ski platform did not finish deploying.");
+                Assert.Less(controller.SkiBoardCenter.y,
+                    _player.transform.position.y,
+                    tier + " ski platform must remain below the feet.");
+                Assert.IsTrue(controller.SkiSurfaceContact,
+                    tier + " ski suspension did not acquire the terrain.");
+                Assert.Greater(electricField.ActiveBoltCount, 0,
+                    tier + " ski electricity did not activate with rotor spin.");
+
+                _motor.skiHeld = false;
+                for (int frame = 0; frame < 75; frame++) yield return null;
+                Assert.That(controller.SkiDeployment01, Is.LessThan(0.001f),
+                    tier + " magnetic return did not exactly reseat.");
+                Assert.IsTrue(reseated,
+                    tier + " did not emit its hard-reseat completion event.");
+                Assert.AreEqual(0, electricField.ActiveBoltCount,
+                    tier + " electricity remained after magnetic reseat.");
+
+                Object.Destroy(_player);
+                _player = null;
+                yield return null;
             }
         }
 

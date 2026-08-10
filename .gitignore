@@ -83,6 +83,7 @@
 # no live prefab or scene references it — the forges that produced it are still
 # committed and can regenerate it.
 /Assets/_Archive/
+/Assets/_Archive.meta
 
 # ---- A byte-identical duplicate import (same md5 as …Reference_1.glb, 33.7 MB).
 # MeshyAzureXWingsReferencePreview.prefab binds the _1 GUID, so this copy is an

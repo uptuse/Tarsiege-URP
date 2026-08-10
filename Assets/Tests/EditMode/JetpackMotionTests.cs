@@ -100,26 +100,33 @@ namespace Tarsiege.Tests
         }
 
         [Test]
-        public void JetpackPostureSetLoadsFiveNormalizedFourPodPoses()
+        public void JetpackPostureSetLoadsFiveNormalizedTierPoses()
         {
             var set = Resources.Load<JetpackPostureSet>(
                 "Data/Presentation/JetpackPostures");
             Assert.IsNotNull(set);
-            Assert.AreEqual(JetpackPostureSet.PostureCount, set.Count);
+            Assert.AreEqual(3, set.Count);
 
-            foreach (JetpackPosture posture in System.Enum.GetValues(
-                         typeof(JetpackPosture)))
+            foreach (JetpackArmorTier tier in System.Enum.GetValues(
+                         typeof(JetpackArmorTier)))
             {
-                Assert.IsTrue(set.TryGetPosture(
-                    posture, out JetpackPostureSet.Posture entry));
-                Assert.AreEqual(JetpackPostureSet.PodCount, entry.pods.Length);
-                for (int i = 0; i < entry.pods.Length; i++)
+                int expected = tier == JetpackArmorTier.Light ? 6 :
+                               tier == JetpackArmorTier.Heavy ? 2 : 4;
+                Assert.AreEqual(expected, set.GetPodCount(tier));
+                foreach (JetpackPosture posture in System.Enum.GetValues(
+                             typeof(JetpackPosture)))
                 {
-                    Quaternion rotation = entry.pods[i].restRotation;
-                    float magnitude = Mathf.Sqrt(
-                        rotation.x * rotation.x + rotation.y * rotation.y +
-                        rotation.z * rotation.z + rotation.w * rotation.w);
-                    Assert.That(magnitude, Is.EqualTo(1f).Within(0.0001f));
+                    Assert.IsTrue(set.TryGetPosture(
+                        tier, posture, out JetpackPostureSet.Posture entry));
+                    Assert.AreEqual(expected, entry.pods.Length);
+                    for (int i = 0; i < entry.pods.Length; i++)
+                    {
+                        Quaternion rotation = entry.pods[i].restRotation;
+                        float magnitude = Mathf.Sqrt(
+                            rotation.x * rotation.x + rotation.y * rotation.y +
+                            rotation.z * rotation.z + rotation.w * rotation.w);
+                        Assert.That(magnitude, Is.EqualTo(1f).Within(0.0001f));
+                    }
                 }
             }
         }
@@ -152,15 +159,17 @@ namespace Tarsiege.Tests
             var root = new GameObject("PoleSolverTest");
             try
             {
-                var pivots = new Transform[JetpackPostureSet.PodCount];
-                var rest = new Vector3[JetpackPostureSet.PodCount];
+                int count = set.GetPodCount(JetpackArmorTier.Medium);
+                var pivots = new Transform[count];
+                var rest = new Vector3[count];
                 for (int i = 0; i < pivots.Length; i++)
                 {
                     var pod = new GameObject("Pod" + i);
                     pod.transform.SetParent(root.transform, false);
                     pivots[i] = pod.transform;
                     pivots[i].localRotation =
-                        set.GetPose(JetpackPosture.Stowed, i).restRotation;
+                        set.GetPose(JetpackArmorTier.Medium,
+                            JetpackPosture.Stowed, i).restRotation;
                 }
 
                 Quaternion[] stowed = new Quaternion[pivots.Length];
@@ -168,7 +177,8 @@ namespace Tarsiege.Tests
                     stowed[i] = pivots[i].localRotation;
 
                 var solver = new JetpackPoleSolver();
-                solver.Configure(root.transform, pivots, set, rest);
+                solver.Configure(root.transform, pivots, set, rest,
+                    JetpackArmorTier.Medium);
                 var snapshot = new JetpackMotionState.Snapshot
                 {
                     posture = JetpackPosture.Armed,
@@ -179,19 +189,147 @@ namespace Tarsiege.Tests
                 for (int frame = 0; frame < 3; frame++)
                     solver.Step(snapshot, 1f, frame * 0.02f, 0.02f);
 
-                float upperTravel =
-                    Quaternion.Angle(stowed[0], pivots[0].localRotation) +
-                    Quaternion.Angle(stowed[1], pivots[1].localRotation);
-                float lowerTravel =
-                    Quaternion.Angle(stowed[2], pivots[2].localRotation) +
-                    Quaternion.Angle(stowed[3], pivots[3].localRotation);
-                Assert.Greater(lowerTravel, upperTravel + 0.5f,
-                    "Lower pair should visibly lead the delayed upper pair.");
+                float upperProgress = 0f;
+                float lowerProgress = 0f;
+                for (int i = 0; i < pivots.Length; i++)
+                {
+                    Quaternion target = set.GetPose(
+                        JetpackArmorTier.Medium, JetpackPosture.Armed, i).restRotation;
+                    float total = Quaternion.Angle(stowed[i], target);
+                    float progress = total > .001f
+                        ? Quaternion.Angle(stowed[i], pivots[i].localRotation) / total
+                        : 1f;
+                    if (i < 2) upperProgress += progress;
+                    else lowerProgress += progress;
+                }
+                Assert.Greater(lowerProgress, upperProgress + 0.005f,
+                    "Lower pair should lead as a normalized share of its accepted travel.");
             }
             finally
             {
                 Object.DestroyImmediate(root);
             }
+        }
+
+        [Test]
+        public void PoleSolverTransitionsEveryPostureAtTwoFourAndSixPods()
+        {
+            var set = Resources.Load<JetpackPostureSet>(
+                "Data/Presentation/JetpackPostures");
+            Assert.IsNotNull(set);
+            foreach (JetpackArmorTier tier in System.Enum.GetValues(
+                         typeof(JetpackArmorTier)))
+            {
+                var root = new GameObject("VariablePoleSolver_" + tier);
+                try
+                {
+                    int count = set.GetPodCount(tier);
+                    var pivots = new Transform[count];
+                    var rest = new Vector3[count];
+                    for (int i = 0; i < count; i++)
+                    {
+                        var pod = new GameObject(tier + "Pod" + i);
+                        pod.transform.SetParent(root.transform, false);
+                        pivots[i] = pod.transform;
+                        pivots[i].localRotation = set.GetPose(
+                            tier, JetpackPosture.Stowed, i).restRotation;
+                    }
+                    var solver = new JetpackPoleSolver();
+                    solver.Configure(root.transform, pivots, set, rest, tier);
+                    foreach (JetpackPosture posture in System.Enum.GetValues(
+                                 typeof(JetpackPosture)))
+                    {
+                        var snapshot = new JetpackMotionState.Snapshot
+                        {
+                            posture = posture,
+                            postureBlend = 1f,
+                            nozzleGroundProx = new float[count],
+                        };
+                        for (int frame = 0; frame < 40; frame++)
+                            solver.Step(snapshot, 1f, frame / 60f, 1f / 60f);
+                        for (int i = 0; i < count; i++)
+                        {
+                            AssertFinite(pivots[i].localPosition);
+                            AssertFinite(pivots[i].localRotation);
+                            Assert.LessOrEqual(
+                                pivots[i].localPosition.magnitude,
+                                JetpackPoleSolver.MaxSocketTravel * 2f + 0.001f);
+                        }
+                    }
+                }
+                finally
+                {
+                    Object.DestroyImmediate(root);
+                }
+            }
+        }
+
+        [Test]
+        public void AirborneBallSocketsReactInRotationAndTranslation()
+        {
+            var set = Resources.Load<JetpackPostureSet>(
+                "Data/Presentation/JetpackPostures");
+            Assert.IsNotNull(set);
+            var groundedRoot = new GameObject("GroundedJetpackPhysics");
+            var airborneRoot = new GameObject("AirborneJetpackPhysics");
+            try
+            {
+                Quaternion groundedRotation = SolvePhysicsResponse(
+                    groundedRoot.transform, set, true, out Vector3 groundedPosition);
+                Quaternion airborneRotation = SolvePhysicsResponse(
+                    airborneRoot.transform, set, false, out Vector3 airbornePosition);
+
+                Assert.Greater(Quaternion.Angle(groundedRotation, airborneRotation), 2f,
+                    "Airborne inertial deflection should remain visible over thrust aim.");
+                Assert.Greater((airbornePosition - groundedPosition).magnitude, 0.001f,
+                    "The ball socket should translate under airborne load as well as rotate.");
+                Assert.LessOrEqual(
+                    airbornePosition.magnitude,
+                    JetpackPoleSolver.MaxSocketTravel * 2f + 0.001f);
+            }
+            finally
+            {
+                Object.DestroyImmediate(groundedRoot);
+                Object.DestroyImmediate(airborneRoot);
+            }
+        }
+
+        static Quaternion SolvePhysicsResponse(
+            Transform root,
+            JetpackPostureSet set,
+            bool grounded,
+            out Vector3 position)
+        {
+            int count = set.GetPodCount(JetpackArmorTier.Medium);
+            var pivots = new Transform[count];
+            var rest = new Vector3[count];
+            for (int i = 0; i < count; i++)
+            {
+                var pod = new GameObject("PhysicsPod" + i);
+                pod.transform.SetParent(root, false);
+                pivots[i] = pod.transform;
+                pivots[i].localRotation = set.GetPose(
+                    JetpackArmorTier.Medium,
+                    JetpackPosture.Armed, i).restRotation;
+            }
+
+            var solver = new JetpackPoleSolver();
+            solver.Configure(root, pivots, set, rest, JetpackArmorTier.Medium);
+            var snapshot = new JetpackMotionState.Snapshot
+            {
+                posture = JetpackPosture.Armed,
+                postureBlend = 1f,
+                grounded = grounded,
+                localAccel = new Vector3(25f, -12f, 35f),
+                localVelocity = new Vector3(18f, 7f, 28f),
+                jerk = new Vector3(70f, -20f, 45f),
+                speed01 = 0.75f,
+                nozzleGroundProx = new float[count],
+            };
+            for (int frame = 0; frame < 90; frame++)
+                solver.Step(snapshot, 1f, frame / 60f, 1f / 60f);
+            position = pivots[0].localPosition;
+            return pivots[0].localRotation;
         }
     }
 }

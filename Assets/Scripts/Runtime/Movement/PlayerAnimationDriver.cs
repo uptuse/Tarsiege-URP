@@ -8,10 +8,10 @@ namespace Tarsiege
     /// LateUpdate (after the Animator writes the pose). Degrades gracefully: with no
     /// character rigs present (fetch failed -> capsule body) every path no-ops.
     ///
-    /// 3P params: VelX, VelZ, Grounded, Jetting, AimPitch01, Shoot, Reload, Die.
+    /// 3P params: VelX, VelZ, Grounded, Jetting, Skiing, SkiSpeed01,
+    /// AimPitch01, Shoot, Reload, Die.
     /// 1P params: Speed, Grounded, Shoot, Reload.
-    /// While skiing the 3P Grounded param is forced false so the body holds the
-    /// airborne crouch pose (the "ski tuck"), with lean layered on top.
+    /// Skiing owns a dedicated low/high-speed crouch blend, with lean layered on top.
     /// </summary>
     public class PlayerAnimationDriver : MonoBehaviour
     {
@@ -39,6 +39,8 @@ namespace Tarsiege
         static readonly int HashVelZ = Animator.StringToHash("VelZ");
         static readonly int HashGrounded = Animator.StringToHash("Grounded");
         static readonly int HashJetting = Animator.StringToHash("Jetting");
+        static readonly int HashSkiing = Animator.StringToHash("Skiing");
+        static readonly int HashSkiSpeed = Animator.StringToHash("SkiSpeed01");
         static readonly int HashAimPitch = Animator.StringToHash("AimPitch01");
         static readonly int HashSpeed = Animator.StringToHash("Speed");
         static readonly int HashShoot = Animator.StringToHash("Shoot");
@@ -174,15 +176,17 @@ namespace Tarsiege
             Vector3 horizontal = new Vector3(v.x, 0f, v.z);
             bool skiing = _motor.Skiing;
             bool jetting = _motor.Jetting;
-            bool groundedPose = _motor.Grounded && !skiing;
 
             if (thirdPersonAnimator != null && thirdPersonAnimator.isActiveAndEnabled)
             {
                 Vector3 local = transform.InverseTransformDirection(horizontal);
                 thirdPersonAnimator.SetFloat(HashVelX, Mathf.Clamp(local.x, -10f, 10f));
                 thirdPersonAnimator.SetFloat(HashVelZ, Mathf.Clamp(local.z, -10f, 10f));
-                thirdPersonAnimator.SetBool(HashGrounded, groundedPose);
+                thirdPersonAnimator.SetBool(HashGrounded, _motor.Grounded);
                 thirdPersonAnimator.SetBool(HashJetting, jetting);
+                thirdPersonAnimator.SetBool(HashSkiing, skiing);
+                thirdPersonAnimator.SetFloat(
+                    HashSkiSpeed, Mathf.Clamp01(horizontal.magnitude / 40f));
                 thirdPersonAnimator.SetFloat(HashAimPitch, AimPitch01());
             }
 

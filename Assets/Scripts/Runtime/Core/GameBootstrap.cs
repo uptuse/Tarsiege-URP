@@ -67,6 +67,26 @@ namespace Tarsiege
 #endif
         }
 
+        void Update()
+        {
+            if (PlayStarted || !HoldForMenu) return;
+
+            // The menu owns HoldForMenu only while it is actually open. If its visual
+            // layer is dismissed/disabled without the normal hand-off, the old code
+            // leaves the world permanently gated: no local-player context, unlocked
+            // cursor, and therefore no movement. Repair that impossible state here.
+            // Network roles still start without an offline avatar; NGO remains the sole
+            // owner of spawning for those sessions.
+            var menu = MenuScreen.Instance;
+            if (menu != null && menu.IsOpen) return;
+
+#if UNITY_SERVER
+            BeginPlay(false);
+#else
+            BeginPlay(LaunchConfigProvider.Current.Role == LaunchRole.None);
+#endif
+        }
+
 
 
         /// <summary>

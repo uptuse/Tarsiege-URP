@@ -129,10 +129,6 @@ namespace Tarsiege.EditorBuild
             ReimportTexturePass();
 
             BuildMaterials();
-            // Canonical Blender-authored weapon prefabs must exist before the 1P/3P
-            // character prefabs embed them. This step is idempotent and only touches
-            // the Spinfusor Resources folder.
-            SpinfusorVisualForge.Run();
             AvatarMask mask = BuildUpperBodyMask();
             AnimatorController ac1p = Build1PController();
             AnimatorController ac3p = Build3PController(mask);
@@ -150,14 +146,92 @@ namespace Tarsiege.EditorBuild
 
             BuildArmsPrefab(ac1p, weapon1p, trooper);
             BuildBodyPrefab(ac3p, weapon3p, trooper);
-            SpinfusorVisualForge.InjectExistingCharacterPrefabs();
-            // Same reason, same place: the arms/body prefabs were just delete-recreated
-            // above, so the locked feel-test guns have to be re-injected here or they
-            // last exactly until the next character re-forge.
+            // The arms/body prefabs were just delete-recreated, so the locked models
+            // have to be re-injected here or they last exactly until the next forge.
             LockedGunForge.Run();
+            JetpackThrowAnimationForge.Run();
+
 
             AssetDatabase.SaveAssets();
             Debug.Log("[Forge] ForgeCharacter: materials, controllers and character prefabs built.");
+        }
+
+        /// <summary>
+        /// Adds the production ski blend to an already-forged 3P controller without
+        /// delete-recreating that controller. The targeted jetpack forge uses this so
+        /// its GUID, character prefab references and unrelated character assets remain
+        /// untouched. A later full ForgeCharacter rebuild produces the same state via
+        /// Build3PController below.
+        /// </summary>
+        internal static void PatchSkiAnimationController()
+        {
+            string path = AnimDir + "AC_Terraformer_3P.controller";
+            AnimatorController ac = AssetDatabase.LoadAssetAtPath<AnimatorController>(path);
+            if (ac == null)
+                throw new InvalidOperationException(
+                    "[Forge] Missing " + path + " — run ForgeCharacter first.");
+
+            if (!ac.parameters.Any(p => p.name == "Skiing"))
+                ac.AddParameter("Skiing", AnimatorControllerParameterType.Bool);
+            if (!ac.parameters.Any(p => p.name == "SkiSpeed01"))
+                ac.AddParameter("SkiSpeed01", AnimatorControllerParameterType.Float);
+
+            AnimatorStateMachine sm = ac.layers[0].stateMachine;
+            AnimatorState loco = FindState(sm, "Locomotion");
+            AnimatorState inAir = FindState(sm, "InAir");
+            AnimatorState land = FindState(sm, "Land");
+            AnimatorState ski = FindState(sm, "Ski");
+            if (loco == null || inAir == null || land == null)
+                throw new InvalidOperationException(
+                    "[Forge] 3P controller is missing Locomotion/InAir/Land states.");
+
+            if (ski == null)
+            {
+                ski = sm.AddState("Ski");
+                var skiTree = new BlendTree
+                {
+                    name = "SkiBlend",
+                    blendType = BlendTreeType.Simple1D,
+                    blendParameter = "SkiSpeed01",
+                    useAutomaticThresholds = false,
+                };
+                AssetDatabase.AddObjectToAsset(skiTree, ac);
+                skiTree.AddChild(LoadClip(CharacterPaths.TpClipDir, "Jump--InAir"), 0f);
+                skiTree.AddChild(
+                    LoadClip(CharacterPaths.TpClipDir, "Jump--InAir_Sprint"), 1f);
+                ski.motion = skiTree;
+
+                foreach (AnimatorState source in new[] { loco, inAir, land })
+                {
+                    AnimatorStateTransition toSki = source.AddTransition(ski);
+                    toSki.hasExitTime = false;
+                    toSki.duration = 0.12f;
+                    toSki.AddCondition(AnimatorConditionMode.If, 0f, "Skiing");
+                }
+
+                AnimatorStateTransition skiGround = ski.AddTransition(loco);
+                skiGround.hasExitTime = false;
+                skiGround.duration = 0.16f;
+                skiGround.AddCondition(AnimatorConditionMode.IfNot, 0f, "Skiing");
+                skiGround.AddCondition(AnimatorConditionMode.If, 0f, "Grounded");
+                AnimatorStateTransition skiAir = ski.AddTransition(inAir);
+                skiAir.hasExitTime = false;
+                skiAir.duration = 0.12f;
+                skiAir.AddCondition(AnimatorConditionMode.IfNot, 0f, "Skiing");
+                skiAir.AddCondition(AnimatorConditionMode.IfNot, 0f, "Grounded");
+            }
+
+            EditorUtility.SetDirty(ac);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+            Debug.Log("[Forge] Patched dedicated Ski blend into " + path + ".");
+        }
+
+        static AnimatorState FindState(AnimatorStateMachine machine, string stateName)
+        {
+            foreach (ChildAnimatorState child in machine.states)
+                if (child.state != null && child.state.name == stateName)
+                    return child.state;
+            return null;
         }
 
         // ============================================================== import fixes
@@ -788,7 +862,8 @@ namespace Tarsiege.EditorBuild
 
         /// <summary>
         /// 3P body: 8-way freeform locomotion over VelX/VelZ (+ sprint ring N/NE/NW),
-        /// InAir/Land on Grounded/Jetting, Die, and an upper-body Aim layer whose
+        /// dedicated low/high-speed Ski blend, InAir/Land on Grounded/Jetting, Die,
+        /// and an upper-body Aim layer whose
         /// default state samples the AimDownToUp sweep by normalized time (AimPitch01)
         /// with Shoot/Reload trigger overrides.
         /// </summary>
@@ -800,6 +875,8 @@ namespace Tarsiege.EditorBuild
             ac.AddParameter("VelZ", AnimatorControllerParameterType.Float);
             ac.AddParameter("Grounded", AnimatorControllerParameterType.Bool);
             ac.AddParameter("Jetting", AnimatorControllerParameterType.Bool);
+            ac.AddParameter("Skiing", AnimatorControllerParameterType.Bool);
+            ac.AddParameter("SkiSpeed01", AnimatorControllerParameterType.Float);
             ac.AddParameter("AimPitch01", AnimatorControllerParameterType.Float);
             ac.AddParameter("Shoot", AnimatorControllerParameterType.Trigger);
             ac.AddParameter("Reload", AnimatorControllerParameterType.Trigger);
@@ -831,6 +908,36 @@ namespace Tarsiege.EditorBuild
             inAir.motion = LoadClip(tp, "Jump--InAir");
             AnimatorState land = sm.AddState("Land");
             land.motion = LoadClip(tp, "Jump--LandToStand");
+
+            // Skiing is a grounded traversal pose, not generic falling. Blend the
+            // compact in-air silhouette into its more aggressive sprint variant as
+            // speed builds, then retain the procedural downhill/carve lean at runtime.
+            AnimatorState ski = ac.CreateBlendTreeInController(
+                "Ski", out BlendTree skiTree, 0);
+            skiTree.blendType = BlendTreeType.Simple1D;
+            skiTree.blendParameter = "SkiSpeed01";
+            skiTree.useAutomaticThresholds = false;
+            skiTree.AddChild(LoadClip(tp, "Jump--InAir"), 0f);
+            skiTree.AddChild(LoadClip(tp, "Jump--InAir_Sprint"), 1f);
+
+            foreach (AnimatorState source in new[] { loco, inAir, land })
+            {
+                AnimatorStateTransition toSki = source.AddTransition(ski);
+                toSki.hasExitTime = false;
+                toSki.duration = 0.12f;
+                toSki.AddCondition(AnimatorConditionMode.If, 0f, "Skiing");
+            }
+
+            AnimatorStateTransition skiGround = ski.AddTransition(loco);
+            skiGround.hasExitTime = false;
+            skiGround.duration = 0.16f;
+            skiGround.AddCondition(AnimatorConditionMode.IfNot, 0f, "Skiing");
+            skiGround.AddCondition(AnimatorConditionMode.If, 0f, "Grounded");
+            AnimatorStateTransition skiAir = ski.AddTransition(inAir);
+            skiAir.hasExitTime = false;
+            skiAir.duration = 0.12f;
+            skiAir.AddCondition(AnimatorConditionMode.IfNot, 0f, "Skiing");
+            skiAir.AddCondition(AnimatorConditionMode.IfNot, 0f, "Grounded");
 
             AnimatorStateTransition toAirG = loco.AddTransition(inAir);
             toAirG.hasExitTime = false;
@@ -918,70 +1025,30 @@ namespace Tarsiege.EditorBuild
                                     AnimatorController weapon1p, Avatar trooper)
         {
             var root = new GameObject("FirstPersonRig");
-            Transform gripHand = null;
-            Quaternion gripRotation = Quaternion.identity;
-            Animator armsAnimator = null;
             try
             {
-                var armsModel = AssetDatabase.LoadAssetAtPath<GameObject>(TrooperPaths.CharacterFbx);
-                if (armsModel != null)
+                foreach (BodyTier tier in BodyTiers)
                 {
-                    var arms = (GameObject)PrefabUtility.InstantiatePrefab(armsModel);
-                    arms.name = "Arms";
-                    arms.transform.SetParent(root.transform, false);
-                    var animator = arms.GetComponentInChildren<Animator>();
-                    if (animator == null) animator = arms.AddComponent<Animator>();
-                    animator.avatar = trooper;
-                    animator.runtimeAnimatorController = ac1p;
-                    animator.applyRootMotion = false;
-                    animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
-                    AssignTrooperMaterials(arms);
-
-                    int drawn = ArmsMeshForge.SliceInPlace(arms, "trooper_arms");
-                    if (drawn == 0)
-                        Debug.LogWarning("[Forge] ForgeCharacter: arm slice kept no geometry — " +
-                                         "1P rig animates but draws nothing.");
-
-                    AlignArmsToCamera(arms, animator);
-
-                    armsAnimator = animator;
-                    gripHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
-                    if (gripHand != null)
-                        gripRotation = CalibrateGripRotation(arms, animator, FirstPersonArmPose);
+                    var tierRoot = new GameObject("TIER_" + tier.Tier);
+                    tierRoot.transform.SetParent(root.transform, false);
+                    string fbx = tier.FbxPath;
+                    if (AssetDatabase.LoadAssetAtPath<GameObject>(fbx) == null)
+                        fbx = tier.Character == "Trooper"
+                            ? TrooperPaths.CharacterFbx
+                            : RobotPaths.Fbx(tier.Character);
+                    Avatar avatar = tier.Character == "Trooper"
+                        ? trooper
+                        : EnsureRobotImport(fbx);
+                    if (avatar == null)
+                    {
+                        fbx = TrooperPaths.CharacterFbx;
+                        avatar = trooper;
+                    }
+                    BuildArmsTier(tierRoot.transform, tier, fbx, avatar, ac1p, weapon1p);
+                    if (!Mathf.Approximately(tier.VisualScale, 1f))
+                        tierRoot.transform.localScale = Vector3.one * tier.VisualScale;
+                    tierRoot.SetActive(tier.Tier == "Medium");
                 }
-                else
-                {
-                    Debug.LogWarning("[Forge] ForgeCharacter: Trooper FBX missing — " +
-                                     "viewmodels only, no arms.");
-                }
-
-                // The socket rides the right hand, exactly as the 3P one does. The FP
-                // clips pose BOTH hands around a rifle on the centreline — right hand
-                // back at the trigger, left hand ~0.5 m out on a foregrip — so a socket
-                // pinned to the camera leaves the weapon hanging in space next to a pair
-                // of hands gripping nothing, and every run/land/jet animation slides the
-                // arms out from under it. Hanging it off the hand costs the hand-placed
-                // screen composition the old constants bought, and buys a weapon that
-                // stays in the grip through all of them.
-                var socket = new GameObject("ViewmodelSocket");
-                socket.transform.SetParent(gripHand != null ? gripHand : root.transform, false);
-                socket.transform.localRotation = gripRotation;
-
-                // Every viewmodel mounts at the grip, so their own origins do the
-                // placing — same contract as the 3P weapon socket.
-                AddModelViewmodel(socket, "VM_tf_weapon_a", CharacterPaths.WeaponA1P,
-                    active: true, muzzleLocal: new Vector3(0f, 0.05f, 0.8f),
-                    controller: weapon1p);
-                AddModelViewmodel(socket, "VM_tf_sniper_a", CharacterPaths.Sniper1P,
-                    active: false, muzzleLocal: new Vector3(0f, 0.05f, 1.0f));
-                AddCanonicalSpinfusor(socket, "VM_weapon_spinfusor",
-                    SpinfusorVisualForge.Variant.Alpha);
-                AddMeshViewmodel(socket, "VM_weapon_generic", "weapon_generic",
-                    Vector3.zero, new Vector3(0f, 0f, 0.55f));
-
-                if (armsAnimator != null)
-                    AddForegripIK(armsAnimator.gameObject, armsAnimator, socket.transform,
-                        FirstPersonArmPose);
 
                 foreach (var r in root.GetComponentsInChildren<Renderer>(true))
                     r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
@@ -992,6 +1059,47 @@ namespace Tarsiege.EditorBuild
             {
                 if (root != null) UnityEngine.Object.DestroyImmediate(root);
             }
+        }
+
+        static void BuildArmsTier(Transform tierRoot, BodyTier tier, string fbx, Avatar avatar,
+                                  AnimatorController ac1p, AnimatorController weapon1p)
+        {
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(fbx);
+            if (model == null) return;
+            var arms = (GameObject)PrefabUtility.InstantiatePrefab(model);
+            arms.name = "Arms";
+            arms.transform.SetParent(tierRoot, false);
+            var animator = arms.GetComponentInChildren<Animator>();
+            if (animator == null) animator = arms.AddComponent<Animator>();
+            animator.avatar = avatar;
+            animator.runtimeAnimatorController = ac1p;
+            animator.applyRootMotion = false;
+            animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+            if (tier.Character == "Trooper") AssignTrooperMaterials(arms);
+            else AssignRobotMaterials(arms, tier.Character, "Base");
+
+            int drawn = ArmsMeshForge.SliceInPlace(arms, animator,
+                "arms_" + tier.Tier.ToLowerInvariant());
+            if (drawn == 0)
+                Debug.LogWarning("[Forge] ForgeCharacter: " + tier.Tier +
+                                 " 1P arm slice kept no geometry.");
+            AlignArmsToCamera(arms, animator);
+
+            Transform rightHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
+            var socket = new GameObject("ViewmodelSocket");
+            socket.transform.SetParent(rightHand != null ? rightHand : arms.transform, false);
+            if (rightHand != null)
+                socket.transform.localRotation = CalibrateGripRotation(
+                    arms, animator, FirstPersonArmPose);
+
+            AddModelViewmodel(socket, "VM_tf_weapon_a", CharacterPaths.WeaponA1P,
+                active: true, muzzleLocal: new Vector3(0f, 0.05f, 0.8f), controller: weapon1p);
+            AddModelViewmodel(socket, "VM_tf_sniper_a", CharacterPaths.Sniper1P,
+                active: false, muzzleLocal: new Vector3(0f, 0.05f, 1.0f));
+            AddMeshViewmodel(socket, "VM_weapon_generic", "weapon_generic",
+                Vector3.zero, new Vector3(0f, 0f, 0.55f));
+            AddForegripIK(animator.gameObject, animator, socket.transform,
+                FirstPersonArmPose);
         }
 
         /// <summary>
@@ -1152,8 +1260,6 @@ namespace Tarsiege.EditorBuild
         static readonly Vector3 GripLocalPos = Vector3.zero;
 
         /// <summary>Foregrip target along the weapon, measured from the grip.</summary>
-        static readonly Vector3 ForegripLocalPos = new Vector3(0f, 0.04f, 0.32f);
-
         /// <summary>
         /// Pins the off hand to the weapon's foregrip with a two-bone IK chain
         /// (animation.rigging), on both the 3P body and the 1P arms.
@@ -1183,9 +1289,8 @@ namespace Tarsiege.EditorBuild
             Transform hand = animator.GetBoneTransform(HumanBodyBones.LeftHand) ??
                              FindDeep(rigged.transform, "hand_l");
 
-            var foregrip = new GameObject("Foregrip");
+            var foregrip = new GameObject("LeftHandIKTarget");
             foregrip.transform.SetParent(weaponSocket, false);
-            foregrip.transform.localPosition = ForegripLocalPos;
 
             if (upper == null || lower == null || hand == null)
             {
@@ -1212,7 +1317,7 @@ namespace Tarsiege.EditorBuild
             hint.transform.SetParent(rigGo.transform, false);
             data.hint = hint.transform;
             data.targetPositionWeight = 1f;
-            data.targetRotationWeight = 0f;
+            data.targetRotationWeight = 1f;
             data.hintWeight = 1f;
             ik.data = data;
 
@@ -1324,12 +1429,11 @@ namespace Tarsiege.EditorBuild
                     controller: weapon3p);
                 AddModelViewmodel(socket, "W3P_tf_sniper_a", CharacterPaths.Sniper3P,
                     active: false, muzzleLocal: new Vector3(0f, 0.05f, 1.0f));
-                AddCanonicalSpinfusor(socket, "W3P_weapon_spinfusor",
-                    SpinfusorVisualForge.Variant.Alpha);
                 AddMeshViewmodel(socket, "W3P_weapon_generic", "weapon_generic",
                     Vector3.zero, new Vector3(0f, 0f, 0.55f));
 
-                AddForegripIK(body, animator, socket.transform, ThirdPersonArmPose);
+                AddForegripIK(animator.gameObject, animator, socket.transform,
+                    ThirdPersonArmPose);
         }
 
         /// <summary>

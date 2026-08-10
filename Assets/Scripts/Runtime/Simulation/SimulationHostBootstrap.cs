@@ -1384,12 +1384,19 @@ namespace Tarsiege
 
                 BindPackLifecycle(entity, avatar);
                 BindHealthIdentity(entity, avatar.health);
+                // Offline avatars have no transport command producer. Registering them
+                // with the network command applier makes its missing-command policy write
+                // neutral external input every tick. That steals the local avatar from
+                // PlayerInputRelay: WASD and mouse look are ignored, while event-driven
+                // jump and weapon switching still appear to work.
+                //
+                // The serial host still owns movement and gameplay stepping. Local players
+                // feed those actors from PlayerAvatar.Update; bots feed them through
+                // BotIntent.SetExternalInput. Only network-owned avatars belong in the
+                // command applier.
                 if (!_actors.Add(entity, avatar.motor))
                     throw new InvalidOperationException(
                         "An offline motor could not be registered with the serial host.");
-                if (!_applier.Register(entity, avatar))
-                    throw new InvalidOperationException(
-                        "An offline avatar could not be routed by stable entity ID.");
                 if (!_gameplayActors.Register(entity, avatar))
                     throw new InvalidOperationException(
                         "An offline avatar could not register its gameplay systems.");

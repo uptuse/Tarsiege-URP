@@ -1,10 +1,34 @@
+using System;
 using UnityEngine;
 using UnityEngine.Rendering;
 
 namespace Tarsiege
 {
+    [Serializable]
+    public sealed class JetpackRigBinding
+    {
+        public JetpackArmorTier tier;
+        public Transform rigRoot;
+        public Transform[] podPivots = new Transform[0];
+        public Transform[] nozzleTransforms = new Transform[0];
+        public Transform[] skiElements = new Transform[0];
+        public Transform[] retractableTips = new Transform[0];
+        public ParticleSystem[] smokeParticles = new ParticleSystem[0];
+        public ParticleSystem[] heatParticles = new ParticleSystem[0];
+        public ParticleSystem[] groundWashParticles = new ParticleSystem[0];
+        public RibbonTrail[] ribbons = new RibbonTrail[0];
+        public RibbonTrail[] wingtipVortices = new RibbonTrail[0];
+        public Renderer[] teamPaint = new Renderer[0];
+        public Renderer[] teamAccents = new Renderer[0];
+        public Renderer[] nozzleGlows = new Renderer[0];
+        public Transform[] actuatorAnchors = new Transform[0];
+        public Transform[] actuatorAttaches = new Transform[0];
+        public Transform[] actuatorBarrels = new Transform[0];
+        public Transform[] actuatorPistons = new Transform[0];
+    }
+
     /// <summary>
-    /// Drives the four integrated X-jet vanes from the real movement state.
+    /// Drives the selected armor tier's articulated movement rig from real motion state.
     ///
     /// The parked pose is authored by PrefabForge. During thrust each vane gimbals
     /// toward the requested exhaust vector with a small per-corner differential, so
@@ -17,34 +41,67 @@ namespace Tarsiege
     [RequireComponent(typeof(PlayerMotor))]
     public sealed class JetpackVisualController : MonoBehaviour
     {
+        static readonly Vector2[] SkiProbeOffsets =
+        {
+            Vector2.zero,
+            Vector2.right,
+            Vector2.left,
+            Vector2.up,
+            Vector2.down
+        };
+
         [Header("Authored rig")]
         [SerializeField] Transform jetpackRoot;
-        [SerializeField] Transform[] podPivots = new Transform[4];
-        [SerializeField] ParticleSystem[] smokeParticles = new ParticleSystem[4];
-        [SerializeField] ParticleSystem[] heatParticles = new ParticleSystem[4];
-        [SerializeField] ParticleSystem[] groundWashParticles = new ParticleSystem[4];
+        [SerializeField] JetpackRigBinding[] armorRigs = new JetpackRigBinding[0];
+        Transform[] podPivots = new Transform[0];
+        ParticleSystem[] smokeParticles = new ParticleSystem[0];
+        ParticleSystem[] heatParticles = new ParticleSystem[0];
+        ParticleSystem[] groundWashParticles = new ParticleSystem[0];
         [SerializeField] ParticleSystem vaporSnap;
         [SerializeField] VaporRing vaporRing;
-        [SerializeField] RibbonTrail[] ribbons = new RibbonTrail[4];
-        [SerializeField] RibbonTrail[] wingtipVortices = new RibbonTrail[4];
-        [SerializeField] Renderer[] teamPaint = new Renderer[0];
-        [SerializeField] Renderer[] teamAccents = new Renderer[4];
-        [SerializeField] Renderer[] nozzleGlows = new Renderer[0];
+        RibbonTrail[] ribbons = new RibbonTrail[0];
+        RibbonTrail[] wingtipVortices = new RibbonTrail[0];
+        Renderer[] teamPaint = new Renderer[0];
+        Renderer[] teamAccents = new Renderer[0];
+        Renderer[] nozzleGlows = new Renderer[0];
         [SerializeField] ArtDirectionProfile artDirection;
-        [SerializeField] Transform[] actuatorAnchors = new Transform[0];
-        [SerializeField] Transform[] actuatorAttaches = new Transform[0];
-        [SerializeField] Transform[] actuatorBarrels = new Transform[0];
-        [SerializeField] Transform[] actuatorPistons = new Transform[0];
+        Transform[] actuatorAnchors = new Transform[0];
+        Transform[] actuatorAttaches = new Transform[0];
+        Transform[] actuatorBarrels = new Transform[0];
+        Transform[] actuatorPistons = new Transform[0];
 
         [Header("Armor fit")]
-        [SerializeField, Range(0.5f, 0.9f)] float shoulderBladeHeight = 0.74f;
-        [SerializeField] Vector3 lightFit = new Vector3(0.232f, 0.80f, 1.18f);
-        [SerializeField] Vector3 mediumFit = new Vector3(0.294f, 0.88f, 1.00f);
-        [SerializeField] Vector3 heavyFit = new Vector3(0.435f, 0.96f, 0.82f);
+        [SerializeField, Range(0.5f, 0.9f)] float shoulderBladeHeight = 0.70f;
+        // (absolute rear depth, absolute root scale, motion character). These are
+        // the locked production-viewer fits, including its 0.88 base scale.
+        [SerializeField] Vector3 lightFit = new Vector3(0.252f, 0.8888f, 1.18f);
+        [SerializeField] Vector3 mediumFit = new Vector3(0.212f, 0.88f, 1.00f);
+        [SerializeField] Vector3 heavyFit = new Vector3(0.322f, 1.452f, 0.82f);
+        [SerializeField] float lightVerticalOffset = -0.20f;
+        [SerializeField] float mediumVerticalOffset = -0.09f;
+        [SerializeField] float heavyVerticalOffset = 0.25f;
+        [SerializeField, Min(0f)] float heavySkiUpperLift = 0.13f;
 
         [Header("Motion")]
         [SerializeField] JetpackPostureSet postureSet;
         [SerializeField] JetpackMotionState motionState;
+
+        [Header("Ski terrain suspension")]
+        // The rotor's thickest deployed rail is ~5 cm. Four centimetres keeps its
+        // underside clear while leaving the CharacterController root visibly above
+        // the electrical board instead of embedding the ankles in it.
+        [SerializeField, Min(0.01f)] float skiSurfaceClearance = 0.04f;
+        [SerializeField, Min(0.1f)] float skiProbeRadius = 0.52f;
+        [SerializeField, Min(0.1f)] float skiProbeUp = 0.85f;
+        [SerializeField, Min(0.2f)] float skiProbeDown = 2.25f;
+        [SerializeField, Range(0f, 55f)] float skiMaxTerrainTilt = 34f;
+        [SerializeField, Min(0.1f)] float skiTerrainFollow = 18f;
+        [SerializeField, Min(0.05f)] float skiFallbackBelowFeet = 0.34f;
+
+        [Header("Ski magnetic recovery")]
+        [SerializeField, Min(0.1f)] float skiReturnDuration = 0.88f;
+        [SerializeField, Min(0.1f)] float skiReturnTrailDistance = 0.72f;
+        [SerializeField, Min(0.1f)] float skiReturnTrailHeight = 0.88f;
 
         [Header("Beauty smoke")]
         [SerializeField, Min(0.1f)] float smokeLifetime = 5f;
@@ -66,11 +123,32 @@ namespace Tarsiege
         string _armorTier = "Medium";
         float _armorDepth;
         float _armorScale;
+        float _armorVerticalOffset;
         float _motionCharacter;
         Team _appliedTeam = (Team)(-1);
         MaterialPropertyBlock _propertyBlock;
         Camera _viewCamera;
         JetpackPoleSolver _solver;
+        JetpackRigBinding _activeRig;
+        JetpackArmorTier _activeTier = JetpackArmorTier.Medium;
+        Vector3[] _skiRestLocalPositions = new Vector3[0];
+        Quaternion[] _skiRestLocalRotations = new Quaternion[0];
+        Vector3[] _skiReturnWorldPositions = new Vector3[0];
+        Quaternion[] _skiReturnWorldRotations = new Quaternion[0];
+        Vector3[] _tipRestScales = new Vector3[0];
+        float _skiBlend;
+        float _skiSpinAngle;
+        float _skiReturnElapsed;
+        float _skiReturnStartBlend;
+        Vector3 _skiBoardCenter;
+        Vector3 _skiBoardCenterVelocity;
+        Vector3 _skiBoardNormal = Vector3.up;
+        bool _skiBoardInitialized;
+        bool _skiSurfaceContact;
+        readonly Vector3[] _skiContactPoints = new Vector3[5];
+        bool _wasSkiTarget;
+        bool _releaseNotified;
+        bool _returnPending;
         int[] _nozzleGlowPodIndices;
         Color _accentHdr = new Color(0.04f, 0.75f, 1f, 1f);
         Color _displayAccent = new Color(0.04f, 0.75f, 1f, 1f);
@@ -93,6 +171,23 @@ namespace Tarsiege
             ? wingtipVortices.Length : 0;
         public int NozzleGlowCount => nozzleGlows != null ? nozzleGlows.Length : 0;
         public float MaxRibbonDistance => maxRibbonDistance;
+        public float ArmorDepth => _armorDepth;
+        public float ArmorScale => _armorScale;
+        public float ArmorVerticalOffset => _armorVerticalOffset;
+        public float SkiUpperLift => _solver != null ? _solver.SkiUpperLift : 0f;
+        public int SkiRotorCount => _activeRig != null &&
+            _activeRig.skiElements != null ? _activeRig.skiElements.Length : 0;
+        public float SkiDeployment01 => _skiBlend;
+        public bool SkiDeployed => _skiBlend >= 0.999f;
+        public Vector3 SkiBoardCenter => _skiBoardCenter;
+        public Vector3 SkiBoardNormal => _skiBoardNormal;
+        public bool SkiSurfaceContact => _skiSurfaceContact;
+        public Transform ThirdPersonJetpackRoot => jetpackRoot;
+
+        public event Action SkiLaunchStarted;
+        public event Action SkiReleased;
+        public event Action SkiReturnStarted;
+        public event Action SkiReseated;
 
         /// <summary>Immediate refresh hook for team swaps and loadout previews.</summary>
         public void RefreshTeamMaterials()
@@ -104,42 +199,17 @@ namespace Tarsiege
 
         public void Configure(
             Transform root,
-            Transform[] pivots,
-            ParticleSystem[] smoke,
-            ParticleSystem[] heat,
-            ParticleSystem[] groundWash,
-            RibbonTrail[] ribbonTrails,
-            RibbonTrail[] vortices,
-            Renderer[] paint,
-            Renderer[] accents,
-            Renderer[] glowRenderers,
+            JetpackRigBinding[] rigs,
             JetpackMotionState state,
             JetpackPostureSet postures,
-            ArtDirectionProfile profile,
-            Transform[] anchors,
-            Transform[] attaches,
-            Transform[] barrels,
-            Transform[] pistons)
+            ArtDirectionProfile profile)
         {
             jetpackRoot = root;
-            podPivots = pivots;
-            smokeParticles = smoke;
-            heatParticles = heat;
-            groundWashParticles = groundWash;
-            ribbons = ribbonTrails;
-            wingtipVortices = vortices;
-            teamPaint = paint;
-            teamAccents = accents;
-            nozzleGlows = glowRenderers;
+            armorRigs = rigs;
             motionState = state;
             postureSet = postures;
             artDirection = profile;
-            actuatorAnchors = anchors;
-            actuatorAttaches = attaches;
-            actuatorBarrels = barrels;
-            actuatorPistons = pistons;
-            CacheRestPose();
-            CacheGroundEffectBindings();
+            BindRig(JetpackArmorTier.Medium);
         }
 
         public void SetVaporSnap(ParticleSystem ps) => vaporSnap = ps;
@@ -153,6 +223,7 @@ namespace Tarsiege
             if (artDirection == null)
                 artDirection = Resources.Load<ArtDirectionProfile>(
                     "Data/Presentation/ArtDirection");
+            BindRig(_activeTier);
             CacheRestPose();
             CacheGroundEffectBindings();
             EnsureSolver();
@@ -184,6 +255,49 @@ namespace Tarsiege
             _motor.ArmorChanged += ApplyArmorProfile;
         }
 
+        void BindRig(JetpackArmorTier tier)
+        {
+            _activeTier = tier;
+            _activeRig = null;
+            if (armorRigs != null)
+            {
+                for (int i = 0; i < armorRigs.Length; i++)
+                {
+                    if (armorRigs[i] == null || armorRigs[i].tier != tier) continue;
+                    _activeRig = armorRigs[i];
+                    break;
+                }
+            }
+
+            podPivots = _activeRig != null ? _activeRig.podPivots : new Transform[0];
+            smokeParticles = _activeRig != null
+                ? _activeRig.smokeParticles : new ParticleSystem[0];
+            heatParticles = _activeRig != null
+                ? _activeRig.heatParticles : new ParticleSystem[0];
+            groundWashParticles = _activeRig != null
+                ? _activeRig.groundWashParticles : new ParticleSystem[0];
+            ribbons = _activeRig != null ? _activeRig.ribbons : new RibbonTrail[0];
+            wingtipVortices = _activeRig != null
+                ? _activeRig.wingtipVortices : new RibbonTrail[0];
+            teamPaint = _activeRig != null ? _activeRig.teamPaint : new Renderer[0];
+            teamAccents = _activeRig != null ? _activeRig.teamAccents : new Renderer[0];
+            nozzleGlows = _activeRig != null ? _activeRig.nozzleGlows : new Renderer[0];
+            actuatorAnchors = _activeRig != null
+                ? _activeRig.actuatorAnchors : new Transform[0];
+            actuatorAttaches = _activeRig != null
+                ? _activeRig.actuatorAttaches : new Transform[0];
+            actuatorBarrels = _activeRig != null
+                ? _activeRig.actuatorBarrels : new Transform[0];
+            actuatorPistons = _activeRig != null
+                ? _activeRig.actuatorPistons : new Transform[0];
+
+            CacheRestPose();
+            CacheSkiBindings();
+            CacheGroundEffectBindings();
+            _appliedTeam = (Team)(-1);
+            EnsureSolver();
+        }
+
         void CacheRestPose()
         {
             if (podPivots == null) return;
@@ -200,6 +314,340 @@ namespace Tarsiege
                 _solver.SetSocketRestPositions(_dormantPositions);
         }
 
+        void CacheSkiBindings()
+        {
+            Transform[] elements = _activeRig != null && _activeRig.skiElements != null
+                ? _activeRig.skiElements
+                : new Transform[0];
+            _skiRestLocalPositions = new Vector3[elements.Length];
+            _skiRestLocalRotations = new Quaternion[elements.Length];
+            _skiReturnWorldPositions = new Vector3[elements.Length];
+            _skiReturnWorldRotations = new Quaternion[elements.Length];
+            for (int i = 0; i < elements.Length; i++)
+            {
+                if (elements[i] == null) continue;
+                _skiRestLocalPositions[i] = elements[i].localPosition;
+                _skiRestLocalRotations[i] = elements[i].localRotation;
+            }
+
+            Transform[] tips = _activeRig != null && _activeRig.retractableTips != null
+                ? _activeRig.retractableTips
+                : new Transform[0];
+            _tipRestScales = new Vector3[tips.Length];
+            for (int i = 0; i < tips.Length; i++)
+                if (tips[i] != null) _tipRestScales[i] = tips[i].localScale;
+            _skiBlend = 0f;
+            _skiSpinAngle = 0f;
+            _skiBoardInitialized = false;
+            _skiSurfaceContact = false;
+            _skiBoardCenterVelocity = Vector3.zero;
+        }
+
+        void DriveSkiDeployment(float dt)
+        {
+            bool skiing = motionState != null &&
+                           motionState.Current.posture == JetpackPosture.Ski;
+            if (skiing && !_wasSkiTarget)
+            {
+                _releaseNotified = false;
+                _returnPending = false;
+                _skiReturnElapsed = 0f;
+                SkiLaunchStarted?.Invoke();
+            }
+            else if (!skiing && _wasSkiTarget)
+            {
+                _returnPending = true;
+                _skiReturnElapsed = 0f;
+                _skiReturnStartBlend = _skiBlend;
+                CaptureSkiReturnPose();
+                SkiReturnStarted?.Invoke();
+            }
+            _wasSkiTarget = skiing;
+            float return01 = 0f;
+            if (skiing)
+            {
+                _skiBlend = Mathf.MoveTowards(_skiBlend, 1f, dt / 0.65f);
+            }
+            else if (_returnPending)
+            {
+                _skiReturnElapsed += Mathf.Max(0f, dt);
+                return01 = Mathf.Clamp01(
+                    _skiReturnElapsed / Mathf.Max(0.01f, skiReturnDuration));
+                float easedReturn = return01 * return01 * (3f - 2f * return01);
+                _skiBlend = Mathf.Lerp(_skiReturnStartBlend, 0f, easedReturn);
+            }
+            else
+            {
+                _skiBlend = 0f;
+            }
+
+            Transform[] tips = _activeRig != null ? _activeRig.retractableTips : null;
+            float retract = Smoothstep01(0f, 0.24f, _skiBlend);
+            if (tips != null)
+            {
+                for (int i = 0; i < tips.Length; i++)
+                {
+                    if (tips[i] == null || i >= _tipRestScales.Length) continue;
+                    Vector3 scale = _tipRestScales[i];
+                    scale.y *= 1f - retract * 0.94f;
+                    tips[i].localScale = scale;
+                }
+            }
+
+            Transform[] elements = _activeRig != null ? _activeRig.skiElements : null;
+            if (elements == null || elements.Length == 0) return;
+            float release = Smoothstep01(0.24f, 0.68f, _skiBlend);
+            float spin = Smoothstep01(0.58f, 1f, _skiBlend);
+            if (spin > 0f)
+                _skiSpinAngle = Mathf.Repeat(
+                    _skiSpinAngle + dt * Mathf.Lerp(720f, 1800f, spin), 360f);
+
+            UpdateSkiSurface(dt);
+            Vector3 up = _skiBoardNormal;
+            Vector3 forward = Vector3.ProjectOnPlane(transform.forward, up).normalized;
+            if (forward.sqrMagnitude < 0.5f) forward = Vector3.forward;
+            Vector3 center = _skiBoardCenter;
+
+            float radius = elements.Length >= 4 ? 0.36f : 0.22f;
+            for (int i = 0; i < elements.Length; i++)
+            {
+                Transform element = elements[i];
+                if (element == null || element.parent == null ||
+                    i >= _skiRestLocalPositions.Length) continue;
+                Vector3 restPosition = element.parent.TransformPoint(
+                    _skiRestLocalPositions[i]);
+                Quaternion restRotation = element.parent.rotation *
+                    _skiRestLocalRotations[i];
+
+                if (_returnPending)
+                {
+                    float returnSide = (i & 1) == 0 ? -1f : 1f;
+                    Vector3 trail = transform.position - transform.forward *
+                        skiReturnTrailDistance + Vector3.up * skiReturnTrailHeight +
+                        transform.right * returnSide * 0.18f;
+                    Vector3 start = i < _skiReturnWorldPositions.Length
+                        ? _skiReturnWorldPositions[i] : element.position;
+                    Quaternion startRotation = i < _skiReturnWorldRotations.Length
+                        ? _skiReturnWorldRotations[i] : element.rotation;
+                    Vector3 position = EvaluateSkiRecoveryPosition(
+                        start, trail, restPosition, return01);
+                    Quaternion trailRotation = Quaternion.LookRotation(
+                        -transform.forward, Vector3.up);
+                    Quaternion rotation = return01 < 0.65f
+                        ? Quaternion.Slerp(startRotation, trailRotation,
+                            Smoothstep01(0f, 0.65f, return01))
+                        : Quaternion.Slerp(trailRotation, restRotation,
+                            Smoothstep01(0.65f, 1f, return01));
+                    element.SetPositionAndRotation(position, rotation);
+                    continue;
+                }
+
+                if (release <= 0f)
+                {
+                    element.localPosition = _skiRestLocalPositions[i];
+                    element.localRotation = _skiRestLocalRotations[i];
+                    continue;
+                }
+
+                float baseAngle = 45f + i * (360f / elements.Length);
+                float spinDirection = (i & 1) == 0 ? 1f : -1f;
+                Vector3 direction = Quaternion.AngleAxis(
+                    baseAngle + _skiSpinAngle * spinDirection, up) * forward;
+                Vector3 targetPosition = center + direction * radius +
+                    up * ((i & 1) * 0.018f);
+                Quaternion targetRotation = Quaternion.LookRotation(up, -direction);
+
+                // The release travels down the clear space behind the avatar before
+                // moving under the feet. It never cuts through the torso or legs.
+                float side = (i & 1) == 0 ? -1f : 1f;
+                Vector3 launchTrail = transform.position - transform.forward *
+                    skiReturnTrailDistance + Vector3.up * 0.62f +
+                    transform.right * side * 0.18f;
+                Vector3 launchPosition = release < 0.48f
+                    ? Vector3.Lerp(restPosition, launchTrail,
+                        Smoothstep01(0f, 0.48f, release))
+                    : Vector3.Lerp(launchTrail, targetPosition,
+                        Smoothstep01(0.48f, 1f, release));
+                Quaternion launchRotation = Quaternion.Slerp(
+                    restRotation, targetRotation, release);
+                element.SetPositionAndRotation(
+                    launchPosition, launchRotation);
+            }
+            if (skiing && !_releaseNotified && _skiBlend >= 0.68f)
+            {
+                _releaseNotified = true;
+                SkiReleased?.Invoke();
+            }
+            if (!skiing && _returnPending && return01 >= 1f)
+            {
+                _returnPending = false;
+                _skiBlend = 0f;
+                RestoreSkiRestPose();
+                SkiReseated?.Invoke();
+            }
+        }
+
+        void CaptureSkiReturnPose()
+        {
+            Transform[] elements = _activeRig != null ? _activeRig.skiElements : null;
+            if (elements == null) return;
+            if (_skiReturnWorldPositions == null ||
+                _skiReturnWorldPositions.Length != elements.Length)
+            {
+                _skiReturnWorldPositions = new Vector3[elements.Length];
+                _skiReturnWorldRotations = new Quaternion[elements.Length];
+            }
+            for (int i = 0; i < elements.Length; i++)
+            {
+                if (elements[i] == null) continue;
+                _skiReturnWorldPositions[i] = elements[i].position;
+                _skiReturnWorldRotations[i] = elements[i].rotation;
+            }
+        }
+
+        void RestoreSkiRestPose()
+        {
+            Transform[] elements = _activeRig != null ? _activeRig.skiElements : null;
+            if (elements == null) return;
+            for (int i = 0; i < elements.Length; i++)
+            {
+                if (elements[i] == null || i >= _skiRestLocalPositions.Length) continue;
+                elements[i].localPosition = _skiRestLocalPositions[i];
+                elements[i].localRotation = _skiRestLocalRotations[i];
+            }
+        }
+
+        void UpdateSkiSurface(float dt)
+        {
+            Vector3 worldUp = Vector3.up;
+            Vector3 planarForward = Vector3.ProjectOnPlane(
+                transform.forward, worldUp).normalized;
+            if (planarForward.sqrMagnitude < 0.5f) planarForward = Vector3.forward;
+            Vector3 planarRight = Vector3.Cross(worldUp, planarForward).normalized;
+            Vector3 baseCenter = transform.position -
+                worldUp * skiFallbackBelowFeet;
+
+            Vector3 normalSum = Vector3.zero;
+            int hitCount = 0;
+            for (int i = 0; i < SkiProbeOffsets.Length; i++)
+            {
+                Vector2 sample = SkiProbeOffsets[i];
+                Vector3 offset = (planarRight * sample.x +
+                                  planarForward * sample.y) * skiProbeRadius;
+                Vector3 origin = transform.position + offset +
+                    worldUp * skiProbeUp;
+                if (!Physics.Raycast(origin, Vector3.down, out RaycastHit hit,
+                        skiProbeUp + skiProbeDown, GameLayers.GroundMask,
+                        QueryTriggerInteraction.Ignore))
+                    continue;
+                _skiContactPoints[hitCount++] = hit.point;
+                normalSum += hit.normal;
+            }
+
+            _skiSurfaceContact = hitCount > 0;
+            Vector3 targetNormal = hitCount > 0
+                ? normalSum.normalized : Vector3.up;
+            targetNormal = ConstrainSurfaceNormal(
+                targetNormal, skiMaxTerrainTilt);
+            Vector3 targetCenter = hitCount > 0
+                ? FitSkiBoardCenter(
+                    baseCenter, targetNormal, _skiContactPoints,
+                    hitCount, skiSurfaceClearance)
+                : baseCenter;
+
+            if (!_skiBoardInitialized)
+            {
+                _skiBoardCenter = targetCenter;
+                _skiBoardNormal = targetNormal;
+                _skiBoardCenterVelocity = Vector3.zero;
+                _skiBoardInitialized = true;
+                return;
+            }
+
+            float smoothTime = 1f / Mathf.Max(0.1f, skiTerrainFollow);
+            _skiBoardCenter = Vector3.SmoothDamp(
+                _skiBoardCenter, targetCenter, ref _skiBoardCenterVelocity,
+                smoothTime, Mathf.Infinity, Mathf.Max(0f, dt));
+            _skiBoardNormal = Vector3.Slerp(
+                _skiBoardNormal, targetNormal,
+                MathsUtil.ExpDamp(skiTerrainFollow, Mathf.Max(0f, dt))).normalized;
+            if (hitCount > 0)
+                _skiBoardCenter = EnsureSkiBoardClearance(
+                    _skiBoardCenter, _skiBoardNormal, _skiContactPoints,
+                    hitCount, skiSurfaceClearance);
+        }
+
+        public static Vector3 ConstrainSurfaceNormal(
+            Vector3 normal, float maxTiltDegrees)
+        {
+            if (normal.sqrMagnitude < 0.000001f) return Vector3.up;
+            normal.Normalize();
+            float angle = Vector3.Angle(Vector3.up, normal);
+            if (angle <= Mathf.Max(0f, maxTiltDegrees)) return normal;
+            return Vector3.Slerp(
+                Vector3.up, normal,
+                Mathf.Max(0f, maxTiltDegrees) / Mathf.Max(0.001f, angle)).normalized;
+        }
+
+        public static Vector3 FitSkiBoardCenter(
+            Vector3 baseCenter,
+            Vector3 surfaceNormal,
+            Vector3[] contactPoints,
+            int contactCount,
+            float clearance)
+        {
+            if (contactPoints == null || contactCount <= 0)
+                return baseCenter;
+            Vector3 normal = surfaceNormal.sqrMagnitude > 0.000001f
+                ? surfaceNormal.normalized : Vector3.up;
+            int count = Mathf.Min(contactCount, contactPoints.Length);
+            float highestPlane = float.NegativeInfinity;
+            for (int i = 0; i < count; i++)
+                highestPlane = Mathf.Max(
+                    highestPlane, Vector3.Dot(contactPoints[i], normal));
+            float denominator = Mathf.Max(0.15f, Vector3.Dot(Vector3.up, normal));
+            float lift = (highestPlane + Mathf.Max(0f, clearance) -
+                          Vector3.Dot(baseCenter, normal)) / denominator;
+            return baseCenter + Vector3.up * lift;
+        }
+
+        public static Vector3 EnsureSkiBoardClearance(
+            Vector3 center,
+            Vector3 surfaceNormal,
+            Vector3[] contactPoints,
+            int contactCount,
+            float clearance)
+        {
+            Vector3 fitted = FitSkiBoardCenter(
+                center, surfaceNormal, contactPoints, contactCount, clearance);
+            return fitted.y > center.y ? fitted : center;
+        }
+
+        public static Vector3 EvaluateSkiRecoveryPosition(
+            Vector3 releasePosition,
+            Vector3 behindBodyWaypoint,
+            Vector3 latchPosition,
+            float normalizedTime)
+        {
+            float t = Mathf.Clamp01(normalizedTime);
+            Vector3 lowBehind = new Vector3(
+                behindBodyWaypoint.x,
+                releasePosition.y,
+                behindBodyWaypoint.z);
+            if (t < 0.30f)
+            {
+                float retreat = Mathf.SmoothStep(0f, 1f, t / 0.30f);
+                return Vector3.Lerp(releasePosition, lowBehind, retreat);
+            }
+            if (t < 0.65f)
+            {
+                float rise = Mathf.SmoothStep(0f, 1f, (t - 0.30f) / 0.35f);
+                return Vector3.Lerp(lowBehind, behindBodyWaypoint, rise);
+            }
+            float latch = Mathf.SmoothStep(0f, 1f, (t - 0.65f) / 0.35f);
+            return Vector3.Lerp(behindBodyWaypoint, latchPosition, latch);
+        }
+
         void EnsureSolver()
         {
             if (motionState == null)
@@ -209,10 +657,10 @@ namespace Tarsiege
                     "Data/Presentation/JetpackPostures");
             if (motionState != null)
             {
-                Transform[] nozzles = new Transform[4];
-                for (int i = 0; i < nozzles.Length; i++)
-                    nozzles[i] = ribbons != null && i < ribbons.Length &&
-                        ribbons[i] != null ? ribbons[i].transform.parent : null;
+                Transform[] nozzles = _activeRig != null &&
+                    _activeRig.nozzleTransforms != null
+                    ? _activeRig.nozzleTransforms
+                    : new Transform[0];
                 motionState.Configure(jetpackRoot, nozzles);
             }
             if (jetpackRoot == null || podPivots == null ||
@@ -222,10 +670,12 @@ namespace Tarsiege
             if (_solver == null)
                 _solver = new JetpackPoleSolver();
             _solver.Configure(
-                jetpackRoot, podPivots, postureSet, _dormantPositions);
+                jetpackRoot, podPivots, postureSet, _dormantPositions, _activeTier);
             _solver.ConfigureActuators(
                 actuatorAnchors, actuatorAttaches,
                 actuatorBarrels, actuatorPistons);
+            _solver.SetSkiUpperLift(
+                _armorTier == "Heavy" ? heavySkiUpperLift : 0f);
         }
 
 
@@ -242,18 +692,31 @@ namespace Tarsiege
 
             Vector3 fit;
             if (_armorTier.Equals("Light", System.StringComparison.OrdinalIgnoreCase))
+            {
                 fit = lightFit;
+                BindRig(JetpackArmorTier.Light);
+            }
             else if (_armorTier.Equals("Heavy", System.StringComparison.OrdinalIgnoreCase))
+            {
                 fit = heavyFit;
+                BindRig(JetpackArmorTier.Heavy);
+            }
             else
             {
                 _armorTier = "Medium";
                 fit = mediumFit;
+                BindRig(JetpackArmorTier.Medium);
             }
 
             _armorDepth = fit.x;
             _armorScale = fit.y;
+            _armorVerticalOffset = _armorTier == "Light"
+                ? lightVerticalOffset
+                : _armorTier == "Heavy"
+                    ? heavyVerticalOffset
+                    : mediumVerticalOffset;
             _motionCharacter = fit.z;
+            if (_solver == null) EnsureSolver();
             ResolveUpperBackBones();
             SetArmorModelVisibility();
             ApplyProfileGeometry();
@@ -288,15 +751,12 @@ namespace Tarsiege
 
         void SetArmorModelVisibility()
         {
-            if (jetpackRoot == null) return;
-            string activePrefix = "JetVisual_" + _armorTier + "_";
-            foreach (Transform child in jetpackRoot.GetComponentsInChildren<Transform>(true))
+            if (armorRigs == null) return;
+            for (int i = 0; i < armorRigs.Length; i++)
             {
-                if (!child.name.StartsWith("JetVisual_", System.StringComparison.Ordinal))
-                    continue;
-                bool active = child.name.StartsWith(
-                    activePrefix, System.StringComparison.Ordinal);
-                child.gameObject.SetActive(active);
+                JetpackRigBinding rig = armorRigs[i];
+                if (rig == null || rig.rigRoot == null) continue;
+                rig.rigRoot.gameObject.SetActive(rig == _activeRig);
             }
         }
 
@@ -304,27 +764,19 @@ namespace Tarsiege
         {
             if (jetpackRoot != null)
                 jetpackRoot.localScale = Vector3.one * _armorScale;
+            if (_solver != null)
+                _solver.SetSkiUpperLift(
+                    _armorTier == "Heavy" ? heavySkiUpperLift : 0f);
             if (_authoredDormantPositions == null || _dormantPositions == null)
                 return;
 
-            float spread = _armorTier == "Light" ? 0.86f :
-                           _armorTier == "Heavy" ? 1.18f : 1f;
-            float emitterLength = _armorTier == "Light" ? -0.42f :
-                                  _armorTier == "Heavy" ? -0.53f : -0.47f;
             for (int i = 0; i < _dormantPositions.Length; i++)
             {
                 Vector3 authored = _authoredDormantPositions[i];
-                _dormantPositions[i] = new Vector3(
-                    authored.x * spread, authored.y, authored.z);
+                _dormantPositions[i] = authored;
                 if (podPivots != null && i < podPivots.Length &&
                     podPivots[i] != null)
                     podPivots[i].localPosition = _dormantPositions[i];
-                if (smokeParticles == null || i >= smokeParticles.Length ||
-                    smokeParticles[i] == null)
-                    continue;
-                Transform emitter = smokeParticles[i].transform.parent;
-                if (emitter != null)
-                    emitter.localPosition = new Vector3(0f, emitterLength, 0f);
             }
 
             if (_solver != null)
@@ -346,10 +798,8 @@ namespace Tarsiege
                 Transform body = FindDeep(transform, "ThirdPersonBody");
                 if (body != null && jetpackRoot.parent != body)
                     jetpackRoot.SetParent(body, false);
-                // Measured rest-pose fallbacks: 74% from upper chest to neck and
-                // just outside each armor shell's rearmost vertices.
-                float y = _armorTier == "Light" ? 1.313f :
-                          _armorTier == "Heavy" ? 1.691f : 1.442f;
+                // Viewer-calibrated fallback shared by all three armor imports.
+                float y = 1.442f + _armorVerticalOffset;
                 jetpackRoot.localPosition = new Vector3(0f, y, -_armorDepth);
                 jetpackRoot.localRotation = Quaternion.identity;
                 return;
@@ -361,9 +811,17 @@ namespace Tarsiege
             if (Vector3.Dot(forward, transform.forward) < 0f) forward = -forward;
             if (up.sqrMagnitude < 0.5f || forward.sqrMagnitude < 0.5f) return;
 
-            Vector3 shoulderBlades = Vector3.Lerp(
-                _torsoChest.position, _torsoNeck.position, shoulderBladeHeight);
-            Vector3 mountPosition = shoulderBlades - forward * _armorDepth;
+            // Calibrate in the ThirdPersonBody frame so the reviewed centimetre
+            // offsets remain exact across FBXs with very different humanoid bone
+            // proportions. Reparenting this world point to UpperChest afterwards
+            // makes it inherit every locomotion/fly animation without frame chasing.
+            Transform bodyFrame = FindDeep(transform, "ThirdPersonBody");
+            Vector3 mountPosition = bodyFrame != null
+                ? bodyFrame.TransformPoint(new Vector3(
+                    0f, 1.442f + _armorVerticalOffset, -_armorDepth))
+                : Vector3.Lerp(_torsoChest.position, _torsoNeck.position,
+                    shoulderBladeHeight) + up * _armorVerticalOffset -
+                  forward * _armorDepth;
             Quaternion mountRotation = Quaternion.LookRotation(forward, up);
             if (jetpackRoot.parent != _torsoChest)
                 jetpackRoot.SetParent(_torsoChest, true);
@@ -386,6 +844,7 @@ namespace Tarsiege
                 _motionCharacter,
                 Time.time,
                 Time.deltaTime);
+            DriveSkiDeployment(Time.deltaTime);
             _deployment = _solver.Deployment;
 
             bool thrusting = _motor.Jetting;
@@ -530,7 +989,7 @@ namespace Tarsiege
             if (motionState == null) return;
             JetpackMotionState.Snapshot motion = motionState.Current;
             float[] proximity = motion.nozzleGroundProx;
-            if (proximity == null || proximity.Length < 4) return;
+            if (proximity == null || proximity.Length == 0) return;
 
             if (ribbons != null)
                 for (int i = 0; i < ribbons.Length; i++)
@@ -651,6 +1110,11 @@ namespace Tarsiege
                     renderer.GetPropertyBlock(_propertyBlock);
                     _propertyBlock.SetColor("_BaseColor", paint);
                     _propertyBlock.SetColor("_Color", paint);
+                    _propertyBlock.SetColor("_PaintColor", paint);
+                    _propertyBlock.SetColor("_SecondaryPaintColor",
+                        Color.Lerp(paint, Color.gray, 0.54f));
+                    _propertyBlock.SetColor("_MarkingColor",
+                        Color.Lerp(paint, Color.white, 0.58f));
                     renderer.SetPropertyBlock(_propertyBlock);
                 }
             }

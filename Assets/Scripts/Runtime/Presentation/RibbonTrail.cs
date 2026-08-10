@@ -188,6 +188,25 @@ namespace Tarsiege
             if (Application.isPlaying) EnsureMeshes();
         }
 
+        /// <summary>
+        /// Applies the bounded production exhaust profile. Keeping this in code
+        /// prevents a Player prefab re-forge from falling back to the generic long-
+        /// ribbon authoring defaults serialized by this reusable component.
+        /// </summary>
+        public void ConfigureMainExhaust()
+        {
+            vortexMode = false;
+            lifetime = 1.8f;
+            maxPoints = 192;
+            buoyancy = 0f;
+            envelopeWidth = 0.51f;
+            coreWidth = 0.0825f;
+            curveSubdivisions = 6;
+            rollDegrees = 0f;
+            _points = null;
+            if (Application.isPlaying) EnsureMeshes();
+        }
+
         public void SetEmitting(bool value, bool clear = false)
         {
             _emitting = value;
@@ -263,7 +282,7 @@ namespace Tarsiege
             // A shed vortex loses the wing's speed fast; it is a mark in the air,
             // not a plume that coasts.
             carrierDrag = 2.8f;
-            envelopeWidth = 0.18f;
+            envelopeWidth = 0.08f;
             coreWidth = 0.045f;
             // One turn, not two: a fast-twisting flat strip strobes every time it
             // sweeps edge-on, which read as flicker at ski speed.

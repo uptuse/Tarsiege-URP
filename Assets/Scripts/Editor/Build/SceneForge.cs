@@ -152,6 +152,10 @@ namespace Tarsiege.EditorBuild
         {
             if (team != Team.Beta) return;
             var hullBeta = AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/M_HullBeta.mat");
+            var baseHullBeta = AssetDatabase.LoadAssetAtPath<Material>(
+                "Assets/Materials/M_BaseHullBeta.mat");
+            var trimBeta = AssetDatabase.LoadAssetAtPath<Material>(
+                "Assets/Materials/M_Trim_Beta.mat");
             var emisBeta = AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/M_Emissive_Beta.mat");
             var screenBeta = AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/M_Screen_Beta.mat");
             foreach (var r in go.GetComponentsInChildren<Renderer>(true))
@@ -161,7 +165,17 @@ namespace Tarsiege.EditorBuild
                 for (int i = 0; i < mats.Length; i++)
                 {
                     if (mats[i] == null) continue;
-                    if (mats[i].name.Contains("M_HullAlpha") && hullBeta != null)
+                    if (mats[i].name.Contains("M_BaseHullAlpha") && baseHullBeta != null)
+                    {
+                        mats[i] = baseHullBeta;
+                        changed = true;
+                    }
+                    else if (mats[i].name.Contains("M_Trim_Alpha") && trimBeta != null)
+                    {
+                        mats[i] = trimBeta;
+                        changed = true;
+                    }
+                    else if (mats[i].name.Contains("M_HullAlpha") && hullBeta != null)
                     {
                         mats[i] = hullBeta;
                         changed = true;
@@ -890,12 +904,6 @@ namespace Tarsiege.EditorBuild
                     Debug.LogWarning("[SceneForge] Drone prefab missing — run ForgePrefabs first.");
             });
 
-            // BloodEagleForge injects the Blood Eagle Spinfusor's viewmodel into the
-            // two character prefabs that CharacterForge delete-and-recreates, so any
-            // ForgeCharacter run erases it. This watcher rebuilds the nodes at runtime
-            // from Resources/BES/ — without it in the scene, the weapon fires but is
-            // invisible after any character re-forge.
-            AddFeature("BESViewmodelWatcher", () => m.AddComponent<BESViewmodelWatcher>());
             AddFeature("SkiTrailController", () => m.AddComponent<SkiTrailController>());
             AddFeature("PhotoMode", () => m.AddComponent<PhotoMode>());
             AddFeature("TeamMarkers", () => m.AddComponent<TeamMarkers>());
@@ -1719,19 +1727,9 @@ namespace Tarsiege.EditorBuild
 
         static void DressVehiclePad(BaseFrame f, Transform root, Team team, float rx, float fz)
         {
-            string emis = team == Team.Alpha ? "M_Emissive_Alpha" : "M_Emissive_Beta";
-            // Corner light posts on the 8 x 12 pad deck.
-            for (int sx = -1; sx <= 1; sx += 2)
-            {
-                for (int sz = -1; sz <= 1; sz += 2)
-                {
-                    Vector3 pos = f.At(rx + sx * 3.7f, fz + sz * 5.7f, 0.3f);
-                    StaticMesh("pad_light", "M_Floor", pos, f.YawOf(0f), root,
-                        "PadLight", collider: false);
-                    StaticMesh("antenna_tip", emis, pos + Vector3.up * 1.05f, 0f, root,
-                        "PadLightTip", collider: false);
-                }
-            }
+            // The reusable VehicleStation now owns its roof/walls and opening
+            // clearance lights. Keep scene dressing flat so both +/-Z ends remain
+            // unmistakably open and vehicles never have to thread between posts.
             // Hazard strips along the long pad edges + approach wear.
             Decal("hazard_chevrons", f.At(rx - 3.9f, fz, 0.45f),
                 new Vector3(90f, f.YawOf(0f), 0f), new Vector3(1.6f, 12f, 2f), root, "Dec_PadEdgeL");
@@ -1741,6 +1739,8 @@ namespace Tarsiege.EditorBuild
                 new Vector3(5f, 10f, 2f), root, "Dec_PadSoot", 0.85f);
             Decal("grime_radial", f.At(rx, fz - 9f, 0.2f), new Vector3(90f, f.YawOf(0f), 0f),
                 new Vector3(8f, 6f, 2f), root, "Dec_PadApron", 0.8f);
+            Decal("grime_radial", f.At(rx, fz + 9f, 0.2f), new Vector3(90f, f.YawOf(0f), 0f),
+                new Vector3(8f, 6f, 2f), root, "Dec_PadExit", 0.72f);
         }
 
         static void DressStation(BaseFrame f, Transform root, float rx, float fz)
@@ -1886,9 +1886,12 @@ namespace Tarsiege.EditorBuild
                 SetDisplayName(inv, "Alpha Inventory Station " + (i + 1));
             }
 
-            // Vehicle station + pad (v2 layout pushes it clear of the 96 m hall).
+            // Vehicle station + pad. The v2 hall is 96 m wide (48 m half-width),
+            // while the bay shell is 14 m wide. Centering it at right=55 makes the
+            // bay's inner roof/wall plane land exactly on the hall's right=48 face,
+            // reading as an attached armored annex rather than a detached shelter.
             var vsGo = Place("Prefabs/BaseObjects/VehicleStation",
-                f.At(v2 ? 58f : 30f, v2 ? -16f : -8f), f.YawOf(0f), root.transform);
+                f.At(v2 ? 55f : 30f, v2 ? -16f : -8f), f.YawOf(0f), root.transform);
             SetTeam(vsGo, Team.Alpha);
             SetDisplayName(vsGo, "Alpha Vehicle Station");
 
@@ -1955,9 +1958,12 @@ namespace Tarsiege.EditorBuild
             {
                 // v2: bunker exterior/interior dressing lives in the building prefab;
                 // scene dressing stays OUTSIDE the 96x64 footprint.
-                CrateCluster(f, dress, Team.Alpha, 52f, -30f, 4, rng);
-                CrateCluster(f, dress, Team.Alpha, 66f, -2f, 3, rng);
-                DressVehiclePad(f, dress, Team.Alpha, 58f, -16f);
+                // Stage cargo diagonally away from both open bay approaches. The old
+                // clusters at (52,-30)/(66,-2) overlapped a widest-vehicle sweep
+                // through the new +/-Z openings.
+                CrateCluster(f, dress, Team.Alpha, 42f, -36f, 4, rng);
+                CrateCluster(f, dress, Team.Alpha, 74f, 4f, 3, rng);
+                DressVehiclePad(f, dress, Team.Alpha, 55f, -16f);
                 // Barriers staggered at the r95 gate gap.
                 StaticMesh("barrier", "M_Floor", f.At(-6f, 88f), f.YawOf(70f), dress, "Barrier_1");
                 StaticMesh("barrier", "M_Floor", f.At(5.5f, 91f), f.YawOf(105f), dress, "Barrier_2");

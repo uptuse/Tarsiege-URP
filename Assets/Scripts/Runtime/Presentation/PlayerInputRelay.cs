@@ -98,12 +98,12 @@ namespace Tarsiege
 
             var fire = _gameplay.AddAction("Fire", InputActionType.Button, "<Mouse>/leftButton");
             fire.AddBinding("<Gamepad>/rightTrigger");
-            fire.started += _ => { FireHeld = true; FirePressed?.Invoke(); };
+            fire.started += _ => { if (!_gameplayEnabled) return; FireHeld = true; FirePressed?.Invoke(); };
             fire.canceled += _ => { FireHeld = false; FireReleased?.Invoke(); };
 
             var alt = _gameplay.AddAction("Alt", InputActionType.Button, "<Mouse>/rightButton");
             alt.AddBinding("<Gamepad>/leftTrigger");
-            alt.started += _ => { AltHeld = true; AltPressed?.Invoke(); };
+            alt.started += _ => { if (!_gameplayEnabled) return; AltHeld = true; AltPressed?.Invoke(); };
             alt.canceled += _ => { AltHeld = false; AltReleased?.Invoke(); };
 
             var padCycle = _gameplay.AddAction("PadCycle", InputActionType.Button,
@@ -142,7 +142,11 @@ namespace Tarsiege
             Bind("Interact", "<Keyboard>/e", () => Interacted?.Invoke(), "<Gamepad>/buttonWest");
             Bind("Flare", "<Keyboard>/h", () => FlarePopped?.Invoke(), "<Gamepad>/dpad/left");
             Bind("NightVision", "<Keyboard>/n", () => NightVisionToggled?.Invoke());
-            Bind("Respawn", "<Keyboard>/k", () => RespawnRequested?.Invoke());
+            var respawn = _gameplay.AddAction("Respawn", InputActionType.Button);
+            respawn.AddCompositeBinding("ButtonWithOneModifier")
+                .With("Modifier", "<Keyboard>/ctrl")
+                .With("Button", "<Keyboard>/k");
+            respawn.performed += _ => RespawnRequested?.Invoke();
             Bind("Menu", "<Keyboard>/escape", () => MenuToggled?.Invoke(), "<Gamepad>/start");
             Bind("Map", "<Keyboard>/m", () => MapToggled?.Invoke());
             Bind("ExitVehicle", "<Keyboard>/x", () => ExitVehicleRequested?.Invoke(),
@@ -178,7 +182,7 @@ namespace Tarsiege
             ("INTERFACE", "Camera zoom", "Alt + Scroll", ""),
             ("INTERFACE", "1st / 3rd person", "V", ""),
             ("INTERFACE", "Photo mode", "P", ""),
-            ("INTERFACE", "Respawn", "K", ""),
+            ("INTERFACE", "Respawn", "Ctrl + K", ""),
             ("INTERFACE", "Menu / Pause", "Esc", "Start"),
         };
 

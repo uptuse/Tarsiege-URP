@@ -15,6 +15,13 @@ namespace Tarsiege.EditorBuild
         const string Res = "Assets/Resources/";
         const string AudioDir = "Assets/Audio/Generated/";
 
+        [MenuItem("Tarsiege/Pipeline/Forge Game Assets")]
+        static void RunFromMenu()
+        {
+            Run();
+            AssetDatabase.SaveAssets();
+        }
+
         internal static void Run()
         {
             ForgeJetpackPostures();
@@ -203,7 +210,7 @@ namespace Tarsiege.EditorBuild
             chain.backstab = false;
             chain.tracerFxName = "FX_Tracer";
             chain.impactFxName = "FX_Impact";
-            chain.viewmodelId = "tf_weapon_a";
+            chain.viewmodelId = "gun_chaingun";
             Save(chain, TarsiegePaths.WeaponDir, "Chaingun");
 
             // ---- Blaster: bouncing energy bolt.
@@ -232,7 +239,7 @@ namespace Tarsiege.EditorBuild
             blaster.damageType = DamageType.Energy;
             blaster.projectilePrefabName = "Proj_Blaster";
             blaster.automatic = true;
-            blaster.viewmodelId = "tf_weapon_a";
+            blaster.viewmodelId = "gun_blaster";
             Save(blaster, TarsiegePaths.WeaponDir, "Blaster");
 
             // ---- Plasma: fat slow brawler bolt.
@@ -321,7 +328,7 @@ namespace Tarsiege.EditorBuild
             laser.backstab = false;
             laser.tracerFxName = "FX_Tracer";
             laser.impactFxName = "FX_Impact";
-            laser.viewmodelId = "gun_sniper";
+            laser.viewmodelId = "gun_laser";
             Save(laser, TarsiegePaths.WeaponDir, "LaserRifle");
 
             // ---- Mortar: heavy-only long lob, impact detonation.
@@ -811,34 +818,113 @@ namespace Tarsiege.EditorBuild
             Save(havoc, TarsiegePaths.VehicleDir, "Havoc");
         }
 
-        static void ForgeJetpackPostures()
+        internal static void ForgeJetpackPostures()
         {
             var set = ScriptableObject.CreateInstance<JetpackPostureSet>();
             set.Configure(new[]
             {
-                JetpackPosture(
-                    Tarsiege.JetpackPosture.Stowed,
-                    new[] { 55f, -55f, 38f, -38f },
-                    0f, 3.6f, 0.68f, 0.08f),
-                JetpackPosture(
-                    Tarsiege.JetpackPosture.Armed,
-                    new[] { -135f, 135f, -45f, 45f },
-                    -0.004f, 4.8f, 0.60f, 0.20f),
-                JetpackPosture(
-                    Tarsiege.JetpackPosture.Thrust,
-                    new[] { -132f, 132f, -48f, 48f },
-                    -0.012f, 6.2f, 0.58f, 1f),
-                JetpackPosture(
-                    Tarsiege.JetpackPosture.Ski,
-                    new[] { -105f, 105f, -62f, 62f },
-                    -0.025f, 5.2f, 0.62f, 0.68f),
-                JetpackPosture(
-                    Tarsiege.JetpackPosture.Airbrake,
-                    new[] { -155f, 155f, -25f, 25f },
-                    0.016f, 5.8f, 0.60f, 0.88f,
-                    28f),
+                JetpackTierPostures(
+                    JetpackArmorTier.Light,
+                    new[]
+                    {
+                        JetpackRole("UL", JetpackPodSide.Left, 0,
+                            JetpackPodFunction.BackAuthority, 0.02f),
+                        JetpackRole("UR", JetpackPodSide.Right, 0,
+                            JetpackPodFunction.BackAuthority, 0.03f),
+                        JetpackRole("ML", JetpackPodSide.Left, 1,
+                            JetpackPodFunction.BackAuthority, 0.00f),
+                        JetpackRole("MR", JetpackPodSide.Right, 1,
+                            JetpackPodFunction.BackAuthority, 0.01f),
+                        JetpackRole("LL", JetpackPodSide.Left, 2,
+                            JetpackPodFunction.SkiRotor, 0.04f),
+                        JetpackRole("LR", JetpackPodSide.Right, 2,
+                            JetpackPodFunction.SkiRotor, 0.05f),
+                    },
+                    new[] { 8f, -8f, 5f, -5f, 2f, -2f },
+                    new[] { -94f, 94f, -90f, 90f, -86f, 86f },
+                    new[] { -124f, 124f, -104f, 104f, -84f, 84f },
+                    new[] { -96f, 96f, -90f, 90f, -84f, 84f },
+                    new[] { -126f, 126f, -92f, 92f, -58f, 58f }),
+                JetpackTierPostures(
+                    JetpackArmorTier.Medium,
+                    new[]
+                    {
+                        JetpackRole("UL", JetpackPodSide.Left, 0,
+                            JetpackPodFunction.BackAuthority, 0.055f),
+                        JetpackRole("UR", JetpackPodSide.Right, 0,
+                            JetpackPodFunction.BackAuthority, 0.070f),
+                        JetpackRole("LL", JetpackPodSide.Left, 1,
+                            JetpackPodFunction.SkiRotor, 0f),
+                        JetpackRole("LR", JetpackPodSide.Right, 1,
+                            JetpackPodFunction.SkiRotor, 0.015f),
+                    },
+                    new[] { 7f, -7f, 4f, -4f },
+                    new[] { -112f, 112f, -58f, 58f },
+                    new[] { -118f, 118f, -52f, 52f },
+                    new[] { -108f, 108f, -62f, 62f },
+                    new[] { -132f, 132f, -42f, 42f }),
+                JetpackTierPostures(
+                    JetpackArmorTier.Heavy,
+                    new[]
+                    {
+                        JetpackRole("L", JetpackPodSide.Left, 0,
+                            JetpackPodFunction.InnerSkiRail, 0f),
+                        JetpackRole("R", JetpackPodSide.Right, 0,
+                            JetpackPodFunction.InnerSkiRail, 0.015f),
+                    },
+                    new[] { 4f, -4f },
+                    new[] { -16f, 16f },
+                    new[] { -30f, 30f },
+                    new[] { -14f, 14f },
+                    new[] { -55f, 55f }),
             });
             Save(set, "Data/Presentation/", "JetpackPostures");
+        }
+
+        static JetpackPostureSet.PodRole JetpackRole(
+            string id,
+            JetpackPodSide side,
+            int layer,
+            JetpackPodFunction function,
+            float delay)
+        {
+            return new JetpackPostureSet.PodRole
+            {
+                id = id,
+                side = side,
+                layer = layer,
+                function = function,
+                deploymentDelay = delay,
+            };
+        }
+
+        static JetpackPostureSet.TierSet JetpackTierPostures(
+            JetpackArmorTier tier,
+            JetpackPostureSet.PodRole[] roles,
+            float[] stowed,
+            float[] armed,
+            float[] thrust,
+            float[] ski,
+            float[] airbrake)
+        {
+            return new JetpackPostureSet.TierSet
+            {
+                tier = tier,
+                roles = roles,
+                postures = new[]
+                {
+                    JetpackPosture(Tarsiege.JetpackPosture.Stowed, stowed,
+                        0f, 4.2f, 0.84f, 0.06f),
+                    JetpackPosture(Tarsiege.JetpackPosture.Armed, armed,
+                        -0.004f, 5.0f, 0.78f, 0.18f),
+                    JetpackPosture(Tarsiege.JetpackPosture.Thrust, thrust,
+                        -0.012f, 7.0f, 0.74f, 1f),
+                    JetpackPosture(Tarsiege.JetpackPosture.Ski, ski,
+                        -0.025f, 5.8f, 0.80f, 0.64f),
+                    JetpackPosture(Tarsiege.JetpackPosture.Airbrake, airbrake,
+                        0.016f, 6.2f, 0.76f, 0.88f, 28f),
+                },
+            };
         }
 
         static JetpackPostureSet.Posture JetpackPosture(
@@ -850,11 +936,10 @@ namespace Tarsiege.EditorBuild
             float authority,
             float pitch = 0f)
         {
-            var pods = new JetpackPostureSet.PolePose[
-                JetpackPostureSet.PodCount];
+            var pods = new JetpackPostureSet.PolePose[zAngles.Length];
             for (int i = 0; i < pods.Length; i++)
             {
-                float sidePitch = (i == 0 || i == 2) ? pitch : -pitch;
+                float sidePitch = (i & 1) == 0 ? pitch : -pitch;
                 pods[i] = new JetpackPostureSet.PolePose
                 {
                     restRotation = Quaternion.Euler(

@@ -12,114 +12,403 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 0125c206f74b340419348e3e1e567835, type: 3}
   m_Name: JetpackPostures
   m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.JetpackPostureSet
-  postures:
-  - posture: 0
-    pods:
-    - restRotation: {x: 0, y: 0, z: 0.4617486, w: 0.8870108}
-      socketOffset: {x: 0, y: 0, z: 0}
-      springFrequency: 3.6
-      springZeta: 0.68
-      authorityScale: 0.08
-    - restRotation: {x: 0, y: 0, z: -0.4617486, w: 0.8870108}
-      socketOffset: {x: 0, y: 0, z: 0}
-      springFrequency: 3.6
-      springZeta: 0.68
-      authorityScale: 0.08
-    - restRotation: {x: 0, y: 0, z: 0.32556814, w: 0.94551855}
-      socketOffset: {x: 0, y: 0, z: 0}
-      springFrequency: 3.6
-      springZeta: 0.68
-      authorityScale: 0.08
-    - restRotation: {x: 0, y: 0, z: -0.32556814, w: 0.94551855}
-      socketOffset: {x: 0, y: 0, z: 0}
-      springFrequency: 3.6
-      springZeta: 0.68
-      authorityScale: 0.08
-  - posture: 1
-    pods:
-    - restRotation: {x: 0, y: 0, z: -0.9238795, w: 0.38268343}
-      socketOffset: {x: 0, y: -0.004, z: 0}
-      springFrequency: 4.8
-      springZeta: 0.6
-      authorityScale: 0.2
-    - restRotation: {x: 0, y: 0, z: 0.9238795, w: 0.38268343}
-      socketOffset: {x: 0, y: -0.004, z: 0}
-      springFrequency: 4.8
-      springZeta: 0.6
-      authorityScale: 0.2
-    - restRotation: {x: 0, y: 0, z: -0.38268346, w: 0.9238795}
-      socketOffset: {x: 0, y: -0.004, z: 0}
-      springFrequency: 4.8
-      springZeta: 0.6
-      authorityScale: 0.2
-    - restRotation: {x: 0, y: 0, z: 0.38268346, w: 0.9238795}
-      socketOffset: {x: 0, y: -0.004, z: 0}
-      springFrequency: 4.8
-      springZeta: 0.6
-      authorityScale: 0.2
-  - posture: 2
-    pods:
-    - restRotation: {x: 0, y: 0, z: -0.9135455, w: 0.4067366}
-      socketOffset: {x: 0, y: -0.012, z: 0}
-      springFrequency: 6.2
-      springZeta: 0.58
-      authorityScale: 1
-    - restRotation: {x: 0, y: 0, z: 0.9135455, w: 0.4067366}
-      socketOffset: {x: 0, y: -0.012, z: 0}
-      springFrequency: 6.2
-      springZeta: 0.58
-      authorityScale: 1
-    - restRotation: {x: 0, y: 0, z: -0.40673664, w: 0.9135454}
-      socketOffset: {x: 0, y: -0.012, z: 0}
-      springFrequency: 6.2
-      springZeta: 0.58
-      authorityScale: 1
-    - restRotation: {x: 0, y: 0, z: 0.40673664, w: 0.9135454}
-      socketOffset: {x: 0, y: -0.012, z: 0}
-      springFrequency: 6.2
-      springZeta: 0.58
-      authorityScale: 1
-  - posture: 3
-    pods:
-    - restRotation: {x: 0, y: 0, z: -0.7933533, w: 0.6087614}
-      socketOffset: {x: 0, y: -0.025, z: 0}
-      springFrequency: 5.2
-      springZeta: 0.62
-      authorityScale: 0.68
-    - restRotation: {x: 0, y: 0, z: 0.7933533, w: 0.6087614}
-      socketOffset: {x: 0, y: -0.025, z: 0}
-      springFrequency: 5.2
-      springZeta: 0.62
-      authorityScale: 0.68
-    - restRotation: {x: 0, y: 0, z: -0.5150381, w: 0.8571673}
-      socketOffset: {x: 0, y: -0.025, z: 0}
-      springFrequency: 5.2
-      springZeta: 0.62
-      authorityScale: 0.68
-    - restRotation: {x: 0, y: 0, z: 0.5150381, w: 0.8571673}
-      socketOffset: {x: 0, y: -0.025, z: 0}
-      springFrequency: 5.2
-      springZeta: 0.62
-      authorityScale: 0.68
-  - posture: 4
-    pods:
-    - restRotation: {x: 0.052361492, y: 0.23618738, z: -0.94729584, w: 0.21001047}
-      socketOffset: {x: 0, y: 0.016, z: 0}
-      springFrequency: 5.8
-      springZeta: 0.6
-      authorityScale: 0.88
-    - restRotation: {x: -0.052361492, y: 0.23618738, z: 0.94729584, w: 0.21001047}
-      socketOffset: {x: 0, y: 0.016, z: 0}
-      springFrequency: 5.8
-      springZeta: 0.6
-      authorityScale: 0.88
-    - restRotation: {x: 0.23618738, y: 0.052361485, z: -0.21001044, w: 0.94729584}
-      socketOffset: {x: 0, y: 0.016, z: 0}
-      springFrequency: 5.8
-      springZeta: 0.6
-      authorityScale: 0.88
-    - restRotation: {x: -0.23618738, y: 0.052361485, z: 0.21001044, w: 0.94729584}
-      socketOffset: {x: 0, y: 0.016, z: 0}
-      springFrequency: 5.8
-      springZeta: 0.6
-      authorityScale: 0.88
+  tiers:
+  - tier: 0
+    roles:
+    - id: UL
+      side: -1
+      layer: 0
+      function: 0
+      deploymentDelay: 0.02
+    - id: UR
+      side: 1
+      layer: 0
+      function: 0
+      deploymentDelay: 0.03
+    - id: ML
+      side: -1
+      layer: 1
+      function: 0
+      deploymentDelay: 0
+    - id: MR
+      side: 1
+      layer: 1
+      function: 0
+      deploymentDelay: 0.01
+    - id: LL
+      side: -1
+      layer: 2
+      function: 1
+      deploymentDelay: 0.04
+    - id: LR
+      side: 1
+      layer: 2
+      function: 1
+      deploymentDelay: 0.05
+    postures:
+    - posture: 0
+      pods:
+      - restRotation: {x: 0, y: 0, z: 0.06975647, w: 0.9975641}
+        socketOffset: {x: 0, y: 0, z: 0}
+        springFrequency: 4.2
+        springZeta: 0.84
+        authorityScale: 0.06
+      - restRotation: {x: 0, y: 0, z: -0.06975647, w: 0.9975641}
+        socketOffset: {x: 0, y: 0, z: 0}
+        springFrequency: 4.2
+        springZeta: 0.84
+        authorityScale: 0.06
+      - restRotation: {x: 0, y: 0, z: 0.043619387, w: 0.99904823}
+        socketOffset: {x: 0, y: 0, z: 0}
+        springFrequency: 4.2
+        springZeta: 0.84
+        authorityScale: 0.06
+      - restRotation: {x: 0, y: 0, z: -0.043619387, w: 0.99904823}
+        socketOffset: {x: 0, y: 0, z: 0}
+        springFrequency: 4.2
+        springZeta: 0.84
+        authorityScale: 0.06
+      - restRotation: {x: 0, y: 0, z: 0.017452406, w: 0.9998477}
+        socketOffset: {x: 0, y: 0, z: 0}
+        springFrequency: 4.2
+        springZeta: 0.84
+        authorityScale: 0.06
+      - restRotation: {x: 0, y: 0, z: -0.017452406, w: 0.9998477}
+        socketOffset: {x: 0, y: 0, z: 0}
+        springFrequency: 4.2
+        springZeta: 0.84
+        authorityScale: 0.06
+    - posture: 1
+      pods:
+      - restRotation: {x: 0, y: 0, z: -0.7313537, w: 0.6819984}
+        socketOffset: {x: 0, y: -0.004, z: 0}
+        springFrequency: 5
+        springZeta: 0.78
+        authorityScale: 0.18
+      - restRotation: {x: 0, y: 0, z: 0.7313537, w: 0.6819984}
+        socketOffset: {x: 0, y: -0.004, z: 0}
+        springFrequency: 5
+        springZeta: 0.78
+        authorityScale: 0.18
+      - restRotation: {x: 0, y: 0, z: -0.70710677, w: 0.70710677}
+        socketOffset: {x: 0, y: -0.004, z: 0}
+        springFrequency: 5
+        springZeta: 0.78
+        authorityScale: 0.18
+      - restRotation: {x: 0, y: 0, z: 0.70710677, w: 0.70710677}
+        socketOffset: {x: 0, y: -0.004, z: 0}
+        springFrequency: 5
+        springZeta: 0.78
+        authorityScale: 0.18
+      - restRotation: {x: 0, y: 0, z: -0.6819984, w: 0.7313537}
+        socketOffset: {x: 0, y: -0.004, z: 0}
+        springFrequency: 5
+        springZeta: 0.78
+        authorityScale: 0.18
+      - restRotation: {x: 0, y: 0, z: 0.6819984, w: 0.7313537}
+        socketOffset: {x: 0, y: -0.004, z: 0}
+        springFrequency: 5
+        springZeta: 0.78
+        authorityScale: 0.18
+    - posture: 2
+      pods:
+      - restRotation: {x: 0, y: 0, z: -0.88294756, w: 0.4694716}
+        socketOffset: {x: 0, y: -0.012, z: 0}
+        springFrequency: 7
+        springZeta: 0.74
+        authorityScale: 1
+      - restRotation: {x: 0, y: 0, z: 0.88294756, w: 0.4694716}
+        socketOffset: {x: 0, y: -0.012, z: 0}
+        springFrequency: 7
+        springZeta: 0.74
+        authorityScale: 1
+      - restRotation: {x: 0, y: 0, z: -0.7880107, w: 0.6156615}
+        socketOffset: {x: 0, y: -0.012, z: 0}
+        springFrequency: 7
+        springZeta: 0.74
+        authorityScale: 1
+      - restRotation: {x: 0, y: 0, z: 0.7880107, w: 0.6156615}
+        socketOffset: {x: 0, y: -0.012, z: 0}
+        springFrequency: 7
+        springZeta: 0.74
+        authorityScale: 1
+      - restRotation: {x: 0, y: 0, z: -0.6691306, w: 0.7431448}
+        socketOffset: {x: 0, y: -0.012, z: 0}
+        springFrequency: 7
+        springZeta: 0.74
+        authorityScale: 1
+      - restRotation: {x: 0, y: 0, z: 0.6691306, w: 0.7431448}
+        socketOffset: {x: 0, y: -0.012, z: 0}
+        springFrequency: 7
+        springZeta: 0.74
+        authorityScale: 1
+    - posture: 3
+      pods:
+      - restRotation: {x: 0, y: 0, z: -0.74314487, w: 0.66913056}
+        socketOffset: {x: 0, y: -0.025, z: 0}
+        springFrequency: 5.8
+        springZeta: 0.8
+        authorityScale: 0.64
+      - restRotation: {x: 0, y: 0, z: 0.74314487, w: 0.66913056}
+        socketOffset: {x: 0, y: -0.025, z: 0}
+        springFrequency: 5.8
+        springZeta: 0.8
+        authorityScale: 0.64
+      - restRotation: {x: 0, y: 0, z: -0.70710677, w: 0.70710677}
+        socketOffset: {x: 0, y: -0.025, z: 0}
+        springFrequency: 5.8
+        springZeta: 0.8
+        authorityScale: 0.64
+      - restRotation: {x: 0, y: 0, z: 0.70710677, w: 0.70710677}
+        socketOffset: {x: 0, y: -0.025, z: 0}
+        springFrequency: 5.8
+        springZeta: 0.8
+        authorityScale: 0.64
+      - restRotation: {x: 0, y: 0, z: -0.6691306, w: 0.7431448}
+        socketOffset: {x: 0, y: -0.025, z: 0}
+        springFrequency: 5.8
+        springZeta: 0.8
+        authorityScale: 0.64
+      - restRotation: {x: 0, y: 0, z: 0.6691306, w: 0.7431448}
+        socketOffset: {x: 0, y: -0.025, z: 0}
+        springFrequency: 5.8
+        springZeta: 0.8
+        authorityScale: 0.64
+    - posture: 4
+      pods:
+      - restRotation: {x: 0.10983025, y: 0.215554, z: -0.8645398, w: 0.44050506}
+        socketOffset: {x: 0, y: 0.016, z: 0}
+        springFrequency: 6.2
+        springZeta: 0.76
+        authorityScale: 0.88
+      - restRotation: {x: -0.10983025, y: 0.215554, z: 0.8645398, w: 0.44050506}
+        socketOffset: {x: 0, y: 0.016, z: 0}
+        springFrequency: 6.2
+        springZeta: 0.76
+        authorityScale: 0.88
+      - restRotation: {x: 0.16805308, y: 0.17402405, z: -0.6979723, w: 0.6740241}
+        socketOffset: {x: 0, y: 0.016, z: 0}
+        springFrequency: 6.2
+        springZeta: 0.76
+        authorityScale: 0.88
+      - restRotation: {x: -0.16805308, y: 0.17402405, z: 0.6979723, w: 0.6740241}
+        socketOffset: {x: 0, y: 0.016, z: 0}
+        springFrequency: 6.2
+        springZeta: 0.76
+        authorityScale: 0.88
+      - restRotation: {x: 0.21158966, y: 0.117286064, z: -0.47040868, w: 0.8486398}
+        socketOffset: {x: 0, y: 0.016, z: 0}
+        springFrequency: 6.2
+        springZeta: 0.76
+        authorityScale: 0.88
+      - restRotation: {x: -0.21158966, y: 0.117286064, z: 0.47040868, w: 0.8486398}
+        socketOffset: {x: 0, y: 0.016, z: 0}
+        springFrequency: 6.2
+        springZeta: 0.76
+        authorityScale: 0.88
+  - tier: 1
+    roles:
+    - id: UL
+      side: -1
+      layer: 0
+      function: 0
+      deploymentDelay: 0.055
+    - id: UR
+      side: 1
+      layer: 0
+      function: 0
+      deploymentDelay: 0.07
+    - id: LL
+      side: -1
+      layer: 1
+      function: 1
+      deploymentDelay: 0
+    - id: LR
+      side: 1
+      layer: 1
+      function: 1
+      deploymentDelay: 0.015
+    postures:
+    - posture: 0
+      pods:
+      - restRotation: {x: 0, y: 0, z: 0.06104854, w: 0.9981348}
+        socketOffset: {x: 0, y: 0, z: 0}
+        springFrequency: 4.2
+        springZeta: 0.84
+        authorityScale: 0.06
+      - restRotation: {x: 0, y: 0, z: -0.06104854, w: 0.9981348}
+        socketOffset: {x: 0, y: 0, z: 0}
+        springFrequency: 4.2
+        springZeta: 0.84
+        authorityScale: 0.06
+      - restRotation: {x: 0, y: 0, z: 0.034899496, w: 0.99939084}
+        socketOffset: {x: 0, y: 0, z: 0}
+        springFrequency: 4.2
+        springZeta: 0.84
+        authorityScale: 0.06
+      - restRotation: {x: 0, y: 0, z: -0.034899496, w: 0.99939084}
+        socketOffset: {x: 0, y: 0, z: 0}
+        springFrequency: 4.2
+        springZeta: 0.84
+        authorityScale: 0.06
+    - posture: 1
+      pods:
+      - restRotation: {x: 0, y: 0, z: -0.82903755, w: 0.5591929}
+        socketOffset: {x: 0, y: -0.004, z: 0}
+        springFrequency: 5
+        springZeta: 0.78
+        authorityScale: 0.18
+      - restRotation: {x: 0, y: 0, z: 0.82903755, w: 0.5591929}
+        socketOffset: {x: 0, y: -0.004, z: 0}
+        springFrequency: 5
+        springZeta: 0.78
+        authorityScale: 0.18
+      - restRotation: {x: 0, y: 0, z: -0.4848096, w: 0.8746197}
+        socketOffset: {x: 0, y: -0.004, z: 0}
+        springFrequency: 5
+        springZeta: 0.78
+        authorityScale: 0.18
+      - restRotation: {x: 0, y: 0, z: 0.4848096, w: 0.8746197}
+        socketOffset: {x: 0, y: -0.004, z: 0}
+        springFrequency: 5
+        springZeta: 0.78
+        authorityScale: 0.18
+    - posture: 2
+      pods:
+      - restRotation: {x: 0, y: 0, z: -0.8571673, w: 0.5150381}
+        socketOffset: {x: 0, y: -0.012, z: 0}
+        springFrequency: 7
+        springZeta: 0.74
+        authorityScale: 1
+      - restRotation: {x: 0, y: 0, z: 0.8571673, w: 0.5150381}
+        socketOffset: {x: 0, y: -0.012, z: 0}
+        springFrequency: 7
+        springZeta: 0.74
+        authorityScale: 1
+      - restRotation: {x: 0, y: 0, z: -0.43837115, w: 0.89879405}
+        socketOffset: {x: 0, y: -0.012, z: 0}
+        springFrequency: 7
+        springZeta: 0.74
+        authorityScale: 1
+      - restRotation: {x: 0, y: 0, z: 0.43837115, w: 0.89879405}
+        socketOffset: {x: 0, y: -0.012, z: 0}
+        springFrequency: 7
+        springZeta: 0.74
+        authorityScale: 1
+    - posture: 3
+      pods:
+      - restRotation: {x: 0, y: 0, z: -0.809017, w: 0.5877853}
+        socketOffset: {x: 0, y: -0.025, z: 0}
+        springFrequency: 5.8
+        springZeta: 0.8
+        authorityScale: 0.64
+      - restRotation: {x: 0, y: 0, z: 0.809017, w: 0.5877853}
+        socketOffset: {x: 0, y: -0.025, z: 0}
+        springFrequency: 5.8
+        springZeta: 0.8
+        authorityScale: 0.64
+      - restRotation: {x: 0, y: 0, z: -0.5150381, w: 0.8571673}
+        socketOffset: {x: 0, y: -0.025, z: 0}
+        springFrequency: 5.8
+        springZeta: 0.8
+        authorityScale: 0.64
+      - restRotation: {x: 0, y: 0, z: 0.5150381, w: 0.8571673}
+        socketOffset: {x: 0, y: -0.025, z: 0}
+        springFrequency: 5.8
+        springZeta: 0.8
+        authorityScale: 0.64
+    - posture: 4
+      pods:
+      - restRotation: {x: 0.09839849, y: 0.22100666, z: -0.8864093, w: 0.3946548}
+        socketOffset: {x: 0, y: 0.016, z: 0}
+        springFrequency: 6.2
+        springZeta: 0.76
+        authorityScale: 0.88
+      - restRotation: {x: -0.09839849, y: 0.22100666, z: 0.8864093, w: 0.3946548}
+        socketOffset: {x: 0, y: 0.016, z: 0}
+        springFrequency: 6.2
+        springZeta: 0.76
+        authorityScale: 0.88
+      - restRotation: {x: 0.22585355, y: 0.08669706, z: -0.3477229, w: 0.9058491}
+        socketOffset: {x: 0, y: 0.016, z: 0}
+        springFrequency: 6.2
+        springZeta: 0.76
+        authorityScale: 0.88
+      - restRotation: {x: -0.22585355, y: 0.08669706, z: 0.3477229, w: 0.9058491}
+        socketOffset: {x: 0, y: 0.016, z: 0}
+        springFrequency: 6.2
+        springZeta: 0.76
+        authorityScale: 0.88
+  - tier: 2
+    roles:
+    - id: L
+      side: -1
+      layer: 0
+      function: 2
+      deploymentDelay: 0
+    - id: R
+      side: 1
+      layer: 0
+      function: 2
+      deploymentDelay: 0.015
+    postures:
+    - posture: 0
+      pods:
+      - restRotation: {x: 0, y: 0, z: 0.034899496, w: 0.99939084}
+        socketOffset: {x: 0, y: 0, z: 0}
+        springFrequency: 4.2
+        springZeta: 0.84
+        authorityScale: 0.06
+      - restRotation: {x: 0, y: 0, z: -0.034899496, w: 0.99939084}
+        socketOffset: {x: 0, y: 0, z: 0}
+        springFrequency: 4.2
+        springZeta: 0.84
+        authorityScale: 0.06
+    - posture: 1
+      pods:
+      - restRotation: {x: 0, y: 0, z: -0.1391731, w: 0.99026805}
+        socketOffset: {x: 0, y: -0.004, z: 0}
+        springFrequency: 5
+        springZeta: 0.78
+        authorityScale: 0.18
+      - restRotation: {x: 0, y: 0, z: 0.1391731, w: 0.99026805}
+        socketOffset: {x: 0, y: -0.004, z: 0}
+        springFrequency: 5
+        springZeta: 0.78
+        authorityScale: 0.18
+    - posture: 2
+      pods:
+      - restRotation: {x: 0, y: 0, z: -0.25881904, w: 0.9659258}
+        socketOffset: {x: 0, y: -0.012, z: 0}
+        springFrequency: 7
+        springZeta: 0.74
+        authorityScale: 1
+      - restRotation: {x: 0, y: 0, z: 0.25881904, w: 0.9659258}
+        socketOffset: {x: 0, y: -0.012, z: 0}
+        springFrequency: 7
+        springZeta: 0.74
+        authorityScale: 1
+    - posture: 3
+      pods:
+      - restRotation: {x: 0, y: 0, z: -0.12186935, w: 0.99254614}
+        socketOffset: {x: 0, y: -0.025, z: 0}
+        springFrequency: 5.8
+        springZeta: 0.8
+        authorityScale: 0.64
+      - restRotation: {x: 0, y: 0, z: 0.12186935, w: 0.99254614}
+        socketOffset: {x: 0, y: -0.025, z: 0}
+        springFrequency: 5.8
+        springZeta: 0.8
+        authorityScale: 0.64
+    - posture: 4
+      pods:
+      - restRotation: {x: 0.21458735, y: 0.1117071, z: -0.4480327, w: 0.8606628}
+        socketOffset: {x: 0, y: 0.016, z: 0}
+        springFrequency: 6.2
+        springZeta: 0.76
+        authorityScale: 0.88
+      - restRotation: {x: -0.21458735, y: 0.1117071, z: 0.4480327, w: 0.8606628}
+        socketOffset: {x: 0, y: 0.016, z: 0}
+        springFrequency: 6.2
+        springZeta: 0.76
+        authorityScale: 0.88

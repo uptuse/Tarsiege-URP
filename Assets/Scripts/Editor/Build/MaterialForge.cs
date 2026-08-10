@@ -497,7 +497,13 @@ namespace Tarsiege.EditorBuild
             float rockTile = TerrainForge.LayerTile(TerrainForge.RockLayer);
             SafeSetFloat(mat, "_TriplanarScale", 1f / rockTile);
             SafeSetFloat(mat, "_TriplanarStrength", 1f);
-            SafeSetFloat(mat, "_TriplanarSlopeStart", 0.25f);
+            // 0.12, not the original 0.25. This is the angle at which the world-projected
+            // rock treatment starts replacing the stretched planar sample, and 0.25 is
+            // 41 deg — steeper than open ground is ever allowed to get, so every square
+            // metre that is not a true cliff was being shaded as a field no matter how
+            // much relief the heightmap carried. 0.12 is ~28 deg, which the ground's own
+            // shoulders do reach.
+            SafeSetFloat(mat, "_TriplanarSlopeStart", 0.12f);
             SafeSetFloat(mat, "_TriplanarSlopeEnd", 0.55f);
             SafeSetFloat(mat, "_TriplanarSharpness", 5f);
 
@@ -520,6 +526,7 @@ namespace Tarsiege.EditorBuild
             if (ao != null) mat.SetTexture("_TarsiegeOcclusionMap", ao);
             else Debug.Log("[Forge] Terrain occlusion map not baked yet; " +
                            "re-run ForgeMaterials after ForgeTerrain to attach it.");
+
             // Parallax reads the mask map's B channel, so it is inert without _MASKMAP.
             // Unity sets that keyword from the TerrainLayers; enabling this one is safe
             // either way because the shader guards on both.

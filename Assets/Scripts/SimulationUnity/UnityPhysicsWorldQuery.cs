@@ -140,15 +140,19 @@ namespace Tarsiege.SimulationUnity
                 Collider collider = _overlapHits[i];
                 if (collider == null) continue;
 
-                // ClosestPoint returns the origin itself when the origin is INSIDE the
-                // collider, so containment falls out as distance 0 without a special case.
-                Vector3 closest = collider.ClosestPoint(origin);
-                float distance = Vector3.Distance(origin, closest);
-
-                // Same fail-closed resolution the casts use: an unregistered collider is a
-                // named SimWorldQueryException, never a silent skip.
+                // Resolve/filter before asking PhysX for geometry. Terrain and static
+                // non-convex mesh colliders commonly overlap explosion spheres but are
+                // excluded from damage queries; Collider.ClosestPoint logs an engine
+                // error for those collider types even though their result is discarded.
                 SimColliderBinding binding = _registry.ResolveOrThrow(collider, _diagnostics);
                 if (!Included(binding.ColliderClass)) continue;
+
+                // ClosestPoint returns the origin itself when the origin is INSIDE the
+                // collider, so containment falls out as distance 0 without a special case.
+                Vector3 closest = SupportsClosestPoint(collider)
+                    ? collider.ClosestPoint(origin)
+                    : collider.bounds.ClosestPoint(origin);
+                float distance = Vector3.Distance(origin, closest);
 
                 _ordered[candidates++] = new SimQueryHit(
                     binding.ColliderId,
@@ -166,6 +170,11 @@ namespace Tarsiege.SimulationUnity
                 _diagnostics.Counter(SimQueryMetrics.OverlapSphereOutputOverflow, 1);
             return outcome;
         }
+
+        static bool SupportsClosestPoint(Collider collider) =>
+            collider is BoxCollider || collider is SphereCollider ||
+            collider is CapsuleCollider ||
+            (collider is MeshCollider mesh && mesh.convex);
 
         SimQueryResult Finish(
             int found,

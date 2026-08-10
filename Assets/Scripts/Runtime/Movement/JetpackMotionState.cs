@@ -30,6 +30,7 @@ namespace Tarsiege
             [Range(0f, 1f)] public float speed01;
             public float carve;
             public float verticalLoad;
+            public bool grounded;
             public JetpackPosture posture;
             [Range(0f, 1f)] public float postureBlend;
             public float[] nozzleGroundProx;
@@ -41,7 +42,7 @@ namespace Tarsiege
 
         [Header("Signal frame")]
         [SerializeField] Transform jetpackRoot;
-        [SerializeField] Transform[] nozzleTransforms = new Transform[4];
+        [SerializeField] Transform[] nozzleTransforms = new Transform[0];
 
         [Header("Ground effect")]
         [SerializeField, Min(0.1f)] float groundEffectDistance = 4f;
@@ -80,12 +81,11 @@ namespace Tarsiege
 
         public void ConfigureNozzles(Transform[] nozzles)
         {
-            if (nozzleTransforms == null || nozzleTransforms.Length != 4)
-                nozzleTransforms = new Transform[4];
+            int count = nozzles != null ? nozzles.Length : 0;
+            if (nozzleTransforms == null || nozzleTransforms.Length != count)
+                nozzleTransforms = new Transform[count];
             for (int i = 0; i < nozzleTransforms.Length; i++)
-                nozzleTransforms[i] = nozzles != null && i < nozzles.Length
-                    ? nozzles[i]
-                    : null;
+                nozzleTransforms[i] = nozzles[i];
         }
 
         void Awake()
@@ -180,6 +180,7 @@ namespace Tarsiege
             }
 
             bool grounded = _motor.Grounded;
+            state.grounded = grounded;
             state.landingImpulse = grounded && !_wasGrounded
                 ? Mathf.Clamp01(1f - _motor.LastLandingQuality)
                 : 0f;
@@ -208,28 +209,30 @@ namespace Tarsiege
 
         void EnsureGroundProximityBuffer()
         {
+            int count = nozzleTransforms != null ? nozzleTransforms.Length : 0;
             if (state.nozzleGroundProx == null ||
-                state.nozzleGroundProx.Length != 4)
-                state.nozzleGroundProx = new float[4];
+                state.nozzleGroundProx.Length != count)
+                state.nozzleGroundProx = new float[count];
             if (state.nozzleGroundPoints == null ||
-                state.nozzleGroundPoints.Length != 4)
-                state.nozzleGroundPoints = new Vector3[4];
+                state.nozzleGroundPoints.Length != count)
+                state.nozzleGroundPoints = new Vector3[count];
             if (state.nozzleGroundNormals == null ||
-                state.nozzleGroundNormals.Length != 4)
-                state.nozzleGroundNormals = new Vector3[4];
+                state.nozzleGroundNormals.Length != count)
+                state.nozzleGroundNormals = new Vector3[count];
             if (state.nozzleGroundHits == null ||
-                state.nozzleGroundHits.Length != 4)
-                state.nozzleGroundHits = new bool[4];
+                state.nozzleGroundHits.Length != count)
+                state.nozzleGroundHits = new bool[count];
         }
 
         /// <summary>
-        /// Samples the four presentation nozzles once. The shared results prevent
+        /// Samples the active tier's presentation nozzles once. The shared results prevent
         /// glow, wash, and ribbon systems from each issuing their own raycasts.
         /// </summary>
         public void SampleGroundEffect()
         {
             EnsureGroundProximityBuffer();
-            for (int i = 0; i < 4; i++)
+            int count = nozzleTransforms != null ? nozzleTransforms.Length : 0;
+            for (int i = 0; i < count; i++)
             {
                 Transform nozzle = nozzleTransforms != null &&
                     i < nozzleTransforms.Length ? nozzleTransforms[i] : null;

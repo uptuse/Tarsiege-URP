@@ -26,6 +26,9 @@ namespace Tarsiege.EditorBuild
             Save("generator_core", GeneratorCore());
             Save("inv_station", InvStation());
             Save("vehicle_pad", VehiclePad());
+            Save("vehicle_bay_shell", VehicleBayShell());
+            Save("vehicle_bay_frame", VehicleBayFrame());
+            Save("vehicle_bay_glow", VehicleBayGlow());
             Save("turret_base", TurretBase());
             Save("turret_yoke", TurretYoke());
             Save("turret_barrel_aa", TurretBarrelAa());
@@ -190,6 +193,59 @@ namespace Tarsiege.EditorBuild
             for (int sx = -1; sx <= 1; sx += 2)
                 for (int sz = -1; sz <= 1; sz += 2)
                     b.Box(new Vector3(sx * 3.7f, 0.55f, sz * 5.7f), new Vector3(0.3f, 0.5f, 0.3f));
+            return b;
+        }
+
+        /// <summary>
+        /// Drive-through vehicle shelter: two full side walls and a roof, with the
+        /// local +/-Z ends intentionally open. The 12.6 m clear width and 7.5 m
+        /// underside clear every current vehicle while the chamfers keep the canopy
+        /// from reading as three raw cubes.
+        /// </summary>
+        static MeshBuilder VehicleBayShell()
+        {
+            var b = new MeshBuilder(MeshUvMode.WorldAligned);
+            b.ChamferBox(Matrix4x4.TRS(new Vector3(-6.65f, 3.8f, 0f),
+                Quaternion.identity, Vector3.one), new Vector3(0.7f, 7.6f, 18f), 0.3f);
+            b.ChamferBox(Matrix4x4.TRS(new Vector3(6.65f, 3.8f, 0f),
+                Quaternion.identity, Vector3.one), new Vector3(0.7f, 7.6f, 18f), 0.3f);
+            b.ChamferBox(Matrix4x4.TRS(new Vector3(0f, 7.9f, 0f),
+                Quaternion.identity, Vector3.one), new Vector3(14f, 0.8f, 18f), 0.75f);
+            return b;
+        }
+
+        /// <summary>Dark structural exoskeleton and angled braces for the bay shell.</summary>
+        static MeshBuilder VehicleBayFrame()
+        {
+            var b = new MeshBuilder(MeshUvMode.WorldAligned);
+            foreach (float x in new[] { -6.35f, 6.35f })
+            {
+                foreach (float z in new[] { -7.8f, 0f, 7.8f })
+                    b.ChamferBox(Matrix4x4.TRS(new Vector3(x, 3.65f, z),
+                        Quaternion.identity, Vector3.one), new Vector3(0.55f, 7.3f, 0.7f), 0.2f);
+
+                float lean = x < 0f ? -11f : 11f;
+                foreach (float z in new[] { -5.7f, 5.7f })
+                    b.ChamferBox(Matrix4x4.TRS(new Vector3(x, 3.25f, z),
+                        Quaternion.Euler(0f, 0f, lean), Vector3.one),
+                        new Vector3(0.6f, 6.5f, 0.8f), 0.22f);
+            }
+            foreach (float z in new[] { -8.65f, 0f, 8.65f })
+                b.ChamferBox(Matrix4x4.TRS(new Vector3(0f, 7.4f, z),
+                    Quaternion.identity, Vector3.one), new Vector3(13.1f, 0.35f, 0.45f), 0.16f);
+            return b;
+        }
+
+        /// <summary>Faction-swappable opening markers visible from both approaches.</summary>
+        static MeshBuilder VehicleBayGlow()
+        {
+            var b = new MeshBuilder();
+            foreach (float z in new[] { -8.92f, 8.92f })
+            {
+                b.Box(new Vector3(0f, 7.28f, z), new Vector3(11.8f, 0.16f, 0.08f));
+                foreach (float x in new[] { -6.18f, 6.18f })
+                    b.Box(new Vector3(x, 4.25f, z), new Vector3(0.1f, 5.6f, 0.08f));
+            }
             return b;
         }
 

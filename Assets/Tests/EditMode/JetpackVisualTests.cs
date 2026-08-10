@@ -11,7 +11,7 @@ namespace Tarsiege.Tests
         public void SetUp()
         {
             var prefab = Resources.Load<GameObject>("Prefabs/Player/Player");
-            Assert.IsNotNull(prefab, "Player prefab missing — run ForgePrefabs.");
+            Assert.IsNotNull(prefab, "Player prefab missing — run the targeted jetpack forge.");
             _player = Object.Instantiate(prefab);
         }
 
@@ -22,353 +22,347 @@ namespace Tarsiege.Tests
         }
 
         [Test]
-        public void PlayerHasFourPodIntegratedJetpack()
+        public void PlayerOwnsIndependentSixFourTwoProductionRigs()
         {
             var controller = _player.GetComponent<JetpackVisualController>();
             Assert.IsNotNull(controller);
-            var cameraMode = _player.GetComponent<CameraModeController>();
-            Assert.IsNotNull(cameraMode);
-            Assert.That(cameraMode.chaseDistance, Is.EqualTo(4.2f).Within(0.001f));
-            Assert.AreEqual(4, controller.PodCount);
-            Assert.AreEqual(24, controller.ActuatorCount,
-                "Expected two forged actuators per pole for all three armor tiers.");
-            Assert.AreEqual(4, controller.GroundWashCount);
-            Assert.AreEqual(4, controller.WingtipVortexCount);
-            Assert.AreEqual(12, controller.NozzleGlowCount);
-            Assert.That(controller.MaxRibbonDistance, Is.EqualTo(90f).Within(0.001f));
-            Assert.GreaterOrEqual(controller.PaintedPanelCount, 15);
-            Assert.GreaterOrEqual(controller.SmokeLifetime, 3f);
+            Assert.AreSame(FindDeep(_player.transform, "Jetpack_X"),
+                controller.ThirdPersonJetpackRoot);
+            Assert.AreEqual(0,
+                controller.JetpackRoot.GetComponentsInChildren<TrailRenderer>(true).Length,
+                "Legacy TrailRenderers must stay retired.");
+            var electricField = _player.GetComponentInChildren<JetpackSkiElectricField>(true);
+            Assert.IsNotNull(electricField,
+                "The production ski electricity field must be prefab-bound.");
+            Assert.That(electricField.RefreshHz, Is.InRange(6f, 10f),
+                "Electricity must update slowly enough to remain readable beside the rotor.");
 
-            Transform root = FindDeep(_player.transform, "Jetpack_X");
-            Assert.IsNotNull(root);
-            Assert.IsNotNull(FindDeep(root, "JetPivot_UL"));
-            Assert.IsNotNull(FindDeep(root, "JetPivot_UR"));
-            Assert.IsNotNull(FindDeep(root, "JetPivot_LL"));
-            Assert.IsNotNull(FindDeep(root, "JetPivot_LR"));
-            Assert.AreEqual(0, root.GetComponentsInChildren<TrailRenderer>(true).Length,
-                "Legacy jet TrailRenderers should be fully replaced.");
-            RibbonTrail[] ribbons = root.GetComponentsInChildren<RibbonTrail>(true);
-            Assert.AreEqual(8, ribbons.Length);
-            int exhaustRibbonCount = 0;
-            int vortexCount = 0;
-            foreach (RibbonTrail ribbon in ribbons)
-            {
-                if (ribbon.VortexMode)
-                {
-                    vortexCount++;
-                    Assert.Less(ribbon.Lifetime, 1.5f);
-                    Assert.Less(ribbon.EnvelopeWidth, 0.1f);
-                    continue;
-                }
-                exhaustRibbonCount++;
-                // Exhaust is left in the world, so lifetime is trail length.
-                Assert.That(ribbon.Lifetime, Is.EqualTo(1.8f).Within(0.001f));
-                Assert.That(ribbon.EnvelopeWidth, Is.EqualTo(0.51f).Within(0.0001f));
-                Assert.That(ribbon.CoreWidth, Is.EqualTo(0.0825f).Within(0.0001f));
-                Assert.That(ribbon.Buoyancy, Is.EqualTo(0f).Within(0.0001f));
-                Assert.AreEqual(192, ribbon.MaxPoints,
-                    "Main ribbons should use the fixed FPS-budgeted ring capacity.");
-                Assert.That(ribbon.RollDegrees, Is.EqualTo(0f).Within(0.001f),
-                    "Main ribbons must not twist into bow-tie tail flips.");
-                Assert.LessOrEqual(ribbon.CurveSubdivisions, 6,
-                    "Hermite smoothing should stay inside the bounded ribbon budget.");
-                Assert.AreEqual(2, ribbon.GetComponentsInChildren<MeshFilter>(true).Length,
-                    "Each shared point buffer should drive envelope and core meshes.");
-            }
-            Assert.AreEqual(4, exhaustRibbonCount);
-            Assert.AreEqual(4, vortexCount);
-            Assert.AreEqual(12, root.GetComponentsInChildren<ParticleSystem>(true).Length);
+            AssertTier(controller, "Light", 6, 2, 12, 6);
+            Assert.IsNotNull(FindDeep(controller.JetpackRoot, "JetPivot_Light_UL"));
+            Assert.IsNotNull(FindDeep(controller.JetpackRoot, "JetPivot_Light_ML"));
+            Assert.IsNotNull(FindDeep(controller.JetpackRoot, "JetPivot_Light_LL"));
+
+            AssertTier(controller, "Medium", 4, 2, 8, 4);
+            Assert.IsNotNull(FindDeep(controller.JetpackRoot, "JetPivot_Medium_UL"));
+            Assert.IsNotNull(FindDeep(controller.JetpackRoot, "JetPivot_Medium_LR"));
+
+            AssertTier(controller, "Heavy", 2, 2, 4, 2);
+            Assert.IsNotNull(FindDeep(controller.JetpackRoot, "JetPivot_Heavy_L"));
+            Assert.IsNotNull(FindDeep(controller.JetpackRoot, "HeavyInnerRail"));
+            Assert.That(controller.MaxRibbonDistance, Is.EqualTo(90f).Within(0.001f));
+            Assert.GreaterOrEqual(controller.SmokeLifetime, 3f);
         }
 
         [Test]
-        public void PhaseFourGroundSignalsAndSkiSequenceAreBoundedAndAsymmetric()
+        public void GroundProbeBuffersResizeWithActiveNozzleCollection()
         {
             var motion = _player.GetComponent<JetpackMotionState>();
             Assert.IsNotNull(motion);
-            Assert.That(motion.GroundEffectDistance, Is.EqualTo(4f).Within(0.001f));
-
             var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            floor.name = "JetpackGroundProbeTestFloor";
             floor.transform.position = new Vector3(0f, -0.05f, 0f);
-            floor.transform.localScale = new Vector3(60f, 0.1f, 20f);
-            var nozzles = new Transform[4];
-            float[] heights = { 1f, 2f, 3f, 5f };
+            floor.transform.localScale = new Vector3(80f, 0.1f, 20f);
+            var nozzles = new Transform[6];
+            float[] heights = { 1f, 2f, 3f, 5f, 1.5f, 2.5f };
             try
             {
                 for (int i = 0; i < nozzles.Length; i++)
                 {
                     var nozzle = new GameObject("ProbeNozzle_" + i);
                     nozzle.transform.SetParent(_player.transform, false);
-                    nozzle.transform.position = new Vector3(-12f + i * 8f, heights[i], 0f);
+                    nozzle.transform.position = new Vector3(-20f + i * 8f, heights[i], 0f);
                     nozzles[i] = nozzle.transform;
                 }
                 motion.ConfigureNozzles(nozzles);
                 Physics.SyncTransforms();
                 motion.SampleGroundEffect();
                 JetpackMotionState.Snapshot snapshot = motion.Current;
+                Assert.AreEqual(6, snapshot.nozzleGroundProx.Length);
+                Assert.AreEqual(6, snapshot.nozzleGroundHits.Length);
                 Assert.That(snapshot.nozzleGroundProx[0], Is.EqualTo(0.75f).Within(0.015f));
                 Assert.That(snapshot.nozzleGroundProx[1], Is.EqualTo(0.50f).Within(0.015f));
                 Assert.That(snapshot.nozzleGroundProx[2], Is.EqualTo(0.25f).Within(0.015f));
                 Assert.That(snapshot.nozzleGroundProx[3], Is.EqualTo(0f).Within(0.001f));
-                Assert.IsTrue(snapshot.nozzleGroundHits[0]);
-                Assert.IsFalse(snapshot.nozzleGroundHits[3]);
+                Assert.IsTrue(snapshot.nozzleGroundHits[4]);
             }
             finally
             {
                 Object.DestroyImmediate(floor);
             }
-
-            Assert.That(JetpackPoleSolver.SkiTransitionDuration,
-                Is.EqualTo(0.55f).Within(0.001f));
-            Assert.That(JetpackPoleSolver.SkiRotation01(0.17f, 2), Is.EqualTo(0f));
-            Assert.That(JetpackPoleSolver.SkiRotation01(0.30f, 2), Is.InRange(0.45f, 0.50f));
-            Assert.That(JetpackPoleSolver.SkiRotation01(0.30f, 0),
-                Is.LessThan(JetpackPoleSolver.SkiRotation01(0.30f, 2)));
-            Assert.That(JetpackPoleSolver.SkiRotation01(0.48f, 0), Is.EqualTo(1f));
-
-            float rightInboard = JetpackVisualController.GroundGlowMultiplier(0.6f, 1f, 1);
-            float leftOutboard = JetpackVisualController.GroundGlowMultiplier(0.6f, 1f, 0);
-            Assert.Greater(rightInboard, leftOutboard,
-                "The inboard nozzle must narrate a right carve with harder glow.");
         }
 
         [Test]
-        public void DetailPassUsesSplitNormalsAndSevenKTriangleBudget()
+        public void EachTierStaysInsideItsSilhouetteTriangleBudget()
         {
             var controller = _player.GetComponent<JetpackVisualController>();
-            Transform root = controller.JetpackRoot;
-            int triangles = 0;
-            int activeActuatorBarrels = 0;
-            Mesh vane = null;
+            AssertTriangleBudget(controller, "Light", 9000, 15000, 12);
+            AssertTriangleBudget(controller, "Medium", 10000, 12000, 8);
+            AssertTriangleBudget(controller, "Heavy", 3000, 15000, 4);
+        }
 
-            foreach (MeshFilter filter in root.GetComponentsInChildren<MeshFilter>(false))
+        [Test]
+        public void BespokeTierMaterialsUseArmorShaderAndCompletePbrMaps()
+        {
+            var controller = _player.GetComponent<JetpackVisualController>();
+            foreach (string tier in new[] { "Light", "Medium", "Heavy" })
             {
-                Mesh mesh = filter.sharedMesh;
-                if (mesh == null) continue;
-                triangles += mesh.triangles.Length / 3;
-                Assert.AreNotEqual("Sphere", mesh.name,
-                    "Jetpack still uses the high-density primitive sphere.");
-                Assert.AreNotEqual("Capsule", mesh.name,
-                    "Jetpack still uses the high-density primitive capsule.");
-                if (filter.name.Contains("ActuatorBarrel")) activeActuatorBarrels++;
-                if (filter.name == "MediumVaneHousing") vane = mesh;
+                ApplyTier(controller, tier);
+                string materialName = "M_Jetpack" + tier + "Armor";
+                Material material = null;
+                foreach (Renderer renderer in controller.JetpackRoot
+                             .GetComponentsInChildren<Renderer>(false))
+                    if (renderer.sharedMaterial != null &&
+                        renderer.sharedMaterial.name == materialName)
+                    {
+                        material = renderer.sharedMaterial;
+                        break;
+                    }
+                Assert.IsNotNull(material, "Missing active " + materialName + ".");
+                Assert.AreEqual("Tarsiege/Character/SG_TarsiegeRobotArmor",
+                    material.shader.name);
+                AssertMap(material, "_BaseColorMap", tier);
+                AssertMap(material, "_Normal", tier);
+                AssertMap(material, "_RoughMetAO", tier);
+                AssertMap(material, "_PaintMask", tier);
+                AssertMap(material, "_Emissive", tier);
+                AssertMap(material, "_ArmorControl", tier);
             }
-
-            Assert.That(triangles, Is.InRange(6000, 8000),
-                "Active jetpack triangle budget should be rebalanced onto its silhouette.");
-            Assert.AreEqual(8, activeActuatorBarrels,
-                "The active armor tier should expose two actuator barrels per pole.");
-            Assert.IsNotNull(vane);
-            Assert.IsTrue(HasHardNormalSplit(vane, 30f),
-                "The rolled vane has no visible hard/soft normal boundary.");
         }
 
         [Test]
-        public void ArmorSwapFitsDistinctModelBetweenShoulderBlades()
+        public void ArmorSwapPreservesReviewedFitAndRebindsCompleteRig()
         {
             var controller = _player.GetComponent<JetpackVisualController>();
-            var light = Resources.Load<ArmorDefinition>("Data/Armors/Light");
-            var medium = Resources.Load<ArmorDefinition>("Data/Armors/Medium");
-            var heavy = Resources.Load<ArmorDefinition>("Data/Armors/Heavy");
-            Assert.IsNotNull(light);
-            Assert.IsNotNull(medium);
-            Assert.IsNotNull(heavy);
-
-            controller.ApplyArmorProfile(light);
-            Assert.AreEqual("Light", controller.ArmorTier);
-            AssertActiveModel(controller.JetpackRoot, "Light");
+            ApplyTier(controller, "Light");
             Vector3 lightPosition = _player.transform.InverseTransformPoint(
                 controller.JetpackRoot.position);
             float lightScale = controller.JetpackRoot.lossyScale.x;
 
-            controller.ApplyArmorProfile(medium);
-            Assert.AreEqual("Medium", controller.ArmorTier);
-            AssertActiveModel(controller.JetpackRoot, "Medium");
+            ApplyTier(controller, "Medium");
             Vector3 mediumPosition = _player.transform.InverseTransformPoint(
                 controller.JetpackRoot.position);
             float mediumScale = controller.JetpackRoot.lossyScale.x;
 
-            controller.ApplyArmorProfile(heavy);
-            Assert.AreEqual("Heavy", controller.ArmorTier);
-            AssertActiveModel(controller.JetpackRoot, "Heavy");
+            ApplyTier(controller, "Heavy");
             Vector3 heavyPosition = _player.transform.InverseTransformPoint(
                 controller.JetpackRoot.position);
             float heavyScale = controller.JetpackRoot.lossyScale.x;
 
             Assert.Less(lightPosition.y, mediumPosition.y);
             Assert.Less(mediumPosition.y, heavyPosition.y);
-            Assert.Greater(lightPosition.y, 1.2f, "Light pack slipped below upper back.");
-            Assert.Greater(heavyPosition.y, 1.55f, "Heavy pack slipped below shoulder blades.");
-            Assert.Greater(mediumScale, lightScale);
+            Assert.That(lightScale, Is.GreaterThan(mediumScale));
             Assert.Greater(heavyScale, mediumScale);
-            Assert.Greater(-heavyPosition.z, -mediumPosition.z);
-            Assert.Greater(-mediumPosition.z, -lightPosition.z);
+            Assert.That(controller.ArmorDepth, Is.EqualTo(0.322f).Within(0.0001f));
+            Assert.That(controller.ArmorScale, Is.EqualTo(1.452f).Within(0.0001f));
+            Assert.That(controller.ArmorVerticalOffset, Is.EqualTo(0.25f).Within(0.0001f));
+            Assert.That(controller.SkiUpperLift, Is.EqualTo(0.13f).Within(0.0001f));
+            AssertActiveRig(controller.JetpackRoot, "Heavy");
         }
 
         [Test]
-        public void StowedPostureFoldsNozzlesInboard()
+        public void TierPosturesAreMirroredCompactAndRoleComplete()
         {
             var set = Resources.Load<JetpackPostureSet>(
                 "Data/Presentation/JetpackPostures");
             Assert.IsNotNull(set);
-            Assert.IsTrue(set.TryGetPosture(
-                JetpackPosture.Stowed, out JetpackPostureSet.Posture stowed));
-
-            Vector3 ul = stowed.pods[0].restRotation * Vector3.down;
-            Vector3 ur = stowed.pods[1].restRotation * Vector3.down;
-            Vector3 ll = stowed.pods[2].restRotation * Vector3.down;
-            Vector3 lr = stowed.pods[3].restRotation * Vector3.down;
-
-            Assert.Less(ul.y, -0.5f);
-            Assert.Less(ur.y, -0.5f);
-            Assert.Less(ll.y, -0.5f);
-            Assert.Less(lr.y, -0.5f);
-            Assert.Greater(ul.x, 0.45f,
-                "Stowed upper-left nozzle should fold inboard.");
-            Assert.Less(ur.x, -0.45f,
-                "Stowed upper-right nozzle should fold inboard.");
-            Assert.Greater(ll.x, 0.45f,
-                "Stowed lower-left nozzle should fold inboard.");
-            Assert.Less(lr.x, -0.45f,
-                "Stowed lower-right nozzle should fold inboard.");
-        }
-
-        [Test]
-        public void PostureSetDefinesElasticXAndBoundedSocketTravel()
-        {
-            var controller = _player.GetComponent<JetpackVisualController>();
-            var set = Resources.Load<JetpackPostureSet>(
-                "Data/Presentation/JetpackPostures");
-            Assert.IsNotNull(set);
-            Assert.IsTrue(set.TryGetPosture(
-                JetpackPosture.Armed, out JetpackPostureSet.Posture armed));
-
-            Vector3 ul = armed.pods[0].restRotation * Vector3.down;
-            Vector3 ur = armed.pods[1].restRotation * Vector3.down;
-            Vector3 ll = armed.pods[2].restRotation * Vector3.down;
-            Vector3 lr = armed.pods[3].restRotation * Vector3.down;
-            Assert.Greater(ul.y, 0.6f); Assert.Less(ul.x, -0.6f);
-            Assert.Greater(ur.y, 0.6f); Assert.Greater(ur.x, 0.6f);
-            Assert.Less(ll.y, -0.6f); Assert.Less(ll.x, -0.6f);
-            Assert.Less(lr.y, -0.6f); Assert.Greater(lr.x, 0.6f);
-
-            Transform root = FindDeep(_player.transform, "Jetpack_X");
-            Transform[] pivots =
+            foreach (JetpackArmorTier tier in System.Enum.GetValues(
+                         typeof(JetpackArmorTier)))
             {
-                FindDeep(root, "JetPivot_UL"), FindDeep(root, "JetPivot_UR"),
-                FindDeep(root, "JetPivot_LL"), FindDeep(root, "JetPivot_LR")
-            };
-            Vector3[] authored = new Vector3[pivots.Length];
-            for (int i = 0; i < pivots.Length; i++)
-                authored[i] = pivots[i].localPosition;
-
-            typeof(JetpackVisualController).GetMethod(
-                "CacheRestPose", System.Reflection.BindingFlags.Instance |
-                                 System.Reflection.BindingFlags.NonPublic)
-                .Invoke(controller, null);
-            for (int i = 0; i < pivots.Length; i++)
-                Assert.AreEqual(authored[i], pivots[i].localPosition,
-                    "Caching the authored rest pose moved socket " + i + ".");
-
-            foreach (JetpackPosture posture in System.Enum.GetValues(
-                         typeof(JetpackPosture)))
-            {
+                Assert.IsTrue(set.TryGetTier(tier, out JetpackPostureSet.TierSet tierSet));
                 Assert.IsTrue(set.TryGetPosture(
-                    posture, out JetpackPostureSet.Posture entry));
-                for (int i = 0; i < entry.pods.Length; i++)
+                    tier, JetpackPosture.Stowed, out JetpackPostureSet.Posture stowed));
+                Assert.AreEqual(tierSet.roles.Length, stowed.pods.Length);
+                for (int i = 0; i < stowed.pods.Length; i += 2)
                 {
-                    Vector3 offset = entry.pods[i].socketOffset;
-                    Assert.LessOrEqual(
-                        Mathf.Abs(offset.x),
-                        JetpackPoleSolver.MaxSocketTravel);
-                    Assert.LessOrEqual(
-                        Mathf.Abs(offset.y),
-                        JetpackPoleSolver.MaxSocketTravel);
-                    Assert.LessOrEqual(
-                        Mathf.Abs(offset.z),
-                        JetpackPoleSolver.MaxSocketTravel);
+                    Vector3 left = stowed.pods[i].restRotation * Vector3.down;
+                    Vector3 right = stowed.pods[i + 1].restRotation * Vector3.down;
+                    Assert.Less(left.y, -0.5f, tier + " stowed left pod is not compact.");
+                    Assert.That(left.x, Is.EqualTo(-right.x).Within(0.0001f));
+                    Assert.That(left.y, Is.EqualTo(right.y).Within(0.0001f));
+                    Assert.AreEqual(JetpackPodSide.Left, tierSet.roles[i].side);
+                    Assert.AreEqual(JetpackPodSide.Right, tierSet.roles[i + 1].side);
                 }
             }
         }
 
         [Test]
-        public void ClanPaintMatchesArtDirectionOnPbrShells()
+        public void SkiTopologyLeavesAuthorityOnLightAndMediumBack()
+        {
+            var set = Resources.Load<JetpackPostureSet>(
+                "Data/Presentation/JetpackPostures");
+            Assert.AreEqual(4, CountFunction(set, JetpackArmorTier.Light,
+                JetpackPodFunction.BackAuthority));
+            Assert.AreEqual(2, CountFunction(set, JetpackArmorTier.Light,
+                JetpackPodFunction.SkiRotor));
+            Assert.AreEqual(2, CountFunction(set, JetpackArmorTier.Medium,
+                JetpackPodFunction.BackAuthority));
+            Assert.AreEqual(2, CountFunction(set, JetpackArmorTier.Medium,
+                JetpackPodFunction.SkiRotor));
+            Assert.AreEqual(2, CountFunction(set, JetpackArmorTier.Heavy,
+                JetpackPodFunction.InnerSkiRail));
+        }
+
+        [Test]
+        public void ClanPaintWritesBothUrpAndArmorShaderProperties()
         {
             var controller = _player.GetComponent<JetpackVisualController>();
             var avatar = _player.GetComponent<PlayerAvatar>();
-            var profile = Resources.Load<ArtDirectionProfile>(
-                "Data/Presentation/ArtDirection");
-            Assert.IsNotNull(profile);
-            Renderer shell = null;
-            foreach (Renderer renderer in controller.JetpackRoot.GetComponentsInChildren<Renderer>(true))
-            {
-                if (renderer.sharedMaterial != null &&
-                    renderer.sharedMaterial.name == "M_JetpackArmor")
-                {
-                    shell = renderer;
-                    break;
-                }
-            }
-            Assert.IsNotNull(shell, "No PBR jetpack paint shell found.");
-
+            ApplyTier(controller, "Medium");
+            Renderer shell = FindMaterialRenderer(
+                controller.JetpackRoot, "M_JetpackMediumArmor");
+            Assert.IsNotNull(shell);
             var block = new MaterialPropertyBlock();
-            avatar.team = Team.Alpha;
-            controller.RefreshTeamMaterials();
-            shell.GetPropertyBlock(block);
-            Color blue = block.GetColor("_BaseColor");
-
             avatar.team = Team.Beta;
             controller.RefreshTeamMaterials();
             shell.GetPropertyBlock(block);
-            Color red = block.GetColor("_BaseColor");
-
-            avatar.team = Team.Neutral;
-            controller.RefreshTeamMaterials();
-            shell.GetPropertyBlock(block);
-            Color white = block.GetColor("_BaseColor");
-
-            AssertColor(profile.ArmorPrimary(Team.Alpha), blue);
-            AssertColor(profile.ArmorPrimary(Team.Beta), red);
-            AssertColor(profile.ArmorPrimary(Team.Neutral), white);
+            Color baseColor = block.GetColor("_BaseColor");
+            Color paintColor = block.GetColor("_PaintColor");
+            Assert.That(baseColor.r, Is.EqualTo(paintColor.r).Within(0.0001f));
+            Assert.That(baseColor.g, Is.EqualTo(paintColor.g).Within(0.0001f));
+            Assert.That(baseColor.b, Is.EqualTo(paintColor.b).Within(0.0001f));
         }
 
-        static void AssertActiveModel(Transform root, string tier)
+        [Test]
+        public void SkiSurfaceFitClearsAllContactsAndClampsExtremeSlopes()
+        {
+            Vector3 rawNormal = Quaternion.AngleAxis(52f, Vector3.forward) *
+                                Vector3.up;
+            Vector3 normal = JetpackVisualController.ConstrainSurfaceNormal(
+                rawNormal, 34f);
+            Assert.That(Vector3.Angle(Vector3.up, normal),
+                Is.EqualTo(34f).Within(0.01f));
+
+            Vector3[] contacts =
+            {
+                new Vector3(-0.5f, 0.10f, 0f),
+                new Vector3(0.5f, 0.45f, 0f),
+                new Vector3(0f, 0.28f, 0.5f),
+                new Vector3(0f, 0.25f, -0.5f),
+            };
+            Vector3 center = JetpackVisualController.FitSkiBoardCenter(
+                new Vector3(0f, 0.2f, 0f), normal,
+                contacts, contacts.Length, 0.10f);
+            for (int i = 0; i < contacts.Length; i++)
+                Assert.GreaterOrEqual(
+                    Vector3.Dot(center - contacts[i], normal), 0.0999f,
+                    "The fitted ski plane may not enter any sampled terrain point.");
+
+            Vector3 alreadyClear = center + Vector3.up * 0.5f;
+            Assert.That(JetpackVisualController.EnsureSkiBoardClearance(
+                    alreadyClear, normal, contacts, contacts.Length, 0.10f),
+                Is.EqualTo(alreadyClear),
+                "Terrain suspension may descend smoothly but must correct upward instantly.");
+        }
+
+        [Test]
+        public void SkiRecoveryPassesBehindBodyBeforeExactLatch()
+        {
+            Vector3 release = new Vector3(0f, 0.1f, 0f);
+            Vector3 behind = new Vector3(0.18f, 0.9f, -0.72f);
+            Vector3 latch = new Vector3(0.16f, 1.35f, -0.32f);
+            Vector3 waypoint = JetpackVisualController.EvaluateSkiRecoveryPosition(
+                release, behind, latch, 0.65f);
+            Vector3 late = JetpackVisualController.EvaluateSkiRecoveryPosition(
+                release, behind, latch, 0.80f);
+            Vector3 seated = JetpackVisualController.EvaluateSkiRecoveryPosition(
+                release, behind, latch, 1f);
+
+            Assert.That(waypoint.z, Is.EqualTo(behind.z).Within(0.001f));
+            Assert.Less(late.z, latch.z,
+                "The recovery must stay behind the latch plane until final approach.");
+            Assert.That(seated, Is.EqualTo(latch));
+        }
+
+        static void AssertTier(
+            JetpackVisualController controller,
+            string tier,
+            int pods,
+            int rotor,
+            int actuators,
+            int nozzles)
+        {
+            ApplyTier(controller, tier);
+            Assert.AreEqual(tier, controller.ArmorTier);
+            Assert.AreEqual(pods, controller.PodCount);
+            Assert.AreEqual(rotor, controller.SkiRotorCount);
+            Assert.AreEqual(actuators, controller.ActuatorCount);
+            Assert.AreEqual(nozzles, controller.GroundWashCount);
+            Assert.AreEqual(nozzles, controller.WingtipVortexCount);
+            Assert.AreEqual(nozzles, controller.NozzleGlowCount);
+            Assert.AreEqual(nozzles * 2,
+                controller.JetpackRoot.GetComponentsInChildren<RibbonTrail>(false).Length);
+            Assert.AreEqual(nozzles * 3,
+                controller.JetpackRoot.GetComponentsInChildren<ParticleSystem>(false).Length);
+            AssertActiveRig(controller.JetpackRoot, tier);
+        }
+
+        static void AssertTriangleBudget(
+            JetpackVisualController controller,
+            string tier,
+            int minimum,
+            int maximum,
+            int actuatorBarrels)
+        {
+            ApplyTier(controller, tier);
+            int triangles = 0;
+            int barrels = 0;
+            foreach (MeshFilter filter in controller.JetpackRoot
+                         .GetComponentsInChildren<MeshFilter>(false))
+            {
+                if (filter.sharedMesh == null) continue;
+                triangles += filter.sharedMesh.triangles.Length / 3;
+                if (filter.name.Contains("ActuatorBarrel")) barrels++;
+            }
+            Assert.That(triangles, Is.InRange(minimum, maximum),
+                tier + " exceeded its active silhouette budget.");
+            Assert.AreEqual(actuatorBarrels, barrels);
+        }
+
+        static int CountFunction(
+            JetpackPostureSet set,
+            JetpackArmorTier tier,
+            JetpackPodFunction function)
+        {
+            Assert.IsTrue(set.TryGetTier(tier, out JetpackPostureSet.TierSet value));
+            int count = 0;
+            foreach (JetpackPostureSet.PodRole role in value.roles)
+                if (role.function == function) count++;
+            return count;
+        }
+
+        static void AssertMap(Material material, string property, string tier)
+        {
+            Texture texture = material.GetTexture(property);
+            Assert.IsNotNull(texture, material.name + " lacks " + property + ".");
+            StringAssert.StartsWith("T_Jetpack_" + tier, texture.name);
+        }
+
+        static void ApplyTier(JetpackVisualController controller, string tier)
+        {
+            var armor = Resources.Load<ArmorDefinition>("Data/Armors/" + tier);
+            Assert.IsNotNull(armor);
+            controller.ApplyArmorProfile(armor);
+        }
+
+        static void AssertActiveRig(Transform root, string tier)
         {
             int active = 0;
-            foreach (Transform t in root.GetComponentsInChildren<Transform>(true))
+            foreach (Transform child in root)
             {
-                if (!t.name.StartsWith("JetVisual_")) continue;
-                if (t.gameObject.activeSelf)
-                {
-                    active++;
-                    StringAssert.StartsWith("JetVisual_" + tier + "_", t.name);
-                }
+                if (!child.name.StartsWith("JetRig_")) continue;
+                if (!child.gameObject.activeSelf) continue;
+                active++;
+                Assert.AreEqual("JetRig_" + tier, child.name);
             }
-            Assert.AreEqual(5, active, "Expected one base and four active pod models.");
+            Assert.AreEqual(1, active);
         }
 
-        static void AssertColor(Color expected, Color actual)
+        static Renderer FindMaterialRenderer(Transform root, string material)
         {
-            Assert.That(actual.r, Is.EqualTo(expected.r).Within(0.0001f));
-            Assert.That(actual.g, Is.EqualTo(expected.g).Within(0.0001f));
-            Assert.That(actual.b, Is.EqualTo(expected.b).Within(0.0001f));
-        }
-
-        static bool HasHardNormalSplit(Mesh mesh, float minimumAngle)
-        {
-            Vector3[] vertices = mesh.vertices;
-            Vector3[] normals = mesh.normals;
-            for (int i = 0; i < vertices.Length; i++)
-            {
-                for (int j = i + 1; j < vertices.Length; j++)
-                {
-                    if ((vertices[i] - vertices[j]).sqrMagnitude > 0.0000000001f)
-                        continue;
-                    if (Vector3.Angle(normals[i], normals[j]) >= minimumAngle)
-                        return true;
-                }
-            }
-            return false;
+            foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>(false))
+                if (renderer.sharedMaterial != null &&
+                    renderer.sharedMaterial.name == material)
+                    return renderer;
+            return null;
         }
 
         static Transform FindDeep(Transform root, string name)

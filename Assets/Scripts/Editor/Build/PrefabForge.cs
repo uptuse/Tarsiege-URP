@@ -20,6 +20,16 @@ namespace Tarsiege.EditorBuild
         const string MatDir = "Assets/Materials/";
         const string AudioDir = "Assets/Audio/Generated/";
 
+        // SmokeRunner's reusable drive-through clearance contract. The 8.6 m width
+        // covers the Shrike's 8.2 m wing collider with margin; the bay itself keeps
+        // 12.6 m clear between its structural walls.
+        internal static readonly Vector3 VehicleBayClearHalfExtents =
+            new Vector3(4.3f, 2.2f, 1.5f);
+        internal static readonly Vector3 VehicleBayTraverseStartLocal =
+            new Vector3(0f, 3f, -12f);
+        internal static readonly Vector3 VehicleBayTraverseEndLocal =
+            new Vector3(0f, 3f, 12f);
+
         static readonly Dictionary<PrimitiveType, Mesh> PrimitiveCache =
             new Dictionary<PrimitiveType, Mesh>();
 
@@ -30,6 +40,8 @@ namespace Tarsiege.EditorBuild
             ForgeFx();
             ForgeProjectiles();
             ForgePlayer();
+            JetpackThrowAnimationForge.Run();
+
             ForgeDeployables();
             ForgeBaseObjects();
             ForgeVehicles();
@@ -61,6 +73,25 @@ namespace Tarsiege.EditorBuild
             // policy from the a2 ledger is what stops it being a hand-edit this method
             // destroys on every run (F0053).
             NetworkPolicyForge.Run();
+        }
+
+        [MenuItem("Tarsiege/Jetpack/Forge Approved Production Jetpack")]
+        internal static void ForgeApprovedProductionJetpack()
+        {
+            // Targeted production pass: update only the shared jetpack materials,
+            // posture asset, generated meshes and Player prefab.
+            // This avoids rebuilding unrelated game data, character meshes, vehicles,
+            // structures, FX and sandbox content in Run(). Character animation assets
+            // are intentionally preserved: their dedicated forge owns the additive
+            // throw layer, while this pass keeps its runtime binding on the Player.
+            PrimitiveCache.Clear();
+            AssetForge.ForgeJetpackPostures();
+            ForgeJetpackMaterials();
+            ForgePlayer();
+
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+            Debug.Log("[PrefabForge] Approved two-stage X-jet integrated into Player.prefab.");
         }
 
         // ==================================================================== helpers
@@ -311,37 +342,228 @@ namespace Tarsiege.EditorBuild
 
         static void ForgeJetpackMaterials()
         {
-            // Reuse the authored metal plate albedo, normal, ARM mask and shared
-            // micro-normal. Runtime property blocks multiply clan paint into it.
-            Material source = LoadMat("M_metal_plate");
-            var armor = new Material(source) { name = "M_JetpackArmor" };
-            // The source diffuse is intentionally dark bare steel and crushed clan
-            // paint almost to black. Painted shells use clean color while retaining
-            // the source normal, metallic/roughness/AO mask and micro-normal.
-            armor.SetTexture("_BaseMap", null);
-            armor.SetTexture("_MainTex", null);
-            armor.SetColor("_BaseColor", Color.white);
-            armor.SetFloat("_Metallic", 0.72f);
-            armor.SetFloat("_Smoothness", 0.42f);
-            armor.SetFloat("_BumpScale", 0.82f);
-            armor.SetFloat("_DetailNormalMapScale", 0.42f);
-            armor.SetTextureScale("_BaseMap", new Vector2(1.8f, 1.8f));
-            armor.SetTextureScale("_BumpMap", new Vector2(1.8f, 1.8f));
-            armor.enableInstancing = true;
-            MaterialForge.Validate(armor);
-            Forge.CreateAsset(armor, MatDir + "M_JetpackArmor.mat");
+            DeleteAssetsOfType<Texture2D>("Assets/Textures/Jetpack/Generated");
+            ForgeJetpackTierMaterial(
+                "Light", "M_Tactical_Body", 17,
+                new Color(0.67f, 0.72f, 0.80f), 0.48f, 0.70f);
+            ForgeJetpackTierMaterial(
+                "Medium", "M_Hunter_Body", 43,
+                new Color(0.61f, 0.67f, 0.75f), 0.42f, 0.78f);
+            ForgeJetpackTierMaterial(
+                "Heavy", "M_Exterminator_Body", 79,
+                new Color(0.54f, 0.59f, 0.67f), 0.36f, 0.86f);
 
-            var mechanical = new Material(source) { name = "M_JetpackMechanical" };
-            mechanical.SetColor("_BaseColor", new Color(0.105f, 0.115f, 0.13f));
-            mechanical.SetFloat("_Metallic", 0.88f);
-            mechanical.SetFloat("_Smoothness", 0.34f);
-            mechanical.SetFloat("_BumpScale", 1.08f);
-            mechanical.SetFloat("_DetailNormalMapScale", 0.58f);
-            mechanical.SetTextureScale("_BaseMap", new Vector2(2.5f, 2.5f));
-            mechanical.SetTextureScale("_BumpMap", new Vector2(2.5f, 2.5f));
+            // Compatibility aliases remain stable for older generated props. The
+            // production jetpack rigs bind the class-specific materials above.
+            var armor = new Material(LoadMat("M_JetpackMediumArmor"))
+                { name = "M_JetpackArmor" };
+            Forge.CreateAsset(armor, MatDir + "M_JetpackArmor.mat");
+            var trim = new Material(LoadMat("M_JetpackMediumTrim"))
+                { name = "M_JetpackArmorTrim" };
+            Forge.CreateAsset(trim, MatDir + "M_JetpackArmorTrim.mat");
+
+            Material mechanicalSource = LoadMat("M_VehicleTribalDark");
+
+            var mechanical = new Material(mechanicalSource)
+                { name = "M_JetpackMechanical" };
+            mechanical.SetColor("_BaseColor", new Color(0.46f, 0.50f, 0.58f));
+            mechanical.SetFloat("_Metallic", 0.94f);
+            mechanical.SetFloat("_Smoothness", 0.28f);
+            mechanical.SetFloat("_BumpScale", 1.24f);
+            mechanical.SetFloat("_DetailNormalMapScale", 0.46f);
+            mechanical.SetTextureScale("_BaseMap", new Vector2(1.65f, 1.65f));
+            mechanical.SetTextureScale("_BumpMap", new Vector2(1.65f, 1.65f));
             mechanical.enableInstancing = true;
             MaterialForge.Validate(mechanical);
             Forge.CreateAsset(mechanical, MatDir + "M_JetpackMechanical.mat");
+        }
+
+        static void ForgeJetpackTierMaterial(
+            string tier,
+            string armorBodyMaterial,
+            int seed,
+            Color neutral,
+            float roughness,
+            float metallic)
+        {
+            // The production material family is authored from the accepted 1024px
+            // image-generation surface boards.  Never replace these maps with the
+            // former 128px Perlin placeholders during a deterministic forge.
+            const string textureDir = "Assets/Textures/Jetpack/Authored/";
+            string prefix = textureDir + "T_Jetpack_" + tier + "_Authored_";
+            Texture2D albedo = LoadJetpackAuthoredTexture(prefix + "Albedo.png", false, true);
+            Texture2D normal = LoadJetpackAuthoredTexture(prefix + "Normal.png", true, false);
+            Texture2D rma = LoadJetpackAuthoredTexture(prefix + "RoughMetAO.png", false, false);
+            Texture2D paintMask = LoadJetpackAuthoredTexture(prefix + "PaintMask.png", false, false);
+            Texture2D emissive = LoadJetpackAuthoredTexture(prefix + "Emissive.png", false, true);
+            Texture2D control = LoadJetpackAuthoredTexture(prefix + "ArmorControl.png", false, false);
+
+            Material body = AssetDatabase.LoadAssetAtPath<Material>(
+                "Assets/Materials/Character/" + armorBodyMaterial + ".mat");
+            if (body == null)
+                throw new InvalidOperationException(
+                    "[PrefabForge] Missing armor body material for jetpack: " +
+                    armorBodyMaterial);
+
+            var armor = new Material(body) { name = "M_Jetpack" + tier + "Armor" };
+            SetJetpackTexture(armor, "_BaseColorMap", albedo);
+            SetJetpackTexture(armor, "_Normal", normal);
+            SetJetpackTexture(armor, "_RoughMetAO", rma);
+            SetJetpackTexture(armor, "_PaintMask", paintMask);
+            SetJetpackTexture(armor, "_Emissive", emissive);
+            SetJetpackTexture(armor, "_ArmorControl", control);
+            SetJetpackColor(armor, "_BaseColor", Color.white);
+            SetJetpackColor(armor, "_PaintColor", Color.white);
+            SetJetpackColor(armor, "_SecondaryPaintColor",
+                Color.Lerp(neutral, Color.gray, 0.42f));
+            SetJetpackColor(armor, "_MarkingColor",
+                Color.Lerp(neutral, Color.white, 0.55f));
+            SetJetpackColor(armor, "_EmissiveColor",
+                new Color(0.02f, 0.72f, 1f, 1f));
+            SetJetpackFloat(armor, "_EmissiveStrength", 2.35f);
+            SetJetpackFloat(armor, "_PaintMetallic", metallic);
+            SetJetpackFloat(armor, "_PaintRoughness", roughness);
+            SetJetpackFloat(armor, "_WearAmount", tier == "Heavy" ? 0.38f : 0.28f);
+            SetJetpackFloat(armor, "_DirtAmount", tier == "Light" ? 0.16f : 0.24f);
+            armor.enableInstancing = true;
+            MaterialForge.Validate(armor);
+            armor = Forge.CreateAsset(
+                armor, MatDir + armor.name + ".mat");
+
+            var tierTrim = new Material(armor) { name = "M_Jetpack" + tier + "Trim" };
+            SetJetpackColor(tierTrim, "_PaintColor",
+                Color.Lerp(neutral, Color.white, 0.18f));
+            SetJetpackColor(tierTrim, "_SecondaryPaintColor",
+                Color.Lerp(neutral, Color.black, 0.20f));
+            SetJetpackFloat(tierTrim, "_PaintMetallic", metallic * 0.72f);
+            SetJetpackFloat(tierTrim, "_PaintRoughness", roughness * 0.88f);
+            SetJetpackFloat(tierTrim, "_WearAmount", 0.20f);
+            MaterialForge.Validate(tierTrim);
+            Forge.CreateAsset(tierTrim, MatDir + tierTrim.name + ".mat");
+        }
+
+        static Texture2D LoadJetpackAuthoredTexture(
+            string path, bool normalMap, bool sRgb)
+        {
+            var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+            if (importer == null)
+                throw new InvalidOperationException(
+                    "[PrefabForge] Missing authored jetpack PBR map: " + path);
+            importer.textureType = normalMap
+                ? TextureImporterType.NormalMap
+                : TextureImporterType.Default;
+            importer.sRGBTexture = sRgb;
+            importer.wrapMode = TextureWrapMode.Repeat;
+            importer.filterMode = FilterMode.Trilinear;
+            importer.anisoLevel = 8;
+            importer.mipmapEnabled = true;
+            importer.SaveAndReimport();
+            Texture2D texture = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+            if (texture == null)
+                throw new InvalidOperationException(
+                    "[PrefabForge] Failed to import authored jetpack PBR map: " + path);
+            return texture;
+        }
+
+        static Texture2D WriteJetpackTexture(
+            string path,
+            string tier,
+            int seed,
+            Color baseColor,
+            string kind)
+        {
+            const int size = 128;
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false, true);
+            var pixels = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float noise = Mathf.PerlinNoise(
+                        (x + seed * 7) * 0.075f,
+                        (y + seed * 11) * 0.075f);
+                    bool seam = x % 32 <= 1 || y % 24 <= 1;
+                    bool stripe = Mathf.Abs((x - y * 2 + seed * 3) % 64) < 3;
+                    Color value;
+                    if (kind == "normal")
+                    {
+                        float nx = Mathf.PerlinNoise((x + 1 + seed) * .09f, y * .09f) -
+                                   Mathf.PerlinNoise((x - 1 + seed) * .09f, y * .09f);
+                        float ny = Mathf.PerlinNoise(x * .09f, (y + 1 + seed) * .09f) -
+                                   Mathf.PerlinNoise(x * .09f, (y - 1 + seed) * .09f);
+                        Vector3 n = new Vector3(-nx * 1.6f, -ny * 1.6f, 1f).normalized;
+                        value = new Color(n.x * .5f + .5f, n.y * .5f + .5f,
+                            n.z * .5f + .5f, 1f);
+                    }
+                    else if (kind == "rma")
+                    {
+                        value = new Color(
+                            Mathf.Clamp01(baseColor.r + (noise - .5f) * .16f),
+                            Mathf.Clamp01(baseColor.g + (seam ? -.18f : 0f)),
+                            seam ? .72f : baseColor.b, 1f);
+                    }
+                    else if (kind == "paint")
+                    {
+                        value = seam
+                            ? new Color(.08f, .02f, 0f, 1f)
+                            : stripe
+                                ? new Color(.52f, .86f, .18f, 1f)
+                                : new Color(.96f, .10f, .02f, 1f);
+                    }
+                    else if (kind == "emissive")
+                    {
+                        float on = stripe && !seam ? 0.78f : 0f;
+                        value = baseColor * on;
+                        value.a = 1f;
+                    }
+                    else if (kind == "control")
+                    {
+                        value = new Color(seam ? .92f : noise * .24f,
+                            stripe ? .78f : .12f, seam ? .35f : .05f, 1f);
+                    }
+                    else
+                    {
+                        float shade = .86f + (noise - .5f) * .16f - (seam ? .24f : 0f);
+                        value = baseColor * shade;
+                        if (stripe) value = Color.Lerp(value, Color.white, .12f);
+                        value.a = 1f;
+                    }
+                    pixels[y * size + x] = value;
+                }
+            }
+            texture.SetPixels32(pixels);
+            texture.Apply();
+            Forge.WritePngAndImport(path, texture);
+            UnityEngine.Object.DestroyImmediate(texture);
+
+            var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+            if (importer != null)
+            {
+                importer.textureType = kind == "normal"
+                    ? TextureImporterType.NormalMap
+                    : TextureImporterType.Default;
+                importer.sRGBTexture = kind == "albedo" || kind == "emissive";
+                importer.wrapMode = TextureWrapMode.Repeat;
+                importer.filterMode = FilterMode.Bilinear;
+                importer.mipmapEnabled = true;
+                importer.SaveAndReimport();
+            }
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        }
+
+        static void SetJetpackTexture(Material material, string property, Texture value)
+        {
+            if (material.HasProperty(property)) material.SetTexture(property, value);
+        }
+
+        static void SetJetpackColor(Material material, string property, Color value)
+        {
+            if (material.HasProperty(property)) material.SetColor(property, value);
+        }
+
+        static void SetJetpackFloat(Material material, string property, float value)
+        {
+            if (material.HasProperty(property)) material.SetFloat(property, value);
         }
 
         static ParticleSystem Ps(GameObject parent, string psName, string matName,
@@ -826,13 +1048,21 @@ namespace Tarsiege.EditorBuild
             Forge.Ok(ListPath + " (+Player)");
         }
 
+        sealed class JetpackRigBuild
+        {
+            public JetpackRigBinding binding;
+        }
+
         /// <summary>
-        /// Four oversized, integrated vanes parked in an X across the back. The root
-        /// lives under ThirdPersonBody so first-person renderer suppression includes it,
-        /// while the runtime driver remains on Player beside the movement state it reads.
+        /// Three class-specific articulated movement rigs. The root lives under
+        /// ThirdPersonBody so first-person renderer suppression includes every tier.
         /// </summary>
         static void BuildJetpackVisuals(GameObject player)
         {
+            // This directory is forge-owned. Clearing it first is what makes the
+            // generated mesh output deterministic and prevents retired vane/surfboard
+            // assets from surviving beside the accepted telescoping rails.
+            DeleteAssetsOfType<Mesh>(MeshDir + "Jetpack");
             Transform thirdPersonBody = FindDeep(player.transform, "ThirdPersonBody");
             GameObject parent = thirdPersonBody != null
                 ? thirdPersonBody.gameObject
@@ -843,71 +1073,17 @@ namespace Tarsiege.EditorBuild
             var root = Child(parent, "Jetpack_X", new Vector3(0f, 1.442f, -0.312f));
             root.transform.localScale = Vector3.one * 0.88f;
 
-            var pivots = new Transform[4];
-            var smoke = new ParticleSystem[4];
-            var heat = new ParticleSystem[4];
-            var groundWash = new ParticleSystem[4];
-            var ribbons = new RibbonTrail[4];
-            var wingtipVortices = new RibbonTrail[4];
-            var nozzleTransforms = new Transform[4];
-            var paint = new List<Renderer>(18);
-            var accents = new List<Renderer>(12);
-            var nozzleGlows = new List<Renderer>(12);
-            var actuatorAnchors = new Dictionary<string, Transform>();
-            var actuatorAttaches = new Dictionary<string, Transform>();
-            var actuatorBarrels = new Dictionary<string, Transform>();
-            var actuatorPistons = new Dictionary<string, Transform>();
+            JetpackRigBuild light = BuildLightJetpackRig(root);
+            JetpackRigBuild medium = BuildMediumJetpackRig(root);
+            JetpackRigBuild heavy = BuildHeavyJetpackRig(root);
 
-            string[] names = { "UL", "UR", "LL", "LR" };
-
-            BuildJetpackBaseModel(root, "Light", names, paint,
-                actuatorAnchors, actuatorBarrels, actuatorPistons);
-            BuildJetpackBaseModel(root, "Medium", names, paint,
-                actuatorAnchors, actuatorBarrels, actuatorPistons);
-            BuildJetpackBaseModel(root, "Heavy", names, paint,
-                actuatorAnchors, actuatorBarrels, actuatorPistons);
-
-            // UL, UR, LL, LR identities are retained for layered motion.
-            // The forged rest pose matches the folded-flat Stowed entry; all other
-            // mechanism poses come from JetpackPostures.asset.
-            float[] x = { -0.105f, 0.105f, -0.075f, 0.075f };
-            float[] y = { 0.15f, 0.15f, 0.00f, 0.00f };
-            float[] zRot = { 55f, -55f, 38f, -38f };
-            for (int i = 0; i < 4; i++)
-            {
-                var pivot = Child(root, "JetPivot_" + names[i],
-                    new Vector3(x[i], y[i], -0.045f),
-                    new Vector3(0f, 0f, zRot[i]));
-                pivots[i] = pivot.transform;
-
-                BuildJetpackPodModel(pivot, names[i], "Light", paint, accents, nozzleGlows,
-                    actuatorAttaches);
-                BuildJetpackPodModel(pivot, names[i], "Medium", paint, accents, nozzleGlows,
-                    actuatorAttaches);
-                BuildJetpackPodModel(pivot, names[i], "Heavy", paint, accents, nozzleGlows,
-                    actuatorAttaches);
-
-                // Particle systems emit along +Z, so +90° X maps their emission axis
-                // onto each pod's local -Y exhaust direction.
-                var emitter = Child(pivot, "JetEmitter_" + names[i],
-                    new Vector3(0f, -0.60f, 0f), new Vector3(90f, 0f, 0f));
-                nozzleTransforms[i] = emitter.transform;
-                smoke[i] = BuildJetParticles(emitter, "SmokeWisps", true);
-                heat[i] = BuildJetParticles(emitter, "HeatCore", false);
-                groundWash[i] = BuildGroundWashParticles(emitter, names[i]);
-                ribbons[i] = BuildJetRibbon(emitter, names[i]);
-                wingtipVortices[i] = BuildJetRibbon(
-                    emitter, "Vortex_" + names[i]);
-                wingtipVortices[i].ConfigureWingtipVortex();
-            }
-
-            var snapPs = BuildVaporSnapParticles(root);
-            // No BuildVaporRing: the procedural vapour cone is retired in favour of the
-            // pooled FX_SonicBoom shockwave. BuildVaporRing/VaporRing.cs are kept so
-            // restoring it is a two-line change.
+            // Procedural vapor particles are retired in favour of the pooled
+            // FX_SonicBoom shockwave. Keep the controller binding null so the active
+            // pack contains exactly its nozzle particle systems.
+            ParticleSystem snapPs = null;
 
             var motionState = player.AddComponent<JetpackMotionState>();
-            motionState.Configure(root.transform, nozzleTransforms);
+            motionState.Configure(root.transform, medium.binding.nozzleTransforms);
 
             var postures = AssetDatabase.LoadAssetAtPath<JetpackPostureSet>(
                 "Assets/Resources/Data/Presentation/JetpackPostures.asset");
@@ -915,28 +1091,189 @@ namespace Tarsiege.EditorBuild
                 throw new InvalidOperationException(
                     "[PrefabForge] Missing JetpackPostures.asset — run ForgeGameAssets.");
 
-            string[] actuatorKeys = new string[actuatorAnchors.Count];
-            actuatorAnchors.Keys.CopyTo(actuatorKeys, 0);
-            Array.Sort(actuatorKeys, StringComparer.Ordinal);
-            Transform[] anchors = ResolveActuatorTransforms(
-                actuatorKeys, actuatorAnchors, "anchor");
-            Transform[] attaches = ResolveActuatorTransforms(
-                actuatorKeys, actuatorAttaches, "attach");
-            Transform[] barrels = ResolveActuatorTransforms(
-                actuatorKeys, actuatorBarrels, "barrel");
-            Transform[] pistons = ResolveActuatorTransforms(
-                actuatorKeys, actuatorPistons, "piston");
-            LayoutActuators(anchors, attaches, barrels, pistons, root.transform);
-
             var controller = player.AddComponent<JetpackVisualController>();
             controller.Configure(
-                root.transform, pivots, smoke, heat, groundWash, ribbons,
-                wingtipVortices, paint.ToArray(), accents.ToArray(),
-                nozzleGlows.ToArray(), motionState, postures,
+                root.transform,
+                new[] { light.binding, medium.binding, heavy.binding },
+                motionState, postures,
                 AssetDatabase.LoadAssetAtPath<ArtDirectionProfile>(
-                    "Assets/Resources/Data/Presentation/ArtDirection.asset"),
-                anchors, attaches, barrels, pistons);
+                    "Assets/Resources/Data/Presentation/ArtDirection.asset"));
             controller.SetVaporSnap(snapPs);
+            if (player.GetComponent<JetpackThrowAction>() == null)
+                player.AddComponent<JetpackThrowAction>();
+            var electricFieldGo = Child(player, "SkiElectricField", Vector3.zero);
+            var electricField = electricFieldGo.AddComponent<JetpackSkiElectricField>();
+            electricField.Configure(controller, LoadMat("M_JetRibbon_Core"));
+        }
+
+        static void DeleteAssetsOfType<T>(string folder) where T : UnityEngine.Object
+        {
+            if (!AssetDatabase.IsValidFolder(folder)) return;
+            string[] guids = AssetDatabase.FindAssets("t:" + typeof(T).Name,
+                new[] { folder });
+            Array.Sort(guids, StringComparer.Ordinal);
+            for (int i = 0; i < guids.Length; i++)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guids[i]);
+                if (!string.IsNullOrEmpty(path)) AssetDatabase.DeleteAsset(path);
+            }
+        }
+
+        static JetpackRigBuild BuildLightJetpackRig(GameObject root) =>
+            AssembleJetpackTierRig(
+                root, JetpackArmorTier.Light,
+                new[] { "UL", "UR", "ML", "MR", "LL", "LR" },
+                new[]
+                {
+                    new Vector3(-0.102f, 0.145f, -0.035f),
+                    new Vector3( 0.102f, 0.145f, -0.035f),
+                    new Vector3(-0.102f, 0.065f, -0.032f),
+                    new Vector3( 0.102f, 0.065f, -0.032f),
+                    new Vector3(-0.098f,-0.015f, -0.028f),
+                    new Vector3( 0.098f,-0.015f, -0.028f),
+                },
+                new[] { 8f, -8f, 5f, -5f, 2f, -2f },
+                new[] { 0.72f, 0.72f, 0.56f, 0.56f, 0.42f, 0.42f },
+                new[] { false, false, false, false, true, true });
+
+        static JetpackRigBuild BuildMediumJetpackRig(GameObject root) =>
+            AssembleJetpackTierRig(
+                root, JetpackArmorTier.Medium,
+                new[] { "UL", "UR", "LL", "LR" },
+                new[]
+                {
+                    new Vector3(-0.108f, 0.135f, -0.038f),
+                    new Vector3( 0.108f, 0.135f, -0.038f),
+                    new Vector3(-0.086f,-0.025f, -0.035f),
+                    new Vector3( 0.086f,-0.025f, -0.035f),
+                },
+                new[] { 7f, -7f, 4f, -4f },
+                new[] { 0.56f, 0.56f, 0.49f, 0.49f },
+                new[] { false, false, true, true });
+
+        static JetpackRigBuild BuildHeavyJetpackRig(GameObject root) =>
+            AssembleJetpackTierRig(
+                root, JetpackArmorTier.Heavy,
+                new[] { "L", "R" },
+                new[]
+                {
+                    new Vector3(-0.106f, 0.055f, -0.046f),
+                    new Vector3( 0.106f, 0.055f, -0.046f),
+                },
+                new[] { 4f, -4f },
+                new[] { 0.41f, 0.41f },
+                new[] { true, true });
+
+        static JetpackRigBuild AssembleJetpackTierRig(
+            GameObject root,
+            JetpackArmorTier tier,
+            string[] names,
+            Vector3[] pivotPositions,
+            float[] stowedAngles,
+            float[] railLengths,
+            bool[] skiRotor)
+        {
+            string tierName = tier.ToString();
+            var rigRoot = Child(root, "JetRig_" + tierName, Vector3.zero);
+            rigRoot.SetActive(tier == JetpackArmorTier.Medium);
+            int count = names.Length;
+            var pivots = new Transform[count];
+            var nozzles = new Transform[count];
+            var smoke = new ParticleSystem[count];
+            var heat = new ParticleSystem[count];
+            var wash = new ParticleSystem[count];
+            var ribbons = new RibbonTrail[count];
+            var vortices = new RibbonTrail[count];
+            var paint = new List<Renderer>(count * 4);
+            var accents = new List<Renderer>(count * 3);
+            var glows = new List<Renderer>(count);
+            var skiElements = new List<Transform>(count);
+            var tips = new List<Transform>(count);
+            var anchorsByKey = new Dictionary<string, Transform>();
+            var attachesByKey = new Dictionary<string, Transform>();
+            var barrelsByKey = new Dictionary<string, Transform>();
+            var pistonsByKey = new Dictionary<string, Transform>();
+
+            BuildJetpackBaseModel(
+                rigRoot, tierName, names, pivotPositions, paint,
+                anchorsByKey, barrelsByKey, pistonsByKey);
+
+            for (int i = 0; i < count; i++)
+            {
+                var pivot = Child(rigRoot, "JetPivot_" + tierName + "_" + names[i],
+                    pivotPositions[i], new Vector3(0f, 0f, stowedAngles[i]));
+                pivots[i] = pivot.transform;
+                GameObject deployment;
+                Transform tip;
+                float emitterY;
+                float emitterZ;
+                if (tier == JetpackArmorTier.Heavy)
+                {
+                    BuildHeavyMacroPodModel(
+                        pivot, names[i], railLengths[i], paint, accents, glows,
+                        attachesByKey,
+                        out deployment, out tip, out emitterY, out emitterZ);
+                }
+                else
+                {
+                    deployment = Child(pivot, "SkiDeploy_" + names[i], Vector3.zero);
+                    if (tier == JetpackArmorTier.Light)
+                        BuildLightRailModel(deployment, names[i], railLengths[i],
+                            paint, accents, glows, attachesByKey,
+                            out tip, out emitterY, out emitterZ);
+                    else
+                        BuildMediumRailModel(deployment, names[i], railLengths[i],
+                            paint, accents, glows, attachesByKey,
+                            out tip, out emitterY, out emitterZ);
+                }
+                tips.Add(tip);
+                if (skiRotor[i]) skiElements.Add(deployment.transform);
+
+                // Particle systems emit along +Z; +90 X maps them to local -Y.
+                var emitter = Child(deployment, "JetEmitter_" + names[i],
+                    new Vector3(0f, emitterY, emitterZ), new Vector3(90f, 0f, 0f));
+                nozzles[i] = emitter.transform;
+                smoke[i] = BuildJetParticles(emitter, "SmokeWisps", true);
+                heat[i] = BuildJetParticles(emitter, "HeatCore", false);
+                wash[i] = BuildGroundWashParticles(emitter, names[i]);
+                ribbons[i] = BuildJetRibbon(emitter, names[i]);
+                vortices[i] = BuildJetRibbon(emitter, "Vortex_" + names[i]);
+                vortices[i].ConfigureWingtipVortex();
+            }
+
+            string[] keys = new string[anchorsByKey.Count];
+            anchorsByKey.Keys.CopyTo(keys, 0);
+            Array.Sort(keys, StringComparer.Ordinal);
+            Transform[] anchors = ResolveActuatorTransforms(keys, anchorsByKey, "anchor");
+            Transform[] attaches = ResolveActuatorTransforms(keys, attachesByKey, "attach");
+            Transform[] barrels = ResolveActuatorTransforms(keys, barrelsByKey, "barrel");
+            Transform[] pistons = ResolveActuatorTransforms(keys, pistonsByKey, "piston");
+            LayoutActuators(anchors, attaches, barrels, pistons, rigRoot.transform);
+
+            return new JetpackRigBuild
+            {
+                binding = new JetpackRigBinding
+                {
+                    tier = tier,
+                    rigRoot = rigRoot.transform,
+                    podPivots = pivots,
+                    nozzleTransforms = nozzles,
+                    skiElements = skiElements.ToArray(),
+                    retractableTips = tips.ToArray(),
+                    smokeParticles = smoke,
+                    heatParticles = heat,
+                    groundWashParticles = wash,
+                    ribbons = ribbons,
+                    wingtipVortices = vortices,
+                    teamPaint = paint.ToArray(),
+                    teamAccents = accents.ToArray(),
+                    nozzleGlows = glows.ToArray(),
+                    actuatorAnchors = anchors,
+                    actuatorAttaches = attaches,
+                    actuatorBarrels = barrels,
+                    actuatorPistons = pistons,
+                },
+            };
         }
 
         static VaporRing BuildVaporRing(GameObject parent)
@@ -955,21 +1292,22 @@ namespace Tarsiege.EditorBuild
         }
 
         static void BuildJetpackBaseModel(
-            GameObject root, string tier, string[] corners, List<Renderer> paint,
+            GameObject root, string tier, string[] corners,
+            Vector3[] pivotPositions, List<Renderer> paint,
             Dictionary<string, Transform> actuatorAnchors,
             Dictionary<string, Transform> actuatorBarrels,
             Dictionary<string, Transform> actuatorPistons)
         {
             var model = Child(root, "JetVisual_" + tier + "_Base", Vector3.zero);
-            model.SetActive(tier == "Medium");
 
-            // Option A: paired recessed scapular fairings. Their tapered lofts hug
-            // the upper-back planes and terminate inside the shoulder silhouette;
-            // there is deliberately no rectangular bridge visible over the shoulder.
-            float width = tier == "Light" ? 0.060f : tier == "Heavy" ? 0.083f : 0.071f;
-            float height = tier == "Light" ? 0.275f : tier == "Heavy" ? 0.345f : 0.315f;
+            // Compound-curved scapular chassis copied from the accepted reference
+            // assembly.  A dark structural shell cups the back; a smaller armor inset,
+            // transverse ribs and a segmented power spine stop it reading as a pair
+            // of featureless vertical planks.
+            float width = tier == "Light" ? 0.064f : tier == "Heavy" ? 0.108f : 0.072f;
+            float height = tier == "Light" ? 0.280f : tier == "Heavy" ? 0.340f : 0.310f;
             float depth = tier == "Light" ? 0.023f : tier == "Heavy" ? 0.034f : 0.028f;
-            float centerX = tier == "Light" ? 0.052f : tier == "Heavy" ? 0.071f : 0.061f;
+            float centerX = tier == "Light" ? 0.052f : tier == "Heavy" ? 0.086f : 0.062f;
 
             for (int side = -1; side <= 1; side += 2)
             {
@@ -978,24 +1316,62 @@ namespace Tarsiege.EditorBuild
                     "jetpack_" + tier.ToLowerInvariant() + "_fairing_" + suffix.ToLowerInvariant(),
                     side, centerX, width, height, depth);
                 var shell = Child(model, tier + "ScapularFairing" + suffix, Vector3.zero);
-                paint.Add(AddMesh(shell, fairing, LoadMat("M_JetpackArmor")));
+                AddMesh(shell, fairing, LoadMat("M_JetpackMechanical"));
+
+                Mesh inset = BuildScapularFairingMesh(
+                    "jetpack_" + tier.ToLowerInvariant() + "_fairing_inset_" + suffix.ToLowerInvariant(),
+                    side, centerX, width * .66f, height * .88f, depth * .62f);
+                var insetGo = Child(model, tier + "ScapularArmorInset" + suffix,
+                    new Vector3(0f, 0f, -depth * .58f));
+                paint.Add(AddMesh(insetGo, inset, LoadMat(JetpackArmorMaterial(tier))));
+
+                float[] ribY = { .115f, .035f, -.055f };
+                for (int rib = 0; rib < ribY.Length; rib++)
+                {
+                    float z = -depth * .92f;
+                    PrimChild(model, tier + "BackRib" + suffix + rib,
+                        PrimitiveType.Cube, JetpackTrimMaterial(tier),
+                        new Vector3(side * (centerX + ribY[rib] * .055f), ribY[rib], z),
+                        new Vector3(width * .62f, .014f, .010f),
+                        new Vector3(0f, 0f, side * (8f - rib * 7f)));
+                    Mesh fastener = BuildHemisphereMesh(
+                        "jetpack_" + tier.ToLowerInvariant() + "_back_fastener_" +
+                        suffix.ToLowerInvariant() + rib, .0055f, 6);
+                    var fastenerGo = Child(model,
+                        tier + "BackFastener" + suffix + rib,
+                        new Vector3(side * (centerX + width * .21f), ribY[rib], z - .006f),
+                        new Vector3(-90f, 0f, 0f), new Vector3(1f, .46f, 1f));
+                    AddMesh(fastenerGo, fastener, LoadMat("M_JetpackMechanical"));
+                }
             }
 
-            // Four shallow socket cups remain fixed to the fairings while their
+            float[] bridgeY = { .125f, .045f, -.050f };
+            for (int i = 0; i < bridgeY.Length; i++)
+            {
+                float bridgeWidth = centerX * (i == 1 ? 1.42f : 1.18f);
+                PrimChild(model, tier + "BackBridge" + i, PrimitiveType.Cube,
+                    "M_JetpackMechanical", new Vector3(0f, bridgeY[i], .002f),
+                    new Vector3(bridgeWidth, .018f, .018f));
+                PrimChild(model, tier + "PowerSpine" + i, PrimitiveType.Cube,
+                    i == 1 ? "M_Emissive_Alpha" : JetpackTrimMaterial(tier),
+                    new Vector3(0f, .100f - i * .065f, -.016f),
+                    new Vector3(.018f, .043f, .010f));
+            }
+
+            // Shallow socket cups remain fixed to the fairings while their
             // circular inner collars rotate. Keeping the cups almost flush is what
             // gives the connector its recessed, integrated profile from above.
             float cupRadius = tier == "Light" ? 0.043f : tier == "Heavy" ? 0.058f : 0.049f;
             float cupDepth = tier == "Heavy" ? 0.008f : 0.006f;
-            float[] socketX = { -0.105f, 0.105f, -0.075f, 0.075f };
-            float[] socketY = { 0.15f, 0.15f, 0f, 0f };
             Mesh barrelMesh = BuildActuatorSegmentMesh(
-                "jetpack_actuator_barrel", 0.0085f, 8);
+                "jetpack_" + tier.ToLowerInvariant() + "_actuator_barrel", 0.0085f, 8);
             Mesh pistonMesh = BuildActuatorSegmentMesh(
-                "jetpack_actuator_piston", 0.0052f, 8);
-            for (int i = 0; i < 4; i++)
+                "jetpack_" + tier.ToLowerInvariant() + "_actuator_piston", 0.0052f, 8);
+            for (int i = 0; i < corners.Length; i++)
             {
                 PrimChild(model, tier + "RecessCup" + i, PrimitiveType.Cylinder,
-                    "M_JetpackMechanical", new Vector3(socketX[i], socketY[i], -0.025f),
+                    "M_JetpackMechanical", new Vector3(
+                        pivotPositions[i].x, pivotPositions[i].y, -0.025f),
                     new Vector3(cupRadius, cupDepth, cupRadius), new Vector3(90f, 0f, 0f));
 
                 for (int rail = 0; rail < 2; rail++)
@@ -1004,8 +1380,8 @@ namespace Tarsiege.EditorBuild
                     string key = tier + "_" + corners[i] + "_" + suffix;
                     float side = rail == 0 ? -1f : 1f;
                     Vector3 anchorPosition = new Vector3(
-                        socketX[i] + side * cupRadius * 0.82f,
-                        socketY[i] + (i < 2 ? 0.032f : -0.026f),
+                        pivotPositions[i].x + side * cupRadius * 0.82f,
+                        pivotPositions[i].y + (i < 2 ? 0.032f : -0.026f),
                         -0.018f);
                     var anchor = Child(model,
                         tier + "ActuatorAnchor_" + corners[i] + "_" + suffix,
@@ -1045,200 +1421,501 @@ namespace Tarsiege.EditorBuild
                 MeshDir + "Jetpack/" + assetName + ".asset");
         }
 
-        static void BuildJetpackPodModel(
-            GameObject pivot, string corner, string tier,
+        static string JetpackArmorMaterial(string tier) =>
+            "M_Jetpack" + tier + "Armor";
+
+        static string JetpackTrimMaterial(string tier) =>
+            "M_Jetpack" + tier + "Trim";
+
+        static Transform BuildRetractableJetpackTip(
+            GameObject parent,
+            string tier,
+            string corner,
+            float length,
+            float localY)
+        {
+            string assetName = "jetpack_" + tier.ToLowerInvariant() +
+                               "_retractable_tip_" + corner.ToLowerInvariant();
+            var b = new MeshBuilder();
+            var spine = new[]
+            {
+                Vector3.zero,
+                new Vector3(0f, -length * 0.62f, 0.006f),
+                new Vector3(0f, -length, 0.002f),
+            };
+            b.LoftRolledEnds(
+                spine,
+                MeshBuilder.SuperEllipsePoints(8, 0.027f, 0.014f, 3.2f),
+                0.001f,
+                new[] { 1f, 0.58f, 0.025f },
+                new[] { 1f, 0.72f, 0.04f });
+            Mesh mesh = SaveJetpackMesh(assetName, b);
+            var tip = Child(parent, "RetractableTip_" + corner,
+                new Vector3(0f, localY, -0.018f));
+            AddMesh(tip, mesh, LoadMat(JetpackTrimMaterial(tier)));
+            return tip.transform;
+        }
+
+        static void BuildLightRailModel(
+            GameObject deployment, string corner, float length,
             List<Renderer> paint, List<Renderer> accents,
             List<Renderer> nozzleGlows,
-            Dictionary<string, Transform> actuatorAttaches)
+            Dictionary<string, Transform> actuatorAttaches,
+            out Transform tip, out float emitterY, out float emitterZ)
         {
-            var model = Child(
-                pivot, "JetVisual_" + tier + "_Pod_" + corner, Vector3.zero);
-            model.SetActive(tier == "Medium");
+            BuildTelescopingRailModel(
+                deployment, "Light", corner, length, .105f, .34f,
+                paint, accents, nozzleGlows, actuatorAttaches,
+                out tip, out emitterY, out emitterZ);
+        }
 
-            Vector3 housingScale;
-            Vector3 housingPosition;
-            Vector3 collarScale;
-            float nozzleY;
-            float ceramicY;
-            float glowY;
-            float glowSize;
-            if (tier == "Light")
+        static void BuildMediumRailModel(
+            GameObject deployment, string corner, float length,
+            List<Renderer> paint, List<Renderer> accents,
+            List<Renderer> nozzleGlows,
+            Dictionary<string, Transform> actuatorAttaches,
+            out Transform tip, out float emitterY, out float emitterZ)
+        {
+            BuildTelescopingRailModel(
+                deployment, "Medium", corner, length, .115f, .47f,
+                paint, accents, nozzleGlows, actuatorAttaches,
+                out tip, out emitterY, out emitterZ);
+        }
+
+        static void BuildHeavyMacroPodModel(
+            GameObject pivot, string corner, float length,
+            List<Renderer> paint, List<Renderer> accents,
+            List<Renderer> nozzleGlows,
+            Dictionary<string, Transform> actuatorAttaches,
+            out GameObject deployment, out Transform tip,
+            out float emitterY, out float emitterZ)
+        {
+            const string tier = "Heavy";
+            const float width = .158f;
+            const float depthFactor = .46f;
+            float depth = width * depthFactor;
+            var model = Child(pivot, "JetVisual_Heavy_Pod_" + corner, Vector3.zero);
+            BuildRailJointHardware(model, tier, corner, width, true);
+
+            float receiverLength = length * .68f;
+            Mesh receiver = BuildProductionRailShell(
+                "jetpack_heavy_macro_receiver_" + corner.ToLowerInvariant(),
+                -.080f, receiverLength, width, width * .72f, depth);
+            var shell = Child(model, "HeavyMacroHousing", Vector3.zero);
+            paint.Add(AddMesh(shell, receiver, LoadMat(JetpackArmorMaterial(tier))));
+            BuildRailReceiverDetails(model, tier, corner, receiverLength, width, depth,
+                paint, accents, actuatorAttaches, heavy: true);
+
+            // The load-bearing macro housing remains bolted to the armor in Ski.
+            // Only this nested inner rail magnetically ejects to form the rotor.
+            deployment = Child(model, "SkiDeploy_" + corner, Vector3.zero);
+            float stageLength = length * .32f;
+            BuildRailStage(deployment, tier, corner,
+                -.080f - receiverLength, stageLength, width, depth,
+                paint, accents, nozzleGlows,
+                out tip, out emitterY, out emitterZ, "HeavyInnerRail");
+            BatchStaticPodRenderers(model, tier, corner, paint, accents, nozzleGlows);
+        }
+
+        static void BuildTelescopingRailModel(
+            GameObject deployment, string tier, string corner,
+            float length, float width, float depthFactor,
+            List<Renderer> paint, List<Renderer> accents,
+            List<Renderer> nozzleGlows,
+            Dictionary<string, Transform> actuatorAttaches,
+            out Transform tip, out float emitterY, out float emitterZ)
+        {
+            float depth = width * depthFactor;
+            var model = Child(deployment,
+                "JetVisual_" + tier + "_Rail_" + corner, Vector3.zero);
+            BuildRailJointHardware(model, tier, corner, width, false);
+            float receiverLength = length * .68f;
+            Mesh receiver = BuildProductionRailShell(
+                "jetpack_" + tier.ToLowerInvariant() + "_receiver_" + corner.ToLowerInvariant(),
+                -.080f, receiverLength, width * .94f, width * .72f, depth * .92f);
+            var shell = Child(model, tier + "ReceiverShell", Vector3.zero);
+            paint.Add(AddMesh(shell, receiver, LoadMat(JetpackArmorMaterial(tier))));
+            BuildRailReceiverDetails(model, tier, corner, receiverLength, width, depth,
+                paint, accents, actuatorAttaches, heavy: false);
+            BuildRailStage(model, tier, corner,
+                -.080f - receiverLength, length * .32f, width, depth,
+                paint, accents, nozzleGlows,
+                out tip, out emitterY, out emitterZ, tier + "TelescopingStage");
+            BatchStaticPodRenderers(model, tier, corner, paint, accents, nozzleGlows);
+        }
+
+        static void BuildRailJointHardware(
+            GameObject model, string tier, string corner, float width, bool heavy)
+        {
+            float socketRadius = width * .34f;
+            if (tier == "Medium")
             {
-                housingScale = new Vector3(0.084f, 0.32f, 0.070f);
-                housingPosition = new Vector3(0f, -0.16f, 0f);
-                collarScale = new Vector3(0.047f, 0.012f, 0.047f);
-                nozzleY = -0.33f;
-                ceramicY = -0.37f;
-                glowY = -0.405f;
-                glowSize = 0.045f;
-            }
-            else if (tier == "Heavy")
-            {
-                housingScale = new Vector3(0.126f, 0.40f, 0.112f);
-                housingPosition = new Vector3(0f, -0.20f, 0f);
-                collarScale = new Vector3(0.066f, 0.018f, 0.066f);
-                nozzleY = -0.41f;
-                ceramicY = -0.465f;
-                glowY = -0.505f;
-                glowSize = 0.065f;
+                // Medium owns the presentation-distance reference tier. Its socket
+                // keeps a fully round high-resolution ball while Light is faceted for
+                // weight and Heavy buries its lower-poly ball inside the torque cup.
+                PrimChild(model, corner + "_BallSocket", PrimitiveType.Sphere,
+                    "M_Dark", new Vector3(0f, -.005f, -.004f),
+                    new Vector3(socketRadius, socketRadius * .72f, socketRadius));
             }
             else
             {
-                housingScale = new Vector3(0.102f, 0.36f, 0.086f);
-                housingPosition = new Vector3(0f, -0.18f, 0f);
-                collarScale = new Vector3(0.056f, 0.014f, 0.056f);
-                nozzleY = -0.37f;
-                ceramicY = -0.415f;
-                glowY = -0.45f;
-                glowSize = 0.052f;
+                Mesh ball = BuildHemisphereMesh(
+                    "jetpack_" + tier.ToLowerInvariant() + "_ball_socket_" +
+                    corner.ToLowerInvariant(), socketRadius, 8);
+                var ballGo = Child(model, corner + "_BallSocket",
+                    new Vector3(0f, -.005f, -.004f), new Vector3(-90f, 0f, 0f),
+                    new Vector3(1f, .72f, 1f));
+                AddMesh(ballGo, ball, LoadMat("M_Dark"));
             }
+            Mesh bearing = BuildRolledCollarMesh(
+                "jetpack_" + tier.ToLowerInvariant() + "_bearing", socketRadius * 1.10f,
+                .018f, 12);
+            var bearingGo = Child(model, corner + "_Bearing",
+                new Vector3(0f, -.018f, -.006f), new Vector3(90f, 0f, 0f));
+            AddMesh(bearingGo, bearing, LoadMat(JetpackTrimMaterial(tier)));
+            if (heavy)
+            {
+                Mesh torque = BuildRolledCollarMesh(
+                    "jetpack_heavy_load_torque_collar", socketRadius * 1.42f, .026f, 14);
+                var torqueGo = Child(model, corner + "_LoadTorqueCollar",
+                    new Vector3(0f, -.027f, -.002f), new Vector3(90f, 0f, 0f));
+                AddMesh(torqueGo, torque, LoadMat("M_JetpackMechanical"));
+            }
+            PrimChild(model, corner + "_Neck", PrimitiveType.Cylinder,
+                "M_JetpackMechanical", new Vector3(0f, -.055f, 0f),
+                new Vector3(width * .25f, .040f, width * .25f));
+            for (int i = 0; i < 3; i++)
+            {
+                float y = -.032f - i * .020f;
+                Mesh ring = BuildRolledCollarMesh(
+                    "jetpack_" + tier.ToLowerInvariant() + "_neck_ring_" + i,
+                    width * .30f, width * .055f, 10);
+                var ringGo = Child(model, corner + "_NeckRing_" + i,
+                    new Vector3(0f, y, 0f));
+                AddMesh(ringGo, ring, LoadMat(JetpackTrimMaterial(tier)));
+            }
+        }
 
-            Mesh pivotCollar = BuildRolledCollarMesh(
-                "jetpack_" + tier.ToLowerInvariant() + "_pivot_collar",
-                collarScale.x, collarScale.y * 2f, 10);
-            var pivotCollarGo = Child(model, tier + "PivotCollar", Vector3.zero,
-                new Vector3(90f, 0f, 0f));
-            AddMesh(pivotCollarGo, pivotCollar, LoadMat("M_JetpackMechanical"));
-
-            // A visible two-axis gimbal: the transverse axle and bearing caps move
-            // with the pod inside the fixed socket cup authored on the back fairing.
-            float axleRadius = collarScale.x * .25f;
-            float axleHalfSpan = collarScale.x * .92f;
-            PrimChild(model, tier + "GimbalAxle", PrimitiveType.Cylinder,
-                "M_JetpackMechanical", Vector3.zero,
-                new Vector3(axleRadius, axleHalfSpan, axleRadius),
-                new Vector3(0f, 0f, 90f));
-            Mesh bearing = BuildHemisphereMesh(
-                "jetpack_" + tier.ToLowerInvariant() + "_gimbal_bearing",
-                collarScale.x * .72f, 10);
-            var bearingGo = Child(model, tier + "GimbalBearing",
-                new Vector3(0f, 0f, -0.004f), new Vector3(-90f, 0f, 0f));
-            AddMesh(bearingGo, bearing, LoadMat("M_JetpackMechanical"));
-
-            Mesh capMesh = BuildHemisphereMesh(
-                "jetpack_" + tier.ToLowerInvariant() + "_gimbal_cap",
-                axleRadius * 1.52f, 10);
+        static void BuildRailReceiverDetails(
+            GameObject model, string tier, string corner,
+            float receiverLength, float width, float depth,
+            List<Renderer> paint, List<Renderer> accents,
+            Dictionary<string, Transform> actuatorAttaches, bool heavy)
+        {
+            float center = -.080f - receiverLength * .50f;
+            PrimChild(model, corner + "_RecessedChannel", PrimitiveType.Cube, "M_Dark",
+                new Vector3(0f, center - receiverLength * .02f, -depth * .50f),
+                new Vector3(width * .54f, receiverLength * .68f, depth * .075f));
             for (int side = -1; side <= 1; side += 2)
             {
-                var cap = Child(model,
-                    tier + (side < 0 ? "GimbalCapL" : "GimbalCapR"),
-                    new Vector3(side * axleHalfSpan, 0f, 0f),
-                    new Vector3(0f, 0f, -side * 90f));
-                AddMesh(cap, capMesh, LoadMat("M_ArmorPlate"));
+                PrimChild(model, corner + "_AngularArmorCheek_" + side,
+                    PrimitiveType.Cube, JetpackArmorMaterial(tier),
+                    new Vector3(side * width * .34f, center, -depth * .08f),
+                    new Vector3(width * .27f, receiverLength * .78f, depth * .96f),
+                    new Vector3(0f, 0f, side * 3f));
+                PrimChild(model, corner + "_EdgeTrim_" + side,
+                    PrimitiveType.Cube, JetpackTrimMaterial(tier),
+                    new Vector3(side * width * .49f, center + receiverLength * .03f,
+                        -depth * .24f),
+                    new Vector3(width * .065f, receiverLength * .72f, depth * .18f));
+                if (heavy)
+                    PrimChild(model, corner + "_LoadBearingRail_" + side,
+                        PrimitiveType.Cube, "M_JetpackMechanical",
+                        new Vector3(side * width * .34f, center, -depth * .48f),
+                        new Vector3(width * .105f, receiverLength * .82f, depth * .14f),
+                        new Vector3(0f, 0f, side * 1.5f));
             }
-
-            if (tier == "Heavy")
+            var energy = PrimChild(model, corner + "_PowerChannel", PrimitiveType.Cube,
+                "M_Emissive_Alpha",
+                new Vector3(0f, center - receiverLength * .04f, -depth * .555f),
+                new Vector3(width * .16f, receiverLength * .46f, depth * .09f));
+            Renderer energyRenderer = energy.GetComponent<MeshRenderer>();
+            accents.Add(energyRenderer);
+            for (int station = -1; station <= 1; station += 2)
+                PrimChild(model, corner + "_CrossBrace_" + station,
+                    PrimitiveType.Cube, JetpackTrimMaterial(tier),
+                    new Vector3(0f, center + receiverLength * station * .28f,
+                        -depth * .54f),
+                    new Vector3(width * .84f, width * .050f, depth * .10f));
+            if (heavy)
+                for (int band = -1; band <= 1; band++)
+                    PrimChild(model, corner + "_LoadBand_" + band,
+                        PrimitiveType.Cube, JetpackTrimMaterial(tier),
+                        new Vector3(0f, center + receiverLength * band * .39f,
+                            -depth * .57f),
+                        new Vector3(width * .94f, width * .065f, depth * .12f));
+            if (tier == "Medium")
             {
-                Mesh shoulderMesh = BuildCapsuleMesh(
-                    "jetpack_heavy_pod_shoulder", 0.5f, 1f, 10);
-                var shoulder = Child(model, "HeavyPodShoulder",
-                    new Vector3(0f, -0.10f, 0.005f), null,
-                    new Vector3(0.172f, 0.068f, 0.128f));
-                paint.Add(AddMesh(shoulder, shoulderMesh, LoadMat("M_JetpackArmor")));
+                // Six recessed fasteners give the reference tier readable authored
+                // panel cadence and keep its production mesh density in the approved
+                // 10–12k active range without changing the rail silhouette.
+                for (int side = -1; side <= 1; side += 2)
+                    for (int station = -1; station <= 1; station++)
+                        PrimChild(model,
+                            corner + "_PanelFastener_" + side + "_" + station,
+                            PrimitiveType.Cylinder, "M_JetpackMechanical",
+                            new Vector3(side * width * .32f,
+                                center + station * receiverLength * .25f,
+                                -depth * .51f),
+                            new Vector3(width * .025f, depth * .035f,
+                                width * .025f),
+                            new Vector3(90f, 0f, 0f));
             }
-
-            Mesh housingMesh = BuildVaneHousingMesh(
-                "jetpack_" + tier.ToLowerInvariant() + "_vane",
-                housingScale.x, housingScale.y, housingScale.z);
-            var housing = Child(model, tier + "VaneHousing", Vector3.zero);
-            paint.Add(AddMesh(housing, housingMesh, LoadMat("M_JetpackArmor")));
-
-            Mesh panelLines = BuildVanePanelLineMesh(
-                "jetpack_" + tier.ToLowerInvariant() + "_panel_lines",
-                housingScale.x, housingScale.y, housingScale.z);
-            var panelLineGo = Child(model, tier + "PanelLineInsets", Vector3.zero);
-            AddMesh(panelLineGo, panelLines, LoadMat("M_Dark"));
-
-            Mesh coolingFins = BuildVaneCoolingFinMesh(
-                "jetpack_" + tier.ToLowerInvariant() + "_cooling_fins",
-                housingScale.x, housingScale.y, housingScale.z);
-            var finGo = Child(model, tier + "CoolingFins", Vector3.zero);
-            AddMesh(finGo, coolingFins, LoadMat("M_JetpackMechanical"));
-
-            float accentDepth = -housingScale.z * 0.55f;
-            Mesh accentMesh = BuildCapsuleMesh(
-                "jetpack_emissive_capsule", 0.5f, 1f, 10);
-            var accent = Child(model, tier + "JetAccent",
-                new Vector3(0f, housingPosition.y, accentDepth),
-                null,
-                new Vector3(housingScale.x * 0.12f, housingScale.y * 0.16f, 0.010f));
-            accents.Add(AddMesh(accent, accentMesh, LoadMat("M_Emissive_Alpha")));
-
             for (int rail = 0; rail < 2; rail++)
             {
                 string suffix = rail == 0 ? "A" : "B";
-                string key = tier + "_" + corner + "_" + suffix;
                 float side = rail == 0 ? -1f : 1f;
                 var attach = Child(model,
                     tier + "ActuatorAttach_" + corner + "_" + suffix,
-                    new Vector3(
-                        side * housingScale.x * 0.38f,
-                        -housingScale.y * 0.32f,
-                        -housingScale.z * 0.18f));
-                actuatorAttaches.Add(key, attach.transform);
+                    new Vector3(side * width * .38f, center, -depth * .18f));
+                actuatorAttaches.Add(tier + "_" + corner + "_" + suffix,
+                    attach.transform);
             }
+        }
 
-            Mesh nozzleCollar = BuildRolledCollarMesh(
-                "jetpack_" + tier.ToLowerInvariant() + "_nozzle_collar",
-                collarScale.x * 1.22f, collarScale.y * 2.7f, 10);
-            var nozzleCollarGo = Child(model, tier + "NozzleCollar",
-                new Vector3(0f, nozzleY, 0f));
-            AddMesh(nozzleCollarGo, nozzleCollar, LoadMat("M_JetpackMechanical"));
+        static void BuildRailStage(
+            GameObject parent, string tier, string corner,
+            float startY, float stageLength, float width, float depth,
+            List<Renderer> paint, List<Renderer> accents,
+            List<Renderer> nozzleGlows,
+            out Transform tip, out float emitterY, out float emitterZ,
+            string stageName)
+        {
+            var stage = Child(parent, stageName, Vector3.zero);
+            Mesh stageMesh = BuildProductionRailShell(
+                "jetpack_" + tier.ToLowerInvariant() + "_stage_" + corner.ToLowerInvariant(),
+                startY, stageLength, width * .70f, width * .38f, depth * .68f);
+            paint.Add(AddMesh(stage, stageMesh, LoadMat(JetpackArmorMaterial(tier))));
+            float center = startY - stageLength * .48f;
+            PrimChild(stage, corner + "_StageRecess", PrimitiveType.Cube, "M_Dark",
+                new Vector3(0f, center, -depth * .405f),
+                new Vector3(width * .36f, stageLength * .72f, depth * .075f));
+            for (int side = -1; side <= 1; side += 2)
+                PrimChild(stage, corner + "_StageShell_" + side,
+                    PrimitiveType.Cube, JetpackArmorMaterial(tier),
+                    new Vector3(side * width * .31f, center, -depth * .04f),
+                    new Vector3(width * .09f, stageLength * .90f, depth * .78f));
+            var energy = PrimChild(stage, corner + "_StageEnergy", PrimitiveType.Cube,
+                "M_Emissive_Alpha", new Vector3(0f, center - stageLength * .04f,
+                    -depth * .45f),
+                new Vector3(width * .12f, stageLength * .54f, depth * .08f));
+            accents.Add(energy.GetComponent<MeshRenderer>());
 
-            Mesh ceramic = BuildRolledCollarMesh(
-                "jetpack_" + tier.ToLowerInvariant() + "_nozzle_ceramic",
-                collarScale.x * 0.90f, collarScale.y * 2.4f, 10);
-            var ceramicGo = Child(model, tier + "NozzleCeramic",
-                new Vector3(0f, ceramicY, 0f));
-            AddMesh(ceramicGo, ceramic, LoadMat("M_ArmorPlate"));
-
-            float bellLength = Mathf.Max(0.055f, Mathf.Abs(glowY - nozzleY));
-            Mesh bell = BuildNozzleBellMesh(
-                "jetpack_" + tier.ToLowerInvariant() + "_nozzle_bell",
-                glowSize * 1.08f, bellLength);
-            var bellGo = Child(model, tier + "NozzleBell",
-                new Vector3(0f, nozzleY - collarScale.y * 0.35f, 0f));
-            AddMesh(bellGo, bell, LoadMat("M_JetpackMechanical"));
-
-            Mesh cavity = BuildNozzleCavityMesh(
-                "jetpack_" + tier.ToLowerInvariant() + "_nozzle_cavity",
-                glowSize * 0.82f);
-            var cavityGo = Child(model, tier + "NozzleCavity",
-                new Vector3(0f, glowY + glowSize * 0.16f, 0f));
-            AddMesh(cavityGo, cavity, LoadMat("M_Dark"));
-
-            Mesh glow = BuildHemisphereMesh(
-                "jetpack_" + tier.ToLowerInvariant() + "_nozzle_glow",
-                glowSize, 10, upper: false);
-            var glowGo = Child(model, tier + "NozzleGlow",
-                new Vector3(0f, glowY, 0f));
+            float tipY = startY - stageLength - width * .16f;
+            tip = BuildProductionRetractableTip(
+                stage, tier, corner, width * .50f, depth * .58f,
+                width * .28f, tipY);
+            emitterY = tipY - width * .12f;
+            emitterZ = -depth * .02f;
+            Mesh cavityMesh = BuildHemisphereMesh(
+                "jetpack_" + tier.ToLowerInvariant() + "_nozzle_cavity_" +
+                corner.ToLowerInvariant(), width * .16f, 8, upper: false);
+            var cavity = Child(stage, corner + "_NozzleCavity",
+                new Vector3(0f, emitterY, emitterZ), null,
+                new Vector3(1f, .62f, 1f));
+            AddMesh(cavity, cavityMesh, LoadMat("M_Dark"));
+            Mesh glowMesh = BuildHemisphereMesh(
+                "jetpack_" + tier.ToLowerInvariant() + "_nozzle_glow_" +
+                corner.ToLowerInvariant(), width * .10f, 8, upper: false);
+            var glow = Child(stage, corner + "_NozzleGlow",
+                new Vector3(0f, emitterY, emitterZ), null,
+                new Vector3(1f, 2.2f, 1f));
             Renderer glowRenderer = AddMesh(
-                glowGo, glow, LoadMat("M_Emissive_Alpha"));
+                glow, glowMesh, LoadMat("M_Emissive_Alpha"));
             accents.Add(glowRenderer);
             nozzleGlows.Add(glowRenderer);
         }
 
-        static Mesh BuildVaneHousingMesh(string assetName, float width, float length, float depth)
+        static Transform BuildProductionRetractableTip(
+            GameObject parent, string tier, string corner,
+            float width, float depth, float length, float localY)
         {
+            var b = new MeshBuilder();
+            b.TrapezoidPrism(
+                Matrix4x4.TRS(new Vector3(0f, -length * .5f, 0f),
+                    Quaternion.identity, Vector3.one),
+                new Vector2(width, depth), new Vector2(width * .22f, depth * .22f),
+                length);
+            string assetName = "jetpack_" + tier.ToLowerInvariant() +
+                               "_production_tip_" + corner.ToLowerInvariant();
+            var go = Child(parent, "RetractableTip_" + corner,
+                new Vector3(0f, localY, -depth * .04f));
+            AddMesh(go, SaveJetpackMesh(assetName, b),
+                LoadMat(JetpackTrimMaterial(tier)));
+            return go.transform;
+        }
+
+        static Mesh BuildProductionRailShell(
+            string assetName, float startY, float length,
+            float nearWidth, float farWidth, float depth)
+        {
+            var b = new MeshBuilder();
             var spine = new[]
             {
+                new Vector3(0f, startY, 0f),
+                new Vector3(0f, startY - length * .10f, -.002f),
+                new Vector3(0f, startY - length * .48f, -.004f),
+                new Vector3(0f, startY - length * .84f, .001f),
+                new Vector3(0f, startY - length, .004f),
+            };
+            float farScale = farWidth / Mathf.Max(.0001f, nearWidth);
+            b.LoftRolledEnds(
+                spine, MeshBuilder.SuperEllipsePoints(10, nearWidth * .5f,
+                    depth * .5f, 4.2f), .0015f,
+                new[] { .76f, 1f, .96f, Mathf.Lerp(1f, farScale, .72f), farScale },
+                new[] { .80f, 1f, .96f, .84f, .70f },
+                new[] { 0f, -2f, 1f, 3f, 0f });
+            return SaveJetpackMesh(assetName, b);
+        }
+
+        static Mesh BuildVaneHousingMesh(string assetName, float width, float length, float depth)
+        {
+            // Two separately capped lofts in one mesh preserve the receiver/lance
+            // construction without adding a renderer. The pronounced waist and much
+            // thinner second stage are the key shape read at gameplay distance.
+            var primarySpine = new[]
+            {
                 new Vector3(0f, -0.025f,  0.003f),
-                new Vector3(0f, -length * .08f, 0.001f),
-                new Vector3(0f, -length * .20f, -0.001f),
-                new Vector3(0f, -length * .38f, 0f),
-                new Vector3(0f, -length * .58f, 0.002f),
-                new Vector3(0f, -length * .76f, 0.005f),
-                new Vector3(0f, -length * .90f, 0.008f),
-                new Vector3(0f, -length, 0.010f),
+                new Vector3(0f, -length * .12f, 0.000f),
+                new Vector3(0f, -length * .27f, -0.006f),
+                new Vector3(0f, -length * .42f, -0.002f),
+                new Vector3(0f, -length * .50f, 0.006f),
+            };
+            var secondarySpine = new[]
+            {
+                new Vector3(0f, -length * .49f, 0.008f),
+                new Vector3(0f, -length * .58f, 0.018f),
+                new Vector3(0f, -length * .73f, 0.026f),
+                new Vector3(0f, -length * .88f, 0.021f),
+                new Vector3(0f, -length, 0.013f),
             };
             var b = new MeshBuilder();
-            b.LoftRolledEnds(spine,
-                MeshBuilder.SuperEllipsePoints(12, width * .5f, depth * .5f, 3.25f),
+            b.LoftRolledEnds(primarySpine,
+                MeshBuilder.SuperEllipsePoints(12, width * .5f, depth * .5f, 4.2f),
                 0.002f,
-                new[] { .58f, .76f, .93f, 1f, .98f, .90f, .72f, .56f },
-                new[] { .72f, .84f, .96f, 1f, .98f, .92f, .76f, .60f });
+                new[] { .38f, .76f, 1.08f, .84f, .26f },
+                new[] { .64f, .90f, 1f, .86f, .42f },
+                new[] { 0f, -3f, -7f, -1f, 7f });
+            b.LoftRolledEnds(secondarySpine,
+                MeshBuilder.SuperEllipsePoints(10, width * .30f, depth * .32f, 3.8f),
+                0.002f,
+                new[] { .42f, .86f, 1f, .48f, .025f },
+                new[] { .58f, 1f, .76f, .40f, .05f },
+                new[] { 8f, 11f, 8f, 3f, 0f });
             return Forge.CreateAsset(b.Build(assetName, 35f),
                 MeshDir + "Jetpack/" + assetName + ".asset");
+        }
+
+        static void BatchStaticPodRenderers(
+            GameObject model, string tier, string corner,
+            List<Renderer> paint, List<Renderer> accents,
+            List<Renderer> nozzleGlows)
+        {
+            var tracked = new HashSet<Renderer>();
+            foreach (Renderer r in paint) if (r != null) tracked.Add(r);
+            foreach (Renderer r in accents) if (r != null) tracked.Add(r);
+            foreach (Renderer r in nozzleGlows) if (r != null) tracked.Add(r);
+
+            var groups = new Dictionary<Material, List<MeshRenderer>>();
+            foreach (MeshRenderer renderer in model.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (renderer == null || tracked.Contains(renderer) ||
+                    renderer.sharedMaterial == null)
+                    continue;
+                // Heavy's nested ski rail must remain a separately moving island.
+                // Never bake descendants of its SkiDeploy node into the attached
+                // macro housing's static batches.
+                bool underNestedDeployment = false;
+                for (Transform t = renderer.transform;
+                     t != null && t != model.transform; t = t.parent)
+                {
+                    if (t.name.StartsWith("SkiDeploy_", StringComparison.Ordinal))
+                    {
+                        underNestedDeployment = true;
+                        break;
+                    }
+                }
+                if (underNestedDeployment) continue;
+                MeshFilter filter = renderer.GetComponent<MeshFilter>();
+                if (filter == null || filter.sharedMesh == null) continue;
+                if (!groups.TryGetValue(renderer.sharedMaterial, out List<MeshRenderer> group))
+                {
+                    group = new List<MeshRenderer>();
+                    groups.Add(renderer.sharedMaterial, group);
+                }
+                group.Add(renderer);
+            }
+
+            foreach (KeyValuePair<Material, List<MeshRenderer>> pair in groups)
+            {
+                if (pair.Value.Count < 2) continue;
+                var combine = new CombineInstance[pair.Value.Count];
+                for (int i = 0; i < pair.Value.Count; i++)
+                {
+                    MeshFilter filter = pair.Value[i].GetComponent<MeshFilter>();
+                    combine[i] = new CombineInstance
+                    {
+                        mesh = filter.sharedMesh,
+                        transform = model.transform.worldToLocalMatrix *
+                                    filter.transform.localToWorldMatrix,
+                    };
+                }
+
+                string materialKey = pair.Key.name.Replace("M_", "").Replace(" ", "_").ToLowerInvariant();
+                string assetName = "jetpack_" + tier.ToLowerInvariant() + "_" +
+                                   corner.ToLowerInvariant() + "_batch_" + materialKey;
+                var mesh = new Mesh
+                {
+                    name = assetName,
+                    indexFormat = UnityEngine.Rendering.IndexFormat.UInt32,
+                };
+                mesh.CombineMeshes(combine, true, true, false);
+                mesh.RecalculateBounds();
+                mesh = Forge.CreateAsset(mesh,
+                    MeshDir + "Jetpack/" + assetName + ".asset");
+
+                GameObject batch = Child(model,
+                    tier + "Batched" + pair.Key.name.Replace("M_", ""), Vector3.zero);
+                AddMesh(batch, mesh, pair.Key);
+
+                foreach (MeshRenderer renderer in pair.Value)
+                {
+                    MeshFilter filter = renderer.GetComponent<MeshFilter>();
+                    UnityEngine.Object.DestroyImmediate(renderer);
+                    if (filter != null) UnityEngine.Object.DestroyImmediate(filter);
+                }
+            }
+        }
+
+        static Mesh BuildVaneArmorOverlayMesh(
+            string assetName, float width, float length, float depth)
+        {
+            var b = new MeshBuilder();
+            float rear = -depth * .565f;
+            float plateDepth = depth * .12f;
+            float chamfer = Mathf.Min(width, length) * .035f;
+
+            b.ChamferBox(Matrix4x4.TRS(
+                    new Vector3(0f, -length * .17f, rear),
+                    Quaternion.identity, Vector3.one),
+                new Vector3(width * .76f, length * .20f, plateDepth), chamfer);
+
+            for (int side = -1; side <= 1; side += 2)
+            {
+                b.ChamferBox(Matrix4x4.TRS(
+                        new Vector3(side * width * .245f, -length * .37f, rear),
+                        Quaternion.Euler(0f, 0f, -side * 4f), Vector3.one),
+                    new Vector3(width * .41f, length * .19f, plateDepth * .88f),
+                    chamfer * .72f);
+            }
+
+            // Narrow yoke marks the mechanical hand-off to the bare lance.
+            b.ChamferBox(Matrix4x4.TRS(
+                    new Vector3(0f, -length * .49f, rear),
+                    Quaternion.identity, Vector3.one),
+                new Vector3(width * .48f, length * .075f, plateDepth * .82f),
+                chamfer * .65f);
+            return SaveJetpackMesh(assetName, b);
         }
 
         static Mesh SaveJetpackMesh(string assetName, MeshBuilder builder) =>
@@ -1293,12 +1970,46 @@ namespace Tarsiege.EditorBuild
             string assetName, float width, float length, float depth)
         {
             var b = new MeshBuilder();
-            float[] y = { -length * .29f, -length * .52f, -length * .76f };
+            float rear = -depth * .635f;
+            float[] y = { -length * .24f, -length * .39f, -length * .49f };
             for (int i = 0; i < y.Length; i++)
                 b.Box(Matrix4x4.TRS(
-                        new Vector3(0f, y[i], -depth * .515f),
+                        new Vector3(0f, y[i], rear),
                         Quaternion.identity, Vector3.one),
-                    new Vector3(width * (.62f - i * .06f), 0.006f, 0.004f));
+                    new Vector3(width * (.64f - i * .08f), 0.006f, 0.004f));
+
+            // Longitudinal receiver seam and recessed vent slots.
+            b.Box(Matrix4x4.TRS(
+                    new Vector3(0f, -length * .34f, rear),
+                    Quaternion.identity, Vector3.one),
+                new Vector3(width * .035f, length * .30f, depth * .035f));
+            for (int side = -1; side <= 1; side += 2)
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    b.Box(Matrix4x4.TRS(
+                            new Vector3(side * width * .30f,
+                                -length * (.29f + i * .075f), rear - depth * .012f),
+                            Quaternion.Euler(0f, 0f, side * 8f), Vector3.one),
+                        new Vector3(width * .18f, length * .040f, depth * .045f));
+                }
+            }
+
+            // Dark cavity under the exposed power-ring hardware.
+            b.Cylinder(Matrix4x4.TRS(
+                    new Vector3(0f, -length * .27f, rear - depth * .018f),
+                    Quaternion.Euler(90f, 0f, 0f), Vector3.one),
+                width * .22f, depth * .045f, 10, true);
+
+            // Six recessed fasteners keep the detailing readable at gameplay range.
+            float[] boltY = { -.15f, -.33f, -.47f };
+            for (int side = -1; side <= 1; side += 2)
+                for (int i = 0; i < boltY.Length; i++)
+                    b.Cylinder(Matrix4x4.TRS(
+                            new Vector3(side * width * .38f,
+                                length * boltY[i], rear - depth * .022f),
+                            Quaternion.Euler(90f, 0f, 0f), Vector3.one),
+                        width * .018f, depth * .052f, 6, true);
             return SaveJetpackMesh(assetName, b);
         }
 
@@ -1306,17 +2017,65 @@ namespace Tarsiege.EditorBuild
             string assetName, float width, float length, float depth)
         {
             var b = new MeshBuilder();
+            float rear = -depth * .69f;
             for (int side = -1; side <= 1; side += 2)
             {
-                for (int i = 0; i < 3; i++)
+                for (int i = 0; i < 2; i++)
                 {
-                    float y = -length * (.42f + i * .16f);
+                    float y = -length * (.22f + i * .14f);
                     b.Box(Matrix4x4.TRS(
-                            new Vector3(side * width * .53f, y, depth * .05f),
+                            new Vector3(side * width * .47f, y, depth * .05f),
                             Quaternion.identity, Vector3.one),
-                        new Vector3(width * .13f, length * .065f, depth * .72f));
+                        new Vector3(width * .10f, length * .052f, depth * .62f));
                 }
+
+                // Rails stop at the articulation waist so the clean secondary blade
+                // keeps the approved tapered silhouette instead of reading as a gun.
+                b.ChamferBox(Matrix4x4.TRS(
+                        new Vector3(side * width * .37f, -length * .30f, rear),
+                        Quaternion.identity, Vector3.one),
+                    new Vector3(width * .070f, length * .31f, depth * .09f),
+                    width * .015f);
             }
+
+            // Exposed circular power hardware, backed by the dark cavity authored in
+            // BuildVanePanelLineMesh. Two cross braces tie it into the side rails.
+            Matrix4x4 ring = Matrix4x4.TRS(
+                new Vector3(0f, -length * .27f, rear - depth * .025f),
+                Quaternion.Euler(90f, 0f, 0f), Vector3.one);
+            b.Torus(ring, width * .25f, width * .055f, 12, 4);
+            b.Cylinder(ring, width * .105f, depth * .10f, 10, true);
+            foreach (float y in new[] { -length * .20f, -length * .41f })
+                b.ChamferBox(Matrix4x4.TRS(
+                        new Vector3(0f, y, rear), Quaternion.identity, Vector3.one),
+                    new Vector3(width * .76f, length * .035f, depth * .09f),
+                    width * .012f);
+            return SaveJetpackMesh(assetName, b);
+        }
+
+        static Mesh BuildVaneEnergyCircuitMesh(
+            string assetName, float width, float length, float depth)
+        {
+            var b = new MeshBuilder();
+            float rear = -depth * .755f;
+
+            b.Torus(Matrix4x4.TRS(
+                    new Vector3(0f, -length * .27f, rear),
+                    Quaternion.Euler(90f, 0f, 0f), Vector3.one),
+                width * .25f, width * .024f, 12, 4);
+            b.ChamferBox(Matrix4x4.TRS(
+                    new Vector3(0f, -length * .39f, rear),
+                    Quaternion.identity, Vector3.one),
+                new Vector3(width * .055f, length * .20f, depth * .035f),
+                width * .012f);
+
+            for (int side = -1; side <= 1; side += 2)
+                for (int i = 0; i < 2; i++)
+                    b.Cylinder(Matrix4x4.TRS(
+                            new Vector3(side * width * .34f,
+                                -length * (.35f + i * .10f), rear),
+                            Quaternion.Euler(90f, 0f, 0f), Vector3.one),
+                        width * .027f, depth * .04f, 8, true);
             return SaveJetpackMesh(assetName, b);
         }
 
@@ -1425,6 +2184,7 @@ namespace Tarsiege.EditorBuild
         {
             var go = Child(parent, name, Vector3.zero);
             var ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             var main = ps.main;
             main.duration = 1f;
             main.loop = true;
@@ -1506,6 +2266,7 @@ namespace Tarsiege.EditorBuild
         {
             var go = Child(parent, "GroundWash_" + suffix, Vector3.zero);
             var ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             var main = ps.main;
             main.duration = 1f;
             main.loop = true;
@@ -1631,13 +2392,18 @@ namespace Tarsiege.EditorBuild
             coreRenderer.receiveShadows = false;
             coreRenderer.sortingOrder = 1;
 
-            var distortion = Child(go, "Distortion", Vector3.zero);
-            var distortionFilterComp = distortion.AddComponent<MeshFilter>();
-            var distortionRendererComp = distortion.AddComponent<MeshRenderer>();
-            distortionRendererComp.sharedMaterial = LoadMat("M_JetRibbon_Distortion");
-            distortionRendererComp.shadowCastingMode =
-                UnityEngine.Rendering.ShadowCastingMode.Off;
-            distortionRendererComp.receiveShadows = false;
+            MeshFilter distortionFilterComp = null;
+            MeshRenderer distortionRendererComp = null;
+            if (suffix.StartsWith("Vortex_", StringComparison.Ordinal))
+            {
+                var distortion = Child(go, "Distortion", Vector3.zero);
+                distortionFilterComp = distortion.AddComponent<MeshFilter>();
+                distortionRendererComp = distortion.AddComponent<MeshRenderer>();
+                distortionRendererComp.sharedMaterial = LoadMat("M_JetRibbon_Distortion");
+                distortionRendererComp.shadowCastingMode =
+                    UnityEngine.Rendering.ShadowCastingMode.Off;
+                distortionRendererComp.receiveShadows = false;
+            }
 
             var ribbon = go.AddComponent<RibbonTrail>();
             uint seed = suffix == "UL" ? 0x1f123bb5u :
@@ -1645,7 +2411,9 @@ namespace Tarsiege.EditorBuild
                         suffix == "LL" ? 0x9d482ac7u : 0xd3468f21u;
             ribbon.Configure(
                 envelopeFilter, envelopeRenderer, coreFilter, coreRenderer, seed);
-            ribbon.ConfigureDistortion(distortionFilterComp, distortionRendererComp);
+            if (distortionFilterComp != null && distortionRendererComp != null)
+                ribbon.ConfigureDistortion(distortionFilterComp, distortionRendererComp);
+            ribbon.ConfigureMainExhaust();
             ribbon.SetEmitting(false, true);
             return ribbon;
         }
@@ -1740,8 +2508,17 @@ namespace Tarsiege.EditorBuild
                 SetLayerRecursive(arms, player.layer);
 
                 camMode.firstPersonRig = arms.transform;
-                animDriver.firstPersonAnimator = CharacterAnimator(arms);
-                Transform socket1P = FindDeep(arms.transform, "ViewmodelSocket");
+                viewmodel.firstPersonRig = arms.transform;
+                Transform activeFirstPersonTier = null;
+                foreach (Transform t in arms.transform)
+                    if (t.name.StartsWith("TIER_", StringComparison.Ordinal) &&
+                        t.gameObject.activeSelf)
+                    { activeFirstPersonTier = t; break; }
+                Transform firstPersonSearch = activeFirstPersonTier != null
+                    ? activeFirstPersonTier
+                    : arms.transform;
+                animDriver.firstPersonAnimator = CharacterAnimator(firstPersonSearch.gameObject);
+                Transform socket1P = FindDeep(firstPersonSearch, "ViewmodelSocket");
                 if (socket1P != null) viewmodel.viewmodelSocket = socket1P;
             }
             else
@@ -1766,7 +2543,7 @@ namespace Tarsiege.EditorBuild
             // CameraModeController alone silently does nothing. Set every tuned value
             // explicitly here, or it does not ship.
             camMode.chaseHeight = 1.85f;
-            camMode.chaseDistance = 2.52f;   // 40% closer than the original 4.2
+            camMode.chaseDistance = 2f;      // half of T1's CAM_MAX_DIST 4.0; tighter framing
             camMode.chaseSpeedPullIn = 0.25f; // 25% closer again at full speed
             camMode.chaseDistanceMin = 1.2f; // must stay below chaseDistance (Start clamps)
             camMode.toggleBlendSeconds = 0.27f; // Tribes 1 dollied at CAM_SPEED 15
@@ -1987,37 +2764,9 @@ namespace Tarsiege.EditorBuild
             invStation.padTrigger = invTrig;
             Save(inv, TarsiegePaths.BasePrefabDir, "InventoryStation");
 
-            // --- Vehicle station.
-            var vs = new GameObject("VehicleStation") { layer = GameLayers.BaseObject };
-            AddHealth(vs, 200f, HealthCategory.BaseObject, Team.Alpha, "Vehicle Station", false);
-            var vStation = vs.AddComponent<VehicleStation>();
-            vStation.team = Team.Alpha;
-            vs.AddComponent<PoweredObject>();
-            vs.AddComponent<RepairableSwitch>();
-            AddTargetable(vs, TargetKind.BaseStructure, Team.Alpha, Vector3.up);
-            MeshChild(vs, "Pad", "vehicle_pad", "M_Floor", Vector3.zero);
-            // Team landing chevrons — legible at 300 m, replaces invisible pad at range.
-            PrimChild(vs, "PadMark_C", PrimitiveType.Cube, "M_Emissive_Alpha",
-                new Vector3(0f, 0.32f, 0f), new Vector3(5f, 0.04f, 0.18f));
-            PrimChild(vs, "PadMark_L", PrimitiveType.Cube, "M_Emissive_Alpha",
-                new Vector3(-2.2f, 0.32f, 4.2f), new Vector3(1.6f, 0.04f, 0.14f));
-            PrimChild(vs, "PadMark_R", PrimitiveType.Cube, "M_Emissive_Alpha",
-                new Vector3(2.2f, 0.32f, 4.2f), new Vector3(1.6f, 0.04f, 0.14f));
-            var pillar = PrimChild(vs, "ControlPillar", PrimitiveType.Cube, "M_HullAlpha",
-                new Vector3(4.6f, 1.2f, -5.2f), new Vector3(0.7f, 2.4f, 0.7f));
-            PrimChild(pillar, "Screen", PrimitiveType.Cube, "M_Screen_Alpha",
-                new Vector3(0f, 0.35f, -0.51f), new Vector3(0.8f, 0.25f, 0.05f));
-            var padCol = vs.AddComponent<BoxCollider>();
-            padCol.center = new Vector3(0f, 0.15f, 0f);
-            padCol.size = new Vector3(8f, 0.3f, 12f);
-            // One collider per GameObject — see the inventory station above.
-            var pillarColGo = Child(vs, "PillarCollider", Vector3.zero);
-            var pillarCol = pillarColGo.AddComponent<BoxCollider>();
-            pillarCol.center = new Vector3(4.6f, 1.2f, -5.2f);
-            pillarCol.size = new Vector3(0.7f, 2.4f, 0.7f);
-            var anchor = Child(vs, "SpawnAnchor", new Vector3(0f, 3f, 6f));
-            vStation.spawnAnchor = anchor.transform;
-            Save(vs, TarsiegePaths.BasePrefabDir, "VehicleStation");
+            // Kept as a targeted sub-forge so a vehicle-bay art iteration does not
+            // rebuild Generator/BaseTurret and erase their imported visual fittings.
+            ForgeVehicleStation();
 
             // --- Base turret (barrel def + visible barrel picked per-instance by SceneForge).
             var turret = new GameObject("BaseTurret") { layer = GameLayers.BaseObject };
@@ -2096,6 +2845,63 @@ namespace Tarsiege.EditorBuild
             field.solidCollider = solid;
             field.triggerCollider = trig;
             Save(ff, TarsiegePaths.BasePrefabDir, "ForceField");
+        }
+
+        static void ForgeVehicleStation()
+        {
+            var vs = new GameObject("VehicleStation") { layer = GameLayers.BaseObject };
+            AddHealth(vs, 200f, HealthCategory.BaseObject, Team.Alpha, "Vehicle Station", false);
+            var vStation = vs.AddComponent<VehicleStation>();
+            vStation.team = Team.Alpha;
+            vs.AddComponent<PoweredObject>();
+            vs.AddComponent<RepairableSwitch>();
+            AddTargetable(vs, TargetKind.BaseStructure, Team.Alpha, Vector3.up);
+            MeshChild(vs, "Pad", "vehicle_pad", "M_Floor", Vector3.zero);
+            var bay = Child(vs, "VehicleBay", Vector3.zero);
+            // Match the bunker palette exactly: its exterior is M_BaseHullAlpha and
+            // its structural edge treatment is M_Trim_Alpha. Keeping those names on
+            // the reusable prefab also lets SceneForge faction-swap the complete bay.
+            MeshChild(bay, "Shell", "vehicle_bay_shell", "M_BaseHullAlpha", Vector3.zero);
+            MeshChild(bay, "Frame", "vehicle_bay_frame", "M_Trim_Alpha", Vector3.zero);
+            MeshChild(bay, "ClearanceGlow", "vehicle_bay_glow", "M_Emissive_Alpha", Vector3.zero);
+
+            // Collision stays deliberately simpler than the visual exoskeleton. The
+            // three boxes exactly protect the ceiling and side-wall envelopes while
+            // leaving local +/-Z completely open for drive-through traffic.
+            var roofColGo = Child(bay, "BayRoofCollider", Vector3.zero);
+            var roofCol = roofColGo.AddComponent<BoxCollider>();
+            roofCol.center = new Vector3(0f, 7.9f, 0f);
+            roofCol.size = new Vector3(14f, 0.8f, 18f);
+            foreach (float x in new[] { -6.65f, 6.65f })
+            {
+                var wallColGo = Child(bay, x < 0f ? "BayWallLCollider" : "BayWallRCollider",
+                    Vector3.zero);
+                var wallCol = wallColGo.AddComponent<BoxCollider>();
+                wallCol.center = new Vector3(x, 3.8f, 0f);
+                wallCol.size = new Vector3(0.7f, 7.6f, 18f);
+            }
+            // Team landing chevrons — legible at 300 m, replaces invisible pad at range.
+            PrimChild(vs, "PadMark_C", PrimitiveType.Cube, "M_Emissive_Alpha",
+                new Vector3(0f, 0.32f, 0f), new Vector3(5f, 0.04f, 0.18f));
+            PrimChild(vs, "PadMark_L", PrimitiveType.Cube, "M_Emissive_Alpha",
+                new Vector3(-2.2f, 0.32f, 4.2f), new Vector3(1.6f, 0.04f, 0.14f));
+            PrimChild(vs, "PadMark_R", PrimitiveType.Cube, "M_Emissive_Alpha",
+                new Vector3(2.2f, 0.32f, 4.2f), new Vector3(1.6f, 0.04f, 0.14f));
+            var pillar = PrimChild(vs, "ControlPillar", PrimitiveType.Cube, "M_BaseHullAlpha",
+                new Vector3(5.9f, 1.2f, -4.8f), new Vector3(0.7f, 2.4f, 0.7f));
+            PrimChild(pillar, "Screen", PrimitiveType.Cube, "M_Screen_Alpha",
+                new Vector3(0f, 0.35f, -0.51f), new Vector3(0.8f, 0.25f, 0.05f));
+            var padCol = vs.AddComponent<BoxCollider>();
+            padCol.center = new Vector3(0f, 0.15f, 0f);
+            padCol.size = new Vector3(8f, 0.3f, 12f);
+            // One collider per GameObject — see the inventory station above.
+            var pillarColGo = Child(vs, "PillarCollider", Vector3.zero);
+            var pillarCol = pillarColGo.AddComponent<BoxCollider>();
+            pillarCol.center = new Vector3(5.9f, 1.2f, -4.8f);
+            pillarCol.size = new Vector3(0.7f, 2.4f, 0.7f);
+            var anchor = Child(vs, "SpawnAnchor", new Vector3(0f, 3f, 6f));
+            vStation.spawnAnchor = anchor.transform;
+            Save(vs, TarsiegePaths.BasePrefabDir, "VehicleStation");
         }
 
         // =================================================================== vehicles
