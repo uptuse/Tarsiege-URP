@@ -59,6 +59,36 @@
 
 # ---- Tools working data.
 /Tools/**/node_modules/
+/Tools/gun-viewer/frames/
+/Tools/gun-viewer/models/
+/Tools/gun-viewer/.python/
+/Tools/gun-viewer/manifest.json
+# ForgeGunViewer render output — turntables, stills and the clips assembled from
+# them. The forge step is committed; its ~13 MB of frames are not.
+/Tools/gun-viewer/animations/
+/Tools/gun-viewer/*.png
+
+# ---- Standalone viewer/review apps. Each carries its OWN .git, so `git add`
+# would record a bogus gitlink rather than the files, and each drags ~1 GB of
+# node_modules plus a build tree. They are separate projects that happen to live
+# here; clone them from their own remotes.
+/Tools/jetpack-viewer/
+/Tools/project-gun-reviewer/
+
+# ---- Blender writes a .blend1 backup beside every .blend on each save. The
+# .blend next to it is the source; the backup is churn.
+*.blend1
+
+# ---- Retired content, parked on disk for reference. Nothing builds from it and
+# no live prefab or scene references it — the forges that produced it are still
+# committed and can regenerate it.
+/Assets/_Archive/
+
+# ---- A byte-identical duplicate import (same md5 as …Reference_1.glb, 33.7 MB).
+# MeshyAzureXWingsReferencePreview.prefab binds the _1 GUID, so this copy is an
+# orphan; delete it from disk whenever convenient.
+/Assets/Reference/Jetpack/MeshyAzureXWingsReference.glb
+/Assets/Reference/Jetpack/MeshyAzureXWingsReference.glb.meta
 
 # ---- Imported vehicle/FX asset packs. Too heavy for git history — the two ship
 # PSDs alone (358 MB, 228 MB) exceed GitHub's 100 MB per-file hard limit. Each
