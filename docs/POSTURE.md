@@ -1,6 +1,6 @@
 # Posture — what is live right now
 
-Last-Reviewed: 2026-08-10 (D-3b M0–M6 landed; M6 measured the absorbing-snap defect)
+Last-Reviewed: 2026-08-12 (D-3b row 6b landed AND measured — the absorbing-snap loop is dissolved)
 
 Hand-written and deliberately short. This is the ONLY hand-maintained volatile file in the repo:
 it answers what is active, what is forbidden today, and what comes next. It states no background,
@@ -71,14 +71,23 @@ server / 32 predicting-owner (composed off the const, selected at `BindSessionAu
 ticks (measured) + unconditional 60 Hz ⇒ one hard snap latches server-follower mode at ~0 m
 forever, EVERY condition incl. clean-20 (a/r 0.96–0.99, all `rollback_history_exhausted`);
 impairment inverts it (impaired-20 a/r 0.12), corroborating; M4b's soft-only burst never
-engaged the latch. **The Runtime fix is NOT landed and belongs to a new pre-declared row —
-user ruling needed before anyone codes it.** §6 pin: **D3 CONFIRMED 0.25 m** (n=53, caveat:
-53/56 from clean-150; literal unmoved). 60 Hz contract measured delivered; tripwire 1 quiet;
-OQ-4 never entered; `correction_sequence_mismatch` 0; B1's impaired-150 command shutout DID
-NOT RECUR (candidate: FutureTicks 8→12, unclaimed). NEXT: **user ruling on the loop-fix row**,
-then M7 (instrument residue, OQ-B9 site-then-schema).
+engaged the latch. **OQ-B13 RULED (plan §13,
+`6d2d19d`) → ROW 6b LANDED (`a8b4e1e`) AND MEASURED DISSOLVED 2026-08-12** (matrix R2 27/27
+`collected`, verdict `measured`, `MULTIPLAYER_D3_B1_RESULT_R2.md` FROZEN; attempt 1 failed on a
+boot race, disclosed + preserved): clean-20 hard snaps 18,723→43, rhx 18,723→24 non-absorbing,
+a/r 0.964→0.068, health condition-invariant across RTT 20→150, mismatch 0, OQ-4 never entered,
+60 Hz delivered, zero atoms pre+post (`Artifacts/d3b-surface-r2/`). §6 re-read fired **D2
+RE-PIN INSUFFICIENT** (n=1,908; 0.50/1.00 m counterfactuals still >2.0/s) — **0.25 m is back to
+PROVISIONAL**; the ~4/s clean soft rate (velocity-majority, outside §6's ladder) and the 43–50
+hard snaps/condition (p50 15.54 m constant) are reconciliation-path findings owed to a successor
+pre-declared row. NEW AMBIENT FINDING: a **server-boot freeze at authoritative tick 1** (1 of 22
+headless boots; D-1 frozen-authority storm signature; evidence `…-r2-attempt1/runs/clean-150-01/`,
+task chip filed) plus a harness defect (failed rep writes no `run.json`, defeating DEVIATION 1's
+partial analysis). NEXT: **M7** (instrument residue, OQ-B9 site-then-schema), then the user ruling
+on the residual-findings row.
 Known ambient hazards: this editor accumulates state (`timeScale` 0.02 found once, reset);
-untracked `JetpackThrowIKDriver.cs:45` sets `timeScale = 0f` with no restore.
+`JetpackThrowIKDriver.cs:45`'s `timeScale = 0f` is now tracked and `#if UNITY_EDITOR`-gated
+(`12a1a06`) — cleared as a player-build hazard.
 Resume from the CHARTER (R25–R27bis) + BUNDLE_PLAN + ledger. Executors: Opus; reviews:
 frontier seat. Branch `claude/hud-playtest-fixes`. Do not switch branches.
 
