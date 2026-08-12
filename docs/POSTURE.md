@@ -97,18 +97,20 @@ scenario-harness (connect-burst / placements / settlement 15.54 m fixed geometry
 misprediction in 371 snaps); soft-velocity stream 72–77% locked at ONE 60 Hz tick of jet accel
 (0.5417 vs threshold 0.5) — the compared states are one tick apart under thrust. Ambient: exact
 4× command send redundancy (dup/accepted 2.998 all 24 runs), deliberate, doc pin owed. **ROW 8b
-RULED (plan §15) AND CODE LANDED 2026-08-12**: the phantom is a mint/predict CADENCE SPLIT
-(commands minted on the transport clock, predicted on the sim clock; per-frame bursts beat, and
-≤-addressing pairs states one thrust-application apart). Fix: mint ON the sim tick
-(`OwnerCommandSource` pull seam on the controller, installed at the row-4b bind), network tick
-ships only; wire unchanged, zero atoms (fingerprint byte-identical, zero Simulation edits).
-Pins ×4 green incl. the phantom equation (measured EXACTLY 26×1.25/60). EditMode 836/794/41/1
-SAME, PlayMode 95/90/5 SAME — 4 new content reds blessed (gun-anchor/spinfusor user WIP).
-Incidents: two editor wedges (TERM+relaunch recovered); a runtime `Player(Clone)` found SAVED
-into TarsiegeSandbox.unity at 17:11Z (pre-session, broke 15 PlayMode tests) — damaged copy
-preserved, scene restored to HEAD. NEXT: **row 8b's R3 measurement** — rebuild players, matrix
-under the SAME frozen prereg, expectation clean soft ≤ 2.0/s with hard counts unchanged; then
-the D-3b bundle close-out review.
+ATTEMPTED, MEASURED, REFUTED, REVERTED — 2026-08-12** (`MULTIPLAYER_D3_B1_RESULT_R3.md` FROZEN;
+matrix `Artifacts/d-3-prediction-matrix-r3/`, verdict `measured`, 27/27): the §15-ruled fix
+(mint on the sim tick, ship on the network tick — clean at the gates: zero atoms, all pins
+green, EditMode/PlayMode SAME) is a **measured regression at RTT ≥ 50**: an attachment
+branch-disagreement storm (868–3,708 HARD attachment snaps/condition, p50 0.0042 m —
+trajectories agree, the ski-attach boolean phase-disagrees persistently past the 2-tick
+grace) and clean soft rates RISING to 4.5–7.4/s. clean-20 alone improved (hard 43→23, rhx
+24→0, settlement class gone). The pre-registered refusal fired: the budget is NOT claimed,
+the code is REVERTED; the pins and the mechanism ruling stand as knowledge. §15's H-soft is
+therefore INCOMPLETE: a second mechanism lives server-side (application-tick skew — the
+queue's due-now late application + fills — plus attach-edge phase sensitivity to one-tick
+input shifts). NEXT: successor recon must characterize the SERVER half before any new fix
+row; R3's caveat: its build was manage_build defaults, not PlayerBuilder pins (regression
+signal is RTT-structured, not build-shaped — recorded, not dismissed).
 Known ambient hazards: this editor accumulates state (`timeScale` 0.02 found once, reset);
 `JetpackThrowIKDriver.cs:45`'s `timeScale = 0f` is now tracked and `#if UNITY_EDITOR`-gated
 (`12a1a06`) — cleared as a player-build hazard.
