@@ -49,6 +49,15 @@ namespace Tarsiege.Networking
         ushort _lastServerCommandSequence;
 
         /// <summary>
+        /// Row 8b: true while the prediction controller holds this component's
+        /// <see cref="TryMintPredictedCommand"/> as its command source — the sim tick mints,
+        /// so the network-tick handler must not (a second mint clock is the beat the row
+        /// dissolved). False in every non-predicting composition, where the network tick
+        /// keeps the pre-8b mint-and-ship behaviour byte for byte.
+        /// </summary>
+        bool _predictionMintsCommands;
+
+        /// <summary>
         /// D-2's stamper. Owner-client only; the server never constructs one.
         ///
         /// <para>REPLACES NOTHING ON THE SERVER. D-1's rebase-once bridge still lives in
@@ -342,6 +351,13 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
                         _avatar,
                         SandboxSimulationSessionInstaller.ProvisionalOwnerCorrectionThresholds,
                         SandboxSimulationSessionInstaller.ProvisionalBranchDisagreementGraceTicks);
+
+                    // Row 8b (BUNDLE_PLAN §15): the controller PULLS its command at the sim
+                    // tick from this component's mint, and the network tick stops minting
+                    // (OnClientNetworkTick ships only) — one mint clock, so a sequence that is
+                    // sent but never predicted, or predicted twice, cannot be constructed.
+                    predictionPath.BindCommandSource(TryMintPredictedCommand);
+                    _predictionMintsCommands = true;
                     boundPrediction = true;
                 }
             }
@@ -388,7 +404,15 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
         void OnClientNetworkTick()
         {
             if (!IsSpawned || !IsOwner || !IsClient || IsServer) return;
-            SendOneCommand();
+
+            // Row 8b (BUNDLE_PLAN §15): when the prediction path is live it MINTS on the sim
+            // tick (TryMintPredictedCommand, pulled by OwnerPredictionController), and this
+            // handler only SHIPS — the network tick stops being a second mint clock, which is
+            // what dissolved the overwrite/hold beat behind the one-tick phantom divergence.
+            // A composition with no prediction path (a server-authoritative client) still mints
+            // here, byte-for-byte the old cadence: without this arm that client would go mute.
+            if (!_predictionMintsCommands) MintCommand();
+            ShipCommandPacket();
         }
 
         void Update()
@@ -415,13 +439,37 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
                 periods++;
             }
             if (periods >= 240) _nextCommandSendAt = now + CommandSendInterval;
-            SendOneCommand();
+            if (!_predictionMintsCommands) MintCommand();
+            ShipCommandPacket();
         }
 
         /// <summary>
-        /// Builds and submits exactly one command packet. One call = one packet = one sequence.
+        /// Row 8b: the <see cref="OwnerCommandSource"/> the prediction controller pulls at ITS
+        /// clock — the sim tick. Minting here (and shipping separately, on the network tick)
+        /// is BUNDLE_PLAN §15's ruled fix: every minted sequence is predicted exactly once, by
+        /// construction, so the ≤-addressed pair the divergence measure compares is never one
+        /// integration tick stale. Refusing (out of owner scope, or not spawned) falls back to
+        /// the controller's §C16 hold arm, unchanged.
         /// </summary>
-        void SendOneCommand()
+        bool TryMintPredictedCommand(uint localTick, out PlayerCommand command)
+        {
+            if (!IsSpawned || !IsOwner || !IsClient || IsServer)
+            {
+                command = default;
+                return false;
+            }
+            command = MintCommand();
+            return true;
+        }
+
+        /// <summary>
+        /// Builds exactly one command. One call = one sequence, minted, recorded in the send
+        /// history and traced — but NOT shipped: <see cref="ShipCommandPacket"/> is the wire
+        /// half, on the network tick's cadence. Split by row 8b (BUNDLE_PLAN §15) so the mint
+        /// clock is the caller's choice: the prediction controller's sim tick when prediction
+        /// is live, the network tick otherwise.
+        /// </summary>
+        PlayerCommand MintCommand()
         {
             // THE STAMP. D-1 stamped a free-running 60 Hz counter of the client's own and let the
             // server rebase it once, never correcting afterwards. D-2 stamps an ESTIMATE OF THE
@@ -469,24 +517,14 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
 
             PushSendHistory(command);
 
-            // D-3b row 4b — THE OWNER PREDICTS EXACTLY WHAT IT SENT. The controller is fed the
-            // command AFTER quantization and after ClampMoveMagnitude, so the input the local
-            // motor integrates is bit-for-bit the input the server will integrate: §C15.1's "one
-            // integrator" is a claim about the same code AND the same numbers. Feeding it the
-            // pre-quantized floats would make every tick diverge by a rounding step and would
-            // charge that divergence to the network.
-            //
-            // Fed here rather than from a tick hook because THIS is the moment a sequence is
-            // minted (`_nextCommandSequence` above): the sequence is what a correction is
-            // addressed by (OQ-B12bis), so a command the history recorded but the wire never
-            // carried — or the reverse — would be an addressing key that names nothing.
-            // A send that outruns the sim clock overwrites the staged slot and is COUNTED there
-            // (OwnerPredictionController.OverwrittenStagedCommandCount); under ≤ addressing a
-            // sequence that was sent but never locally predicted resolves to the nearest earlier
-            // entry, which is ordinary rather than a fault.
-            if (IsOwner && !IsServer)
-                SandboxSimulationSessionInstaller.PredictionController?.SubmitCommand(command);
-
+            // D-3b row 4b's invariant, RESTATED UNDER ROW 8b: the owner predicts exactly what
+            // it sent, bit-for-bit post-quantization — and as of BUNDLE_PLAN §15 the two are
+            // the SAME EVENT, not a push racing a tick. When prediction is live this method IS
+            // the controller's pull (TryMintPredictedCommand), running inside the sim tick that
+            // will predict this command: a sequence the history records but the wire never
+            // carries — or the reverse — is now unconstructible rather than merely counted.
+            // The old push (`PredictionController?.SubmitCommand(command)`) is gone with the
+            // beat it caused; the staged slot survives for harness driving only.
             _trace?.RecordEvidence("command_sent",
                 ("seq", sequence),
                 ("tick", _commandTick),
@@ -502,6 +540,20 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
                 ("y", transform.position.y),
                 ("z", transform.position.z));
 
+            return command;
+        }
+
+        /// <summary>
+        /// The wire half: ships the current send history as one packet, on the caller's cadence
+        /// (the network tick). Shipping without a fresh mint is deliberate redundancy — the
+        /// ingress dedup register refuses repeats (measured hot: 2.998 duplicates per accepted
+        /// command in every R2 run), and a sim stall then reads on the server as repeated
+        /// sequences plus `command_missing` fills, which is the honest description of a stalled
+        /// sim. An empty history (nothing minted yet) ships nothing.
+        /// </summary>
+        void ShipCommandPacket()
+        {
+            if (_sendHistoryCount == 0) return;
             SubmitInputRpc(
                 new PlayerCommandPacketMessage
                 {
@@ -1525,7 +1577,8 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
             OwnerPredictionController predictionPath =
                 SandboxSimulationSessionInstaller.PredictionController;
             if (predictionPath != null && predictionPath.IsBoundTo(_avatar))
-                predictionPath.ReleaseOwner();
+                predictionPath.ReleaseOwner();   // row 8b: also drops the command source
+            _predictionMintsCommands = false;
             if (_netTransform != null) _netTransform.enabled = true;
 
             SimulationHostBootstrap bootstrap = SimulationHostBootstrap.Instance;
