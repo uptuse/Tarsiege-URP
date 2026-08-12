@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using Unity.Netcode;
 using Unity.Netcode.Components; // NetworkTransform lives here, not in Unity.Netcode
 
@@ -584,13 +585,18 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
             ReportIngressBudget();
 
             if (_ingress == null) return;
-            if (!_ingress.TryCommit(out byte phase, out byte clientIndex, out ushort newest))
-                return;
+            if (_ingress.TryCommit(out byte phase, out byte clientIndex, out ushort newest))
+            {
+                _hasServerCommand = true;
+                _lastServerCommandSequence = newest;
+                ServerScenarioPhase = phase;
+                ServerScenarioClientIndex = clientIndex;
+            }
 
-            _hasServerCommand = true;
-            _lastServerCommandSequence = newest;
-            ServerScenarioPhase = phase;
-            ServerScenarioClientIndex = clientIndex;
+            // D-3b M7: AFTER the commit, so each record's phase/client_index are the ones the
+            // packet that carried it staged, and the position is the tick boundary's — the
+            // OQ-B9 site fix. See ReportAcceptedCommands.
+            ReportAcceptedCommands();
         }
 
         /// <summary>
@@ -911,46 +917,100 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
         }
 
         /// <summary>
-        /// <c>command_accepted</c> with its FOURTEEN declared fields, restored. See
-        /// <see cref="EnqueueAcceptedCommand"/> for what dropped them and what it cost.
-        /// The six-field prefix is byte-order-identical to what D-1 emitted, so archived
-        /// traces and new ones stay comparable on the fields they share.
+        /// D-3b M7, OQ-B9's site verdict applied. The acceptance record is STAGED here — inside
+        /// the transport callback, where the sequence, delta and command payload are facts the
+        /// callback legitimately owns — and EMITTED from <see cref="ReportAcceptedCommands"/> at
+        /// the LateUpdate tick boundary, which is where <c>transform.position</c> stops being a
+        /// value mid-mutation. The registry's SCHEMA 2 note said this read was removed to close
+        /// the §C16 residue; the tree had restored it in the callback proper. M7 resolves the
+        /// contradiction the way the ruling ordered: fix the site, THEN require the fields.
         /// </summary>
         void RecordAcceptedCommand(ushort sequence, int delta)
         {
             if (_trace == null) return;
 
-            if (!_hasStagedCommand || _stagedCommand.Sequence != sequence)
+            bool matched = _hasStagedCommand && _stagedCommand.Sequence == sequence;
+            _stagedAcceptedRecords.Add(new StagedAcceptedRecord
             {
-                // A report with no matching enqueue. It is not reachable through Submit's
-                // accepted arm, and if it ever becomes reachable the honest record is the one
-                // that says nothing about the payload rather than one that names another
-                // command's input.
-                _trace.RecordEvidence("command_accepted",
-                    ("cid", OwnerClientId),
-                    ("seq", sequence),
-                    ("delta", delta),
-                    ("client_index", ServerScenarioClientIndex),
-                    ("phase", ServerScenarioPhase));
+                Sequence = sequence,
+                Delta = delta,
+                HasPayload = matched,
+                Command = matched ? _stagedCommand : default,
+            });
+            if (matched) _hasStagedCommand = false;
+        }
+
+        /// <summary>
+        /// One staged <c>command_accepted</c> record. The payload is the command the ingress
+        /// pairing matched to this sequence; a record without one is the defensive arm — a
+        /// report with no matching enqueue, honest about saying nothing rather than naming
+        /// another command's input.
+        /// </summary>
+        struct StagedAcceptedRecord
+        {
+            public ushort Sequence;
+            public int Delta;
+            public bool HasPayload;
+            public SimPlayerCommand Command;
+        }
+
+        readonly List<StagedAcceptedRecord> _stagedAcceptedRecords =
+            new List<StagedAcceptedRecord>(8);
+
+        /// <summary>
+        /// <c>command_accepted</c> with its FOURTEEN restored fields (fifteen with D-2's
+        /// <c>delta</c>), schema 4: every field REQUIRED, so the D-1 regression — the field
+        /// list quietly shrinking while the registry said nothing — fails a gate instead of
+        /// nulling two analyzer measurements. The six-field prefix stays byte-order-identical
+        /// to what D-1 emitted, so archived traces and new ones compare on shared fields.
+        ///
+        /// <para>Called from <see cref="LateUpdate"/> AFTER the ingress commit, for the same
+        /// reason <see cref="ReportOwnerPrediction"/> drains there: by LateUpdate this frame's
+        /// ticks have run, so the position sampled is the tick boundary's, and the committed
+        /// scenario phase/index are the ones the packet that carried these commands staged.
+        /// A frame that spans several packets drains several records; the position is one
+        /// sample because there is one boundary.</para>
+        /// </summary>
+        void ReportAcceptedCommands()
+        {
+            if (_stagedAcceptedRecords.Count == 0) return;
+            if (_trace == null)
+            {
+                _stagedAcceptedRecords.Clear();
                 return;
             }
 
             Vector3 position = transform.position;
-            _trace.RecordEvidence("command_accepted",
-                ("cid", OwnerClientId),
-                ("seq", sequence),
-                ("delta", delta),
-                ("client_index", ServerScenarioClientIndex),
-                ("phase", ServerScenarioPhase),
-                ("move_x", _stagedCommand.MoveX),
-                ("move_y", _stagedCommand.MoveY),
-                ("space", _stagedCommand.SpaceHeld),
-                ("ski", _stagedCommand.SkiHeld),
-                ("fire", _stagedCommand.FireHeld),
-                ("x", position.x),
-                ("y", position.y),
-                ("z", position.z));
-            _hasStagedCommand = false;
+            for (int i = 0; i < _stagedAcceptedRecords.Count; i++)
+            {
+                StagedAcceptedRecord record = _stagedAcceptedRecords[i];
+                if (!record.HasPayload)
+                {
+                    _trace.RecordEvidence("command_accepted",
+                        ("cid", OwnerClientId),
+                        ("seq", record.Sequence),
+                        ("delta", record.Delta),
+                        ("client_index", ServerScenarioClientIndex),
+                        ("phase", ServerScenarioPhase));
+                    continue;
+                }
+
+                _trace.RecordEvidence("command_accepted",
+                    ("cid", OwnerClientId),
+                    ("seq", record.Sequence),
+                    ("delta", record.Delta),
+                    ("client_index", ServerScenarioClientIndex),
+                    ("phase", ServerScenarioPhase),
+                    ("move_x", record.Command.MoveX),
+                    ("move_y", record.Command.MoveY),
+                    ("space", record.Command.SpaceHeld),
+                    ("ski", record.Command.SkiHeld),
+                    ("fire", record.Command.FireHeld),
+                    ("x", position.x),
+                    ("y", position.y),
+                    ("z", position.z));
+            }
+            _stagedAcceptedRecords.Clear();
         }
 
 /// <summary>

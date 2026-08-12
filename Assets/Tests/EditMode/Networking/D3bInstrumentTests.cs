@@ -1,0 +1,203 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace Tarsiege.Tests.Networking
+{
+    /// <summary>
+    /// D-3b M7 — the instrument residue, pinned (OQ-B9, site-then-schema).
+    ///
+    /// <para>The D-1 regression this milestone exists to make unrepeatable was SILENT twice
+    /// over: the <c>command_accepted</c> field list shrank with no announcement, and the
+    /// registry's <c>required_fields</c> never required the fields the analyzers measure off —
+    /// so <c>input_motion_latency</c> and <c>scheduled_fire_acceptance</c> became nulls, not
+    /// failures, in every condition of every B1 matrix. These pins close both silences: the
+    /// registry now DECLARES every field the analyzers read (schema 4, all fields required),
+    /// and the declaration is held against both the registry row and the emitting source.</para>
+    ///
+    /// <para>Source reads, per the precedent <c>CommandIngressDisciplineTests</c> set: the
+    /// emitter needs a live NGO session to exercise, and the regression that actually happened
+    /// was a field list quietly shrinking — a shape a source pin catches and a behavioural
+    /// test on a stub does not.</para>
+    /// </summary>
+    public sealed class D3bInstrumentTests
+    {
+        /// <summary>
+        /// Schema 4's full field set. `ev` and `t` are recorder-supplied
+        /// (<c>NdjsonTrace.EventKey</c>/<c>TimeKey</c>); the other thirteen are the emitter's.
+        /// </summary>
+        static readonly string[] RequiredFields =
+        {
+            "cid", "client_index", "delta", "ev", "fire", "move_x", "move_y",
+            "phase", "seq", "ski", "space", "t", "x", "y", "z",
+        };
+
+        /// <summary>
+        /// Every field the analyzers read off <c>command_accepted</c> events, with provenance:
+        /// analyze-b1.py `client_metrics` (cid, client_index, phase, move_x, move_y, fire, t —
+        /// input latency off move_*, fire windows off fire) and analyze-d3-prediction.py
+        /// `input_motion_latency` / `run_integrity` (the same minus fire). Kept honest below by
+        /// asserting each name appears in the analyzer sources, so this list cannot pin fields
+        /// nothing reads.
+        /// </summary>
+        static readonly string[] AnalyzerReads =
+        {
+            "cid", "client_index", "ev", "fire", "move_x", "move_y", "phase", "t",
+        };
+
+        static string RepoRoot => Path.GetDirectoryName(Application.dataPath) ?? ".";
+
+        static Dictionary<string, string> TraceEventRow(string eventName)
+        {
+            string path = Path.Combine(RepoRoot, "Tools/boundary/a2/trace-events.tsv");
+            Assert.That(File.Exists(path), Is.True, path);
+
+            // Same TSV dialect as registry.py and check-simulation-boundary.sh: `#` lines and
+            // blanks ignored, first surviving line is the header.
+            var lines = File.ReadAllLines(path)
+                .Where(line => !line.StartsWith("#", StringComparison.Ordinal) &&
+                               line.Trim().Length != 0)
+                .ToList();
+            string[] header = lines[0].Split('\t');
+            foreach (string line in lines.Skip(1))
+            {
+                string[] cells = line.Split('\t');
+                Assert.That(cells.Length, Is.EqualTo(header.Length),
+                    "trace-events.tsv row width drifted from its header");
+                if (cells[0] != eventName) continue;
+                var row = new Dictionary<string, string>();
+                for (int i = 0; i < header.Length; i++) row[header[i]] = cells[i];
+                return row;
+            }
+
+            Assert.Fail("trace-events.tsv has no row for " + eventName);
+            return null;
+        }
+
+        /// <summary>
+        /// THE REQUIRED-FIELDS PIN. The registry row must declare, as REQUIRED, every field the
+        /// analyzers read — and exactly the schema-4 set, so a field quietly leaving either the
+        /// declaration or the analyzers is a red test, never a null measurement. This is the
+        /// recurrence guard the D-1 regression lacked (OQ-B9's own words), and it is legal to
+        /// have only because the site was fixed first — see the tick-boundary pin below.
+        /// </summary>
+        [Test]
+        public void CommandAcceptedDeclaresEveryFieldTheAnalyzerReads()
+        {
+            Dictionary<string, string> row = TraceEventRow("command_accepted");
+
+            Assert.That(int.Parse(row["schema_version"]), Is.GreaterThanOrEqualTo(4),
+                "schema 4 is the version that made the payload fields required; " +
+                "a smaller number is the D-1 shape back again");
+            Assert.That(row["status"], Is.EqualTo("emitted"));
+
+            var declared = row["required_fields"]
+                .Split(',').Select(name => name.Trim()).ToArray();
+            Assert.That(declared, Is.EquivalentTo(RequiredFields),
+                "command_accepted's required_fields must be exactly the schema-4 set — " +
+                "a missing field re-opens the silent-null path, and an extra one is a " +
+                "declaration nothing emits");
+
+            foreach (string field in AnalyzerReads)
+                Assert.That(declared, Does.Contain(field),
+                    "the analyzers read '" + field + "' off command_accepted; a declaration " +
+                    "that does not require it lets the D-1 regression recur as a null");
+
+            // Keep AnalyzerReads honest: every claimed read must exist in an analyzer source.
+            string analyzers =
+                File.ReadAllText(Path.Combine(RepoRoot, "Tools/analyze-b1.py")) +
+                File.ReadAllText(Path.Combine(RepoRoot, "Tools/analyze-d3-prediction.py"));
+            foreach (string field in AnalyzerReads.Except(new[] { "ev", "t" }))
+                Assert.That(analyzers.Contains("\"" + field + "\""), Is.True,
+                    "AnalyzerReads claims the analyzers read '" + field +
+                    "' but neither analyzer source mentions it — prune the pin");
+
+            // And the emitter must write every declared field except the recorder-supplied
+            // pair, so the registry cannot drift ahead of the code.
+            string source = File.ReadAllText(Path.Combine(
+                RepoRoot, "Assets/Scripts/Networking/Players/NetworkPlayerOwnership.cs"));
+            int drain = source.IndexOf("void ReportAcceptedCommands()", StringComparison.Ordinal);
+            Assert.That(drain, Is.GreaterThan(0), "the command_accepted drain moved");
+            string body = source.Substring(drain);
+            foreach (string field in RequiredFields.Except(new[] { "ev", "t" }))
+                Assert.That(body.Contains("(\"" + field + "\""), Is.True,
+                    "ReportAcceptedCommands must emit '" + field +
+                    "' — required_fields declares it");
+        }
+
+        /// <summary>
+        /// THE SITE HALF of OQ-B9's site-then-schema order, pinned so the schema pin above
+        /// stays legal. The transport callback's report arm STAGES the acceptance and reads no
+        /// transform; the position is sampled at the LateUpdate drain, after the ingress commit
+        /// — the tick boundary as seen from a MonoBehaviour. Making the fields required while
+        /// the read sat in the callback proper was the forbidden resolution.
+        /// </summary>
+        [Test]
+        public void TheAcceptedRecordSamplesPositionAtTheTickBoundaryNotInTheCallback()
+        {
+            string source = File.ReadAllText(Path.Combine(
+                RepoRoot, "Assets/Scripts/Networking/Players/NetworkPlayerOwnership.cs"));
+
+            int stage = source.IndexOf(
+                "void RecordAcceptedCommand(", StringComparison.Ordinal);
+            Assert.That(stage, Is.GreaterThan(0), "the acceptance staging arm moved");
+            int stageEnd = source.IndexOf(
+                "struct StagedAcceptedRecord", stage, StringComparison.Ordinal);
+            Assert.That(stageEnd, Is.GreaterThan(stage), "could not bound the staging arm");
+            string stagingBody = source.Substring(stage, stageEnd - stage);
+
+            Assert.That(stagingBody.Contains("transform.position"), Is.False,
+                "RecordAcceptedCommand runs inside the transport callback " +
+                "(Submit's report delegate fires inline) — a transform read here is the " +
+                "exact §C16 residue the SCHEMA 2 note recorded closing");
+            Assert.That(stagingBody.Contains("RecordEvidence("), Is.False,
+                "the callback arm stages; the tick-boundary drain is the only emitter");
+
+            int lateUpdate = source.IndexOf("void LateUpdate()", StringComparison.Ordinal);
+            Assert.That(lateUpdate, Is.GreaterThan(0), "LateUpdate moved");
+            int lateUpdateEnd = source.IndexOf(
+                "void ReportMissingCommands()", lateUpdate, StringComparison.Ordinal);
+            Assert.That(lateUpdateEnd, Is.GreaterThan(lateUpdate),
+                "could not bound LateUpdate");
+            string lateUpdateBody = source.Substring(lateUpdate, lateUpdateEnd - lateUpdate);
+
+            int commit = lateUpdateBody.IndexOf("TryCommit", StringComparison.Ordinal);
+            int drain = lateUpdateBody.IndexOf(
+                "ReportAcceptedCommands()", StringComparison.Ordinal);
+            Assert.That(commit, Is.GreaterThan(0),
+                "LateUpdate no longer commits the staged ingress bookkeeping");
+            Assert.That(drain, Is.GreaterThan(commit),
+                "the drain must run AFTER the ingress commit, so each record carries the " +
+                "scenario phase/index committed from the packet that carried it");
+        }
+
+        /// <summary>
+        /// The regression pin on <c>056c0af</c>'s first non-zero: <c>commit_tolerated</c> is
+        /// still written from Assets, drained from <c>HealthTombstones</c>' staged reports.
+        /// D-2.5 registered the carrier and shipped nothing that wrote it — 49 B1 matrix runs
+        /// read 0 and would have read 0 at any true rate. A registered carrier nobody emits is
+        /// a check-shaped thing that cannot report, and nothing but this pin notices it
+        /// leaving.
+        /// </summary>
+        [Test]
+        public void TheCommitTolerantCarrierIsStillEmittedFromAssets()
+        {
+            string source = File.ReadAllText(Path.Combine(
+                RepoRoot, "Assets/Scripts/Networking/Bootstrap/NetworkTraceRecorder.cs"));
+
+            Assert.That(source.Contains("Write(\"commit_tolerated\""), Is.True,
+                "NetworkTraceRecorder no longer writes commit_tolerated — the D-2.5 " +
+                "registered-but-never-emitted defect is back");
+            Assert.That(source.Contains("HealthTombstones.TryTakeToleratedReport"), Is.True,
+                "the carrier must drain HealthTombstones' staged tolerance reports; an " +
+                "emission from anywhere else is a second write path");
+
+            Dictionary<string, string> row = TraceEventRow("commit_tolerated");
+            Assert.That(row["status"], Is.EqualTo("emitted"),
+                "the registry must agree the carrier is live");
+        }
+    }
+}

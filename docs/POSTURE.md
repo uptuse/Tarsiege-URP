@@ -83,8 +83,16 @@ hard snaps/condition (p50 15.54 m constant) are reconciliation-path findings owe
 pre-declared row. NEW AMBIENT FINDING: a **server-boot freeze at authoritative tick 1** (1 of 22
 headless boots; D-1 frozen-authority storm signature; evidence `…-r2-attempt1/runs/clean-150-01/`,
 task chip filed) plus a harness defect (failed rep writes no `run.json`, defeating DEVIATION 1's
-partial analysis). NEXT: **M7** (instrument residue, OQ-B9 site-then-schema), then the user ruling
-on the residual-findings row.
+partial analysis). **M7 LANDED 2026-08-12 — D-3b M0–M7 ALL LANDED, zero atoms across the lane.**
+OQ-B9 resolved site-then-schema as ruled: the `command_accepted` emission STAGES in the transport
+callback and emits at the LateUpdate drain AFTER ingress commit (`ReportAcceptedCommands`), THEN
+schema 3→4 with all 15 fields REQUIRED; registry note rewritten true; registry.py 51/51. Three
+pins green (field-set exactness, site pin, commit-tolerant carrier); EditMode 832/793/38/1 SAME,
+PlayMode 95/91/4 SAME — the 16 new content reds BLESSED with root causes (jetpack/spinfusor/gun
+passes, expiry 2026-09-30). Ambient reported not fixed: Roslyn ratchet +20 (all jetpack/gun
+`Runtime/Movement/` files), A2-003 1 / A2-005 4 inherited. NEXT: the residual-findings ruling —
+R2's reconciliation-path findings (hard-snap budget 43–50/condition p50 15.54 m, ~4/s clean soft
+rate, 0.25 m re-pin insufficient) need a pre-declared successor row or an explicit defer.
 Known ambient hazards: this editor accumulates state (`timeScale` 0.02 found once, reset);
 `JetpackThrowIKDriver.cs:45`'s `timeScale = 0f` is now tracked and `#if UNITY_EDITOR`-gated
 (`12a1a06`) — cleared as a player-build hazard.
@@ -112,9 +120,9 @@ is VALID again (validator repair + injective hit attribution, `07c905c`); P3 del
 Instrument debts CORRECTED 2026-08-09 — three of four were STALE, discharged at `056c0af`
 (ancestor of the D-3a seed): `commit_tolerated` EMITS (`NetworkTraceRecorder.cs:272`);
 `command_accepted` emits 14 fields again; client-1 was diagnosed to `Wall_7` at 9.93 m, NOT a
-death-latch (stopped at the two-attempt tripwire). Still owed: the `impaired-150` shutout (the
-D-3b matrix's first target) and OQ-B9's registry-note contradiction (fix the read site, then
-require all 14 fields).
+death-latch (stopped at the two-attempt tripwire). Both former debts are now discharged: the
+`impaired-150` shutout DID NOT RECUR in the M6 matrix, and OQ-B9's registry-note contradiction
+died at M7 (site fixed first, then schema 4 with every field required).
 
 ## Who holds what
 One editor lease, checked with `Tools/session/lease.sh status` — never inferred from
