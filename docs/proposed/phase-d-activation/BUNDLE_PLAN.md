@@ -972,3 +972,72 @@ a deny-listed path.
 
 **Pre-declared atoms: 0.** `Tools/**` and `docs/**` only; the surface cannot move because nothing
 under `Assets/` is touched.
+
+---
+
+## 15. ROW 8b RULING — 2026-08-12 — the one-tick phantom is a CADENCE SPLIT; mint on the sim tick
+
+**Standing.** Row 8 froze with verdict `attributed`
+(`docs/MULTIPLAYER_D3_ATTRIBUTION_RESULT.md`): 72–77% of velocity softs sit within ±0.02 of
+0.541667 m/s = one 60 Hz tick of Light jet acceleration. §14.4 permitted a fix row only after that
+freeze, with the mechanism named at file:line. It is named here. Ruling exercised by the frontier
+seat under the user's in-chat delegation (2026-08-12).
+
+**The mechanism, at file:line.** Commands are MINTED on the transport clock and PREDICTED on the
+sim clock, and those are different metronomes on the same machine:
+
+- `NetworkPlayerOwnership.OnClientNetworkTick` (`:388-392`) rides `NetworkTickSystem.Tick` and
+  calls `SendOneCommand` (`:424`), which mints `++_nextCommandSequence`, stamps via the estimator,
+  pushes send history, AND feeds the controller (`:487-488`).
+- The controller consumes at the SIM tick (`OwnerPredictionController.Tick` step 4, `:505-522`),
+  driven by `SimulationHostBootstrap`'s own Update accumulator.
+- Both clocks catch up in PER-FRAME BURSTS (measured, `clean-20-01` client-1: sim ticks 105-107
+  inside 60 µs, then sends seq 4-6 inside 40 µs). A frame with more sends than sim ticks
+  OVERWRITES the staged slot (`SubmitCommand` `:460`, latest-wins — the sequence is sent, never
+  predicted); a frame with more sim ticks than sends HOLDS (`:505-515` — one sequence predicted
+  twice). `SendOneCommand`'s own comment (`:483-486`) declares the fall-through "ordinary rather
+  than a fault".
+- Under ≤-addressing both beats pair the server's post-Q state with a client entry ONE SIM TICK
+  away in integration time (§12(3)(ii) verified the restore/replay ARITHMETIC — each command
+  composes exactly once — but the divergence MEASURE at `Reconcile` `:600-604` compares the
+  time-skewed pair). The phantom |Δv| = accel × 1 tick: jet thrust 0.5417 > threshold 0.5 fires;
+  gravity 0.163 stays silent. This reproduces every attribution number, including the 95-tick
+  chain (a sustained beat stretch) and the position-soft population (integral, threshold 0.25).
+
+**RULED — (A) mint on the sim tick, ship on the network tick.** §C15's "one command per tick" is
+made structural instead of statistical:
+
+1. The controller gains a **command-source seam** (a Runtime delegate, installed at `BindOwner` by
+   `NetworkPlayerOwnership`): at Tick step 4, when no staged command exists, the controller PULLS
+   a freshly minted command instead of holding — sampling input, consulting the estimator, minting
+   the sequence, pushing send history — so **every minted sequence is predicted exactly once, by
+   construction**. The hold arm remains as the fallback for a null/refusing source (harness,
+   pre-bind, disconnect).
+2. `OnClientNetworkTick` stops minting and only SHIPS the current send-history packet (the landed
+   4-command redundancy already makes a repeated ship a no-op at the ingress dedup register —
+   measured: `command_duplicate`/accepted = 2.998, the machinery is hot and gated).
+3. **The wire changes NOT AT ALL**: same packet, same stamps' semantics, same estimator, same
+   redundancy depth, same ingress. Zero atoms; `Assets/Scripts/Simulation/**` untouched except —
+   if the delegate signature demands it — nothing: the seam lives in Runtime/Networking.
+
+**Rejected with the hazard named:** (B) skip the ladder on non-exact pairing — makes the
+controller re-decide what `CorrectionPolicy` owns (the §7 ownership table), and leaves genuine
+divergence unanswered for the whole skew window; (C) integrate the skew out of the measure — new
+arithmetic on the hot path whose failure mode is silent mis-measurement, the exact class §11's
+STOP killed.
+
+**Pre-pinned before the fix lands (the §11/12/13 premise-gating pattern, retained):** an EditMode
+pin must reproduce the phantom AGAINST THE PRE-FIX CONTROLLER — drive a send-outruns-sim beat
+under constant acceleration, assert the measured divergence equals one tick of that acceleration
+(C-B1 discrimination: red for the right reason) — and the same pin must read ZERO phantom
+post-fix, in the same change. A hold-beat twin covers the other direction.
+
+**Measurement.** After the fix: EditMode/PlayMode + ratchet + byte-identical fingerprint, then
+matrix **R3** under the SAME frozen preregistration into `Artifacts/d-3-prediction-matrix-r3/`,
+result `MULTIPLAYER_D3_B1_RESULT_R3.md`. Pre-registered expectation: clean soft rates fall from
+3.75–3.97/s to ≤ 2.0/s (the budget), the thrust-bias fraction collapses, hard-snap counts stay at
+their scenario-driven values (this fix does not touch teleports). If the rate does NOT fall, the
+attribution missed a second mechanism — the result reports it and row 8b does not claim the
+budget.
+
+**Pre-declared atoms: 0.** Runtime + Networking only. Ledger row 8b carries the milestone.
