@@ -90,9 +90,15 @@ schema 3→4 with all 15 fields REQUIRED; registry note rewritten true; registry
 pins green (field-set exactness, site pin, commit-tolerant carrier); EditMode 832/793/38/1 SAME,
 PlayMode 95/91/4 SAME — the 16 new content reds BLESSED with root causes (jetpack/spinfusor/gun
 passes, expiry 2026-09-30). Ambient reported not fixed: Roslyn ratchet +20 (all jetpack/gun
-`Runtime/Movement/` files), A2-003 1 / A2-005 4 inherited. NEXT: the residual-findings ruling —
-R2's reconciliation-path findings (hard-snap budget 43–50/condition p50 15.54 m, ~4/s clean soft
-rate, 0.25 m re-pin insufficient) need a pre-declared successor row or an explicit defer.
+`Runtime/Movement/` files), A2-003 1 / A2-005 4 inherited. **RESIDUAL FINDINGS RULED AND
+ATTRIBUTED 2026-08-12** (plan §14, ruling delegated by the user in chat; ledger row 8;
+`MULTIPLAYER_D3_ATTRIBUTION_RESULT.md` FROZEN, verdict `attributed`): hard-snap breach is 100%
+scenario-harness (connect-burst / placements / settlement 15.54 m fixed geometry; zero in-course
+misprediction in 371 snaps); soft-velocity stream 72–77% locked at ONE 60 Hz tick of jet accel
+(0.5417 vs threshold 0.5) — the compared states are one tick apart under thrust. Ambient: exact
+4× command send redundancy (dup/accepted 2.998 all 24 runs), deliberate, doc pin owed. NEXT:
+**row 8b** — locate the one-tick offset at file:line, pin with a failing test BEFORE the fix,
+then fix; budgets/thresholds unmoved until its before/after.
 Known ambient hazards: this editor accumulates state (`timeScale` 0.02 found once, reset);
 `JetpackThrowIKDriver.cs:45`'s `timeScale = 0f` is now tracked and `#if UNITY_EDITOR`-gated
 (`12a1a06`) — cleared as a player-build hazard.

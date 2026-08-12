@@ -902,3 +902,73 @@ an R2 exists. R1 stays frozen as the defect's record. The §6 soft-position pin 
 R2 (M6 recorded branch D3 with its caveat; a later bundle re-pins — unchanged).
 
 **Pre-declared atoms: 0.** Ledger row 6b carries the milestone.
+
+---
+
+## 14. RESIDUAL-FINDINGS RULING — 2026-08-12 — row 8 opened: ATTRIBUTION BEFORE ANY FIX
+
+**Standing.** R2 (frozen) closed row 6b and left three findings its own §10 assigns *"to the next
+pre-declared row, with this table as its evidence"*: (1) all eight conditions breach
+`hard_snaps_per_ten_player_minutes` (43–50/condition, p50 exactly 15.54 m everywhere, maxima
+1,366–1,579 m); (2) all eight breach `soft_corrections_per_second` (3.75–3.97/s clean, velocity-
+threshold majority 744–811/condition); (3) §6's D2 branch — RE-PIN INSUFFICIENT, 0.25 m stays
+PROVISIONAL. The user delegated this ruling in chat (2026-08-12); it is exercised here by the
+frontier seat, inside the lane's standing constraints — nothing below needs an atom, a golden, or
+a deny-listed path.
+
+**Coordinator recon (disclosed as recon, not attribution — one run, `clean-20-01`, read-only):**
+
+- **Hard snaps decompose entirely into scenario mechanics in the sampled run.** Client-1's eight:
+  a connect-burst `rollback_history_exhausted` cluster at t≈0.59–0.64 s (1,326.72 m — the B1 spawn
+  placement — plus two zero-magnitude follow-ups); one course placement (478.44 m, coincident with
+  `b1_course_setup`); one combat placement (1,528.74 m); two post-teleport settlement snaps
+  (15.71 m and 15.54 m, 13 and 29 ticks after the combat placement); one attachment-hard at
+  0.24 m. Client-2 matches the shape. **Zero candidates for genuine in-course misprediction in the
+  sample.** The constant p50 = 15.54 m is the settlement class: a fixed scenario geometry, which is
+  why it cannot move with RTT.
+- **The soft velocity population is magnitude-locked at one tick of jet acceleration.** n=120
+  velocity softs on client-1: p5 0.537 / p50 0.542 / p95 1.818, dominated by 0.536–0.542 — and
+  0.5417 = 26 × √(1+0.75²) / 60 exactly: Light armor `jetThrust: 26` with
+  `jetDirectionalFactor: 0.75` (`Assets/Resources/Data/Armors/Light.asset:24,26`) integrated for
+  ONE 60 Hz tick. The soft-velocity threshold is 0.5 m/s
+  (`SandboxSimulationSessionInstaller.cs:151`), 8% below it. The gravity-only analogue is
+  9.81/60 = 0.163 m/s — sub-threshold, silent. Structure matches: a 95-consecutive-tick chain
+  (ticks 989–1083) rides a sustained detached jetpack climb (speed 51→82 m/s, y monotone rising);
+  singletons elsewhere pair with short jet taps. **Working hypothesis H-soft: the compared server
+  and predicted states are systematically ONE TICK apart; the bias is invisible below threshold
+  except under sustained thrust, where Δv/tick = 0.5417 > 0.5 fires every tick.** The position-soft
+  stream (p50 0.278 vs 0.25 threshold) is plausibly the integral of the same bias at speed —
+  correlated, not yet attributed.
+- **Ambient observation, classified not chased:** `command_rejected` = 19,401 at clean-20-01,
+  every one `command_duplicate`, ≈3× the accepted count — consistent with deliberate send-side
+  redundancy, but no doc line was located naming it. Row 8 reports the ratio per condition and
+  classifies it; it does not touch the send path.
+
+**RULED — row 8 is ATTRIBUTION ONLY, formal, over ALL R2 artifacts:**
+
+1. **A planted-fixture analyzer** — `Tools/analyze-d3-attribution.py`, stdlib-only, JSON out with
+   top-level `verdict`, exit 0/1/2, `--self-test` proving every verdict reachable in BOTH
+   directions before the real read (repo convention: prove it red first). It classifies every hard
+   snap in every counted R2 run into: connect-burst / placement-coincident / post-placement
+   settlement / attachment / **unexplained**, and measures the fraction of velocity softs within
+   ±0.02 of the one-tick thrust bias 0.5417, per condition.
+2. **Pre-registered readings, so the analyzer cannot be steered after the numbers exist:**
+   `unexplained_hard == 0` across all runs ⇒ the hard-budget breach is **scenario-harness-driven**
+   and the budget row is re-read against gameplay-shaped evidence in a later bundle;
+   `unexplained_hard > 0` ⇒ genuine misprediction exists and the fix row inherits those events as
+   its fixtures. Thrust-bias fraction ≥ 0.6 in every condition ⇒ H-soft **dominates** and the fix
+   row targets the one-tick comparison offset; < 0.6 anywhere ⇒ H-soft is partial or wrong, and
+   the residue is characterized before any fix is proposed. Either direction is a valid result;
+   exit 1 (hypothesis refuted) is a measurement, not a failure to run.
+3. **Deliverables:** the analyzer + self-test, `docs/MULTIPLAYER_D3_ATTRIBUTION_RESULT.md`
+   (FROZEN on landing, same discipline as the R-docs), ledger row 8 measured, POSTURE updated.
+4. **NOT in row 8, refused by pre-declaration:** any fix; any threshold, budget or tuning move
+   (0.25 m stays PROVISIONAL; 0.5 m stays where it is); any Unity mutation (the row needs no
+   editor, no lease, no rebuild); any scenario-geometry edit (the preregistration's harness stays
+   comparable); any matrix re-run; the server-boot-freeze diagnosis (its own task, already filed).
+   **The fix is row 8b, pre-declared only after row 8's result doc freezes, with the mechanism
+   named at file:line.** A fix proposed from an unfrozen attribution is the exact
+   plausible-but-unmeasured failure this lane exists to prevent.
+
+**Pre-declared atoms: 0.** `Tools/**` and `docs/**` only; the surface cannot move because nothing
+under `Assets/` is touched.
