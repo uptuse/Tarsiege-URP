@@ -207,6 +207,16 @@ namespace Tarsiege.EditorBuild
             }
 
             float biggest = 0f;
+            // Displacement is accumulated into its own field and SMOOTHED before it reaches the
+            // heightmap. Applied per-post directly (as it was), the rock harmonics resolve to a
+            // ~3.5 m texel spacing against a 2 m post spacing, which puts a large step between
+            // neighbouring posts — measured at a median 46 deg and p90 64 deg of local slope
+            // across ONE post at saturated rock. On a 2 m grid that renders as the triangular
+            // faceting visible along every high ridgeline, and because this heightmap is the
+            // collider it is also what GroundProbe feels: its normal sample averages over a
+            // 0.7 m radius, narrower than the post spacing, so a one-post spike is a catch
+            // rather than something the probe smooths away.
+            var pushField = new float[hres, hres];
             for (int z = 0; z < hres; z++)
             {
                 float wz = z * spacing;
@@ -257,12 +267,25 @@ namespace Tarsiege.EditorBuild
                         push += share * disp * LayerAmplitude[i];
                     }
 
-                    push *= protect;
+                    pushField[z, x] = push * protect;
+                }
+            }
+
+            // Separable 1-2-1 blur, twice. Deliberately mild: it removes the single-post step
+            // without touching the macro crag, because the crag lives at the 47-213 m harmonic
+            // scales and this kernel only reaches two posts (4 m). Enough to turn a triangular
+            // facet into a face; nowhere near enough to round a cliff off.
+            pushField = SmoothField(pushField, hres, 2);
+
+            for (int z = 0; z < hres; z++)
+                for (int x = 0; x < hres; x++)
+                {
+                    float push = pushField[z, x];
+                    if (push == 0f) continue;
                     heights[z, x] = Mathf.Clamp01(heights[z, x] + push / heightRange);
                     float moved = Mathf.Abs(push);
                     if (moved > biggest) biggest = moved;
                 }
-            }
 
             td.SetHeights(0, 0, heights);
             EditorUtility.SetDirty(td);
@@ -458,6 +481,34 @@ namespace Tarsiege.EditorBuild
                 weakest = Mathf.Min(weakest, tv * tv * (3f - 2f * tv));
             }
             return weakest;
+        }
+
+        /// <summary>
+        /// Separable 1-2-1 blur over the displacement field, run <paramref name="passes"/> times.
+        /// Reach is 1 post per pass in each axis, so two passes touch 4 m — below every feature
+        /// scale this pass displaces at (47 m, 112 m, 213 m for rock), which is why it kills the
+        /// per-post facet without softening the crag itself.
+        /// </summary>
+        static float[,] SmoothField(float[,] f, int n, int passes)
+        {
+            var a = f;
+            var b = new float[n, n];
+            for (int p = 0; p < passes; p++)
+            {
+                for (int z = 0; z < n; z++)
+                    for (int x = 0; x < n; x++)
+                    {
+                        int x0 = x > 0 ? x - 1 : 0, x1 = x < n - 1 ? x + 1 : n - 1;
+                        b[z, x] = (a[z, x0] + 2f * a[z, x] + a[z, x1]) * 0.25f;
+                    }
+                for (int z = 0; z < n; z++)
+                {
+                    int z0 = z > 0 ? z - 1 : 0, z1 = z < n - 1 ? z + 1 : n - 1;
+                    for (int x = 0; x < n; x++)
+                        a[z, x] = (b[z0, x] + 2f * b[z, x] + b[z1, x]) * 0.25f;
+                }
+            }
+            return a;
         }
 
         static float SampleHeight(float[,] h, int hres, float spacing, float wx, float wz)

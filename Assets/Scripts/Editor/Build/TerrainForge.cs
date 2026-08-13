@@ -487,7 +487,11 @@ namespace Tarsiege.EditorBuild
                     // Glacial rim: edge-masked ridged multifractal.
                     float rn = Mathf.Sqrt((x - half) * (x - half) + (z - half) * (z - half)) / half;
                     float rimMask = Smooth(0.55f, 1.0f, rn);
-                    v += Ridged(x, z, 2500f, _offsRidge) * rimMask * 0.55f;
+                    // 0.55 -> 0.42 (330 m -> 252 m). The flanking walls were tall enough to
+                    // dominate every sightline and to make the new central hills read as a
+                    // trough between them; lowering the rim closes that gap from the top while
+                    // the hills close it from below.
+                    v += Ridged(x, z, 2500f, _offsRidge) * rimMask * 0.42f;
 
                     // Skiable hills. Placed AFTER the rim and BEFORE the valley carve so the
                     // trench still cuts down through them and the plateau clamp below still
@@ -624,7 +628,14 @@ namespace Tarsiege.EditorBuild
         // gradient: 800 m / 105 m moved the pump band only 17.1% -> 19.0%. Roughly double the
         // ratio gets the median face, not just the crests, into the band.
         const float HillBaseScale = 600f;
-        const float HillAmplitude = 0.26f;     // 156 m; A/lambda = 0.26
+        // 0.26 -> 0.30 (156 m -> 180 m). More height in the middle, but the rim is now 252 m,
+        // so the flanks still read as the taller ground the map is framed by.
+        const float HillAmplitude = 0.30f;
+        // Slow amplitude modulation, so hill height varies across the middle instead of being
+        // one uniform corrugation. Never reaches 0 — the floor keeps the low basins hilly
+        // rather than flat, which is the thing being fixed in the first place.
+        const float HillVaryMin = 0.55f;
+        const float HillVaryMax = 1.35f;
         const int HillOctaves = 4;
 
         /// <summary>
@@ -636,6 +647,9 @@ namespace Tarsiege.EditorBuild
         /// </summary>
         static Vector2[] _offsHills;
 
+        /// <summary>Offsets for the slow amplitude-variation field. Same private stream.</summary>
+        static Vector2[] _offsHillVary;
+
         static void EnsureHillOffsets()
         {
             if (_offsHills != null) return;
@@ -643,6 +657,12 @@ namespace Tarsiege.EditorBuild
             _offsHills = new Vector2[HillOctaves];
             for (int i = 0; i < _offsHills.Length; i++)
                 _offsHills[i] = new Vector2(
+                    (float)r.NextDouble() * 10000f, (float)r.NextDouble() * 10000f);
+            // Appended AFTER the hill offsets in this private stream, so adding it does not
+            // shift the hills themselves — the same discipline InitNoise demands, applied here.
+            _offsHillVary = new Vector2[3];
+            for (int i = 0; i < _offsHillVary.Length; i++)
+                _offsHillVary[i] = new Vector2(
                     (float)r.NextDouble() * 10000f, (float)r.NextDouble() * 10000f);
         }
 
@@ -653,7 +673,14 @@ namespace Tarsiege.EditorBuild
         static float HillField(float x, float z)
         {
             EnsureHillOffsets();
-            return Ridged(x, z, HillBaseScale, _offsHills) * HillAmplitude;
+            // Amplitude is modulated by a slow field so the middle is not one uniform height of
+            // hill. Some basins stay low and open, some massifs stand up — variety, and it
+            // gives a flier something to read the ground by. 2200 m is deliberately much longer
+            // than the 600 m hill scale, so it varies WHOLE GROUPS of hills rather than
+            // individual ones (which would just look like noise on noise).
+            float vary = Mathf.Lerp(HillVaryMin, HillVaryMax,
+                                    Fbm(x, z, 2200f, _offsHillVary));
+            return Ridged(x, z, HillBaseScale, _offsHills) * HillAmplitude * vary;
         }
 
         /// <summary>
