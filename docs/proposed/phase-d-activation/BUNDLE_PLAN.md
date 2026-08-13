@@ -1617,15 +1617,18 @@ phase. This row is RECON ONLY; it selects no family after looking.
 **RULED — one exact candidate, two discriminating controls, no Unity mutation.**
 `Tools/analyze-d3-authority-projection.py` reads the complete counted R5+R8 grids in client
 NDJSON file order and retains `sequence -> (sentStamp, sentMintOrdinal)` from `command_sent`.
-Mint ordinal increments exactly once per paired `command_sent`/`estimator_sample`; it is an
-order index, never wall time.
+Mint ordinal increments only after validating exactly one paired same-sequence, same-stamp
+`command_sent`/`estimator_sample`; it is an order index, never wall time. A correction arriving
+between the two events is staged and takes effect at the next fully validated mint, strictly
+after that pair. Conflicting mappings for one sequence are `could-not-run`; a future trace long
+enough to wrap the 16-bit sequence must retain causal generations rather than overwrite a dict.
 
 For each decoded correction Q, require a causally prior mapping and stage that pair. At each
 later mint ordinal `n`, form the ack-aged authority sample
 `S = sentStamp(Q) + (n - sentMintOrdinal(Q))` with uint wrap and a non-wrapping ordinal
-difference. This advances the last actual authority evidence by the exact number of local 60 Hz
-mint beats since the acknowledged command was minted, including transit age; it does not infer
-progress from correction receipt time.
+difference. This advances the joined command-space echo by the exact number of local 60 Hz mint
+beats since the acknowledged command was minted, including transit age; it does not infer
+progress from correction receipt time or claim the server advanced on those beats.
 
 Maintain a projected authority stream P:
 
@@ -1649,8 +1652,11 @@ recorded `command_accepted` observation. Separately, every recorded per-command 
 (`command_accepted` plus `command_rejected` carrying a sequence and delta) gets a bounded
 **attempt-window eligibility** classification from its actual delta plus candidate stamp shift,
 with the unchanged first-packet base correction asserted zero. This does not claim candidate
-acceptance order, duplicate classification, retry timing, or shutout behavior; only the real
-successor matrix may do that.
+acceptance order, duplicate classification, retry timing, or shutout behavior. Actual reason
+labels—including `command_duplicate`—are ignored and each trace record is scored independently
+at its recorded window observation. Changing an earlier stamp can change later dedup state, so
+these records are not called “attempts the candidate would make”; only the real successor matrix
+may establish that population.
 
 **Pre-registered readings:**
 
@@ -1683,5 +1689,11 @@ aging and the green candidate are last. Stdlib only. Frozen JSON:
 **Refused:** runtime or trace changes; h or threshold sweep; RTT revival; cadence work;
 `FutureTicks`/`StaleTicks`; Simulation, wire, correction delivery, or protocol edits. A pass is
 implementation-experiment eligibility, never a fix verdict.
+
+**Successor runtime-feasibility obligation.** The four-entry resend ring cannot by itself resolve
+an acknowledged sequence after a correction round trip. Any later implementation ruling must
+pre-pin a bounded sequence-to-(stamp,mint-ordinal) retention seam at least as deep as measured
+correction lag (archived maximum 13 mints) and within the existing 128-command prediction-history
+contract, including wrap/reset/despawn behavior. Row 16 proves no storage design by implication.
 
 **Pre-declared atoms: 0.** `Tools/**` + docs only. Ledger row 16 carries the milestone.
