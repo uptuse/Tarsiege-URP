@@ -1362,3 +1362,64 @@ on landing). Pre-registered readings over `analyze-d3-estimator.py` + `analyze-d
 
 **Pre-declared atoms: 0.** Networking + tests + `Tools/**` + docs only. Ledger row 12 carries
 the milestone.
+
+---
+
+## 20. ROW 13 RULING — 2026-08-13 — convergence WITH an observation deadband, its width measured before it was chosen
+
+**Standing.** Row 12 (R6, frozen) proved the convergence half (lead +1 in 48/48, margins
+deterministic +7…+10, zero churn) and refuted the un-deadbanded form: per-mint slewing on
+observation jitter became stamp jitter (7.4k fills/skips grid-wide, soft rates +~1/s). Its §4
+mandated a persistent-error deadband as the successor, atom-free. **The deadband's width is not
+chosen here — it was MEASURED first** (the §16 discipline): the per-mint `observed` increment
+process, reconstructed from R5's and R6's `estimator_sample` streams (12 row-halves, ~39k mints):
+increments are `{0: 3–7%, +1: 86–94%, +2: 3–7%}` — nothing outside `[0, +2]` — and same-sign
+deviation runs have length **exactly 1 in all 3,966 occurrences**: every excursion reverts on the
+next mint. A genuine shift (drift, discontinuity, migration) is a same-sign run of length ≥ 2 or
+a step ≥ 2 — **never observed in healthy runs**. The cumulative raw-vs-fed deviation under this
+process stays in `{−1, 0, +1}`; a threshold of **±2 cumulative ticks** therefore separates the
+two regimes with zero overlap in ~39k measured mints. Ruling exercised under the user's standing
+in-chat delegation.
+
+**RULED — (A) the paired call returns, behind an observation deadband at the call site:**
+
+1. `NextCommandTick` maintains a FED observation stream: after seeding, `expected =
+   lastFed + 1` per mint; `dev = TickMath.Distance(observed, expected)` (the cumulative
+   raw-vs-fed deviation, wrap-safe). `|dev| < 2` ⇒ feed `expected` (measured boundary jitter —
+   smoothed); `|dev| ≥ 2` ⇒ feed `observed` (a real shift — passed through, and the estimator's
+   own slew ramps it, SLEW-NEVER-JUMP preserved). The residual steady-state error under a
+   permanent exactly-1-tick offset is ≤ 1 tick, bounded and self-correcting the moment drift
+   resumes.
+2. `AdvanceOneTick()` before `EstimateSendTick(fed, rtt)` — row 12's paired call, unchanged.
+3. All in Networking (`DeadbandTicks = 2` is a Networking const, NOT protocol surface;
+   `SimClockSync.cs` untouched; `MaxSlewTicksPerUpdate` does not move; D-11a stays dark).
+   Zero atoms; wire unchanged.
+
+**Rejected:** a same-sign-run counter (equivalent discrimination, more state, and the cumulative
+form IS the run detector under the measured process); an estimator-internal deadband (edits
+Simulation for nothing the call site can't do); N-median filters (lag on genuine steps).
+
+**Pre-pinned:** (a) a deadband unit pin — a pure fixture drives the filter with the MEASURED
+process shape (isolated 0/+2 excursions → fed stream is perfectly smooth, zero slew) and with a
+planted 3-tick step and a planted monotone drift (both pass through within 2 mints); (b) the
+site pin returns (one `AdvanceOneTick`, before the estimate, fed not raw); (c) the type-level
+paired-sequence pin stands (already in tree).
+
+**Measurement — matrix R7** (PlayerBuilder-pinned rebuild, same frozen prereg,
+`Artifacts/d-3-prediction-matrix-r7/`, result `MULTIPLAYER_D3_DEADBAND_RESULT.md`, FROZEN).
+Pre-registered readings — G1's operationalization corrects R6's (which mis-scored symmetric
+jitter-tracking as saturation):
+
+- **G1 (converged AND quiescent):** every row: lead p50 == +1, AND post-10 s `slew == 0`
+  fraction ≥ 0.95, AND |net slew| ≤ 1% of mints. (Deadbanded, the estimator should slew only on
+  real shifts, which healthy runs do not contain.)
+- **G2 (stamp smoothness — R6's defect dead):** serverskew (R5 comparator): every row off-mode
+  ≤ 0.01, holds + skips ≤ 50 per row, `delta` p50 ∈ [+4, +14], `command_future` ≤ 0.5% of
+  accepted, zero shutouts.
+- **G3 (no regression):** att ≤ 10 per condition; soft ≤ 6.5/s per condition AND grid-total
+  soft ≤ R5's grid-total × 1.10; hard ≤ 60 per condition; rhx non-absorbing.
+- All hold ⇒ verdict `fixed` (exit 0): margins deterministic AND stamps smooth — §18's bar for
+  a cadence re-attempt is met with both R6 defects dead. Any failure ⇒ the refusal: filter +
+  paired call revert in the result-doc change.
+
+**Pre-declared atoms: 0.** Networking + tests + docs. Ledger row 13 carries the milestone.

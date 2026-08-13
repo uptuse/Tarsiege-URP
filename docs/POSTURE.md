@@ -1,6 +1,6 @@
 # Posture — what is live right now
 
-Last-Reviewed: 2026-08-13 (D-3b row 12 REFUTED by R6 and reverted: convergence works but needs a deadband — un-deadbanded slew turns clock noise into stamp noise)
+Last-Reviewed: 2026-08-13 (D-3b row 13 ruled + code landed — measured-width observation deadband + paired call; measurement half OPEN, blocked on editor-lease contention with the live terrain-look lane)
 
 Hand-written and deliberately short. This is the ONLY hand-maintained volatile file in the repo:
 it answers what is active, what is forbidden today, and what comes next. It states no background,
@@ -145,10 +145,21 @@ the paired `AdvanceOneTick` call CONVERGES exactly (lead +1 in 48/48, margins de
 observation jitter into STAMP jitter (7.4k hold-fills + skips grid-wide with arrival still early
 everywhere; soft rates 5.3–6.9/s vs R5's 3.6–5.9) — F1/F2/F3 fail as stated, refusal executed,
 call-site line reverted (D-11a stays dark; D-11b stands as a defect; no attach storm at fat
-margins — necessity corroborated a 4th time). NEXT: **row 13 — convergence WITH a
-persistent-error deadband** (atom-free: compose the threshold off `MaxSlewTicksPerUpdate`, or
-host the filter at the Networking call site), own ruling citing the R6 result; then and only
-then a cadence re-attempt.
+margins — necessity corroborated a 4th time). **ROW 13 RULED + CODE LANDED 2026-08-13** (plan
+§20): the deadband's ±2 width was MEASURED before chosen (R5/R6 estimator_sample, ~39k mints:
+increments only {0,+1,+2}, same-sign deviation runs length exactly 1 in 3,966/3,966 — zero
+overlap between jitter and real shifts at ±2 cumulative). `ObservationDeadband` (pure struct,
+Networking) feeds the paired `AdvanceOneTick`+`EstimateSendTick(fed)`; three pins green incl.
+the measured-process fixture + planted step/drift; EditMode 837/793/43/1 reddiff SAME (the +1
+red is the TERRAIN-LOOK lane's own: untracked TerrainLookTests + code-default 2400 vs forged
+asset 1400 — blessed with root cause, owner terrain-look); zero atoms (fingerprint editor-free).
+**MEASUREMENT HALF OPEN — G1/G2/G3 pre-registered in §20, refusal = revert**: PlayMode
+validation + PlayerBuilder rebuild + matrix R7 → `MULTIPLAYER_D3_DEADBAND_RESULT.md`. BLOCKED
+2026-08-13 ~08:15Z: the `claude-terrain-look` session took the lease and opened its own editor
+mid-session (two editors briefly raced — the multiplayer session's editor was TERMinated in
+favour of the lease holder; disclosed in the row-13 commit). Resume when the lease frees:
+PlayMode + reddiff → batch `PlayerBuilder.BuildMacClient` → `d3-prediction-matrix.sh --out
+Artifacts/d-3-prediction-matrix-r7` → score §20's G-readings → freeze the result doc either way.
 Known ambient hazards: this editor accumulates state (`timeScale` 0.02 found once, reset);
 `JetpackThrowIKDriver.cs:45`'s `timeScale = 0f` is now tracked and `#if UNITY_EDITOR`-gated
 (`12a1a06`) — cleared as a player-build hazard.

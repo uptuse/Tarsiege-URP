@@ -567,17 +567,22 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
 
             uint observed = unchecked((uint)manager.NetworkTickSystem.ServerTime.Tick);
 
-            // Row 12 (BUNDLE_PLAN §19) ATTEMPTED AND REVERTED here — R6 measured it
-            // (MULTIPLAYER_D3_ESTIMATOR_FIX_RESULT.md, frozen): driving AdvanceOneTick per
-            // mint restored convergence exactly (lead p50 +1 in 48/48 rows, margins
-            // deterministic +7…+10, zero command_future) BUT un-deadbanded per-mint slewing
-            // turned observation jitter into STAMP jitter — ±1 stamp wobble reads as
-            // sequence gaps/collisions at the tick-keyed drain (≈7,400 hold-fills + skips
-            // across the grid) and raised soft rates ~+1/s. A successor convergence fix
-            // needs a persistent-error deadband before this call returns (see the result
-            // doc §5); until then the row-11 finding stands: the estimator is saturated
-            // and the margin is NGO's lag, not a design.
-            uint stamp = _tickEstimator.EstimateSendTick(observed, rtt);
+            // Row 13 (BUNDLE_PLAN §20): the observation DEADBAND, then row 12's paired call.
+            //
+            // Row 12 (§19, R6) proved the paired AdvanceOneTick restores convergence exactly
+            // (lead +1 in 48/48 rows, margins deterministic) and was refuted for feeding the
+            // freed slew budget raw observation jitter — ±1 stamp wobble, sequence
+            // gaps/collisions at the drain, soft rates +~1/s. The deadband kills that input:
+            // the width was MEASURED before it was chosen (§20 — R5/R6 estimator_sample,
+            // ~39k mints: increments only {0, +1, +2}, every excursion reverts on the very
+            // next mint, so the cumulative raw-vs-fed deviation stays within ±1 under healthy
+            // jitter and ±2 separates jitter from a real shift with zero overlap). A real
+            // shift (step ≥ 2, or persistent drift) passes through raw and the estimator's
+            // own slew ramps it — SLEW, NEVER JUMP survives end to end.
+            uint fed = _observationDeadband.Feed(observed);
+
+            _tickEstimator.AdvanceOneTick();
+            uint stamp = _tickEstimator.EstimateSendTick(fed, rtt);
 
             // Row 11 (BUNDLE_PLAN §18): the estimator's whole visible state at the moment a
             // stamp is issued, stashed for the estimator_sample emission beside command_sent.
@@ -594,6 +599,51 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
             _mintSeeded = _tickEstimator.IsSeeded;
             return stamp;
         }
+
+        /// <summary>
+        /// Row 13 (BUNDLE_PLAN §20): the observation deadband's width, in cumulative ticks of
+        /// raw-vs-fed deviation. MEASURED before chosen — under the healthy jitter process
+        /// (isolated ±1 excursions that revert on the next mint, 3,966/3,966 measured runs)
+        /// the cumulative deviation never leaves {−1, 0, +1}, so 2 separates jitter from a
+        /// real shift with zero overlap in ~39k measured mints. A Networking const, not
+        /// protocol surface.
+        /// </summary>
+        const int DeadbandTicks = 2;
+
+        /// <summary>
+        /// Row 13's filter as a pure struct, so its algebra is pinned by EditMode tests
+        /// directly (the <see cref="CommandShipGate"/> precedent). Maintains the FED stream:
+        /// under the measured healthy jitter (isolated ±1 excursions, next-mint reversion)
+        /// the cumulative raw-vs-fed deviation stays within ±1 and the fed stream is
+        /// perfectly smooth (+1 per mint); a real shift (|cumulative| ≥ <see
+        /// cref="DeadbandTicks"/>) passes the raw observation through for the estimator's
+        /// own slew to ramp.
+        /// </summary>
+        public struct ObservationDeadband
+        {
+            bool _seeded;
+            uint _lastFed;
+
+            public uint Feed(uint observed)
+            {
+                if (!_seeded)
+                {
+                    _seeded = true;
+                    _lastFed = observed;
+                    return observed;
+                }
+
+                uint expected = unchecked(_lastFed + 1u);
+                int deviation = TickMath.Distance(observed, expected);
+                uint fed = deviation >= DeadbandTicks || deviation <= -DeadbandTicks
+                    ? observed
+                    : expected;
+                _lastFed = fed;
+                return fed;
+            }
+        }
+
+        ObservationDeadband _observationDeadband;
 
         // Row 11 mint-sample stash — written by NextCommandTick, read once by SendOneCommand.
         bool _hasMintSample;
