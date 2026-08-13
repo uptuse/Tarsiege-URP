@@ -1423,3 +1423,76 @@ jitter-tracking as saturation):
   paired call revert in the result-doc change.
 
 **Pre-declared atoms: 0.** Networking + tests + docs. Ledger row 13 carries the milestone.
+
+---
+
+## 21. ROW 14 RULING — 2026-08-13 — authority-observation ceiling; asymmetric because admission risk is asymmetric
+
+**Standing.** Row 13 (R7, frozen) refuted the symmetric observation deadband. Its fed stream
+was quiescent, but because its reference was `lastFed + 1` it could preserve the connection's
+seeded offset forever: lead p50 was +2 in 30/48 rows and those wrong-ahead modes produced
+14,614 `command_future` rejections (11 rows above the 0.5% gate). This is not evidence for a
+wider or persistence-tuned self-anchor; it is evidence that the filter needs an ABSOLUTE
+reference on every mint. R7 also measured the directionality needed to rule that reference:
+the five row-halves at lead p50 0 had zero `command_future`, zero `command_stale`, and delta
+p50 +7…+12, whereas +2 is the mode that crossed the future window. The acceptance hazard is
+therefore asymmetric. Ruling exercised under the user's standing in-chat delegation.
+
+**Pre-ruling mechanism replay — discrimination only, NOT R8 evidence.** Replaying R7's 48 raw
+`estimator_sample.observed` streams through the exact rule below and the existing paired
+estimator produces lead-p50 `{+1: 43, 0: 5}`, post-10 s zero-slew fraction 0.99778…1.0,
+absolute net slew ≤ 0.000741, and 307 non-unit stamp increments total (≤ 11/row). This replay
+selects the mechanism and proves that it does not merely recreate R7's +2 lock; it does not
+predict server admission or correction outcomes, which only R8 may decide. No persistence N
+is selected from R7 — threshold-fitting the counted matrix is refused.
+
+**RULED — (A) the paired call returns behind a one-sided authority-observation ceiling:**
+
+1. After seeding, compute `expected = lastFed + 1` and wrap-safe `deviation =
+   TickMath.Distance(observed, expected)` on every mint. If `deviation < 0`, feed RAW
+   `observed` immediately: the fed stream is ahead of the current authority view, so the
+   authority observation is a hard ceiling. If `deviation` is 0 or +1, feed `expected`: the
+   measured one-tick boundary phase is smoothed on the safe (not-ahead) side. If `deviation >=
+   2`, feed RAW `observed`: a forward discontinuity is passed to the estimator's bounded slew.
+   Consequently the fed stream may trail the current observation by at most one tick under
+   the measured jitter process, but it cannot remain ahead of it for even one mint.
+2. Call `AdvanceOneTick()` immediately before `EstimateSendTick(fed, rtt)` — row 12's paired
+   sequence. The estimator still owns discontinuity ramping; the ceiling only classifies the
+   observation presented to it.
+3. All state stays in Networking (`AuthorityObservationCeiling`, pure struct). There is no
+   tunable persistence count, no new Simulation const/enum/field, no protocol or registry
+   change, and D-11a's RTT input stays dark. `SimClockSync.cs` remains untouched.
+
+**Rejected:** another symmetric or persistence-N self-anchor (R7 refuted the reference and N
+would be chosen post-hoc); raw paired input (R6's stamp-jitter regression); median filters
+(unbounded real-step lag); re-enabling RTT or moving `FutureTicks` (the §19 atom/window web is
+unchanged).
+
+**Pre-pinned before R8:** (a) the pure ceiling fixture proves seed, measured 0/+2 boundary
+jitter, immediate removal of any fed-ahead state, a permanent one-tick safe-side lag bound,
+wrap-safe behavior, and immediate pass-through of a planted forward step >= 2; (b) the site pin
+requires exactly one `AdvanceOneTick`, ordered after `Feed(observed)` and before
+`EstimateSendTick(fed, rtt)`, with no raw estimator call; (c) the existing type-level paired
+estimator convergence pin remains untouched.
+
+**Measurement — matrix R8** (PlayerBuilder-pinned release Mac rebuild, same frozen
+preregistration, `Artifacts/d-3-prediction-matrix-r8/`, result
+`MULTIPLAYER_D3_OBSERVATION_CEILING_RESULT.md`, FROZEN). Gates are fixed before code and before
+the run:
+
+- **H1 (safe absolute band AND quiescent):** every row has lead p50 in {0, +1} (no negative
+  and no +2 mode), post-10 s `slew == 0` fraction >= 0.95, and |net slew| <= 1% of mints.
+- **H2 (smooth, admitted stamps):** every row serverskew off-mode <= 0.01, holds + skips <= 50,
+  delta p50 in [+4, +14], `command_future` <= 0.5% of accepted, `command_stale` <= 0.5% of
+  accepted, and zero command shutouts. The stale gate is explicit because row 14 permits the
+  safe-side lead-0 mode; the five R7 lead-0 rows are precedent, not a waiver.
+- **H3 (no behavioral regression):** attachment corrections <= 10 per condition; soft <=
+  6.5/s per condition AND grid-total soft <= 12,618 (R5 grid total x 1.10, the same fixed
+  ceiling row 13 failed); hard <= 60 per condition; `rollback_history_exhausted`
+  non-absorbing.
+- All hold => verdict `fixed` (exit 0): convergence is authority-bounded, quiescent, and
+  admission-safe, satisfying §18's prerequisite for a cadence re-attempt. ANY failure => the
+  refusal: ceiling + paired call + row-14 pins are reverted in the result-doc change; the R8
+  measurement remains frozen.
+
+**Pre-declared atoms: 0.** Networking + tests + docs. Ledger row 14 carries the milestone.

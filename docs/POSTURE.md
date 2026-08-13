@@ -161,7 +161,13 @@ while quiet server-skew readings and zero shutouts showed packet-history redunda
 wrong smooth offset. G3 grid soft total 13,300 > 12,618. The §20 refusal executed: filter + paired
 call + site/unit pins reverted; the type-level estimator capability pin stays. **SUCCESSOR
 CONSTRAINT:** establish an absolute authority reference without turning one-tick observation
-noise into stamp noise; another self-anchored fed stream is forbidden by R7.
+noise into stamp noise; another self-anchored fed stream is forbidden by R7. **ROW 14 RULED
+2026-08-13** (plan §21, code/R8 next): raw `observed` is a HARD CEILING every mint — any fed-ahead
+state is removed immediately, measured 0/+2 boundary phase is smoothed only on the safe-side
+lag, and a >=2 forward step passes to the estimator's bounded slew. R7 mechanism replay is
+discrimination only (lead-p50 `{+1:43, 0:5}`, zero-slew min 0.99778, <=11 non-unit increments
+per row); R8 alone decides H1/H2/H3, including explicit future AND stale admission gates and
+the unchanged 12,618 grid-soft ceiling. Zero atoms; another persistence-N fit is refused.
 Known ambient hazards: this editor accumulates state (`timeScale` 0.02 found once, reset);
 `JetpackThrowIKDriver.cs:45`'s `timeScale = 0f` is now tracked and `#if UNITY_EDITOR`-gated
 (`12a1a06`) — cleared as a player-build hazard.
