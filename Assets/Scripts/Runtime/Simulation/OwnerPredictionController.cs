@@ -5,6 +5,26 @@ using UnityEngine;
 namespace Tarsiege
 {
     /// <summary>
+    /// D-3b row 8b (BUNDLE_PLAN §15) — the command source the controller PULLS at its own tick.
+    ///
+    /// <para><b>Why a pull and not the staged push.</b> Commands used to be minted on the
+    /// transport clock (<c>NetworkTickSystem.Tick</c>) and pushed into the staged slot, while
+    /// prediction consumed them on the sim-accumulator clock. Two 60 Hz metronomes on different
+    /// clocks beat against each other in per-frame bursts, so a sequence could be sent and never
+    /// predicted (overwrite) or predicted twice (hold) — and under ≤-addressing either beat
+    /// pairs the server's post-Q state with a client entry ONE SIM TICK away in integration
+    /// time, which the divergence measure then reports as real. One tick of jet thrust is
+    /// 0.5417 m/s against a 0.5 m/s soft band: row 8 measured 72–77% of every velocity-soft
+    /// stream to be exactly that phantom. Pulling at the sim tick makes "one command per tick"
+    /// (§C15) structural: every minted sequence is predicted exactly once, by construction.</para>
+    ///
+    /// <para>Returning <c>false</c> means "nothing can be minted now" (not spawned, not the
+    /// owner, input not wired) and the controller falls back to its §C16 hold arm — the
+    /// fallback is unchanged, only its steady-state trigger is gone.</para>
+    /// </summary>
+    public delegate bool OwnerCommandSource(uint localTick, out PlayerCommand command);
+
+    /// <summary>
     /// D-3b M3 — THE OWNER'S PREDICTION PATH. The simulation half of the split §C16 forces:
     /// this type holds the history, the depth-1 correction slot, the rollback and the replay,
     /// and it carries <see cref="IOwnerPredictionPath"/> so the §C11 host-never-predicts guard
@@ -187,6 +207,12 @@ namespace Tarsiege
         long _heldCommandTicks;
         [SimField(SimFieldClass.Presentation)]
         long _overwrittenStagedCommands;
+
+        // ── row 8b: the command source — mint ON the sim tick (BUNDLE_PLAN §15) ──────────
+        [SimField(SimFieldClass.SimConfig)]
+        OwnerCommandSource _commandSource;
+        [SimField(SimFieldClass.Presentation)]
+        long _mintedCommandTicks;
 
         // ── C-D3-5: the echo rung's anchor ───────────────────────────────────────────────
         [SimField(SimFieldClass.SimState)]
@@ -405,6 +431,7 @@ namespace Tarsiege
             _avatar = null;
             _motor = null;
             _ownerBound = false;
+            _commandSource = null;   // row 8b: the source's lifetime is the bind's
             ResetPrediction();
         }
 
@@ -462,6 +489,19 @@ namespace Tarsiege
             _hasStagedCommand = true;
         }
 
+        /// <summary>
+        /// Row 8b (BUNDLE_PLAN §15): install the source the controller PULLS a freshly minted
+        /// command from at its own tick. See <see cref="OwnerCommandSource"/> for why pulling
+        /// at the sim tick is the fix and pushing at the send tick was the defect. The staged
+        /// slot and <see cref="SubmitCommand"/> remain — a harness drives them directly, and a
+        /// pushed command staged before the tick still wins over a pull (it is this tick's
+        /// input, already minted).
+        /// </summary>
+        public void BindCommandSource(OwnerCommandSource source) => _commandSource = source;
+
+        /// <summary>Ticks whose command came from the pull seam rather than the staged slot.</summary>
+        public long MintedCommandTickCount => _mintedCommandTicks;
+
         // ── the tick ─────────────────────────────────────────────────────────────────────
 
         public void Tick(in SimContext context)
@@ -502,13 +542,25 @@ namespace Tarsiege
             // 4 — forward prediction. The command is applied through the SAME seam the
             //     authority's applier uses (PlayerAvatar.SetExternalInput), so movement
             //     substeps 1 and 2 predict this tick with the owner's own input.
+            //
+            //     Row 8b (BUNDLE_PLAN §15): when nothing is staged, PULL a freshly minted
+            //     command from the source — minting on THIS clock is what makes every minted
+            //     sequence predicted exactly once, dissolving the overwrite/hold beat whose
+            //     ≤-addressed pairs measured one tick of phantom acceleration.
+            if (!_hasStagedCommand && _commandSource != null &&
+                _commandSource(tick, out PlayerCommand minted))
+            {
+                _stagedCommand = minted;
+                _hasStagedCommand = true;
+                _mintedCommandTicks++;
+            }
             if (!_hasStagedCommand)
             {
-                // §C16's hold-last-input arm, client side. The sim clock and the send cadence
-                // are both 60 Hz but are not the same clock, so a tick can arrive with no fresh
-                // command. Holding keeps the history CONTIGUOUS, which OwnerPredictionHistory
-                // requires by construction (append-once-forward): a gap is unrepresentable
-                // there and would resolve only by discarding the history.
+                // §C16's hold-last-input arm, client side — now the exception (a refusing or
+                // absent source) rather than the steady-state beat. Holding keeps the history
+                // CONTIGUOUS, which OwnerPredictionHistory requires by construction
+                // (append-once-forward): a gap is unrepresentable there and would resolve only
+                // by discarding the history.
                 if (!_hasLastCommand) return;
                 _heldCommandTicks++;
                 _stagedCommand = _pendingCommand;

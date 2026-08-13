@@ -1112,3 +1112,91 @@ matrices (R2 and R3, 24 runs each, calibration excluded), per client:**
 
 **Pre-declared atoms: 0.** `Tools/**` and `docs/**` only; the surface cannot move because nothing
 under `Assets/` is touched.
+
+---
+
+## 17. ROW 10 RULING — 2026-08-12 — mint-and-ship as ONE EVENT on the sim tick; the network tick becomes the stall fallback
+
+**Standing.** Row 9 froze with verdict `residue`
+(`docs/MULTIPLAYER_D3_SERVER_RECON_RESULT.md`) and its §4 names exactly what a successor fix may
+cite: the margin cliff is **p50 ≤ +1 ⟺ phase oscillation, 48/48 R3 rows, zero overlap** (§4.2 —
+locked rows p50 +3…+6, oscillating −1…+1); **8b failed for a MARGIN reason, not a cadence
+reason**, and a successor cadence fix must **PRESERVE ARRIVAL HEADROOM** (the estimator's lead vs
+the drain boundary), not merely unify clocks. R3 §4.4's warning is restated and OBEYED: this row
+touches **no ingress schedule and no server file** — nothing §C16 surface-adjacent moves. Ruling
+exercised under the user's standing in-chat delegation (2026-08-12, this session — all approval
+authority delegated for the continuation).
+
+**The margin mechanism, named at the seam.** 8b split the mint from the ship: `MintCommand` ran
+inside the sim tick (the controller's pull) but `ShipCommandPacket` waited for the NEXT
+`NetworkTickSystem.Tick`. Both clocks are 60 Hz, so their relative phase δ ∈ [0, 1) tick is a
+per-connection constant — every command's wire departure was delayed by the SAME δ relative to its
+stamp, run after run. That is R3's per-run bimodality (result §4.2: margins went bimodal PER RUN):
+runs whose baseline margin sat near the cliff lost the δ and crossed it; fat-margin runs never
+noticed. The standing (R2) tree never has this delay because `SendOneCommand`
+(`NetworkPlayerOwnership.cs:424-514`) mints and ships in the SAME call — stamp and wire departure
+are one event, microseconds apart. THAT is the preserved quantity the recon demands, and 8b's real
+fix (every minted sequence predicted exactly once) never required giving it up.
+
+**RULED — (A″) ship at the mint, hold the seam:**
+
+1. **8b's seam returns verbatim** (it was reverted as a unit; its cadence half was never refuted):
+   the `OwnerCommandSource` pull at Tick step 4, the `MintCommand`/`ShipCommandPacket` split, the
+   staged-push-wins rule, the hold arm as the refusing-source fallback, and the
+   `D3bCommandCadenceTests` pins including the phantom equation.
+2. **THE CHANGE FROM 8b:** the pull's mint **ships in the same call** —
+   `TryMintPredictedCommand` mints AND ships before returning. Mint→ship latency is zero **by
+   construction**, restoring R2's stamp-to-departure relation exactly; the only remaining
+   difference from R2 is which intra-frame moment the (mint+ship) pair occurs at, which shifts
+   stamp and arrival TOGETHER and therefore cancels in the admission margin.
+3. **The network tick becomes the stall fallback:** while prediction mints,
+   `OnClientNetworkTick` ships the held history ONLY if no ship has occurred since the previous
+   network tick (a sim stall — `timeScale` wedge, accumulator starvation — then reads on the
+   server as held redundancy plus `command_missing` fills, the honest description; 8b's ship
+   semantics, now gated). A healthy steady state sends exactly one packet per minted sequence —
+   the R2 rate, no doubling. Non-predicting compositions keep the pre-8b mint-and-ship
+   byte for byte (the 8b arm, unchanged).
+4. **The wire changes NOT AT ALL:** same packet, same stamp semantics, same estimator, same
+   4-command redundancy, same ingress. Zero atoms; `Assets/Scripts/Simulation/**` untouched;
+   no server-side file in the diff.
+
+**Rejected with the hazard named:** (B) compensate 8b's delay by widening the estimator's lead —
+a stamp-semantics move, `FutureTicks`-adjacent (POSTURE forbids a retune outside a D-3 data case,
+and the recon shows the loss was HEADROOM, not lead — adding lead would trade the deficit for
+future-window rejections); (C) fix the server instead (apply late commands at their stamped tick /
+widen the drain) — §C16 surface-adjacent, its own ruling, and the recon proves the seam QUIESCENT
+at margin ≥ +3: restore the margin rather than re-engineer a seam that behaves; (D) leave the
+revert standing — row 8's attributed defect (72–77% of every velocity-soft stream is the one-tick
+phantom) stays measured and unfixed with the soft budget breached.
+
+**Pre-pinned before the fix lands (the §15 pattern, retained):** the 8b pins return (the phantom
+equation proven red against the pre-fix controller, mint-per-tick with zero holds/overwrites,
+staged-wins-over-pull, refusing-source-falls-back), PLUS three ship-at-mint pins: **(a)** a pulled
+mint ships in the same call (after N pulled ticks, ships == mints, zero deferred); **(b)** a
+network tick arriving after a mint-ship does NOT double-ship (the gate reads shipped-since-last-
+network-tick); **(c)** a network tick with NO intervening mint re-ships the held history exactly
+once (the stall arm stays live). The pins live against the seam's own counters, not the transport.
+
+**Measurement — matrix R4.** Build: in-editor `BuildPipeline.BuildPlayer` with PlayerBuilder's
+exact pinned options (release, single sandbox scene, Player subtarget, `BuildOptions.None`) —
+**resolving R3's carried build-config caveat** (R2's provenance, restored). Then the SAME frozen
+preregistration into `Artifacts/d-3-prediction-matrix-r4/`, result
+`MULTIPLAYER_D3_B1_RESULT_R4.md`, FROZEN on landing. Pre-registered readings, fixed here:
+
+- **S-M (the row's own gate, from the recon):** `analyze-d3-serverskew.py` over R4 — EVERY
+  counted (run × client) row is phase-locked: off-mode applied-skew fraction ≤ 0.01 AND admission
+  `delta` p50 ≥ +3, zero oscillating rows. This is the headroom-preservation claim measured with
+  the recon's own instrument.
+- **S-C (8b's inherited expectation):** clean-condition soft rates fall from 3.75–3.97/s to
+  ≤ 2.0/s AND the velocity-soft thrust-bias fraction collapses below 0.3 (baseline 0.719–0.770).
+- **S-A (no storm):** attachment corrections ≤ 10 per condition (R2 levels: 0–2), at every RTT.
+- **S-H (scenario hards unmoved):** the attribution re-run (`analyze-d3-attribution.py`) still
+  reads `attributed` with `unexplained_hard == 0` — this fix touches no teleport and no scenario.
+
+**Pre-registered refusal:** ANY of S-M / S-A failing, or S-C not reached, ⇒ the row does NOT
+claim the budget and the code is REVERTED in the same change that lands the result doc (8b's
+discipline); the pins and this ruling stand as knowledge. S-M failing specifically refutes the
+δ-phase mechanism above and sends the lane back to instruments (the recon's §4.3 client-side
+branch-state question) rather than to a third cadence variant.
+
+**Pre-declared atoms: 0.** Runtime + Networking only. Ledger row 10 carries the milestone.

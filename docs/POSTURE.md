@@ -1,6 +1,6 @@
 # Posture — what is live right now
 
-Last-Reviewed: 2026-08-12 (D-3b row 9 landed AND measured — the server half is characterized)
+Last-Reviewed: 2026-08-12 (D-3b row 10 ruled + code landed; matrix R4 is the open measurement half)
 
 Hand-written and deliberately short. This is the ONLY hand-maintained volatile file in the repo:
 it answers what is active, what is forbidden today, and what comes next. It states no background,
@@ -117,11 +117,16 @@ attributed); in R3 thin arrival margin p50 ≤ +1 ⟺ phase oscillation EXACTLY 
 overlap — 8b failed for a MARGIN reason, its per-run margins went bimodal); oscillation =
 hold(fill)/skip beats; storms need oscillation (14/14) but 3 oscillating rows storm ZERO with
 identical attach exposure — the second ingredient is client-side branch state, not instrumentable
-from current traces (an instrument question first, if a successor needs it). NEXT: the fix row
-needs its own ruling citing the recon result — a cadence fix must PRESERVE ARRIVAL HEADROOM, and
-any ingress-schedule change is §C16 surface-adjacent. R3's caveat: its build was manage_build
-defaults, not PlayerBuilder pins (regression signal is RTT-structured, not build-shaped —
-recorded, not dismissed).
+from current traces (an instrument question first, if a successor needs it). **ROW 10 RULED AND CODE-LANDED 2026-08-12**
+(plan §17, under the user's standing delegation): mint-and-ship as ONE EVENT on the sim tick —
+8b's seam returns verbatim, the pull now SHIPS in the same call (mint→ship latency zero by
+construction, R2's stamp-to-departure relation restored), the network tick demoted to a
+gated stall fallback (`CommandShipGate`). Gates: zero atoms (surface byte-identical), ratchet
+ambient-only, EditMode 839/796/42/1 SAME (+7 pins green, ship pin red-proven with
+discrimination), PlayMode 95/89/6/0 SAME. OPEN: PlayerBuilder-pinned rebuild (resolves R3's
+manage_build caveat) + matrix R4 under the frozen prereg → S-M (every row locked, delta p50
+≥ +3), S-C (clean soft ≤ 2.0/s, bias < 0.3), S-A (att ≤ 10), S-H (attribution clean);
+pre-registered refusal = revert in the same change.
 Known ambient hazards: this editor accumulates state (`timeScale` 0.02 found once, reset);
 `JetpackThrowIKDriver.cs:45`'s `timeScale = 0f` is now tracked and `#if UNITY_EDITOR`-gated
 (`12a1a06`) — cleared as a player-build hazard.
