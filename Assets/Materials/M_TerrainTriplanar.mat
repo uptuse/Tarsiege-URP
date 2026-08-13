@@ -81,6 +81,10 @@ Material:
         m_Texture: {fileID: 0}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _TarsiegeEcologyMap:
+        m_Texture: {fileID: 2800000, guid: af3f9be22197d4339bdc03c3cdcff764, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     - _TarsiegeOcclusionMap:
         m_Texture: {fileID: 2800000, guid: 68613704c21ea4ed088b1f4d076ffaec, type: 3}
         m_Scale: {x: 1, y: 1}
@@ -91,6 +95,9 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _EcologyEnabled: 1
+    - _EcologyTintStrength: 0.15
+    - _EcologyValueStrength: 0.06
     - _EnableHeightBlend: 1
     - _EnableInstancedPerPixelNormal: 1
     - _HeightTransition: 0.06
@@ -111,7 +118,7 @@ Material:
     - _TriplanarScale: 0.008928572
     - _TriplanarSharpness: 5
     - _TriplanarSlopeEnd: 0.55
-    - _TriplanarSlopeStart: 0.12
+    - _TriplanarSlopeStart: 0.25
     - _TriplanarStrength: 1
     m_Colors:
     - _BaseColor: {r: 1, g: 1, b: 1, a: 1}

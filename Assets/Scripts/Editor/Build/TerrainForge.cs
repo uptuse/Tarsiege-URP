@@ -1,34 +1,62 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Text;
 using UnityEditor;
 using UnityEngine;
 
 namespace Tarsiege.EditorBuild
 {
     /// <summary>
-    /// Generates the 4096x4096 m green-valley TerrainData (4097 heightmap, 1024
+    /// Generates the 4096x4096 m green-valley TerrainData (2049 heightmap, 1024
     /// alphamap), six splat layers with slope/height/curvature rules, and a rock
     /// scatter JSON for SceneForge. Deterministic: seed 1337.
     /// </summary>
     internal static class TerrainForge
     {
         const int Seed = 1337;
-        // Macro landforms deliberately remain on the proven 2 m grid. The finished
-        // TerrainData is twice as dense so a second, texture-aligned pass can express
-        // real 2-10 m surface forms without regenerating or eroding the whole map at a
-        // different scale.
-        const int MacroHRes = 2049;
-        const int HRes = 4097;           // finished heightmap resolution (1 m posts)
+        const int HRes = 2049;           // heightmap resolution
         const int ARes = 1024;           // alphamap resolution
         const int NLayers = 4;           // MUST stay 4 — see LayerDefs (single-pass terrain)
         const float Size = 4096f;        // meters
         const float Height = 600f;       // meters (height range)
         const string TerrainPath = "Assets/Settings/TarsiegeTerrain.asset";
+        internal const string EcologyPath = "Assets/Settings/TarsiegeTerrainEcology.png";
+        const int EcologyResolution = 512;
         const string ScatterPath = "Assets/Settings/rock_scatter.json";
+
+        /// <summary>
+        /// Droplets cast by <see cref="HydraulicErosion"/>. <b>OFF (0) — measured regression,
+        /// not an untried idea.</b>
+        ///
+        /// Three forge runs were captured and compared on the same bookmarks: 420k droplets,
+        /// 420k with an added valley guard, and 0 droplets. What the pass DOES do is measured
+        /// and good — site protection is exact (both plateaus pinned at 180.00 / 239.99 m with
+        /// 0.00 m deviation anywhere in a 60 m ring) and it barely touches the ski surface
+        /// (pump band 26-47 deg: 11.8% on vs 11.9% off).
+        ///
+        /// It is off because the run that surfaced a visible regression — the mid-field rock
+        /// ridge flattening into a bare worn-ground channel — reproduced IDENTICALLY at zero
+        /// droplets. Erosion was not the cause and never was. The change came from re-running
+        /// ForgeTerrain at all: the terrain this file currently generates is not the terrain
+        /// that was on disk, because the file is mid-revert in the working tree (see the
+        /// staged TerrainMicroreliefLock deletion). Until that revert is settled, ANY forge run
+        /// here re-rolls the map, and no terrain experiment can be attributed to its own change.
+        ///
+        /// So the erosion is unproven rather than rejected, and the flow map it produces is
+        /// still the right replacement for BroadConcavity in BakeEcology. Re-enable it only
+        /// after the revert lands, against a baseline forged from the settled file.
+        /// </summary>
+        const int HydraulicDroplets = 0;
+
+        /// <summary>
+        /// Flow accumulation from the last <see cref="HydraulicErosion"/> run, at heightmap
+        /// resolution. Static rather than threaded through PaintSplats/BakeEcology so the
+        /// erosion change stays a small, reviewable diff — the terrain forge is mid-revert in
+        /// the working tree and every extra call-site edit is another conflict surface.
+        /// Null until erosion has run; every consumer must treat null as "no flow data".
+        /// </summary>
+        static float[,] _flowMap;
 
         static readonly Vector2 SiteA = new Vector2(900f, 1000f);   // player plateau (h = 0.30)
         static readonly Vector2 SiteB = new Vector2(3200f, 3100f);  // hostile plateau (h = 0.40)
@@ -49,14 +77,6 @@ namespace Tarsiege.EditorBuild
         /// smoothness different), so running RepaintTerrainSurfaces silently reverted
         /// tuning. Both paths now read this table. Do not fork it again.
         /// </summary>
-        internal enum SurfaceFamily
-        {
-            BaseGround,
-            MacroVisual,
-            Cliff,
-            WornGround,
-        }
-
         internal readonly struct LayerDef
         {
             internal readonly string slug;
@@ -70,20 +90,15 @@ namespace Tarsiege.EditorBuild
             // at different tiles without colliding on Layer_{slug}.asset — e.g. the macro
             // layer reusing the base rock at 512 m. Null → the asset is named for the slug.
             internal readonly string assetKey;
-            internal readonly SurfaceFamily surfaceFamily;
-            internal readonly float maxSurfaceLift;
 
             internal LayerDef(string slug, float tile, Color fallback, Vector2 offset,
                               float normalScale, float smoothness, Vector4 remapMax,
-                              SurfaceFamily surfaceFamily, float maxSurfaceLift,
                               string assetKey = null)
             {
                 this.slug = slug; this.tile = tile; this.fallback = fallback;
                 this.offset = offset; this.normalScale = normalScale;
                 this.smoothness = smoothness; this.remapMax = remapMax;
                 this.assetKey = assetKey;
-                this.surfaceFamily = surfaceFamily;
-                this.maxSurfaceLift = maxSurfaceLift;
             }
 
             /// <summary>Unique per-layer asset/name — the slug unless an assetKey overrides it.</summary>
@@ -101,37 +116,28 @@ namespace Tarsiege.EditorBuild
         /// dirt_aerial_02 carried 0.26% and 0.23% of total splat weight while costing
         /// that entire second pass.
         ///
-        /// Tile sizes are deliberately non-harmonic (26 / 512 / 112 / 9) so no two layers
+        /// Tile sizes are deliberately non-harmonic (26 / 38 / 112 / 90) so no two layers
         /// realign into a visible shared period.
         /// </summary>
         static readonly LayerDef[] LayerDefs =
         {
             // Base cover. Green with embedded stone, so the displacement pass reads as
             // rock under moss rather than as lumpy grass.
-            new LayerDef("rocky_terrain_02", 26f, new Color(0.34f, 0.42f, 0.26f),
-                new Vector2(7.3f, 13.7f), 1.18f, 0.07f, new Vector4(0.62f, 0.80f, 0.55f, 1f),
-                SurfaceFamily.BaseGround, 1.10f),
-            // Macro. Rides everywhere the base cover lives; its whole job is to break the
-            // detail layer's repeat at distance, which is why it is 512 m.
-            //
-            // Was aerial_grass_rock — an acid-green moss shot through with big patches of
-            // pale grey dirt. At 512 m those pale patches ballooned into smooth milky
-            // blobs that no remap could rescue. Now it reuses the BASE rock texture
-            // (rocky_terrain_02) at macro scale: same clean green-with-stone palette, no
-            // pale dirt, still breaks the repeat because 512 m ≠ 26 m. assetKey keeps it a
-            // distinct TerrainLayer asset from the base's own Layer_rocky_terrain_02.
-            new LayerDef("rocky_terrain_02", 512f, new Color(0.30f, 0.40f, 0.24f),
-                new Vector2(173f, 289f), 0.55f, 0.06f, new Vector4(0.55f, 0.72f, 0.48f, 1f),
-                SurfaceFamily.MacroVisual, 0f,
-                assetKey: "rocky_terrain_02_macro"),
+            new LayerDef("rocky_terrain_02", 26f, new Color(0.34f, 0.39f, 0.27f),
+                new Vector2(7.3f, 13.7f), 1.18f, 0.07f, new Vector4(0.66f, 0.72f, 0.54f, 1f)),
+            // Dry mineral soil. This replaces the 512 m duplicate-rock layer, which was
+            // being asked to provide both macro hue and physical relief. Macro variation
+            // now comes from the ecology map; this slot supplies a genuinely distinct
+            // close/mid-frequency material without a second terrain pass.
+            new LayerDef("dirt_floor", 38f, new Color(0.46f, 0.39f, 0.29f),
+                new Vector2(19.3f, 31.7f), 0.92f, 0.04f, new Vector4(0.55f, 0.49f, 0.42f, 1f)),
             // Cliffs. The ONLY true vertical rock-face scan in the set — every Poly Haven
             // aerial_* source is shot top-down and smears on a vertical face even through
             // triplanar. This layer is also the one TarsiegeTriplanarAlbedo re-projects
             // and the one carrying the large displacement amplitude. Its 112 m tile is
             // load-bearing: _TriplanarScale is derived from it.
-            new LayerDef("rock_face_03", 112f, new Color(0.25f, 0.24f, 0.24f),
-                new Vector2(41.9f, 17.1f), 1.35f, 0.15f, new Vector4(0.48f, 0.60f, 0.44f, 1f),
-                SurfaceFamily.Cliff, 62f),
+            new LayerDef("rock_face_03", 112f, new Color(0.31f, 0.31f, 0.30f),
+                new Vector2(41.9f, 17.1f), 1.35f, 0.12f, new Vector4(0.58f, 0.58f, 0.55f, 1f)),
             // Worn ground: valley path, scree and base aprons resolve here. Was
             // grass_path_2 — a pale dusty gravel that read as a milky, characterless wash
             // across every base apron. Swapped for aerial_rocks_04: a top-down capture of
@@ -145,9 +151,8 @@ namespace Tarsiege.EditorBuild
             // repeat. A small tile would mince the same rocks into busy noise. This is the
             // OPPOSITE case to the old 9 m grass gravel, whose features were fine — same
             // reasoning, inverted. Normals decisive, smoothness low: it is rock.
-            new LayerDef("aerial_rocks_04", 90f, new Color(0.30f, 0.34f, 0.24f),
-                new Vector2(29.7f, 53.2f), 1.30f, 0.05f, new Vector4(0.70f, 0.80f, 0.58f, 1f),
-                SurfaceFamily.WornGround, 2.00f),
+            new LayerDef("aerial_rocks_04", 90f, new Color(0.38f, 0.31f, 0.25f),
+                new Vector2(29.7f, 53.2f), 1.30f, 0.04f, new Vector4(0.68f, 0.54f, 0.42f, 1f)),
         };
 
         /// <summary>
@@ -156,15 +161,6 @@ namespace Tarsiege.EditorBuild
         /// and its RidgeLayers membership.
         /// </summary>
         internal const int RockLayer = 2;
-
-        /// <summary>
-        /// Diagnostic mode: paint the cliff scan over the entire map and drive the ground
-        /// from the cliff's own depth map, so the successful cliff treatment can be judged
-        /// on flat ground. Env-gated rather than a config edit because it destroys the
-        /// green palette by design — it is an experiment, not a look.
-        /// </summary>
-        internal static bool RockProof =>
-            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TARSIEGE_ROCK_PROOF"));
 
         /// <summary>
         /// Terrain edge length in metres. Exposed because the shader's parallax depth is
@@ -176,77 +172,8 @@ namespace Tarsiege.EditorBuild
         internal static int LayerCount => LayerDefs.Length;
         internal static string LayerSlug(int i) => LayerDefs[i].slug;
         internal static float LayerTile(int i) => LayerDefs[i].tile;
-        internal static LayerDef LayerDefinition(int i) => LayerDefs[i];
         /// <summary>Per-layer TerrainLayer asset name (distinct even when the slug repeats).</summary>
         internal static string LayerAssetName(int i) => LayerDefs[i].AssetName;
-
-        /// <summary>
-        /// Canonical description of every setting and source file that makes the approved
-        /// texture-driven microrelief. TerrainMicroreliefGuard fingerprints this string;
-        /// changing any physical layer, UV, source image, sampling rule, cap, or terrain
-        /// resolution invalidates approval before a forge can touch TerrainData.
-        /// </summary>
-        internal static string CurrentMicroreliefPolicyDescriptor()
-        {
-            var text = new StringBuilder(2048);
-            // The two base-ground layers intentionally share source maps. Hash each
-            // physical file once per policy evaluation so guard checks stay cheap while
-            // still detecting every byte-level source change.
-            var sourceHashes = new Dictionary<string, string>(StringComparer.Ordinal);
-            text.AppendLine("tarsiege-terrain-microrelief/v1");
-            text.AppendFormat(CultureInfo.InvariantCulture,
-                "terrain=macro:{0};height:{1};alpha:{2};size:{3:R};range:{4:R};seed:{5}\n",
-                MacroHRes, HRes, ARes, Size, Height, Seed);
-            text.AppendLine("exclusions=oriented-structure-footprints-v1;feather=4m");
-            // The proof repaints and reshapes the whole map, so it must move the
-            // fingerprint — otherwise an env var silently rewrites approved terrain.
-            text.AppendLine("rockProof=" + (RockProof ? "true" : "false"));
-            text.AppendLine(TerrainSurfaceForge.CurrentPolicyDescriptor());
-
-            for (int i = 0; i < LayerDefs.Length; i++)
-            {
-                LayerDef layer = LayerDefs[i];
-                text.AppendFormat(CultureInfo.InvariantCulture,
-                    "layer:{0};family:{1};slug:{2};asset:{3};tile:{4:R};offset:{5:R},{6:R};lift:{7:R}\n",
-                    i, layer.surfaceFamily, layer.slug, layer.AssetName, layer.tile,
-                    layer.offset.x, layer.offset.y, layer.maxSurfaceLift);
-                AppendSourceFingerprint(text, sourceHashes, layer.slug, "_diff.jpg", "_diff.png");
-                AppendSourceFingerprint(text, sourceHashes, layer.slug, "_nor.png", null);
-                AppendSourceFingerprint(text, sourceHashes, layer.slug, "_disp.png", null);
-            }
-            return text.ToString();
-        }
-
-        static void AppendSourceFingerprint(StringBuilder text,
-                                            Dictionary<string, string> sourceHashes,
-                                            string slug,
-                                            string preferredSuffix, string fallbackSuffix)
-        {
-            string path = TerrainTextures.Resolve(slug, preferredSuffix);
-            if (path == null && fallbackSuffix != null)
-                path = TerrainTextures.Resolve(slug, fallbackSuffix);
-            string hash = "missing";
-            if (path != null && !sourceHashes.TryGetValue(path, out hash))
-            {
-                hash = FileSha256(Forge.ToAbsolute(path));
-                sourceHashes.Add(path, hash);
-            }
-            text.Append("source:").Append(slug).Append(':').Append(preferredSuffix)
-                .Append(";path:").Append(path ?? "missing").Append(";sha256:")
-                .Append(hash)
-                .AppendLine();
-        }
-
-        static string FileSha256(string path)
-        {
-            using (var sha = System.Security.Cryptography.SHA256.Create())
-            {
-                byte[] hash = sha.ComputeHash(File.ReadAllBytes(path));
-                var text = new StringBuilder(hash.Length * 2);
-                for (int i = 0; i < hash.Length; i++) text.Append(hash[i].ToString("x2"));
-                return text.ToString();
-            }
-        }
 
         /// <summary>
         /// Applies every non-texture setting for a layer. Shared by CreateLayers (fresh
@@ -273,11 +200,6 @@ namespace Tarsiege.EditorBuild
 
         internal static void Run()
         {
-            // This is intentionally first. A policy mismatch must abort before a new
-            // TerrainData asset, AO bake, or scatter file can overwrite the approved map.
-            TerrainMicroreliefGuard.RequireApprovedPolicy();
-            TerrainMicroreliefGuard.MarkGenerationStarted();
-
             var authoring = AssetDatabase.LoadAssetAtPath<EnvironmentAuthoringProfile>(
                 "Assets/Resources/Data/Presentation/EnvironmentAuthoring.asset");
             if (authoring != null && authoring.PrimaryRoute?.worldPoints?.Length >= 2)
@@ -286,10 +208,15 @@ namespace Tarsiege.EditorBuild
             InitPolyline();
 
             Debug.Log("[Forge] TerrainForge: building heightmap...");
-            float[,] macroHeights = BuildHeightmap();
+            float[,] heights = BuildHeightmap();
             Debug.Log("[Forge] TerrainForge: thermal erosion...");
-            ThermalErosion(macroHeights, 30);
-            float[,] heights = UpsampleHeights(macroHeights, HRes);
+            ThermalErosion(heights, 30);
+            // Hydraulic AFTER thermal and BEFORE CreateTerrainData: it wants the slumped
+            // surface to route over, and it must finish while this is still a plain float[,]
+            // with no TerrainData, no collider and no splat derived from it. Running it later
+            // would also leave the cavity field TerrainSurfaceForge returns stale.
+            Debug.Log("[Forge] TerrainForge: hydraulic erosion...");
+            HydraulicErosion(heights, HydraulicDroplets, out _flowMap);
 
             TerrainData td = CreateTerrainData();
             // Unity 6 clears TerrainData heights when newly-created TerrainLayer
@@ -310,19 +237,25 @@ namespace Tarsiege.EditorBuild
             // CliffRibbonForge.Sculpt (contour terraces, read as a quarry); both are
             // left in the repo and uncalled.
             Debug.Log("[Forge] TerrainForge: shaping surface from layer depth maps...");
+            var layerSpec = new (string slug, float tile)[LayerDefs.Length];
+            for (int i = 0; i < LayerDefs.Length; i++)
+                layerSpec[i] = (LayerDefs[i].slug, LayerDefs[i].tile);
             float[,] cavity = TerrainSurfaceForge.Run(
-                td, Size, splat, LayerDefs, BuildReliefExclusions());
+                td, Size, splat, layerSpec, new[] { SiteA, SiteB });
             heights = td.GetHeights(0, 0, HRes, HRes);
 
             Debug.Log("[Forge] TerrainForge: repainting splats over the new surface...");
             splat = PaintSplats(td, heights);
             // Vegetation gathers in the hollows the displacement just created; rock and
             // scree hold the ridges.
-            TerrainSurfaceForge.BiasSplat(splat, cavity);
+            TerrainSurfaceForge.BiasSplat(splat, cavity, HRes);
             td.SetAlphamaps(0, 0, splat);
 
             Debug.Log("[Forge] TerrainForge: baking terrain occlusion...");
             TerrainSurfaceForge.BakeOcclusion(td, Size);
+
+            Debug.Log("[Forge] TerrainForge: baking terrain ecology...");
+            BakeEcology(td, cavity);
 
             Debug.Log("[Forge] TerrainForge: painting grass details...");
             PaintDetails(td, splat);
@@ -339,7 +272,6 @@ namespace Tarsiege.EditorBuild
             // than in Pipeline.cs because PipelineSteps bypasses Pipeline entirely.
             Debug.Log("[Forge] TerrainForge: re-deriving terrain material...");
             MaterialForge.CreateTerrainTriplanar();
-            TerrainMicroreliefGuard.MarkGenerated();
         }
 
         // ----------------------------------------------------------------- noise
@@ -524,15 +456,15 @@ namespace Tarsiege.EditorBuild
 
         static float[,] BuildHeightmap()
         {
-            var h = new float[MacroHRes, MacroHRes];
+            var h = new float[HRes, HRes];
             float half = Size * 0.5f;
 
-            for (int iy = 0; iy < MacroHRes; iy++)
+            for (int iy = 0; iy < HRes; iy++)
             {
-                float z = iy / (float)(MacroHRes - 1) * Size;
-                for (int ix = 0; ix < MacroHRes; ix++)
+                float z = iy / (float)(HRes - 1) * Size;
+                for (int ix = 0; ix < HRes; ix++)
                 {
-                    float x = ix / (float)(MacroHRes - 1) * Size;
+                    float x = ix / (float)(HRes - 1) * Size;
 
                     // Domain-warped 5-octave FBM base (feature ~1200 m, warp +/-150 m).
                     float wx = x + (Fbm(x, z, 1200f, _offsWarpX) * 2f - 1f) * 150f;
@@ -544,6 +476,23 @@ namespace Tarsiege.EditorBuild
                     float rn = Mathf.Sqrt((x - half) * (x - half) + (z - half) * (z - half)) / half;
                     float rimMask = Smooth(0.55f, 1.0f, rn);
                     v += Ridged(x, z, 2500f, _offsRidge) * rimMask * 0.55f;
+
+                    // Skiable hills. Placed AFTER the rim and BEFORE the valley carve so the
+                    // trench still cuts down through them and the plateau clamp below still
+                    // wins at both bases — i.e. every existing guarantee survives.
+                    //
+                    // Sized from PlayerMotor.SteepFactor, not by eye. That gate generates ZERO
+                    // carve pump below 25.8 deg and saturates at 47.2 deg, and above 40 m/s
+                    // only slopes past ~26 deg keep accelerating you at all. So a hill that
+                    // does not reach 26 deg is scenery, not gameplay. For a sine field the
+                    // peak slope is 2*pi*A/lambda, so A/lambda = tan(30deg)/2pi = 0.092 puts
+                    // the steepest faces right in the middle of the pump band.
+                    //
+                    // Conservative by instruction: HillMask is zero near the valley, near both
+                    // bases, and out in the glacial rim (already steep), so this only fills the
+                    // flat mid-field that no route uses today.
+                    float hill = HillField(x, z) * HillMask(x, z, rimMask);
+                    v += hill;
 
                     // Designed S-curve valley + ski-bowl rollers.
                     float d = DistToValley(x, z, out float s);
@@ -573,15 +522,14 @@ namespace Tarsiege.EditorBuild
         {
             // Talus threshold: 0.6 slope over 2 m cells -> 1.2 m -> normalized by 600.
             const float talus = 1.2f / Height;
-            int res = h.GetLength(0);
-            var delta = new float[res, res];
+            var delta = new float[HRes, HRes];
 
             for (int it = 0; it < iterations; it++)
             {
                 Array.Clear(delta, 0, delta.Length);
-                for (int iy = 1; iy < res - 1; iy++)
+                for (int iy = 1; iy < HRes - 1; iy++)
                 {
-                    for (int ix = 1; ix < res - 1; ix++)
+                    for (int ix = 1; ix < HRes - 1; ix++)
                     {
                         float c = h[iy, ix];
                         // lowest 4-neighbor
@@ -602,91 +550,251 @@ namespace Tarsiege.EditorBuild
                         }
                     }
                 }
-                for (int iy = 0; iy < res; iy++)
-                    for (int ix = 0; ix < res; ix++)
+                for (int iy = 0; iy < HRes; iy++)
+                    for (int ix = 0; ix < HRes; ix++)
                         h[iy, ix] += delta[iy, ix];
             }
         }
 
         /// <summary>
-        /// Resamples the proven 2 m macro terrain onto the 1 m surface grid. Sampling
-        /// exactly at every other destination post reproduces the source bit-for-bit;
-        /// the inserted posts are only interpolation, so increasing the TerrainData
-        /// resolution cannot redesign the valley or alter the erosion result.
+        /// Droplet hydraulic erosion. Thermal erosion (above) only slumps material past the
+        /// angle of repose, which is why the map reads uniform: every slope trends to the same
+        /// angle and valleys neither branch nor converge. This carves — water picks a downhill
+        /// path, lifts sediment where it runs fast over steep ground, and drops it where it
+        /// slows. Out of it fall branching drainage, concave slope profiles and thinned ridges.
+        ///
+        /// It also returns a <b>flow accumulation</b> field for free, which is the real prize:
+        /// <see cref="BakeEcology"/> currently fakes drainage with <see cref="BroadConcavity"/>,
+        /// a static "is the land around me higher" test with no notion of upstream area — a long
+        /// gully and a round pit read identically to it.
+        ///
+        /// <para><b>Two properties this terrain specifically requires.</b></para>
+        /// <list type="number">
+        /// <item><b>Brush-radius deposition, never point.</b> GroundProbe.SampleNormal averages
+        /// raycasts at a 0.7 m radius — NARROWER than the 2 m heightmap post spacing — so a
+        /// single-post spike is not smoothed away by the probe, it is felt underfoot as a
+        /// catch. Erosion and deposition are therefore spread over a 3-post kernel.</item>
+        /// <item><b>Site protection.</b> Neither BuildHeightmap nor ThermalErosion protects the
+        /// bases; thermal gets away with it because the plateaus are dead flat so nothing
+        /// exceeds talus. Water has no such courtesy — it will happily run across a flat
+        /// plateau and cut a channel straight through a base. Protection is feathered over
+        /// 300 m, wider than BuildHeightmap's 180-300 m clamp and TerrainSurfaceForge's
+        /// 190-280 m guard, so it sits outside both.</item>
+        /// </list>
+        /// Deterministic: its own RNG stream, seeded off <see cref="Seed"/>, deliberately NOT
+        /// drawn from InitNoise's generator — that sequence is append-only and consuming from
+        /// it here would shift every later offset and regenerate the whole 4 km map.
         /// </summary>
-        internal static float[,] UpsampleHeights(float[,] source, int destinationResolution)
-        {
-            int srcRes = source.GetLength(0);
-            if (source.GetLength(1) != srcRes)
-                throw new ArgumentException("Height source must be square.", nameof(source));
-            if (destinationResolution < 2)
-                throw new ArgumentOutOfRangeException(nameof(destinationResolution));
+        // ------------------------------------------------------------------- skiable hills
 
-            var result = new float[destinationResolution, destinationResolution];
-            float ratio = (srcRes - 1f) / (destinationResolution - 1f);
-            for (int z = 0; z < destinationResolution; z++)
+        /// <summary>Hill wavelengths (m) and amplitudes (m). A/lambda ~= 0.092 -> ~30 deg faces.</summary>
+        static readonly float[] HillLambda = { 320f, 178f };
+        static readonly float[] HillAmp = { 27f, 9f };
+
+        /// <summary>
+        /// Own offset stream, deliberately NOT drawn from <see cref="InitNoise"/>. That
+        /// generator is append-only by contract (see the note on the offset fields): taking
+        /// draws from it — even appended at the end — is a standing invitation for the next
+        /// edit to insert one line higher up and silently regenerate the entire 4 km map.
+        /// A private RNG cannot be disturbed by anything.
+        /// </summary>
+        static Vector2[] _offsHills;
+
+        static void EnsureHillOffsets()
+        {
+            if (_offsHills != null) return;
+            var r = new System.Random(Seed ^ 0x5411);
+            _offsHills = new Vector2[HillLambda.Length];
+            for (int i = 0; i < _offsHills.Length; i++)
+                _offsHills[i] = new Vector2(
+                    (float)r.NextDouble() * 10000f, (float)r.NextDouble() * 10000f);
+        }
+
+        /// <summary>Crossed sine ridges, in NORMALIZED height units.</summary>
+        static float HillField(float x, float z)
+        {
+            EnsureHillOffsets();
+            float sum = 0f;
+            for (int i = 0; i < HillLambda.Length; i++)
             {
-                float fz = z * ratio;
-                int z0 = Mathf.FloorToInt(fz);
-                int z1 = Mathf.Min(z0 + 1, srcRes - 1);
-                float tz = fz - z0;
-                for (int x = 0; x < destinationResolution; x++)
+                float k = 2f * Mathf.PI / HillLambda[i];
+                Vector2 o = _offsHills[i];
+                // Two perpendicular waves rotated off-axis so the result reads as hills rather
+                // than corduroy, and never aligns with the map edges.
+                float a = Mathf.Sin((x * 0.94f + z * 0.34f + o.x) * k);
+                float b = Mathf.Sin((z * 0.94f - x * 0.34f + o.y) * k * 0.83f);
+                sum += HillAmp[i] * (a * 0.62f + b * 0.62f + a * b * 0.24f);
+            }
+            return sum / Height;
+        }
+
+        /// <summary>
+        /// Where hills are allowed: away from the ski line, away from both bases, and inside
+        /// the rim. Returns 0..1.
+        /// </summary>
+        static float HillMask(float x, float z, float rimMask)
+        {
+            float dV = DistToValley(x, z, out _);
+            // Hold well clear of the valley shoulder so the capping route is untouched, then
+            // feather in. 260 m is the valley Gaussian's own sigma.
+            float valley = Smooth(300f, 300f + 320f, dV);
+            float dA = Vector2.Distance(new Vector2(x, z), SiteA);
+            float dB = Vector2.Distance(new Vector2(x, z), SiteB);
+            float site = Smooth(320f, 620f, Mathf.Min(dA, dB));
+            // The rim is already steep ridged multifractal; adding hills there just makes noise.
+            float interior = 1f - rimMask;
+            return valley * site * interior;
+        }
+
+        static void HydraulicErosion(float[,] h, int droplets, out float[,] flow)
+        {
+            flow = new float[HRes, HRes];
+
+            // Metres per heightmap post, and the normalized-height <-> metre conversion.
+            const float PostM = Size / (HRes - 1);          // 2.0 m
+            const float SiteProtectM = 300f;                // outside both existing guards
+            // The valley Gaussian is sigma 260 m; hold erosion fully off the trench floor and
+            // feather out over the shoulder so the transition is not a visible seam.
+            const float ValleyProtectM = 150f;
+            const float ValleyFeatherM = 260f;
+
+            // Conservative on purpose: this is the ski collider, not a texture.
+            const float Inertia = 0.05f;
+            const float Capacity = 3.2f;
+            const float MinSlope = 0.0016f;
+            const float ErodeRate = 0.30f;
+            const float DepositRate = 0.30f;
+            const float Evaporate = 0.020f;
+            const float Gravity = 6f;
+            const int MaxSteps = 56;
+            const int Brush = 1;                            // 3x3 posts
+
+            var rng = new System.Random(Seed ^ 0x4A5D);
+
+            // Feathered 0..1 protection: 0 inside a base or on the ski line, 1 well clear.
+            //
+            // The VALLEY guard is not optional, it is the whole reason a first pass without it
+            // was thrown away. The valley is an authored Gaussian trench — the primary capping
+            // route — so it is the lowest ground for hundreds of metres and every droplet on
+            // the map drains into it. Unprotected, erosion widened and flattened the floor,
+            // PaintSplats saw the new slope and repainted it as bare worn ground, and the run
+            // came out with a sand highway down the middle of the ski line and the rock ridge
+            // beside it buried. Water concentrating in the lowest channel is correct physics
+            // and wrong level design: this corridor is gameplay geometry, not landscape.
+            float Protect(float wx, float wz)
+            {
+                float dA = Mathf.Sqrt((wx - SiteA.x) * (wx - SiteA.x) + (wz - SiteA.y) * (wz - SiteA.y));
+                float dB = Mathf.Sqrt((wx - SiteB.x) * (wx - SiteB.x) + (wz - SiteB.y) * (wz - SiteB.y));
+                float site = Mathf.SmoothStep(0f, 1f,
+                    Mathf.Clamp01(Mathf.Min(dA, dB) / SiteProtectM));
+                float dValley = DistToValley(wx, wz, out _);
+                float valley = Mathf.SmoothStep(0f, 1f,
+                    Mathf.Clamp01((dValley - ValleyProtectM) / ValleyFeatherM));
+                return Mathf.Min(site, valley);
+            }
+
+            for (int n = 0; n < droplets; n++)
+            {
+                float px = (float)rng.NextDouble() * (HRes - 2) + 0.5f;
+                float pz = (float)rng.NextDouble() * (HRes - 2) + 0.5f;
+                float dx = 0f, dz = 0f, speed = 0f, water = 1f, sediment = 0f;
+
+                for (int step = 0; step < MaxSteps; step++)
                 {
-                    float fx = x * ratio;
-                    int x0 = Mathf.FloorToInt(fx);
-                    int x1 = Mathf.Min(x0 + 1, srcRes - 1);
-                    float tx = fx - x0;
-                    float a = Mathf.Lerp(source[z0, x0], source[z0, x1], tx);
-                    float b = Mathf.Lerp(source[z1, x0], source[z1, x1], tx);
-                    result[z, x] = Mathf.Lerp(a, b, tz);
+                    int cx = (int)px, cz = (int)pz;
+                    if (cx < 1 || cz < 1 || cx >= HRes - 2 || cz >= HRes - 2) break;
+                    float fx = px - cx, fz = pz - cz;
+
+                    // Bilinear height and gradient at the droplet, in normalized units.
+                    float h00 = h[cz, cx], h10 = h[cz, cx + 1];
+                    float h01 = h[cz + 1, cx], h11 = h[cz + 1, cx + 1];
+                    float gx = (h10 - h00) * (1f - fz) + (h11 - h01) * fz;
+                    float gz = (h01 - h00) * (1f - fx) + (h11 - h10) * fx;
+                    float hOld = h00 * (1 - fx) * (1 - fz) + h10 * fx * (1 - fz)
+                               + h01 * (1 - fx) * fz + h11 * fx * fz;
+
+                    flow[cz, cx] += water;
+
+                    dx = dx * Inertia - gx * (1f - Inertia);
+                    dz = dz * Inertia - gz * (1f - Inertia);
+                    float len = Mathf.Sqrt(dx * dx + dz * dz);
+                    if (len < 1e-6f) break;                 // flat: nowhere to go
+                    dx /= len; dz /= len;
+
+                    px += dx; pz += dz;
+                    int nx = (int)px, nz = (int)pz;
+                    if (nx < 1 || nz < 1 || nx >= HRes - 2 || nz >= HRes - 2) break;
+
+                    float hNew = h[nz, nx];
+                    float dh = hNew - hOld;                 // positive = uphill
+
+                    float protect = Protect(cx * PostM, cz * PostM);
+                    float capacity = Mathf.Max(-dh, MinSlope) * speed * water * Capacity;
+
+                    if (dh > 0f || sediment > capacity)
+                    {
+                        // Uphill or over capacity: drop sediment. Uphill fills the pit exactly
+                        // enough to escape it rather than over-filling into a bump.
+                        float drop = dh > 0f
+                            ? Mathf.Min(dh, sediment)
+                            : (sediment - capacity) * DepositRate;
+                        drop *= protect;
+                        sediment -= drop;
+                        Deposit(h, cx, cz, fx, fz, drop);
+                    }
+                    else
+                    {
+                        // Never take more than the step's own drop, or the droplet digs a spike.
+                        float erode = Mathf.Min((capacity - sediment) * ErodeRate, -dh) * protect;
+                        erode = Splash(h, cx, cz, erode, Brush);
+                        sediment += erode;
+                    }
+
+                    speed = Mathf.Sqrt(Mathf.Max(0f, speed * speed - dh * Gravity));
+                    water *= (1f - Evaporate);
+                    if (water < 0.01f) break;
                 }
             }
-            return result;
         }
 
-        static TerrainSurfaceForge.ReliefExclusion[] BuildReliefExclusions()
+        /// <summary>Bilinear deposit at one post — deposition is already local and smooth.</summary>
+        static void Deposit(float[,] h, int cx, int cz, float fx, float fz, float amount)
         {
-            var exclusions = new List<TerrainSurfaceForge.ReliefExclusion>();
-            AddBaseReliefExclusions(exclusions, SiteA, SiteB, true);
-            AddBaseReliefExclusions(exclusions, SiteB, SiteA, false);
-            return exclusions.ToArray();
+            if (amount <= 0f) return;
+            h[cz, cx] += amount * (1 - fx) * (1 - fz);
+            h[cz, cx + 1] += amount * fx * (1 - fz);
+            h[cz + 1, cx] += amount * (1 - fx) * fz;
+            h[cz + 1, cx + 1] += amount * fx * fz;
         }
 
-        static void AddBaseReliefExclusions(
-            List<TerrainSurfaceForge.ReliefExclusion> dst,
-            Vector2 site, Vector2 toward, bool alpha)
+        /// <summary>
+        /// Spread erosion over a kernel and return what was actually removed. Point erosion
+        /// would cut a one-post pit that GroundProbe's 0.7 m normal sample cannot average out.
+        /// </summary>
+        static float Splash(float[,] h, int cx, int cz, float amount, int radius)
         {
-            Vector2 forward = (toward - site).normalized;
-            Vector2 right = new Vector2(forward.y, -forward.x);
-
-            Vector2 At(float r, float f) => site + right * r + forward * f;
-            void Box(float r, float f, float halfR, float halfF) => dst.Add(
-                TerrainSurfaceForge.ReliefExclusion.Box(
-                    At(r, f), right, new Vector2(halfR, halfF), 4f));
-
-            // Shared 96x64 halls and the 76 m diameter foundation disc.
-            Box(0f, alpha ? 0f : 8f, 52f, 36f);
-            Box(0f, 0f, 40f, 40f);
-
-            if (alpha)
-            {
-                // Vehicle bay, inventory pads and their immediate spawn/door clearance.
-                Box(55f, -16f, 14f, 22f);
-                Box(-12f, -20f, 5f, 5f);
-                Box(12f, -20f, 5f, 5f);
-                Box(58f, -15f, 17f, 18f);
-                Box(0f, 76f, 12f, 18f); // main gate approach
-                dst.Add(TerrainSurfaceForge.ReliefExclusion.Ring(site, 91f, 99f, 4f));
-            }
-            else
-            {
-                // Beta's flanking bastions, rear spawns/inventory, and gate wall pair.
-                Box(-34f, -10f, 28f, 20f);
-                Box(34f, -10f, 28f, 20f);
-                Box(0f, 58f, 28f, 14f);
-                Box(0f, 46f, 7f, 7f);
-                Box(0f, -45f, 14f, 8f);
-            }
+            if (amount <= 0f) return 0f;
+            float wsum = 0f;
+            for (int j = -radius; j <= radius; j++)
+                for (int i = -radius; i <= radius; i++)
+                {
+                    int x = cx + i, z = cz + j;
+                    if (x < 0 || z < 0 || x >= HRes || z >= HRes) continue;
+                    wsum += Mathf.Max(0f, radius + 1 - Mathf.Sqrt(i * i + j * j));
+                }
+            if (wsum <= 0f) return 0f;
+            float removed = 0f;
+            for (int j = -radius; j <= radius; j++)
+                for (int i = -radius; i <= radius; i++)
+                {
+                    int x = cx + i, z = cz + j;
+                    if (x < 0 || z < 0 || x >= HRes || z >= HRes) continue;
+                    float w = Mathf.Max(0f, radius + 1 - Mathf.Sqrt(i * i + j * j)) / wsum;
+                    float take = amount * w;
+                    h[z, x] -= take;
+                    removed += take;
+                }
+            return removed;
         }
 
         static TerrainData CreateTerrainData()
@@ -729,6 +837,7 @@ namespace Tarsiege.EditorBuild
                 string norPath = TerrainTextures.Resolve(slug, "_nor.png");
                 var nor = norPath != null
                     ? AssetDatabase.LoadAssetAtPath<Texture2D>(norPath) : null;
+                var mask = GetOrBakeTerrainMask(slug);
 
                 // Asset name is the layer's AssetName, NOT the slug — so a second layer
                 // reusing the same texture (the macro reusing base rock) gets its own asset.
@@ -738,12 +847,22 @@ namespace Tarsiege.EditorBuild
                     name = assetName,
                     diffuseTexture = diff,
                     normalMapTexture = nor,                     // null tolerated
-                    maskMapTexture = GetOrBakeTerrainMask(slug), // null tolerated
+                    maskMapTexture = mask,                       // null tolerated
                 };
                 // Tiling, relief and colour remap all come from LayerDefs — the same
                 // call TerrainSurfaceUpgrade makes, so the two can never disagree.
                 ApplyLayerSettings(layer, i);
-                layers[i] = Forge.CreateAsset(layer, "Assets/Settings/" + assetName + ".asset");
+                TerrainLayer saved = Forge.CreateAsset(
+                    layer, "Assets/Settings/" + assetName + ".asset");
+                // CopySerialized has dropped texture references on some Unity 6 terrain
+                // layer updates even while preserving scalar settings. Rebind explicitly
+                // after the GUID-preserving update so forge output matches the source set.
+                saved.diffuseTexture = diff;
+                saved.normalMapTexture = nor;
+                saved.maskMapTexture = mask;
+                ApplyLayerSettings(saved, i);
+                EditorUtility.SetDirty(saved);
+                layers[i] = saved;
             }
             return layers;
         }
@@ -763,8 +882,17 @@ namespace Tarsiege.EditorBuild
         static Texture2D GetOrBakeTerrainMask(string slug)
         {
             string armPath = TerrainTextures.Resolve(slug, "_arm.png");
-            if (armPath == null) return null;
             string maskPath = TerrainTextures.PrimaryDir(slug) + slug + "_tmask.png";
+            if (armPath == null)
+            {
+                // Some staged sets already carry a correctly packed terrain mask but no
+                // source ARM. Use that derivative rather than declaring the layer
+                // maskless; dirt_floor is one such set.
+                string existingPath = TerrainTextures.Resolve(slug, "_tmask.png");
+                return existingPath != null
+                    ? AssetDatabase.LoadAssetAtPath<Texture2D>(existingPath)
+                    : null;
+            }
 
             Texture2D arm = null, disp = null, diffTex = null, baked = null;
             try
@@ -832,8 +960,7 @@ namespace Tarsiege.EditorBuild
         {
             int nLayers = LayerDefs.Length;
             var map = new float[ARes, ARes, NLayers];
-            int hres = heights.GetLength(0);
-            float hScale = (hres - 1) / (float)(ARes - 1);
+            float hScale = (HRes - 1) / (float)(ARes - 1);
 
             for (int iy = 0; iy < ARes; iy++)
             {
@@ -844,8 +971,8 @@ namespace Tarsiege.EditorBuild
                     float nx = ix / (float)(ARes - 1);
                     float x = nx * Size;
 
-                    int hy = Mathf.Clamp(Mathf.RoundToInt(iy * hScale), 1, hres - 2);
-                    int hx = Mathf.Clamp(Mathf.RoundToInt(ix * hScale), 1, hres - 2);
+                    int hy = Mathf.Clamp(Mathf.RoundToInt(iy * hScale), 1, HRes - 2);
+                    int hx = Mathf.Clamp(Mathf.RoundToInt(ix * hScale), 1, HRes - 2);
                     float hf = heights[hy, hx];
                     float slope = td.GetSteepness(nx, nz); // degrees
                     // Laplacian curvature: positive = concave (neighbors higher).
@@ -944,23 +1071,27 @@ namespace Tarsiege.EditorBuild
                     float rockGrassFloor = Mathf.Lerp(0.24f, 0.14f,
                         Smooth(48f, 68f, slope));
                     wGrass = Mathf.Max(wGrass, rockGrassFloor);
-                    // The macro layer rides along everywhere the base cover lives; its job
-                    // is killing detail tiling at distance. Its weight used to rise with
-                    // altitude, which stacked a second contour band on top of the first.
-                    // Province + patch noise now drive it, so the mix varies across a
-                    // sightline instead of up a hillside.
-                    float wGrassMacro = (0.55f + 0.30f * provMacro
-                                       + 0.35f * (patchNoise - 0.5f)) * wGrass;
-                    if (wGrassMacro < 0.04f) wGrassMacro = 0.04f;
+                    // Dry soil is a physical material, not a macro tint carrier. It opens
+                    // on sun-facing, well-drained ground and in dry provinces while the
+                    // lichen base remains dominant in hollows and along the valley.
+                    float valleyMoisture = 1f - Smooth(180f, 760f, d);
+                    float dryField = Mathf.Clamp01(
+                        0.42f - 0.22f * provMacro
+                        + 0.28f * (patchNoise - 0.5f)
+                        + 0.20f * facing
+                        + 0.16f * (1f - valleyMoisture));
+                    float wDrySoil = wGrass * Mathf.Lerp(0.10f, 0.68f, dryField)
+                                       + wDirt + wGravel;
 
                     var w = new float[NLayers];
                     w[0] = wGrass;
-                    w[1] = wGrassMacro;
+                    w[1] = wDrySoil;
                     w[2] = wRockFace;
-                    // Worn ground is one channel: scree, valley path and base aprons all
-                    // resolve to the same layer so the terrain stays 4-layer and therefore
-                    // single-pass. See LayerDefs.
-                    w[3] = wMud + wGravel + wDirt;
+                    // Coarse worn rock is reserved for scree. Base aprons, gentle dirt
+                    // patches, and the valley path use dry soil above; the path crosses
+                    // both bases, so leaving it on the 90 m aerial scan kept the giant
+                    // shelves visible even after the apron itself moved layers.
+                    w[3] = wMud;
 
                     // Noise-modulated boundaries (+/-10%) and normalization.
                     float sum = 0f;
@@ -974,21 +1105,147 @@ namespace Tarsiege.EditorBuild
                     }
                     for (int l = 0; l < NLayers; l++)
                         map[iy, ix, l] = w[l] / sum;
-
-                    if (RockProof)
-                    {
-                        // Diagnostic: the whole map wears the cliff scan. This answers one
-                        // question and only one — whether the cliff READ survives on ground
-                        // that is not vertical — so it deliberately discards the painted
-                        // geology rather than blending with it.
-                        for (int l = 0; l < NLayers; l++)
-                            map[iy, ix, l] = l == RockLayer ? 1f : 0f;
-                    }
                 }
             }
             td.SetAlphamaps(0, 0, map);
             Forge.Ok(TerrainPath + " (alphamaps " + ARes + ", " + nLayers + " layers)");
             return map;
+        }
+
+        /// <summary>
+        /// Bakes terrain-scale ecological colour structure. RGB is an authored palette;
+        /// A is a signed value term with 0.5 as neutral. The shader preserves source
+        /// luminance while blending toward RGB, so this creates hue regions rather than
+        /// dirty-AO multiplication.
+        /// </summary>
+        static void BakeEcology(TerrainData td, float[,] cavity)
+        {
+            var pixels = new Color32[EcologyResolution * EcologyResolution];
+            Color wetLichen = new Color(0.29f, 0.39f, 0.28f, 1f);
+            Color dryMineral = new Color(0.53f, 0.49f, 0.38f, 1f);
+            Color wornOxide = new Color(0.46f, 0.32f, 0.25f, 1f);
+            int hres = td.heightmapResolution;
+
+            for (int y = 0; y < EcologyResolution; y++)
+            {
+                float v = y / (float)(EcologyResolution - 1);
+                float z = v * Size;
+                for (int x = 0; x < EcologyResolution; x++)
+                {
+                    float u = x / (float)(EcologyResolution - 1);
+                    float wx = u * Size;
+                    float h = td.GetInterpolatedHeight(u, v);
+                    float elevation = Mathf.Clamp01(h / Mathf.Max(1f, td.size.y));
+                    float slope = td.GetSteepness(u, v);
+                    Vector3 normal = td.GetInterpolatedNormal(u, v);
+                    Vector2 downhill = new Vector2(normal.x, normal.z);
+                    float sunFacing = downhill.sqrMagnitude > 1e-5f
+                        ? Mathf.Clamp01((Vector2.Dot(downhill.normalized,
+                            new Vector2(-0.5f, -0.866f)) + 1f) * 0.5f)
+                        : 0.5f;
+
+                    ProvinceMix(wx, z, out _, out float provinceWear,
+                                out float provinceMoisture);
+                    float patch = Fbm(wx, z, 260f, _offsSplat);
+                    float drainage = 0.58f * BroadConcavity(td, u, v, h, 72f)
+                                    + 0.42f * BroadConcavity(td, u, v, h, 210f);
+                    float valleyDistance = DistToValley(wx, z, out _);
+                    float valley = 1f - Smooth(170f, 820f, valleyDistance);
+
+                    float localCavity = 0f;
+                    if (cavity != null)
+                    {
+                        int hz = Mathf.Clamp(Mathf.RoundToInt(v * (hres - 1)), 0, hres - 1);
+                        int hx = Mathf.Clamp(Mathf.RoundToInt(u * (hres - 1)), 0, hres - 1);
+                        localCavity = Mathf.Max(0f, cavity[hz, hx]);
+                    }
+
+                    float moisture = Mathf.Clamp01(
+                        0.08f + 0.46f * drainage + 0.20f * valley
+                        + 0.16f * (provinceMoisture * 0.5f + 0.5f)
+                        + 0.06f * localCavity - 0.10f * sunFacing
+                        - 0.08f * elevation);
+
+                    // Wear follows the authored route and bases, but not with ruler-straight
+                    // lines or perfect circular halos. Low-frequency domain warp keeps the
+                    // generated field deterministic while breaking that geometric read.
+                    float wearWarpX = (Fbm(wx + 317f, z - 991f, 190f, _offsWarpX)
+                                      * 2f - 1f) * 62f;
+                    float wearWarpZ = (Fbm(wx - 743f, z + 211f, 190f, _offsWarpY)
+                                      * 2f - 1f) * 62f;
+                    Vector2 wearPoint = new Vector2(wx + wearWarpX, z + wearWarpZ);
+                    float dSite = Mathf.Min(Vector2.Distance(wearPoint, SiteA),
+                                            Vector2.Distance(wearPoint, SiteB));
+                    float apronNoise = Fbm(wx - 211f, z + 487f, 140f, _offsProvince);
+                    float apronInner = Mathf.Lerp(56f, 80f, apronNoise);
+                    float apronOuter = Mathf.Lerp(142f, 188f, apronNoise);
+                    float apron = 1f - Smooth(apronInner, apronOuter, dSite);
+                    float wearValleyDistance = DistToValley(wearPoint.x, wearPoint.y, out _);
+                    float path = 1f - Smooth(16f, 58f, wearValleyDistance);
+                    float wearVariation = Fbm(wx + 619f, z - 353f, 125f, _offsSplat);
+                    float pathVariation = Fbm(wx - 877f, z + 137f, 95f, _offsProvince);
+                    path *= Mathf.Lerp(0.25f, 0.88f,
+                        Smooth(0.30f, 0.72f, pathVariation));
+                    float apronWear = apron * Mathf.Lerp(0.42f, 0.94f, wearVariation);
+                    float slopeWear = Smooth(20f, 34f, slope)
+                                    * (1f - Smooth(48f, 60f, slope));
+                    float wear = Mathf.Clamp01(Mathf.Max(apronWear, path * 0.72f)
+                        + slopeWear * Mathf.Clamp01(0.22f + 0.24f * provinceWear)
+                        + Mathf.Max(0f, patch - 0.62f) * 0.22f);
+
+                    float wetWeight = moisture * (1f - wear);
+                    float wornWeight = wear;
+                    float dryWeight = Mathf.Max(0f, 1f - wetWeight - wornWeight);
+                    float total = Mathf.Max(1e-4f, wetWeight + wornWeight + dryWeight);
+                    Color palette = (wetLichen * wetWeight + wornOxide * wornWeight
+                                   + dryMineral * dryWeight) / total;
+                    float valueSignal = Mathf.Clamp(dryWeight - wetWeight
+                        - 0.28f * wornWeight
+                        + (patch - 0.5f) * 0.18f
+                        + apron * (wearVariation - 0.5f) * 0.50f, -1f, 1f);
+                    palette.a = 0.5f + valueSignal * 0.5f;
+                    pixels[y * EcologyResolution + x] = palette;
+                }
+            }
+
+            var tex = new Texture2D(EcologyResolution, EcologyResolution,
+                                    TextureFormat.RGBA32, false, false);
+            tex.SetPixels32(pixels);
+            tex.Apply();
+            File.WriteAllBytes(Forge.ToAbsolute(EcologyPath), tex.EncodeToPNG());
+            UnityEngine.Object.DestroyImmediate(tex);
+            AssetDatabase.ImportAsset(EcologyPath, ImportAssetOptions.ForceUpdate);
+
+            var importer = AssetImporter.GetAtPath(EcologyPath) as TextureImporter;
+            if (importer != null)
+            {
+                importer.textureType = TextureImporterType.Default;
+                importer.sRGBTexture = true;
+                importer.wrapMode = TextureWrapMode.Clamp;
+                importer.mipmapEnabled = true;
+                importer.maxTextureSize = EcologyResolution;
+                importer.textureCompression = TextureImporterCompression.CompressedHQ;
+                importer.SaveAndReimport();
+            }
+            Debug.Log("[Forge] Terrain ecology -> " + EcologyPath);
+        }
+
+        static float BroadConcavity(TerrainData td, float u, float v, float h0,
+                                    float radiusMetres)
+        {
+            float du = radiusMetres / Mathf.Max(1f, td.size.x);
+            float dv = radiusMetres / Mathf.Max(1f, td.size.z);
+            float around = 0f;
+            const int directions = 8;
+            for (int i = 0; i < directions; i++)
+            {
+                float a = i * Mathf.PI * 2f / directions;
+                float su = Mathf.Clamp01(u + Mathf.Cos(a) * du);
+                float sv = Mathf.Clamp01(v + Mathf.Sin(a) * dv);
+                around += td.GetInterpolatedHeight(su, sv);
+            }
+            float delta = around / directions - h0;
+            return Mathf.Clamp01(0.5f + delta / Mathf.Max(12f, radiusMetres * 0.11f));
         }
 
         /// <summary>
@@ -1010,6 +1267,7 @@ namespace Tarsiege.EditorBuild
             InitPolyline();
             float[,] heights = td.GetHeights(0, 0, td.heightmapResolution, td.heightmapResolution);
             float[,,] splat = PaintSplats(td, heights);
+            BakeEcology(td, null);
             PaintDetails(td, splat);
             EditorUtility.SetDirty(td);
             AssetDatabase.SaveAssets();

@@ -70,6 +70,21 @@ half TarsiegeBakedOcclusion(float2 terrainUV)
     return SAMPLE_TEXTURE2D(_TarsiegeOcclusionMap, sampler_TarsiegeOcclusionMap, terrainUV).r;
 }
 
+half3 TarsiegeEcologyAlbedo(float2 terrainUV, half3 albedo)
+{
+    half4 ecology = SAMPLE_TEXTURE2D(
+        _TarsiegeEcologyMap, sampler_TarsiegeEcologyMap, terrainUV);
+    const half3 luminanceWeights = half3(0.2126h, 0.7152h, 0.0722h);
+    half sourceLuminance = max(dot(albedo, luminanceWeights), 0.01h);
+    half paletteLuminance = max(dot(ecology.rgb, luminanceWeights), 0.01h);
+    half3 hueMapped = ecology.rgb * (sourceLuminance / paletteLuminance);
+    half strength = _EcologyTintStrength * _EcologyEnabled;
+    half3 hueBlended = lerp(albedo, hueMapped, strength);
+    half value = 1.0h + (ecology.a * 2.0h - 1.0h)
+               * _EcologyValueStrength * _EcologyEnabled;
+    return max(0.0h, hueBlended * value);
+}
+
 void InitializeInputData(Varyings IN, half3 normalTS, out InputData inputData)
 {
     inputData = (InputData)0;
@@ -235,24 +250,35 @@ half4 TarsiegeTriplanarAlbedo(float3 positionWS, half3 blend)
 
 #if defined(_TARSIEGE_PARALLAX) && defined(_MASKMAP)
 
-// Cliff-only surface height at a terrain UV. Ground relief now lives in TerrainData;
-// marching its masks would double the effect and was the remaining source of aggressive
-// path depth. Explicit gradients keep the loop's sampling deterministic.
+// Splat-weighted surface height at a terrain UV. Height is the mask map's B channel
+// (TerrainForge bakes _disp.png there). Explicit gradients: inside the march the UV is
+// a loop variable, so implicit derivatives would be meaningless and would also drop the
+// sampler to full rate.
 half TarsiegeSurfaceHeight(float2 uvMain, half4 splatControl, half4 hasMask,
                            float2 dUVdx, float2 dUVdy)
 {
-    half h = SAMPLE_TEXTURE2D_GRAD(_Mask2, sampler_Mask0,
-                                   uvMain * _Splat2_ST.xy + _Splat2_ST.zw,
-                                   dUVdx * _Splat2_ST.xy,
-                                   dUVdy * _Splat2_ST.xy).b;
-    return lerp(0.5h, h, hasMask.b);
+    half4 h;
+    h.x = SAMPLE_TEXTURE2D_GRAD(_Mask0, sampler_Mask0, uvMain * _Splat0_ST.xy + _Splat0_ST.zw,
+                                dUVdx * _Splat0_ST.xy, dUVdy * _Splat0_ST.xy).b;
+    h.y = SAMPLE_TEXTURE2D_GRAD(_Mask1, sampler_Mask0, uvMain * _Splat1_ST.xy + _Splat1_ST.zw,
+                                dUVdx * _Splat1_ST.xy, dUVdy * _Splat1_ST.xy).b;
+    h.z = SAMPLE_TEXTURE2D_GRAD(_Mask2, sampler_Mask0, uvMain * _Splat2_ST.xy + _Splat2_ST.zw,
+                                dUVdx * _Splat2_ST.xy, dUVdy * _Splat2_ST.xy).b;
+    h.w = SAMPLE_TEXTURE2D_GRAD(_Mask3, sampler_Mask0, uvMain * _Splat3_ST.xy + _Splat3_ST.zw,
+                                dUVdx * _Splat3_ST.xy, dUVdy * _Splat3_ST.xy).b;
+    // A layer with no mask map contributes flat mid-height rather than a hole.
+    h = lerp(half4(0.5h, 0.5h, 0.5h, 0.5h), h, hasMask);
+    return dot(splatControl, h);
 }
 
 // Terrain-UV offset along the view ray. Returns zero wherever the effect is faded out,
 // which is the common case and costs one branch instead of a march.
 //
-// The march samples only the cliff mask. Besides preventing shader relief from fighting
-// the real ground heightmap, this is one quarter of the previous texture-fetch cost.
+// COST NOTE: this samples all four mask maps per step, because after the mossy-rock
+// layer swap every layer carries real relief and restricting it to the dominant layer
+// leaves a seam wherever dominance flips. That makes the step count the expensive dial.
+// If frame time needs it, marching only the dominant layer is the 4x saving to reach
+// for first, ahead of shortening the fade.
 float2 TarsiegeParallaxOffset(float2 uvMain, half4 splatControl, half4 hasMask,
                               float3 positionWS, half3 geoNormalWS)
 {
@@ -263,7 +289,7 @@ float2 TarsiegeParallaxOffset(float2 uvMain, half4 splatControl, half4 hasMask,
                                 max(_ParallaxFadeEnd - _ParallaxFadeStart, 1e-3));
     // Hand off to triplanar as the ground goes vertical, where terrain UVs stop meaning
     // anything useful and this parameterisation degenerates.
-    fade *= (1.0 - TarsiegeSteepMask(geoNormalWS)) * splatControl.b;
+    fade *= 1.0 - TarsiegeSteepMask(geoNormalWS);
     if (fade <= 0.01)
         return float2(0.0, 0.0);
 
@@ -595,6 +621,7 @@ void SplatmapFragment(
     half3 normalTS = half3(0.0h, 0.0h, 1.0h);
 #ifdef TERRAIN_SPLAT_BASEPASS
     half3 albedo = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, IN.uvMainAndLM.xy).rgb;
+    albedo = TarsiegeEcologyAlbedo(IN.uvMainAndLM.xy, albedo);
     half smoothness = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, IN.uvMainAndLM.xy).a;
     half metallic = SAMPLE_TEXTURE2D(_MetallicTex, sampler_MetallicTex, IN.uvMainAndLM.xy).r;
     half alpha = 1;
@@ -619,7 +646,10 @@ void SplatmapFragment(
         float2 parallaxUV = TarsiegeParallaxOffset(
             IN.uvMainAndLM.xy, splatControl, hasMask,
             IN.positionWS, normalize(half3(IN.normal.xyz)));
+        IN.uvSplat01.xy += parallaxUV * _Splat0_ST.xy;
+        IN.uvSplat01.zw += parallaxUV * _Splat1_ST.xy;
         IN.uvSplat23.xy += parallaxUV * _Splat2_ST.xy;
+        IN.uvSplat23.zw += parallaxUV * _Splat3_ST.xy;
     }
 #endif
 
@@ -639,6 +669,7 @@ void SplatmapFragment(
     SplatmapMix(IN.uvMainAndLM, IN.uvSplat01, IN.uvSplat23, splatControl, weight, mixedDiffuse, defaultSmoothness, normalTS,
                 IN.positionWS, normalize(half3(IN.normal.xyz)));
     half3 albedo = mixedDiffuse.rgb;
+    albedo = TarsiegeEcologyAlbedo(IN.uvMainAndLM.xy, albedo);
 
     half4 defaultMetallic = half4(_Metallic0, _Metallic1, _Metallic2, _Metallic3);
     half4 defaultOcclusion = half4(_MaskMapRemapScale0.g, _MaskMapRemapScale1.g, _MaskMapRemapScale2.g, _MaskMapRemapScale3.g) +
@@ -782,7 +813,7 @@ VaryingsLean DepthOnlyVertex(AttributesLean v)
     VaryingsLean o = (VaryingsLean)0;
     UNITY_SETUP_INSTANCE_ID(v);
     UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
-    TerrainInstancing(v.position, v.normalOS, v.texcoord);
+    TerrainInstancing(v.position, v.normalOS);
     o.clipPos = TransformObjectToHClip(v.position.xyz);
     o.texcoord = v.texcoord;
     return o;

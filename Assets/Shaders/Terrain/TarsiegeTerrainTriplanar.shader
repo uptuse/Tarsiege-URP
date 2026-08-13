@@ -29,6 +29,13 @@ Shader "Tarsiege/TerrainTriplanar"
         // White default means an unassigned map leaves lighting untouched.
         [NoScaleOffset] _TarsiegeOcclusionMap("Baked Terrain Occlusion", 2D) = "white" {}
 
+        // Terrain-scale hue regions baked by TerrainForge. RGB stores the ecology
+        // palette and A stores a signed value term around 0.5.
+        [NoScaleOffset] _TarsiegeEcologyMap("Baked Terrain Ecology", 2D) = "white" {}
+        [HideInInspector] _EcologyEnabled("Ecology Enabled", Float) = 0
+        _EcologyTintStrength("Ecology Hue Strength", Range(0, 1)) = 0.15
+        _EcologyValueStrength("Ecology Value Strength", Range(0, 0.2)) = 0.06
+
         [HideInInspector] [ToggleUI] _EnableHeightBlend("EnableHeightBlend", Float) = 0.0
         _HeightTransition("Height Transition", Range(0, 1.0)) = 0.0
         // Layer count is passed down to guide height-blend enable/disable, due

@@ -66,6 +66,14 @@ namespace Tarsiege
                  "which is what reads as real aerial perspective.")]
         [Range(0f, 1f)] public float fogSkyStrength = DefaultFogSkyStrength;
 
+        [Tooltip("Daytime tint multiplied onto the skybox cubemap. A cubemap skybox multiplies " +
+                 "_Tint by unity_ColorSpaceDouble, so 0.5 grey is NEUTRAL — which is exactly " +
+                 "what it was, and why the sky read as flat grey no matter what the fog did. " +
+                 "Push blue above 0.5 and red below it for daylight sky. Note SkyDirector's " +
+                 "daySkyTint field does NOT drive this: it writes _SkyTint, the PROCEDURAL " +
+                 "skybox's property name, which Tarsiege/SkyboxBlend does not expose.")]
+        [ColorUsage(false, false)] public Color daySkyCubeTint = new(0.40f, 0.50f, 0.68f);
+
         public Color TeamAccent(Team team) => team == Team.Beta ? betaAccent : alphaAccent;
 
         public Color ArmorPrimary(Team team) => team switch

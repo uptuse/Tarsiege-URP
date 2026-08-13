@@ -603,7 +603,16 @@ namespace Tarsiege
                 // Twilight keeps a cool bias on the day panorama as it dims; the tint then
                 // returns to neutral as the night cube takes over. Tinting a night sky
                 // blue a second time is what made the old night read muddy rather than dark.
-                Color dusk = Color.Lerp(NightCubeTint, NeutralCubeTint, day01);
+                // The DAY end of this lerp was NeutralCubeTint — 0.5 grey, i.e. no tint at all
+                // — so the daylight sky was whatever grey the HDRI panorama happened to be,
+                // and no amount of fog tuning could make it read as sky. It is now an
+                // art-directed daylight tint. The NIGHT-blend target below stays neutral on
+                // purpose: the comment above is right that tinting the night cube a second
+                // time is what made night read muddy.
+                Color dayCube = _artDirection != null
+                    ? _artDirection.daySkyCubeTint
+                    : NeutralCubeTint;
+                Color dusk = Color.Lerp(NightCubeTint, dayCube, day01);
                 _skyboxInstance.SetColor(SkyCubeTintId,
                     Color.Lerp(dusk, NeutralCubeTint, nightBlend));
             }

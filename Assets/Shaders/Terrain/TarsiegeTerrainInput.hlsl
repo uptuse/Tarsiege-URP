@@ -21,6 +21,8 @@ CBUFFER_END
 
 TEXTURE2D(_TarsiegeOcclusionMap);
 SAMPLER(sampler_TarsiegeOcclusionMap);
+TEXTURE2D(_TarsiegeEcologyMap);
+SAMPLER(sampler_TarsiegeEcologyMap);
 
 #define _Surface 0.0 // Terrain is always opaque
 
@@ -35,6 +37,9 @@ CBUFFER_START(_Terrain)
     half _TriplanarSlopeStart;
     half _TriplanarSlopeEnd;
     half _TriplanarSharpness;
+    half _EcologyEnabled;
+    half _EcologyTintStrength;
+    half _EcologyValueStrength;
 
     // Tarsiege parallax. The heightmap has a post every 2 m, so nothing finer than
     // ~4 m can exist as geometry at any amplitude — this is where close-range facets
