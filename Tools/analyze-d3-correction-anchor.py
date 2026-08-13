@@ -633,6 +633,38 @@ def self_test():
               and replay["coverage_fraction"] == 1.0,
     })
 
+    # Sequence zero is a legal ushort value, not a sentinel.  An echo for it must
+    # obey the same causal-prior join rule as every other sequence.
+    zero_client = [
+        {"ev": "client_connected", "cid": 9, "t": 0.1},
+        {"ev": "command_sent", "seq": 1, "tick": 101, "t": 9.0},
+        {"ev": "estimator_sample", "seq": 1, "stamp": 101,
+         "observed": 100, "t": 9.01},
+        {"ev": "correction_received", "accepted": True, "seq": 0,
+         "tick": 80, "t": 9.1},
+        {"ev": "command_sent", "seq": 2, "tick": 102, "t": 10.0},
+        {"ev": "correction_received", "accepted": True, "seq": 1,
+         "tick": 81, "t": 10.01},
+        {"ev": "estimator_sample", "seq": 2, "stamp": 102,
+         "observed": 101, "t": 10.02},
+    ]
+    zero_server = [
+        {"ev": "command_accepted", "cid": 9, "seq": 1,
+         "delta": 0, "t": 10.1},
+        {"ev": "command_accepted", "cid": 9, "seq": 2,
+         "delta": 0, "t": 10.2},
+    ]
+    zero_replay = replay_client(zero_client, zero_server, "sequence-zero")
+    zero_replay["row"] = "sequence-zero"
+    zero_report, zero_code = evaluate([zero_replay], expected_rows=1)
+    checks.append({
+        "fixture": "causally-unjoined-sequence-zero",
+        "verdict": zero_report["verdict"],
+        "exit": zero_code,
+        "ok": (zero_code == 1 and not zero_report["A1"]["pass"]
+               and zero_replay["unjoined_corrections"] == 1),
+    })
+
     # A repeated anchor is repeated INPUT, not an inferred advancing authority.
     # After seeding at 100: Advance=>101, target=101 => 101; next Advance=>102,
     # same target=>slew -1=>101, so the issued stamp holds.
