@@ -1,6 +1,6 @@
 # Posture — what is live right now
 
-Last-Reviewed: 2026-08-12 (D-3b row 10 ruled + code landed; matrix R4 is the open measurement half)
+Last-Reviewed: 2026-08-13 (D-3b row 10 REFUTED by R4 and reverted — the margin loss is the stamp's, not the ship's; successor is an instrument row)
 
 Hand-written and deliberately short. This is the ONLY hand-maintained volatile file in the repo:
 it answers what is active, what is forbidden today, and what comes next. It states no background,
@@ -117,16 +117,21 @@ attributed); in R3 thin arrival margin p50 ≤ +1 ⟺ phase oscillation EXACTLY 
 overlap — 8b failed for a MARGIN reason, its per-run margins went bimodal); oscillation =
 hold(fill)/skip beats; storms need oscillation (14/14) but 3 oscillating rows storm ZERO with
 identical attach exposure — the second ingredient is client-side branch state, not instrumentable
-from current traces (an instrument question first, if a successor needs it). **ROW 10 RULED AND CODE-LANDED 2026-08-12**
-(plan §17, under the user's standing delegation): mint-and-ship as ONE EVENT on the sim tick —
-8b's seam returns verbatim, the pull now SHIPS in the same call (mint→ship latency zero by
-construction, R2's stamp-to-departure relation restored), the network tick demoted to a
-gated stall fallback (`CommandShipGate`). Gates: zero atoms (surface byte-identical), ratchet
-ambient-only, EditMode 839/796/42/1 SAME (+7 pins green, ship pin red-proven with
-discrimination), PlayMode 95/89/6/0 SAME. OPEN: PlayerBuilder-pinned rebuild (resolves R3's
-manage_build caveat) + matrix R4 under the frozen prereg → S-M (every row locked, delta p50
-≥ +3), S-C (clean soft ≤ 2.0/s, bias < 0.3), S-A (att ≤ 10), S-H (attribution clean);
-pre-registered refusal = revert in the same change.
+from current traces (an instrument question first, if a successor needs it). **ROW 10 RULED, LANDED, MEASURED, REFUTED, REVERTED — 2026-08-12/13**
+(plan §17; `MULTIPLAYER_D3_B1_RESULT_R4.md` FROZEN; matrix `Artifacts/d-3-prediction-matrix-r4/`
+27/27 `measured`, PlayerBuilder-pinned build — R3's config caveat RESOLVED; zero atoms held):
+ship-at-mint (mint→ship latency zero by construction) still produced the bimodal margin collapse —
+21/48 rows oscillate at p50 ≤ +1, locked rows +4…+7, storms 977–2,885 att in four conditions incl.
+clean-20 (NOT RTT-structured; all 9 storm rows oscillate — necessity's third corroboration; 12
+oscillating rows quiet). **§17's δ-phase mechanism is REFUTED: the headroom loss is the STAMP
+minted on the sim clock (estimator-phase interaction), not departure timing.** All four readings
+(S-M/S-C/S-A/S-H) failed; the pre-registered refusal executed — budget not claimed, code + pins
+reverted (tree = R2's measured behaviour, still the standing record). rhx 0 everywhere (6b holds
+under both cadence variants); non-storm hards 23–25 < R2's 43–50 (observed, not claimed);
+dup/accepted drifted 2.998 → 3.04–3.33 under the stall fallback (recorded). NEXT — the successor
+is an INSTRUMENT row, not a third cadence variant: (a) trace the estimator at mint (observation,
+lead, slew state — a trace event, D-2's precedent, not an atom); (b) the recon §4.3 client-side
+branch-state question. Both before any new fix ruling.
 Known ambient hazards: this editor accumulates state (`timeScale` 0.02 found once, reset);
 `JetpackThrowIKDriver.cs:45`'s `timeScale = 0f` is now tracked and `#if UNITY_EDITOR`-gated
 (`12a1a06`) — cleared as a player-build hazard.
