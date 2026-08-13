@@ -1524,36 +1524,75 @@ instrumented tree) and R8 (quiescent/converged experiment), joining:
    a wrap-safe command-space bridge `sentTick(seq) - correction.AuthoritativeTick`. At each
    later `estimator_sample`, the newest joined correction's echoed sent tick is the authority
    anchor already expressed in the client's command-stamp space.
-2. Counterfactual stamps are replayed through the existing estimator algebra exactly:
-   `AdvanceOneTick()`, then `EstimateSendTick(anchor + h, rtt=0)`, with raw observed fallback
-   only until the first joined correction. No runtime state is inferred that the trace does
-   not carry.
-3. For each eventually accepted sequence, reconstruct the counterfactual admission delta as
-   `actual command_accepted.delta + Distance(counterfactualStamp, actualStamp)`. The validator's
-   frozen inclusive window is `[-12,+12]`; projected values outside it score stale/future.
+2. Counterfactual stamps remain BYTE-FOR-BYTE the recorded actual stamps through the first
+   causal joined correction. This preserves both the estimator state already reached and, most
+   importantly, `PlayerCommandIngress`'s rebase-once `_tickBase` established by the first
+   packet. The analyzer processes client NDJSON in file order. A correction updates the anchor;
+   at the NEXT estimator sample, seed the counterfactual state from the last actual issued stamp,
+   then replay the existing algebra exactly: `AdvanceOneTick()`, then
+   `EstimateSendTick(latestEchoedSentTick + h, rtt=0)`. A correction before any prior estimator
+   sample is `could-not-run`, because the archive supplies no state from which to branch. A
+   repeated correction anchor is deliberately repeated input: the replay must retain the
+   landed estimator's resulting hold/slew behavior rather than age or interpolate authority
+   evidence the trace does not carry.
+3. For each eventually accepted sequence, compute COUNTERFACTUAL ELIGIBILITY AT THAT SAME
+   ACTUAL ACCEPTANCE OBSERVATION as `actual command_accepted.delta +
+   Distance(counterfactualStamp, actualStamp)`. Because item 2 preserves the first packet and
+   its stamp, the rebase term cancels exactly; the analyzer records and asserts zero first-base
+   shift rather than assuming it. The validator's frozen inclusive window is `[-12,+12]`.
+   This is a bounded terminal-eligibility read, NOT a reconstruction of packet-attempt churn:
+   accepted records are emitted at `LateUpdate`, immediate rejection records carry no packet
+   id, and four-command redundancy can move the first successful attempt. Archived R5/R8
+   therefore cannot causally replay attempt order. No row-15 verdict may claim projected
+   rejection rates, retry counts, or first-accept timing; those belong to the successor matrix.
+
+The replay is **trace-conditioned/open-loop** after its stamps diverge: later correction
+sequences and arrival times are outcomes of the recorded actual run. The estimator algebra over
+those recorded inputs is exact; the closed-loop response is not archived and must be measured
+before an implementation can stand.
+
+**Methodology amendment — recorded before the governed analyzer read.** The first draft of this ruling
+would have replayed the paired estimator from sample one and called the resulting eventual-
+accept deltas projected admission rates. Adversarial review caught two invalid inferences
+before the governed analyzer touched either real matrix: changing the first stamp also changes
+ingress's one-time `_tickBase`, and the trace cannot reconstruct packet-attempt order after accepted
+records are deferred to `LateUpdate`. Items 2–3 above repair the first by holding the pre-anchor
+prefix identical and narrow the second to what the archive actually proves. Independent
+read-only audit diagnostics exercised the archive while finding these defects; they did not
+move A1–A3, their thresholds, the two-matrix population, or the no-runtime scope.
 
 **Pre-registered readings:**
 
-- **A1 (bridge is usable authority):** in all 96 R5+R8 rows, after trace time 10 s joined-anchor
-  coverage is 100%; zero accepted corrections are unjoinable once their sequence has been
-  sent; and the per-row bridge span is <= 1 tick. Any wider/drifting bridge refutes using the
-  correction pair as a clock-space mapping.
+- **A1 (bridge is usable authority):** here `accepted=true` means the correction payload decoded
+  and reached the owner RPC; it does not claim the depth-1 ingress accepted rather than
+  superseded it. Sequence zero is legal after ushort wrap and is not special-cased (the sender
+  already suppresses corrections until an applied sequence exists). In all 96 R5+R8 rows, after
+  trace time 10 s joined-anchor coverage is 100%; every decoded correction sequence has a
+  CAUSALLY PRIOR `command_sent` mapping in file order; and
+  the per-row bridge span is <= 1 tick. Any wider/drifting bridge refutes using the correction
+  pair as a clock-space mapping.
 - **A2 (anchor alone is safe but under-headed):** at `h=0`, every row projects zero future and
-  zero stale fraction above 0.5%, while delta p50 is below +4 in at least one row. This is the
-  expected discriminator: admission safety proves the anchor, insufficient margin proves a
-  raw anchor cannot be the fix because row 9 measured the storm cliff at p50 <= +1.
+  zero stale ELIGIBILITY fraction above 0.5% at the actual acceptance observations, while
+  eligible-delta p50 is below +4 in at least one row. This is the expected discriminator:
+  window safety at the known observations supports the anchor; insufficient margin proves a
+  raw anchor cannot be the fix because row 9 measured the storm cliff at p50 <= +1. It says
+  nothing about earlier redundant attempts.
 - **A3 (headroom derived, never eyeballed):** enumerate integer `h` in `[0,12]`. The selected
-  headroom is the UNIQUE SMALLEST h for which every one of 96 rows has projected delta p50 in
-  `[+4,+14]`, projected future <= 0.5%, and projected stale <= 0.5%. Report the complete family
-  table. If there is no unique smallest passing h, or a passing h relies on values outside the
-  inclusive validator window, verdict is `residue`; no implementation row follows.
+  headroom is the UNIQUE SMALLEST h for which every one of 96 rows has eligible-delta p50 in
+  `[+4,+14]`, future eligibility <= 0.5%, and stale eligibility <= 0.5% at actual acceptance
+  observations. Report the complete family table. If there is no unique smallest passing h,
+  or a passing h relies on values outside the inclusive validator window, verdict is `residue`;
+  no implementation row follows. A characterized h authorizes only an implementation EXPERIMENT
+  whose real matrix re-scores per-attempt future/stale rates and command shutouts.
 - A1+A2+A3 hold => verdict `characterized` (exit 0), freezing the measured integer for a
   separately ruled implementation row. Any counterexample => `residue` (exit 1). Missing rows,
   events, joins, or an incomplete 2-matrix grid => `could-not-run` (exit 2), never a pass.
 
 **Self-test before the read:** red-first fixtures prove bridge drift, missing coverage,
-unjoined correction, anchor-only false safety, no passing h, non-unique/minimum selection error,
-and both residue/could-not-run exits; green fixture last. Stdlib only; JSON output is frozen at
+causally unjoined correction including sequence zero, nonzero first-base shift, anchor-only false safety, no
+passing h, non-unique/minimum selection error, and both residue/could-not-run exits; a repeated-
+anchor fixture pins the landed hold/slew consequence; green fixture last. Stdlib only; JSON
+output is frozen at
 `Artifacts/d-3-correction-anchor-recon-r5-r8.json`; result doc
 `MULTIPLAYER_D3_CORRECTION_ANCHOR_RECON_RESULT.md`, FROZEN.
 
