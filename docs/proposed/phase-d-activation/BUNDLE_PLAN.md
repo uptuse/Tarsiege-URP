@@ -1601,3 +1601,87 @@ or any Simulation edit; selecting h by looking only at R8; cadence work; correct
 wire changes. This row can authorize only a later ruling, never code by implication.
 
 **Pre-declared atoms: 0.** `Tools/**` + docs only. Ledger row 15 carries the milestone.
+
+---
+
+## 23. ROW 16 RULING — 2026-08-13 — ack-aged, phase-locked authority projection recon
+
+**Standing.** Row 15 is frozen `characterized`: every decoded correction joins causally to a
+sent stamp, the bridge span is at most one tick in all 96 R5+R8 rows, and the bounded open-loop
+eligibility family selects `h=4`. Directly freezing `sentStamp(Q)+4` is nevertheless ineligible:
+a repeated Q makes the paired estimator undo `AdvanceOneTick`, recreating row 12's hold/skip
+jitter. The missing operation is not another headroom fit. It is projecting the authority
+evidence forward from the mint it acknowledges, then removing its measured one-tick boundary
+phase. This row is RECON ONLY; it selects no family after looking.
+
+**RULED — one exact candidate, two discriminating controls, no Unity mutation.**
+`Tools/analyze-d3-authority-projection.py` reads the complete counted R5+R8 grids in client
+NDJSON file order and retains `sequence -> (sentStamp, sentMintOrdinal)` from `command_sent`.
+Mint ordinal increments exactly once per paired `command_sent`/`estimator_sample`; it is an
+order index, never wall time.
+
+For each decoded correction Q, require a causally prior mapping and stage that pair. At each
+later mint ordinal `n`, form the ack-aged authority sample
+`S = sentStamp(Q) + (n - sentMintOrdinal(Q))` with uint wrap and a non-wrapping ordinal
+difference. This advances the last actual authority evidence by the exact number of local 60 Hz
+mint beats since the acknowledged command was minted, including transit age; it does not infer
+progress from correction receipt time.
+
+Maintain a projected authority stream P:
+
+1. Before the first causal correction, counterfactual stamps equal actual stamps byte-for-byte.
+2. At the first later mint, seed `P = S` and seed the counterfactual estimator from the last
+   actual issued stamp.
+3. Thereafter set `prediction = P + 1` and `residual = TickMath.Distance(S, prediction)`.
+   `residual >= 2` sets `P = prediction + 1`; `residual <= -2` sets
+   `P = prediction - 1`; otherwise `P = prediction`. Thus P can advance only 0, 1, or 2 ticks
+   per mint. The threshold is fixed at 2 because row 15 measured bridge phase span <=1 in every
+   row; it is not swept.
+4. Replay the landed estimator exactly as `AdvanceOneTick()` then
+   `EstimateSendTick(P + 4, rtt=0)`. Headroom 4 is row 15's frozen minimum and is not re-fit.
+
+The controls use the same prefix, estimator seed, h=4, and paired algebra: **C0 frozen** feeds
+`sentStamp(Q)+4` (row 15's known-bad direct form); **C1 raw-aged** feeds `S+4` without the phase
+lock. No other threshold, h, median, persistence count, or filter enters the governed read.
+
+**Scoring.** Terminal eligibility remains trace-conditioned/open-loop and is scored at each
+recorded `command_accepted` observation. Separately, every recorded per-command ingress attempt
+(`command_accepted` plus `command_rejected` carrying a sequence and delta) gets a bounded
+**attempt-window eligibility** classification from its actual delta plus candidate stamp shift,
+with the unchanged first-packet base correction asserted zero. This does not claim candidate
+acceptance order, duplicate classification, retry timing, or shutout behavior; only the real
+successor matrix may do that.
+
+**Pre-registered readings:**
+
+- **P1 — causal/provenance completeness:** exactly 96 rows; post-10 s anchor coverage 100%;
+  every decoded correction joins to a prior sent pair (sequence zero ordinary); no negative
+  ordinal age; first-packet base shift 0; shared protocol v10 / `c84c03cf571ad49e`.
+- **P2 — progressing and smooth:** P increments outside `{0,1,2}` are zero; candidate stamp
+  increments are never negative or above 2; holds + skips <=50 in every row; and total
+  candidate non-unit increments are at most 10% of C0's total and strictly below C1's total.
+  (`hold` = step 0; `skip` = step 2, one excess tick. Prefix stamps are excluded from the
+  post-branch comparison equally for candidate and controls.)
+- **P3 — margin remains eligible:** with fixed h=4, every row's terminal eligible-delta p50 is
+  in `[+4,+14]`; terminal future and stale eligibility are each <=0.5%; attempt-window future
+  and stale eligibility counts divided by that row's actual accepted-command count are each
+  <=0.5%. No value outside the inclusive `[-12,+12]` window is called accepted.
+- **P4 — controls discriminate:** C0 must reproduce the frozen-anchor defect (at least one row
+  above 50 non-unit increments), while the ruled candidate passes P2–P3. C1 is reported and
+  must be noisier than the candidate; it need not fail an absolute bar.
+- P1–P4 all hold => `characterized` (exit 0), authorizing a separately ruled implementation
+  EXPERIMENT with a real matrix. Any failure => `residue` (exit 1), no runtime row. Missing
+  inputs/events/rows or an incomplete attempt census => `could-not-run` (exit 2).
+
+**Self-test before the governed read:** red-first fixtures pin causal Q=0 join, negative age,
+base shift, illegal P/stamp step, C0 non-discrimination, insufficient 90% reduction, C1 not
+beaten, terminal margin failure, attempt-window failure, incomplete grids and exits; wrap-safe
+aging and the green candidate are last. Stdlib only. Frozen JSON:
+`Artifacts/d-3-authority-projection-recon-r5-r8.json`; frozen result:
+`docs/MULTIPLAYER_D3_AUTHORITY_PROJECTION_RECON_RESULT.md`.
+
+**Refused:** runtime or trace changes; h or threshold sweep; RTT revival; cadence work;
+`FutureTicks`/`StaleTicks`; Simulation, wire, correction delivery, or protocol edits. A pass is
+implementation-experiment eligibility, never a fix verdict.
+
+**Pre-declared atoms: 0.** `Tools/**` + docs only. Ledger row 16 carries the milestone.

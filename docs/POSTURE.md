@@ -186,6 +186,11 @@ IS INELIGIBLE:** independent smoothness scoring at h4 finds 27,288 non-unit stam
 with 81/96 rows above the standing ≤50 bar — the repeated frozen anchor recreates row12's
 refuted hold/skip jitter. Next: pre-register an authority-progressing, boundary-smoothed anchor
 recon before code. Runtime, traces, wire, Simulation, cadence, RTT, and windows remain untouched.
+**ROW 16 RULED 2026-08-13** (plan §23, recon next): fixed h4; ack-age each correction from
+the acknowledged command's mint ordinal, then phase-lock the projected authority stream with a
+fixed ±1 correction outside row15's measured one-tick bridge span. Frozen-anchor and raw-aged
+controls must discriminate; all 96 rows must retain margin/window eligibility and <=50 non-unit
+stamp increments, with >=90% reduction from frozen. Tools/docs only; no runtime implication.
 Known ambient hazards: this editor accumulates state (`timeScale` 0.02 found once, reset);
 `JetpackThrowIKDriver.cs:45`'s `timeScale = 0f` is now tracked and `#if UNITY_EDITOR`-gated
 (`12a1a06`) — cleared as a player-build hazard.
