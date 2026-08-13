@@ -1,6 +1,6 @@
 # Posture — what is live right now
 
-Last-Reviewed: 2026-08-13 (D-3b row 10 REFUTED by R4 and reverted — the margin loss is the stamp's, not the ship's; successor is an instrument row)
+Last-Reviewed: 2026-08-13 (D-3b row 11 measured: TWO estimator defects named — dead RTT input + slew saturation; the margin was an accident. Successor = estimator fix row)
 
 Hand-written and deliberately short. This is the ONLY hand-maintained volatile file in the repo:
 it answers what is active, what is forbidden today, and what comes next. It states no background,
@@ -128,10 +128,19 @@ minted on the sim clock (estimator-phase interaction), not departure timing.** A
 (S-M/S-C/S-A/S-H) failed; the pre-registered refusal executed — budget not claimed, code + pins
 reverted (tree = R2's measured behaviour, still the standing record). rhx 0 everywhere (6b holds
 under both cadence variants); non-storm hards 23–25 < R2's 43–50 (observed, not claimed);
-dup/accepted drifted 2.998 → 3.04–3.33 under the stall fallback (recorded). NEXT — the successor
-is an INSTRUMENT row, not a third cadence variant: (a) trace the estimator at mint (observation,
-lead, slew state — a trace event, D-2's precedent, not an atom); (b) the recon §4.3 client-side
-branch-state question. Both before any new fix ruling.
+dup/accepted drifted 2.998 → 3.04–3.33 under the stall fallback (recorded). **ROW 11 LANDED AND
+MEASURED 2026-08-13** (plan §18; instruments `8ff9261`; matrix R5 27/27; result
+`MULTIPLAYER_D3_ESTIMATOR_RECON_RESULT.md` FROZEN, verdict `residue`; zero atoms held): three
+trace events (estimator/clock-phase/branch) landed with pins; **TWO ESTIMATOR DEFECTS NAMED —
+D-11a: `GetCurrentRtt(LocalClientId)` reads 0 on clients, D-2's RTT-lead term is runtime dead
+code; D-11b: permanent slew saturation (slew +1 on 3,281/3,282 mints, `AdvanceOneTick` never
+called) — zero convergence capacity, the connect-time deficit freezes (lead p50 −3), and the
++3…+10 admission margin is entirely NGO's lagged ServerTime view: an ACCIDENT, the physical
+carrier of rows 8b/10's per-connection draw.** E3 branch instrument confirmed 48/48 (no storm,
+standing tree). Instrument-load finding: soft rates at RTT ≥ 50 above R2's envelope — baseline
+not claimed. NEXT: **row 12, the estimator fix ruling** (D-11a id fix + D-11b convergence
+restoration; behaviour change, own ruling, zero atoms — `MaxSlewTicksPerUpdate` does NOT move),
+pre-registered to make lead ≈ margin; only after that may any cadence unification be re-ruled.
 Known ambient hazards: this editor accumulates state (`timeScale` 0.02 found once, reset);
 `JetpackThrowIKDriver.cs:45`'s `timeScale = 0f` is now tracked and `#if UNITY_EDITOR`-gated
 (`12a1a06`) — cleared as a player-build hazard.
