@@ -169,7 +169,15 @@ discrimination only (lead-p50 `{+1:43, 0:5}`, zero-slew min 0.99778, <=11 non-un
 per row); R8 alone decides H1/H2/H3, including explicit future AND stale admission gates and
 the unchanged 12,618 grid-soft ceiling. Pins + independent 15-fixture analyzer are green;
 PlayMode 95/89/6/0 SAME, EditMode 837/793/43/1 SAME, editor gates green, surface
-v10/`c84c03cf571ad49e`. Zero atoms; another persistence-N fit is refused.
+v10/`c84c03cf571ad49e`. **ROW 14 MEASURED, REFUTED, AND REVERTED 2026-08-13**
+(`MULTIPLAYER_D3_OBSERVATION_CEILING_RESULT.md` FROZEN; R8 27/27): H1 passes fully
+(`{+1:47,0:1}`, quiescence min 0.99852) and H3 passes (att 0, grid soft 12,426, hard 44–51,
+RHX non-absorbing), but H2 future admission fails 9 rows — 12,337 future rejections, worst
+62.04%; 12,289 rejected stamps carry instantaneous lead +1. NGO's observed tick is not an
+absolute server reference. Refusal executed: ceiling + paired call + row-14 pins removed.
+**CADENCE REMAINS INELIGIBLE. SUCCESSOR CONSTRAINT:** characterize an authority-carried tick
+(correction stream) and its arrival-age/margin budget, or route to the separately reviewed
+RTT/window contract; no third NGO-observation filter and no R8 threshold fit. Zero atoms held.
 Known ambient hazards: this editor accumulates state (`timeScale` 0.02 found once, reset);
 `JetpackThrowIKDriver.cs:45`'s `timeScale = 0f` is now tracked and `#if UNITY_EDITOR`-gated
 (`12a1a06`) — cleared as a player-build hazard.

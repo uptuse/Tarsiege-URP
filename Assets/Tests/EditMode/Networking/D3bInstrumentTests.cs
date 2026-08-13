@@ -281,87 +281,11 @@ namespace Tarsiege.Tests.Networking
                 "index is the ordering key");
         }
 
-        // Row 14 returns the paired sequence behind an ABSOLUTE authority-observation
-        // ceiling. The type-level paired-estimator convergence pin stays in
-        // ClientTickEstimatorTests; these pins own the filter algebra and its only call site.
-
-        [Test]
-        public void Row14AuthorityCeilingNeverRunsAheadAndPassesRealSteps()
-        {
-            // R5-R7's measured boundary shape: raw increments are 0/+1/+2. The ceiling may
-            // trail raw by one tick, but it may never lead the current raw observation.
-            var ceiling = new Tarsiege.Networking.NetworkPlayerOwnership
-                .AuthorityObservationCeiling();
-            uint[] raw =
-            {
-                1000, 1001, 1002, 1002, 1004, 1005, 1007, 1007, 1008, 1008,
-                1010, 1011, 1012, 1014, 1014, 1015, 1016, 1016, 1018, 1019,
-            };
-            for (int i = 0; i < raw.Length; i++)
-            {
-                uint fed = ceiling.Feed(raw[i]);
-                int lag = Tarsiege.Simulation.TickMath.Distance(raw[i], fed);
-                Assert.That(lag, Is.InRange(0, 1),
-                    "fed must be at raw or one tick on its safe side at mint " + i);
-            }
-
-            // If expected would move ahead because raw holds, raw is an immediate hard
-            // ceiling — row 13's persistent wrong-ahead mode cannot exist.
-            var hold = new Tarsiege.Networking.NetworkPlayerOwnership
-                .AuthorityObservationCeiling();
-            Assert.That(hold.Feed(2000u), Is.EqualTo(2000u));
-            Assert.That(hold.Feed(2001u), Is.EqualTo(2001u));
-            Assert.That(hold.Feed(2001u), Is.EqualTo(2001u),
-                "a held observation removes fed-ahead state in the same mint");
-
-            // The allowed safe-side lag is bounded at one even when the +2 boundary phase
-            // persists; there is no persistence counter selected from R7.
-            var safeLag = new Tarsiege.Networking.NetworkPlayerOwnership
-                .AuthorityObservationCeiling();
-            safeLag.Feed(3000u);
-            Assert.That(safeLag.Feed(3002u), Is.EqualTo(3001u));
-            Assert.That(safeLag.Feed(3003u), Is.EqualTo(3002u));
-            Assert.That(safeLag.Feed(3004u), Is.EqualTo(3003u));
-
-            // Pin the exact boundary: after seed 4000, expected is 4001 and raw 4003 is
-            // deviation +2. It must pass raw immediately; a >=3 implementation is wrong.
-            var step = new Tarsiege.Networking.NetworkPlayerOwnership
-                .AuthorityObservationCeiling();
-            step.Feed(4000u);
-            Assert.That(step.Feed(4003u), Is.EqualTo(4003u));
-
-            // Wrap is ordinary tick arithmetic: expected Max+1 is zero, and a zero hold still
-            // invokes the same hard-ceiling arm.
-            var wrap = new Tarsiege.Networking.NetworkPlayerOwnership
-                .AuthorityObservationCeiling();
-            Assert.That(wrap.Feed(uint.MaxValue), Is.EqualTo(uint.MaxValue));
-            Assert.That(wrap.Feed(0u), Is.Zero);
-            Assert.That(wrap.Feed(0u), Is.Zero);
-        }
-
-        [Test]
-        public void Row14MintSiteFeedsTheAuthorityCeilingToThePairedSequence()
-        {
-            string source = File.ReadAllText(Path.Combine(
-                RepoRoot, "Assets/Scripts/Networking/Players/NetworkPlayerOwnership.cs"));
-
-            Assert.That(CountOccurrences(source, "AdvanceOneTick()"), Is.EqualTo(1),
-                "exactly one advance per mint — zero restores saturation; two double-advance");
-
-            int mint = source.IndexOf("uint NextCommandTick()", StringComparison.Ordinal);
-            int feed = source.IndexOf("_authorityObservationCeiling.Feed(observed)",
-                StringComparison.Ordinal);
-            int advance = source.IndexOf("AdvanceOneTick()", StringComparison.Ordinal);
-            int estimate = source.IndexOf("EstimateSendTick(fed, rtt)",
-                StringComparison.Ordinal);
-            Assert.That(mint, Is.GreaterThan(0), "the mint site moved — re-pin");
-            Assert.That(feed, Is.GreaterThan(mint), "the ceiling must feed inside the mint");
-            Assert.That(advance, Is.GreaterThan(feed), "advance follows the filtered mint");
-            Assert.That(estimate, Is.GreaterThan(advance),
-                "AdvanceOneTick must precede EstimateSendTick on fed observation");
-            Assert.That(source.Contains("EstimateSendTick(observed"), Is.False,
-                "raw paired input is row 12's refuted stamp-jitter shape");
-        }
+        // Rows 12–14 carried paired-call integration pins only while their code was under
+        // measurement. R6 refuted raw paired input, R7 refuted a self-anchored deadband, and
+        // R8 refuted NGO ServerTime as an absolute authority reference. Their code and site/
+        // unit pins revert together. The estimator's TYPE-level paired-sequence capability
+        // pin deliberately stays in ClientTickEstimatorTests.
 
         static int CountOccurrences(string haystack, string needle)
         {

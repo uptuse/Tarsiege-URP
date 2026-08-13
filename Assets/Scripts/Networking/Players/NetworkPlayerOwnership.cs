@@ -588,18 +588,15 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
 
             uint observed = unchecked((uint)manager.NetworkTickSystem.ServerTime.Tick);
 
-            // Row 14 (BUNDLE_PLAN §21): R7 refuted a symmetric, self-anchored deadband.
-            // It could preserve a seeded +2 offset indefinitely, which drove future-window
-            // churn despite quiescent stamps. The raw authority observation is therefore a
-            // HARD CEILING on every mint: any fed-ahead state is removed immediately, while
-            // measured one-tick boundary phase is smoothed only on the safe (not-ahead) side.
-            // A forward deviation two ticks beyond expected passes through to the estimator, whose
-            // bounded slew still owns discontinuity ramping. R7 mechanism replay discriminated
-            // this shape before code; R8 alone decides the frozen H1/H2/H3 gates.
-            uint fed = _authorityObservationCeiling.Feed(observed);
-
-            _tickEstimator.AdvanceOneTick();
-            uint stamp = _tickEstimator.EstimateSendTick(fed, rtt);
+            // Rows 12–14 (BUNDLE_PLAN §§19–21) ATTEMPTED AND REVERTED here. R6 proved
+            // paired convergence but raw observation jitter became stamp jitter. R7's
+            // symmetric deadband made stamps quiet but preserved wrong +2 modes. R8's
+            // one-sided ceiling eliminated those modes (H1 passed) and all correction bars
+            // passed (H3), yet future admission still failed in nine rows: NGO ServerTime's
+            // observed tick is not an absolute server authority reference. The §21 refusal
+            // restores row 11's standing path. See the frozen
+            // MULTIPLAYER_D3_OBSERVATION_CEILING_RESULT.md; D-11a/D-11b remain open defects.
+            uint stamp = _tickEstimator.EstimateSendTick(observed, rtt);
 
             // Row 11 (BUNDLE_PLAN §18): the estimator's whole visible state at the moment a
             // stamp is issued, stashed for the estimator_sample emission beside command_sent.
@@ -616,38 +613,6 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
             _mintSeeded = _tickEstimator.IsSeeded;
             return stamp;
         }
-
-        /// <summary>
-        /// Row 14's absolute reference at the mint boundary. Unlike row 13's symmetric
-        /// deadband, this filter cannot remain ahead of the current authority observation:
-        /// a negative deviation feeds raw immediately. A zero/+1 deviation is measured
-        /// boundary phase and advances the fed stream by one on the safe side; a forward
-        /// deviation two ticks beyond expected is a real step and also feeds raw. Pure and allocation-free
-        /// so the invariants are pinned directly in EditMode.
-        /// </summary>
-        public struct AuthorityObservationCeiling
-        {
-            bool _seeded;
-            uint _lastFed;
-
-            public uint Feed(uint observed)
-            {
-                if (!_seeded)
-                {
-                    _seeded = true;
-                    _lastFed = observed;
-                    return observed;
-                }
-
-                uint expected = unchecked(_lastFed + 1u);
-                int deviation = TickMath.Distance(observed, expected);
-                uint fed = deviation < 0 || deviation >= 2 ? observed : expected;
-                _lastFed = fed;
-                return fed;
-            }
-        }
-
-        AuthorityObservationCeiling _authorityObservationCeiling;
 
         // Row 11 mint-sample stash — written by NextCommandTick, read once by SendOneCommand.
         bool _hasMintSample;
