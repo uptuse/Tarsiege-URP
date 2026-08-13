@@ -178,6 +178,11 @@ absolute server reference. Refusal executed: ceiling + paired call + row-14 pins
 **CADENCE REMAINS INELIGIBLE. SUCCESSOR CONSTRAINT:** characterize an authority-carried tick
 (correction stream) and its arrival-age/margin budget, or route to the separately reviewed
 RTT/window contract; no third NGO-observation filter and no R8 threshold fit. Zero atoms held.
+**ROW 15 RULED 2026-08-13** (plan §22, recon next): join correction
+`(AuthoritativeTick, LastAcceptedSequence)` to the locally retained sent stamp across both R5
+and R8, prove the bridge/coverage, replay the paired estimator offline, then derive the unique
+smallest admission-safe headroom h from the complete 0…12 family. Tools/docs only; runtime,
+traces, wire, Simulation, cadence, RTT, and validator windows stay untouched.
 Known ambient hazards: this editor accumulates state (`timeScale` 0.02 found once, reset);
 `JetpackThrowIKDriver.cs:45`'s `timeScale = 0f` is now tracked and `#if UNITY_EDITOR`-gated
 (`12a1a06`) — cleared as a player-build hazard.

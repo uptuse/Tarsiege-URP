@@ -1501,3 +1501,64 @@ the run:
   measurement remains frozen.
 
 **Pre-declared atoms: 0.** Networking + tests + docs. Ledger row 14 carries the milestone.
+
+---
+
+## 22. ROW 15 RULING — 2026-08-13 — correction-echo authority-anchor recon; derive headroom before code
+
+**Standing.** Row 14/R8 is frozen and reverted. H1 proved the one-sided filter can make stamps
+converged and quiescent relative to NGO `ServerTime.Tick`; H2 proved that view is still not an
+absolute server authority reference (12,337 future rejections, 12,289 carrying instantaneous
+lead +1). Cadence therefore remains ineligible. The live 60 Hz `OwnerCorrection` stream already
+carries an actual `AuthoritativeTick` paired with `LastAcceptedSequence`, and the client retains
+the stamp it minted for that sequence. That pair can bridge authority tick space to command
+stamp space without RTT, NGO clock quality, or a protocol change — but its arrival age and
+required headroom have not been measured. This row is RECON ONLY, before any behavior choice.
+Ruling exercised under the user's standing in-chat delegation.
+
+**RULED — one offline analyzer, no Unity mutation.**
+`Tools/analyze-d3-correction-anchor.py` reads every counted run × client in BOTH R5 (standing
+instrumented tree) and R8 (quiescent/converged experiment), joining:
+
+1. `command_sent(seq -> tick)` to accepted `correction_received(tick, seq)`; each pair defines
+   a wrap-safe command-space bridge `sentTick(seq) - correction.AuthoritativeTick`. At each
+   later `estimator_sample`, the newest joined correction's echoed sent tick is the authority
+   anchor already expressed in the client's command-stamp space.
+2. Counterfactual stamps are replayed through the existing estimator algebra exactly:
+   `AdvanceOneTick()`, then `EstimateSendTick(anchor + h, rtt=0)`, with raw observed fallback
+   only until the first joined correction. No runtime state is inferred that the trace does
+   not carry.
+3. For each eventually accepted sequence, reconstruct the counterfactual admission delta as
+   `actual command_accepted.delta + Distance(counterfactualStamp, actualStamp)`. The validator's
+   frozen inclusive window is `[-12,+12]`; projected values outside it score stale/future.
+
+**Pre-registered readings:**
+
+- **A1 (bridge is usable authority):** in all 96 R5+R8 rows, after trace time 10 s joined-anchor
+  coverage is 100%; zero accepted corrections are unjoinable once their sequence has been
+  sent; and the per-row bridge span is <= 1 tick. Any wider/drifting bridge refutes using the
+  correction pair as a clock-space mapping.
+- **A2 (anchor alone is safe but under-headed):** at `h=0`, every row projects zero future and
+  zero stale fraction above 0.5%, while delta p50 is below +4 in at least one row. This is the
+  expected discriminator: admission safety proves the anchor, insufficient margin proves a
+  raw anchor cannot be the fix because row 9 measured the storm cliff at p50 <= +1.
+- **A3 (headroom derived, never eyeballed):** enumerate integer `h` in `[0,12]`. The selected
+  headroom is the UNIQUE SMALLEST h for which every one of 96 rows has projected delta p50 in
+  `[+4,+14]`, projected future <= 0.5%, and projected stale <= 0.5%. Report the complete family
+  table. If there is no unique smallest passing h, or a passing h relies on values outside the
+  inclusive validator window, verdict is `residue`; no implementation row follows.
+- A1+A2+A3 hold => verdict `characterized` (exit 0), freezing the measured integer for a
+  separately ruled implementation row. Any counterexample => `residue` (exit 1). Missing rows,
+  events, joins, or an incomplete 2-matrix grid => `could-not-run` (exit 2), never a pass.
+
+**Self-test before the read:** red-first fixtures prove bridge drift, missing coverage,
+unjoined correction, anchor-only false safety, no passing h, non-unique/minimum selection error,
+and both residue/could-not-run exits; green fixture last. Stdlib only; JSON output is frozen at
+`Artifacts/d-3-correction-anchor-recon-r5-r8.json`; result doc
+`MULTIPLAYER_D3_CORRECTION_ANCHOR_RECON_RESULT.md`, FROZEN.
+
+**Refused in row 15:** runtime code; a new trace event; RTT revival; `FutureTicks`/`StaleTicks`
+or any Simulation edit; selecting h by looking only at R8; cadence work; correction delivery or
+wire changes. This row can authorize only a later ruling, never code by implication.
+
+**Pre-declared atoms: 0.** `Tools/**` + docs only. Ledger row 15 carries the milestone.
