@@ -191,6 +191,11 @@ the acknowledged command's mint ordinal, then phase-lock the projected authority
 fixed ±1 correction outside row15's measured one-tick bridge span. Frozen-anchor and raw-aged
 controls must discriminate; all 96 rows must retain margin/window eligibility and <=50 non-unit
 stamp increments, with >=90% reduction from frozen. Tools/docs only; no runtime implication.
+**ROW 16 MEASURED RESIDUE 2026-08-13** (frozen result): P1/P2 pass—complete bridge and smooth
+stamps (605 non-unit, max 9/row)—but P3 fails 68/96 with terminal p50 +9…+16 and 357,073
+future-window observations. Mint-origin ordinal aging preserves the client's wrong absolute
+phase. No implementation. The separately explored receipt-aged h6/deadband candidate is
+training evidence only and requires exact preregistration plus a fresh full matrix and refusal.
 Known ambient hazards: this editor accumulates state (`timeScale` 0.02 found once, reset);
 `JetpackThrowIKDriver.cs:45`'s `timeScale = 0f` is now tracked and `#if UNITY_EDITOR`-gated
 (`12a1a06`) — cleared as a player-build hazard.
