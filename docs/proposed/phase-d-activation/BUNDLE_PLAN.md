@@ -1699,3 +1699,86 @@ correction lag (archived maximum 13 mints) and within the existing 128-command p
 contract, including wrap/reset/despawn behavior. Row 16 proves no storage design by implication.
 
 **Pre-declared atoms: 0.** `Tools/**` + docs only. Ledger row 16 carries the milestone.
+
+---
+
+## 24. ROW 17 RULING — 2026-08-13 — trained receipt-aged authority projection experiment
+
+**Standing and evidence status.** Row 16 is frozen `residue`: mint-origin ordinal aging is
+smooth but preserves the client's absolute phase. Independent family exploration on the same
+R5+R8 archive found one distinct shape that clears offline smoothness and window eligibility:
+receipt-aged correction echo, row-13's already-measured width-2 boundary filter, and h=6. This
+is **training/model-selection evidence**, not validation and not an independent derivation of
+h6. The exact candidate is frozen here before runtime code. Only fresh matrix R9 can validate
+it. Ruling exercised under the user's standing delegation.
+
+**RULED implementation experiment — exact trained candidate, Networking only.** Add a pure,
+allocation-free `CorrectionAuthorityProjector` in the Networking assembly:
+
+1. A 128-entry bounded ring (capacity read from `SimulationProtocol.CommandHistoryTicks`, never
+   re-declared) records each actually minted `(sequence, stamp)` after sequence construction.
+   Resolution scans newest-to-oldest for exact ushort sequence equality; within a 128-entry
+   window a sequence cannot occur twice. It never uses the four-entry resend ring.
+2. A decoded owner correction stages the resolved `sentStamp(Q)`; an evicted/unresolvable Q is
+   a no-op on the projection, not a guessed anchor. The staged correction becomes active at the
+   next mint. On activation set `anchor=sentStamp(Q)`, `age=0`.
+3. At each active mint, form `raw=anchor+age`, then increment age. A newer staged correction
+   replaces the anchor at its next mint and resets age to zero. This is receipt-aged: unlike
+   row16 it does not preserve time between Q's original mint and correction receipt. The trained
+   h6 below absorbs that lag; this is exactly why h6 is not called row15's frozen h4.
+4. Filter raw through row13's exact measured boundary rule, now against real correction evidence:
+   on first active sample `fed=raw`; thereafter `expected=lastFed+1`, `dev=Distance(raw,expected)`,
+   `|dev|<2 => fed=expected`, otherwise `fed=raw`. Width 2 is the pre-existing measured boundary,
+   not a new sweep result.
+5. On the active arm only, execute `AdvanceOneTick()` then
+   `EstimateSendTick(fed+6, rtt=0)`. `AuthorityHeadroomTicks=6` is a private Networking constant
+   disclosed as trained on R5+R8. Before the first resolved correction, retain row11's standing
+   `EstimateSendTick(NGO observed,rtt)` byte-for-byte. Record the minted `(sequence,stamp)` only
+   after the command has both values.
+6. Reset projector state on network spawn and despawn. Estimator lifecycle is also reset there,
+   so a pooled NetworkBehaviour cannot carry a previous owner's clock state into a new session.
+
+**Rejected:** ordinal aging; using the resend ring; correction `AuthoritativeTick` as a local
+history key; h/filter sweeps after R9; RTT revival; server ingress/window changes; cadence work;
+Simulation or wire edits; claiming the training replay as validation.
+
+**Pins before build:**
+
+- ring: resolve beyond four entries, exact 128 bound, eviction, ushort wrap, conflicting old
+  generation cannot win, reset clears;
+- staging: correction affects the next mint only, newer stage wins, unresolvable Q leaves the
+  live anchor unchanged, receipt age emits anchor/anchor+1/anchor+2;
+- filter: exact width-2 boundary, wrap, isolated 0/+2 jitter smooths, >=2 absolute deviation
+  passes raw;
+- composition/source: `NextCommandTick` has an unchanged pre-anchor standing arm; active arm
+  calls one `AdvanceOneTick` before `EstimateSendTick(fed+AuthorityHeadroomTicks,0)`; RPC stages
+  only decoded Q; `RecordSent` occurs after sequence+stamp construction; no direct correction
+  tick use; no `_sendHistory` lookup for anchors; spawn/despawn reset both projector and estimator.
+- red discrimination: the pre-implementation tree lacks the projector type and source sites;
+  planted focused pins fail before implementation and pass after.
+
+**Fresh validation — matrix R9.** PlayerBuilder-pinned release Mac build, unchanged frozen
+preregistration, `Artifacts/d-3-prediction-matrix-r9/`; result
+`docs/MULTIPLAYER_D3_RECEIPT_AUTHORITY_RESULT.md`, FROZEN. Protocol surface captured pre/post and
+must stay v10 / `c84c03cf571ad49e`. Score with the existing audited analyzers plus a row17
+serverskew comparison; no R5/R8 value can satisfy an R9 gate.
+
+- **J1 — admitted smooth stamps:** every R9 row off-mode <=0.01, holds+skips <=50, delta p50
+  `[+4,+14]`, actual `command_future` and `command_stale` each <=0.5% of accepted, zero command
+  shutouts. Absolute grid future/stale counts and duplicate ratio are reported.
+- **J2 — no correction regression (H3 verbatim):** attachment <=10/condition; soft <=6.5/s per
+  condition and grid total <=12,618; hard <=60/condition; RHX non-absorbing.
+- **J3 — attribution and invariants:** attribution analyzer returns `attributed`, unexplained hard=0; protocol
+  surface byte-identical; focused pins and whole EditMode/PlayMode red sets do not regress.
+- ALL J1–J3 hold => `fixed` for the receipt-aged stamp mechanism only; retain it and §18's
+  prerequisite for a cadence re-attempt becomes satisfied. ANY failure => `refuted`: in the
+  frozen-result change revert only row17 projector/wiring/constants/pins, restore row11's
+  standing stamp path, reset behavior with it, and keep row15/16 analyzers/results. Never move
+  h6, width2, validator windows, or thresholds after R9.
+
+The clean `soft<=2.0/s` / thrust-bias `<0.3` target belongs to the subsequent cadence re-attempt,
+not this stamp row: rows 8b/10 established that changing cadence is the causal operation for the
+one-tick phantom, while §18 forbids attempting it until stamp margins are designed and admitted.
+
+**Pre-declared atoms: 0.** Networking + tests + docs only; Runtime, Simulation, server ingress,
+wire and goldens unchanged. Ledger row 17 carries the milestone.

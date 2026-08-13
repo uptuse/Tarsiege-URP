@@ -196,6 +196,11 @@ stamps (605 non-unit, max 9/row)—but P3 fails 68/96 with terminal p50 +9…+16
 future-window observations. Mint-origin ordinal aging preserves the client's wrong absolute
 phase. No implementation. The separately explored receipt-aged h6/deadband candidate is
 training evidence only and requires exact preregistration plus a fresh full matrix and refusal.
+**ROW 17 RULED 2026-08-13** (plan §24): exact trained receipt-aged candidate—128-entry sent-stamp
+ring, next-mint correction activation, receipt age, row13 width-2 boundary filter, paired h6—may
+land only as an experiment. R5/R8 are training, never validation. Fresh PlayerBuilder R9 must
+pass admitted/smooth stamps, H3, attribution, surface and tests; any failure reverts row17 alone
+without tuning. The clean <=2.0/s + bias<.3 target remains on the later cadence re-attempt.
 Known ambient hazards: this editor accumulates state (`timeScale` 0.02 found once, reset);
 `JetpackThrowIKDriver.cs:45`'s `timeScale = 0f` is now tracked and `#if UNITY_EDITOR`-gated
 (`12a1a06`) — cleared as a player-build hazard.
