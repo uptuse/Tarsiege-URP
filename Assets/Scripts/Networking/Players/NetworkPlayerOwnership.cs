@@ -566,6 +566,16 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
                     .GetCurrentRtt(manager.LocalClientId) / 1000d;
 
             uint observed = unchecked((uint)manager.NetworkTickSystem.ServerTime.Tick);
+
+            // Row 12 (BUNDLE_PLAN §19, D-11b): drive the estimator's own "time passed" API at
+            // the send cadence, so EstimateSendTick's ±1 slew budget is spent on ERROR rather
+            // than on tracking the target's ~1 tick/send advance. Row 11 measured the
+            // saturation this dissolves: slew +1 on 3,281 of 3,282 mints, the connect-burst
+            // deficit frozen at −3 for the whole run, and the admission margin left entirely
+            // to NGO's lagged-view lead — per-connection dice, rows 8b/10's refuter. Pre-seed
+            // this is a no-op; a discontinuity still ramps (SLEW, NEVER JUMP survives, now
+            // with a nonzero convergence floor).
+            _tickEstimator.AdvanceOneTick();
             uint stamp = _tickEstimator.EstimateSendTick(observed, rtt);
 
             // Row 11 (BUNDLE_PLAN §18): the estimator's whole visible state at the moment a

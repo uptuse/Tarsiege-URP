@@ -281,6 +281,35 @@ namespace Tarsiege.Tests.Networking
                 "index is the ordering key");
         }
 
+        /// <summary>
+        /// Row 12 (BUNDLE_PLAN §19, D-11b) — the paired-call site pin: the mint site drives
+        /// <c>AdvanceOneTick()</c> exactly once, immediately BEFORE <c>EstimateSendTick</c>,
+        /// inside <c>NextCommandTick</c>. Zero calls is row 11's measured saturation back
+        /// again; a second call site would double-advance the estimate per mint; and the
+        /// order matters — advancing AFTER the estimate would hand the next mint a stale
+        /// answer and re-open a one-tick deficit.
+        /// </summary>
+        [Test]
+        public void TheMintSiteDrivesAdvanceOneTickExactlyOnceBeforeTheEstimate()
+        {
+            string source = File.ReadAllText(Path.Combine(
+                RepoRoot, "Assets/Scripts/Networking/Players/NetworkPlayerOwnership.cs"));
+
+            Assert.That(CountOccurrences(source, "AdvanceOneTick()"), Is.EqualTo(1),
+                "exactly one AdvanceOneTick call site — zero is D-11b's saturation, two is a " +
+                "double advance per mint");
+
+            int mint = source.IndexOf("uint NextCommandTick()", StringComparison.Ordinal);
+            Assert.That(mint, Is.GreaterThan(0), "the mint site moved — re-pin");
+            int advance = source.IndexOf("AdvanceOneTick()", StringComparison.Ordinal);
+            int estimate = source.IndexOf("EstimateSendTick(", StringComparison.Ordinal);
+            Assert.That(advance, Is.GreaterThan(mint),
+                "the paired call lives inside NextCommandTick");
+            Assert.That(estimate, Is.GreaterThan(advance),
+                "AdvanceOneTick must run BEFORE EstimateSendTick — time passed first, then " +
+                "error correction with the whole slew budget");
+        }
+
         static int CountOccurrences(string haystack, string needle)
         {
             int count = 0;

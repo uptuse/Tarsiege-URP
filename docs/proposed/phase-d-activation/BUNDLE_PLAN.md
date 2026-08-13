@@ -1283,3 +1283,82 @@ FINDING (instrument load), reported, and the row does not claim the baseline.
 
 **Pre-declared atoms: 0.** Runtime + Networking + `Tools/**` + registry TSV only. Ledger row 11
 carries the milestone.
+
+---
+
+## 19. ROW 12 RULING — 2026-08-13 — restore the estimator's convergence (D-11b); the RTT input stays dark by design
+
+**Standing.** Row 11 froze (`MULTIPLAYER_D3_ESTIMATOR_RECON_RESULT.md`, verdict `residue`) with
+two defects named from per-mint trace state: **D-11a** (the RTT probe asks `GetCurrentRtt` for
+`LocalClientId`, which NGO answers 0 on a client — the D-2 lead term is runtime dead code) and
+**D-11b** (permanent slew saturation: the ±1 budget is consumed tracking the target's own ~1
+tick/send advance, `AdvanceOneTick` has no call site, zero net convergence capacity — the
+connect-burst deficit freezes per connection, lead p50 −3). The admission margin (+3…+10) is
+NGO's lagged-view lead minus that frozen deficit: an accident, and the physical carrier of rows
+8b/10's per-connection draw. Ruling exercised under the user's standing in-chat delegation.
+
+**The constraint web, stated before the decision** (this is why D-11a is NOT enabled here):
+
+- Measured: `observed` (NGO `ServerTime.Tick` on the client) runs AHEAD of the server's tick at
+  the command's arrival by ≈ margin − lead = +6…+13 ticks — NGO front-loads its own send lead.
+  A CONVERGED estimator therefore stamps `observed + rttLead + 1`, and the margin becomes
+  (NGO's lead) + rttLead + 1 − (frozen deficit → 0).
+- Fixing D-11b alone moves every margin UP by (1 − lead_today) ≈ +4: p50 +3…+10 → ≈ +7…+14.
+- Fixing D-11a TOO adds `ceil(rtt/2·60)` ≈ +1…+5 more on top — at impaired-150 that projects
+  p50 ≈ +18, far through the acceptance window (`FutureTicks`, widened to 12 at M2), a
+  `command_future` churn machine. The §C2 4× redundancy absorbs a few ticks of futureness (a
+  too-future command re-arrives each packet until in-window) but not six.
+- The window const is Simulation surface — **an atom, unspendable inside D-3b** ("a version
+  spend means the design is wrong — stop"). So the RTT lead's re-enablement belongs to a
+  margin-budget design that may also touch the window — a successor bundle's ruling, argued
+  with R6's data. Enabling it here would be tuning-by-hope against a hard window.
+
+**RULED — (A) D-11b only, at the call site, one paired call:**
+
+1. `NextCommandTick` (`NetworkPlayerOwnership.cs`) calls `_tickEstimator.AdvanceOneTick()`
+   immediately before `EstimateSendTick(observed, rtt)`. That is the API's own documented
+   intent ("advances the estimate by one tick without an observation, for the ticks between
+   samples") driven at the send cadence: "time passed" becomes free, and `EstimateSendTick`'s
+   ±1 slew budget is spent ONLY on error. Convergence capacity is 1 net tick per call in both
+   deficit directions; an authority discontinuity still ramps (≤ 2 ticks/call up, ≥ 0 down —
+   SLEW-NEVER-JUMP survives, now with a nonzero convergence floor). Pre-seed calls are no-ops
+   (`AdvanceOneTick` answers 0 unseeded).
+2. **`SimClockSync.cs` is NOT edited. `MaxSlewTicksPerUpdate` does NOT move. The RTT argument
+   keeps flowing (dead, measured 0)** — D-11a's fix is DEFERRED with the web above as the
+   recorded reason, not forgotten: the estimator_sample instrument stays live, so rtt_ms > 0
+   would be visible the day NGO's answer changes.
+3. Wire unchanged; zero atoms; Networking-only diff (+ tests).
+
+**Rejected with the hazard named:** (B) both defects at once — the projected +18 margin at
+impaired-150 vs window 12 (above); (C) slew-the-offset redesign inside the estimator — passes
+authority steps straight through to the stamp, the exact D-2 contract violation
+(`SLEW, NEVER JUMP`), and edits Simulation for no capability (A) doesn't deliver; (D) leave it
+— margins stay per-connection dice, and §18's bar blocks every cadence re-attempt forever.
+
+**Pre-pinned before the fix lands:** (a) a paired-sequence EditMode pin on the REAL estimator —
+seed, then N tracking calls with a planted deficit: the deficit closes at exactly 1 tick per
+call in BOTH directions and steady-state slew is 0 (the saturation signature dead); (b) the
+site pin — `NextCommandTick` calls `AdvanceOneTick` exactly once, before `EstimateSendTick`
+(source pin, D3bInstrumentTests style); (c) every existing `ClientTickEstimatorTests` pin
+stays green untouched (the type is not edited).
+
+**Measurement — matrix R6** (PlayerBuilder-pinned rebuild, same frozen prereg,
+`Artifacts/d-3-prediction-matrix-r6/`, result `MULTIPLAYER_D3_ESTIMATOR_FIX_RESULT.md`, FROZEN
+on landing). Pre-registered readings over `analyze-d3-estimator.py` + `analyze-d3-serverskew.py`
+(R5 as comparator) + the harness's own analyzer:
+
+- **F1 (convergence, the row's own claim):** every counted (run × client) row has estimator
+  lead p50 == **+1** (deficit converged to zero exactly: stamp = observed + 1) AND the
+  saturation signature is DEAD: `slew == 0` on ≥ 80% of mints after the first 10 s.
+- **F2 (margins deterministic and in-window):** every row phase-locked (serverskew off-mode
+  ≤ 0.01, zero oscillation) with `delta` p50 ∈ [+4, +14]; `command_future` rejections ≤ 0.5%
+  of accepted per row; zero command shutouts.
+- **F3 (no behavioural regression):** attachment corrections ≤ 10 per condition; soft rates
+  and hard counts within the INSTRUMENTED baseline's envelope (R5's, the like-for-like
+  comparator: soft ≤ 6.5/s, hard ≤ 60 per condition, rhx non-absorbing).
+- All hold ⇒ verdict `fixed` (exit 0): the margin's variance carrier is gone and §18's bar for
+  a cadence re-attempt is MET. Any failure ⇒ the pre-registered refusal: the call-site line is
+  REVERTED in the change that lands the result doc; the recon stands.
+
+**Pre-declared atoms: 0.** Networking + tests + `Tools/**` + docs only. Ledger row 12 carries
+the milestone.

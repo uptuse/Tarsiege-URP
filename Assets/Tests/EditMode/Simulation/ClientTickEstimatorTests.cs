@@ -279,5 +279,96 @@ namespace Tarsiege.Tests.Simulation
             Assert.That(rejected, Is.Zero,
                 "P1: the estimator must not introduce rejections on a clean link");
         }
+
+        // ------------------------------------------ row 12 (BUNDLE_PLAN §19): the paired call
+
+        /// <summary>
+        /// D-11b's fix, pinned at the SEQUENCE level: with <see cref="ClientTickEstimator
+        /// .AdvanceOneTick"/> driven once per send before <c>EstimateSendTick</c> — the API's
+        /// own documented intent — "time passed" is free and the ±1 slew budget is spent on
+        /// ERROR only. Row 11 measured the alternative: against a target advancing 1 tick per
+        /// send, <c>EstimateSendTick</c> alone is permanently slew-saturated (slew +1 on
+        /// 3,281 of 3,282 mints) and a connect-burst deficit FREEZES for the run. This pin
+        /// drives both regimes and both deficit directions; the type itself is unchanged by
+        /// row 12, so every pin above stands untouched.
+        /// </summary>
+        [Test]
+        public void ThePairedAdvanceThenEstimateSequenceConvergesADeficitTheLoneCallCannot()
+        {
+            // The saturation, reproduced (row 11's measured shape): a 5-tick deficit against
+            // an advancing target NEVER closes under the lone call — every update slews +1
+            // and the deficit is carried forever.
+            ClientTickEstimator saturated = New();
+            uint authority = 1000u;
+            saturated.EstimateSendTick(authority, 0d);          // seeds at authority + 1
+            for (int i = 0; i < 5; i++)
+            {
+                authority += 2;                                  // a burst: target outruns slew
+                saturated.EstimateSendTick(authority, 0d);
+            }
+            int frozenDeficit = TickMath.Distance(
+                unchecked(authority + 1u), saturated.LastIssuedTick);
+            Assert.That(frozenDeficit, Is.EqualTo(5),
+                "fixture: the burst must plant a 5-tick deficit");
+            for (int i = 0; i < 20; i++)
+            {
+                authority += 1;                                  // steady 1-tick-per-send
+                saturated.EstimateSendTick(authority, 0d);
+                Assert.That(saturated.LastSlewTicks, Is.EqualTo(1),
+                    "the lone call is slew-saturated on every tracking update");
+            }
+            Assert.That(TickMath.Distance(
+                    unchecked(authority + 1u), saturated.LastIssuedTick),
+                Is.EqualTo(5),
+                "row 11's defect: the deficit is FROZEN — zero net convergence capacity");
+
+            // The paired sequence closes the same deficit at exactly 1 tick per call, then
+            // settles with slew 0 — the saturation signature dead.
+            ClientTickEstimator paired = New();
+            authority = 1000u;
+            paired.AdvanceOneTick();                             // pre-seed no-op
+            paired.EstimateSendTick(authority, 0d);
+            for (int i = 0; i < 5; i++)
+            {
+                // +3 per call: the paired sequence tracks up to 2/call (advance + slew), so
+                // this burst plants 1 tick of deficit per call — a +2 burst would be fully
+                // tracked and plant nothing.
+                authority += 3;
+                paired.AdvanceOneTick();
+                paired.EstimateSendTick(authority, 0d);
+            }
+            int deficit = TickMath.Distance(
+                unchecked(authority + 1u), paired.LastIssuedTick);
+            Assert.That(deficit, Is.EqualTo(5), "fixture: a 5-tick deficit exists to close");
+            for (int i = 0; i < 20; i++)
+            {
+                authority += 1;
+                paired.AdvanceOneTick();
+                paired.EstimateSendTick(authority, 0d);
+                int remaining = TickMath.Distance(
+                    unchecked(authority + 1u), paired.LastIssuedTick);
+                Assert.That(remaining, Is.EqualTo(Math.Max(0, deficit - 1 - i)),
+                    "the paired sequence closes the deficit at exactly 1 tick per call");
+            }
+            Assert.That(paired.LastSlewTicks, Is.Zero,
+                "steady state under the paired sequence is slew 0 — the saturation " +
+                "signature row 11 measured (slew +1 on 3,281/3,282 mints) is dead");
+
+            // The OVERSHOOT direction converges too: an estimate ABOVE the target closes at
+            // 1 net tick per call (advance +1, slew −1, target +1).
+            ClientTickEstimator overshoot = New();
+            overshoot.EstimateSendTick(2000u, 0d);               // seeded at 2001
+            uint low = 1990u;                                    // authority stepped DOWN 10
+            for (int i = 1; i <= 12; i++)
+            {
+                low += 1;
+                overshoot.AdvanceOneTick();
+                overshoot.EstimateSendTick(low, 0d);
+            }
+            Assert.That(TickMath.Distance(
+                    unchecked(low + 1u), overshoot.LastIssuedTick),
+                Is.LessThanOrEqualTo(0),
+                "an overshoot must not persist under the paired sequence");
+        }
     }
 }
