@@ -114,6 +114,10 @@ namespace Tarsiege.EditorBuild
         /// Sites stay flat. Buildings are seated on the terrain by SceneForge afterwards,
         /// and a plateau that undulates puts a base hall on a slope.
         /// </summary>
+        /// <summary>Crag-free half-width of the ski line, then a feather onto the walls.</summary>
+        const float ValleyProtectRadius = 110f;
+        const float ValleyProtectFeather = 190f;
+
         const float SiteProtectRadius = 190f;
         const float SiteProtectFeather = 90f;
 
@@ -411,18 +415,47 @@ namespace Tarsiege.EditorBuild
 
         // ------------------------------------------------------------------ helpers
 
-        /// <summary>1 away from bases, falling to 0 over the protected radius.</summary>
+        /// <summary>
+        /// 1 away from bases AND away from the ski line, falling to 0 over each protected
+        /// radius.
+        ///
+        /// <para>The valley term is new and it is load-bearing. Until now this file protected
+        /// the two base sites and <b>nothing else</b> — no valley, no route, no reference to
+        /// the polyline at all. That was survivable only by accident: the valley spine is
+        /// low-slope, so PaintSplats gave it ~zero rock share and a pass that scales linearly
+        /// with share therefore did nothing there.</para>
+        ///
+        /// <para>Central ridged hills break that accident. They put genuinely steep faces on
+        /// the valley walls, those faces paint rock, and rock displaces at
+        /// <see cref="LayerAmplitude"/> 62 — so without this guard the capping route acquires
+        /// crags with no falloff whatsoever. Two reasons that is unacceptable rather than
+        /// merely ugly: this heightmap IS the collider, and GroundProbe.SampleNormal averages
+        /// over a 0.7 m radius — narrower than the 2 m post spacing — so the single-post spikes
+        /// this pass creates by design are felt underfoot as catches, not smoothed away.</para>
+        ///
+        /// <para>Note HillMask's own valley exclusion does not help here: that gates the
+        /// heightmap term, not this displacement pass.</para>
+        /// </summary>
         static float SiteProtection(float wx, float wz, Vector2[] sites)
         {
-            if (sites == null) return 1f;
             var p = new Vector2(wx, wz);
             float weakest = 1f;
-            for (int i = 0; i < sites.Length; i++)
+            if (sites != null)
             {
-                float d = Vector2.Distance(p, sites[i]);
-                float t = Mathf.InverseLerp(SiteProtectRadius,
-                                            SiteProtectRadius + SiteProtectFeather, d);
-                weakest = Mathf.Min(weakest, t * t * (3f - 2f * t));
+                for (int i = 0; i < sites.Length; i++)
+                {
+                    float d = Vector2.Distance(p, sites[i]);
+                    float t = Mathf.InverseLerp(SiteProtectRadius,
+                                                SiteProtectRadius + SiteProtectFeather, d);
+                    weakest = Mathf.Min(weakest, t * t * (3f - 2f * t));
+                }
+            }
+            float dv = TerrainForge.DistanceToValley(wx, wz);
+            if (dv >= 0f)
+            {
+                float tv = Mathf.InverseLerp(ValleyProtectRadius,
+                                             ValleyProtectRadius + ValleyProtectFeather, dv);
+                weakest = Mathf.Min(weakest, tv * tv * (3f - 2f * tv));
             }
             return weakest;
         }

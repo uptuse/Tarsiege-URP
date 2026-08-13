@@ -430,6 +430,18 @@ namespace Tarsiege.EditorBuild
             _pathLen = _cumLen[_cumLen.Length - 1];
         }
 
+        /// <summary>
+        /// Distance in metres to the authored ski line, or -1 when the polyline has not been
+        /// initialised yet. Exists so <see cref="TerrainSurfaceForge"/> can keep crags off the
+        /// capping route — that pass had site protection and nothing else, and it scales
+        /// displacement linearly with rock share at LayerAmplitude 62.
+        /// </summary>
+        internal static float DistanceToValley(float x, float z)
+        {
+            if (_activeValleyPath == null || _activeValleyPath.Length < 2) return -1f;
+            return DistToValley(x, z, out _);
+        }
+
         /// <summary>Distance to the valley polyline + arc-length s of the closest point.</summary>
         static float DistToValley(float x, float z, out float s)
         {
@@ -587,9 +599,33 @@ namespace Tarsiege.EditorBuild
         /// </summary>
         // ------------------------------------------------------------------- skiable hills
 
-        /// <summary>Hill wavelengths (m) and amplitudes (m). A/lambda ~= 0.092 -> ~30 deg faces.</summary>
-        static readonly float[] HillLambda = { 320f, 178f };
-        static readonly float[] HillAmp = { 27f, 9f };
+        /// <summary>
+        /// Central hills are built out of the SAME part as the cliff behind both bases: a
+        /// 4-octave ridged multifractal. The rim is <c>Ridged(x, z, 2500f, _offsRidge) * 0.55</c>
+        /// — base scale 2500 m, amplitude 330 m, ratio A/lambda = 0.132 — and the reason it
+        /// reads as cliff rather than swell is that ridged crests hold a steep face where a
+        /// sine field only ever reaches its inflection.
+        ///
+        /// That ratio is not cosmetic, it is what clears two thresholds:
+        /// <list type="bullet">
+        /// <item>ThermalErosion's talus is 1.2 m over a 2 m post = <b>30.96 deg</b>, run 30
+        /// iterations. It slumps anything steeper toward itself.</item>
+        /// <item>PaintSplats starts rock weight at <b>33 deg</b> in a neutral province.</item>
+        /// </list>
+        /// The erosion threshold sits 2 deg BELOW the paint threshold, so a face has to be
+        /// steep enough to survive slumping and still land past 33 deg. The previous sine
+        /// field peaked at 36.4 deg with p90 at 28.4 — it lost that race, landed in the scree
+        /// band (25-40 deg) and read as scree. Matching the rim's ratio is what wins it.
+        /// </summary>
+        // Tuned against the slope histogram, not derived. The rim's A/lambda = 0.132 is the
+        // right ratio for a MOUNTAIN RANGE at 2500 m base scale, but Ridged() squares its
+        // output (line ~319: `sum += amp * r * r`), which pushes most of the field toward the
+        // troughs and leaves the crests sparse. At hill scale that costs a lot of average
+        // gradient: 800 m / 105 m moved the pump band only 17.1% -> 19.0%. Roughly double the
+        // ratio gets the median face, not just the crests, into the band.
+        const float HillBaseScale = 600f;
+        const float HillAmplitude = 0.26f;     // 156 m; A/lambda = 0.26
+        const int HillOctaves = 4;
 
         /// <summary>
         /// Own offset stream, deliberately NOT drawn from <see cref="InitNoise"/>. That
@@ -604,28 +640,20 @@ namespace Tarsiege.EditorBuild
         {
             if (_offsHills != null) return;
             var r = new System.Random(Seed ^ 0x5411);
-            _offsHills = new Vector2[HillLambda.Length];
+            _offsHills = new Vector2[HillOctaves];
             for (int i = 0; i < _offsHills.Length; i++)
                 _offsHills[i] = new Vector2(
                     (float)r.NextDouble() * 10000f, (float)r.NextDouble() * 10000f);
         }
 
-        /// <summary>Crossed sine ridges, in NORMALIZED height units.</summary>
+        /// <summary>
+        /// Ridged multifractal hills, in NORMALIZED height units. Same call the glacial rim
+        /// makes, at a hill's scale instead of a mountain range's.
+        /// </summary>
         static float HillField(float x, float z)
         {
             EnsureHillOffsets();
-            float sum = 0f;
-            for (int i = 0; i < HillLambda.Length; i++)
-            {
-                float k = 2f * Mathf.PI / HillLambda[i];
-                Vector2 o = _offsHills[i];
-                // Two perpendicular waves rotated off-axis so the result reads as hills rather
-                // than corduroy, and never aligns with the map edges.
-                float a = Mathf.Sin((x * 0.94f + z * 0.34f + o.x) * k);
-                float b = Mathf.Sin((z * 0.94f - x * 0.34f + o.y) * k * 0.83f);
-                sum += HillAmp[i] * (a * 0.62f + b * 0.62f + a * b * 0.24f);
-            }
-            return sum / Height;
+            return Ridged(x, z, HillBaseScale, _offsHills) * HillAmplitude;
         }
 
         /// <summary>
@@ -635,14 +663,22 @@ namespace Tarsiege.EditorBuild
         static float HillMask(float x, float z, float rimMask)
         {
             float dV = DistToValley(x, z, out _);
-            // Hold well clear of the valley shoulder so the capping route is untouched, then
-            // feather in. 260 m is the valley Gaussian's own sigma.
-            float valley = Smooth(300f, 300f + 320f, dV);
+            // Hills everywhere, but the trench FLOOR stays a clean fast run. Held off only the
+            // immediate floor now (was 300 m + a 320 m feather, which is what left the centre
+            // flat — the valley runs diagonally through it). The valley carve at the call site
+            // runs AFTER this, so the capping route survives as a trench cut through hill
+            // country rather than a trench through a plain.
+            float valley = Smooth(120f, 300f, dV);
             float dA = Vector2.Distance(new Vector2(x, z), SiteA);
             float dB = Vector2.Distance(new Vector2(x, z), SiteB);
             float site = Smooth(320f, 620f, Mathf.Min(dA, dB));
             // The rim is already steep ridged multifractal; adding hills there just makes noise.
-            float interior = 1f - rimMask;
+            // Widened from (1 - rimMask): at full strength hills only covered the r<1126 m disc,
+            // about 24% of the map, which capped how far the pump band could ever move. Hills
+            // now hold full strength out to r=1536 m and hand over to the rim by r=2048 m.
+            float rn = Mathf.Sqrt((x - Size * 0.5f) * (x - Size * 0.5f) +
+                                  (z - Size * 0.5f) * (z - Size * 0.5f)) / (Size * 0.5f);
+            float interior = 1f - Smooth(0.75f, 1.0f, rn);
             return valley * site * interior;
         }
 
