@@ -491,7 +491,18 @@ namespace Tarsiege.EditorBuild
                     // dominate every sightline and to make the new central hills read as a
                     // trough between them; lowering the rim closes that gap from the top while
                     // the hills close it from below.
-                    v += Ridged(x, z, 2500f, _offsRidge) * rimMask * 0.42f;
+                    //
+                    // RimGate cuts low passes through the wall at a few angles so the bowl is
+                    // enterable at ground level instead of only over the top.
+                    float rimGate = RimGate(x - half, z - half);
+                    v += Ridged(x, z, 2500f, _offsRidge) * rimMask * rimGate * 0.42f;
+                    // Shortening the ridge is not enough on its own: measured, it dropped the
+                    // crest only 10 m, because most of the height at the wall is the BASE field
+                    // (0.22 + 0.30*Fbm, i.e. 132-312 m) and the ridged term riding on top of it
+                    // is comparatively thin out there. So also cut a floor through the pass —
+                    // this is what turns "a slightly lower wall" into somewhere you can ski in.
+                    float gateOpen = (1f - rimGate) / Mathf.Max(1e-3f, RimPassDepth);
+                    v -= gateOpen * rimMask * RimPassCarve;
 
                     // Skiable hills. Placed AFTER the rim and BEFORE the valley carve so the
                     // trench still cuts down through them and the plateau clamp below still
@@ -630,7 +641,11 @@ namespace Tarsiege.EditorBuild
         const float HillBaseScale = 600f;
         // 0.26 -> 0.30 (156 m -> 180 m). More height in the middle, but the rim is now 252 m,
         // so the flanks still read as the taller ground the map is framed by.
-        const float HillAmplitude = 0.30f;
+        // 0.30 -> 0.36. Pulling the hills back to r=1126-1597 m so the bowl reads as a circle
+        // cost coverage, and the pump band fell 29.9% -> 22.2% with it. Amplitude buys it back
+        // inside the smaller footprint rather than spreading hills into the rim annulus again,
+        // which is the thing that blurred the wall in the first place.
+        const float HillAmplitude = 0.36f;
         // Slow amplitude modulation, so hill height varies across the middle instead of being
         // one uniform corrugation. Never reaches 0 — the floor keeps the low basins hilly
         // rather than flat, which is the thing being fixed in the first place.
@@ -683,6 +698,34 @@ namespace Tarsiege.EditorBuild
             return Ridged(x, z, HillBaseScale, _offsHills) * HillAmplitude * vary;
         }
 
+        // ------------------------------------------------------------------- rim passes
+
+        /// <summary>How many low passes are cut through the bowl wall.</summary>
+        const int RimPassCount = 4;
+        /// <summary>Radians. Offsets the passes so they do not land on the map axes.</summary>
+        const float RimPassPhase = 0.6f;
+        /// <summary>Angular half-width, as a cosine threshold. Larger = wider gate.</summary>
+        const float RimPassWidth = 0.30f;
+        /// <summary>Fraction of the ridged wall height removed at a gate centre.</summary>
+        const float RimPassDepth = 0.92f;
+        /// <summary>Normalized height carved out of the base field at a gate. 0.10 = 60 m.</summary>
+        const float RimPassCarve = 0.10f;
+
+        /// <summary>
+        /// Cuts <see cref="RimPassCount"/> low passes through the rim wall, evenly spaced by
+        /// angle. Without them the bowl is a closed ring: the only way in or out is over 252 m
+        /// of ridge, which forces every approach into a climb and makes the flanking canyons
+        /// dead ends. Returns 0..1 to multiply the rim amplitude by.
+        /// </summary>
+        static float RimGate(float dx, float dz)
+        {
+            float ang = Mathf.Atan2(dz, dx);
+            // cos(N*theta) peaks N times around the circle — one peak per pass.
+            float g = Mathf.Cos(ang * RimPassCount + RimPassPhase);
+            float open = Smooth(1f - RimPassWidth, 1f, g);
+            return 1f - open * RimPassDepth;
+        }
+
         /// <summary>
         /// Where hills are allowed: away from the ski line, away from both bases, and inside
         /// the rim. Returns 0..1.
@@ -699,13 +742,15 @@ namespace Tarsiege.EditorBuild
             float dA = Vector2.Distance(new Vector2(x, z), SiteA);
             float dB = Vector2.Distance(new Vector2(x, z), SiteB);
             float site = Smooth(320f, 620f, Mathf.Min(dA, dB));
-            // The rim is already steep ridged multifractal; adding hills there just makes noise.
-            // Widened from (1 - rimMask): at full strength hills only covered the r<1126 m disc,
-            // about 24% of the map, which capped how far the pump band could ever move. Hills
-            // now hold full strength out to r=1536 m and hand over to the rim by r=2048 m.
+            // Hills fade out BEFORE the rim wall starts, which is what makes the bowl read as a
+            // bowl. Overlapping them (hills held full strength to r=1536 m, rim rising from
+            // r=1126 m) filled the annulus and blurred the circular wall into general lumpy
+            // ground. Full strength to r=1126 m, gone by r=1597 m, leaves a clean ring of pure
+            // rim outside that — a circular wall around hilly country, rather than hills that
+            // happen to get taller toward the edge.
             float rn = Mathf.Sqrt((x - Size * 0.5f) * (x - Size * 0.5f) +
                                   (z - Size * 0.5f) * (z - Size * 0.5f)) / (Size * 0.5f);
-            float interior = 1f - Smooth(0.75f, 1.0f, rn);
+            float interior = 1f - Smooth(0.55f, 0.78f, rn);
             return valley * site * interior;
         }
 

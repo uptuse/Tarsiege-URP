@@ -52,7 +52,12 @@ namespace Tarsiege
         public bool driveExposure = true;
         [Tooltip("EV100 once the sun is above ~15 deg. 13.0 keeps shadow-side combat " +
                  "readable while preserving sunlit highlight headroom.")]
-        public float dayExposureEV = 13.0f;
+        // 13.0 -> 12.3, i.e. 0.7 stops brighter daylight. This does NOT weaken the fog: fog
+        // opacity comes from optical depth (mean free path), which is untouched — exposure
+        // lifts the fog and the terrain behind it together, so the contrast falloff with
+        // distance that reads as depth is preserved. What it does risk is clipping the sky,
+        // which is the thing to watch in the captures rather than the haze.
+        public float dayExposureEV = 12.3f;
         [Tooltip("EV100 at deep night (sun below -12 deg), moonlit levels.")]
         public float nightExposureEV = 4f;
 
