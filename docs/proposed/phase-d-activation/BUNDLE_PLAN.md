@@ -1431,12 +1431,17 @@ jitter-tracking as saturation):
 **Standing.** Row 13 (R7, frozen) refuted the symmetric observation deadband. Its fed stream
 was quiescent, but because its reference was `lastFed + 1` it could preserve the connection's
 seeded offset forever: lead p50 was +2 in 30/48 rows and those wrong-ahead modes produced
-14,614 `command_future` rejections (11 rows above the 0.5% gate). This is not evidence for a
-wider or persistence-tuned self-anchor; it is evidence that the filter needs an ABSOLUTE
-reference on every mint. R7 also measured the directionality needed to rule that reference:
-the five row-halves at lead p50 0 had zero `command_future`, zero `command_stale`, and delta
-p50 +7…+12, whereas +2 is the mode that crossed the future window. The acceptance hazard is
-therefore asymmetric. Ruling exercised under the user's standing in-chat delegation.
+14,614 `command_future` rejections (11 rows above the 0.5% gate). Instantaneous lead +2 accounts
+for 14,070/14,614 (96.3%) of those rejections; separately, the four row-halves at lead p50 0
+had zero `command_future`, zero `command_stale`, and delta p50 +7…+10. This is not evidence for
+a wider or persistence-tuned self-anchor; it is evidence that the filter needs an ABSOLUTE
+reference on every mint and that the acceptance hazard is asymmetric. Ruling exercised under
+the user's standing in-chat delegation.
+
+**Factual erratum, recorded after code began but before any R8 build/run:** ruling commit
+`d457b8b7` transcribed the R7 lead-0 count/range as five and +7…+12. The frozen R7 result is four
+and +7…+10; five is the distinct row-14 mechanism-replay count below. This corrects only the R7
+citation. The ruled algorithm and every H1/H2/H3 threshold are unchanged.
 
 **Pre-ruling mechanism replay — discrimination only, NOT R8 evidence.** Replaying R7's 48 raw
 `estimator_sample.observed` streams through the exact rule below and the existing paired
@@ -1485,7 +1490,7 @@ the run:
 - **H2 (smooth, admitted stamps):** every row serverskew off-mode <= 0.01, holds + skips <= 50,
   delta p50 in [+4, +14], `command_future` <= 0.5% of accepted, `command_stale` <= 0.5% of
   accepted, and zero command shutouts. The stale gate is explicit because row 14 permits the
-  safe-side lead-0 mode; the five R7 lead-0 rows are precedent, not a waiver.
+  safe-side lead-0 mode; the four R7 lead-0 rows are precedent, not a waiver.
 - **H3 (no behavioral regression):** attachment corrections <= 10 per condition; soft <=
   6.5/s per condition AND grid-total soft <= 12,618 (R5 grid total x 1.10, the same fixed
   ceiling row 13 failed); hard <= 60 per condition; `rollback_history_exhausted`
