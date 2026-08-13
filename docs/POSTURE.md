@@ -1,6 +1,6 @@
 # Posture — what is live right now
 
-Last-Reviewed: 2026-08-12 (D-3b row 6b landed AND measured — the absorbing-snap loop is dissolved)
+Last-Reviewed: 2026-08-12 (D-3b row 9 landed AND measured — the server half is characterized)
 
 Hand-written and deliberately short. This is the ONLY hand-maintained volatile file in the repo:
 it answers what is active, what is forbidden today, and what comes next. It states no background,
@@ -108,9 +108,20 @@ grace) and clean soft rates RISING to 4.5–7.4/s. clean-20 alone improved (hard
 the code is REVERTED; the pins and the mechanism ruling stand as knowledge. §15's H-soft is
 therefore INCOMPLETE: a second mechanism lives server-side (application-tick skew — the
 queue's due-now late application + fills — plus attach-edge phase sensitivity to one-tick
-input shifts). NEXT: successor recon must characterize the SERVER half before any new fix
-row; R3's caveat: its build was manage_build defaults, not PlayerBuilder pins (regression
-signal is RTT-structured, not build-shaped — recorded, not dismissed).
+input shifts). **ROW 9 LANDED AND MEASURED
+2026-08-12 — the server half is CHARACTERIZED** (plan §16; `MULTIPLAYER_D3_SERVER_RECON_RESULT.md`
+FROZEN; verdict `residue` exit 1, the refutations sharpening not dissolving; zero atoms trivially):
+R2 is phase-locked absolutely (48/48 rows, max off-mode 0.00031, margin p50 +3…+10 — the due-now
+seam is QUIESCENT in the standing tree, so R2's soft stream is the CLIENT cadence split, as §15
+attributed); in R3 thin arrival margin p50 ≤ +1 ⟺ phase oscillation EXACTLY (17/17 vs 0/31, zero
+overlap — 8b failed for a MARGIN reason, its per-run margins went bimodal); oscillation =
+hold(fill)/skip beats; storms need oscillation (14/14) but 3 oscillating rows storm ZERO with
+identical attach exposure — the second ingredient is client-side branch state, not instrumentable
+from current traces (an instrument question first, if a successor needs it). NEXT: the fix row
+needs its own ruling citing the recon result — a cadence fix must PRESERVE ARRIVAL HEADROOM, and
+any ingress-schedule change is §C16 surface-adjacent. R3's caveat: its build was manage_build
+defaults, not PlayerBuilder pins (regression signal is RTT-structured, not build-shaped —
+recorded, not dismissed).
 Known ambient hazards: this editor accumulates state (`timeScale` 0.02 found once, reset);
 `JetpackThrowIKDriver.cs:45`'s `timeScale = 0f` is now tracked and `#if UNITY_EDITOR`-gated
 (`12a1a06`) — cleared as a player-build hazard.

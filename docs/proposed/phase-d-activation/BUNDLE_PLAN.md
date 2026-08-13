@@ -1041,3 +1041,74 @@ attribution missed a second mechanism — the result reports it and row 8b does 
 budget.
 
 **Pre-declared atoms: 0.** Runtime + Networking only. Ledger row 8b carries the milestone.
+
+---
+
+## 16. ROW 9 RULING — 2026-08-12 — SERVER-HALF RECON: application-tick skew, characterized before any fix
+
+**Standing.** R3 (frozen) refuted row 8b and pre-declared its successor's first deliverable in §4.4:
+*"characterize the application-tick skew (stamp vs applied tick distribution, per condition, from
+existing traces …) and the attach-edge phase sensitivity, BEFORE any new fix is proposed."*
+POSTURE's NEXT restates it. Row 9 is that recon, RECON ONLY, opened under the user's standing
+continuation instruction — it exercises a mandate already frozen into R3, decides nothing new, and
+any FIX row remains gated on its own ruling (R3 §4.4's warning stands: an ingress-schedule change is
+§C16 surface-adjacent).
+
+**Disclosed recon (read-only, six runs probed across R2/R3 before this section was written —
+§14's precedent):** the join needed is not `command_accepted.delta` alone. The exact per-tick
+applied sequence is already delivered to the client at 60 Hz: `correction_received` carries
+`(tick, seq)` where `seq` is the sequence the applier ACTUALLY APPLIED at that authoritative tick
+(the M4 seam move, `NetworkPlayerOwnership.cs:1288-1310`, emitted `:1391/:1401`), and
+`command_sent` (`:490`) carries each sequence's client stamp tick. **applied-skew(T) = T −
+stamp(seq applied at T)**, computable per tick with zero unjoined events in every probed run.
+Findings the formal read must confirm or refute over ALL counted runs:
+
+- **R2 is PHASE-LOCKED everywhere probed.** clean-100-01: off-mode skew 0 of 3,289 ticks;
+  impaired-150-01/02: 0 of 3,287 / 3,272. The per-run mode (−20…−32) is the connection-time
+  tick-space bridge, constant within a run. Applied sequence advances by exactly 1 per tick.
+  The due-now seam (`SimCommandQueue.cs:377-443`: a due command applies at the CURRENT tick,
+  never its stamped one) is QUIESCENT in R2 because commands arrive EARLY — admission margin
+  `delta` p50 = +4 (clean-50-01: 3,226 of 3,278 at exactly +4).
+- **R3 storm runs OSCILLATE; R3 quiet runs are R2-indistinguishable — same build.** clean-50-01
+  (914 attachment corrections): 27% of ticks off-mode (dev −1: 64 / 0: 2,387 / +1: 821), applied-seq
+  steps 0 (hold) ×405 / 2 (skip) ×391 — hold/skip beats; admission delta −1/−2: **every command
+  arrived late, due-now application was in routine control.** clean-100-01 (0 attachment
+  corrections): phase-locked, delta +3…+5. impaired-100-01 (867 att): 1,292 ticks off-mode, same
+  hold/skip shape. The 8b mint change made the stamp's arrival margin bimodal per run; where the
+  margin went negative, the input phase oscillated and attach edges phase-flipped — the storm.
+
+**RULED — row 9 is a formal, planted-fixture characterization over ALL counted runs of BOTH
+matrices (R2 and R3, 24 runs each, calibration excluded), per client:**
+
+1. **`Tools/analyze-d3-serverskew.py`** — stdlib-only, JSON out with top-level `verdict`, exit
+   0/1/2, `--self-test` proving every verdict reachable in BOTH directions before the real read.
+   Per (run, client): applied-skew distribution (mode, off-mode fraction, deviation histogram),
+   applied-seq step decomposition (holds / skips / never-applied sequences), admission `delta`
+   distribution (p50, negative fraction) from `command_accepted` joined by cid, `command_missing`
+   fill counts by arm, attachment-correction count (`correction_applied` reason
+   `correction_attachment_threshold`, any blend), and the conditional attachment-correction rate
+   on off-phase vs in-phase ticks (reported, no threshold).
+2. **Pre-registered readings, fixed here before the full read:**
+   - **S1 (R2 baseline lock):** every counted R2 (run × client) has off-mode applied-skew
+     fraction ≤ 0.01 AND attachment-correction count ≤ 10. A counterexample means the oscillation
+     is not 8b-specific and the standing tree is already exposed — reported, not fixed.
+   - **S2 (oscillation ⇔ storm, run-level):** classify each R3 (run × client): STORM =
+     attachment corrections ≥ 100, QUIET = ≤ 10, GRAY otherwise (reported, refutes nothing, but
+     any GRAY is flagged). Every STORM has off-mode fraction ≥ 0.05; every QUIET ≤ 0.01.
+   - **S3 (admission-margin mechanism):** every R3 STORM (run × client) has admission `delta`
+     p50 ≤ 0; every R3 QUIET and every R2 (run × client) has `delta` p50 ≥ +1.
+   - All three hold ⇒ verdict **`characterized`**, exit 0: the server half is NAMED — due-now
+     application driven by negative stamp-arrival margin, phase oscillation as hold/skip beats,
+     attachment storms as its attach-edge expression. Any counterexample ⇒ verdict **`residue`**,
+     exit 1 — a measurement, not a failure to run. Missing inputs / zero events ⇒
+     `could-not-run`, exit 2 (a zero-event read is never a pass).
+3. **Deliverables:** the analyzer + self-test, `docs/MULTIPLAYER_D3_SERVER_RECON_RESULT.md`
+   (FROZEN on landing), ledger row 9 measured, POSTURE updated.
+4. **NOT in row 9, refused by pre-declaration:** any fix (the ingress schedule and the mint/ship
+   cadence both wait on a ruling that cites this result); any threshold, budget, or tuning move;
+   any Unity mutation (no editor, no lease, no rebuild); any matrix re-run; any edit to either
+   frozen R-doc. The R3 build-config caveat is carried, not resolved: row 9 reads existing
+   artifacts only.
+
+**Pre-declared atoms: 0.** `Tools/**` and `docs/**` only; the surface cannot move because nothing
+under `Assets/` is touched.
