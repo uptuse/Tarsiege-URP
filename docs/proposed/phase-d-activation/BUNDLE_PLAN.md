@@ -1664,7 +1664,8 @@ may establish that population.
   every decoded correction joins to a prior sent pair (sequence zero ordinary); no negative
   ordinal age; first-packet base shift 0; shared protocol v10 / `c84c03cf571ad49e`.
 - **P2 — progressing and smooth:** P increments outside `{0,1,2}` are zero; candidate stamp
-  increments are never negative or above 2; holds + skips <=50 in every row; and total
+  increments are never negative or above 2; the SUM of holds (step 0) + skips (step 2) is <=50
+  in every row; and total
   candidate non-unit increments are at most 10% of C0's total and strictly below C1's total.
   (`hold` = step 0; `skip` = step 2, one excess tick. Prefix stamps are excluded from the
   post-branch comparison equally for candidate and controls.)
@@ -1672,9 +1673,10 @@ may establish that population.
   in `[+4,+14]`; terminal future and stale eligibility are each <=0.5%; attempt-window future
   and stale eligibility counts divided by that row's actual accepted-command count are each
   <=0.5%. No value outside the inclusive `[-12,+12]` window is called accepted.
-- **P4 — controls discriminate:** C0 must reproduce the frozen-anchor defect (at least one row
-  above 50 non-unit increments), while the ruled candidate passes P2–P3. C1 is reported and
-  must be noisier than the candidate; it need not fail an absolute bar.
+- **P4 — controls discriminate:** over the identical post-branch population, C0 must reproduce
+  the frozen-anchor metadata exactly: 27,288 total non-unit increments and 81/96 rows above 50.
+  The ruled candidate must pass P2–P3. C1 is reported and must be noisier than the candidate;
+  it need not fail an absolute bar.
 - P1–P4 all hold => `characterized` (exit 0), authorizing a separately ruled implementation
   EXPERIMENT with a real matrix. Any failure => `residue` (exit 1), no runtime row. Missing
   inputs/events/rows or an incomplete attempt census => `could-not-run` (exit 2).
