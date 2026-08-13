@@ -281,97 +281,12 @@ namespace Tarsiege.Tests.Networking
                 "index is the ordering key");
         }
 
-        // Row 12's paired-call SITE pin lived here between its landing and its R6 refutation
-        // (2026-08-13, MULTIPLAYER_D3_ESTIMATOR_FIX_RESULT.md); row 13 (BUNDLE_PLAN §20)
-        // returns the paired call BEHIND the observation deadband, and the pins below hold
-        // both halves. The TYPE-level pin
+        // Rows 12 and 13 both carried paired-call SITE pins while their code was under
+        // measurement. R6 refuted the raw-observation form; R7 refuted the measured-width
+        // deadband because it could preserve a seeded offset indefinitely. The call-site code
+        // and its pins therefore revert together. The TYPE-level pin
         // (ClientTickEstimatorTests.ThePairedAdvanceThenEstimateSequenceConvergesADeficit…)
-        // stands throughout.
-
-        /// <summary>
-        /// Row 13 (BUNDLE_PLAN §20) — the deadband's algebra, driven with the MEASURED
-        /// process shape (R5/R6, ~39k mints: increments only {0, +1, +2}, every excursion
-        /// reverting on the next mint) and with the two planted real-shift shapes the healthy
-        /// data never contains. Under measured jitter the fed stream must be PERFECTLY
-        /// smooth — that is the whole row: a smooth fed stream is zero estimator slew is
-        /// zero stamp jitter, R6's defect dead by construction.
-        /// </summary>
-        [Test]
-        public void TheObservationDeadbandSmoothsMeasuredJitterAndPassesRealShifts()
-        {
-            // Measured healthy jitter: isolated 0 / +2 excursions, next-mint reversion.
-            var deadband = new Tarsiege.Networking.NetworkPlayerOwnership.ObservationDeadband();
-            // Increments: +1 +1 0 +2 +1 +2 0 +1 0 +2 +1 +1 +2 0 +1 +1 0 +2 +1 — every 0/+2
-            // excursion REVERTS (the measured property), so the cumulative raw-vs-nominal
-            // deviation stays in {−1, 0} throughout. An unreverted +2 would be a genuine
-            // 1-tick drift, which is the PLANTED shape below, not this fixture's.
-            uint[] raw =
-            {
-                1000, 1001, 1002, 1002, 1004, 1005, 1007, 1007, 1008, 1008,
-                1010, 1011, 1012, 1014, 1014, 1015, 1016, 1016, 1018, 1019,
-            };
-            uint fed = deadband.Feed(raw[0]);
-            Assert.That(fed, Is.EqualTo(1000u), "the first observation seeds");
-            for (int i = 1; i < raw.Length; i++)
-            {
-                uint previous = fed;
-                fed = deadband.Feed(raw[i]);
-                Assert.That(fed, Is.EqualTo(unchecked(previous + 1u)),
-                    "under the measured jitter process the fed stream is PERFECTLY smooth " +
-                    "(+1 per mint) — mint " + i + " fed " + fed);
-            }
-
-            // A planted 3-tick step (a discontinuity ≥ the deadband) passes through raw at
-            // the very next mint.
-            var step = new Tarsiege.Networking.NetworkPlayerOwnership.ObservationDeadband();
-            step.Feed(2000u);
-            step.Feed(2001u);
-            Assert.That(step.Feed(2005u), Is.EqualTo(2005u),
-                "a 3-tick step is a real shift and must pass through raw immediately");
-
-            // A planted monotone drift (persistent +2/mint) passes through within 2 mints:
-            // the first +2 smooths (cumulative +1), the second reaches the ±2 band.
-            var drift = new Tarsiege.Networking.NetworkPlayerOwnership.ObservationDeadband();
-            drift.Feed(3000u);
-            uint d1 = drift.Feed(3002u);
-            Assert.That(d1, Is.EqualTo(3001u), "one +2 excursion alone is measured jitter");
-            uint d2 = drift.Feed(3004u);
-            Assert.That(d2, Is.EqualTo(3004u),
-                "persistent drift reaches the ±2 cumulative band on the second mint and " +
-                "passes through — the estimator's own slew ramps it from here");
-        }
-
-        /// <summary>
-        /// Row 13's site pin: the mint site feeds the DEADBANDED observation to the paired
-        /// sequence — exactly one <c>AdvanceOneTick</c>, before <c>EstimateSendTick</c>, and
-        /// the estimate consumes <c>fed</c>, never the raw observation (feeding raw is row
-        /// 12's refuted shape back again).
-        /// </summary>
-        [Test]
-        public void TheMintSiteFeedsTheDeadbandedObservationToThePairedSequence()
-        {
-            string source = File.ReadAllText(Path.Combine(
-                RepoRoot, "Assets/Scripts/Networking/Players/NetworkPlayerOwnership.cs"));
-
-            Assert.That(CountOccurrences(source, "AdvanceOneTick()"), Is.EqualTo(1),
-                "exactly one AdvanceOneTick call site — zero is D-11b's saturation, two is " +
-                "a double advance per mint");
-
-            int mint = source.IndexOf("uint NextCommandTick()", StringComparison.Ordinal);
-            Assert.That(mint, Is.GreaterThan(0), "the mint site moved — re-pin");
-            int feed = source.IndexOf("_observationDeadband.Feed(observed)",
-                StringComparison.Ordinal);
-            int advance = source.IndexOf("AdvanceOneTick()", StringComparison.Ordinal);
-            int estimate = source.IndexOf("EstimateSendTick(fed", StringComparison.Ordinal);
-            Assert.That(feed, Is.GreaterThan(mint), "the deadband feeds inside the mint site");
-            Assert.That(advance, Is.GreaterThan(feed),
-                "the paired call runs on the fed stream's mint");
-            Assert.That(estimate, Is.GreaterThan(advance),
-                "AdvanceOneTick before EstimateSendTick, and the estimate consumes `fed` — " +
-                "raw observation into the estimator is row 12's refuted shape");
-            Assert.That(source.Contains("EstimateSendTick(observed"), Is.False,
-                "no call path may feed the RAW observation to the estimator");
-        }
+        // deliberately STAYS: it documents an unchanged estimator capability and D-11b.
 
         static int CountOccurrences(string haystack, string needle)
         {

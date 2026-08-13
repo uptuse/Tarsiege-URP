@@ -153,13 +153,15 @@ Networking) feeds the paired `AdvanceOneTick`+`EstimateSendTick(fed)`; three pin
 the measured-process fixture + planted step/drift; EditMode 837/793/43/1 reddiff SAME (the +1
 red is the TERRAIN-LOOK lane's own: untracked TerrainLookTests + code-default 2400 vs forged
 asset 1400 — blessed with root cause, owner terrain-look); zero atoms (fingerprint editor-free).
-**MEASUREMENT HALF OPEN — G1/G2/G3 pre-registered in §20, refusal = revert**: PlayMode
-validation + PlayerBuilder rebuild + matrix R7 → `MULTIPLAYER_D3_DEADBAND_RESULT.md`. BLOCKED
-2026-08-13 ~08:15Z: the `claude-terrain-look` session took the lease and opened its own editor
-mid-session (two editors briefly raced — the multiplayer session's editor was TERMinated in
-favour of the lease holder; disclosed in the row-13 commit). Resume when the lease frees:
-PlayMode + reddiff → batch `PlayerBuilder.BuildMacClient` → `d3-prediction-matrix.sh --out
-Artifacts/d-3-prediction-matrix-r7` → score §20's G-readings → freeze the result doc either way.
+**ROW 13 MEASURED, REFUTED, AND REVERTED 2026-08-13** (`MULTIPLAYER_D3_DEADBAND_RESULT.md`
+FROZEN; R7 27/27 collected; zero atoms held): the deadband made stamps quiescent but could lock
+the connection's seeded offset indefinitely — lead p50 +1 only 14/48 rows (+2 in 30, 0 in 4).
+G2 future admission failed in 11 rows (14,614 `command_future`, worst 100.15% of accepted),
+while quiet server-skew readings and zero shutouts showed packet-history redundancy masking the
+wrong smooth offset. G3 grid soft total 13,300 > 12,618. The §20 refusal executed: filter + paired
+call + site/unit pins reverted; the type-level estimator capability pin stays. **SUCCESSOR
+CONSTRAINT:** establish an absolute authority reference without turning one-tick observation
+noise into stamp noise; another self-anchored fed stream is forbidden by R7.
 Known ambient hazards: this editor accumulates state (`timeScale` 0.02 found once, reset);
 `JetpackThrowIKDriver.cs:45`'s `timeScale = 0f` is now tracked and `#if UNITY_EDITOR`-gated
 (`12a1a06`) — cleared as a player-build hazard.
