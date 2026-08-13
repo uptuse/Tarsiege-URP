@@ -201,6 +201,10 @@ ring, next-mint correction activation, receipt age, row13 width-2 boundary filte
 land only as an experiment. R5/R8 are training, never validation. Fresh PlayerBuilder R9 must
 pass admitted/smooth stamps, H3, attribution, surface and tests; any failure reverts row17 alone
 without tuning. The clean <=2.0/s + bias<.3 target remains on the later cadence re-attempt.
+**ROW 17 CODE LANDED 2026-08-13** (`2b60545`, R9 next): pure 128-entry Networking projector,
+receipt activation/age, width-2 filter, paired h6, row11 pre-anchor fallback, explicit lifecycle
+reset. Focused pins 11/11; compile/console clean; editor gates green; EditMode 846 with inherited
+red set, PlayMode 95/89/6/0 SAME; protocol v10 / `c84c03cf571ad49e` / golden `44dc…` unchanged.
 Known ambient hazards: this editor accumulates state (`timeScale` 0.02 found once, reset);
 `JetpackThrowIKDriver.cs:45`'s `timeScale = 0f` is now tracked and `#if UNITY_EDITOR`-gated
 (`12a1a06`) — cleared as a player-build hazard.
