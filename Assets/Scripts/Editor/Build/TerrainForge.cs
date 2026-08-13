@@ -195,6 +195,7 @@ namespace Tarsiege.EditorBuild
         // silently regenerates the whole 4 km map.
         static Vector2[] _offsMain, _offsWarpX, _offsWarpY, _offsRidge, _offsSplat;
         static Vector2[] _offsProvince;
+        static Vector2[] _offsDetail; // grass clumping; drawn LAST, see the note above
         static float[] _cumLen; static float _pathLen;
         static Vector2[] _activeValleyPath = ValleyPath;
 
@@ -291,7 +292,8 @@ namespace Tarsiege.EditorBuild
             _offsWarpY = Offsets(3);
             _offsRidge = Offsets(4);
             _offsSplat = Offsets(2);
-            _offsProvince = Offsets(2); // last: see the APPEND ONLY note on the fields
+            _offsProvince = Offsets(2);
+            _offsDetail = Offsets(3); // last: see the APPEND ONLY note on the fields
         }
 
         static float Fbm(float x, float z, float baseScale, Vector2[] offs)
@@ -1408,14 +1410,185 @@ namespace Tarsiege.EditorBuild
 
         // ---------------------------------------------------------------- details
 
+        // 4 m detail cells: 1:1 with the alphamap, so a cell reads its own splat weights
+        // with no resampling. 32 posts per patch = 32x32 patches over the 4 km map.
+        const int DRes = ARes;
+        const int DResPerPatch = 32;
         /// <summary>
-        /// Geometry grass is deliberately disabled. The far-field terrain layers carry
-        /// the meadow look without the high instance count and card-artifact cost.
+        /// Instances in a fully-closed clump core. 8 tufts of ~1.3 m across a 16 m2 cell is
+        /// ~53% ground coverage in the cores against ~23% on average — dense enough to read
+        /// as a clump, open enough that the mineral soil still shows through.
+        /// </summary>
+        const int MaxPerCell = 8;
+
+        /// <summary>
+        /// Paints the geometry grass layers.
+        ///
+        /// The previous attempt at this was removed because "the hillsides read as a
+        /// rash" — small, uniform, evenly spread. That is a PLACEMENT failure, so the
+        /// whole design here is about placement: two noise scales multiply, and the
+        /// combined field is thresholded hard enough that a real fraction of the map
+        /// gets exactly zero instances. Bare mineral soil between clumps is the look;
+        /// continuous cover at any density is the failure mode.
+        ///
+        /// Three prototypes, an ecological hierarchy rather than a random mix:
+        /// dry straw dominates the uplands, green concentrates along the moist valley
+        /// belt, and a sparse oversized ring carries a silhouette past the point where
+        /// the dense layers stop resolving.
         /// </summary>
         static void PaintDetails(TerrainData td, float[,,] splat)
         {
-            td.detailPrototypes = Array.Empty<DetailPrototype>();
-            Forge.Ok(TerrainPath + " (geometry grass disabled; material meadow retained)");
+            const string dir = "Assets/Prefabs/Detail/";
+            var dryPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(dir + "DryTuft.prefab");
+            var greenPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(dir + "GrassTuft.prefab");
+            var farPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(dir + "FarTuft.prefab");
+            if (dryPrefab == null || greenPrefab == null || farPrefab == null)
+            {
+                // Degrade, never throw: a missing prototype must not take the chain down.
+                td.detailPrototypes = Array.Empty<DetailPrototype>();
+                Debug.LogWarning("[Forge] Detail prototype prefabs missing from " + dir +
+                                 " — run ForgeGrass. Terrain painted without geometry grass.");
+                Forge.Ok(TerrainPath + " (no detail prototypes)");
+                return;
+            }
+
+            // Height/width are SCALE FACTORS on the prototype mesh, which GrassForge
+            // builds 1.08 m tall x 1.3 m wide. 0.79-1.57 lands 0.85-1.70 m: tall enough
+            // to break the ground plane at eye height, which is the half of "tall,
+            // clumped, dry" that placement alone cannot deliver.
+            DetailPrototype Proto(GameObject go, float minH, float maxH, float minW, float maxW,
+                                  float spread, int seed) => new DetailPrototype
+            {
+                prototype = go,
+                usePrototypeMesh = true,
+                renderMode = DetailRenderMode.VertexLit, // required by useInstancing
+                useInstancing = true,                    // materials carry the palette
+                minHeight = minH,
+                maxHeight = maxH,
+                minWidth = minW,
+                maxWidth = maxW,
+                noiseSpread = spread,
+                noiseSeed = seed,
+                holeEdgePadding = 0f,
+            };
+
+            // MUST be set explicitly. Unity 6 creates TerrainData in CoverageMode, where a
+            // detail-map entry is a coverage PERCENTAGE (of targetCoverage, 0-255) and
+            // Unity derives the instance count from the mesh footprint. Every density
+            // number below is calibrated in instances-per-cell, so inheriting the default
+            // silently reinterpreted "7" as ~3% coverage. Setting the mode also makes the
+            // forge immune to the default changing again.
+            td.SetDetailScatterMode(DetailScatterMode.InstanceCountMode);
+            td.detailPrototypes = new[]
+            {
+                Proto(dryPrefab, 0.79f, 1.57f, 0.82f, 1.42f, 0.34f, Seed + 1),
+                Proto(greenPrefab, 0.72f, 1.34f, 0.78f, 1.28f, 0.31f, Seed + 2),
+                // Far ring: oversized and sparse. Reads as a silhouette, not as cover.
+                Proto(farPrefab, 1.48f, 2.20f, 1.35f, 1.95f, 0.55f, Seed + 3),
+            };
+            td.SetDetailResolution(DRes, DResPerPatch);
+
+            var dryMap = new int[DRes, DRes];
+            var greenMap = new int[DRes, DRes];
+            var farMap = new int[DRes, DRes];
+
+            long totalDry = 0, totalGreen = 0, totalFar = 0;
+            int cellsWithGrass = 0;
+
+            for (int dy = 0; dy < DRes; dy++)
+            {
+                float nz = (dy + 0.5f) / DRes;
+                float z = nz * Size;
+                for (int dx = 0; dx < DRes; dx++)
+                {
+                    float nx = (dx + 0.5f) / DRes;
+                    float x = nx * Size;
+
+                    float baseCover = splat[dy, dx, 0];
+                    float rock = splat[dy, dx, 2];
+                    float scree = splat[dy, dx, 3];
+                    float slope = td.GetSteepness(nx, nz);
+
+                    // Vegetation only where the splat already says vegetation. This is
+                    // what keeps grass and ground agreeing instead of grass floating over
+                    // a painted cliff.
+                    float cover = Smooth(0.30f, 0.62f, baseCover);
+                    cover *= 1f - Smooth(30f, 42f, slope);     // off the cliff faces
+                    cover *= 1f - Smooth(0.30f, 0.55f, rock + scree);
+                    if (cover <= 0f) continue;
+
+                    // Two scales, and ONLY the small one is allowed to reach zero. That
+                    // asymmetry is the whole design: gaps must live at clump scale (bare
+                    // dirt between tufts, ~26 m) and not at field scale, because a 190 m
+                    // noise that gates to zero carves bare holes bigger than the draw
+                    // distance. Measured when it did: the primary_route viewpoint had
+                    // ZERO instances within 40 m and the first grass 100 m out, which
+                    // reads as "occasional grass in the distance", not as a meadow. The
+                    // macro term therefore only modulates 0.45-1.0 — it still says where
+                    // the grass is richer, it just cannot empty a whole hillside.
+                    //
+                    // The ramp widths are MEASURED, not guessed. A first pass with wide
+                    // ramps (0.44-0.72 / 0.38-0.70) left 82.7% of the map bare; solving
+                    // the observed mean instance count back through StochasticRound (which
+                    // preserves the mean exactly) put this 3-octave Fbm at sigma ~0.06
+                    // about a mean of 0.5 — far tighter than a wide ramp assumes, so most
+                    // of the map sat in the ramp's dead zone. Ramps ~2 sigma wide and
+                    // centred just below the mean are what keep the clump term BIMODAL:
+                    // dense cores next to real gaps, little in between. Uniformity is the
+                    // rash; local variance is the meadow.
+                    float macro = Fbm(x + 311f, z - 173f, 190f, _offsDetail);
+                    float clump = Fbm(x, z, 26f, _offsDetail);
+                    float field = Mathf.Lerp(0.45f, 1f, Smooth(0.42f, 0.58f, macro))
+                                * Smooth(0.40f, 0.56f, clump);
+                    if (field <= 0f) continue;
+
+                    int n = StochasticRound(cover * field * MaxPerCell, Hash01(dx, dy, 41));
+                    if (n <= 0) continue;
+
+                    // Ecological split: the valley belt is the moist ground, so green
+                    // gathers there and the uplands stay straw. Same moisture field the
+                    // splat's own dry/wet term uses, so the two agree — but gated on the
+                    // dry-soil weight as well, because valley distance alone put green
+                    // tufts on bare mineral aprons that the splat had already called dry.
+                    // Grass should match the ground it stands in, not just its map region.
+                    float drySoil = splat[dy, dx, 1];
+                    float moist = 1f - Smooth(180f, 760f, DistToValley(x, z, out _));
+                    float greenShare = (0.12f + 0.58f * moist) * (1f - Smooth(0.25f, 0.65f, drySoil));
+                    int nGreen = StochasticRound(n * Mathf.Clamp01(greenShare),
+                                                 Hash01(dx, dy, 43));
+                    int nDry = n - nGreen;
+
+                    // The far ring keys off the macro field ONLY, so its gaps do not
+                    // coincide with the dense layers' gaps. Its own ramp sits above the
+                    // mean so it stays a sparse silhouette rather than a second cover
+                    // layer — but not so far above that it vanishes (0.52-0.84 measured
+                    // out at a 0.03 mean, i.e. invisible).
+                    int nFar = StochasticRound(cover * Smooth(0.50f, 0.66f, macro) * 2.2f,
+                                               Hash01(dx, dy, 47));
+
+                    dryMap[dy, dx] = nDry;
+                    greenMap[dy, dx] = nGreen;
+                    farMap[dy, dx] = nFar;
+                    totalDry += nDry; totalGreen += nGreen; totalFar += nFar;
+                    if (nDry + nGreen + nFar > 0) cellsWithGrass++;
+                }
+            }
+
+            td.SetDetailLayer(0, 0, 0, dryMap);
+            td.SetDetailLayer(0, 0, 1, greenMap);
+            td.SetDetailLayer(0, 0, 2, farMap);
+
+            // Coverage is the number that decides rash-vs-meadow, so it is logged rather
+            // than eyeballed. Bare fraction well under ~50% means the threshold is too
+            // soft and the gaps have closed up.
+            double cells = (double)DRes * DRes;
+            Debug.Log(string.Format(
+                "[Forge] Grass detail: {0:N0} dry + {1:N0} green + {2:N0} far instances over " +
+                "{3:N0} cells ({4:P1} of the map carries grass, {5:P1} bare).",
+                totalDry, totalGreen, totalFar, cellsWithGrass,
+                cellsWithGrass / cells, 1.0 - cellsWithGrass / cells));
+            Forge.Ok(TerrainPath + " (3 detail layers, " +
+                     (totalDry + totalGreen + totalFar).ToString("N0") + " instances)");
         }
 
         // ----------------------------------------------------------------- scatter

@@ -1270,14 +1270,14 @@ namespace Tarsiege.EditorBuild
             _terrain.drawInstanced = true;
             _terrain.allowAutoConnect = true;
             // Instanced mesh-grass detail layers (painted by TerrainForge).
-            // 380 m: the culling edge subtends ~1.3 px per tuft. Geometry grass is
-            // currently disabled by TerrainForge; keep this bounded if that art-direction
-            // decision is ever reopened. Fog distance belongs to ArtDirectionProfile.
-            // ski speed (B3 grass fix; instance cost compensated by the TerrainForge
-            // density retune + bigger GrassForge tufts). Fallback if the bookmark
-            // stopwatch shows regression: 320 m + detailObjectDensity 0.85.
-            _terrain.detailObjectDistance = 0f;
-            _terrain.detailObjectDensity = 0f;
+            // These are the AUTHORED scene values, and they govern editor captures and
+            // the smoke gate. At runtime VisualQualityProfile.Apply overwrites both per
+            // tier (Performance 0, High 120 m / 0.35, Showcase 450 m / 1.0), so this
+            // number is what bookmark screenshots judge, not what ships to a player.
+            // 300 m keeps the culling edge behind the fog rolloff at the 0.85-1.7 m tuft
+            // size. Fog distance itself belongs to ArtDirectionProfile.
+            _terrain.detailObjectDistance = 300f;
+            _terrain.detailObjectDensity = 1f;
 
             try
             {

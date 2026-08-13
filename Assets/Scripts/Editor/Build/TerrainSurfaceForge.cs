@@ -326,10 +326,9 @@ namespace Tarsiege.EditorBuild
 
         /// <summary>
         /// Nudges the splat so green layers gather where the surface is concave and
-        /// bare/rock layers hold the convex ridges. This is how "grass in the crevices"
-        /// is expressed here: geometry grass is disabled in this project (PaintDetails
-        /// clears detailPrototypes and keeps a material meadow), so there are no detail
-        /// instances to bias — doing it in the splat gets the same read for free.
+        /// bare/rock layers hold the convex ridges. Doing it in the splat also steers the
+        /// geometry grass for free: PaintDetails gates instance density on the base-cover
+        /// weight this biases, so tufts follow the hollows without a second cavity pass.
         /// </summary>
         internal static void BiasSplat(float[,,] splat, float[,] cavity, int hres)
         {

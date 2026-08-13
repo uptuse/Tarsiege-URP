@@ -20,29 +20,62 @@ namespace Tarsiege.EditorBuild
 
         internal static void Run()
         {
-            // Colors are matched to the terrain grass diffuses (forrest_ground_01
-            // avg sRGB ~(0.57,0.53,0.37), aerial_grass_rock ~(0.45,0.38,0.14)):
-            // dark blade bases read as a speckle carpet from elevated cameras, so
-            // keep base->tip value contrast low and the mean near the splat olive.
-            // One green palette only: variation comes from the per-blade value spread
-            // and terrain placement, not a contrasting straw detail layer.
+            // The constraint that produced the old green-only palette was a VALUE
+            // constraint, not a hue one: dark blade bases read as a speckle carpet from
+            // elevated cameras, so base->tip value contrast stays low and the mean stays
+            // near the splat it grows out of. A straw palette obeys that same rule, so
+            // the "no contrasting straw layer" restriction it was written as does not
+            // follow. Dry is now the DOMINANT read (TerrainForge paints green only along
+            // the moist valley belt), which is what puts bare mineral soil between clumps
+            // instead of a continuous lawn.
+            //
+            // SATURATION IS PINNED TO THE TERRAIN, and this was measured the hard way.
+            // The received advice — author hotter and let LUT_L2_broadside's 0.68
+            // desaturation pull it back — does NOT survive the render: a first pass built
+            // that way landed tip albedo at saturation 0.84 (green) and 0.79 (dry) against
+            // terrain remaps of 0.25 (rocky_terrain_02) and 0.24 (dirt_floor), i.e. over
+            // 3x the ground it grows out of, and read as fluorescent plastic. The grade
+            // compresses far less than that headroom assumes. Author AT the target.
+            //
+            // VALUE is pinned the same way, and also measured. BuildTuftMesh forces every
+            // blade normal to +Y, which is right on flat ground and WRONG on a hillside:
+            // the tuft takes full overhead sun while the slope under it does not, so grass
+            // out-lights its own ground the steeper the terrain gets. Measured on the
+            // vista plate (elevated camera, grazing hillside — the worst case): grass at
+            // terrain value made the dense region 68.2% brighter than the same region
+            // before grass, against +0.1% on a no-grass control region in the same frame.
+            // Scaling authored value to 0.65x brings that to roughly +28%, which reads as
+            // dry grass catching the light rather than as glowing plastic. The remaining
+            // excess is the +Y normal and cannot be tuned out from the palette alone.
+            // Colour lives in the texture; both materials tint neutral white.
             BakeBladeTexture("grass_blades", 11,
-                baseCol: new Color(0.18f, 0.34f, 0.08f),
-                tipCol: new Color(0.30f, 0.54f, 0.14f),
-                tipYellow: new Color(0.38f, 0.62f, 0.18f));
+                baseCol: new Color(0.16f, 0.18f, 0.10f),
+                tipCol: new Color(0.31f, 0.35f, 0.23f),
+                tipYellow: new Color(0.36f, 0.38f, 0.25f));
+            // Straw. Anchored to dirt_floor's remap (0.55,0.49,0.42) the way the green is
+            // anchored to rocky_terrain_02's (0.66,0.72,0.54); same low base->tip spread.
+            // Allowed marginally more saturation than the ground — dead grass is the one
+            // thing out here that legitimately carries a warm cast.
+            BakeBladeTexture("grass_dry", 17,
+                baseCol: new Color(0.18f, 0.16f, 0.10f),
+                tipCol: new Color(0.38f, 0.33f, 0.23f),
+                tipYellow: new Color(0.43f, 0.38f, 0.25f));
 
             Mesh tuftMesh = BuildTuftMesh("grass_tuft", 31);
             Forge.CreateAsset(tuftMesh, "Assets/Meshes/grass_tuft.asset");
             tuftMesh = AssetDatabase.LoadAssetAtPath<Mesh>("Assets/Meshes/grass_tuft.asset");
 
             Material green = CreateGrassMaterial("M_GrassBlades", TexDir + "grass_blades.png",
-                new Color(0.74f, 0.96f, 0.58f)); // green, but still anchored to the olive terrain
+                Color.white);
+            Material dry = CreateGrassMaterial("M_GrassDry", TexDir + "grass_dry.png",
+                Color.white);
 
             CreatePrototypePrefab("GrassTuft", tuftMesh, green);
-            // Optional far-ring prototype (B3 grass fix): same mesh + green material;
-            // TerrainForge may paint it sparse-large (1.8-2.4 w, clamp 2) so a low-
-            // frequency silhouette carries past where the dense-small layer fades.
-            CreatePrototypePrefab("FarTuft", tuftMesh, green);
+            CreatePrototypePrefab("DryTuft", tuftMesh, dry);
+            // Far-ring prototype: same mesh, dry material because dry is the dominant
+            // read. TerrainForge paints it sparse-large so a low-frequency silhouette
+            // carries past where the dense-small layers fade.
+            CreatePrototypePrefab("FarTuft", tuftMesh, dry);
         }
 
         // ---------------------------------------------------------------- texture

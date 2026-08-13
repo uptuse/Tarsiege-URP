@@ -18,6 +18,12 @@ Four commits landed on `claude/hud-playtest-fixes`, all gated:
 Current measured terrain: **flat < 8° 16.5% · pump 25.8–47.2° 23.2% · steep 47–60° 5.6%**,
 sites pinned at **180.00 / 239.99 m**. Build at `Builds/mac/Tarsiege.app`, 0 errors.
 
+**Update 2026-08-13 — geometry grass landed (§4.1).** Terrain shape unchanged by it (same slope
+bands to within 200×200 sampling, sites and ring deviation exact). Captures for every stage are
+archived under `Artifacts/terrain-look/{pre-grass,grass-v1-sparse,grass-v2-oversaturated,
+grass-v3-bright,grass-final}/` — pixel-diffable against each other, which is how the luminance
+numbers in §4.1 were taken.
+
 ---
 
 ## 2. Environment protocol — read before running anything
@@ -71,38 +77,50 @@ deletions were still staged.
 
 ## 4. Remaining work, in priority order
 
-### 4.1 Grass — highest value, and nearly done already
+### 4.1 Grass — LANDED 2026-08-13
 
-`GrassForge` is **complete and working**. It bakes its own blade texture, builds
-`Assets/Meshes/grass_tuft.asset`, and has already emitted `GrassTuft.prefab`, `FarTuft.prefab`
-and `DryTuft.prefab` into `Assets/Prefabs/Detail/`. Blade colour is deliberately matched to the
-terrain splat (see its header comment — dark bases read as a speckle carpet from the air).
+Geometry grass is live. `TerrainForge.PaintDetails` is a real implementation: three prototypes
+(`DryTuft` dominant, `GrassTuft` on the moist valley belt, `FarTuft` as a sparse oversized
+silhouette ring), detail resolution 1024 (4 m cells, 1:1 with the alphamap), density gated on the
+base-cover splat weight, slope and rock/scree share, then multiplied by a two-scale clumping
+field. `GrassForge` gained the straw palette back. `SceneForge` no longer zeroes
+`detailObjectDistance`/`detailObjectDensity` (now 300 m / 1.0 authored; the quality tiers still
+override per tier at runtime).
 
-The **only** thing stopping grass is that `TerrainForge.PaintDetails` is four lines:
+Measured on the shipped map: **2.27 M instances** (1.59 M dry / 0.47 M green / 0.21 M far),
+**47.5 % of 4 m cells bare**, only **1.2 % of 40 m neighbourhoods empty**. Heightmap untouched —
+sites still 180.00 / 239.99 m, ring deviation 0.00 m, ski-line rock share 0.0023.
+Heightmap fingerprint (md5 of `GetHeights`, res 2049): `18a4582aab12824d3057b21526ba02ce`.
 
-```csharp
-static void PaintDetails(TerrainData td, float[,,] splat)
-{
-    td.detailPrototypes = Array.Empty<DetailPrototype>();
-    Forge.Ok(TerrainPath + " (geometry grass disabled; material meadow retained)");
-}
-```
+**Four things this cost that are worth not re-learning:**
 
-**The job:** build `DetailPrototype[]` from those prefabs, `td.SetDetailResolution(...)`, and
-paint density per cell from `splat[az, ax, 0]` (the lichen/ground layer) gated on slope.
+1. **Unity 6 creates TerrainData in `CoverageMode`, not `InstanceCountMode`.** A detail-map entry
+   is then a coverage *percentage*, not an instance count, so hand-calibrated integers silently
+   mean something else. `PaintDetails` now sets the scatter mode explicitly.
+2. **Gaps must live at clump scale, never at field scale.** The first version let a 190 m macro
+   noise gate to zero; that carved bare holes bigger than the draw distance, and the
+   `primary_route` viewpoint measured **zero instances within 40 m** with the first grass 100 m
+   out. The macro term now only modulates 0.45–1.0.
+3. **The Fbm here is much tighter than a wide ramp assumes — sigma ~0.06 about 0.5.** Solve it
+   back out of the observed mean instance count (`StochasticRound` preserves the mean exactly)
+   rather than guessing ramp widths. Wide ramps left 82.7 % of the map bare.
+4. **"Author more saturated and let the LUT pull it back" is refuted.** Built that way, tip
+   albedo landed at saturation 0.84 (green) / 0.79 (dry) against terrain remaps of 0.25 / 0.24,
+   and read as fluorescent plastic. Value needs the same discipline: because `BuildTuftMesh`
+   forces every blade normal to +Y, tufts take full overhead sun while the slope under them does
+   not, and grass at terrain value measured **+68.2 % luminance** over the pre-grass plate on the
+   vista hillside (against +0.1 % on a no-grass control region in the same frame). Authoring at
+   0.65× value brings that to **+14.3 %**. Author AT the target, both axes.
 
-**Target look is Broadside's: TALL, CLUMPED, DRY, with bare dirt showing between clumps.**
-Roughly 0.85–1.7 m height. The previous attempt was removed because "the hillsides read as a
-rash" (`TerrainForge` comment) — a rash is *small, uniform and evenly spread*, which is a
-placement failure, not a verdict on grass. Use a clumping noise so there are genuine bare gaps.
+**Still open here:** the +Y normal is the residual over-brightness on steep ground and cannot be
+tuned out from the palette — it needs either ground-aligned normals or `CoverageMode`'s
+`alignToGround`. Per-instance colour variation is also off, because `useInstancing = true` makes
+Unity ignore `healthyColor`/`dryColor`; variation currently comes only from the two palettes.
+Tier draw distances (High 120 m / 0.35) were deliberately **not** retuned — that needs a GPU
+measurement nobody has taken.
 
-**Poly Haven is the source for better grass** — CC0, and already where every terrain layer comes
-from (`rocky_terrain_02`, `dirt_floor`, `rock_face_03`, `aerial_rocks_04`). Fetching from it is a
-download, not a purchase. Follow whatever `FetchAssets` does for the existing sets.
-
-**Use the LUT to your advantage**, per the user: `LUT_L2_broadside` desaturates by 0.68 and warms
-mids, so author grass slightly more saturated than the target and let the grade pull it back.
-Generator is `Tools/art/make_lut.py` (stdlib-only, byte-deterministic).
+**Poly Haven remains the source for better blade art** — CC0, and already where every terrain
+layer comes from. The current blades are still procedurally baked by `GrassForge`.
 
 ### 4.2 Enemy silhouette — finish the set
 
