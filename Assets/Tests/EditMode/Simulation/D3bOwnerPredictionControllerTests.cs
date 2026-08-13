@@ -114,6 +114,39 @@ namespace Tarsiege.Tests.Simulation
             }
         }
 
+        /// <summary>
+        /// Row 11 (BUNDLE_PLAN §18) — the branch-sample ring's algebra: staged once per
+        /// closed tick, drained oldest-first and contiguous, and a full ring drops the OLDEST
+        /// and COUNTS (a measurement condition, never a throw on the tick path). Driving
+        /// ticks 1..40 closes 39 ticks against a capacity of 32, so exactly 7 drop and the
+        /// survivors are ticks 8..39 in order.
+        /// </summary>
+        [Test]
+        public void TheBranchSampleRingDropsOldestAndCounts()
+        {
+            OwnerPredictionController controller = Bind(BuildOwner(), Thresholds());
+            Drive(controller, 1u, 40u);
+
+            Assert.That(controller.DroppedBranchSampleCount, Is.EqualTo(7L),
+                "39 closed ticks against capacity 32 must drop exactly the 7 oldest — " +
+                "silently losing a sample would put an unannounced hole in the phase stream");
+
+            uint expected = 8u;
+            while (controller.TryTakeBranchSample(
+                       out uint tick, out bool _, out bool replayed))
+            {
+                Assert.That(tick, Is.EqualTo(expected),
+                    "drain order must be oldest-first and contiguous");
+                Assert.That(replayed, Is.False,
+                    "no replay ran in this drive — every sample is the forward prediction's");
+                expected++;
+            }
+            Assert.That(expected, Is.EqualTo(40u),
+                "the drain must yield exactly the 32 surviving ticks, 8..39");
+            Assert.That(controller.TryTakeBranchSample(out _, out _, out _), Is.False,
+                "a drained ring answers false, never repeats");
+        }
+
         static PlayerMovementState StateAt(Vector3 position, ushort schemaProbe = 0)
         {
             return new PlayerMovementState

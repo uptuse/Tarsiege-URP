@@ -199,5 +199,98 @@ namespace Tarsiege.Tests.Networking
             Assert.That(row["status"], Is.EqualTo("emitted"),
                 "the registry must agree the carrier is live");
         }
+
+        // ------------------------------------------------ row 11: the estimator instruments
+
+        /// <summary>
+        /// Row 11 (BUNDLE_PLAN §18) — the M7 field-exactness discipline applied to the three
+        /// instrument events: each registry row declares EXACTLY the fields its emitter
+        /// writes (both directions), each event has exactly one emission site, the branch
+        /// drain lives in the Networking assembly (the Runtime controller stages, never
+        /// emits), and the clock sample reads no wall-clock API.
+        /// </summary>
+        [Test]
+        public void Row11InstrumentEventsDeclareExactlyWhatTheirEmittersWrite()
+        {
+            string ownershipSource = File.ReadAllText(Path.Combine(
+                RepoRoot, "Assets/Scripts/Networking/Players/NetworkPlayerOwnership.cs"));
+
+            var events = new (string Name, string[] Required)[]
+            {
+                ("estimator_sample", new[]
+                {
+                    "ev", "lead", "observed", "rtt_ms", "seeded", "seq",
+                    "slew", "slew_total", "stamp", "t",
+                }),
+                ("clock_phase_sample", new[]
+                {
+                    "estimator_last", "ev", "network_time_tick", "sample",
+                    "server_time_tick", "sim_tick", "t",
+                }),
+                ("prediction_branch_sample", new[]
+                {
+                    "attached", "ev", "replayed", "t", "tick",
+                }),
+            };
+
+            foreach ((string name, string[] required) in events)
+            {
+                Dictionary<string, string> row = TraceEventRow(name);
+                Assert.That(row["status"], Is.EqualTo("emitted"), name);
+
+                var declared = row["required_fields"]
+                    .Split(',').Select(field => field.Trim()).ToArray();
+                Assert.That(declared, Is.EquivalentTo(required),
+                    name + ": required_fields must be exactly the emitter's set — a missing " +
+                    "field re-opens the silent-null path, an extra one is a declaration " +
+                    "nothing emits");
+
+                Assert.That(CountOccurrences(ownershipSource, "\"" + name + "\""),
+                    Is.EqualTo(1),
+                    name + " must have exactly one emission site, in NetworkPlayerOwnership");
+
+                foreach (string field in required.Except(new[] { "ev", "t" }))
+                    Assert.That(ownershipSource.Contains("(\"" + field + "\""), Is.True,
+                        name + " declares '" + field + "' but the emitter never writes it");
+            }
+
+            // The drain-site pin: the Runtime controller STAGES branch samples and never
+            // emits — Tarsiege.Runtime sits below the trace assembly, and a second write
+            // path would let the streams drift.
+            string controllerSource = File.ReadAllText(Path.Combine(
+                RepoRoot, "Assets/Scripts/Runtime/Simulation/OwnerPredictionController.cs"));
+            Assert.That(controllerSource.Contains("\"prediction_branch_sample\""), Is.False,
+                "the controller must stage, never emit — the drain is " +
+                "NetworkPlayerOwnership's");
+            int drain = ownershipSource.IndexOf("void ReportOwnerPrediction()",
+                StringComparison.Ordinal);
+            Assert.That(drain, Is.GreaterThan(0), "the owner-prediction drain moved — re-pin");
+            Assert.That(
+                ownershipSource.IndexOf("\"prediction_branch_sample\"", StringComparison.Ordinal),
+                Is.GreaterThan(drain),
+                "the branch drain must live inside ReportOwnerPrediction (LateUpdate, after " +
+                "the ingress commit — M7's site discipline)");
+
+            // The clock sample orders by a monotone index, not a wall clock: Time.frameCount
+            // in this file would be a new SIM001-classed read (§18's pre-landing amendment).
+            int clock = ownershipSource.IndexOf("void RecordClockPhaseSample()",
+                StringComparison.Ordinal);
+            Assert.That(clock, Is.GreaterThan(0), "the clock-phase sampler moved — re-pin");
+            Assert.That(ownershipSource.Contains("Time.frameCount"), Is.False,
+                "clock_phase_sample must not read Time.frameCount — the monotone `sample` " +
+                "index is the ordering key");
+        }
+
+        static int CountOccurrences(string haystack, string needle)
+        {
+            int count = 0;
+            int index = 0;
+            while ((index = haystack.IndexOf(needle, index, StringComparison.Ordinal)) >= 0)
+            {
+                count++;
+                index += needle.Length;
+            }
+            return count;
+        }
     }
 }

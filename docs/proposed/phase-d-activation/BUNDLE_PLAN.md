@@ -1200,3 +1200,86 @@ discipline); the pins and this ruling stand as knowledge. S-M failing specifical
 branch-state question) rather than to a third cadence variant.
 
 **Pre-declared atoms: 0.** Runtime + Networking only. Ledger row 10 carries the milestone.
+
+---
+
+## 18. ROW 11 RULING — 2026-08-13 — INSTRUMENT ROW: the estimator at mint, the clock phase, the predicted branch
+
+**Standing.** Row 10 (R4, frozen) executed its pre-registered refusal and left a mandate recorded
+in the ledger and POSTURE: *INSTRUMENT FIRST — no third cadence variant without (a) the estimator
+at mint and (b) the recon §4.3 client-side branch state.* Two independent measurements now
+triangulate: BOTH cadence variants (8b defer-ship, row-10 ship-at-mint) produce the same bimodal
+margin collapse at the same cliff (p50 ≤ +1 ⟺ oscillation), so the headroom loss lives in the
+STAMP minted on the sim clock — the estimator's answer at that consult phase — and no trace event
+carries the estimator's inputs or state. This row adds the instruments and measures the STANDING
+tree (network-tick minting, R2's behaviour): instruments only, ZERO behaviour change, zero atoms
+(a trace event is not a protocol atom — D-2's precedent, restated at M7). Ruling exercised under
+the user's standing in-chat delegation (this session).
+
+**RULED — three trace events, all client-side, all `Tools/boundary/a2/trace-events.tsv` rows:**
+
+1. **`estimator_sample`** — emitted once per real mint (60 Hz), from the mint site
+   (`NextCommandTick`'s values threaded to the `command_sent` emission point): `seq`, `stamp`,
+   `observed` (NGO `ServerTime.Tick` at consult), `rtt_ms`, `lead` (= stamp − observed, signed),
+   `slew` (`LastSlewTicks`), `slew_total`, `seeded`. This is the estimator's whole visible state
+   at the moment a stamp is issued — R4's surviving hypothesis becomes measurable per mint.
+2. **`clock_phase_sample`** — emitted once per frame from the owner component's `Update`:
+   `server_time_tick` (NGO), `network_time_tick` (NGO local), `sim_tick`
+   (`SimulationHostBootstrap.CurrentSimTickLow32`), `estimator_last` (`LastIssuedTick`),
+   `sample` (a monotone per-component index — amended pre-landing from the drafted `frame`:
+   `Time.frameCount` is a SIM001-classed API and the event needs only ordering, which the
+   index gives without a ratchet finding). Per-frame reconstruction of the
+   sim-clock / network-clock / server-view phase relation — the per-connection draw the margin
+   bimodality keys on, finally measured directly.
+3. **`prediction_branch_sample`** — the recon §4.3 instrument: the controller STAGES
+   `(tick, attached, replayed)` at its history-append site (the state it just predicted —
+   `CaptureSimulationState().Attached`), a bounded ring drained per frame by
+   `NetworkPlayerOwnership` (the landed correction-report pattern) and emitted one event per
+   tick: `tick`, `attached`, `replayed` (whether this tick's entry was rewritten by a replay
+   this frame). Joined offline against `b1_authoritative_sample.attached`, this answers which
+   client-side branch state separates the 12 oscillating-quiet rows from the 9 storm rows.
+
+**Structure constraints, pinned:** the controller stages into a pre-allocated ring (no per-tick
+allocation — the correction-report pattern verbatim); the drain lives beside
+`ReportAcceptedCommands` (LateUpdate, after ingress commit — M7's site discipline); the
+Networking assembly reads NGO clocks, the Runtime controller never does (ladder unchanged); no
+`Assets/Scripts/Simulation/**` edit (the estimator's public surface already exposes everything
+event 1 reads). Registry: three new rows, `status` `emitted`, all fields REQUIRED (M7's
+exactness discipline); `registry.py` green in the same change.
+
+**Pre-pinned:** `D3bInstrumentTests` additions — (a) each new event's registry row declares
+exactly the fields its emitter writes (source pin, both directions); (b) the branch ring's
+overflow drops OLDEST and counts (a counter, not a throw); (c) the drain site pin (no emission
+in the staging arm, drain after commit). EditMode/PlayMode + reddiff SAME; ratchet ambient-only;
+fingerprint byte-identical.
+
+**Measurement — matrix R5 (the STANDING tree + instruments).** Same frozen preregistration into
+`Artifacts/d-3-prediction-matrix-r5/`; PlayerBuilder-pinned batch build; result
+`MULTIPLAYER_D3_ESTIMATOR_RECON_RESULT.md`, FROZEN on landing. Analyzer
+`Tools/analyze-d3-estimator.py` (stdlib-only, JSON verdict, exit 0/1/2, `--self-test` proving
+every verdict reachable both directions BEFORE the real read). Pre-registered readings:
+
+- **E1 (the baseline the fix rulings assumed):** in every counted R5 (run × client) row, the
+  estimator's issued `lead` at mint tracks the admission margin — per-row
+  `median(command_accepted.delta) − median(estimator lead)` ∈ [−2, +2] ticks, and every row is
+  phase-locked (serverskew off-mode ≤ 0.01 — R2's own S1, re-confirmed under instruments).
+- **E2 (the phase relation is a per-connection constant):** per row, the per-frame
+  `(sim_tick − network_time_tick)` offset from `clock_phase_sample` has ≤ 2 distinct values over
+  the counted window (a constant with boundary jitter), and its drift over the window is
+  ≤ 1 tick. A drifting phase refutes the per-connection-draw model outright.
+- **E3 (the branch instrument joins):** every counted row joins `prediction_branch_sample`
+  against `b1_authoritative_sample` with zero unjoined samples on the client side, and the
+  standing tree's attach agreement holds (disagreement fraction ≤ 0.05 per row — R2 has no
+  storm, so the instrument must show none).
+- All three hold ⇒ verdict **`characterized`** (exit 0): the instruments are trustworthy and the
+  standing-tree baseline is on record — the successor fix ruling gets its citations. Any
+  counterexample ⇒ **`residue`** (exit 1), a measurement. Missing inputs / zero events ⇒
+  `could-not-run` (exit 2) — a zero-event read is never a pass.
+
+**NOT in row 11, refused by pre-declaration:** any cadence change, any estimator behaviour
+change, any threshold/budget/tuning move, any edit to a frozen R-doc. If the instruments
+themselves perturb the measured quantities (rates, margins) beyond R2's envelope, that is a
+FINDING (instrument load), reported, and the row does not claim the baseline.
+
+**Pre-declared atoms: 0.** Runtime + Networking + `Tools/**` + registry TSV only. Ledger row 11
+carries the milestone.

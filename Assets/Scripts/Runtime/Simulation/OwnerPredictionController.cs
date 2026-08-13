@@ -194,6 +194,37 @@ namespace Tarsiege
         [SimField(SimFieldClass.SimState)]
         uint _lastAppliedCorrectionTick;
 
+        /// <summary>
+        /// One staged <c>prediction_branch_sample</c> (row 11, BUNDLE_PLAN §18 — the recon
+        /// §4.3 instrument). A struct in a pre-allocated ring, so the tick path allocates
+        /// nothing (§C15.5). <c>Replayed</c> marks an entry REWRITTEN by a replay this frame:
+        /// the sample stream then distinguishes "the branch the forward prediction took" from
+        /// "the branch the replay settled on", which is exactly the phase question the storm
+        /// rows pose.
+        /// </summary>
+        readonly struct BranchSample
+        {
+            public readonly uint Tick;
+            public readonly bool Attached;
+            public readonly bool Replayed;
+
+            public BranchSample(uint tick, bool attached, bool replayed)
+            {
+                Tick = tick;
+                Attached = attached;
+                Replayed = replayed;
+            }
+        }
+
+        /// <summary>
+        /// How many un-drained branch samples are held before the oldest is dropped and
+        /// counted. Sized like <see cref="CorrectionReportCapacity"/> and for the same reason:
+        /// a frame can span several ticks, and losing a sample silently would put a hole in
+        /// the phase stream the analyzer joins against the server's per-tick samples. Drops
+        /// are counted in <see cref="DroppedBranchSampleCount"/> so a full ring is visible.
+        /// </summary>
+        const int BranchSampleCapacity = 32;
+
         // ── staged trace reports ─────────────────────────────────────────────────────────
         [SimField(SimFieldClass.Presentation)]
         readonly CorrectionReport[] _reports = new CorrectionReport[CorrectionReportCapacity];
@@ -203,6 +234,14 @@ namespace Tarsiege
         int _reportCount;
         [SimField(SimFieldClass.Presentation)]
         long _droppedReports;
+        [SimField(SimFieldClass.Presentation)]
+        readonly BranchSample[] _branchSamples = new BranchSample[BranchSampleCapacity];
+        [SimField(SimFieldClass.Presentation)]
+        int _branchSampleHead;
+        [SimField(SimFieldClass.Presentation)]
+        int _branchSampleCount;
+        [SimField(SimFieldClass.Presentation)]
+        long _droppedBranchSamples;
         [SimField(SimFieldClass.Presentation)]
         int _pendingOverflowDropped;
         [SimField(SimFieldClass.Presentation)]
@@ -477,7 +516,12 @@ namespace Tarsiege
             //     EndExternalTick, so this capture IS "after the tick" (see the type's note).
             if (_hasPendingTick)
             {
-                _history.Append(_pendingTick, _pendingCommand, _motor.CaptureSimulationState());
+                PlayerMovementState closed = _motor.CaptureSimulationState();
+                _history.Append(_pendingTick, _pendingCommand, closed);
+                // Row 11 (BUNDLE_PLAN §18): stage the branch the forward prediction took for
+                // this tick — drained per frame by NetworkPlayerOwnership into
+                // prediction_branch_sample, the recon §4.3 instrument.
+                StageBranchSample(_pendingTick, closed.Attached, replayed: false);
                 _hasPendingTick = false;
                 _predictedTicks++;
             }
@@ -985,7 +1029,11 @@ namespace Tarsiege
                     _motor.EndExternalTick();
                 }
 
-                _history.Rewrite(tick, _motor.CaptureSimulationState());
+                PlayerMovementState replayedState = _motor.CaptureSimulationState();
+                _history.Rewrite(tick, replayedState);
+                // Row 11 (BUNDLE_PLAN §18): the branch the REPLAY settled on, marked so the
+                // sample stream can tell it from the forward prediction it rewrote.
+                StageBranchSample(tick, replayedState.Attached, replayed: true);
                 _replayedTicks++;
             }
         }
@@ -1149,6 +1197,54 @@ namespace Tarsiege
         }
 
         // ── the trace drains ─────────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// Row 11 (BUNDLE_PLAN §18): drop-oldest-and-count, the
+        /// <see cref="StageCorrectionReport"/> discipline verbatim — a full ring is a counted
+        /// measurement condition, never a throw on the tick path.
+        /// </summary>
+        void StageBranchSample(uint tick, bool attached, bool replayed)
+        {
+            if (_branchSampleCount == BranchSampleCapacity)
+            {
+                _branchSampleHead = (_branchSampleHead + 1) % BranchSampleCapacity;
+                _branchSampleCount--;
+                _droppedBranchSamples++;
+            }
+
+            int index = (_branchSampleHead + _branchSampleCount) % BranchSampleCapacity;
+            _branchSamples[index] = new BranchSample(tick, attached, replayed);
+            _branchSampleCount++;
+        }
+
+        /// <summary>
+        /// Take one staged <c>prediction_branch_sample</c> (row 11). Drained by
+        /// <c>NetworkPlayerOwnership</c> at its LateUpdate boundary, because
+        /// <c>Tarsiege.Runtime</c> is below the assembly the NDJSON trace lives in — the
+        /// <see cref="TryTakeCorrectionReport"/> pattern verbatim.
+        /// </summary>
+        public bool TryTakeBranchSample(out uint tick, out bool attached, out bool replayed)
+        {
+            if (_branchSampleCount == 0)
+            {
+                tick = 0u;
+                attached = false;
+                replayed = false;
+                return false;
+            }
+
+            BranchSample sample = _branchSamples[_branchSampleHead];
+            _branchSampleHead = (_branchSampleHead + 1) % BranchSampleCapacity;
+            _branchSampleCount--;
+
+            tick = sample.Tick;
+            attached = sample.Attached;
+            replayed = sample.Replayed;
+            return true;
+        }
+
+        /// <summary>Branch samples dropped oldest-first because the ring was full (row 11).</summary>
+        public long DroppedBranchSampleCount => _droppedBranchSamples;
 
         void StageCorrectionReport(bool blend, float magnitude, string reason, uint tick)
         {

@@ -395,6 +395,12 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
         {
             if (!IsSpawned) return;
 
+            // Row 11 (BUNDLE_PLAN §18): clock_phase_sample — one per frame, owner client only.
+            // The per-connection phase relation between the sim accumulator, NGO's network
+            // tick, and NGO's view of the server tick is the draw R4's bimodal margins key on;
+            // no event carried it. Reconstructed offline by analyze-d3-estimator.py.
+            RecordClockPhaseSample();
+
             // THE TIMEOUT BRIDGE IS GONE. See the _hasServerCommand field comment: D-2 deletes
             // the 250 ms wall-clock timeout and its ClearExternalInput consumer-zeroing, and the
             // tick-triggered MissingCommandResolver at the applier replaces both arms.
@@ -502,6 +508,22 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
                 ("y", transform.position.y),
                 ("z", transform.position.z));
 
+            // Row 11 (BUNDLE_PLAN §18): estimator_sample — one per mint, only when the
+            // estimator was actually consulted (the free-running fallback stamps without one).
+            if (_hasMintSample)
+            {
+                _hasMintSample = false;
+                _trace?.RecordEvidence("estimator_sample",
+                    ("seq", sequence),
+                    ("stamp", _commandTick),
+                    ("observed", _mintObserved),
+                    ("rtt_ms", _mintRttMs),
+                    ("lead", _mintLead),
+                    ("slew", _mintSlew),
+                    ("slew_total", _mintSlewTotal),
+                    ("seeded", _mintSeeded));
+            }
+
             SubmitInputRpc(
                 new PlayerCommandPacketMessage
                 {
@@ -530,7 +552,10 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
         {
             NetworkManager manager = NetworkManager;
             if (manager == null || manager.NetworkTickSystem == null)
+            {
+                _hasMintSample = false;
                 return unchecked(_commandTick + 1u);
+            }
 
             _tickEstimator ??= new ClientTickEstimator(SimulationProtocol.AuthoritativeTickRate);
 
@@ -541,8 +566,33 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
                     .GetCurrentRtt(manager.LocalClientId) / 1000d;
 
             uint observed = unchecked((uint)manager.NetworkTickSystem.ServerTime.Tick);
-            return _tickEstimator.EstimateSendTick(observed, rtt);
+            uint stamp = _tickEstimator.EstimateSendTick(observed, rtt);
+
+            // Row 11 (BUNDLE_PLAN §18): the estimator's whole visible state at the moment a
+            // stamp is issued, stashed for the estimator_sample emission beside command_sent.
+            // R4 refuted the ship-latency mechanism and left the stamp path as the surviving
+            // candidate for the bimodal margin collapse — this is the instrument that makes it
+            // measurable per mint. Stash-then-emit rather than emit-here so the fallback
+            // (free-running counter, no estimator) emits nothing instead of a zeroed row.
+            _hasMintSample = true;
+            _mintObserved = observed;
+            _mintRttMs = rtt * 1000d;
+            _mintLead = unchecked((int)(stamp - observed));
+            _mintSlew = _tickEstimator.LastSlewTicks;
+            _mintSlewTotal = _tickEstimator.SlewTicksTotal;
+            _mintSeeded = _tickEstimator.IsSeeded;
+            return stamp;
         }
+
+        // Row 11 mint-sample stash — written by NextCommandTick, read once by SendOneCommand.
+        bool _hasMintSample;
+        uint _mintObserved;
+        double _mintRttMs;
+        int _mintLead;
+        int _mintSlew;
+        long _mintSlewTotal;
+        bool _mintSeeded;
+        long _phaseSampleIndex;
 
         void SubscribeSendCadence()
         {
@@ -1417,6 +1467,28 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
         /// what advances the host, so by LateUpdate this frame's ticks have run. A frame can span
         /// several ticks, which is why the correction drain is a loop and not a single take.</para>
         /// </summary>
+        /// <summary>
+        /// Row 11 (BUNDLE_PLAN §18): the per-frame clock-phase instrument. Owner client only;
+        /// silent without a trace, a NetworkTickSystem, or a bound sim session — a zeroed row
+        /// would poison the phase reconstruction, so absence is the honest emission.
+        /// </summary>
+        void RecordClockPhaseSample()
+        {
+            if (_trace == null) return;
+            if (!IsOwner || !IsClient || IsServer) return;
+            NetworkManager manager = NetworkManager;
+            if (manager == null || manager.NetworkTickSystem == null) return;
+            SimulationHostBootstrap bootstrap = SimulationHostBootstrap.Instance;
+            if (bootstrap == null) return;
+
+            _trace.RecordEvidence("clock_phase_sample",
+                ("sample", _phaseSampleIndex++),
+                ("server_time_tick", unchecked((uint)manager.NetworkTickSystem.ServerTime.Tick)),
+                ("network_time_tick", unchecked((uint)manager.NetworkTickSystem.LocalTime.Tick)),
+                ("sim_tick", bootstrap.CurrentSimTickLow32),
+                ("estimator_last", _tickEstimator != null ? _tickEstimator.LastIssuedTick : 0u));
+        }
+
         void ReportOwnerPrediction()
         {
             if (_trace == null) return;
@@ -1446,6 +1518,17 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
                     ("reason", SimDiagnosticCodes.ToRegisteredCode(
                         SimDiagnosticCode.PredictionHistoryOverflow)),
                     ("unacked_ticks", unackedTicks));
+            }
+
+            // Row 11 (BUNDLE_PLAN §18): drain the controller's branch-sample ring — the recon
+            // §4.3 instrument, one event per predicted (or replayed) tick.
+            while (controller.TryTakeBranchSample(
+                       out uint branchTick, out bool attached, out bool replayed))
+            {
+                _trace.RecordEvidence("prediction_branch_sample",
+                    ("tick", branchTick),
+                    ("attached", attached),
+                    ("replayed", replayed));
             }
         }
 
