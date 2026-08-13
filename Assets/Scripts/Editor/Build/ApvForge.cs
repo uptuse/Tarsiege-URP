@@ -215,16 +215,28 @@ namespace Tarsiege.EditorBuild
                 float oldExposure = sky != null && sky.HasProperty("_Exposure")
                     ? sky.GetFloat("_Exposure") : -1f;
                 float oldAmbient = RenderSettings.ambientIntensity;
-                if (oldExposure >= 0f) sky.SetFloat("_Exposure", 0f);
-                RenderSettings.ambientIntensity = 0f;
-                DynamicGI.UpdateEnvironment();
+                bool baked;
+                // try/finally rather than straight-line restore: Lightmapping.Bake() can throw
+                // or be cancelled, and this restore is the ONLY thing between a failed bake and
+                // a permanently black sky. `sky` is usually the shared TarsiegeSky.mat asset —
+                // SkyDirector's DontSave clone only exists once it has run — so an _Exposure of
+                // 0 left behind here gets written to disk by the SaveAssets() below. The outer
+                // catch disables probe volumes but never touched exposure.
+                try
+                {
+                    if (oldExposure >= 0f) sky.SetFloat("_Exposure", 0f);
+                    RenderSettings.ambientIntensity = 0f;
+                    DynamicGI.UpdateEnvironment();
 
-                Debug.Log("[ApvForge] Starting probe bake (sky blacked out)...");
-                bool baked = UnityEditor.Lightmapping.Bake();
-
-                if (oldExposure >= 0f) sky.SetFloat("_Exposure", oldExposure);
-                RenderSettings.ambientIntensity = oldAmbient;
-                DynamicGI.UpdateEnvironment();
+                    Debug.Log("[ApvForge] Starting probe bake (sky blacked out)...");
+                    baked = UnityEditor.Lightmapping.Bake();
+                }
+                finally
+                {
+                    if (oldExposure >= 0f) sky.SetFloat("_Exposure", oldExposure);
+                    RenderSettings.ambientIntensity = oldAmbient;
+                    DynamicGI.UpdateEnvironment();
+                }
                 if (!baked)
                     throw new InvalidOperationException("[ApvForge] Lightmapping.Bake() failed");
 

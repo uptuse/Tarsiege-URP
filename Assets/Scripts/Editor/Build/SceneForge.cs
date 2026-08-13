@@ -1005,9 +1005,9 @@ namespace Tarsiege.EditorBuild
             fillGo.transform.rotation = Quaternion.Euler(50f, 226.42f, 0f);
             var fill = fillGo.AddComponent<Light>();
             fill.type = LightType.Directional;
-            fill.intensity = UrpLightUnits.Directional(6500f); // was 6500 lux; shadow-side wrap
+            fill.intensity = UrpLightUnits.Directional(2925f); // neutral, restrained shadow-side wrap
             fill.useColorTemperature = true;
-            fill.colorTemperature = 7800f;
+            fill.colorTemperature = 6500f;
             fill.shadows = LightShadows.None;
             fillGo.AddComponent<UniversalAdditionalLightData>();
 
@@ -1098,6 +1098,14 @@ namespace Tarsiege.EditorBuild
             director.thunderClip = OptionalClip("thunder_distant");
             director.meteorRumbleClip = OptionalClip("meteor_rumble");
             director.terrain = Terrain.activeTerrain;
+            // The skybox SkyDirector clones each session. Its ApplySkyAmbient self-heal reads
+            // this field when RenderSettings.skybox has been lost to a domain reload — and the
+            // only other rescue is an AssetDatabase load behind #if UNITY_EDITOR, i.e. nothing
+            // at all in a player build. Left unwired (as it was), a build that ever loses the
+            // skybox reference never gets it back. Serialize it here so the fallback exists
+            // wherever the scene does.
+            director.skyboxSource = AssetDatabase.LoadAssetAtPath<Material>(
+                "Assets/Settings/TarsiegeSky.mat");
             director.flybyMesh = AssetDatabase.LoadAssetAtPath<Mesh>(
                 "Assets/Meshes/havoc_hull.asset");
             director.flybyMaterial = AssetDatabase.LoadAssetAtPath<Material>(
@@ -1262,8 +1270,9 @@ namespace Tarsiege.EditorBuild
             _terrain.drawInstanced = true;
             _terrain.allowAutoConnect = true;
             // Instanced mesh-grass detail layers (painted by TerrainForge).
-            // 380 m: the culling edge subtends ~1.3 px per tuft AND sits behind fog
-            // transmittance e^(-380/720) ≈ 0.6, so the sweep is sub-perceptual at
+            // 380 m: the culling edge subtends ~1.3 px per tuft. Geometry grass is
+            // currently disabled by TerrainForge; keep this bounded if that art-direction
+            // decision is ever reopened. Fog distance belongs to ArtDirectionProfile.
             // ski speed (B3 grass fix; instance cost compensated by the TerrainForge
             // density retune + bigger GrassForge tufts). Fallback if the bookmark
             // stopwatch shows regression: 320 m + detailObjectDensity 0.85.
@@ -1821,7 +1830,7 @@ namespace Tarsiege.EditorBuild
             probe.size = size;
             probe.resolution = 256;
             probe.hdr = true;
-            probe.intensity = 1f;
+            probe.intensity = .35f;
             probe.boxProjection = true;
             probe.blendDistance = blendDistance;
             probe.importance = name.Contains("Interior") ? 2 : 1;

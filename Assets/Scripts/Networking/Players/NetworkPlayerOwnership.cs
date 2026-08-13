@@ -188,6 +188,27 @@ void Awake()
             base.OnNetworkSpawn();
             _trace = FindAnyObjectByType<NetworkTraceRecorder>();
 
+            // STOPGAP TEAM ASSIGNMENT — deliberately the smallest thing that works.
+            //
+            // Nothing anywhere assigned a team to a networked player: PlayerAvatar.team stayed
+            // at its Alpha default for everyone, so TeamMarkers computed `friendly = t.team ==
+            // avatar.team` as always-true and painted every ENEMY with a green friendly
+            // chevron. The offline path has no sorting either — RespawnManager.playerTeam is a
+            // serialized field pinned to Alpha, and bots fill both sides from authored counts.
+            //
+            // OwnerClientId parity is chosen because it costs NOTHING on the wire: NGO already
+            // replicates ownership, so server and every client derive the same team for the
+            // same avatar with no message, no schema change, and no A2-006 version bump. That
+            // matters — the protocol surface is frozen and D-3b is mid-flight.
+            //
+            // What this is NOT: balancing. Sequential joins alternate, the host is always
+            // Alpha, and a disconnect leaves the sides uneven with no rebalance. Team choice,
+            // switching and party grouping all need a real roster service and an authority
+            // decision about who owns it. Replace this the moment that exists.
+            if (_avatar == null) _avatar = GetComponent<PlayerAvatar>();
+            if (_avatar != null)
+                _avatar.SetTeam((OwnerClientId & 1UL) == 0UL ? Team.Alpha : Team.Beta);
+
             bool ownsPresentation = IsOwner && IsClient;
             bool simulatesGameplay = IsServer;
 

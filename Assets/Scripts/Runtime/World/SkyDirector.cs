@@ -33,6 +33,11 @@ namespace Tarsiege
                  "probe cannot produce. Dimmed with the sun; never fully off.")]
         public Light fillLight;
 
+        [Tooltip("Day and night switch instantly at the horizon instead of fading " +
+                 "through twilight. Reviewer ruling: the long dim in-between was the " +
+                 "readability problem. Turn off to restore the gradual ramp.")]
+        public bool instantDayNight = true;
+
         [Header("Volumes")]
         [Tooltip("Global Volume with TarsiegeStormProfile, priority 10, weight 0.")]
         public Volume stormVolume;
@@ -207,6 +212,7 @@ namespace Tarsiege
 
         Volume _exposureVolume;
         ColorAdjustments _exposure;
+        ArtDirectionProfile _artDirection;
         UnityEngine.Rendering.ProbeVolumesOptions _apvOptions;
         ReflectionProbe[] _reflectionProbes;
         float[] _reflectionProbeBaseIntensity;
@@ -230,6 +236,23 @@ namespace Tarsiege
         // modeling that gives terrain, armor, and architecture their material read.
         const float DayAmbient = 0.94f;
         const float NightAmbient = 0.06f;
+        /// <summary>
+        /// Multiplier on the AUTHORED sky-fill intensity, for daylight readability.
+        ///
+        /// The playtest report was that too much of the map is unreadably dark during the
+        /// day — you cannot see your own weapon in shadow. The fill is the correct lever
+        /// and ambient is not: ambient is a uniform term that flattens AO, terrain relief
+        /// and material read (exactly the "don't kill our 3D effect" constraint), and
+        /// DayAmbient is already 0.94, so there is almost nothing left to give there.
+        /// The fill is a shadowless directional from opposite the sun, so raising it
+        /// lifts shadow-side surfaces while leaving key-light modelling, sun direction
+        /// and shadow shape intact.
+        ///
+        /// 1.7x takes the authored 6500 lux (0.0551 at SunLux 118000) to ~0.094, still
+        /// under 10% of key. Deliberately NOT a bake: BakeApv is GPU-only and its
+        /// LightingData ambient probe permanently overrides this dynamic day/night path.
+        /// </summary>
+        const float DaylightFillBoost = 1.7f;
         // Atmosphere. HDRP fog albedo was (0.86,0.90,1.0) clear / (0.62,0.68,0.80) storm; base
         // height 260 m with the layer thinning out by 700 m, which is what keeps the peaks clear.
         static readonly Color DayFogColor = new Color(0.86f, 0.90f, 1.0f);
@@ -355,10 +378,15 @@ namespace Tarsiege
             if (_inited)
             {
                 if (_mpb == null) _mpb = new MaterialPropertyBlock();
+                if (_artDirection == null)
+                    _artDirection = Resources.Load<ArtDirectionProfile>(
+                        "Data/Presentation/ArtDirection");
                 return;
             }
             _inited = true;
             _mpb = new MaterialPropertyBlock();
+            _artDirection = Resources.Load<ArtDirectionProfile>(
+                "Data/Presentation/ArtDirection");
             _degPerMin = dayLengthMinutes > 0.01f ? 360f / dayLengthMinutes : 0f;
             _rng = new System.Random(weatherSeed);
             _nextFlybyIn = NextRange(120f, 300f);
@@ -527,7 +555,16 @@ namespace Tarsiege
             // Day 0 -> full, civil twilight -> fading, astronomical night -> floor.
             // Smoothstep rather than linear, and biased later: the linear ramp kept evening
             // (planet_vista, sun just past the horizon) at near-full daylight ambient.
-            float day01 = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((sunElev + 4f) / 16f));
+            // Reviewer ruling: the day/night TRANSITION is removed — it is an instant
+            // change, not a fade. The gradual smoothstep is what produced the long
+            // murky in-between where the map read as too dark to fight in, and no
+            // amount of fill tuning fixes a state you spend minutes inside. The ramp is
+            // kept behind a flag rather than deleted, because every downstream term
+            // (ambient, exposure, fog, APV fade, reflection) reads day01 and the smooth
+            // form is the only way back if the hard cut proves worse.
+            float day01 = instantDayNight
+                ? (sunElev > 0f ? 1f : 0f)
+                : Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((sunElev + 4f) / 16f));
 
             float cloudSkyDim = CloudLightingDim(CloudAmbientDimStrength);
             float cloudReflectionDim = CloudLightingDim(CloudReflectionDimStrength);
@@ -541,7 +578,10 @@ namespace Tarsiege
             // Skybox/Cubemap and the procedural fallback keep the legacy dimmed-day path
             // untouched, which is also what a machine with no staged night HDRI gets.
             bool blendSky = _skyboxInstance.HasProperty(SkyBlendId);
-            float nightBlend = blendSky ? Mathf.Clamp01((-sunElev - 2f) / 10f) : 0f;
+            float nightBlend = blendSky
+                ? (instantDayNight ? (sunElev > 0f ? 0f : 1f)
+                                   : Mathf.Clamp01((-sunElev - 2f) / 10f))
+                : 0f;
             if (blendSky) _skyboxInstance.SetFloat(SkyBlendId, nightBlend);
 
             // The MATERIAL's exposure diverges from the lighting-side value once the real
@@ -573,7 +613,9 @@ namespace Tarsiege
                 _skyboxInstance.SetFloat(SkyRotationId, ForgedSkyboxRotation + _skyDriftDeg);
 
             float ambient = Mathf.Lerp(NightAmbient, DayAmbient, day01) * stormDim * cloudSkyDim;
-            float reflection = Mathf.Lerp(0.15f, 1f, day01) * cloudReflectionDim;
+            // Realtime probes capture the bases' cyan emissive strips. At full strength
+            // that coloured reflection overwhelms neutral metals across the scene.
+            float reflection = Mathf.Lerp(0.08f, 0.35f, day01) * cloudReflectionDim;
 
             // Interiors: URP cannot vary ambient per Volume, so the zone the view is standing in
             // scales the global instead. Without this, sky ambient floods the bunker through its
@@ -745,8 +787,29 @@ namespace Tarsiege
             // Fog is lit by the sky, so it dims with it. Keying only off day01 left the haze at
             // full daylight brightness through a dusk that had already gone dark.
             float skyLevel = Mathf.Clamp01(exposure / DaySkyExposure);
-            Color fogColor = Color.Lerp(NightFogColor, DayFogColor, day01);
-            fogColor = Color.Lerp(fogColor, StormFogColor, _storm);
+            Color clearFog = _artDirection != null ? _artDirection.clearFog : DayFogColor;
+            Color stormFog = _artDirection != null ? _artDirection.stormFog : StormFogColor;
+            float clearMeanFreePath = Mathf.Max(100f, _artDirection != null
+                ? _artDirection.clearMeanFreePath
+                : ArtDirectionProfile.DefaultClearMeanFreePath);
+            float stormMeanFreePath = Mathf.Max(100f, _artDirection != null
+                ? _artDirection.stormMeanFreePath
+                : ArtDirectionProfile.DefaultStormMeanFreePath);
+            // Height shaping and sky blending moved to the profile alongside the mean free
+            // paths, so the whole atmosphere is one asset to tune rather than a code edit and
+            // a domain reload per experiment. The consts below remain the no-profile fallback.
+            float fogBaseHeight = _artDirection != null
+                ? _artDirection.fogBaseHeight
+                : FogBaseHeight;
+            float fogFalloff = Mathf.Max(1f, _artDirection != null
+                ? _artDirection.fogFalloff
+                : FogFalloff);
+            float fogSkyStrength = Mathf.Clamp01(_artDirection != null
+                ? _artDirection.fogSkyStrength
+                : FogSkyStrength);
+
+            Color fogColor = Color.Lerp(NightFogColor, clearFog, day01);
+            fogColor = Color.Lerp(fogColor, stormFog, _storm);
 
             Vector3 sunDir = sunLight != null ? -sunLight.transform.forward : Vector3.up;
 
@@ -756,16 +819,16 @@ namespace Tarsiege
                 // In-scatter toward the sun: warm at low elevation, near-white at noon.
                 sunColor = Color.Lerp(SunsetScatter, DayScatter, day01) * (skyLevel * FogAlbedoToColor),
                 sunDirection = sunDir,
-                // Storm closes the mean free path from 850 m to 300 m, as HDRP's storm fog did.
-                // Clear air should separate the valley into readable depth planes,
-                // not veil the entire playspace. Storms retain the dense dramatic look.
-                density = Mathf.Lerp(1f / 3400f, 1f / 850f, _storm),
-                baseHeight = FogBaseHeight,
-                falloff = FogFalloff,
+                // The forge-authored art-direction profile is the sole owner of mean
+                // free path. Interpolate density rather than distance so weather blends
+                // optical depth without a discontinuity.
+                density = Mathf.Lerp(1f / clearMeanFreePath, 1f / stormMeanFreePath, _storm),
+                baseHeight = fogBaseHeight,
+                falloff = fogFalloff,
                 maxOpacity = Mathf.Lerp(0.76f, 0.97f, _storm),
                 // Interiors and the viewmodel sit inside this radius and must stay clear.
                 startDistance = 45f,
-                skyStrength = FogSkyStrength,
+                skyStrength = fogSkyStrength,
             };
 
             var contact = new TarsiegeAtmosphereFeature.ContactSettings
@@ -841,7 +904,8 @@ namespace Tarsiege
         void ApplyFill(float sunElev, float stormDim, float cloudDim)
         {
             if (fillLight == null) return;
-            if (_baseFillIntensity < 0f) _baseFillIntensity = fillLight.intensity;
+            if (_baseFillIntensity < 0f)
+                _baseFillIntensity = fillLight.intensity * DaylightFillBoost;
             float day = _sunDriven ? Mathf.Clamp01((sunElev + 6f) / 16f) : 1f;
             // Sky fill survives weather more strongly than the direct sun. This keeps
             // silhouettes readable without flattening clear-day key/fill contrast.

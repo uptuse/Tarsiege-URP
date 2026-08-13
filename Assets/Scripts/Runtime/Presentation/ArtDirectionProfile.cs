@@ -5,6 +5,12 @@ namespace Tarsiege
     [CreateAssetMenu(menuName = "Tarsiege/Presentation/Art Direction Profile")]
     public sealed class ArtDirectionProfile : ScriptableObject
     {
+        public const float DefaultClearMeanFreePath = 2400f;
+        public const float DefaultStormMeanFreePath = 850f;
+        public const float DefaultFogBaseHeight = 260f;
+        public const float DefaultFogFalloff = 440f;
+        public const float DefaultFogSkyStrength = 0.14f;
+
         [Header("Faction accents")]
         [ColorUsage(true, true)] public Color alphaAccent = new(0.05f, 4.5f, 6f);
         [ColorUsage(true, true)] public Color betaAccent = new(6f, 1.4f, 0.08f);
@@ -23,6 +29,13 @@ namespace Tarsiege
         public Color betaArmorEmissive = new(1f, 0.361f, 0f);           // #FF5C00
         public Color neutralArmorPrimary = new(0.690f, 0.690f, 0.690f);
         public Color neutralArmorSecondary = new(0.420f, 0.440f, 0.450f);
+        [Tooltip("How much of the team colour reaches the LARGE jetpack armour faces, versus " +
+                 "the midnight-navy field coating. This was a hardcoded 0.035 — a 3.5% lerp " +
+                 "that left Alpha at (0.048,0.069,0.118) and Beta at (0.060,0.063,0.106): the " +
+                 "two teams differed by 0.012 and both read as black. At 200 m a player is a " +
+                 "7x3 pixel smudge, so the large faces are the ONLY channel with enough area " +
+                 "to carry identity. Raise for readability, lower for the original art intent.")]
+        [Range(0f, 1f)] public float teamPaintCoverage = 0.60f;
         [Range(0f, 1f)] public float fieldMaintainedWear = 0.32f;
         [Range(0f, 1f)] public float fieldMaintainedDirt = 0.26f;
         [Range(0f, 1f)] public float armorPaintRoughness = 0.58f;
@@ -36,8 +49,22 @@ namespace Tarsiege
         [Header("Atmosphere")]
         public Color clearFog = new(0.86f, 0.90f, 1f);
         public Color stormFog = new(0.62f, 0.68f, 0.80f);
-        public float clearMeanFreePath = 720f;
-        public float stormMeanFreePath = 300f;
+        [Min(100f)] public float clearMeanFreePath = DefaultClearMeanFreePath;
+        [Min(100f)] public float stormMeanFreePath = DefaultStormMeanFreePath;
+
+        // These three were consts inside SkyDirector, which made every atmosphere experiment
+        // a code edit plus a domain reload. They belong here with the rest of the per-map art
+        // direction: this asset already owns fog colour and both mean free paths, so the whole
+        // atmospheric look is now one patchable record.
+        [Tooltip("Metres below which fog sits at full density. Lower values pool haze in the " +
+                 "valleys and let ridge tops stand clear of it.")]
+        [Min(0f)] public float fogBaseHeight = DefaultFogBaseHeight;
+        [Tooltip("Metres of falloff above fogBaseHeight before the fog thins out.")]
+        [Min(1f)] public float fogFalloff = DefaultFogFalloff;
+        [Tooltip("How far distant terrain is pulled toward the sky colour. Low values leave " +
+                 "far hills sitting IN FRONT of the sky; high values let them dissolve into it, " +
+                 "which is what reads as real aerial perspective.")]
+        [Range(0f, 1f)] public float fogSkyStrength = DefaultFogSkyStrength;
 
         public Color TeamAccent(Team team) => team == Team.Beta ? betaAccent : alphaAccent;
 

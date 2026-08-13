@@ -42,6 +42,10 @@ namespace Tarsiege
         };
 
         const string TierPrefix = "TIER_";
+        // Temporary 1P policy: every armor class uses the approved Light skeleton.
+        // Hand recipes are authored in one bone space until per-tier retargeting is
+        // deliberately reintroduced. Third-person bodies still follow the loadout.
+        const string SharedFirstPersonTier = TierPrefix + "Light";
 
         PlayerMotor _motor;
         PlayerAvatar _avatar;
@@ -161,7 +165,10 @@ namespace Tarsiege
                 if (t.name == TierPrefix + "Medium") fallback = t;
             }
             if (target == null) target = fallback ?? _tiers[0];
-            Transform firstPersonTarget = FindTier(_firstPersonTiers, want);
+            Transform firstPersonTarget = FindTier(
+                _firstPersonTiers, SharedFirstPersonTier);
+            if (firstPersonTarget == null)
+                firstPersonTarget = FindTier(_firstPersonTiers, want);
             if (firstPersonTarget == null)
                 firstPersonTarget = FindTier(_firstPersonTiers, TierPrefix + "Medium");
             if (target == _activeTier && firstPersonTarget == _activeFirstPersonTier) return;
@@ -204,7 +211,14 @@ namespace Tarsiege
         static readonly int PaintColorId = Shader.PropertyToID("_PaintColor");
         static readonly int SecondaryPaintColorId =
             Shader.PropertyToID("_SecondaryPaintColor");
-        static readonly int EmissiveColorId = Shader.PropertyToID("_EmissionColor");
+        // Two names, deliberately. SG_TarsiegeRobotArmor exposes "_EmissiveColor"; URP/Lit
+        // exposes "_EmissionColor". A single id was used for both, spelled the Lit way, so
+        // every write to a robot-armor body silently hit a property that does not exist and
+        // the team emissive trim has never once rendered — both teams kept the baked orange
+        // at alpha 0. Renaming the shared const would have fixed the robot path and broken
+        // the Lit path in the same edit.
+        static readonly int RobotEmissiveColorId = Shader.PropertyToID("_EmissiveColor");
+        static readonly int LitEmissionColorId = Shader.PropertyToID("_EmissionColor");
         static readonly int MarkingColorId = Shader.PropertyToID("_MarkingColor");
         static readonly int ArmorControlId = Shader.PropertyToID("_ArmorControl");
         static readonly int WearAmountId = Shader.PropertyToID("_WearAmount");
@@ -275,7 +289,7 @@ namespace Tarsiege
                             block.SetColor(PaintColorId, primary);
                             block.SetColor(SecondaryPaintColorId, secondary);
                             block.SetColor(MarkingColorId, marking);
-                            block.SetColor(EmissiveColorId, emissive);
+                            block.SetColor(RobotEmissiveColorId, emissive);
                             block.SetTexture(
                                 ArmorControlId,
                                 ControlFor(tier, material));
@@ -286,7 +300,7 @@ namespace Tarsiege
                         else
                         {
                             block.SetColor(BaseColorId, primary);
-                            block.SetColor(EmissiveColorId, emissive);
+                            block.SetColor(LitEmissionColorId, emissive);
                         }
                         // Indexed blocks let Hunter's Tactical-UV donor slot use
                         // Tactical's control atlas while its body uses Hunter's.

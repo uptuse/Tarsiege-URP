@@ -30,8 +30,13 @@ namespace Tarsiege
             if (hud == null) return;
 
             _frame.Clear();
-            var avatar = RegistryOf<PlayerAvatar>.Items.Count > 0
-                ? RegistryOf<PlayerAvatar>.Items[0] : null;
+            // Items[0] is registration order, not "me". With a single local avatar it happened
+            // to be right; the moment a session has more than one PlayerAvatar (any networked
+            // match, or bots that register) it silently became a REMOTE player — so both the
+            // marker origin and, worse, the team compared against on line 51 belonged to
+            // someone else. LocalPlayerContext is the canonical accessor (MusicDirector and
+            // the respawn path already use it) and falls back to nothing rather than to a guess.
+            var avatar = LocalPlayerContext.Avatar;
             if (avatar == null)
             {
                 hud.SetTeamMarkers(_frame);

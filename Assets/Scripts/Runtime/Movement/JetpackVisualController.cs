@@ -11,6 +11,7 @@ namespace Tarsiege
         public Transform rigRoot;
         public Transform[] podPivots = new Transform[0];
         public Transform[] nozzleTransforms = new Transform[0];
+        public Transform[] telescopingStages = new Transform[0];
         public Transform[] skiElements = new Transform[0];
         public Transform[] retractableTips = new Transform[0];
         public ParticleSystem[] smokeParticles = new ParticleSystem[0];
@@ -81,6 +82,16 @@ namespace Tarsiege
         [SerializeField] float mediumVerticalOffset = -0.09f;
         [SerializeField] float heavyVerticalOffset = 0.25f;
         [SerializeField, Min(0f)] float heavySkiUpperLift = 0.13f;
+        // Ski board radius, per tier. This used to be one dead branch —
+        // `elements.Length >= 4 ? 0.36f : 0.22f` — but every tier ships exactly two
+        // ski rotors (Light 4 pods/2 rotors, Medium 4/2, Heavy 2/2), so the 0.36
+        // arm never ran and all three classes skied on the same 0.22 m bar. Sized
+        // off the class capsule radius (Light 0.40 / Medium 0.45 / Heavy 0.55) so
+        // the board reads as something the character stands ON rather than a disc
+        // buried inside the collider.
+        [SerializeField, Min(0.1f)] float lightSkiBoardRadius = 0.46f;
+        [SerializeField, Min(0.1f)] float mediumSkiBoardRadius = 0.52f;
+        [SerializeField, Min(0.1f)] float heavySkiBoardRadius = 0.63f;
 
         [Header("Motion")]
         [SerializeField] JetpackPostureSet postureSet;
@@ -95,7 +106,11 @@ namespace Tarsiege
         [SerializeField, Min(0.1f)] float skiProbeUp = 0.85f;
         [SerializeField, Min(0.2f)] float skiProbeDown = 2.25f;
         [SerializeField, Range(0f, 55f)] float skiMaxTerrainTilt = 34f;
-        [SerializeField, Min(0.1f)] float skiTerrainFollow = 18f;
+        // 18 -> 55. Playtest: "I moved to the left and the board was still to the right."
+        // This is the SmoothDamp rate for the board centre, so a low value lets the board
+        // trail the player laterally during a strafe or carve. The board is bolted to the
+        // character, not towed by it — it should track hard and only smooth terrain.
+        [SerializeField, Min(0.1f)] float skiTerrainFollow = 55f;
         [SerializeField, Min(0.05f)] float skiFallbackBelowFeet = 0.34f;
 
         [Header("Ski magnetic recovery")]
@@ -131,11 +146,15 @@ namespace Tarsiege
         JetpackPoleSolver _solver;
         JetpackRigBinding _activeRig;
         JetpackArmorTier _activeTier = JetpackArmorTier.Medium;
+        float _skiBoardRadius = 0.52f;
         Vector3[] _skiRestLocalPositions = new Vector3[0];
         Quaternion[] _skiRestLocalRotations = new Quaternion[0];
         Vector3[] _skiReturnWorldPositions = new Vector3[0];
         Quaternion[] _skiReturnWorldRotations = new Quaternion[0];
         Vector3[] _tipRestScales = new Vector3[0];
+        Vector3[] _telescopingStageRestLocalPositions = new Vector3[0];
+        Vector3[] _telescopingNozzleRestLocalPositions = new Vector3[0];
+        float[] _telescopingCollapseDistances = new float[0];
         float _skiBlend;
         float _skiSpinAngle;
         float _skiReturnElapsed;
@@ -177,10 +196,19 @@ namespace Tarsiege
         public float SkiUpperLift => _solver != null ? _solver.SkiUpperLift : 0f;
         public int SkiRotorCount => _activeRig != null &&
             _activeRig.skiElements != null ? _activeRig.skiElements.Length : 0;
+        public int TelescopingStageCount => _activeRig != null &&
+            _activeRig.telescopingStages != null
+                ? _activeRig.telescopingStages.Length : 0;
         public float SkiDeployment01 => _skiBlend;
         public bool SkiDeployed => _skiBlend >= 0.999f;
         public Vector3 SkiBoardCenter => _skiBoardCenter;
         public Vector3 SkiBoardNormal => _skiBoardNormal;
+        /// <summary>
+        /// Deployed board radius for the ACTIVE armor tier. Anything drawing on the
+        /// board (the electric rim) must read this rather than carry its own constant —
+        /// a fixed radius put the rim inside Heavy's own 0.55 m capsule.
+        /// </summary>
+        public float SkiBoardRadius => _skiBoardRadius;
         public bool SkiSurfaceContact => _skiSurfaceContact;
         public Transform ThirdPersonJetpackRoot => jetpackRoot;
 
@@ -257,6 +285,7 @@ namespace Tarsiege
 
         void BindRig(JetpackArmorTier tier)
         {
+            ResetTelescopingPose();
             _activeTier = tier;
             _activeRig = null;
             if (armorRigs != null)
@@ -293,6 +322,7 @@ namespace Tarsiege
 
             CacheRestPose();
             CacheSkiBindings();
+            CacheTelescopingBindings();
             CacheGroundEffectBindings();
             _appliedTeam = (Team)(-1);
             EnsureSolver();
@@ -342,6 +372,96 @@ namespace Tarsiege
             _skiSurfaceContact = false;
             _skiBoardCenterVelocity = Vector3.zero;
         }
+
+
+        void CacheTelescopingBindings()
+        {
+            Transform[] stages = _activeRig != null &&
+                _activeRig.telescopingStages != null
+                ? _activeRig.telescopingStages
+                : new Transform[0];
+            Transform[] nozzles = _activeRig != null &&
+                _activeRig.nozzleTransforms != null
+                ? _activeRig.nozzleTransforms
+                : new Transform[0];
+
+            _telescopingStageRestLocalPositions = new Vector3[stages.Length];
+            _telescopingNozzleRestLocalPositions = new Vector3[stages.Length];
+            _telescopingCollapseDistances = new float[stages.Length];
+            for (int i = 0; i < stages.Length; i++)
+            {
+                if (stages[i] != null)
+                    _telescopingStageRestLocalPositions[i] = stages[i].localPosition;
+                if (i >= nozzles.Length || nozzles[i] == null) continue;
+
+                _telescopingNozzleRestLocalPositions[i] = nozzles[i].localPosition;
+                // The nozzle is the authored end of the lower rail. Moving it inward
+                // by half that extension makes the parked silhouette half as long,
+                // while leaving the fixed receiver and joint hardware untouched.
+                _telescopingCollapseDistances[i] =
+                    Mathf.Abs(nozzles[i].localPosition.y) * 0.5f;
+            }
+        }
+
+        void ResetTelescopingPose()
+        {
+            if (_activeRig == null) return;
+            Transform[] stages = _activeRig.telescopingStages;
+            Transform[] nozzles = _activeRig.nozzleTransforms;
+            if (stages == null) return;
+
+            for (int i = 0; i < stages.Length; i++)
+            {
+                if (stages[i] != null &&
+                    i < _telescopingStageRestLocalPositions.Length)
+                    stages[i].localPosition =
+                        _telescopingStageRestLocalPositions[i];
+                if (nozzles != null && i < nozzles.Length &&
+                    nozzles[i] != null &&
+                    i < _telescopingNozzleRestLocalPositions.Length)
+                    nozzles[i].localPosition =
+                        _telescopingNozzleRestLocalPositions[i];
+            }
+        }
+
+        void DriveTelescopingDeployment()
+        {
+            if (_activeRig == null ||
+                _activeRig.telescopingStages == null)
+                return;
+
+            Transform[] stages = _activeRig.telescopingStages;
+            Transform[] nozzles = _activeRig.nozzleTransforms;
+            float deploy01 = Mathf.SmoothStep(
+                0f, 1f, Mathf.Clamp01(_deployment));
+
+            for (int i = 0; i < stages.Length; i++)
+            {
+                if (i >= _telescopingCollapseDistances.Length) break;
+                float inward = _telescopingCollapseDistances[i] *
+                    (1f - deploy01);
+
+                if (stages[i] != null &&
+                    i < _telescopingStageRestLocalPositions.Length)
+                {
+                    Vector3 stagePosition =
+                        _telescopingStageRestLocalPositions[i];
+                    stagePosition.y += inward;
+                    stages[i].localPosition = stagePosition;
+                }
+
+                if (nozzles != null && i < nozzles.Length &&
+                    nozzles[i] != null &&
+                    i < _telescopingNozzleRestLocalPositions.Length)
+                {
+                    Vector3 nozzlePosition =
+                        _telescopingNozzleRestLocalPositions[i];
+                    nozzlePosition.y += inward;
+                    nozzles[i].localPosition = nozzlePosition;
+                }
+            }
+        }
+
 
         void DriveSkiDeployment(float dt)
         {
@@ -399,8 +519,22 @@ namespace Tarsiege
             float release = Smoothstep01(0.24f, 0.68f, _skiBlend);
             float spin = Smoothstep01(0.58f, 1f, _skiBlend);
             if (spin > 0f)
+            {
+                // Fast enough to read as a SURFACE rather than two visible arms — the
+                // rails are supposed to spin up into a platform the character stands on.
+                // Playtest at 2880: "I can still see the wing / spindles."
+                //
+                // The ceiling is an ALIAS limit, not a taste one, and it is frame-rate
+                // dependent: two rails 180 degrees apart repeat their silhouette every
+                // half turn, so once per-frame rotation approaches 90 degrees the spin
+                // starts reading slow or reversed. That bound is now computed from the
+                // actual frame time rather than assumed at 60 fps — at 30 fps a fixed
+                // 4320 would alias, at 120 fps it leaves speed unused.
+                float aliasCeiling = dt > 0.0001f ? 75f / dt : 4500f;
                 _skiSpinAngle = Mathf.Repeat(
-                    _skiSpinAngle + dt * Mathf.Lerp(720f, 1800f, spin), 360f);
+                    _skiSpinAngle +
+                    dt * Mathf.Min(Mathf.Lerp(2160f, 4320f, spin), aliasCeiling), 360f);
+            }
 
             UpdateSkiSurface(dt);
             Vector3 up = _skiBoardNormal;
@@ -408,7 +542,7 @@ namespace Tarsiege
             if (forward.sqrMagnitude < 0.5f) forward = Vector3.forward;
             Vector3 center = _skiBoardCenter;
 
-            float radius = elements.Length >= 4 ? 0.36f : 0.22f;
+            float radius = _skiBoardRadius;
             for (int i = 0; i < elements.Length; i++)
             {
                 Transform element = elements[i];
@@ -449,13 +583,40 @@ namespace Tarsiege
                     continue;
                 }
 
+                // One rigid board: every rail carries the SAME spin angle and sits in
+                // the SAME plane, so the deployed rotor holds its 180 degree spacing
+                // and reads as one disc under the feet.
+                //
+                // This used to be `spinDirection = (i & 1) == 0 ? 1f : -1f` plus a
+                // `up * ((i & 1) * 0.018f)` stagger. With exactly two rails on every
+                // tier that made them counter-rotate and scissor past each other twice
+                // per revolution, 1.8 cm out of plane — the board visibly came apart
+                // and flapped. Do not reintroduce a per-element spin sign here.
                 float baseAngle = 45f + i * (360f / elements.Length);
-                float spinDirection = (i & 1) == 0 ? 1f : -1f;
                 Vector3 direction = Quaternion.AngleAxis(
-                    baseAngle + _skiSpinAngle * spinDirection, up) * forward;
-                Vector3 targetPosition = center + direction * radius +
-                    up * ((i & 1) * 0.018f);
-                Quaternion targetRotation = Quaternion.LookRotation(up, -direction);
+                    baseAngle + _skiSpinAngle, up) * forward;
+
+                // Pivots sit on the RIM at _skiBoardRadius and the rails point INWARD,
+                // spanning rim-to-centre. Two rails 180 degrees apart sweeping that span
+                // at speed is what makes the platform: the swept area is the whole disc,
+                // not an annulus, so there is a surface to stand on rather than a
+                // propeller with a hole in the middle.
+                //
+                // Rail geometry hangs along the deploy node's local -Y. LookRotation's
+                // first argument is +Z and its second is +Y, so LookRotation(up, direction)
+                // maps local +Y to `direction` and therefore local -Y to -direction:
+                // inward. The previous LookRotation(up, -direction) pointed every rail
+                // radially outward, which put the mass outside the disc and left the
+                // middle empty.
+                //
+                // DESIGN RULING (2026-08-10): the board does NOT hover, and the player
+                // does NOT ride higher on it. The fiction is that the spin generates an
+                // anti-friction cushion, but that is sold by the EFFECT — the electric
+                // rim and ground contact — never by moving the character. Ride height
+                // during ski is a server-authoritative movement property and changing it
+                // is a feel change, not a presentation one. Do not add a hover gap here.
+                Vector3 targetPosition = center + direction * radius;
+                Quaternion targetRotation = Quaternion.LookRotation(up, direction);
 
                 // The release travels down the clear space behind the avatar before
                 // moving under the feet. It never cuts through the torso or legs.
@@ -694,17 +855,20 @@ namespace Tarsiege
             if (_armorTier.Equals("Light", System.StringComparison.OrdinalIgnoreCase))
             {
                 fit = lightFit;
+                _skiBoardRadius = lightSkiBoardRadius;
                 BindRig(JetpackArmorTier.Light);
             }
             else if (_armorTier.Equals("Heavy", System.StringComparison.OrdinalIgnoreCase))
             {
                 fit = heavyFit;
+                _skiBoardRadius = heavySkiBoardRadius;
                 BindRig(JetpackArmorTier.Heavy);
             }
             else
             {
                 _armorTier = "Medium";
                 fit = mediumFit;
+                _skiBoardRadius = mediumSkiBoardRadius;
                 BindRig(JetpackArmorTier.Medium);
             }
 
@@ -844,8 +1008,9 @@ namespace Tarsiege
                 _motionCharacter,
                 Time.time,
                 Time.deltaTime);
-            DriveSkiDeployment(Time.deltaTime);
             _deployment = _solver.Deployment;
+            DriveTelescopingDeployment();
+            DriveSkiDeployment(Time.deltaTime);
 
             bool thrusting = _motor.Jetting;
             bool airBraking = !thrusting && _motor.Diving;
@@ -918,9 +1083,13 @@ namespace Tarsiege
             }
 
             if (wingtipVortices == null) return;
-            bool vortexEmission = motionState != null &&
-                motionState.Current.posture == JetpackPosture.Ski &&
-                speed01 >= 0.40f && ribbonsInRange;
+            // Wingtip vortices are OFF. They only ever emitted in Ski posture above
+            // speed01 0.40, and that is exactly the "strings coming out of the wings"
+            // in the playtest report: two trails per pod (Light 4, Medium 4, Heavy 2)
+            // streaming off rails that are supposed to be a solid board under the feet.
+            // Plumbing and the authored RibbonTrail children stay so this is a one-line
+            // revert, matching how VaporRing was retired above.
+            const bool vortexEmission = false;
             Vector3 wake = -velocity;
             if (wake.sqrMagnitude < 0.01f) wake = -transform.forward;
             wake.Normalize();
@@ -1096,11 +1265,33 @@ namespace Tarsiege
                 : artDirection != null
                     ? artDirection.TeamAccent(team)
                     : TeamUtil.AccentColor(team);
-            Color displayAccent = NormalizeHdrColor(accent);
-            _accentHdr = accent;
+            Color displayAccent = AdultJetpackAccent(accent);
+            _accentHdr = displayAccent * 0.68f;
+            _accentHdr.a = 1f;
             _displayAccent = displayAccent;
-            Color hot = Color.Lerp(displayAccent, Color.white, 0.46f);
-            Color smoke = Color.Lerp(displayAccent, Color.white, 0.20f);
+            Color hot = Color.Lerp(displayAccent, new Color(.72f, .78f, .76f), 0.34f);
+            Color smoke = Color.Lerp(displayAccent, new Color(.30f, .34f, .34f), 0.28f);
+
+            // Broad wing armor was pinned to the midnight-navy field coating with team paint
+            // lerped in at 3.5%, on the principle that identity belongs to the sparse
+            // marking/signal channels. That holds for a hero shot and fails for a shooter:
+            // the two teams came out 0.012 apart in linear RGB — indistinguishable — and at
+            // 200 m a player is a 7x3 pixel smudge, so the large faces are the only channel
+            // with the AREA to carry team identity at all. Coverage is now art-directable;
+            // set teamPaintCoverage back to 0.035 to restore the original look exactly.
+            float coverage = artDirection != null
+                ? artDirection.teamPaintCoverage
+                : 0.60f;
+            Color normalizedPaint = NormalizeHdrColor(paint);
+            Color armorNavy = Color.Lerp(
+                new Color(.045f, .060f, .105f, 1f), normalizedPaint, coverage);
+            armorNavy.a = 1f;
+            // The marking channel scales with coverage too, staying ahead of the field so
+            // the trim still reads as trim rather than disappearing into the new paint.
+            Color teamMark = Color.Lerp(
+                new Color(.18f, .24f, .34f, 1f), normalizedPaint,
+                Mathf.Clamp01(0.16f + coverage * 0.55f));
+            teamMark.a = 1f;
 
             if (teamPaint != null)
             {
@@ -1108,13 +1299,12 @@ namespace Tarsiege
                 {
                     if (renderer == null) continue;
                     renderer.GetPropertyBlock(_propertyBlock);
-                    _propertyBlock.SetColor("_BaseColor", paint);
-                    _propertyBlock.SetColor("_Color", paint);
-                    _propertyBlock.SetColor("_PaintColor", paint);
+                    _propertyBlock.SetColor("_BaseColor", armorNavy);
+                    _propertyBlock.SetColor("_Color", armorNavy);
+                    _propertyBlock.SetColor("_PaintColor", armorNavy);
                     _propertyBlock.SetColor("_SecondaryPaintColor",
-                        Color.Lerp(paint, Color.gray, 0.54f));
-                    _propertyBlock.SetColor("_MarkingColor",
-                        Color.Lerp(paint, Color.white, 0.58f));
+                        new Color(.028f, .032f, .038f, 1f));
+                    _propertyBlock.SetColor("_MarkingColor", teamMark);
                     renderer.SetPropertyBlock(_propertyBlock);
                 }
             }
@@ -1126,7 +1316,13 @@ namespace Tarsiege
                     if (renderer == null) continue;
                     renderer.GetPropertyBlock(_propertyBlock);
                     _propertyBlock.SetColor("_BaseColor", displayAccent);
-                    _propertyBlock.SetColor("_EmissionColor", accent * 3.5f);
+                    // Both spellings: the jetpack set is mixed. M_JetpackArmor is on
+                    // SG_TarsiegeRobotArmor ("_EmissiveColor"); M_JetpackLightArmor /
+                    // HeavyArmor / Signal are URP/Lit ("_EmissionColor"). Writing only the
+                    // Lit name left every robot-shader accent unlit. A property block write
+                    // to a name the material lacks is ignored, so setting both is safe.
+                    _propertyBlock.SetColor("_EmissionColor", _accentHdr * 1.35f);
+                    _propertyBlock.SetColor("_EmissiveColor", _accentHdr * 1.35f);
                     renderer.SetPropertyBlock(_propertyBlock);
                 }
             }
@@ -1136,10 +1332,10 @@ namespace Tarsiege
             TintParticles(groundWashParticles, displayAccent, 0.58f, 0f);
             if (ribbons != null)
                 foreach (RibbonTrail ribbon in ribbons)
-                    if (ribbon != null) ribbon.SetTeamColor(accent);
+                    if (ribbon != null) ribbon.SetTeamColor(displayAccent * 1.35f);
             if (wingtipVortices != null)
                 foreach (RibbonTrail vortex in wingtipVortices)
-                    if (vortex != null) vortex.SetTeamColor(accent);
+                    if (vortex != null) vortex.SetTeamColor(displayAccent * 1.35f);
         }
 
         static void TintParticles(
@@ -1196,6 +1392,17 @@ namespace Tarsiege
             if (max > 1f) color /= max;
             color.a = 1f;
             return color;
+        }
+
+        static Color AdultJetpackAccent(Color color)
+        {
+            Color normalized = NormalizeHdrColor(color);
+            float luminance = normalized.r * .2126f +
+                normalized.g * .7152f + normalized.b * .0722f;
+            Color neutral = new Color(luminance, luminance, luminance, 1f);
+            Color muted = Color.Lerp(neutral, normalized, .64f) * .42f;
+            muted.a = 1f;
+            return muted;
         }
     }
 }
