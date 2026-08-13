@@ -567,15 +567,16 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
 
             uint observed = unchecked((uint)manager.NetworkTickSystem.ServerTime.Tick);
 
-            // Row 12 (BUNDLE_PLAN §19, D-11b): drive the estimator's own "time passed" API at
-            // the send cadence, so EstimateSendTick's ±1 slew budget is spent on ERROR rather
-            // than on tracking the target's ~1 tick/send advance. Row 11 measured the
-            // saturation this dissolves: slew +1 on 3,281 of 3,282 mints, the connect-burst
-            // deficit frozen at −3 for the whole run, and the admission margin left entirely
-            // to NGO's lagged-view lead — per-connection dice, rows 8b/10's refuter. Pre-seed
-            // this is a no-op; a discontinuity still ramps (SLEW, NEVER JUMP survives, now
-            // with a nonzero convergence floor).
-            _tickEstimator.AdvanceOneTick();
+            // Row 12 (BUNDLE_PLAN §19) ATTEMPTED AND REVERTED here — R6 measured it
+            // (MULTIPLAYER_D3_ESTIMATOR_FIX_RESULT.md, frozen): driving AdvanceOneTick per
+            // mint restored convergence exactly (lead p50 +1 in 48/48 rows, margins
+            // deterministic +7…+10, zero command_future) BUT un-deadbanded per-mint slewing
+            // turned observation jitter into STAMP jitter — ±1 stamp wobble reads as
+            // sequence gaps/collisions at the tick-keyed drain (≈7,400 hold-fills + skips
+            // across the grid) and raised soft rates ~+1/s. A successor convergence fix
+            // needs a persistent-error deadband before this call returns (see the result
+            // doc §5); until then the row-11 finding stands: the estimator is saturated
+            // and the margin is NGO's lag, not a design.
             uint stamp = _tickEstimator.EstimateSendTick(observed, rtt);
 
             // Row 11 (BUNDLE_PLAN §18): the estimator's whole visible state at the moment a

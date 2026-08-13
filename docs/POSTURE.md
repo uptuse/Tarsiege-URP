@@ -1,6 +1,6 @@
 # Posture — what is live right now
 
-Last-Reviewed: 2026-08-13 (D-3b row 11 measured: TWO estimator defects named — dead RTT input + slew saturation; the margin was an accident. Successor = estimator fix row)
+Last-Reviewed: 2026-08-13 (D-3b row 12 REFUTED by R6 and reverted: convergence works but needs a deadband — un-deadbanded slew turns clock noise into stamp noise)
 
 Hand-written and deliberately short. This is the ONLY hand-maintained volatile file in the repo:
 it answers what is active, what is forbidden today, and what comes next. It states no background,
@@ -138,9 +138,17 @@ called) — zero convergence capacity, the connect-time deficit freezes (lead p5
 +3…+10 admission margin is entirely NGO's lagged ServerTime view: an ACCIDENT, the physical
 carrier of rows 8b/10's per-connection draw.** E3 branch instrument confirmed 48/48 (no storm,
 standing tree). Instrument-load finding: soft rates at RTT ≥ 50 above R2's envelope — baseline
-not claimed. NEXT: **row 12, the estimator fix ruling** (D-11a id fix + D-11b convergence
-restoration; behaviour change, own ruling, zero atoms — `MaxSlewTicksPerUpdate` does NOT move),
-pre-registered to make lead ≈ margin; only after that may any cadence unification be re-ruled.
+not claimed. **ROW 12 RULED, LANDED, MEASURED, REFUTED, REVERTED — 2026-08-13** (plan §19;
+`MULTIPLAYER_D3_ESTIMATOR_FIX_RESULT.md` FROZEN; matrix R6 27/27 `12d3db13…`; zero atoms held):
+the paired `AdvanceOneTick` call CONVERGES exactly (lead +1 in 48/48, margins deterministic
++7…+10 — the 8b/10 dice eliminated — zero future-churn) but un-deadbanded per-mint slewing turns
+observation jitter into STAMP jitter (7.4k hold-fills + skips grid-wide with arrival still early
+everywhere; soft rates 5.3–6.9/s vs R5's 3.6–5.9) — F1/F2/F3 fail as stated, refusal executed,
+call-site line reverted (D-11a stays dark; D-11b stands as a defect; no attach storm at fat
+margins — necessity corroborated a 4th time). NEXT: **row 13 — convergence WITH a
+persistent-error deadband** (atom-free: compose the threshold off `MaxSlewTicksPerUpdate`, or
+host the filter at the Networking call site), own ruling citing the R6 result; then and only
+then a cadence re-attempt.
 Known ambient hazards: this editor accumulates state (`timeScale` 0.02 found once, reset);
 `JetpackThrowIKDriver.cs:45`'s `timeScale = 0f` is now tracked and `#if UNITY_EDITOR`-gated
 (`12a1a06`) — cleared as a player-build hazard.
