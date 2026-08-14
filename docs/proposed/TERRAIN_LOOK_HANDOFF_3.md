@@ -87,11 +87,17 @@ exactly what this invalidates (the control bookmark itself moved 15% between ses
 The warp bends the lattice and the macro field breaks its luminance signature, but the same texels
 still recur every tile. The only thing that removes it is **stochastic (hex-grid) sampling**, at
 3× the fetches on albedo/normal/mask. That is a real budget decision, not a free win — and the
-funding story from handoff 2 does not exist. Measure `_TarsiegeTileWarp = 0` against the shipped
-10 m first to see how much of the current read is already the warp's.
+funding story from handoff 2 does not exist.
 
-Cheaper levers before that: `_TarsiegeMacroStrength` is at 0.22 (±9% typical, ±22% extreme) and
-has room; the warp is at 10 m of a ≤17%-stretch budget.
+**The warp is measured, not assumed** (`phase9-warp-off-control` vs `phase8-grass-clumped`,
+`_TarsiegeTileWarp` 0 → 10, nothing else changed): frame cost **−1.2% to +0.3%, i.e. inside the
+harness's own noise**, while **33–48% of pixels move** (mean |Δ| 2.0–7.9 per bookmark). It is
+doing real work for free. Alignment was verified by diffing the sky strip — 0.000 on every
+bookmark but `base_wide`, so the pixel deltas are the shader and not a camera that drifted.
+
+Cheaper levers before hex-grid sampling: `_TarsiegeMacroStrength` is at 0.22 (±9% typical, ±22%
+extreme) and has room; the warp is at 10 m of a ≤17%-stretch budget and could go further before
+the stretch reads.
 
 ### 4.2 Grass, the rest of it
 
