@@ -1822,19 +1822,25 @@ It has two independent censuses:
 2. **J3 hard-event census.** Reproduce exactly 15 `unexplained` hard corrections from the frozen
    attribution result. Join each `correction_applied` to its exact same-client received correction
    and authoritative tick, then join its ordinary ushort sequence (including zero if present) to
-   a causally prior `command_sent`/`estimator_sample` pair. Report scenario phase, prediction
-   branch samples at the authoritative tick, correction/history status, stamp increment context,
-   and server hold/fill/skip evidence where the trace carries it. A class is assigned only by an
-   exact identifier, tick, sequence, or immediate file-order state transition—not by elapsed-time
-   closeness or cross-process clock alignment.
+   a causally prior `command_sent`/`estimator_sample` pair. Report scenario phase,
+   correction/history status, stamp increment context, and server hold/fill/skip evidence where
+   the trace carries it. Prediction-branch evidence may join only through an exact recorded
+   Q-to-local-history mapping; equal numeric ticks are forbidden because
+   `correction_applied.tick` is the server authoritative tick while
+   `prediction_branch_sample.tick` is the client's local history tick. If the archive does not
+   carry that mapping, the branch flag is unsupported and cannot classify the event. A class is
+   assigned only by an exact identifier, tick within one declared tick space, sequence, or
+   immediate file-order state transition—not by elapsed-time closeness or cross-process clock
+   alignment.
 
 **Pre-declared causal classes.** Each hard event must be exactly one of:
 
 - `scenario_known`: the standing attribution classifier can place it in connect, placement,
   settlement, or attachment using its already-frozen rules (a control; none is expected among
   the 15 input events);
-- `branch_disagreement`: same authoritative tick has joined branch evidence whose attached or
-  replayed state disagrees across the correction boundary;
+- `branch_disagreement`: an exact recorded Q-to-local-history mapping joins branch evidence whose
+  attached or replayed state disagrees across the correction boundary; numeric equality between
+  the server authoritative tick and client history tick is never such a mapping;
 - `stamp_transition`: its causally joined command lies on an exactly reconstructed hold/skip or
   correction-activation boundary;
 - `input_fill_transition`: exact server trace identity shows a hold/zero fill or applied-sequence
@@ -1883,3 +1889,10 @@ a separately reviewed D-3 successor capable of owning atoms. Neither outcome mak
 D-3 soft/hard gate green.
 
 **Pre-declared atoms: 0.** `Tools/**` + docs only. Ledger row 18 carries the milestone.
+
+**2026-08-14 source-domain erratum, before analyzer creation/governed read.** Commit `3d42572`
+incorrectly invited prediction-branch reporting "at the authoritative tick." Source inspection
+showed those two event fields occupy different documented tick spaces and the archive omits the
+resolved local-history key L*. The wording above now forbids that invalid join. Frozen hashes,
+event counts, causal classes, R18-1 through R18-4, exits and disposition are unchanged; the
+erratum prevents a false characterization rather than fitting the result.
