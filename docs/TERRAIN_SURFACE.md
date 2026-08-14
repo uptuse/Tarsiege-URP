@@ -260,6 +260,95 @@ heightmap data and more terrain rendering work, and it has not been costed.
 
 ---
 
+## The material palette — roles, clusters, and the layer array
+
+**Unity's terrain shader binds four materials. This map has twenty-one.** How that works, and
+which parts are load-bearing.
+
+### Roles, not materials
+
+The four splat channels are **roles**, not materials: base cover · dry soil · cliff face · worn
+ground. A separate **role index map** says *which material fills each role* at each texel.
+
+This framing is the whole reason the change was cheap. `PaintSplats`' placement rules,
+`PaintDetails`' grass gate (which reads `splat[,,0]` as base cover) and `TerrainSurfaceForge`'s
+four per-role displacement amplitudes all keep working untouched — none of them ever meant
+"material 0", they meant "role 0". `TerrainData.terrainLayers` also stays at exactly **4**, so
+Unity never switches to its stock add-pass (`Dependency "AddPassShader"`), which would render the
+terrain a second time.
+
+The alternative — MicroSplat-style "top 4 of N by weight" — would have broken every one of those
+consumers. Two independent adversarial reviews flagged it before any code was written.
+
+### Why it is not slower
+
+The stock shader already samples **all four** layers at every pixel — 12 fetches — even where
+three weights are zero. Sampling four slices of a `Texture2DArray` costs the same. You are not
+adding work, you are choosing which four. Measured cost is ~+5% (see *Frame time* above).
+
+### Clusters kill the repeat
+
+Inside one role, several materials of the **same family** are selected by a noise field at
+310/254/437/188 m — scales deliberately non-harmonic and unrelated to any tile size
+(26/38/112/90 m). A cluster field sharing a period with the texture it selects trades one visible
+pattern for a worse one.
+
+This is why the palette carries four rocky-ground variants and a *yellow* cliff rather than six
+more distinct families: same-family variety is the raw material for anti-tiling, and distinct
+families cannot do that job.
+
+### Four things that are load-bearing
+
+1. **The index map must be POINT-sampled, uncompressed, unmipped.** These are indices. Bilinear
+   invents material 7 between 6 and 8; block compression corrupts them; a mip averages distinct
+   materials into one that does not exist.
+2. **Therefore boundaries are hard, and must be blended in the SHADER.** Dithering the selection
+   at bake time only moves the seam. `TarsiegeRoleSlices` jitters the *lookup UV* per pixel with a
+   world-space hash, so neighbouring pixels near a boundary pick different materials and the seam
+   becomes a stipple that reads as a gradient. Costs a hash, no extra fetch. World-space, not
+   screen-space: there is no TAA here to resolve a crawling pattern. `_TarsiegeIndexBlend = 0`
+   restores the blocky patches, which is the useful A/B.
+3. **Sample with explicit gradients.** Neighbouring pixels can select slices with *different tile
+   sizes*, so the UV jumps and hardware `ddx/ddy` spike — the sampler drops to a far mip and the
+   ground smears along every boundary. `SampleSliceGrad` scales `ddx(positionWS)` (smooth
+   regardless of what each pixel picked) by this pixel's own 1/tile.
+4. **The triplanar cliff sample must follow the selected cliff material**, not `_Splat2`, or steep
+   faces show the original rock while the flat ground around them changes. `_TriplanarScale` stays
+   derived from `rock_face_03`'s 112 m tile, which is why slice 17 is tiled at 110 m.
+
+### Two traps that cost real time here
+
+Both are the same shape — **bind data that was never declared, get defaults, get no warning**:
+
+- `Material.SetVectorArray` does **not** serialize into a material asset. Values survive in memory
+  and read back as zeros on load.
+- A texture that is not declared in the shader's `Properties` block **cannot** be serialized onto
+  a material. `Material.SetTexture` silently no-ops and the sampler falls back to its default.
+
+Both render as flat average colour with **no shader error and no magenta**, which is
+indistinguishable at a glance from "the UVs are wrong". Verify a terrain change by looking at
+pixels; "it compiled" proves nothing here.
+
+### Where it lives
+
+| Piece | Where |
+|---|---|
+| Palette, tile sizes, array packing | `TerrainLayerArrayForge` (step `ForgeTerrainArrays`) |
+| Role clusters + altitude rules, index bake | `TerrainForge.RoleClusters`, `PaintRoleMaterialIndices` |
+| Binding + keyword | `MaterialForge.BindLayerArrays` |
+| Sampling | `TarsiegeTerrainPasses.hlsl`, behind `_TARSIEGE_LAYER_ARRAY` |
+
+Slice order **is** the material index written into the map, so `Palette` is append-only in spirit:
+reordering it silently repaints the terrain. `ForgeTerrainArrays` must run before `ForgeTerrain`.
+
+The arrays are ~280 MB on the GPU and gitignored — rebuilt from sources that are themselves
+gitignored and refetched.
+
+**Still open:** within-material repeat. Clusters break the pattern *between* regions, but a
+material still tiles at its own size wherever it is selected. That needs a second sampling scale.
+
+---
+
 ## Rejected approaches
 
 Both are still in the repo, intact and uncalled, because a height field cannot do
