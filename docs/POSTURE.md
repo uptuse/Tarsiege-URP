@@ -230,7 +230,12 @@ velocity hards remain unresolved. Branch evidence is correctly unsupported becau
 Q-to-local-L* mapping; exact server fills at the hard ticks are zero. Verdict `residue`: stop R9
 mechanism fitting. No code or threshold change follows.
 Resume from the CHARTER (R25–R27bis) + frozen row 18 result. Next: author the explicit
-scope-bounded D-3b closure/route ruling; do not implement another D-3b mechanism. Executors: Opus;
+scope-bounded D-3b closure/route ruling; do not implement another D-3b mechanism.
+**ROW 19 RULED 2026-08-14** (plan §26; source census/result next): D-3b may close only as
+`activation landed, absorbing failure fixed, residual routed`. The RTT/window/absolute-margin,
+five velocity hards, clean soft/bias gate and B2-3 envelope remain unresolved and route to a
+separately reviewed D-3 successor capable of owning atoms. No more D-3b implementation rows.
+After closure, D-4 scope review is next; D-10 continues lane-free in parallel. Executors: Opus;
 reviews: frontier seat. Branch `claude/hud-playtest-fixes`. Do not switch branches.
 
 ## Forbidden today

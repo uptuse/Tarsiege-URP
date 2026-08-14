@@ -1896,3 +1896,90 @@ showed those two event fields occupy different documented tick spaces and the ar
 resolved local-history key L*. The wording above now forbids that invalid join. Frozen hashes,
 event counts, causal classes, R18-1 through R18-4, exits and disposition are unchanged; the
 erratum prevents a false characterization rather than fitting the result.
+
+---
+
+## 26. ROW 19 RULING — 2026-08-14 — close D-3b by scope and route its residual
+
+**Standing.** Row 18 is frozen `residue` in
+`MULTIPLAYER_D3_R9_RESIDUE_RECON_RESULT.md` (SHA-256
+`a7116f9cb67c3009024ea8a169c31fb133c93a750c36fb4cda93c7f1ef540607`). It binds the route:
+stop fitting D-3b mechanisms from R9 and write a scope-bounded closure. Row 17's frozen refusal
+remains SHA-256 `044717380109c1e6f8906241ff919e57bc9bf9f0fb7716d142b5685b4303e9f6`.
+This row is an administrative/source-census disposition, not another estimator experiment.
+
+**Question.** Has D-3b delivered every behavior that can honestly live in its activation-only,
+zero-protocol-atom charter, with remaining defects explicitly routed rather than hidden?
+
+### C1 — landed activation census
+
+The source/result census must establish all of the following without changing code:
+
+1. predicting-owner client session composition, host-never-predicts guard, owner binding and
+   two-writer suppression remain landed;
+2. server corrections, client sequence-keyed history resolution, policy ladder and live prediction
+   controller remain landed with protocol v10;
+3. the row-6b exhausted-history absorbing hard-snap loop remains structurally dissolved and RHX
+   non-absorbing in every later measured matrix;
+4. rollback pending-event eviction uses the session's one `CommittedEventLog`, and the commit drain
+   remains ordered before governed despawn execution;
+5. row-11 instruments remain live, while every refuted row-12/13/14/17 experimental stamp seam and
+   its experiment-only pins are absent after its frozen refusal;
+6. surface remains v10 / `c84c03cf571ad49e` / 414 lines / golden `44dc8771…5671e7`, and D-3b
+   spent no atom after the v10 activation append.
+
+Any false statement makes the closure `could-not-run`; do not repair it inside this row.
+
+### C2 — residual inventory, required verbatim in the closure
+
+- D-11a remains real: the live client RTT lookup produced zero throughout R5; re-enabling RTT lead
+  interacts with the inclusive admission window and may require a versioned Simulation contract.
+- The standing estimator/call site after all refusals is the row-11 path; designed absolute stamp
+  margin is not proven. Cadence remains ineligible.
+- R9 J1 missed off-mode in one row; row 18 left 16 non-unit causal intervals unresolved.
+- R9 J3 had 15 unexplained hards; row 18 identified 10 exact stamp transitions and left five
+  velocity hards unresolved. The archive lacks Q-to-local-L* branch identity.
+- The original clean `soft <= 2.0/s`, thrust-bias `<0.3`, hard/attribution acceptance and D-3 Done
+  gate are not satisfied.
+- B2-3's separate-process envelope remains unclaimed.
+
+Omitting, weakening or renaming one of those as a pass makes the closure `residue`.
+
+### C3 — ruled closure and route
+
+If C1 and C2 hold, record exactly:
+
+> **D-3b CLOSED — activation landed, absorbing failure fixed, residual routed.**
+
+`CLOSED` is scope closure, not `fixed`, `accepted`, `D-3 PASS`, or shipping readiness. It ends
+D-3b's zero-atom estimator/cadence row series. No row 20 may implement another D-3b clock filter,
+headroom, deadband, activation delay or cadence variant.
+
+The residual clock/admission contract is routed to a separately reviewed **D-3 successor**
+(working name D-3c, not reserved as a version number here). Its scope review must own, together:
+
+- the correct RTT carrier and convergence rule;
+- the `FutureTicks`/`StaleTicks` admission-window interaction and any resulting protocol atom;
+- exact correction Q -> resolved local L* / branch-state instrumentation if still required;
+- a fresh preregistered matrix, attribution and refusal boundary;
+- the clean soft/bias gate and the separate-process B2-3 limitation.
+
+R9 is training only for that review. D-3c receives no implementation authority from this closure.
+
+### C4 — plan routing after closure
+
+R25 requires D-4's conditional scope review next. Row 19 therefore routes to a zero-code D-4
+source census before any new versioned implementation. If D-4 has no surviving original-scope
+defect, record its slot `SKIPPED — reserved and unspent`; D-6 then takes the next free version.
+If anything survives, stop and write a reduced D-4 bundle before code. Lane-free D-10 may continue
+in parallel and remains D-11's independent prerequisite.
+
+**Gates and output.** Result: `docs/MULTIPLAYER_D3B_SCOPE_CLOSURE.md`, frozen on writing. It must
+cite source/test/result evidence for every C1 item, reproduce C2 verbatim in substance, use the
+exact C3 closure sentence, and name D-4 + lane-free D-10 routing. No Unity test or matrix is
+required because this row changes no asset; current surface is re-read and recorded. C1–C4 all
+hold => `closed-scope-bounded`. Any census failure => `could-not-run`; any claim inflation or
+residual omission => `residue`.
+
+**Pre-declared atoms: 0.** Docs/source census only. No code, tool, artifact, Unity asset, protocol,
+wire, threshold, runtime or frozen-result edit. Ledger row 19 carries the disposition.
