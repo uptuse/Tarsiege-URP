@@ -90,6 +90,12 @@ Shader "Tarsiege/TerrainTriplanar"
 
     #pragma multi_compile_fragment __ _ALPHATEST_ON
 
+    // Sample the material palette from Texture2DArrays by role index instead of the four fixed
+    // _Splat/_Normal/_Mask textures. File scope, not per-pass: SplatmapMix, NormalMapMix and
+    // ComputeMasks are shared by ForwardLit, GBuffer and the depth/shadow passes, and a keyword
+    // set on only some of them would sample different materials per pass.
+    #pragma shader_feature_local _TARSIEGE_LAYER_ARRAY
+
     ENDHLSL
 
     SubShader

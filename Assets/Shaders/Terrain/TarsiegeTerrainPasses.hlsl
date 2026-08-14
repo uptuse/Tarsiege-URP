@@ -65,6 +65,25 @@ struct Varyings
 // Declared at file scope, NOT inside the TERRAIN_SPLAT_BASEPASS guard: both the
 // basepass and the splat path call it. Defaults to white, so a material without the
 // map assigned is simply unshadowed rather than black.
+#if defined(_TARSIEGE_LAYER_ARRAY)
+// The four slice indices filling the four roles here. LOD 0 and point sampling are both
+// deliberate: an interpolated index is a material that does not exist.
+half4 TarsiegeRoleSlices(float2 terrainUV)
+{
+    return SAMPLE_TEXTURE2D_LOD(_TarsiegeRoleIndex, sampler_TarsiegeRoleIndex,
+                                terrainUV, 0) * 255.0h;
+}
+
+// World-planar UV for a slice. Cannot come from _Splat0_ST..3_ST any more: Unity writes those
+// from the four TerrainLayers, and a role can now resolve to a material with a different tile.
+float2 TarsiegeSliceUV(float3 positionWS, int slice)
+{
+    float4 t = SAMPLE_TEXTURE2D_LOD(_TarsiegeSliceTiling, sampler_TarsiegeSliceTiling,
+                                    float2((slice + 0.5) / 32.0, 0.5), 0);
+    return positionWS.xz * t.xy + t.zw;
+}
+#endif
+
 half TarsiegeBakedOcclusion(float2 terrainUV)
 {
     return SAMPLE_TEXTURE2D(_TarsiegeOcclusionMap, sampler_TarsiegeOcclusionMap, terrainUV).r;
@@ -220,12 +239,25 @@ half3 TarsiegeTriplanarWeights(half3 geoNormalWS)
     return w / max(w.x + w.y + w.z, 1e-4h);
 }
 
-half4 TarsiegeTriplanarAlbedo(float3 positionWS, half3 blend)
+// The cliff sample, re-projected on all three world planes for steep ground.
+//
+// Under the layer array this MUST follow the selected cliff material, not _Splat2: role 2 can
+// resolve to lichen_rock or rock_06, and sampling the role's TerrainLayer here would have left
+// every steep face showing the original rock while the flat ground around it changed.
+// _TriplanarScale stays derived from rock_face_03's 112 m tile — slice 17 is deliberately tiled
+// near it (110 m) so the world-projected scale stays honest across a swap.
+half4 TarsiegeTriplanarAlbedo(float3 positionWS, half3 blend, int cliffSlice)
 {
     float3 uvw = positionWS * _TriplanarScale;
+#if defined(_TARSIEGE_LAYER_ARRAY)
+    half4 x = SAMPLE_TEXTURE2D_ARRAY(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, uvw.zy, cliffSlice);
+    half4 y = SAMPLE_TEXTURE2D_ARRAY(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, uvw.xz, cliffSlice);
+    half4 z = SAMPLE_TEXTURE2D_ARRAY(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, uvw.xy, cliffSlice);
+#else
     half4 x = SAMPLE_TEXTURE2D(_Splat2, sampler_Splat0, uvw.zy);
     half4 y = SAMPLE_TEXTURE2D(_Splat2, sampler_Splat0, uvw.xz);
     half4 z = SAMPLE_TEXTURE2D(_Splat2, sampler_Splat0, uvw.xy);
+#endif
     return x * blend.x + y * blend.y + z * blend.z;
 }
 
@@ -357,15 +389,24 @@ float2 TarsiegeParallaxOffset(float2 uvMain, half4 splatControl, half4 hasMask,
 
 #endif // _TARSIEGE_PARALLAX && _MASKMAP
 
-void NormalMapMix(float4 uvSplat01, float4 uvSplat23, inout half4 splatControl, inout half3 mixedNormal,
+void NormalMapMix(float2 terrainUV, float4 uvSplat01, float4 uvSplat23, inout half4 splatControl, inout half3 mixedNormal,
                   float3 positionWS, half3 geoNormalWS)
 {
     #if defined(_NORMALMAP)
         half3 nrm = half(0.0);
+#if defined(_TARSIEGE_LAYER_ARRAY)
+        half4 nSlices = TarsiegeRoleSlices(terrainUV);
+        int n0 = (int)nSlices.r, n1 = (int)nSlices.g, n2 = (int)nSlices.b, n3 = (int)nSlices.a;
+        nrm += splatControl.r * UnpackNormalScale(SAMPLE_TEXTURE2D_ARRAY(_TarsiegeNormalArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(positionWS, n0), n0), _NormalScale0);
+        nrm += splatControl.g * UnpackNormalScale(SAMPLE_TEXTURE2D_ARRAY(_TarsiegeNormalArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(positionWS, n1), n1), _NormalScale1);
+        nrm += splatControl.b * UnpackNormalScale(SAMPLE_TEXTURE2D_ARRAY(_TarsiegeNormalArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(positionWS, n2), n2), _NormalScale2);
+        nrm += splatControl.a * UnpackNormalScale(SAMPLE_TEXTURE2D_ARRAY(_TarsiegeNormalArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(positionWS, n3), n3), _NormalScale3);
+#else
         nrm += splatControl.r * UnpackNormalScale(SAMPLE_TEXTURE2D(_Normal0, sampler_Normal0, uvSplat01.xy), _NormalScale0);
         nrm += splatControl.g * UnpackNormalScale(SAMPLE_TEXTURE2D(_Normal1, sampler_Normal0, uvSplat01.zw), _NormalScale1);
         nrm += splatControl.b * UnpackNormalScale(SAMPLE_TEXTURE2D(_Normal2, sampler_Normal0, uvSplat23.xy), _NormalScale2);
         nrm += splatControl.a * UnpackNormalScale(SAMPLE_TEXTURE2D(_Normal3, sampler_Normal0, uvSplat23.zw), _NormalScale3);
+#endif
 
         // avoid risk of NaN when normalizing.
         #if !HALF_IS_FLOAT
@@ -383,17 +424,31 @@ void SplatmapMix(float4 uvMainAndLM, float4 uvSplat01, float4 uvSplat23, inout h
 {
     half4 diffAlbedo[4];
 
+#if defined(_TARSIEGE_LAYER_ARRAY)
+    half4 slices = TarsiegeRoleSlices(uvMainAndLM.xy);
+    int s0 = (int)slices.r, s1 = (int)slices.g, s2 = (int)slices.b, s3 = (int)slices.a;
+    diffAlbedo[0] = SAMPLE_TEXTURE2D_ARRAY(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(positionWS, s0), s0);
+    diffAlbedo[1] = SAMPLE_TEXTURE2D_ARRAY(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(positionWS, s1), s1);
+    diffAlbedo[2] = SAMPLE_TEXTURE2D_ARRAY(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(positionWS, s2), s2);
+    diffAlbedo[3] = SAMPLE_TEXTURE2D_ARRAY(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(positionWS, s3), s3);
+#else
     diffAlbedo[0] = SAMPLE_TEXTURE2D(_Splat0, sampler_Splat0, uvSplat01.xy);
     diffAlbedo[1] = SAMPLE_TEXTURE2D(_Splat1, sampler_Splat0, uvSplat01.zw);
     diffAlbedo[2] = SAMPLE_TEXTURE2D(_Splat2, sampler_Splat0, uvSplat23.xy);
     diffAlbedo[3] = SAMPLE_TEXTURE2D(_Splat3, sampler_Splat0, uvSplat23.zw);
+#endif
 
     // Swap the rock layer for a world-projected sample on steep ground.
     half tarsiegeSteep = TarsiegeSteepMask(geoNormalWS);
     if (tarsiegeSteep > 0.001h)
     {
         half3 blend = TarsiegeTriplanarWeights(geoNormalWS);
-        diffAlbedo[2] = lerp(diffAlbedo[2], TarsiegeTriplanarAlbedo(positionWS, blend), tarsiegeSteep);
+#if defined(_TARSIEGE_LAYER_ARRAY)
+        int cliffSlice = s2;          // role 2's selected material, so steep faces follow the swap
+#else
+        int cliffSlice = 0;           // unused on the four-texture path
+#endif
+        diffAlbedo[2] = lerp(diffAlbedo[2], TarsiegeTriplanarAlbedo(positionWS, blend, cliffSlice), tarsiegeSteep);
     }
 
     half4 diffuseAlpha = half4(diffAlbedo[0].a, diffAlbedo[1].a, diffAlbedo[2].a, diffAlbedo[3].a);
@@ -447,7 +502,7 @@ void SplatmapMix(float4 uvMainAndLM, float4 uvSplat01, float4 uvSplat23, inout h
     mixedDiffuse += diffAlbedo[2] * half4(_DiffuseRemapScale2.rgb * splatControl.bbb, 1.0h);
     mixedDiffuse += diffAlbedo[3] * half4(_DiffuseRemapScale3.rgb * splatControl.aaa, 1.0h);
 
-    NormalMapMix(uvSplat01, uvSplat23, splatControl, mixedNormal, positionWS, geoNormalWS);
+    NormalMapMix(uvMainAndLM.xy, uvSplat01, uvSplat23, splatControl, mixedNormal, positionWS, geoNormalWS);
 }
 
 #endif
@@ -601,10 +656,19 @@ void ComputeMasks(out half4 masks[4], half4 hasMask, Varyings IN)
     masks[3] = 0.5h;
 
 #ifdef _MASKMAP
+#if defined(_TARSIEGE_LAYER_ARRAY)
+    half4 mSlices = TarsiegeRoleSlices(IN.uvMainAndLM.xy);
+    int m0 = (int)mSlices.r, m1 = (int)mSlices.g, m2 = (int)mSlices.b, m3 = (int)mSlices.a;
+    masks[0] = lerp(masks[0], SAMPLE_TEXTURE2D_ARRAY(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(IN.positionWS, m0), m0), hasMask.x);
+    masks[1] = lerp(masks[1], SAMPLE_TEXTURE2D_ARRAY(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(IN.positionWS, m1), m1), hasMask.y);
+    masks[2] = lerp(masks[2], SAMPLE_TEXTURE2D_ARRAY(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(IN.positionWS, m2), m2), hasMask.z);
+    masks[3] = lerp(masks[3], SAMPLE_TEXTURE2D_ARRAY(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(IN.positionWS, m3), m3), hasMask.w);
+#else
     masks[0] = lerp(masks[0], SAMPLE_TEXTURE2D(_Mask0, sampler_Mask0, IN.uvSplat01.xy), hasMask.x);
     masks[1] = lerp(masks[1], SAMPLE_TEXTURE2D(_Mask1, sampler_Mask0, IN.uvSplat01.zw), hasMask.y);
     masks[2] = lerp(masks[2], SAMPLE_TEXTURE2D(_Mask2, sampler_Mask0, IN.uvSplat23.xy), hasMask.z);
     masks[3] = lerp(masks[3], SAMPLE_TEXTURE2D(_Mask3, sampler_Mask0, IN.uvSplat23.zw), hasMask.w);
+#endif
 #endif
 
     masks[0] *= _MaskMapRemapScale0.rgba;

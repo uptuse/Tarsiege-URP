@@ -19,6 +19,27 @@ CBUFFER_START(UnityPerMaterial)
     UNITY_TEXTURE_STREAMING_DEBUG_VARS_FOR_TEX(_Splat3);
 CBUFFER_END
 
+// ---------------------------------------------------------------- layer array
+// Lifts Unity's four-material ceiling. The four splat channels stay ROLES; these say which
+// MATERIAL fills each role at a texel, so every placement rule, the grass gate and the
+// displacement amplitudes keep working untouched.
+//
+// Behind a keyword that defaults OFF: a terrain material that fails to compile renders 4 km of
+// magenta, and batch mode reports only a spurious "All subshaders removed", so the fallback has
+// to be the existing four-texture path rather than a broken screen.
+TEXTURE2D_ARRAY(_TarsiegeAlbedoArray);  SAMPLER(sampler_TarsiegeAlbedoArray);
+TEXTURE2D_ARRAY(_TarsiegeNormalArray);
+TEXTURE2D_ARRAY(_TarsiegeMaskArray);
+// Point-sampled by construction: these are INDICES. Bilinear would invent material 7 between
+// 6 and 8, and a mip would average distinct materials into one that does not exist.
+TEXTURE2D(_TarsiegeRoleIndex);          SAMPLER(sampler_TarsiegeRoleIndex);
+// xy = 1/tileMetres, zw = tileOffset/tileMetres, one texel per slice.
+//
+// A TEXTURE, not a float4 array: Material.SetVectorArray does not serialize into a material
+// asset, so an array bound that way reads back as ZEROS on load and every UV collapses to one
+// texel — the terrain renders as flat average colour with no shader error and no magenta.
+TEXTURE2D(_TarsiegeSliceTiling);        SAMPLER(sampler_TarsiegeSliceTiling);
+
 TEXTURE2D(_TarsiegeOcclusionMap);
 SAMPLER(sampler_TarsiegeOcclusionMap);
 TEXTURE2D(_TarsiegeEcologyMap);

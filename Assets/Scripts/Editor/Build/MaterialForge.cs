@@ -497,13 +497,7 @@ namespace Tarsiege.EditorBuild
             float rockTile = TerrainForge.LayerTile(TerrainForge.RockLayer);
             SafeSetFloat(mat, "_TriplanarScale", 1f / rockTile);
             SafeSetFloat(mat, "_TriplanarStrength", 1f);
-            // 0.12, not the original 0.25. This is the angle at which the world-projected
-            // rock treatment starts replacing the stretched planar sample, and 0.25 is
-            // 41 deg — steeper than open ground is ever allowed to get, so every square
-            // metre that is not a true cliff was being shaded as a field no matter how
-            // much relief the heightmap carried. 0.12 is ~28 deg, which the ground's own
-            // shoulders do reach.
-            SafeSetFloat(mat, "_TriplanarSlopeStart", 0.12f);
+            SafeSetFloat(mat, "_TriplanarSlopeStart", 0.25f);
             SafeSetFloat(mat, "_TriplanarSlopeEnd", 0.55f);
             SafeSetFloat(mat, "_TriplanarSharpness", 5f);
 
@@ -527,12 +521,101 @@ namespace Tarsiege.EditorBuild
             else Debug.Log("[Forge] Terrain occlusion map not baked yet; " +
                            "re-run ForgeMaterials after ForgeTerrain to attach it.");
 
+            var ecology = AssetDatabase.LoadAssetAtPath<Texture2D>(TerrainForge.EcologyPath);
+            if (ecology != null)
+            {
+                mat.SetTexture("_TarsiegeEcologyMap", ecology);
+                SafeSetFloat(mat, "_EcologyEnabled", 1f);
+            }
+            else Debug.Log("[Forge] Terrain ecology map not baked yet; " +
+                           "ForgeTerrain will create and attach it.");
+            SafeSetFloat(mat, "_EcologyTintStrength", 0.15f);
+            SafeSetFloat(mat, "_EcologyValueStrength", 0.06f);
+
             // Parallax reads the mask map's B channel, so it is inert without _MASKMAP.
             // Unity sets that keyword from the TerrainLayers; enabling this one is safe
             // either way because the shader guards on both.
             try { mat.EnableKeyword("_TARSIEGE_PARALLAX"); }
             catch (Exception e) { Debug.LogWarning("[Forge] parallax keyword: " + e.Message); }
+
+            BindLayerArrays(mat);
             Forge.CreateAsset(mat, MatDir + "M_TerrainTriplanar.mat");
+        }
+
+        /// <summary>
+        /// Bind the packed material palette and enable array sampling — but ONLY if every piece
+        /// is present.
+        ///
+        /// The keyword is off by default and stays off unless all four assets resolve. That is
+        /// deliberate: a terrain material that samples a missing array renders 4 km of magenta,
+        /// batch mode reports only a spurious "All subshaders removed", and a fresh clone
+        /// legitimately has none of these (they are gitignored and rebuilt). Degrading to the
+        /// four-texture path costs the extra materials and nothing else.
+        /// </summary>
+        static void BindLayerArrays(Material mat)
+        {
+            var albedo = AssetDatabase.LoadAssetAtPath<Texture2DArray>(
+                TerrainLayerArrayForge.AlbedoPath);
+            var normal = AssetDatabase.LoadAssetAtPath<Texture2DArray>(
+                TerrainLayerArrayForge.NormalPath);
+            var mask = AssetDatabase.LoadAssetAtPath<Texture2DArray>(
+                TerrainLayerArrayForge.MaskPath);
+            var index = AssetDatabase.LoadAssetAtPath<Texture2D>(TerrainForge.RoleIndexPath);
+            var tiling = AssetDatabase.LoadAssetAtPath<Texture2D>(
+                TerrainLayerArrayForge.TilingLutPath);
+
+            if (albedo == null || normal == null || mask == null || index == null || tiling == null)
+            {
+                mat.DisableKeyword("_TARSIEGE_LAYER_ARRAY");
+                Debug.LogWarning("[Forge] Terrain layer arrays incomplete " +
+                    $"(albedo:{albedo != null} normal:{normal != null} mask:{mask != null} " +
+                    $"index:{index != null}) — falling back to the four-texture path. " +
+                    "Run ForgeTerrainArrays then ForgeTerrain.");
+                return;
+            }
+
+            SafeSetTexture(mat, "_TarsiegeAlbedoArray", albedo);
+            SafeSetTexture(mat, "_TarsiegeNormalArray", normal);
+            SafeSetTexture(mat, "_TarsiegeMaskArray", mask);
+            SafeSetTexture(mat, "_TarsiegeRoleIndex", index);
+            // A texture, not SetVectorArray — see TerrainLayerArrayForge.WriteTilingLut for why
+            // the array form silently reads back as zeros.
+            SafeSetTexture(mat, "_TarsiegeSliceTiling", tiling);
+
+            // ---------------------------------------------------------------------------------
+            // NOT ENABLED YET — the sampling path is wired and compiles, but renders WRONG.
+            //
+            // Symptom: no shader error, no magenta, but every surface loses its high-frequency
+            // detail and renders as flat average colour — the signature of sampling a single
+            // texel or the top mip. The role SELECTION is visibly working underneath it (snow
+            // appears on the high ground), so the index map and the arrays are fine; it is the
+            // per-slice UV that is wrong.
+            //
+            // First cause found and fixed: Material.SetVectorArray does not serialize into a
+            // material asset, so the tiling array read back as zeros and collapsed every UV.
+            // Replaced with a 32x1 lookup texture. The symptom PERSISTED, so the remaining
+            // suspect is that lookup texture itself: it is created in memory and written with
+            // Forge.CreateAsset, which CopySerializes into the existing asset — a path that
+            // preserves scalar settings but is not proven to carry RGBAFloat pixel data. That
+            // is the next thing to verify (read it back and assert texel 0 is 1/26, not 0).
+            //
+            // Left OFF rather than shipped broken: with the keyword disabled the shader takes
+            // the original four-texture path, which is byte-identical to what shipped before,
+            // so the arrays cost nothing until they are correct. Flip this to true once a
+            // capture proves the ground keeps its detail.
+            const bool ArraySamplingProven = false;
+            if (!ArraySamplingProven)
+            {
+                mat.DisableKeyword("_TARSIEGE_LAYER_ARRAY");
+                Debug.Log($"[Forge] Terrain layer arrays bound ({albedo.depth} slices) but " +
+                          "_TARSIEGE_LAYER_ARRAY left DISABLED — sampling not yet proven; " +
+                          "rendering on the four-texture path.");
+                return;
+            }
+
+            mat.EnableKeyword("_TARSIEGE_LAYER_ARRAY");
+            Debug.Log($"[Forge] Terrain layer arrays bound: {albedo.depth} slices, " +
+                      "_TARSIEGE_LAYER_ARRAY enabled.");
         }
 
         /// <summary>

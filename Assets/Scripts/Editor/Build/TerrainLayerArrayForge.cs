@@ -44,6 +44,44 @@ namespace Tarsiege.EditorBuild
         /// away the resolution that makes it worth having; it can come back as its own array or a
         /// resized source, deliberately, rather than being quietly halved here.
         /// </summary>
+        /// <summary>
+        /// World metres per texture repeat, per slice, in Palette order.
+        ///
+        /// Tile size must track FEATURE size, not be uniform — that is the lesson already written
+        /// into TerrainForge.LayerDefs, where aerial_rocks_04 gets a deliberately large 90 m
+        /// because its shelves and boulders are big, while a fine gravel would be minced into
+        /// busy noise at the same tile. Slices 0-3 repeat LayerDefs exactly so the four materials
+        /// already in use are untouched.
+        ///
+        /// These cannot come from _Splat0_ST..3_ST any more: Unity writes those from the four
+        /// TerrainLayers, and a role can now resolve to a material whose tile differs from its
+        /// role's TerrainLayer. So the shader derives UV from world position and this table.
+        /// </summary>
+        internal static readonly float[] PaletteTile =
+        {
+            26f,   // 0  rocky_terrain_02   (LayerDefs)
+            38f,   // 1  dirt_floor         (LayerDefs)
+            112f,  // 2  rock_face_03       (LayerDefs — _TriplanarScale is derived from this)
+            90f,   // 3  aerial_rocks_04    (LayerDefs)
+            17f,   // 4  snow_02            close snow, fine crystal detail
+            300f,  // 5  snow_field_aerial  aerial capture: reads as a snowfield, not a texture
+            140f,  // 6  aerial_grass_rock  aerial capture, macro grass+rock
+            12f,   // 7  grass_medium_01    fine blades
+            18f,   // 8  forrest_ground_01  leaf litter
+            6f,    // 9  brown_mud_leaves_01 fine organic
+            45f,   // 10 dirt_aerial_02     aerial dirt
+            9f,    // 11 grass_path_2       fine dusty gravel
+            6f,    // 12 gravel_road        coarse gravel, small features
+            8f,    // 13 rocks_ground_02    loose stone
+            14f,   // 14 rocky_terrain      generic rocky
+            16f,   // 15 snow_01            clean powder
+            90f,   // 16 lichen_rock        cliff-scale
+            110f,  // 17 rock_06            cliff-scale, near rock_face_03 so the swap is subtle
+            80f,   // 18 mossy_rock         cliff-scale
+            20f,   // 19 gray_rocks         scree
+            24f,   // 20 dry_ground_rocks   cracked earth
+        };
+
         internal static readonly string[] Palette =
         {
             // --- the four already in use, in role order (see TerrainForge.LayerDefs) ---
@@ -136,6 +174,39 @@ namespace Tarsiege.EditorBuild
             return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
         }
 
+        internal const string TilingLutPath = "Assets/Settings/TerrainSliceTiling.asset";
+
+        /// <summary>
+        /// Per-slice tiling as a 32x1 lookup TEXTURE, not a material vector array.
+        ///
+        /// Material.SetVectorArray does NOT serialize into a material asset. Bound that way the
+        /// values survive in memory and come back as ZEROS on load, which collapses every UV to a
+        /// single texel — the terrain rendered as flat average colour per material with no shader
+        /// error and no magenta, i.e. the failure mode that only looking at pixels catches.
+        ///
+        /// A texture is serialized, so it survives. Point-sampled, no mips, full float: these are
+        /// reciprocals of tile sizes and must not be filtered between neighbours.
+        /// </summary>
+        static void WriteTilingLut()
+        {
+            const int width = 32;
+            var lut = new Texture2D(width, 1, TextureFormat.RGBAFloat, false, true)
+            {
+                name = "TerrainSliceTiling",
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            var px = new Color[width];
+            for (int i = 0; i < width; i++)
+            {
+                float tile = i < PaletteTile.Length ? Mathf.Max(0.01f, PaletteTile[i]) : 1f;
+                px[i] = new Color(1f / tile, 1f / tile, 0f, 0f);
+            }
+            lut.SetPixels(px);
+            lut.Apply(false, false);
+            Forge.CreateAsset(lut, TilingLutPath);
+        }
+
         internal static void Run()
         {
             var albedo = new List<Texture2D>();
@@ -159,6 +230,8 @@ namespace Tarsiege.EditorBuild
                 // Three of the palette's sources ship without one (both snows and grass_medium_01).
                 mask.Add(NormalizeMaskImport(TerrainForge.GetOrBakeTerrainMask(slug), slug));
             }
+
+            WriteTilingLut();
 
             long bytes = 0;
             bytes += Pack(albedo, AlbedoPath, "albedo", sRGB: true);

@@ -157,6 +157,100 @@ namespace Tarsiege.EditorBuild
         };
 
         /// <summary>
+        /// One material a role may resolve to, and the conditions under which it does.
+        ///
+        /// <paramref name="slice"/> indexes <see cref="TerrainLayerArrayForge.Palette"/>, i.e. the
+        /// slice in the packed Texture2DArrays. <paramref name="share"/> is its relative pull
+        /// inside the cluster noise — not a probability, a width on the 0-1 cluster axis.
+        /// </summary>
+        internal readonly struct RoleMaterial
+        {
+            internal readonly int slice;
+            internal readonly float share;
+            internal readonly float minAlt, maxAlt;   // normalised terrain height gate
+
+            internal RoleMaterial(int slice, float share, float minAlt = -1f, float maxAlt = 2f)
+            {
+                this.slice = slice; this.share = share;
+                this.minAlt = minAlt; this.maxAlt = maxAlt;
+            }
+        }
+
+        /// <summary>
+        /// Which materials may fill each ROLE, and where.
+        ///
+        /// This is the whole point of the texture array. The four splat channels remain roles —
+        /// base cover, dry soil, rock face, worn ground — so every placement rule, the grass
+        /// gate and the displacement amplitudes keep working unchanged. What changes is that a
+        /// role is no longer welded to one material.
+        ///
+        /// Two jobs are being done here at once, and they are different:
+        ///
+        /// 1. ALTITUDE tells a story. Snow above the line, moss and lichen on damp high rock.
+        ///    That is new information: across 600 m of vertical range the ground currently says
+        ///    nothing about height.
+        ///
+        /// 2. CLUSTERS kill the repeat. Several materials of the SAME family inside one role,
+        ///    selected by a noise whose scale is unrelated to any tile size, so the eye cannot
+        ///    lock onto a period. This is why the palette carries four rocky-ground variants and
+        ///    a yellow cliff rather than six more distinct families — same-family variety is the
+        ///    raw material for anti-tiling, and distinct families cannot do this job.
+        ///
+        /// Note what this does NOT fix: a material still repeats at its own tile size wherever it
+        /// is selected. Clusters break the pattern BETWEEN regions; within-material repeat needs
+        /// a second sampling scale in the shader. Both are required before "no visible pattern"
+        /// is honest.
+        /// </summary>
+        static readonly RoleMaterial[][] RoleClusters =
+        {
+            // Role 0 — base cover. Grass family low, snow high. 0.62 of 600 m is ~372 m.
+            new[]
+            {
+                new RoleMaterial(0, 1.00f, maxAlt: 0.70f),   // rocky_terrain_02 (the original)
+                new RoleMaterial(6, 0.55f, maxAlt: 0.62f),   // aerial_grass_rock
+                new RoleMaterial(7, 0.45f, maxAlt: 0.58f),   // grass_medium_01
+                new RoleMaterial(8, 0.30f, maxAlt: 0.45f),   // forrest_ground_01, low + sheltered
+                new RoleMaterial(15, 1.10f, minAlt: 0.62f),  // snow_01, clean cover up high
+                new RoleMaterial(4, 0.70f, minAlt: 0.72f),   // snow_02, trampled, higher still
+            },
+            // Role 1 — dry mineral soil.
+            new[]
+            {
+                new RoleMaterial(1, 1.00f),                  // dirt_floor (the original)
+                new RoleMaterial(10, 0.60f),                 // dirt_aerial_02
+                new RoleMaterial(20, 0.45f),                 // dry_ground_rocks, cracked
+                new RoleMaterial(9, 0.35f, maxAlt: 0.42f),   // brown_mud_leaves_01, low damp
+            },
+            // Role 2 — cliff face. The one place a wrong pick is obvious, so the original keeps
+            // the largest share; rock_06's yellow is what actually breaks the "same rock 36
+            // times" read, more than another grey would.
+            new[]
+            {
+                new RoleMaterial(2, 1.00f),                  // rock_face_03 (the original)
+                new RoleMaterial(17, 0.55f),                 // rock_06, yellow
+                new RoleMaterial(16, 0.45f, minAlt: 0.30f),  // lichen_rock, alpine
+                new RoleMaterial(18, 0.40f, minAlt: 0.45f),  // mossy_rock, damp high
+                new RoleMaterial(5, 0.60f, minAlt: 0.78f),   // snow_field_aerial, capped peaks
+            },
+            // Role 3 — worn ground: valley path, scree, base aprons.
+            new[]
+            {
+                new RoleMaterial(3, 1.00f),                  // aerial_rocks_04 (the original)
+                new RoleMaterial(19, 0.65f),                 // gray_rocks, scree
+                new RoleMaterial(13, 0.50f),                 // rocks_ground_02
+                new RoleMaterial(14, 0.45f),                 // rocky_terrain
+                new RoleMaterial(12, 0.30f),                 // gravel_road
+            },
+        };
+
+        /// <summary>
+        /// Cluster noise scale per role, in metres. Deliberately large, mutually non-harmonic, and
+        /// unrelated to any layer tile size (26 / 38 / 112 / 90 m) — a cluster field that shared a
+        /// period with the texture it selects would replace one visible pattern with a worse one.
+        /// </summary>
+        static readonly float[] ClusterScale = { 310f, 254f, 437f, 188f };
+
+        /// <summary>
         /// Index of the cliff layer. Named because three separate things key off it:
         /// the shader's _TriplanarScale, TerrainSurfaceForge's displacement amplitude,
         /// and its RidgeLayers membership.
@@ -268,6 +362,13 @@ namespace Tarsiege.EditorBuild
             // scree hold the ridges.
             TerrainSurfaceForge.BiasSplat(splat, cavity, HRes);
             td.SetAlphamaps(0, 0, splat);
+
+            // AFTER BiasSplat, so the selection is baked against final role weights and the
+            // heights the surface pass actually produced. Roles are unchanged by this — it only
+            // records WHICH material fills each role, which is what lifts the four-material
+            // ceiling without touching a single placement rule.
+            Debug.Log("[Forge] TerrainForge: selecting role materials...");
+            PaintRoleMaterialIndices(td);
 
             Debug.Log("[Forge] TerrainForge: baking terrain occlusion...");
             TerrainSurfaceForge.BakeOcclusion(td, Size);
@@ -1443,6 +1544,104 @@ namespace Tarsiege.EditorBuild
         /// forge stays reproducible; <paramref name="channel"/> decorrelates layers
         /// that sample the same cell.
         /// </summary>
+        internal const string RoleIndexPath = "Assets/Settings/TarsiegeTerrainRoleIndex.png";
+
+        /// <summary>
+        /// Which material fills a role at this point, as a slice index into the packed arrays.
+        ///
+        /// The cluster field is low-frequency, so a region settles on one material and reads as a
+        /// place rather than as noise. A fine DITHER is added on top: without it two neighbouring
+        /// texels choosing different materials produce a hard 4 m stair, because the index map is
+        /// point-sampled by construction (indices must never be interpolated). The dither turns
+        /// that edge into a stipple at alphamap granularity, which the grass and the ecology tint
+        /// then read as natural mixing rather than as a seam.
+        /// </summary>
+        static byte SelectRoleSlice(int role, float x, float z, float alt01)
+        {
+            RoleMaterial[] cands = RoleClusters[role];
+
+            float total = 0f;
+            for (int i = 0; i < cands.Length; i++)
+                if (alt01 >= cands[i].minAlt && alt01 <= cands[i].maxAlt) total += cands[i].share;
+            if (total <= 0f) return (byte)cands[0].slice;   // never leave a role unfilled
+
+            float dither = (Hash01(Mathf.FloorToInt(x * 0.25f),
+                                   Mathf.FloorToInt(z * 0.25f), 131 + role) - 0.5f) * 0.22f;
+            float c = Mathf.Clamp01(
+                Fbm(x + 613f * (role + 1), z - 419f * (role + 1),
+                    ClusterScale[role], _offsSplat) + dither);
+
+            float t = c * total;
+            for (int i = 0; i < cands.Length; i++)
+            {
+                if (alt01 < cands[i].minAlt || alt01 > cands[i].maxAlt) continue;
+                t -= cands[i].share;
+                if (t <= 0f) return (byte)cands[i].slice;
+            }
+            return (byte)cands[0].slice;
+        }
+
+        /// <summary>
+        /// Bake the per-role material selection into an RGBA map: one slice index per role.
+        ///
+        /// Imported POINT-filtered, uncompressed, linear, no mips — every one of those matters.
+        /// These are indices, not colour: bilinear filtering would invent material 7 between 6 and
+        /// 8, block compression would corrupt them outright, and a mip would average distinct
+        /// materials into a nonexistent one at distance.
+        /// </summary>
+        static void PaintRoleMaterialIndices(TerrainData td)
+        {
+            var px = new Color32[ARes * ARes];
+            float heightRange = Mathf.Max(1f, td.size.y);
+
+            for (int y = 0; y < ARes; y++)
+            {
+                float v = (y + 0.5f) / ARes;
+                float z = v * Size;
+                for (int x = 0; x < ARes; x++)
+                {
+                    float u = (x + 0.5f) / ARes;
+                    float wx = u * Size;
+                    float alt = Mathf.Clamp01(td.GetInterpolatedHeight(u, v) / heightRange);
+                    px[y * ARes + x] = new Color32(
+                        SelectRoleSlice(0, wx, z, alt),
+                        SelectRoleSlice(1, wx, z, alt),
+                        SelectRoleSlice(2, wx, z, alt),
+                        SelectRoleSlice(3, wx, z, alt));
+                }
+            }
+
+            var tex = new Texture2D(ARes, ARes, TextureFormat.RGBA32, false, true);
+            tex.SetPixels32(px);
+            tex.Apply();
+            Forge.WritePngAndImport(RoleIndexPath, tex);
+            UnityEngine.Object.DestroyImmediate(tex);
+
+            if (AssetImporter.GetAtPath(RoleIndexPath) is TextureImporter imp)
+            {
+                imp.textureType = TextureImporterType.Default;
+                imp.sRGBTexture = false;
+                imp.filterMode = FilterMode.Point;
+                imp.mipmapEnabled = false;
+                imp.wrapMode = TextureWrapMode.Clamp;
+                imp.maxTextureSize = ARes;
+                imp.textureCompression = TextureImporterCompression.Uncompressed;
+                imp.alphaSource = TextureImporterAlphaSource.FromInput;
+                imp.alphaIsTransparency = false;
+                var plat = imp.GetPlatformTextureSettings("Standalone");
+                plat.overridden = true;
+                plat.format = TextureImporterFormat.RGBA32;
+                plat.maxTextureSize = ARes;
+                imp.SetPlatformTextureSettings(plat);
+                imp.SaveAndReimport();
+            }
+
+            var used = new HashSet<byte>();
+            foreach (Color32 c in px) { used.Add(c.r); used.Add(c.g); used.Add(c.b); used.Add(c.a); }
+            Debug.Log($"[Forge] Role material index map -> {RoleIndexPath} " +
+                      $"({ARes}^2, {used.Count} distinct slices in use)");
+        }
+
         static float Hash01(int x, int y, int channel)
         {
             unchecked
