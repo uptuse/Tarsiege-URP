@@ -120,6 +120,9 @@ Material:
     - _TriplanarSlopeEnd: 0.55
     - _TriplanarSlopeStart: 0.25
     - _TriplanarStrength: 1
+    - _WetnessDarken: 0.8
+    - _WetnessSmoothness: 0.45
+    - _WetnessStrength: 0.45
     m_Colors:
     - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
   m_BuildTextureStacks: []

@@ -38,6 +38,18 @@ namespace Tarsiege
                  "readability problem. Turn off to restore the gradual ramp.")]
         public bool instantDayNight = true;
 
+        [Header("Cloud shadows")]
+        [Tooltip("Greyscale coverage map projected through the sun as a light cookie. Drifting " +
+                 "shadow bands across the hillsides, which is the cheapest way to stop every " +
+                 "slope reading as uniformly lit — no volumetrics, no temporal cost, one texture. " +
+                 "SceneForge wires SkyForge's cloud_cumulus map here; leave null to disable.")]
+        public Texture cloudShadowCookie;
+        [Tooltip("Metres of world covered by one tile of the cookie.")]
+        [Min(1f)] public float cloudShadowMetres = 2600f;
+        [Tooltip("Cookie drift per full day, in tiles. Driven off the day CLOCK, not Time.time, " +
+                 "so bookmark captures stay byte-deterministic.")]
+        public Vector2 cloudShadowDriftPerDay = new(6f, 2.5f);
+
         [Header("Volumes")]
         [Tooltip("Global Volume with TarsiegeStormProfile, priority 10, weight 0.")]
         public Volume stormVolume;
@@ -514,6 +526,7 @@ namespace Tarsiege
                 }
             }
 
+            ApplyCloudShadows(t);
             ApplyFill(sunElev, stormDim, cloudSunDim);
             ApplyMoon(sunElev);
             ApplyCelestials(sunElev);
@@ -915,6 +928,42 @@ namespace Tarsiege
         /// night keeps a cool wrap instead of collapsing to the flat ambient probe.
         /// Orientation is authored, not driven — it reads as a sky dome, not a source.
         /// </summary>
+        /// <summary>
+        /// Project the cloud coverage map through the sun as a light cookie, so hillsides get
+        /// drifting shadow bands instead of reading uniformly lit.
+        ///
+        /// The cheap half of sky beautification: one texture and a scroll, no volumetrics.
+        /// Deliberately NOT raymarched clouds — those rely on temporal reprojection, the exact
+        /// technique rejected for this camera (see the SMAA-over-TAA note in
+        /// SceneForge.CreateMainCamera): at 150 km/h the accumulation smears, and the capture
+        /// harness's 48 warm-up frames would never converge.
+        ///
+        /// Drift is driven off the day CLOCK, not Time.time, so a bookmark capture at a given
+        /// timeOfDay01 stays byte-reproducible — pixel diffing depends on that.
+        ///
+        /// URP sizes directional cookies in world units through UniversalAdditionalLightData;
+        /// setting Light.cookie alone is the spot/point path and would silently do nothing.
+        /// </summary>
+        void ApplyCloudShadows(float t01)
+        {
+            if (sunLight == null) return;
+            if (cloudShadowCookie == null)
+            {
+                if (sunLight.cookie != null) sunLight.cookie = null;
+                return;
+            }
+
+            sunLight.cookie = cloudShadowCookie;
+
+            var data = sunLight.GetComponent<UniversalAdditionalLightData>();
+            if (data == null) return;
+            data.lightCookieSize = new Vector2(cloudShadowMetres, cloudShadowMetres);
+            // Wrapped so the offset cannot grow without bound over a long session.
+            data.lightCookieOffset = new Vector2(
+                Mathf.Repeat(cloudShadowDriftPerDay.x * t01, 1f) * cloudShadowMetres,
+                Mathf.Repeat(cloudShadowDriftPerDay.y * t01, 1f) * cloudShadowMetres);
+        }
+
         void ApplyFill(float sunElev, float stormDim, float cloudDim)
         {
             if (fillLight == null) return;

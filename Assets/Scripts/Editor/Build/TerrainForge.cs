@@ -1357,6 +1357,48 @@ namespace Tarsiege.EditorBuild
             Debug.Log("[Forge] Terrain ecology -> " + EcologyPath);
         }
 
+        /// <summary>
+        /// Where water collects, 0-1. Same field <see cref="BakeEcology"/> uses to place the wet
+        /// lichen palette, exposed so <see cref="TerrainSurfaceForge.BakeOcclusion"/> can pack it
+        /// into the AO map's green channel — the shader then darkens albedo and raises smoothness
+        /// there for ZERO extra texture samples, because it already fetches that map for AO and
+        /// throws .gba away.
+        ///
+        /// The ecology map was the obvious home and is the WRONG one: its RGB carries the palette
+        /// and its alpha a signed value term, so all four channels are taken. It is also sRGB,
+        /// which is the wrong encoding for a linear mask.
+        ///
+        /// Omits BakeEcology's localCavity term: that comes from TerrainSurfaceForge's own cavity
+        /// field, which does not exist yet when occlusion bakes. It contributes at most 0.06, and
+        /// leaving it out here keeps ONE definition rather than two that drift.
+        ///
+        /// If hydraulic erosion is ever switched on, its flow-accumulation map is a strictly
+        /// better mask than the BroadConcavity proxy — that is what emitting it was for.
+        /// </summary>
+        internal static float Wetness(TerrainData td, float u, float v)
+        {
+            float wx = u * Size, z = v * Size;
+            float h = td.GetInterpolatedHeight(u, v);
+            float elevation = Mathf.Clamp01(h / Mathf.Max(1f, td.size.y));
+
+            Vector3 normal = td.GetInterpolatedNormal(u, v);
+            var downhill = new Vector2(normal.x, normal.z);
+            float sunFacing = downhill.sqrMagnitude > 1e-5f
+                ? Mathf.Clamp01((Vector2.Dot(downhill.normalized,
+                    new Vector2(-0.5f, -0.866f)) + 1f) * 0.5f)
+                : 0.5f;
+
+            ProvinceMix(wx, z, out _, out _, out float provinceMoisture);
+            float drainage = 0.58f * BroadConcavity(td, u, v, h, 72f)
+                           + 0.42f * BroadConcavity(td, u, v, h, 210f);
+            float valley = 1f - Smooth(170f, 820f, DistToValley(wx, z, out _));
+
+            return Mathf.Clamp01(
+                0.08f + 0.46f * drainage + 0.20f * valley
+                + 0.16f * (provinceMoisture * 0.5f + 0.5f)
+                - 0.10f * sunFacing - 0.08f * elevation);
+        }
+
         static float BroadConcavity(TerrainData td, float u, float v, float h0,
                                     float radiusMetres)
         {

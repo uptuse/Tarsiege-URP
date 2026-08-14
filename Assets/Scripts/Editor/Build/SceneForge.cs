@@ -1123,6 +1123,17 @@ namespace Tarsiege.EditorBuild
 
             // Defensive by-name wiring (see summary). Unmatched fields stay null.
             WireByName(director, _sun, "Light", "sun", "sunLight", "sunDirectional");
+
+            // Cloud-shadow cookie. SkyForge.BakeCloudCoverageMaps has been baking these three
+            // PNGs all along for HDRP volumetric clouds — a consumer that does not exist in URP —
+            // so they were orphans. cloud_cumulus is 512^2, seamless by construction, and already
+            // imported linear/Repeat/uncompressed by the texture postprocessor, i.e. exactly a
+            // light cookie. Projecting it through the sun gives drifting shadow bands across the
+            // hillsides for one texture and no per-frame cost, and retires the orphan.
+            Texture2D cloudCookie = BuildCloudShadowCookie();
+            if (cloudCookie != null) director.cloudShadowCookie = cloudCookie;
+            else Debug.LogWarning("[SceneForge] cloud_cumulus.png missing (run ForgeSky) — " +
+                                  "cloud shadows disabled; hillsides render uniformly lit.");
             WireByName(director, moon, "Light", "moon", "moonLight", "moonDirectional");
             WireByName(director, fill, "Light", "fill", "fillLight", "skyFillLight");
             WireByName(director, lightning, "Light", "lightning", "lightningLight");
@@ -2133,6 +2144,71 @@ namespace Tarsiege.EditorBuild
                 new Vector3(4.5f, 20f, 2f), dress, "Dec_GateTracks", 0.8f);
 
             Forge.Ok("BetaBase" + (v2 ? " (v2 architecture)" : " (v1 kit)"));
+        }
+
+        // =============================================================== cloud shadows
+
+        /// <summary>
+        /// A SOFTENED copy of SkyForge's cumulus coverage map, for use as the sun's cookie.
+        ///
+        /// The raw map cannot be used directly: it is a coverage mask that reaches 0, and a URP
+        /// directional cookie MULTIPLIES the light, so black texels mean fully unlit ground. Used
+        /// raw it produced near-black bands across the playable valley and turned the vista
+        /// gloomy — the goal is drifting shadow, not an eclipse.
+        ///
+        /// So the mask is remapped to [ShadowFloor, 1] and blurred slightly: clouds dim the sun,
+        /// they do not switch it off. Emitted next to the other generated settings rather than
+        /// written back over SkyForge's PNG, so the source map keeps its own meaning and this
+        /// forge does not reach into another step's output.
+        /// </summary>
+        static Texture2D BuildCloudShadowCookie()
+        {
+            const string srcPath = "Assets/ThirdParty/Textures/Sky/cloud_cumulus.png";
+            const string dstPath = "Assets/Settings/TarsiegeCloudShadowCookie.png";
+            const float ShadowFloor = 0.62f;   // darkest a cloud may make the ground
+
+            var src = AssetDatabase.LoadAssetAtPath<Texture2D>(srcPath);
+            if (src == null) return null;
+
+            // The source imports uncompressed/linear/no-mips (TarsiegeTexturePostprocessor keeps
+            // it that way), but readability is not guaranteed — go through a blit so this works
+            // regardless of the source's isReadable.
+            var rt = RenderTexture.GetTemporary(src.width, src.height, 0,
+                RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
+            Graphics.Blit(src, rt);
+            RenderTexture prev = RenderTexture.active;
+            RenderTexture.active = rt;
+            var readable = new Texture2D(src.width, src.height, TextureFormat.RGBA32, false, true);
+            readable.ReadPixels(new Rect(0, 0, src.width, src.height), 0, 0);
+            readable.Apply();
+            RenderTexture.active = prev;
+            RenderTexture.ReleaseTemporary(rt);
+
+            Color32[] px = readable.GetPixels32();
+            for (int i = 0; i < px.Length; i++)
+            {
+                float c = px[i].r / 255f;
+                byte v = (byte)Mathf.RoundToInt(Mathf.Lerp(ShadowFloor, 1f, c) * 255f);
+                px[i] = new Color32(v, v, v, 255);
+            }
+            readable.SetPixels32(px);
+            readable.Apply();
+
+            Forge.WritePngAndImport(dstPath, readable);
+            UnityEngine.Object.DestroyImmediate(readable);
+
+            var importer = AssetImporter.GetAtPath(dstPath) as TextureImporter;
+            if (importer != null)
+            {
+                importer.textureType = TextureImporterType.Default;
+                importer.sRGBTexture = false;            // a light multiplier, not a colour
+                importer.wrapMode = TextureWrapMode.Repeat;   // it tiles across the map
+                importer.filterMode = FilterMode.Bilinear;
+                importer.mipmapEnabled = false;
+                importer.textureCompression = TextureImporterCompression.Uncompressed;
+                importer.SaveAndReimport();
+            }
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(dstPath);
         }
 
         // ================================================================= ski course

@@ -70,6 +70,23 @@ half TarsiegeBakedOcclusion(float2 terrainUV)
     return SAMPLE_TEXTURE2D(_TarsiegeOcclusionMap, sampler_TarsiegeOcclusionMap, terrainUV).r;
 }
 
+// R = baked occlusion, G = wetness. ONE fetch for both: this map was already being sampled
+// for AO with .gba discarded, so the wet-ground term is free at the sampler.
+half2 TarsiegeOcclusionWetness(float2 terrainUV)
+{
+    return SAMPLE_TEXTURE2D(_TarsiegeOcclusionMap, sampler_TarsiegeOcclusionMap, terrainUV).rg;
+}
+
+// Wet ground is DARKER and SHINIER — water fills the surface's pores, so less light scatters
+// back out (albedo down) and what reflects does so more specularly (smoothness up). Two lerps,
+// no branch, no extra sample.
+void TarsiegeApplyWetness(half wet, inout half3 albedo, inout half smoothness)
+{
+    half w = saturate(wet * _WetnessStrength);
+    albedo *= lerp(1.0h, _WetnessDarken, w);
+    smoothness = lerp(smoothness, max(smoothness, _WetnessSmoothness), w);
+}
+
 half3 TarsiegeEcologyAlbedo(float2 terrainUV, half3 albedo)
 {
     half4 ecology = SAMPLE_TEXTURE2D(
@@ -685,8 +702,9 @@ void SplatmapFragment(
 
     half4 maskOcclusion = half4(masks[0].g, masks[1].g, masks[2].g, masks[3].g);
     defaultOcclusion = lerp(defaultOcclusion, maskOcclusion, hasMask);
-    half occlusion = dot(splatControl, defaultOcclusion) *
-                     TarsiegeBakedOcclusion(IN.uvMainAndLM.xy);
+    half2 aoWet = TarsiegeOcclusionWetness(IN.uvMainAndLM.xy);
+    half occlusion = dot(splatControl, defaultOcclusion) * aoWet.r;
+    TarsiegeApplyWetness(aoWet.g, albedo, smoothness);
 #endif
 
     InputData inputData;

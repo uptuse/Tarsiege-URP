@@ -41,6 +41,11 @@ CBUFFER_START(_Terrain)
     half _EcologyTintStrength;
     half _EcologyValueStrength;
 
+    // Wetness, packed into the occlusion map's G channel — zero extra texture samples.
+    half _WetnessStrength;
+    half _WetnessDarken;
+    half _WetnessSmoothness;
+
     // Tarsiege parallax. The heightmap has a post every 2 m, so nothing finer than
     // ~4 m can exist as geometry at any amplitude — this is where close-range facets
     // live instead, and being per-pixel it never touches the TerrainCollider that the

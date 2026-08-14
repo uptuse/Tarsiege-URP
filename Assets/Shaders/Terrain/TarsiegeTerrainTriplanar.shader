@@ -27,7 +27,19 @@ Shader "Tarsiege/TerrainTriplanar"
 
         // Terrain-wide occlusion baked by TerrainSurfaceForge from the heightmap.
         // White default means an unassigned map leaves lighting untouched.
-        [NoScaleOffset] _TarsiegeOcclusionMap("Baked Terrain Occlusion", 2D) = "white" {}
+        // R = baked occlusion, G = wetness (TerrainSurfaceForge.BakeOcclusion packs both).
+        // White default keeps an unassigned map neutral for AO — note that also reads as fully
+        // wet, which is why _WetnessStrength defaults the effect off if the map is missing.
+        [NoScaleOffset] _TarsiegeOcclusionMap("Baked Terrain Occlusion (R) + Wetness (G)", 2D) = "white" {}
+
+        // Wet ground: darker and shinier. Water fills surface pores, so less light scatters back
+        // out and what reflects does so more specularly.
+        // Tuned DOWN from 0.85/0.62/0.55 after looking at the frame: the moist belt covers most
+        // of the playable valley, so a strong darken turned the whole hillside muddy rather than
+        // reading as damp ground. Wet should be a local accent, not a global grade.
+        _WetnessStrength("Wetness Strength", Range(0, 1)) = 0.45
+        _WetnessDarken("Wetness Albedo Multiply", Range(0.3, 1)) = 0.80
+        _WetnessSmoothness("Wetness Smoothness Floor", Range(0, 1)) = 0.45
 
         // Terrain-scale hue regions baked by TerrainForge. RGB stores the ecology
         // palette and A stores a signed value term around 0.5.

@@ -409,8 +409,15 @@ namespace Tarsiege.EditorBuild
                     occlusion /= AoDirections;
 
                     float ao = Mathf.Clamp01(1f - occlusion * AoStrength);
-                    byte b = (byte)Mathf.RoundToInt(ao * 255f);
-                    pixels[y * AoResolution + x] = new Color32(b, b, b, 255);
+                    // G = wetness. Free ride: the terrain shader already samples this map for AO
+                    // and discards .gba, so a wet-ground term costs ZERO extra texture fetches.
+                    // (The ecology map has no spare channel — RGB is the palette, A a signed value
+                    // term — and is sRGB, which is the wrong encoding for a linear mask.)
+                    float wet = TerrainForge.Wetness(td, u, v);
+                    pixels[y * AoResolution + x] = new Color32(
+                        (byte)Mathf.RoundToInt(ao * 255f),
+                        (byte)Mathf.RoundToInt(wet * 255f),
+                        0, 255);
                 }
             }
 
@@ -424,10 +431,14 @@ namespace Tarsiege.EditorBuild
             var importer = AssetImporter.GetAtPath(AoPath) as TextureImporter;
             if (importer != null)
             {
-                importer.textureType = TextureImporterType.SingleChannel;
+                // Default, NOT SingleChannel: SingleChannel keeps R and discards G/B/A on import,
+                // which would throw the wetness channel away between bake and load. Linear,
+                // because both channels are masks and neither is a colour.
+                importer.textureType = TextureImporterType.Default;
                 importer.sRGBTexture = false;
                 importer.wrapMode = TextureWrapMode.Clamp;
                 importer.maxTextureSize = AoResolution;
+                importer.textureCompression = TextureImporterCompression.CompressedHQ;
                 importer.SaveAndReimport();
             }
 
