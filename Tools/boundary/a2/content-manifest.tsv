@@ -56,7 +56,6 @@ stable_id	kind	schema_version	source_path
 2017	Weapon	1	Assets/Resources/Data/Weapons/RepairTool.asset
 2018	Weapon	1	Assets/Resources/Data/Weapons/Shocklance.asset
 2019	Weapon	1	Assets/Resources/Data/Weapons/Spinfusor.asset
-2020	Weapon	1	Assets/Resources/Data/Weapons/SpinfusorBE.asset
 2021	Weapon	1	Assets/Resources/Data/Weapons/TargetingLaser.asset
 2022	Weapon	1	Assets/Resources/Data/Weapons/VehicleBlaster.asset
 3001	Pack	1	Assets/Resources/Data/Packs/AmmoPack.asset

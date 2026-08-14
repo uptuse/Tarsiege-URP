@@ -19,6 +19,10 @@ Usage:
         [--schema-version 1] [--dry-run]                     # appends manifest row
   python3 Tools/content/id_alloc.py alloc netprefab <Name>   # id only; row is
         net-prefab-register's job (8 policy columns must be deliberate)
+  python3 Tools/content/id_alloc.py --self-test              # planted fixtures
+
+Ids are allocated one past a block's high-water mark, never into a hole: a hole is
+a RETIREMENT and its id stays spent. See next_free().
 
 Exit: 0 ok · 1 refused (drift/duplicate) · 2 tool error.  Stdlib only.
 """
@@ -89,14 +93,79 @@ def used_protocol_ids():
 
 
 def next_free(used, lo, hi):
-    for candidate in range(lo, hi + 1):
-        if candidate not in used:
-            return candidate
-    raise ValueError("block %d..%d exhausted" % (lo, hi))
+    """The next id in this block: one past the highest ever used, never a hole.
+
+    A HOLE IS A RETIREMENT, NOT A VACANCY. When content is retired its row leaves
+    the manifest but its id does not become available again — Loadout.Retired says
+    why in the tree's own words: "ids are protocol, and reusing one would silently
+    reinterpret old replays and mismatched clients." The same argument applies to
+    the manifest space, whose ids are inputs to the §C8 content hash: hand 2020 to
+    the next weapon and two builds disagree about what 2020 means while agreeing on
+    its digest.
+
+    This is the rule the protocol allocator below already follows (max + 1). Until
+    this function matched it, retiring SpinfusorBE — the only intra-block hole in
+    the whole inventory — silently re-offered 2020 to the next `alloc weapon`.
+    """
+    high = max((sid for sid in used if lo <= sid <= hi), default=None)
+    candidate = lo if high is None else high + 1
+    if candidate > hi:
+        raise ValueError("block %d..%d exhausted" % (lo, hi))
+    return candidate
+
+
+def self_test():
+    """Planted fixtures. Each one must have been red before the rule above existed."""
+    failures = []
+
+    def check(label, got, want):
+        if got != want:
+            failures.append("%s: got %r, want %r" % (label, got, want))
+
+    # PLANTED: a retired row leaves a hole at 2020. The pre-fix allocator returned
+    # 2020 here, which is the whole defect.
+    holed = {2001: "x", 2019: "x", 2021: "x", 2022: "x"}
+    check("hole is not reclaimed", next_free(holed, 2001, 2999), 2023)
+
+    # PLANTED: a hole at the very bottom of a block is still a hole.
+    check("bottom hole is not reclaimed",
+          next_free({2002: "x"}, 2001, 2999), 2003)
+
+    # Ids outside the block must not raise or lower the water mark.
+    check("other blocks are ignored",
+          next_free({1001: "x", 3001: "x", 7001: "x", 2005: "x"}, 2001, 2999), 2006)
+
+    check("an empty block starts at its base", next_free({}, 2001, 2999), 2001)
+
+    try:
+        next_free({2999: "x"}, 2001, 2999)
+        failures.append("an exhausted block must raise")
+    except ValueError:
+        pass
+
+    # The live inventory must never re-offer a retired id.
+    try:
+        live = used_manifest_ids()
+        lo, hi = block_range("weapon")
+        got = next_free(live, lo, hi)
+        if got in live:
+            failures.append("live weapon id %d is already in use" % got)
+        if got <= 2022:
+            failures.append(
+                "live weapon allocation %d is at or below the highest used id — a "
+                "retired id is being re-offered" % got)
+    except Exception as exc:                                    # pragma: no cover
+        failures.append("live inventory could not be read: %s" % exc)
+
+    print(json.dumps({"verdict": "pass" if not failures else "fail",
+                      "checks": 6, "failures": failures}))
+    return 0 if not failures else 1
 
 
 def main(argv):
     args = argv[1:]
+    if args and args[0] == "--self-test":
+        return self_test()
     if not args or args[0] not in ("next", "alloc"):
         print(json.dumps({"verdict": "tool-error",
                           "message": "usage: id_alloc.py next|alloc <kind> ..."}))
