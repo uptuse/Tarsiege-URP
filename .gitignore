@@ -35,6 +35,11 @@
 .idea/
 .vscode/
 
+# The *.csproj rule above is aimed at the project files Unity regenerates. This one is
+# hand-written source: without it the §C9 Roslyn gate cannot build on a fresh clone, and
+# CI dies with MSB1009 before a single rule runs.
+!Tools/boundary/Tarsiege.Boundary.csproj
+
 # ---- Re-downloadable third-party content.
 # AssetFetcher.cs pulls the Poly Haven textures; CharacterFetch.cs pulls the
 # character. Both are scripted and reproducible, and together they are ~2.8 GB.

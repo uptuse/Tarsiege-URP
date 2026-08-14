@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The §C9 simulation-boundary gate. Deliberately has no Unity dependency at build time:
+    it references Roslyn as loose assemblies out of whatever .NET SDK is running it, so a
+    runner with no Unity, no licence and no NuGet feed can still build and run the gate.
+
+    RoslynDir is supplied by ./boundary. When it is empty we fall back to a PackageReference
+    so a developer with a normal `dotnet` and network access can build this the usual way.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Tarsiege.Boundary</AssemblyName>
+    <RootNamespace>Tarsiege.Boundary</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="src/**/*.cs" />
+  </ItemGroup>
+
+  <!-- Offline path: loose Roslyn assemblies from the running SDK. -->
+  <ItemGroup Condition="'$(RoslynDir)' != ''">
+    <Reference Include="Microsoft.CodeAnalysis">
+      <HintPath>$(RoslynDir)/Microsoft.CodeAnalysis.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="Microsoft.CodeAnalysis.CSharp">
+      <HintPath>$(RoslynDir)/Microsoft.CodeAnalysis.CSharp.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- Networked path: ordinary restore. -->
+  <ItemGroup Condition="'$(RoslynDir)' == ''">
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.8.0" />
+  </ItemGroup>
+
+</Project>
