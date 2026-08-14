@@ -122,6 +122,7 @@ client_completed	session	Networking/Bootstrap/NetworkTraceRecorder.cs	info	emitt
 client_incomplete	session	Networking/Bootstrap/NetworkTraceRecorder.cs	failure	emitted	session_end	A client disconnected before completing. Exit code 6. §C9 evidence rule: this is a counted failure, never an invalid run.
 application_quit	session	Networking/Bootstrap/NetworkTraceRecorder.cs	info	emitted	session_end	The process was asked to quit and the trace was closed cleanly.
 component_disabled	session	Networking/Bootstrap/NetworkTraceRecorder.cs	info	emitted	session_end	The recorder was disabled; the trace ends deliberately rather than by truncation.
+session_shutdown	session	Networking/Bootstrap/NetworkTraceRecorder.cs	info	emitted	session_end	The network session completed its causal shutdown while the recorder remained enabled; the process trace closed cleanly without pretending the application quit or the component was disabled.
 
 # --- harness (not §C13) — B1 evidence-scenario setup failures.
 #

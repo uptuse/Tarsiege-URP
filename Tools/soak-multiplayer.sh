@@ -33,7 +33,8 @@ done
 }
 if [[ "$out_dir" != /* ]]; then out_dir="$project_root/$out_dir"; fi
 
-mkdir -p "$out_dir"
+command -v jq >/dev/null 2>&1 || { echo "jq is required" >&2; exit 2; }
+mkdir -p "$out_dir" || { echo "could not create output directory: $out_dir" >&2; exit 2; }
 started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 completed=0
 for ((i = 1; i <= iterations; i++)); do

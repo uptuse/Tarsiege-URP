@@ -34,6 +34,7 @@ namespace Tarsiege.Networking
         bool _sawClientConnection;
         bool _quitAfterClientDisconnect;
         bool _ended;
+        bool _sawShuttingDown;
         
         readonly HashSet<ulong> _everRemoteClientIds = new HashSet<ulong>();
         readonly HashSet<ulong> _completedRemoteClientIds = new HashSet<ulong>();
@@ -140,6 +141,8 @@ void Update()
         {
             if (state == NetworkSessionController.SessionState.Connected)
                 _everConnected = true;
+            if (state == NetworkSessionController.SessionState.ShuttingDown)
+                _sawShuttingDown = true;
 
             Write("session_state",
                 ("state", state.ToString()),
@@ -149,7 +152,16 @@ void Update()
                 role == NetworkSessionController.SessionRole.Server)
                 Write("server_started");
 
-            TrySubscribeTick();
+            if (state == NetworkSessionController.SessionState.Offline && _sawShuttingDown)
+            {
+                End("session_shutdown");
+                UnsubscribeTick();
+                DisposeWriter();
+            }
+            else
+            {
+                TrySubscribeTick();
+            }
         }
 
 void OnClientConnected(ulong clientId)
@@ -196,7 +208,7 @@ void OnTickOverrun(int backlogTicks)
 
         void TrySubscribeTick()
         {
-            if (_tickSubscribed || _manager == null || !_manager.IsListening) return;
+            if (_ended || _tickSubscribed || _manager == null || !_manager.IsListening) return;
             _tickSystem = _manager.NetworkTickSystem;
             if (_tickSystem == null) return;
             _tickSystem.Tick += OnNetworkTick;

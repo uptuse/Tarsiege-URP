@@ -43,7 +43,7 @@ EXIT CODES  (Tools/CLAUDE.md: 0 pass / 1 fail / 2 could-not-run -- 2 is never a 
 USAGE
   exec-environment.py --cpuinfo /proc/cpuinfo [--require native|emulated] [--json]
   exec-environment.py --player-log Artifacts/.../server.log [--require ...]
-  exec-environment.py --expect-mode native --player-log a.log --player-log b.log
+  exec-environment.py --require native --player-log a.log --player-log b.log
   exec-environment.py --self-test
 """
 

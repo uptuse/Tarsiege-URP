@@ -21,11 +21,15 @@ public static int MaximumBacklogTicks { get; private set; }
         static void Reset()
         {
             TickOverrun = null;
+            ResetSessionObservations();
+        }
+
+        public static void ResetSessionObservations()
+        {
             TickOverrunObservations = 0;
-            
             LastReporterInstanceId = 0;
             LastReporterName = "";
-MaximumBacklogTicks = 0;
+            MaximumBacklogTicks = 0;
         }
 
 public static void ReportTickOverrun(int backlogTicks,

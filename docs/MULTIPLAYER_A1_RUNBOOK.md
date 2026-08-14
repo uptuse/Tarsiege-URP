@@ -115,6 +115,10 @@ is `Tools/exec-environment.py`; `execution_mode` and `cpu_model` are recorded in
 | Native host, flag set | **exit 1** — a native cadence failure may not be relabelled functional-only |
 | Mode undeterminable | **exit 2** — never silently assumed native |
 
+Missing player builds, required tooling, the Docker runtime, and classifier inputs are likewise
+`could-not-run` (exit 2). Invalid command syntax remains a tool error, while a completed native run
+that violates an integrity rule remains a product failure (exit 1).
+
 Note that a Colima VM configured `arch: x86_64` on Apple Silicon runs under QEMU **TCG** software
 emulation. The guest kernel and dockerd inside it honestly report `x86_64`, so comparing host and
 platform architecture does not detect it — only the CPU model does.
@@ -129,7 +133,7 @@ Tools/smoke-linux-server.sh --self-test
 
 ```bash
 Tools/soak-multiplayer.sh \
-  --iterations 3 --seconds 30 --pcap-last \
+  --iterations 10 --seconds 30 --pcap-last \
   --out Artifacts/multiplayer-soak
 ```
 
@@ -139,9 +143,10 @@ The soak launches a fresh isolated server/client pair for every iteration and wr
 ## Trace and gate contract
 
 Each trace is create-new UTF-8 NDJSON with LF endings. Every record begins with monotonic process
-time `t` and event `ev`. `session_start` carries trace schema 1, protocol version 1, and requested
-and effective role. Tick records carry independent monotonic `sample` and NGO tick `n`; only server
-NGO tick ordering is asserted because clients may observe tick adjustment.
+time `t` and event `ev`. `session_start` carries trace schema 1, the current
+`SimulationProtocol.Version` read from `Assets/Scripts/Simulation/SimulationPrimitives.cs`, and
+requested and effective role. Tick records carry independent monotonic `sample` and NGO tick `n`;
+only server NGO tick ordering is asserted because clients may observe tick adjustment.
 
 Current events include `session_start`, `session_state`, `server_started`, `client_connected`,
 `client_disconnected`, `tick`, `tick_overrun`, and `session_end`. Native positive runs require:
@@ -160,5 +165,5 @@ it does not mutate authority, simulation, or transport state.
 ## CI
 
 `.github/workflows/multiplayer.yml` builds the Linux players on the licensed macOS Unity builder,
-then runs the executable smoke and three-session soak on native Ubuntu 24.04. Evidence artifacts
+then runs the executable smoke and ten-session soak on native Ubuntu 24.04. Evidence artifacts
 include test XML/logs, build logs, traces, player logs, summaries, and packet capture.

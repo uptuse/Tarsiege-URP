@@ -127,9 +127,11 @@ processor	: 0
 BogoMIPS	: 48.00
 EOF
 
-  # case: label, cpuinfo fixture, translated flag, expected exit, expected recorded verdict
-  local case_name cpuinfo translated want_rc want_verdict got_verdict
-  while IFS='|' read -r case_name cpuinfo translated want_rc want_verdict; do
+  # case: label, cpuinfo fixture, translated flag, expected exit, expected classifier
+  # verdict, expected refusal-summary mode, expected refusal-summary CPU model
+  local case_name cpuinfo translated want_rc want_verdict want_mode want_cpu
+  local got_verdict got_summary_result got_mode got_cpu summary_report
+  while IFS='|' read -r case_name cpuinfo translated want_rc want_verdict want_mode want_cpu; do
     [ -n "$case_name" ] || continue
     rm -rf "$sandbox/out"
     TARSIEGE_SELFTEST_CPUINFO="$sandbox/$cpuinfo" \
@@ -148,19 +150,51 @@ EOF
     else
       echo "ok   $case_name: exit $rc, verdict $got_verdict"
     fi
+
+    if [[ "$want_mode" != "-" ]]; then
+      summary_report="$sandbox/out/summary.json"
+      got_summary_result="none"
+      got_mode="none"
+      got_cpu="none"
+      if [[ -f "$summary_report" ]]; then
+        got_summary_result="$(jq -r '.result // "none"' "$summary_report")"
+        got_mode="$(jq -r '.execution_mode // "none"' "$summary_report")"
+        got_cpu="$(jq -r '.cpu_model // "none"' "$summary_report")"
+      fi
+      if [[ "$got_summary_result" != "could_not_run" || "$got_mode" != "$want_mode" ||
+            "$got_cpu" != "$want_cpu" ]]; then
+        echo "FAIL $case_name summary: result $got_summary_result, mode $got_mode, cpu $got_cpu" >&2
+        fails=$((fails + 1))
+      fi
+    fi
   done <<'CASES'
-emulated-host-under-native-gate|tcg.cpuinfo|false|2|could_not_run
-emulated-host-declared-translated|tcg.cpuinfo|true|1|pass
-native-host-under-native-gate|native.cpuinfo|false|1|pass
-native-host-declared-translated|native.cpuinfo|true|1|fail
-unknown-host-under-native-gate|unknown.cpuinfo|false|2|could_not_run
+emulated-host-under-native-gate|tcg.cpuinfo|false|2|could_not_run|emulated|QEMU TCG CPU version 2.5+
+emulated-host-declared-translated|tcg.cpuinfo|true|1|pass|-|-
+native-host-under-native-gate|native.cpuinfo|false|1|pass|-|-
+native-host-declared-translated|native.cpuinfo|true|1|fail|-|-
+unknown-host-under-native-gate|unknown.cpuinfo|false|2|could_not_run|unknown|unknown
 CASES
+
+  # Missing build artifacts are a K5 capability failure, not a product result. This case
+  # stops before Docker and proves the legacy EX_NOINPUT exit cannot regress back in.
+  TARSIEGE_TRANSLATED_FUNCTIONAL_ONLY=false \
+  PATH="$sandbox/bin:$PATH" \
+    "$SELF" --server "$sandbox/game/TarsiegeServer" \
+            --client "$sandbox/game/does-not-exist" \
+            --out "$sandbox/out-missing-build" --seconds 1 >/dev/null 2>&1
+  rc=$?
+  if ((rc != 2)); then
+    echo "FAIL missing-build-is-could-not-run: exit $rc (want 2)" >&2
+    fails=$((fails + 1))
+  else
+    echo "ok   missing-build-is-could-not-run: exit $rc"
+  fi
 
   if ((fails > 0)); then
     echo "{\"verdict\":\"fail\",\"failed_cases\":$fails}"
     return 1
   fi
-  echo '{"verdict":"pass","cases":5}'
+  echo '{"verdict":"pass","cases":6}'
   return 0
 }
 
@@ -191,22 +225,32 @@ if [[ "$server_path" != /* ]]; then server_path="$project_root/$server_path"; fi
 if [[ "$client_path" != /* ]]; then client_path="$project_root/$client_path"; fi
 if [[ "$out_dir" != /* ]]; then out_dir="$project_root/$out_dir"; fi
 
-[[ -x "$server_path" ]] || { echo "Linux server is missing: $server_path" >&2; exit 66; }
-[[ -x "$client_path" ]] || { echo "Linux client is missing: $client_path" >&2; exit 66; }
-command -v docker >/dev/null 2>&1 || { echo "docker is required" >&2; exit 69; }
-command -v jq >/dev/null 2>&1 || { echo "jq is required" >&2; exit 69; }
-docker info >/dev/null 2>&1 || { echo "Docker runtime is not running" >&2; exit 69; }
+[[ -x "$server_path" ]] || { echo "Linux server is missing: $server_path" >&2; exit 2; }
+[[ -x "$client_path" ]] || { echo "Linux client is missing: $client_path" >&2; exit 2; }
+command -v docker >/dev/null 2>&1 || { echo "docker is required" >&2; exit 2; }
+command -v jq >/dev/null 2>&1 || { echo "jq is required" >&2; exit 2; }
+docker info >/dev/null 2>&1 || { echo "Docker runtime is not running" >&2; exit 2; }
 
 # Resolve tool images before the timed server starts. A cold runner may spend minutes
 # downloading netshoot; doing that after server startup would consume the watchdog and
 # turn a successful server boot into a misleading connection failure.
-docker image inspect "$server_image" >/dev/null 2>&1 || docker pull --platform linux/amd64 "$server_image" >/dev/null
+docker image inspect "$server_image" >/dev/null 2>&1 ||
+  docker pull --platform linux/amd64 "$server_image" >/dev/null || {
+    echo "could not resolve Linux server image: $server_image" >&2
+    exit 2
+  }
 docker image inspect "$player_image" >/dev/null 2>&1 ||
   docker build --platform linux/amd64 -t "$player_image" \
-    -f "$script_dir/docker/linux-player.Dockerfile" "$script_dir/docker"
+    -f "$script_dir/docker/linux-player.Dockerfile" "$script_dir/docker" || {
+      echo "could not resolve Linux player image: $player_image" >&2
+      exit 2
+    }
 if [[ "$capture_packets" == "true" ]]; then
   docker image inspect "$capture_image" >/dev/null 2>&1 ||
-    docker pull --platform linux/amd64 "$capture_image" >/dev/null
+    docker pull --platform linux/amd64 "$capture_image" >/dev/null || {
+      echo "could not resolve packet-capture image: $capture_image" >&2
+      exit 2
+    }
 fi
 
 server_dir="$(cd "$(dirname "$server_path")" && pwd -P)"
@@ -220,17 +264,20 @@ protocol_source="$project_root/Assets/Scripts/Simulation/SimulationPrimitives.cs
 expected_protocol="$(awk -F'=' '/public const ushort Version *=/ { gsub(/[^0-9]/, "", $2); print $2; exit }' "$protocol_source")"
 [[ "$expected_protocol" =~ ^[0-9]+$ ]] || {
   echo "could not read SimulationProtocol.Version from $protocol_source" >&2
-  exit 69
+  exit 2
 }
 
-mkdir -p "$out_dir"
+mkdir -p "$out_dir" || { echo "could not create output directory: $out_dir" >&2; exit 2; }
 server_trace="$out_dir/server.ndjson"
 client_trace="$out_dir/client.ndjson"
 server_log="$out_dir/server.log"
 client_log="$out_dir/client.log"
 summary="$out_dir/summary.json"
 pcap="$out_dir/server.pcap"
-rm -f "$server_trace" "$client_trace" "$server_log" "$client_log" "$summary" "$pcap"
+rm -f "$server_trace" "$client_trace" "$server_log" "$client_log" "$summary" "$pcap" || {
+  echo "could not prepare output directory: $out_dir" >&2
+  exit 2
+}
 
 container="tarsiege-a1-$PPID-$$"
 client_container="$container-client"
@@ -260,10 +307,10 @@ trap cleanup EXIT INT TERM
 # The probe runs BEFORE the timed server starts, so an environment that cannot carry the
 # measurement costs one container start rather than ten 30-second sessions.
 exec_env_tool="$script_dir/exec-environment.py"
-command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 69; }
+command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 2; }
 [[ -f "$exec_env_tool" ]] || {
   echo "missing execution-environment gate: $exec_env_tool" >&2
-  exit 69
+  exit 2
 }
 
 if [[ "$translated_functional_only" == "true" ]]; then
@@ -274,9 +321,26 @@ fi
 
 cpuinfo_probe="$out_dir/exec-environment.cpuinfo"
 exec_env_report="$out_dir/exec-environment.json"
+
+write_environment_refusal_summary() {
+  local execution_mode="unknown"
+  local cpu_model="unknown"
+  if [[ -f "$exec_env_report" ]]; then
+    execution_mode="$(jq -r '.execution_mode // "unknown"' "$exec_env_report")"
+    cpu_model="$(jq -r '.cpu_model // "unknown"' "$exec_env_report")"
+  fi
+  jq -n \
+    --arg result "could_not_run" \
+    --arg execution_mode "$execution_mode" \
+    --arg cpu_model "$cpu_model" \
+    '{schema:1,result:$result,execution_mode:$execution_mode,cpu_model:$cpu_model}' \
+    > "$summary"
+}
+
 if ! docker run --rm --platform linux/amd64 "$server_image" cat /proc/cpuinfo \
      > "$cpuinfo_probe" 2>/dev/null; then
   echo "could not probe the container execution environment" >&2
+  write_environment_refusal_summary
   exit 2
 fi
 
@@ -286,6 +350,7 @@ exec_env_status=$?
 if ((exec_env_status != 0)); then
   cat "$exec_env_report" >&2
   if ((exec_env_status == 2)); then
+    write_environment_refusal_summary
     echo "refusing to run: this environment cannot carry a $required_mode cadence gate." >&2
     echo "re-run on native x86-64, or declare the environment with" >&2
     echo "TARSIEGE_TRANSLATED_FUNCTIONAL_ONLY=true for functional-only evidence." >&2
@@ -313,7 +378,10 @@ wait_for_event() {
   return 124
 }
 
-docker network create "$network" >/dev/null
+docker network create "$network" >/dev/null || {
+  echo "could not create Docker network: $network" >&2
+  exit 2
+}
 
 docker run --platform linux/amd64 --name "$container" -d \
   --network "$network" --network-alias server \

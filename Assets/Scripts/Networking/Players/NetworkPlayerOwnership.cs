@@ -159,7 +159,12 @@ NetworkTransform _netTransform;
         static bool s_WarnedOwnerAuthority;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        static void ResetStatics() => s_WarnedOwnerAuthority = false;
+        static void ResetStatics() => ResetSessionDiagnostics();
+
+        internal static void ResetSessionDiagnostics()
+        {
+            s_WarnedOwnerAuthority = false;
+        }
 
 void Awake()
         {

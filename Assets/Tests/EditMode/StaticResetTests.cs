@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using NUnit.Framework;
 using Tarsiege;
 using UnityEngine;
@@ -357,6 +359,30 @@ namespace Tarsiege.Tests
             GameEvents.Notify("after");
             Assert.That(calls, Is.EqualTo(1),
                 "A subscriber from the previous session must not receive this session's events.");
+        }
+
+        [Test]
+        public void EnterPlayModeOptionsRemainDisabled()
+        {
+            string root = Path.GetDirectoryName(Application.dataPath) ?? ".";
+            string path = Path.Combine(root, "ProjectSettings/EditorSettings.asset");
+            Assert.That(File.Exists(path), Is.True, path);
+
+            string serialized = File.ReadAllText(path);
+            AssertSerializedSetting(serialized, "m_EnterPlayModeOptionsEnabled", "1");
+            AssertSerializedSetting(serialized, "m_EnterPlayModeOptions", "1");
+        }
+
+        static void AssertSerializedSetting(string serialized, string name, string expected)
+        {
+            MatchCollection matches = Regex.Matches(
+                serialized,
+                "^\\s*" + Regex.Escape(name) + "\\s*:\\s*(\\S+)\\s*$",
+                RegexOptions.Multiline | RegexOptions.CultureInvariant);
+            Assert.That(matches.Count, Is.EqualTo(1),
+                name + " must occur exactly once in EditorSettings.asset");
+            Assert.That(matches[0].Groups[1].Value, Is.EqualTo(expected),
+                name + " drifted; D-10 requires domain reload disabled and scene reload enabled");
         }
 
         [Test]

@@ -15,6 +15,7 @@ on:
       - "Assets/Resources/Prefabs/**"
       - "Tools/*multiplayer*"
       - "Tools/smoke-*"
+      - "Tools/exec-environment.py"
       - "Tools/check-simulation-boundary.sh"
       - "Tools/boundary/a2/**"
       - ".github/workflows/multiplayer.yml"
@@ -176,7 +177,7 @@ jobs:
 
       - name: Short repeated-session soak
         shell: bash
-        run: Tools/soak-multiplayer.sh --iterations 3 --seconds 30 --out Artifacts/ci/soak
+        run: Tools/soak-multiplayer.sh --iterations 10 --seconds 30 --out Artifacts/ci/soak
 
       - name: Upload runtime evidence
         if: always()

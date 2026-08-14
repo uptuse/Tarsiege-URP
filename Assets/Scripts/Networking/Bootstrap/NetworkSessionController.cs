@@ -62,6 +62,7 @@ public const ushort DefaultPort = LaunchConfig.DefaultPort;
         NetworkTraceRecorder _traceRecorder;
         LaunchConfig _launchConfig;
         Coroutine _initialClientRetryRoutine;
+        Coroutine _shutdownRoutine;
         int _initialClientRetryCount;
         bool _hasEverConnected;
         bool _explicitShutdown;
@@ -184,6 +185,12 @@ void OnDisable()
                 _initialClientRetryRoutine = null;
             }
 
+            if (_shutdownRoutine != null)
+            {
+                StopCoroutine(_shutdownRoutine);
+                _shutdownRoutine = null;
+            }
+
             if (_manager == null) return;
             _manager.OnServerStarted -= OnServerStarted;
             _manager.OnClientConnectedCallback -= OnClientConnected;
@@ -228,6 +235,10 @@ public bool StartClient()
 
 public void Shutdown()
         {
+            if (State == SessionState.Offline &&
+                (_manager == null || (!_manager.IsListening && !_manager.ShutdownInProgress)))
+                return;
+
             _explicitShutdown = true;
             if (_initialClientRetryRoutine != null)
             {
@@ -235,15 +246,10 @@ public void Shutdown()
                 _initialClientRetryRoutine = null;
             }
 
-            if (_manager == null || !_manager.IsListening)
-            {
-                SetState(SessionState.Offline, SessionRole.None);
-                return;
-            }
-
             SetState(SessionState.ShuttingDown, Role);
-            _manager.Shutdown();
-            SetState(SessionState.Offline, SessionRole.None);
+            if (_manager != null && _manager.IsListening && !_manager.ShutdownInProgress)
+                _manager.Shutdown();
+            EnsureShutdownCompletion();
         }
 
         bool CanStart(SessionRole requestedRole)
@@ -254,6 +260,12 @@ public void Shutdown()
                 return false;
             }
 
+            if (_manager.ShutdownInProgress || State == SessionState.ShuttingDown)
+            {
+                LastError = "The previous network session is still shutting down.";
+                return false;
+            }
+
             if (_manager.IsListening || State == SessionState.Starting)
             {
                 Fail("A network session is already active or starting.");
@@ -261,6 +273,9 @@ public void Shutdown()
             }
 
             LastError = "";
+            LastRejectionReasonCode = "";
+            _explicitShutdown = false;
+            EffectiveRole = ToLaunchRole(requestedRole);
             SetState(SessionState.Starting, requestedRole);
             return true;
         }
@@ -345,6 +360,12 @@ void OnClientDisconnected(ulong clientId)
 
             if (_manager == null || clientId != _manager.LocalClientId) return;
 
+            if (_explicitShutdown || State == SessionState.ShuttingDown)
+            {
+                EnsureShutdownCompletion();
+                return;
+            }
+
             LastError = reason ?? "";
             bool shouldRetry = IsInitialCommandLineRetryEligible(
                 _launchConfig.Role,
@@ -356,6 +377,58 @@ void OnClientDisconnected(ulong clientId)
 
             if (shouldRetry && _initialClientRetryRoutine == null)
                 _initialClientRetryRoutine = StartCoroutine(RetryInitialClientConnection());
+        }
+
+        void EnsureShutdownCompletion()
+        {
+            if (_shutdownRoutine != null || State == SessionState.Offline)
+                return;
+
+            if (_manager == null || (!_manager.IsListening && !_manager.ShutdownInProgress))
+            {
+                CompleteSessionShutdown();
+                return;
+            }
+
+            _shutdownRoutine = StartCoroutine(CompleteShutdownWhenNgoStops());
+        }
+
+        IEnumerator CompleteShutdownWhenNgoStops()
+        {
+            while (_manager != null && (_manager.IsListening || _manager.ShutdownInProgress))
+                yield return null;
+
+            _shutdownRoutine = null;
+            CompleteSessionShutdown();
+        }
+
+        void CompleteSessionShutdown()
+        {
+            _initialClientRetryRoutine = null;
+            _initialClientRetryCount = 0;
+            _hasEverConnected = false;
+            _explicitShutdown = false;
+            EffectiveRole = LaunchRole.None;
+            LastError = "";
+            LastRejectionReasonCode = "";
+            SimulationDiagnostics.ResetSessionObservations();
+            NetworkPlayerOwnership.ResetSessionDiagnostics();
+            SetState(SessionState.Offline, SessionRole.None);
+        }
+
+        static LaunchRole ToLaunchRole(SessionRole role)
+        {
+            switch (role)
+            {
+                case SessionRole.Host:
+                    return LaunchRole.Host;
+                case SessionRole.Client:
+                    return LaunchRole.Client;
+                case SessionRole.Server:
+                    return LaunchRole.Server;
+                default:
+                    return LaunchRole.None;
+            }
         }
 
         void Fail(string error)
