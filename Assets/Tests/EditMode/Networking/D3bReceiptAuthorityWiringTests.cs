@@ -44,8 +44,8 @@ namespace Tarsiege.Tests.Networking
                 "pre-anchor row-11 standing arm must remain");
         }
 
-        [Test]
-        public void CorrectionStagesOnlyDecodedSequenceAndNeverUsesAuthoritativeTickAsHistoryKey()
+[Test]
+        public void CorrectionStagesOnlyDecodedSequenceAndNeverUsesAuthoritativeTickOrResendHistory()
         {
             string source = Source();
             string rpc = Method(source, "void OwnerCorrectionRpc(", "void ReportOwnerPrediction(");
@@ -59,6 +59,8 @@ namespace Tarsiege.Tests.Networking
                 StringComparison.Ordinal), Is.GreaterThan(stage));
             Assert.That(rpc.Contains("TryStageCorrection(message.Correction.AuthoritativeTick"),
                 Is.False);
+            Assert.That(rpc.Contains("_sendHistory"), Is.False,
+                "correction anchor resolution must never consult the four-command resend ring");
         }
 
         [Test]

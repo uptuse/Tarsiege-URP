@@ -46,6 +46,20 @@ namespace Tarsiege.Tests.EditMode.Simulation
             Assert.That(raw, Is.EqualTo(3001u));
         }
 
+[Test]
+        public void ConflictingOlderSequenceGenerationCannotBeatNewestExactMapping()
+        {
+            var projector = new CorrectionAuthorityProjector();
+            projector.RecordSent(42, 3100u);
+            projector.RecordSent(43, 3101u);
+            projector.RecordSent(42, 3200u);
+
+            Assert.That(projector.TryStageCorrection(42), Is.True);
+            Assert.That(projector.TryProject(out uint raw, out _), Is.True);
+            Assert.That(raw, Is.EqualTo(3200u));
+        }
+
+
         [Test]
         public void AStagedCorrectionActivatesAtTheNextMintAndReceiptAgeAdvances()
         {
@@ -105,6 +119,24 @@ namespace Tarsiege.Tests.EditMode.Simulation
             Assert.That(rawBoundary, Is.EqualTo(7008u));
             Assert.That(fedBoundary, Is.EqualTo(7008u));
         }
+
+[Test]
+        public void IsolatedZeroStepRawJitterAdvancesTheExpectedFeed()
+        {
+            var projector = new CorrectionAuthorityProjector();
+            projector.RecordSent(20, 7100u);
+            Assert.That(projector.TryStageCorrection(20), Is.True);
+            Assert.That(projector.TryProject(out uint firstRaw, out uint firstFed), Is.True);
+            Assert.That(firstRaw, Is.EqualTo(7100u));
+            Assert.That(firstFed, Is.EqualTo(7100u));
+
+            projector.RecordSent(21, 7100u);
+            Assert.That(projector.TryStageCorrection(21), Is.True);
+            Assert.That(projector.TryProject(out uint repeatedRaw, out uint smoothedFed), Is.True);
+            Assert.That(repeatedRaw, Is.EqualTo(7100u));
+            Assert.That(smoothedFed, Is.EqualTo(7101u));
+        }
+
 
         [Test]
         public void WrapSafeFilterAndResetAreExplicit()
