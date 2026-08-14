@@ -27,6 +27,22 @@ Shader "Tarsiege/TerrainTriplanar"
 
         // Terrain-wide occlusion baked by TerrainSurfaceForge from the heightmap.
         // White default means an unassigned map leaves lighting untouched.
+        // --- Material palette, sampled by role index. DECLARED HERE ON PURPOSE.
+        // An HLSL declaration alone is NOT enough: a texture that is not a shader PROPERTY
+        // cannot be serialized onto a material, so Material.SetTexture silently no-ops and the
+        // sampler falls back to its default. That renders as flat grey/white with no shader
+        // error and no magenta — indistinguishable at a glance from "the UVs are wrong", which
+        // is exactly how it was misdiagnosed twice. Same class as Material.SetVectorArray not
+        // serialising: bind nothing, get defaults, get no warning.
+        [HideInInspector] _TarsiegeAlbedoArray("Terrain Albedo Array", 2DArray) = "" {}
+        [HideInInspector] _TarsiegeNormalArray("Terrain Normal Array", 2DArray) = "" {}
+        [HideInInspector] _TarsiegeMaskArray("Terrain Mask Array", 2DArray) = "" {}
+        // Per-texel slice index for each of the four roles. Point-sampled: an interpolated
+        // index is a material that does not exist.
+        [NoScaleOffset] _TarsiegeRoleIndex("Role Material Index (RGBA)", 2D) = "black" {}
+        // xy = 1/tileMetres per slice, one texel per slice.
+        [NoScaleOffset] _TarsiegeSliceTiling("Slice Tiling LUT", 2D) = "black" {}
+
         // R = baked occlusion, G = wetness (TerrainSurfaceForge.BakeOcclusion packs both).
         // White default keeps an unassigned map neutral for AO — note that also reads as fully
         // wet, which is why _WetnessStrength defaults the effect off if the map is missing.

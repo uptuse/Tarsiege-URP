@@ -603,7 +603,7 @@ namespace Tarsiege.EditorBuild
             // the original four-texture path, which is byte-identical to what shipped before,
             // so the arrays cost nothing until they are correct. Flip this to true once a
             // capture proves the ground keeps its detail.
-            const bool ArraySamplingProven = false;
+            const bool ArraySamplingProven = true;
             if (!ArraySamplingProven)
             {
                 mat.DisableKeyword("_TARSIEGE_LAYER_ARRAY");

@@ -12,6 +12,7 @@ Material:
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords:
+  - _TARSIEGE_LAYER_ARRAY
   - _TARSIEGE_PARALLAX
   - _TERRAIN_BLEND_HEIGHT
   m_InvalidKeywords: []
@@ -81,12 +82,32 @@ Material:
         m_Texture: {fileID: 0}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _TarsiegeAlbedoArray:
+        m_Texture: {fileID: 18700000, guid: a65734c97eba24583a36f01a953106b8, type: 2}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     - _TarsiegeEcologyMap:
         m_Texture: {fileID: 2800000, guid: af3f9be22197d4339bdc03c3cdcff764, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _TarsiegeMaskArray:
+        m_Texture: {fileID: 18700000, guid: 8e51a22ec4681481ea2a428040be531e, type: 2}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _TarsiegeNormalArray:
+        m_Texture: {fileID: 18700000, guid: d552edc8f49734f2f993b10d406d2fa1, type: 2}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     - _TarsiegeOcclusionMap:
         m_Texture: {fileID: 2800000, guid: 68613704c21ea4ed088b1f4d076ffaec, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _TarsiegeRoleIndex:
+        m_Texture: {fileID: 2800000, guid: 7e2e5e5e12c3a4355a73415a7590c9c0, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _TarsiegeSliceTiling:
+        m_Texture: {fileID: 2800000, guid: c764be64c8b9042ce8136d2d831e445c, type: 2}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _TerrainHolesTexture:
