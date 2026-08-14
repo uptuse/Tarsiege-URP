@@ -32,6 +32,8 @@ namespace Tarsiege.EditorBuild
         const string ScenePath = "Assets/Scenes/TarsiegeSandbox.unity";
         const string VolumeProfilePath = "Assets/Settings/TarsiegeVolumeProfile.asset";
         const int Warmup = 48;
+        /// <summary>Frames in the GPU-synced timing loop. See <see cref="MeasureFrameMs"/>.</summary>
+        const int TimedFrames = 16;
         const int CaptureWidth = 2560;
         const int CaptureHeight = 1440;
 
@@ -77,6 +79,47 @@ namespace Tarsiege.EditorBuild
         // vehicle pad (58,-16), wall ring r95, door facing -fwd) is authored in
         // this frame, so bookmark fallbacks derive from it instead of raw world
         // coordinates. yaw = atan2(d.x, d.y) ~ 47.6 deg; sun sits at azimuth 210.
+        /// <summary>
+        /// Per-frame cost at this bookmark, WITH a GPU sync, in milliseconds.
+        ///
+        /// <b>Why the sync.</b> The previous version of this timed a bare <c>cam.Render()</c> loop
+        /// and reported 0.8-2.5 ms/frame at 2560x1440. That number was CPU submit time: Render
+        /// queues work and returns without waiting, so the measurement was blind to everything on
+        /// the GPU. Proven by a discriminating A/B — disabling parallax entirely (keyword off,
+        /// fade 0, steps 2), which removes up to 4x32 = 128 mask fetches per pixel across the
+        /// largest surface in frame, moved nothing: vista 2.0 -> 1.8, base_closeup 2.2 -> 2.4,
+        /// primary_route 1.5 -> 1.6. Some went UP. That is noise, not a measurement.
+        ///
+        /// A 1x1 ReadPixels off the target forces the pipeline to drain, so each iteration
+        /// includes the GPU work it submitted. The absolute number is still not the in-game HUD
+        /// figure docs/TERRAIN_SURFACE.md asks for — no gameplay, no UI, a fixed camera — but it
+        /// is a REPEATABLE RELATIVE instrument, which is what "did this phase cost us?" needs.
+        /// Anything reported from it must say which it is.
+        /// </summary>
+        static double MeasureFrameMs(Camera cam, RenderTexture rt)
+        {
+            var probe = new Texture2D(1, 1, TextureFormat.RGBA32, false);
+            RenderTexture prev = RenderTexture.active;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                for (int i = 0; i < TimedFrames; i++)
+                {
+                    cam.Render();
+                    RenderTexture.active = rt;
+                    probe.ReadPixels(new Rect(0, 0, 1, 1), 0, 0);
+                    probe.Apply();          // blocks until the GPU has actually produced the frame
+                }
+            }
+            finally
+            {
+                watch.Stop();
+                RenderTexture.active = prev;
+                UnityEngine.Object.DestroyImmediate(probe);
+            }
+            return watch.Elapsed.TotalMilliseconds / TimedFrames;
+        }
+
         static readonly Vector2 SiteA = new Vector2(900f, 1000f);
         static readonly Vector2 SiteB = new Vector2(3200f, 3100f);
         static readonly Vector2 AlphaFwd = (SiteB - SiteA).normalized;
@@ -321,13 +364,13 @@ namespace Tarsiege.EditorBuild
                 cam.Render();
                 state.ReapplySky();
 
-                var watch = System.Diagnostics.Stopwatch.StartNew();
                 for (int i = 0; i < Warmup; i++)
                     cam.Render();
-                watch.Stop();
-                Debug.Log("[Forge] bookmark '" + name + "': " +
-                          (watch.Elapsed.TotalMilliseconds / Warmup).ToString("F1") +
-                          " ms/frame over " + Warmup + " warmup renders");
+
+                double frameMs = MeasureFrameMs(cam, rt);
+                Debug.Log("[Forge] bookmark '" + name + "': " + frameMs.ToString("F2") +
+                          " ms/frame (GPU-synced, " + TimedFrames + " frames at " +
+                          CaptureWidth + "x" + CaptureHeight + ")");
 
                 RenderTexture prevActive = RenderTexture.active;
                 RenderTexture.active = rt;
@@ -341,10 +384,13 @@ namespace Tarsiege.EditorBuild
                 string csvPath = Path.Combine(outDir, "visual_regression.csv");
                 if (!File.Exists(csvPath))
                     File.WriteAllText(csvPath,
-                        "bookmark,scenario,quality,width,height,warmup_ms_per_frame,fixed_ev,storm\n");
+                        // Column DELIBERATELY renamed from warmup_ms_per_frame: that series was
+                        // CPU submit time and blind to GPU cost (a full parallax disable moved it
+                        // by noise). Plotting the two together would compare unlike things.
+                        "bookmark,scenario,quality,width,height,gpu_synced_ms_per_frame,fixed_ev,storm\n");
                 File.AppendAllText(csvPath,
                     $"{name},{bm.scenario},{bm.qualityTier},{CaptureWidth},{CaptureHeight}," +
-                    $"{watch.Elapsed.TotalMilliseconds / Warmup:0.00},{bm.fixedEV:0.0}," +
+                    $"{frameMs:0.00},{bm.fixedEV:0.0}," +
                     $"{(float.IsNaN(bm.stormWeight01) ? 0f : bm.stormWeight01):0.00}\n");
                 Forge.Ok(outPath);
             }

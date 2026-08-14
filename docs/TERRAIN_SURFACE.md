@@ -325,10 +325,34 @@ If it is slow, the cheap A/B is: swap the terrain to stock `M_Terrain`, rebuild,
 Same geometry, no triplanar, no AO — the gap is exactly the shader cost, which separates
 "shader too expensive" from "craggy geometry too expensive".
 
-**Parallax frame cost is unmeasured and is the biggest open risk here.** It runs on the
-largest surface in frame, with no cheap distant path, sampling four mask maps per march
-step. Measure the in-game HUD at the cliff before and after — and the A/B is now a material
-keyword (`_TARSIEGE_PARALLAX`) rather than a rebuild, so it is one toggle apart.
+**Parallax frame cost — MEASURED 2026-08-13. It costs 5–16% of frame on terrain-facing
+views, about 4–8 ms.** Per-bookmark, GPU-synced, at 2560×1440, `_TARSIEGE_PARALLAX` on vs
+off (off also pinned fade 0 / steps 2 so the march cannot run):
+
+| bookmark | on | off | Δ |
+|---|---|---|---|
+| `night_sky` (least terrain — **control**) | 22.52 | 22.27 | −0.2% |
+| `weapon_pov` | 47.20 | 39.53 | −16.2% |
+| `turret_hero` | 49.78 | 42.25 | −15.1% |
+| `primary_route` | 47.30 | 41.53 | −12.2% |
+| `thirdperson` | 56.87 | 50.94 | −10.4% |
+| `landmark` | 48.56 | 44.11 | −9.2% |
+| `base_wide` | 53.91 | 49.86 | −7.5% |
+| `vista` | 47.20 | 44.81 | −5.1% |
+
+The control matters: the frame with the least terrain does not move, so the deltas are
+parallax and not drift.
+
+⚠ **The old `warmup_ms_per_frame` number in `Screenshots/visual_regression.csv` was never
+a frame time.** It timed a bare `cam.Render()` loop, which queues and returns, so it
+measured CPU submit and was blind to the GPU — it reported 0.8–2.5 ms at 2560×1440, and a
+FULL parallax disable moved it by noise (vista 2.0→1.8, base_closeup 2.2→**2.4**). The
+column is now `gpu_synced_ms_per_frame` and the loop forces a 1×1 readback per frame so the
+pipeline drains. **Do not plot the two series together.**
+
+These are editor-camera numbers — no gameplay, no UI, fixed camera — so treat them as a
+REPEATABLE RELATIVE instrument for "did this change cost us?", not as the in-game figure.
+The in-game HUD at the cliff is still the number to quote for absolute performance.
 
 **Rock amplitude 62 is not a settled value.** It was reached by cranking to an absurd
 setting to prove the mechanism was working at all, then partially backing off. It has
