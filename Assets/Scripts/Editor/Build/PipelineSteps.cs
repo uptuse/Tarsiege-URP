@@ -48,6 +48,8 @@ namespace Tarsiege.EditorBuild
             { "ForgeTerrain", TerrainForge.Run },
             // Read-only terrain measurement: height hash, site pins, slope bands, ski-line rock.
             { "TerrainFingerprint", TerrainFingerprint.Run },
+            // Packs the terrain material palette into Texture2DArrays (lifts the 4-layer ceiling).
+            { "ForgeTerrainArrays", TerrainLayerArrayForge.Run },
             { "ForgeGrass", GrassForge.Run },
             { "ForgeMaterials", MaterialForge.Run },
             { "UpgradePlaneMaterials", PlaneMaterialUpgrade.Run },

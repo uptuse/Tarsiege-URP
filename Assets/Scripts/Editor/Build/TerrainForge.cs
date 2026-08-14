@@ -1006,7 +1006,7 @@ namespace Tarsiege.EditorBuild
         /// the folder once and appending suffixes is what made three of four layers fall
         /// through to the luminance path while reporting success.
         /// </summary>
-        static Texture2D GetOrBakeTerrainMask(string slug)
+        internal static Texture2D GetOrBakeTerrainMask(string slug)
         {
             string armPath = TerrainTextures.Resolve(slug, "_arm.png");
             string maskPath = TerrainTextures.PrimaryDir(slug) + slug + "_tmask.png";

@@ -25,14 +25,32 @@ namespace Tarsiege.EditorBuild
         static readonly string[] TerrainSlugs =
         {
             // The four slugs TerrainForge.LayerDefs actually paints. Keep in sync.
-            "rocky_terrain_02", "aerial_grass_rock", "rock_face_03", "grass_path_2",
-            // Fetched but unpainted: the alternate cliff candidate. Held in reserve
-            // because it is an aerial (top-down) capture and smears on vertical faces
-            // even through triplanar, which is what rock_face_03 exists to avoid.
-            "aerial_rocks_04",
-            // Legacy sets, still on disk and referenced by orphaned Layer_*.asset files.
-            "snow_02", "snow_field_aerial", "rocks_ground_02", "gravel_road",
-            "rocky_terrain", "forrest_ground_01", "brown_mud_leaves_01"
+            "rocky_terrain_02", "dirt_floor", "rock_face_03", "aerial_rocks_04",
+            // The rest of the palette. No longer "legacy": TerrainLayerArrayForge packs all of
+            // these into the terrain's Texture2DArrays, so any of them can fill a role.
+            "aerial_grass_rock", "grass_path_2", "snow_02", "snow_field_aerial",
+            "rocks_ground_02", "gravel_road", "rocky_terrain",
+            "forrest_ground_01", "brown_mud_leaves_01",
+            // Were on disk but NOT listed here, so nothing would ever complete them: both
+            // arrived without a _disp.png (and grass_medium_01 without a mask). Listing them
+            // makes FetchAssets pull the missing maps — Tools/terrain/disp_coverage.py is the
+            // pre-flight that catches the gap, and a layer with no depth map is flat at any
+            // amplitude because the mask bake silently substitutes diffuse luminance.
+            "dirt_aerial_02", "grass_medium_01",
+            // Chosen to fill MISSING FAMILIES, not to raise the count. The set above is 15 files
+            // but only ~7 material families — four of them are variations on "rocky ground" —
+            // so more rock scans would add tiling variety without adding information.
+            //   snow_01          clean powdery snow; snow_02/snow_field_aerial are both trampled
+            //                    snow-and-mud, so nothing in the set reads as fresh cover
+            //   lichen_rock      alpine cliff character; rock_face_03 is the ONLY true vertical
+            //                    scan in the whole set and every cliff in the map is it
+            //   rock_06          a YELLOW cliff — colour variety is what actually breaks the
+            //                    "same rock 36 times" read, more than another grey one would
+            //   mossy_rock       damp high rock, the wet counterpart to lichen
+            //   gray_rocks       scree/talus: an entirely absent family on a mountain map
+            //   dry_ground_rocks cracked dry earth: also absent
+            "snow_01", "lichen_rock", "rock_06", "mossy_rock",
+            "gray_rocks", "dry_ground_rocks"
         };
 
         static readonly string[] MetalSlugs =

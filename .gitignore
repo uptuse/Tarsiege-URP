@@ -48,6 +48,18 @@
 # ForgeTerrain run, so versioning it would add 179 MB per iteration.
 /Assets/Settings/TarsiegeTerrain.asset
 /Assets/Settings/TarsiegeTerrain.asset.meta
+
+# Terrain material palette packed into Texture2DArrays by ForgeTerrainArrays. 560 MB on
+# disk (280 MB on the GPU) for 21 slices, rebuilt from sources that are THEMSELVES
+# gitignored and refetched (/Assets/Textures/, /Assets/ThirdParty/). Committing them would
+# version half a gigabyte per iteration to store something the forge reproduces exactly.
+# Same rule as the terrain above: the recipe is committed, not the result.
+/Assets/Settings/TerrainAlbedoArray.asset
+/Assets/Settings/TerrainAlbedoArray.asset.meta
+/Assets/Settings/TerrainNormalArray.asset
+/Assets/Settings/TerrainNormalArray.asset.meta
+/Assets/Settings/TerrainMaskArray.asset
+/Assets/Settings/TerrainMaskArray.asset.meta
 /Assets/Settings/TarsiegeApvBakingSet*.bytes
 /Assets/Settings/TarsiegeApvBakingSet*.bytes.meta
 /Assets/Settings/*.exr

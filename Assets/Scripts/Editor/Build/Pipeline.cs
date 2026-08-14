@@ -28,6 +28,9 @@ namespace Tarsiege.EditorBuild
         // Asserts nothing — TerrainLookTests owns the pin, this produces the numbers you read
         // when the pin goes red.
         public static void TerrainFingerprint() => Guard(EditorBuild.TerrainFingerprint.Run);
+        // Packs the terrain material palette into Texture2DArrays. Must precede ForgeTerrain,
+        // which binds them into the terrain material.
+        public static void ForgeTerrainArrays() => Guard(TerrainLayerArrayForge.Run);
         public static void ForgeGrass() => Guard(GrassForge.Run);
         public static void ForgeMaterials() => Guard(MaterialForge.Run);
         public static void UpgradePlaneMaterials() => Guard(PlaneMaterialUpgrade.Run);
