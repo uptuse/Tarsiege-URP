@@ -22,7 +22,7 @@ on:
       - "Packages/**"
       - "ProjectSettings/**"
   push:
-    branches: [main, claude/hud-playtest-fixes]
+    branches: [main]
 
 concurrency:
   group: multiplayer-${{ github.ref }}
