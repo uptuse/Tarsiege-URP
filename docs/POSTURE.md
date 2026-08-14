@@ -214,7 +214,14 @@ surface v10 / `c84c03cf571ad49e` / golden `44dc…` byte-identical. **Cadence re
 ineligible.** Clean <=2.0/s and bias<.3 remain outstanding. Next action is a new reviewed
 ruling that explains the off-mode and unexplained-hard residue without fitting R9; do not code
 row 18 by implication.
-Resume from the CHARTER (R25–R27bis) + BUNDLE_PLAN §24 result + ledger. Executors: Opus;
+**ROW 18 RULED 2026-08-14** (plan §25; governed analyzer next): freeze the R9 manifest/J1/J2/J3
+hashes, reproduce the sole J1 failure's exact 32 holds + 17 skips, and causally census all 15 J3
+unexplained hard events using trace identities rather than time proximity. Tools/docs only. R9 is
+characterization/training, never validation. A zero-unresolved, parameter-free mechanism family
+may earn a separately ruled experiment and fresh R10; residue stops D-3b fitting and routes the
+remaining clock/window contract to a separately reviewed successor. No gate or h6/width2 value
+moves, and no Row 18 outcome makes D-3 behavior green.
+Resume from the CHARTER (R25–R27bis) + BUNDLE_PLAN §25 + ledger row 18. Executors: Opus;
 reviews: frontier seat. Branch `claude/hud-playtest-fixes`. Do not switch branches.
 
 ## Forbidden today

@@ -1782,3 +1782,104 @@ one-tick phantom, while §18 forbids attempting it until stamp margins are desig
 
 **Pre-declared atoms: 0.** Networking + tests + docs only; Runtime, Simulation, server ingress,
 wire and goldens unchanged. Ledger row 17 carries the milestone.
+
+---
+
+## 25. ROW 18 RULING — 2026-08-14 — R9 residue causal census and route decision
+
+**Standing and evidence status.** Row 17 is frozen `refuted` and its refusal has executed. R9 is
+now exposed evidence: it may train or characterize a successor, but it cannot validate one and
+cannot authorize runtime code. This ruling is written after independent audit reads identified
+the exact J1 arithmetic and enumerated the J3 residue, but before the governed analyzer exists or
+runs. Those audit reads do not move a threshold or choose a runtime value.
+
+**Frozen inputs.** The governed read binds all of the following byte-for-byte:
+
+- `Artifacts/d-3-prediction-matrix-r9/manifest.json`, SHA-256
+  `1e9e1c5e95bc612487219f6609b726ae44e106a228263b95c15efa4e5eb6a7a8`;
+- `receipt-authority-j1.json`, SHA-256
+  `73ec729f8d2c766e3db5e1f8714f5b7729318c92282f38f3f50162469d872130`;
+- `receipt-authority-j2.json`, SHA-256
+  `bbe0720fc1e649d2c6690c0918dd3d3d4b73f041aec85e6642f55d2876180fa0`;
+- `attribution.json`, SHA-256
+  `71706ad1242a8cb561f31466e679c703c41d32efc7509728281d5606b51f5012`;
+- the complete 24 counted runs / 48 client rows beneath
+  `Artifacts/d-3-prediction-matrix-r9/runs/`, protocol v10, surface
+  `c84c03cf571ad49e`.
+
+**RULED recon — causal identity, not proximity.** A stdlib-only
+`Tools/analyze-d3-r9-residue.py` must process NDJSON in file order and produce one frozen JSON.
+It has two independent censuses:
+
+1. **J1 cadence census.** Reproduce the sole failed row exactly as
+   `clean-20-03/client-2`, 3,186 causally joined corrections, 32 holds, 17 skips, 49 non-unit
+   increments and off-mode `32/3186 = 0.010043942247...`. Reconstruct the row-17 projector from
+   recorded correction receipt, prior exact sequence-to-sent-stamp mappings and estimator
+   samples. Every non-unit increment must have a unique trace-order cause: initial activation,
+   a newly activated correction changing the raw anchor, the fixed width-2 filter response, or
+   `unresolved`. Report the signed deviation and exact mint/correction event identities for every
+   boundary response. No wall-clock duration is a causal join.
+2. **J3 hard-event census.** Reproduce exactly 15 `unexplained` hard corrections from the frozen
+   attribution result. Join each `correction_applied` to its exact same-client received correction
+   and authoritative tick, then join its ordinary ushort sequence (including zero if present) to
+   a causally prior `command_sent`/`estimator_sample` pair. Report scenario phase, prediction
+   branch samples at the authoritative tick, correction/history status, stamp increment context,
+   and server hold/fill/skip evidence where the trace carries it. A class is assigned only by an
+   exact identifier, tick, sequence, or immediate file-order state transition—not by elapsed-time
+   closeness or cross-process clock alignment.
+
+**Pre-declared causal classes.** Each hard event must be exactly one of:
+
+- `scenario_known`: the standing attribution classifier can place it in connect, placement,
+  settlement, or attachment using its already-frozen rules (a control; none is expected among
+  the 15 input events);
+- `branch_disagreement`: same authoritative tick has joined branch evidence whose attached or
+  replayed state disagrees across the correction boundary;
+- `stamp_transition`: its causally joined command lies on an exactly reconstructed hold/skip or
+  correction-activation boundary;
+- `input_fill_transition`: exact server trace identity shows a hold/zero fill or applied-sequence
+  jump governing that authoritative tick;
+- `unresolved`: the archived trace cannot support one of the above identities.
+
+Classes may overlap in raw evidence; the analyzer records all supported flags and selects the
+first class in the order above. That deterministic precedence is bookkeeping, not a causal
+claim. The result must distinguish an observed identity from an inferred mechanism.
+
+**Pre-registered readings:**
+
+- **R18-1 integrity:** all four frozen hashes match; manifest is measured; 24/24 counted runs and
+  48/48 client rows are complete; all client/server NDJSON inputs parse; sequence joins are causal
+  and wrap-safe. Any missing input, ambiguous same-generation mapping, or census mismatch is
+  `could-not-run` (exit 2).
+- **R18-2 J1 reconstruction:** exact counts above reproduce; all 49 non-unit intervals classify
+  without `unresolved`; the analyzer reports exact `+2` and `-2` width-boundary episode counts and
+  whether every one of the 32 off-mode applications is downstream of those identities. Failure is
+  `residue` (exit 1), never permission to loosen `0.01`.
+- **R18-3 J3 census:** 15/15 hard events join end-to-end. `unresolved=0` is required for a fully
+  characterized hard residue; any unresolved event makes the overall verdict `residue` (exit 1).
+- **R18-4 route:** `characterized` (exit 0) requires R18-1 through R18-3 and at least one distinct,
+  parameter-free mechanism family that can be stated from source plus exact trace ordering. A
+  family may describe **when already-decoded correction evidence becomes active**; it may not
+  alter h6, width 2, validator windows, RTT, cadence, or any acceptance bar. Otherwise verdict is
+  `residue`. A characterized family is eligible only for a separate preregistered implementation
+  experiment and fresh R10 validation; it is not a fix.
+
+**Required controls and self-test before the governed read.** Red-first fixtures cover frozen-hash
+mismatch, incomplete grids, a correction whose Q appears only later, ordinary Q=0, ushort wrap,
+ambiguous generation, fabricated cross-process time proximity, incorrect 32/17 arithmetic,
+unclassified non-unit intervals, one unresolved hard event, and exit 2. Exact reconstruction and
+the green characterized route come last. The analyzer must expose `--json` and `--self-test`.
+
+**Frozen outputs.** JSON:
+`Artifacts/d-3-r9-residue-recon.json`; result:
+`docs/MULTIPLAYER_D3_R9_RESIDUE_RECON_RESULT.md`. The result begins with the standing one-scene,
+same-process/B2-3-unclaimed envelope line and is frozen on writing.
+
+**Disposition.** No outcome edits runtime, traces, Unity assets, wire, RTT, ingress windows,
+cadence, Simulation, protocol or prior frozen results. If characterized, author a new ruling
+before code and validate only on fresh R10. If residue, stop D-3b mechanism fitting from R9 and
+write an explicit scope-bounded D-3b closure/route ruling: remaining clock/window work belongs to
+a separately reviewed D-3 successor capable of owning atoms. Neither outcome makes the original
+D-3 soft/hard gate green.
+
+**Pre-declared atoms: 0.** `Tools/**` + docs only. Ledger row 18 carries the milestone.
