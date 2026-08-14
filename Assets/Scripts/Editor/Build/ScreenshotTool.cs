@@ -50,6 +50,15 @@ namespace Tarsiege.EditorBuild
             public float stormWeight01 = float.NaN; // SkyDirector storm blend
             public Vector3? sunEuler;          // legacy manual sun override (dusk)
             public float sunTempK = -1f;
+            /// <summary>
+            /// Fade day01 through twilight for THIS CAPTURE ONLY, restoring SkyDirector's
+            /// setting afterwards. The shipped default is a hard cut at the horizon by reviewer
+            /// ruling (the long dim in-between hurt readability in play); that ruling is about
+            /// gameplay and stays. A twilight bookmark has to opt out or day01 steps to 1 the
+            /// instant the sun clears the horizon and the frame renders a noon sky over unlit
+            /// ground, which is what made `dusk` useless for judging.
+            /// </summary>
+            public bool smoothTerminator;
             public bool interiorAnchors;       // reframe from architecture anchors if present
             public PovMode pov = PovMode.None; // temporary Player instance framing
             public string scenario = "clear_day";
@@ -127,7 +136,7 @@ namespace Tarsiege.EditorBuild
             // side, matching the authored sunEuler pitch; the euler then supplies the azimuth.
             // Without the clock the sky/ambient stayed at full daylight and this bookmark
             // rendered byte-identical to 'vista'.
-            ["dusk"] = new Bookmark { pos = new Vector2(900f, 1250f), lookAt = new Vector2(3200f, 3100f), heightOffset = 25f, timeOfDay01 = 0.786f, sunEuler = new Vector3(7f, 315f, 0f), sunTempK = 4200f, fixedEV = 11f },
+            ["dusk"] = new Bookmark { pos = new Vector2(900f, 1250f), lookAt = new Vector2(3200f, 3100f), heightOffset = 25f, timeOfDay01 = 0.786f, sunEuler = new Vector3(7f, 315f, 0f), sunTempK = 4200f, fixedEV = 11f, smoothTerminator = true },
 
             // --- v2 bookmarks ---
             // Generator hall interior: ~11.5 m behind the GenL/GenR pair (rear-wall
@@ -651,6 +660,9 @@ namespace Tarsiege.EditorBuild
             float _skyTime;
             float _skyStorm;
             bool _skyTouched;
+            /// <summary>Set when a bookmark overrode the sun pose, so ReapplySky can re-assert it.</summary>
+            Bookmark _sunOverride;   // null until ApplySunFallback runs
+            bool _skyInstantDayNight, _skyInstantTouched;
 
             // Legacy sun override / no-director fallback.
             Light _sun;
@@ -718,6 +730,16 @@ namespace Tarsiege.EditorBuild
                 {
                     Debug.LogWarning("[Forge] bookmark: SkyDirector re-apply failed: " + e.Message);
                 }
+
+                // ApplyImmediate RE-POSES THE SUN from SkyDirector's clock whenever _sunDriven is
+                // set — and setting TimeOfDay01 is what sets it. So every re-apply silently undid
+                // the bookmark's own sun override, and Capture re-applies twice after Apply ran.
+                // Measured on `dusk`, which pins (7 deg, 315) at 4200 K: the shipped frame was
+                // (6.91, 82.96) at 3936 K — the sun nearly due east instead of north-west, i.e.
+                // the bookmark's whole reason for existing was discarded before the first warm-up
+                // frame. The override has to be the LAST write, so re-assert it here rather than
+                // ordering the call sites and hoping nobody adds a third one.
+                if (_sunOverride != null) ApplySunFallback(_sunOverride);
             }
 
             bool TryApplySkyDirector(Bookmark bm)
@@ -733,6 +755,28 @@ namespace Tarsiege.EditorBuild
                     _sky = sky;
                     _skyTime = sky.TimeOfDay01;
                     _skyStorm = sky.StormWeight01;
+                    _skyInstantDayNight = sky.instantDayNight;
+                    _skyInstantTouched = false;
+
+                    // SkyDirector ships instantDayNight ON by a reviewer ruling: day and night
+                    // switch at the horizon because the long dim twilight was a readability
+                    // problem in play. That is a GAMEPLAY decision and this must not change it.
+                    //
+                    // But it also makes day01 a step function of sign(sunElev), and every
+                    // downstream term reads day01 — so at the `dusk` bookmark's +6.91 deg the
+                    // skybox sits at full-day exposure 0.68, nightBlend 0, ambient 0.94 and APV
+                    // 3.5, while direct light on near-flat ground is sin(6.9) x horizon 0.762 =
+                    // about 9% of noon. That is the "noon sky over a near-black foreground" the
+                    // frame actually shipped, and it made dusk useless for judging anything.
+                    //
+                    // A judging frame is not a gameplay state, so the smooth ramp is requested
+                    // per bookmark and restored afterwards. The ruling stands in play.
+                    if (bm.smoothTerminator && sky.instantDayNight)
+                    {
+                        sky.instantDayNight = false;
+                        _skyInstantTouched = true;
+                    }
+
                     if (!float.IsNaN(bm.timeOfDay01)) sky.TimeOfDay01 = bm.timeOfDay01;
                     if (!float.IsNaN(bm.stormWeight01)) sky.StormWeight01 = bm.stormWeight01;
                     sky.ApplyImmediate();
@@ -752,6 +796,7 @@ namespace Tarsiege.EditorBuild
             /// <summary>Manual sun pose when no SkyDirector is available.</summary>
             void ApplySunFallback(Bookmark bm)
             {
+                _sunOverride = bm;
                 // Prefer SkyDirector's own sun. "First directional light in the scene" is
                 // arbitrary order and can land on the moon or the fill light, in which case
                 // posing it changes the frame not at all.
@@ -814,6 +859,7 @@ namespace Tarsiege.EditorBuild
                 {
                     try
                     {
+                        if (_skyInstantTouched) _sky.instantDayNight = _skyInstantDayNight;
                         _sky.TimeOfDay01 = _skyTime;
                         _sky.StormWeight01 = _skyStorm;
                         _sky.ApplyImmediate();

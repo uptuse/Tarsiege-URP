@@ -73,7 +73,6 @@ namespace Tarsiege.EditorBuild
 
             BuildMeshes();
             BuildMaterials();
-            AssignSpaceEmission(stars);
             BuildSkyRigPrefab();
         }
 
@@ -1223,62 +1222,15 @@ namespace Tarsiege.EditorBuild
 
         // ===================================================== profile star wiring
 
-        /// <summary>
-        /// Wire the star cubemap into the main profile's PhysicallyBasedSky when the
-        /// profile already exists (SetupHdrp also does this on its next run, so
-        /// either ordering works). Null-guarded reflection, log-and-skip.
-        /// </summary>
-        static void AssignSpaceEmission(Cubemap stars)
-        {
-            if (stars == null) return;
-            var profile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(VolumeProfilePath);
-            if (profile == null)
-            {
-                Debug.Log("[Forge] Main volume profile not baked yet; SetupHdrp will wire stars.");
-                return;
-            }
-            VolumeComponent pbs = null;
-            foreach (var comp in profile.components)
-                if (comp != null && comp.GetType().Name == "PhysicallyBasedSky") { pbs = comp; break; }
-            if (pbs == null)
-            {
-                Debug.LogWarning("[Forge] PhysicallyBasedSky not on profile; stars skipped.");
-                return;
-            }
-            SetVolumeParam(pbs, "spaceEmissionTexture", stars);
-            SetVolumeParam(pbs, "spaceEmissionMultiplier", 40f);
-            EditorUtility.SetDirty(profile);
-            Forge.Ok(VolumeProfilePath + " (spaceEmissionTexture)");
-        }
-
-        /// <summary>Null-guarded reflection set of a VolumeParameter (HDRP drift tolerant).</summary>
-        static void SetVolumeParam(VolumeComponent comp, string fieldName, object value)
-        {
-            try
-            {
-                var f = comp.GetType().GetField(fieldName,
-                    System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
-                if (f == null)
-                {
-                    Debug.LogWarning("[Forge] " + comp.GetType().Name + "." + fieldName +
-                                     " not found; skipped.");
-                    return;
-                }
-                object param = f.GetValue(comp);
-                if (param == null) return;
-                param.GetType().GetProperty("overrideState")?.SetValue(param, true);
-                var valueProp = param.GetType().GetProperty("value");
-                if (valueProp == null) return;
-                Type vt = valueProp.PropertyType;
-                object converted = vt.IsInstanceOfType(value) ? value : Convert.ChangeType(value, vt);
-                valueProp.SetValue(param, converted);
-            }
-            catch (Exception e)
-            {
-                Debug.LogWarning("[Forge] Failed to set " + comp.GetType().Name + "." +
-                                 fieldName + ": " + e.Message);
-            }
-        }
+        // AssignSpaceEmission and its SetVolumeParam helper were REMOVED here: they hunted a
+        // PhysicallyBasedSky VolumeComponent, which is an HDRP type that cannot exist in URP.
+        // The loop could never match, so every single sky forge logged
+        // "PhysicallyBasedSky not on profile; stars skipped." and did nothing. UrpSetup.cs
+        // already states the same fact.
+        //
+        // The star cubemap itself is NOT dead and is still baked by BakeStarCubemap: CreateStarMaterial
+        // binds it into M_Stars (Tarsiege/SkyStars), which AddDome puts on the SkyRig's StarDome.
+        // Only the volume-profile wiring half was dead.
 
         // ================================================================== sky rig
 

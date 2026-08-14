@@ -1080,10 +1080,16 @@ namespace Tarsiege.EditorBuild
                 director.ringRenderer = FindRenderer(rig, "PlanetRing");
                 director.moonRenderers = new[]
                     { FindRenderer(rig, "Moon_A"), FindRenderer(rig, "Moon_B") };
+                // All FIVE that SkyForge.BuildSkyRigPrefab places. This wired only 0-2, so
+                // Ribbon_3 and Ribbon_4 were never assigned here. It was invisible because
+                // SkyDirector.ApplyAurora re-resolves by name whenever auroraRenderers.Length < 5
+                // — the symptom was masked, not absent, and the forge stayed wrong. Wiring all
+                // five means the runtime fallback stops being load-bearing.
                 director.auroraRenderers = new[]
                 {
                     FindRenderer(rig, "Ribbon_0"), FindRenderer(rig, "Ribbon_1"),
-                    FindRenderer(rig, "Ribbon_2"),
+                    FindRenderer(rig, "Ribbon_2"), FindRenderer(rig, "Ribbon_3"),
+                    FindRenderer(rig, "Ribbon_4"),
                 };
                 Transform moonA = FindDeepChild(rig.transform, "Moon_A");
                 director.moonDisc = moonA;
@@ -2134,10 +2140,16 @@ namespace Tarsiege.EditorBuild
         static void BuildSkiCourse()
         {
             var root = Group("SkiCourse");
-            Vector2[] route =
-            {
-                SiteA, new Vector2(1600f, 1800f), new Vector2(2400f, 2500f), SiteB
-            };
+
+            // The SAME centreline the terrain is shaped around. This used to be a hardcoded
+            // route that was byte-identical to TerrainForge's FALLBACK ValleyPath — so when the
+            // authored route moved into EnvironmentAuthoring, TerrainForge followed it and this
+            // did not. Measured divergence: control points up to 116.6 m apart, and because
+            // arc-length resampling is forgiving the gates still landed 1-34 m off the authored
+            // axis rather than obviously wrong — gate 2 sat outside the authored 22 m visual
+            // corridor, on terrain shaped for a different line. One resolver, so it cannot drift
+            // a third time.
+            Vector2[] route = TerrainForge.ResolveValleyPath();
 
             // Arc-length parameterization of the S-curve polyline.
             float total = 0f;

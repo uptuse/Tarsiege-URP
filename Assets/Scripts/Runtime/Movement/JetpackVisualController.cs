@@ -170,6 +170,7 @@ namespace Tarsiege
         bool _returnPending;
         int[] _nozzleGlowPodIndices;
         Color _accentHdr = new Color(0.04f, 0.75f, 1f, 1f);
+        Color _armorEmissive = new Color(0.04f, 0.75f, 1f, 1f);
         Color _displayAccent = new Color(0.04f, 0.75f, 1f, 1f);
         float _vaporSnapCooldown;
         bool _wasAboveSnapThreshold;
@@ -1269,6 +1270,18 @@ namespace Tarsiege
             _accentHdr = displayAccent * 0.68f;
             _accentHdr.a = 1f;
             _displayAccent = displayAccent;
+
+            // Armour emissive takes its HUE from the muted display accent and its MAGNITUDE from
+            // art direction. Deriving both from displayAccent is what made the armour accent
+            // unable to bloom: the authored HDR accents peak at 6.0, NormalizeHdrColor divides
+            // that away, and x0.42 x0.68 x1.35 landed the result at 0.33 against a 1.2 bloom
+            // threshold. The nozzle glows hid the bug — they multiply _accentHdr by 3.5-16.5 and
+            // always crossed — so the one channel with enough area to read at 200 m was the only
+            // one that never haloed. Scaled separately here rather than by raising _accentHdr,
+            // because that field also feeds the nozzles and they are already correct.
+            _armorEmissive = ScaleToPeak(_accentHdr, artDirection != null
+                ? artDirection.armorAccentEmissive
+                : ArtDirectionProfile.DefaultArmorAccentEmissive);
             Color hot = Color.Lerp(displayAccent, new Color(.72f, .78f, .76f), 0.34f);
             Color smoke = Color.Lerp(displayAccent, new Color(.30f, .34f, .34f), 0.28f);
 
@@ -1321,8 +1334,8 @@ namespace Tarsiege
                     // HeavyArmor / Signal are URP/Lit ("_EmissionColor"). Writing only the
                     // Lit name left every robot-shader accent unlit. A property block write
                     // to a name the material lacks is ignored, so setting both is safe.
-                    _propertyBlock.SetColor("_EmissionColor", _accentHdr * 1.35f);
-                    _propertyBlock.SetColor("_EmissiveColor", _accentHdr * 1.35f);
+                    _propertyBlock.SetColor("_EmissionColor", _armorEmissive);
+                    _propertyBlock.SetColor("_EmissiveColor", _armorEmissive);
                     renderer.SetPropertyBlock(_propertyBlock);
                 }
             }
@@ -1384,6 +1397,20 @@ namespace Tarsiege
         {
             color.a = alpha;
             return color;
+        }
+
+        /// <summary>
+        /// Rescale so the largest channel equals <paramref name="peak"/>, preserving hue. Used to
+        /// set emissive MAGNITUDE from art direction without disturbing the colour the art
+        /// direction chose. A black accent stays black rather than dividing by zero.
+        /// </summary>
+        static Color ScaleToPeak(Color color, float peak)
+        {
+            float max = Mathf.Max(color.r, Mathf.Max(color.g, color.b));
+            if (max <= 1e-5f) return new Color(0f, 0f, 0f, 1f);
+            Color scaled = color * (peak / max);
+            scaled.a = 1f;
+            return scaled;
         }
 
         static Color NormalizeHdrColor(Color color)

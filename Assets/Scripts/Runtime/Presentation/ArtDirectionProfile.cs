@@ -21,6 +21,7 @@ namespace Tarsiege
         public const float DefaultFogBaseHeight = 165f;
         public const float DefaultFogFalloff = 440f;
         public const float DefaultFogSkyStrength = 0.52f;
+        public const float DefaultArmorAccentEmissive = 1.6f;
         public static readonly Color DefaultClearFog = new(0.72f, 0.80f, 0.94f);
 
         [Header("Faction accents")]
@@ -29,6 +30,17 @@ namespace Tarsiege
         public float architecturalEmissiveNits = 18000f;
         public float screenEmissiveNits = 12000f;
         [Range(0f, 1f)] public float emissiveExposureWeight = 1f;
+
+        [Tooltip("Peak linear emissive of the ARMOUR accent, against a bloom threshold of 1.2 " +
+                 "(UrpSetup.CreateVolumeProfile). This exists because the armour accent could " +
+                 "not bloom at all: the authored HDR accents peak at 6.0, but the chain " +
+                 "NormalizeHdrColor (/6) -> x0.42 -> x0.68 -> x1.35 threw the HDR magnitude away " +
+                 "and landed at 0.33, so the one channel that reads at distance never haloed. " +
+                 "The nozzle glows were unaffected — they multiply by 3.5-16.5 and always " +
+                 "crossed — which is why this went unnoticed. Hue still comes from the muted " +
+                 "display accent; this sets magnitude only. Raise for silhouette readability, " +
+                 "lower toward 0.33 for the original look.")]
+        [Min(0f)] public float armorAccentEmissive = DefaultArmorAccentEmissive;
 
         [Header("Character armor palette (sRGB)")]
         public Color alphaArmorPrimary = new(0.129f, 0.310f, 0.471f);   // #214F78

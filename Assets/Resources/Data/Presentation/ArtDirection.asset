@@ -17,6 +17,7 @@ MonoBehaviour:
   architecturalEmissiveNits: 18000
   screenEmissiveNits: 12000
   emissiveExposureWeight: 1
+  armorAccentEmissive: 1.6
   alphaArmorPrimary: {r: 0.129, g: 0.31, b: 0.471, a: 1}
   alphaArmorSecondary: {r: 0.659, g: 0.702, b: 0.714, a: 1}
   alphaArmorMarking: {r: 0.784, g: 0.843, b: 0.847, a: 1}
