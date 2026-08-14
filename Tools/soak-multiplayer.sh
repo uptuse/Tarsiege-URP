@@ -40,21 +40,44 @@ for ((i = 1; i <= iterations; i++)); do
   run_dir="$out_dir/run-$(printf '%03d' "$i")"
   args=(--out "$run_dir" --seconds "$seconds")
   if [[ "$pcap_last" == true && "$i" -eq "$iterations" ]]; then args+=(--pcap); fi
-  "$script_dir/smoke-linux-server.sh" "${args[@]}" || {
-    jq -n --arg result failed --argjson completed "$completed" --argjson requested "$iterations" \
+  # Status is captured directly rather than via `if ! cmd`, because `!` would replace the
+  # real exit code with a plain 0/1 and collapse could-not-run into failed.
+  "$script_dir/smoke-linux-server.sh" "${args[@]}"
+  status=$?
+  if ((status != 0)); then
+    # Exit 2 is could-not-run, not a product failure: the environment could not carry the
+    # measurement, so the soak made no statement about the game. Reporting that as
+    # `failed` is what turned an emulated-host D-10 soak into an apparent cadence defect.
+    # Still a failure -- never a skip -- and the exit code is propagated unchanged.
+    if ((status == 2)); then result="could_not_run"; else result="failed"; fi
+    execution_mode="unknown"
+    if [[ -f "$run_dir/exec-environment.json" ]]; then
+      execution_mode="$(jq -r '.execution_mode // "unknown"' "$run_dir/exec-environment.json")"
+    fi
+    jq -n --arg result "$result" --argjson completed "$completed" --argjson requested "$iterations" \
       --arg started_at "$started_at" --arg failed_run "$run_dir" \
+      --argjson exit_code "$status" --arg execution_mode "$execution_mode" \
       '{schema:1,result:$result,started_at:$started_at,requested:$requested,
-        completed:$completed,failed_run:$failed_run}' > "$out_dir/summary.json"
-    exit 1
-  }
+        completed:$completed,failed_run:$failed_run,exit_code:$exit_code,
+        execution_mode:$execution_mode}' > "$out_dir/summary.json"
+    exit "$status"
+  fi
   completed=$i
 done
 
 ended_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+# A passing soak states where it passed. Without this, a green summary is unfalsifiable:
+# nothing in it distinguishes native hardware from a functional-only translated run.
+execution_mode="unknown"
+if [[ -f "$run_dir/exec-environment.json" ]]; then
+  execution_mode="$(jq -r '.execution_mode // "unknown"' "$run_dir/exec-environment.json")"
+fi
 jq -n --arg result passed --argjson completed "$completed" --argjson requested "$iterations" \
   --argjson seconds_per_run "$seconds" --arg started_at "$started_at" --arg ended_at "$ended_at" \
+  --arg execution_mode "$execution_mode" \
   '{schema:1,result:$result,started_at:$started_at,ended_at:$ended_at,
-    requested:$requested,completed:$completed,seconds_per_run:$seconds_per_run}' \
+    requested:$requested,completed:$completed,seconds_per_run:$seconds_per_run,
+    execution_mode:$execution_mode}' \
   > "$out_dir/summary.json"
 
 echo "multiplayer soak passed: $completed runs"

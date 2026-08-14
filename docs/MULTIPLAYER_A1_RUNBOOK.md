@@ -96,6 +96,35 @@ TARSIEGE_TRANSLATED_FUNCTIONAL_ONLY=true \
 The translated flag never suppresses trace, connection, protocol, monotonicity, exit, or packet
 capture checks. It only reports overruns instead of treating QEMU cadence as native performance.
 
+**The flag is now checked against evidence, not trusted.** It used to be an honour system: the
+cadence gate assumed "native" whenever the flag was unset, and the failure ran both ways — forget
+it on an emulated host and emulation stalls are reported as a product cadence failure; set it on a
+native host and a real cadence failure is laundered into "functional evidence only". The first of
+those invalidated the D-10 K5 soak.
+
+`Tools/smoke-linux-server.sh` now probes `/proc/cpuinfo` inside a `linux/amd64` container before the
+timed server starts, and re-asserts the mode afterwards from the players' own logs (Unity writes the
+guest CPU model as line 1, so an archived run carries its own proof of where it ran). Classification
+is `Tools/exec-environment.py`; `execution_mode` and `cpu_model` are recorded in every `summary.json`.
+
+| Situation | Outcome |
+|---|---|
+| Native x86-64, flag unset | cadence gate applies, unchanged: any `tick_overrun` fails (exit 1) |
+| Emulated host, flag unset | **exit 2 could-not-run** — the environment cannot carry a cadence gate |
+| Emulated host, flag set | functional-only evidence, as documented above |
+| Native host, flag set | **exit 1** — a native cadence failure may not be relabelled functional-only |
+| Mode undeterminable | **exit 2** — never silently assumed native |
+
+Note that a Colima VM configured `arch: x86_64` on Apple Silicon runs under QEMU **TCG** software
+emulation. The guest kernel and dockerd inside it honestly report `x86_64`, so comparing host and
+platform architecture does not detect it — only the CPU model does.
+
+Prove the gate red before trusting it green:
+
+```bash
+Tools/smoke-linux-server.sh --self-test
+```
+
 ## repeated-session soak
 
 ```bash

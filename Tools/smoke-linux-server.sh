@@ -5,7 +5,10 @@ set -o pipefail
 
 usage() {
   echo "usage: $0 [--server PATH] [--client PATH] [--out PATH] [--port PORT] [--seconds N] [--pcap]" >&2
+  echo "       $0 --self-test    prove the execution-environment gate red before trusting green" >&2
 }
+
+run_self_test="false"
 
 script_dir="$(cd "$(dirname "$0")" && pwd -P)"
 project_root="$(cd "$script_dir/.." && pwd -P)"
@@ -52,6 +55,10 @@ while (($# > 0)); do
       capture_packets="true"
       shift
       ;;
+    --self-test)
+      run_self_test="true"
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -63,6 +70,105 @@ while (($# > 0)); do
       ;;
   esac
 done
+
+# --- self-test -----------------------------------------------------------------------
+# Proves the execution-environment gate WIRING, not just the classifier. A correct
+# classifier wired into the wrong branch still ships the D-10 defect, so this drives the
+# real script through a planted `docker` that reports a chosen /proc/cpuinfo, and asserts
+# the exact exit code and recorded verdict for each case.
+#
+# The planted server start always fails fast (the fake `docker inspect` returns non-zero,
+# so wait_for_event returns immediately), which is how a case that is EXPECTED to pass the
+# gate is distinguished: it reaches the server-readiness failure instead of stopping at the
+# gate. Exit code alone is not enough -- a laundering refusal also exits 1 -- so every case
+# asserts the recorded exec-environment verdict too.
+self_test() {
+  local sandbox rc fails=0 report
+  sandbox="$(mktemp -d)"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$sandbox'" RETURN
+
+  mkdir -p "$sandbox/bin" "$sandbox/game"
+  printf '#!/bin/sh\nexit 0\n' > "$sandbox/game/TarsiegeServer"
+  printf '#!/bin/sh\nexit 0\n' > "$sandbox/game/TarsiegeClient"
+  chmod +x "$sandbox/game/TarsiegeServer" "$sandbox/game/TarsiegeClient"
+
+  cat > "$sandbox/bin/docker" <<'FAKE'
+#!/usr/bin/env bash
+# Planted docker. Serves the fixture cpuinfo, then refuses everything else so the run
+# stops immediately after the execution-environment gate has had its say.
+case "$1" in
+  info|version) exit 0 ;;
+  image) exit 0 ;;
+  network) exit 0 ;;
+  rm) exit 0 ;;
+  run)
+    for arg in "$@"; do
+      if [ "$arg" = "/proc/cpuinfo" ]; then cat "$TARSIEGE_SELFTEST_CPUINFO"; exit 0; fi
+    done
+    exit 0 ;;
+  *) exit 1 ;;
+esac
+FAKE
+  chmod +x "$sandbox/bin/docker"
+
+  cat > "$sandbox/tcg.cpuinfo" <<'EOF'
+processor	: 0
+model name	: QEMU TCG CPU version 2.5+
+cpu MHz		: 1000.000
+EOF
+  cat > "$sandbox/native.cpuinfo" <<'EOF'
+processor	: 0
+model name	: AMD EPYC 7763 64-Core Processor
+cpu MHz		: 2445.406
+EOF
+  cat > "$sandbox/unknown.cpuinfo" <<'EOF'
+processor	: 0
+BogoMIPS	: 48.00
+EOF
+
+  # case: label, cpuinfo fixture, translated flag, expected exit, expected recorded verdict
+  local case_name cpuinfo translated want_rc want_verdict got_verdict
+  while IFS='|' read -r case_name cpuinfo translated want_rc want_verdict; do
+    [ -n "$case_name" ] || continue
+    rm -rf "$sandbox/out"
+    TARSIEGE_SELFTEST_CPUINFO="$sandbox/$cpuinfo" \
+    TARSIEGE_TRANSLATED_FUNCTIONAL_ONLY="$translated" \
+    PATH="$sandbox/bin:$PATH" \
+      "$SELF" --server "$sandbox/game/TarsiegeServer" \
+              --client "$sandbox/game/TarsiegeClient" \
+              --out "$sandbox/out" --seconds 1 >/dev/null 2>&1
+    rc=$?
+    report="$sandbox/out/exec-environment.json"
+    got_verdict="none"
+    if [[ -f "$report" ]]; then got_verdict="$(jq -r '.verdict // "none"' "$report")"; fi
+    if ((rc != want_rc)) || [[ "$got_verdict" != "$want_verdict" ]]; then
+      echo "FAIL $case_name: exit $rc (want $want_rc), verdict $got_verdict (want $want_verdict)" >&2
+      fails=$((fails + 1))
+    else
+      echo "ok   $case_name: exit $rc, verdict $got_verdict"
+    fi
+  done <<'CASES'
+emulated-host-under-native-gate|tcg.cpuinfo|false|2|could_not_run
+emulated-host-declared-translated|tcg.cpuinfo|true|1|pass
+native-host-under-native-gate|native.cpuinfo|false|1|pass
+native-host-declared-translated|native.cpuinfo|true|1|fail
+unknown-host-under-native-gate|unknown.cpuinfo|false|2|could_not_run
+CASES
+
+  if ((fails > 0)); then
+    echo "{\"verdict\":\"fail\",\"failed_cases\":$fails}"
+    return 1
+  fi
+  echo '{"verdict":"pass","cases":5}'
+  return 0
+}
+
+SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
+if [[ "$run_self_test" == "true" ]]; then
+  self_test
+  exit $?
+fi
 
 [[ "$port" =~ ^[0-9]+$ ]] && ((port > 0 && port <= 65535)) || {
   echo "invalid port: $port" >&2
@@ -138,6 +244,54 @@ cleanup() {
   docker network rm "$network" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT INT TERM
+
+# --- execution-environment gate ------------------------------------------------------
+# The zero-`tick_overrun` rule further down is a NATIVE cadence gate. Applied to an
+# emulated host it reports emulation stalls as a product cadence failure, which is
+# exactly what invalidated the D-10 K5 soak: a Colima `arch: x86_64` VM on Apple Silicon
+# runs under QEMU TCG software emulation, and the guest kernel and dockerd inside it
+# honestly report x86_64 -- so a host/platform architecture comparison does NOT catch it.
+# Only the guest CPU model gives it away.
+#
+# docs/MULTIPLAYER_A1_RUNBOOK.md already said QEMU cadence must not be treated as native
+# performance. That was enforced by an operator remembering to export an environment
+# variable, and forgetting it produced a false product failure. This probes instead.
+#
+# The probe runs BEFORE the timed server starts, so an environment that cannot carry the
+# measurement costs one container start rather than ten 30-second sessions.
+exec_env_tool="$script_dir/exec-environment.py"
+command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 69; }
+[[ -f "$exec_env_tool" ]] || {
+  echo "missing execution-environment gate: $exec_env_tool" >&2
+  exit 69
+}
+
+if [[ "$translated_functional_only" == "true" ]]; then
+  required_mode="emulated"
+else
+  required_mode="native"
+fi
+
+cpuinfo_probe="$out_dir/exec-environment.cpuinfo"
+exec_env_report="$out_dir/exec-environment.json"
+if ! docker run --rm --platform linux/amd64 "$server_image" cat /proc/cpuinfo \
+     > "$cpuinfo_probe" 2>/dev/null; then
+  echo "could not probe the container execution environment" >&2
+  exit 2
+fi
+
+python3 "$exec_env_tool" --cpuinfo "$cpuinfo_probe" --require "$required_mode" \
+  > "$exec_env_report"
+exec_env_status=$?
+if ((exec_env_status != 0)); then
+  cat "$exec_env_report" >&2
+  if ((exec_env_status == 2)); then
+    echo "refusing to run: this environment cannot carry a $required_mode cadence gate." >&2
+    echo "re-run on native x86-64, or declare the environment with" >&2
+    echo "TARSIEGE_TRANSLATED_FUNCTIONAL_ONLY=true for functional-only evidence." >&2
+  fi
+  exit "$exec_env_status"
+fi
 
 wait_for_event() {
   local trace="$1"
@@ -238,9 +392,26 @@ for trace in "$server_trace" "$client_trace"; do
   ' "$trace" >/dev/null || { echo "invalid or incomplete trace: $trace" >&2; exit 1; }
 done
 
+# Re-assert the execution mode from the players' OWN logs now that they exist. Unity
+# writes the guest CPU model as line 1 of every player log, so an archived run carries
+# its own proof of where it ran and cannot be relabelled after the fact. A disagreement
+# with the pre-run probe means the artifact is mislabelled: that is an integrity failure
+# (exit 1), distinct from an environment that simply cannot carry the gate (exit 2).
+python3 "$exec_env_tool" --cpuinfo "$cpuinfo_probe" \
+  --player-log "$server_log" --player-log "$client_log" \
+  --require "$required_mode" > "$exec_env_report"
+exec_env_status=$?
+if ((exec_env_status != 0)); then
+  cat "$exec_env_report" >&2
+  echo "execution-environment evidence did not hold after the run" >&2
+  exit "$exec_env_status"
+fi
+
 if [[ "$translated_functional_only" == "false" ]]; then
   for trace in "$server_trace" "$client_trace"; do
     jq -s -e --argjson pv "$expected_protocol" '(any(.[]; .ev == "tick_overrun") | not)' "$trace" >/dev/null || {
+      # Reached only on an environment verified native above, so this now means what it
+      # says. The rule itself is unchanged: any overrun on native hardware refuses.
       echo "native Linux run reported a simulation tick overrun: $trace" >&2
       exit 1
     }
@@ -274,6 +445,10 @@ server_overruns="$(jq -s '[.[] | select(.ev == "tick_overrun")] | length' "$serv
 client_overruns="$(jq -s '[.[] | select(.ev == "tick_overrun")] | length' "$client_trace")"
 pcap_bytes=0
 if [[ -f "$pcap" ]]; then pcap_bytes="$(wc -c < "$pcap" | tr -d '[:space:]')"; fi
+# Carried into the summary so every archived run states where it ran. A cadence reading
+# is only interpretable against the hardware that produced it.
+execution_mode="$(jq -r '.execution_mode' "$exec_env_report")"
+cpu_model="$(jq -r '.cpu_model // "unknown"' "$exec_env_report")"
 jq -n \
   --arg server_platform "linux/amd64" \
   --arg client_platform "linux/amd64" \
@@ -282,12 +457,15 @@ jq -n \
   --argjson server_ticks "$server_ticks" \
   --argjson client_ticks "$client_ticks" \
   --argjson translated_functional_only "$translated_functional_only" \
+  --arg execution_mode "$execution_mode" \
+  --arg cpu_model "$cpu_model" \
   --argjson server_tick_overruns "$server_overruns" \
   --argjson client_tick_overruns "$client_overruns" \
   --argjson pcap_bytes "$pcap_bytes" \
   '{schema:1, result:"passed", server_platform:$server_platform,
     client_platform:$client_platform, port:$port, duration_seconds:$duration_seconds,
     translated_functional_only:$translated_functional_only,
+    execution_mode:$execution_mode, cpu_model:$cpu_model,
     server_ticks:$server_ticks, client_ticks:$client_ticks,
     server_tick_overruns:$server_tick_overruns,
     client_tick_overruns:$client_tick_overruns, pcap_bytes:$pcap_bytes}' \
