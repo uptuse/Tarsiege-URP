@@ -41,6 +41,12 @@ TEXTURE2D(_TarsiegeRoleIndex);          SAMPLER(sampler_TarsiegeRoleIndex);
 TEXTURE2D(_TarsiegeSliceTiling);        SAMPLER(sampler_TarsiegeSliceTiling);
 float _TarsiegeIndexTexel;
 float _TarsiegeIndexBlend;
+// Metres of long-wavelength displacement applied to the sampling position, which bends the
+// tiling lattice so one material stops reading as rows of identical squares. 0 restores the
+// straight grid, which is the useful A/B.
+float _TarsiegeTileWarp;
+// How hard the baked macro-variation field (occlusion map, B channel) modulates albedo.
+float _TarsiegeMacroStrength;
 
 TEXTURE2D(_TarsiegeOcclusionMap);
 SAMPLER(sampler_TarsiegeOcclusionMap);
@@ -74,10 +80,18 @@ CBUFFER_START(_Terrain)
     // live instead, and being per-pixel it never touches the TerrainCollider that the
     // ski movement reads.
     //
-    // _ParallaxAmplitude is a depth in TERRAIN UV units, i.e. metres / terrain size.
+    // TWO amplitudes because the march runs in two different spaces, one per sampling path
+    // (see TarsiegeParallaxOffset). MaterialForge derives BOTH from the single constant
+    // TerrainParallaxDepthMetres, so they cannot drift apart.
+    //
+    // _ParallaxAmplitude is a depth in TERRAIN UV units, i.e. metres / terrain size, and is
+    // used only by the four-texture fallback path.
     // MUST be float, not half: half a metre over a 4096 m terrain is 1.2e-4, which sits
     // at the bottom of half's normal range and quantises into visible banding.
     float _ParallaxAmplitude;
+    // _ParallaxDepthMetres is the same depth in metres, used by the layer-array path, whose
+    // layer UVs are derived from world position rather than from the terrain UV.
+    float _ParallaxDepthMetres;
     half _ParallaxMinSteps;
     half _ParallaxMaxSteps;
     // Fade is NOT optional. basemapDistance is 4000 on this terrain, so the full

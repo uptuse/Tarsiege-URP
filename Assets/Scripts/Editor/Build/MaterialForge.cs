@@ -506,8 +506,14 @@ namespace Tarsiege.EditorBuild
             // conservative: this is the one addition here that costs per-pixel work, on
             // the largest surface in frame, and frame time has not been measured since
             // triplanar and per-pixel AO landed.
+            // Two properties, ONE constant. The march runs in terrain UV on the four-texture
+            // fallback and in world metres on the layer-array path (whose layer UVs are derived
+            // from world position, so a terrain-UV offset reaches nothing there — which is how
+            // the whole pass became dead code, was deleted by the compiler, and took close-range
+            // facets with it without costing anything or showing up as an error).
             SafeSetFloat(mat, "_ParallaxAmplitude",
                          TerrainParallaxDepthMetres / TerrainForge.WorldSize);
+            SafeSetFloat(mat, "_ParallaxDepthMetres", TerrainParallaxDepthMetres);
             SafeSetFloat(mat, "_ParallaxMinSteps", 4f);
             SafeSetFloat(mat, "_ParallaxMaxSteps", 12f);
             SafeSetFloat(mat, "_ParallaxFadeStart", 35f);
@@ -517,7 +523,18 @@ namespace Tarsiege.EditorBuild
             // (materials are forged before terrain), and the shader defaults to white,
             // so the map simply appears on the next ForgeMaterials pass.
             var ao = AssetDatabase.LoadAssetAtPath<Texture2D>(TerrainSurfaceForge.AoPath);
-            if (ao != null) mat.SetTexture("_TarsiegeOcclusionMap", ao);
+            if (ao != null)
+            {
+                mat.SetTexture("_TarsiegeOcclusionMap", ao);
+                // Macro variation rides in that map's B channel, so it is only meaningful when
+                // the map exists — the shader defaults the strength to 0 for exactly that
+                // reason. The channel is CENTRED on 0.5, so a map baked before this existed
+                // (B = 0) reads as "darken everything by the full strength". ForgeTerrain
+                // chains this method at its tail and both this file and Assets/Shaders/Terrain
+                // are declared inputs of that step, so the bake and the strength move together;
+                // a bare ForgeMaterials against a pre-macro map is the one way to desync them.
+                SafeSetFloat(mat, "_TarsiegeMacroStrength", TerrainMacroVariationStrength);
+            }
             else Debug.Log("[Forge] Terrain occlusion map not baked yet; " +
                            "re-run ForgeMaterials after ForgeTerrain to attach it.");
 
@@ -585,6 +602,12 @@ namespace Tarsiege.EditorBuild
             SafeSetFloat(mat, "_TarsiegeIndexTexel", 1f / index.width);
             SafeSetFloat(mat, "_TarsiegeIndexBlend", 1.0f);
 
+            // Within-material anti-tiling: bend the tiling lattice. Bounded by the local stretch
+            // it implies (amplitude * 0.0173 rad/m), not by taste — 10 m is ~17% stretch, about
+            // a quarter of a mip, and it displaces the lattice by a quarter of the 38 m dirt
+            // tile. Array path only: the four-texture fallback samples by terrain UV.
+            SafeSetFloat(mat, "_TarsiegeTileWarp", TerrainTileWarpMetres);
+
             // ---------------------------------------------------------------------------------
             // NOT ENABLED YET — the sampling path is wired and compiles, but renders WRONG.
             //
@@ -627,6 +650,22 @@ namespace Tarsiege.EditorBuild
         /// angles rather than as deeper rock.
         /// </summary>
         const float TerrainParallaxDepthMetres = 0.45f;
+
+        /// <summary>
+        /// Metres of long-wavelength displacement applied to the layer sampling position, which
+        /// bends the tiling lattice within a single material. Bounded by the local stretch it
+        /// implies rather than by taste: the warp's steepest term is amplitude * 0.0173 rad/m,
+        /// so 10 m stretches the texture by at most ~17% — about a quarter of a mip, which is
+        /// why the sampling derivatives deliberately ignore it.
+        /// </summary>
+        const float TerrainTileWarpMetres = 10f;
+
+        /// <summary>
+        /// How hard the baked macro-variation field modulates terrain albedo. It rides in the
+        /// occlusion map's B channel (R = AO, G = wetness), so it costs zero extra sampler work
+        /// — the same free ride the wetness term takes.
+        /// </summary>
+        const float TerrainMacroVariationStrength = 0.22f;
 
         /// <summary>
         /// Turns on per-pixel height blending, so layers interlock by depth instead of

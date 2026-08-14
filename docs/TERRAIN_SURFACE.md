@@ -134,9 +134,22 @@ hall on a slope.
 Green layers gain weight where the surface is concave; rock and scree gain on ridges.
 `SplatBiasStrength` 0.35, `HollowLayers {0,1}`, `RidgeLayers {2,3}`.
 
-This is how "grass in the crevices" is expressed. **Geometry grass is disabled in this
-project** — `PaintDetails` clears `detailPrototypes` and keeps a material meadow — so
-there are no detail instances to bias. Doing it in the splat gets the same read for free.
+This is how "grass in the crevices" is expressed, and it is worth doing in the splat
+regardless of what geometry stands on top of it.
+
+**Geometry grass is back** — that line used to say it was disabled. `PaintDetails` paints
+three detail layers (dry straw, green valley, a sparse oversized far ring) for ~2.29 M
+instances over 4 m cells at `MaxPerCell = 8`.
+
+⚠ **The per-cell count must stay over-dispersed.** `cover × field × MaxPerCell` lands near
+2.2 across most of the meadow, and stochastically rounding 2.2 always gives 2 or 3 — a point
+process that regular *is* a grid, and it showed up as rows of shrubs marching across every
+hillside. The fix is distributional, not a density change: a per-cell `Exp(1)` multiplier
+(mean exactly 1, so every calibrated density and the instance total survive) faded to 1 as
+the cell approaches its ceiling. That fade is load-bearing — a multiplicative burst on a cell
+already at `MaxPerCell` has to overshoot half the time, and clamping there threw away **19%
+of all instances**, precisely in the clump cores. 4 m cells cannot express finer structure
+any other way; raising `DRes` doubles the detail maps on an asset already at 783 MB.
 
 ### Which material goes where — `TerrainForge.PaintSplats`
 
@@ -188,10 +201,26 @@ would quadruple the sample count for surfaces that are never steep.
 
 **Baked occlusion.** One texture read with the main terrain UV, multiplied into occlusion.
 
-**Per-pixel parallax** (`_TARSIEGE_PARALLAX`). Ray-marches the splat-blended surface height
-— the mask map's B channel, i.e. the same `_disp.png` the offline pass uses — and shifts the
-sampling UV along the view ray before any layer is read. This is where close-range facets
-come from, since the 2 m heightmap cannot hold them.
+**Per-pixel parallax** (`_TARSIEGE_PARALLAX`). Ray-marches the surface height — the mask map's
+B channel, i.e. the same `_disp.png` the offline pass uses — and shifts the sampling position
+along the view ray before any layer is read. This is where close-range facets come from, since
+the 2 m heightmap cannot hold them.
+
+⚠ **It marches in two different spaces, one per sampling path, and that is not cosmetic.** The
+layer-array path derives every layer UV from `positionWS`, so the offset is a **world-XZ
+displacement in metres** there; the four-texture fallback offsets a **terrain UV**. Getting this
+wrong is silent: the pass spent several commits writing its offset into `IN.uvSplat01/23`, which
+only the four-texture branches read, so from the moment `_TARSIEGE_LAYER_ARRAY` was enabled the
+whole march was dead code, the compiler deleted it, and close-range facets vanished **at no cost
+and with no error**. `MaterialForge` derives `_ParallaxAmplitude` (terrain UV) and
+`_ParallaxDepthMetres` (metres) from one constant so they cannot drift.
+
+**It marches ONE slice — the dominant role's — not four.** The four-mask blend predates the role
+index: there was no per-pixel notion of which material's relief a pixel shows. There is now, so
+the march follows it, which is the 4× fetch cut named under *Cost dial* below. The cost is a seam
+wherever dominance flips (the offset jumps by up to the full amplitude across a static world-space
+line); picking stochastically instead would trade that for per-pixel noise in a shading term with
+no TAA to resolve it.
 
 Three things worth knowing before touching it:
 
@@ -208,14 +237,14 @@ Three things worth knowing before touching it:
 
 | property | default | note |
 |---|---|---|
-| `_ParallaxAmplitude` | `0.45 / 4096` | depth in TERRAIN UV = metres ÷ terrain size. **float, not half** — 1.2e-4 quantises visibly in half |
+| `_ParallaxAmplitude` | `0.45 / 4096` | depth in TERRAIN UV = metres ÷ terrain size. Four-texture path only. **float, not half** — 1.2e-4 quantises visibly in half |
+| `_ParallaxDepthMetres` | `0.45` | the same depth in metres. Layer-array path — the shipped one |
 | `_ParallaxMinSteps` / `MaxSteps` | 4 / 12 | fewer looking down, more at grazing angles |
 | `_ParallaxFadeStart` / `End` | 35 / 70 m | shorten before reaching for anything else if it is slow |
 
-Cost dial, in order: it samples **all four** mask maps per step, because after the mossy-rock
-layer swap every layer carries real relief and restricting the march to the dominant layer
-leaves a seam wherever dominance flips. If frame time needs it, dominant-layer-only is the
-4× saving to reach for first, ahead of shortening the fade.
+Cost dial, in order: the march is now **one** mask-array fetch per step (the dominant slice), so
+the step count is what is left to cut, then the fade. Widening it back to all four layers is the
+thing NOT to do — that was the pre-array design and it is what the 5–16% figure below measured.
 
 Material defaults (`MaterialForge.CreateTerrainTriplanar`):
 
@@ -344,8 +373,38 @@ reordering it silently repaints the terrain. `ForgeTerrainArrays` must run befor
 The arrays are ~280 MB on the GPU and gitignored — rebuilt from sources that are themselves
 gitignored and refetched.
 
-**Still open:** within-material repeat. Clusters break the pattern *between* regions, but a
-material still tiles at its own size wherever it is selected. That needs a second sampling scale.
+### Within-material repeat — the tile warp and the macro field
+
+Clusters break the pattern *between* regions. A material still tiles at its own size wherever it
+is selected — `rock_face_03` every 112 m, `dirt_floor` every 38 m — and on open ground that reads
+as a lattice of identical squares that no amount of material variety fixes. Two mechanisms
+attack it, both essentially free:
+
+**The tile warp** (`_TarsiegeTileWarp`, 10 m) displaces the sampling position by a smooth
+long-wavelength field (363/690/400/587 m) before the per-slice scale is applied. Within one tile
+that is very nearly a translation, so nothing distorts visibly; across many tiles it accumulates
+past a full tile and the rows stop lining up. Amplitude is bounded by the **stretch** it implies,
+not by taste: the steepest term is `amplitude × 0.0173 rad/m`, so 10 m is ≤17% local stretch —
+about a quarter of a mip, which is why `SampleSliceGrad`'s derivatives deliberately ignore it.
+ALU only, no fetch. `0` restores the straight grid, which is the useful A/B.
+
+**The macro field** (`_TarsiegeMacroStrength`, 0.22) is baked into the occlusion map's **B**
+channel by `TerrainSurfaceForge.BakeOcclusion` and multiplies albedo — the third rider on a
+texture the shader already samples, after AO (R) and wetness (G), so it costs nothing at the
+sampler. What makes a repeat legible at range is recognising the same light and dark blotches
+over and over; a field that *cannot* repeat, because it is one baked map across the whole 4096 m,
+modulates them apart. Four octaves at 287/131/57/23 m — non-harmonic with the tiles, the cluster
+scales and each other; the 16 m floor is set by the map's 4 m texels, not by taste.
+
+⚠ That channel is **centred on 0.5**, so a map baked before it existed (B = 0) reads as
+"darken by the full strength", not as neutral. `MaterialForge` therefore only sets a non-zero
+strength when it has an occlusion map to attach, and the shader default is `0`. `ForgeTerrain`
+chains the material re-derive at its tail, so bake and strength move together; a bare
+`ForgeMaterials` against a pre-macro map is the one way to desync them.
+
+**Still open:** the warp bends the lattice and the macro field breaks its signature, but neither
+removes the repeat — the same texels still recur every tile. Stochastic (hex-grid) sampling is
+the only thing that actually removes it, and it costs 3× the fetches on every layer.
 
 ---
 
@@ -414,9 +473,17 @@ If it is slow, the cheap A/B is: swap the terrain to stock `M_Terrain`, rebuild,
 Same geometry, no triplanar, no AO — the gap is exactly the shader cost, which separates
 "shader too expensive" from "craggy geometry too expensive".
 
-**Parallax frame cost — MEASURED 2026-08-13. It costs 5–16% of frame on terrain-facing
-views, about 4–8 ms.** Per-bookmark, GPU-synced, at 2560×1440, `_TARSIEGE_PARALLAX` on vs
-off (off also pinned fade 0 / steps 2 so the march cannot run):
+**Parallax frame cost — MEASURED 2026-08-13, on the PRE-ARRAY four-mask march. 5–16% of frame
+on terrain-facing views, about 4–8 ms.** ⚠ Do not quote this as the current cost: it measured a
+march that samples four mask maps per step, on the four-texture path, and it was taken before the
+layer array shipped. The array made that march dead code (see *The shader* above); restoring it as
+a one-slice world-space march measured **+5 to +6.5% on near-ground views** against a same-session
+control (2026-08-14, `phase6-control-head` vs `phase8-grass-clumped`, `night_sky` corrected).
+Run-to-run spread on this harness is ±3–5%, so two distant bookmarks came out *faster* than the
+control arm — treat anything inside that band as noise, not as a saving.
+
+Per-bookmark, GPU-synced, at 2560×1440, `_TARSIEGE_PARALLAX` on vs off (off also pinned fade 0 /
+steps 2 so the march cannot run):
 
 | bookmark | on | off | Δ |
 |---|---|---|---|

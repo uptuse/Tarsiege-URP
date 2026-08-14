@@ -1811,8 +1811,39 @@ namespace Tarsiege.EditorBuild
                                 * Smooth(0.40f, 0.56f, clump);
                     if (field <= 0f) continue;
 
-                    int n = StochasticRound(cover * field * MaxPerCell, Hash01(dx, dy, 41));
-                    if (n <= 0) continue;
+                    // OVER-DISPERSED, and this is what stops the grass reading as a lattice.
+                    //
+                    // cover * field * MaxPerCell lands around 2.2 over most of the meadow, and
+                    // StochasticRound of 2.2 is always 2 or 3 — so every 4 m cell got very
+                    // nearly the same number of tufts, and a point process that regular IS a
+                    // grid. It showed up as rows of shrubs marching across the hillside, the
+                    // most artificial thing in any capture of this map.
+                    //
+                    // Fix the distribution, not the mean: multiply by a per-cell Exp(1) draw,
+                    // whose mean is exactly 1, so every calibrated density above still holds
+                    // while cells start coming out empty, ordinary or stuffed. 4 m cells cannot
+                    // express structure finer than this any other way — raising DRes doubles
+                    // the detail maps on an asset already at 783 MB.
+                    //
+                    // FADED OUT AS THE CELL FILLS, and that part is measured, not taste. A
+                    // multiplicative burst on a cell whose mean is already MaxPerCell has to
+                    // overshoot the cell's ceiling half the time, and clamping there threw away
+                    // 19% of all instances on the first attempt — precisely in the clump cores
+                    // that "dense enough to read as a clump" depends on. Lerping the burst to 1
+                    // as the mean approaches the ceiling keeps E[burst] = 1 at every density,
+                    // leaves the cores exactly as they were, and spends all the variance on the
+                    // thin and medium ground where the grid was legible in the first place.
+                    //
+                    // Independent per cell on purpose: the 26 m clump term already supplies the
+                    // spatially-correlated structure, and correlating this one too would just
+                    // move the same regularity to a coarser scale.
+                    float mean = cover * field * MaxPerCell;
+                    float burst = Mathf.Lerp(-Mathf.Log(1f - 0.9995f * Hash01(dx, dy, 53)),
+                                             1f, Mathf.Clamp01(mean / MaxPerCell));
+                    int n = StochasticRound(mean * burst, Hash01(dx, dy, 41));
+                    // The Exp tail is unbounded and the cell is not. At the densities this
+                    // reaches, the cap costs well under 0.1% of instances.
+                    n = Mathf.Min(n, MaxPerCell + MaxPerCell / 2);
 
                     // Ecological split: the valley belt is the moist ground, so green
                     // gathers there and the uplands stay straw. Same moisture field the
@@ -1832,6 +1863,12 @@ namespace Tarsiege.EditorBuild
                     // mean so it stays a sparse silhouette rather than a second cover
                     // layer — but not so far above that it vanishes (0.52-0.84 measured
                     // out at a 0.03 mean, i.e. invisible).
+                    //
+                    // It reaches here now in cells where the dense layers came out empty: an
+                    // early `if (n <= 0) continue` used to skip them, quietly coupling the far
+                    // ring to the very gaps this comment says it must not share. Harmless while
+                    // n was almost never 0; not harmless once the burst above started emptying
+                    // cells on purpose (it cost the far ring 11% of its instances).
                     int nFar = StochasticRound(cover * Smooth(0.50f, 0.66f, macro) * 2.2f,
                                                Hash01(dx, dy, 47));
 

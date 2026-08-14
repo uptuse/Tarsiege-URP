@@ -158,6 +158,59 @@ namespace Tarsiege.EditorBuild
         internal const string AoPath = "Assets/Settings/TarsiegeTerrainAO.png";
 
         /// <summary>
+        /// Wavelengths, in metres, of the macro-variation field baked into this map's B
+        /// channel. Deliberately NON-HARMONIC with each other and with every entry in
+        /// TerrainLayerArrayForge.PaletteTile (6-300 m) and with the cluster field
+        /// (310/254/437/188 m): a variation field that shares a period with the thing it is
+        /// meant to hide trades one visible pattern for a worse one.
+        ///
+        /// The floor is set by resolution, not taste. At 1024 across 4096 m one texel is 4 m,
+        /// so anything under ~16 m aliases into per-texel noise instead of reading as ground.
+        /// </summary>
+        static readonly float[] MacroWavelengths = { 287f, 131f, 57f, 23f };
+
+        /// <summary>
+        /// Perlin phase offsets for the field above. HARDCODED, not drawn from TerrainForge's
+        /// seeded RNG: every existing offset set comes off one shared sequence, so taking a new
+        /// draw anywhere but its end would shift every later set and MOVE THE HEIGHTMAP, which
+        /// is the collider and is pinned by md5 in TerrainLookTests.
+        /// </summary>
+        static readonly Vector2[] MacroOffsets =
+        {
+            new Vector2(137.13f, 411.70f),
+            new Vector2(902.41f,  58.36f),
+            new Vector2(311.87f, 744.02f),
+            new Vector2(629.55f, 190.48f),
+        };
+
+        /// <summary>
+        /// Terrain-wide luminance variation, 0..1 centred near 0.5.
+        ///
+        /// This is the half of the within-material anti-tiling that the shader cannot do for
+        /// free. A material tiles at its own size wherever it is selected, and what makes that
+        /// legible at range is recognising the same light and dark blotches repeating — so a
+        /// field that CANNOT repeat, because it is one baked map across the whole 4096 m,
+        /// modulates them apart. Four octaves, each contributing half the previous, so the
+        /// coarse bands carry the read and the fine ones only break up their edges.
+        /// </summary>
+        static float MacroVariation(float wx, float wz)
+        {
+            float sum = 0f, amp = 1f, norm = 0f;
+            for (int i = 0; i < MacroWavelengths.Length; i++)
+            {
+                sum += amp * Mathf.PerlinNoise(wx / MacroWavelengths[i] + MacroOffsets[i].x,
+                                               wz / MacroWavelengths[i] + MacroOffsets[i].y);
+                norm += amp;
+                amp *= 0.5f;
+            }
+            // PerlinNoise clusters around 0.5 rather than filling 0..1, so stretch it back out
+            // before it is quantised to a byte — otherwise most of the range is never used and
+            // the field arrives at the shader weaker than the strength dial claims.
+            float v = sum / norm;
+            return Mathf.Clamp01((v - 0.5f) * 1.9f + 0.5f);
+        }
+
+        /// <summary>
         /// Displaces the heightmap from every layer's depth map and returns the cavity
         /// field of the result (positive = concave). Writes the heights back to
         /// <paramref name="td"/>.
@@ -379,6 +432,26 @@ namespace Tarsiege.EditorBuild
             var pixels = new Color32[AoResolution * AoResolution];
             float stepMetres = AoReachMetres / AoSteps;
 
+            // Macro field first, and RE-CENTRED on its own mean. Summed Perlin lands wherever
+            // its octaves happen to land — the first bake came out at 0.437 — and since the
+            // shader reads this channel as a signed term around 0.5, an off-centre field is a
+            // silent global brightness change riding along with the variation. Measure the
+            // mean and subtract it, so the strength dial only ever moves texels apart.
+            var macroField = new float[AoResolution * AoResolution];
+            double macroSum = 0.0;
+            for (int y = 0; y < AoResolution; y++)
+            {
+                float wz = y / (float)(AoResolution - 1) * terrainSize;
+                for (int x = 0; x < AoResolution; x++)
+                {
+                    float m = MacroVariation(x / (float)(AoResolution - 1) * terrainSize, wz);
+                    macroField[y * AoResolution + x] = m;
+                    macroSum += m;
+                }
+            }
+            float macroBias = 0.5f - (float)(macroSum / macroField.Length);
+            Debug.Log($"[TerrainSurface] Macro variation re-centred by {macroBias:F4}");
+
             for (int y = 0; y < AoResolution; y++)
             {
                 float v = y / (float)(AoResolution - 1);
@@ -414,10 +487,15 @@ namespace Tarsiege.EditorBuild
                     // (The ecology map has no spare channel — RGB is the palette, A a signed value
                     // term — and is sRGB, which is the wrong encoding for a linear mask.)
                     float wet = TerrainForge.Wetness(td, u, v);
+                    // B = macro variation, the second free ride in this map. Centred on 0.5,
+                    // so a map baked before this channel existed (B = 0) reads as a full-
+                    // strength darken rather than as neutral — MaterialForge therefore only
+                    // enables the strength when it has this map to attach.
+                    float macro = Mathf.Clamp01(macroField[y * AoResolution + x] + macroBias);
                     pixels[y * AoResolution + x] = new Color32(
                         (byte)Mathf.RoundToInt(ao * 255f),
                         (byte)Mathf.RoundToInt(wet * 255f),
-                        0, 255);
+                        (byte)Mathf.RoundToInt(macro * 255f), 255);
                 }
             }
 

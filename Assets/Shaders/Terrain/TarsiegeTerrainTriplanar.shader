@@ -17,6 +17,9 @@ Shader "Tarsiege/TerrainTriplanar"
         // march runs in terrain UV and shares one offset across all four layers.
         // MaterialForge derives it; 0.00011 is ~0.45 m over this map's 4096 m.
         _ParallaxAmplitude("Parallax Depth (terrain UV)", Float) = 0.00011
+        // The same depth in metres, for the layer-array path: there the layer UV comes from
+        // world position, not from the terrain UV, so the march runs in metres.
+        _ParallaxDepthMetres("Parallax Depth (metres)", Float) = 0.45
         _ParallaxMinSteps("Parallax Min Steps (looking down)", Range(2, 32)) = 4
         _ParallaxMaxSteps("Parallax Max Steps (grazing)", Range(2, 32)) = 12
         // The fade is load-bearing, not a nicety: basemapDistance is 4000 on this
@@ -47,6 +50,13 @@ Shader "Tarsiege/TerrainTriplanar"
         // and restores the blocky patches, which is the useful A/B.
         _TarsiegeIndexTexel("Index Texel Size (1/res)", Float) = 0.0009765625
         _TarsiegeIndexBlend("Index Blend Width (texels)", Range(0, 4)) = 1.6
+
+        // Within-material anti-tiling. The warp bends the tiling lattice (metres of
+        // long-wavelength displacement of the sampling position); the macro field is baked
+        // into the occlusion map's B channel and modulates albedo at zero sampler cost.
+        // Both default to their shipped values and both A/B to 0.
+        _TarsiegeTileWarp("Tile Warp Amplitude (m)", Range(0, 40)) = 10.0
+        _TarsiegeMacroStrength("Macro Variation Strength", Range(0, 0.6)) = 0.0
 
         // R = baked occlusion, G = wetness (TerrainSurfaceForge.BakeOcclusion packs both).
         // White default keeps an unassigned map neutral for AO — note that also reads as fully

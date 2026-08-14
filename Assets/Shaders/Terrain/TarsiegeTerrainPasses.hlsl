@@ -65,9 +65,56 @@ struct Varyings
 // Declared at file scope, NOT inside the TERRAIN_SPLAT_BASEPASS guard: both the
 // basepass and the splat path call it. Defaults to white, so a material without the
 // map assigned is simply unshadowed rather than black.
+// Everything a layer sample needs, gathered once per pixel. Declared unconditionally because
+// the mix functions take it on both paths; only the array path reads more than the position.
+//
+// The two positions are NOT the same and the difference is load-bearing. `samplePositionWS` is
+// where the surface is read from — the parallax march moves it along the view ray.
+// `basePositionWS` is where the pixel actually is, and it is what derivatives, hashes and the
+// triplanar projection must use: the march is a discrete search, so its offset is not smooth
+// across a quad, and taking ddx of a marched position spikes the mip exactly the way a slice
+// swap does.
+struct TarsiegeSampleFrame
+{
+    float3 basePositionWS;      // raw pixel position: derivatives, index-map hash
+    float3 warpedPositionWS;    // + tile warp: triplanar, which takes implicit derivatives
+    float3 samplePositionWS;    // + tile warp + parallax: every gradient-explicit layer read
+    float2 dWSdx, dWSdy;        // ddx/ddy of basePositionWS.xz — stable across the quad
+    half4  slices;              // role -> slice index, fetched ONCE per pixel
+};
+
+// ---------------------------------------------------------------- Tarsiege tile warp
+//
+// Clusters break the pattern BETWEEN regions; this breaks it WITHIN one. A material still
+// repeats at its own tile size wherever it is selected — rock_face_03 every 112 m, dirt_floor
+// every 38 m — and on open ground that reads as a lattice of identical squares no amount of
+// material variety fixes.
+//
+// Bending the lattice costs nothing but ALU: displace the sampling position by a smooth,
+// long-wavelength field before the per-slice scale is applied. Within one tile the warp is
+// very nearly a translation, so nothing distorts visibly; across many tiles it accumulates
+// past a full tile and the rows stop lining up.
+//
+// Three rules hold this together:
+//   * Wavelengths (363/690/400/587 m) are non-harmonic with each other AND with every entry
+//     in PaletteTile (6-300 m). A warp sharing a period with the thing it hides trades one
+//     visible pattern for a worse one — the same reason the cluster field picks 310/254/437/188.
+//   * It is applied to the POSITION, once, so all four layers and the triplanar sample bend
+//     together. A per-slice warp would tear every blend seam.
+//   * Amplitude is bounded by the stretch it implies, not by taste: d(warp)/dx peaks at
+//     amplitude * 0.0173, so 10 m gives at most ~17% local stretch, about a quarter of a mip.
+//     That is why the derivatives are NOT re-derived from the warped position — the error is
+//     small, and feeding a warped derivative back in would reintroduce exactly the quad
+//     divergence SampleSliceGrad exists to remove.
+float2 TarsiegeTileWarp(float2 positionXZ)
+{
+    float2 w;
+    w.x = sin(positionXZ.x * 0.0173 + 1.7) * 0.62 + sin(positionXZ.y * 0.0091 - 0.4) * 0.38;
+    w.y = sin(positionXZ.y * 0.0157 - 2.3) * 0.60 + sin(positionXZ.x * 0.0107 + 1.1) * 0.40;
+    return w * _TarsiegeTileWarp;   // metres
+}
+
 #if defined(_TARSIEGE_LAYER_ARRAY)
-// The four slice indices filling the four roles here. LOD 0 and point sampling are both
-// deliberate: an interpolated index is a material that does not exist.
 // Cheap stable 2D hash. World-space input on purpose — a screen-space hash would crawl under
 // camera motion, and this project has no TAA to resolve it.
 float2 TarsiegeHash2(float2 p)
@@ -106,18 +153,6 @@ half4 TarsiegeRoleSlices(float2 terrainUV, float3 positionWS)
                                 terrainUV + jitter, 0) * 255.0h;
 }
 
-// World-planar UV for a slice. Cannot come from _Splat0_ST..3_ST any more: Unity writes those
-// from the four TerrainLayers, and a role can now resolve to a material with a different tile.
-float2 TarsiegeSliceUV(float3 positionWS, int slice)
-{
-    // LOAD, not a filtered sample. This is an indexed table lookup, not a texture: point
-    // filtering already meant the sampler was doing nothing useful, and a texel fetch skips
-    // the filter unit entirely. It runs once per layer sample (12x per pixel), so the
-    // difference is not academic.
-    float4 t = LOAD_TEXTURE2D(_TarsiegeSliceTiling, int2(slice, 0));
-    return positionWS.xz * t.xy + t.zw;
-}
-
 // UV *and* its analytic derivatives for a slice.
 //
 // Hardware derivatives are unusable here. Two neighbouring pixels in a quad can select
@@ -128,7 +163,10 @@ float2 TarsiegeSliceUV(float3 positionWS, int slice)
 // scaling that by this pixel's own 1/tile gives the derivative the UV *would* have had if the
 // whole quad shared this slice. That is the correct gradient for this sample, and it removes
 // the smear without softening anything real.
-void TarsiegeSliceUVGrad(float3 positionWS, int slice,
+//
+// The world-planar UV also cannot come from _Splat0_ST..3_ST any more: Unity writes those from
+// the four TerrainLayers, and a role can now resolve to a material with a different tile.
+void TarsiegeSliceUVGrad(TarsiegeSampleFrame frame, int slice,
                          out float2 uv, out float2 duvdx, out float2 duvdy)
 {
     // LOAD, not a filtered sample. This is an indexed table lookup, not a texture: point
@@ -136,18 +174,15 @@ void TarsiegeSliceUVGrad(float3 positionWS, int slice,
     // the filter unit entirely. It runs once per layer sample (12x per pixel), so the
     // difference is not academic.
     float4 t = LOAD_TEXTURE2D(_TarsiegeSliceTiling, int2(slice, 0));
-    uv    = positionWS.xz * t.xy + t.zw;
-    duvdx = ddx(positionWS.xz) * t.xy;
-    duvdy = ddy(positionWS.xz) * t.xy;
+    uv    = frame.samplePositionWS.xz * t.xy + t.zw;
+    duvdx = frame.dWSdx * t.xy;
+    duvdy = frame.dWSdy * t.xy;
 }
 
-#define TARSIEGE_SAMPLE_SLICE(tex, samp, posWS, slice) \
-    SampleSliceGrad(TEXTURE2D_ARRAY_ARGS(tex, samp), posWS, slice)
-
-half4 SampleSliceGrad(TEXTURE2D_ARRAY_PARAM(tex, samp), float3 positionWS, int slice)
+half4 SampleSliceGrad(TEXTURE2D_ARRAY_PARAM(tex, samp), TarsiegeSampleFrame frame, int slice)
 {
     float2 uv, dx, dy;
-    TarsiegeSliceUVGrad(positionWS, slice, uv, dx, dy);
+    TarsiegeSliceUVGrad(frame, slice, uv, dx, dy);
     return SAMPLE_TEXTURE2D_ARRAY_GRAD(tex, samp, uv, slice, dx, dy);
 }
 #endif
@@ -157,11 +192,27 @@ half TarsiegeBakedOcclusion(float2 terrainUV)
     return SAMPLE_TEXTURE2D(_TarsiegeOcclusionMap, sampler_TarsiegeOcclusionMap, terrainUV).r;
 }
 
-// R = baked occlusion, G = wetness. ONE fetch for both: this map was already being sampled
-// for AO with .gba discarded, so the wet-ground term is free at the sampler.
-half2 TarsiegeOcclusionWetness(float2 terrainUV)
+// R = baked occlusion, G = wetness, B = macro variation. ONE fetch for all three: this map was
+// already being sampled for AO with .gba discarded, so both extra terms are free at the sampler.
+half3 TarsiegeOcclusionSample(float2 terrainUV)
 {
-    return SAMPLE_TEXTURE2D(_TarsiegeOcclusionMap, sampler_TarsiegeOcclusionMap, terrainUV).rg;
+    return SAMPLE_TEXTURE2D(_TarsiegeOcclusionMap, sampler_TarsiegeOcclusionMap, terrainUV).rgb;
+}
+
+// Terrain-wide luminance variation, and the other half of the within-material anti-tiling.
+//
+// The warp bends the lattice; this breaks the SIGNATURE. What makes a repeat legible at range
+// is not the geometry of the grid, it is recognising the same light and dark blotches over and
+// over — so a low-frequency field that cannot repeat (it is one baked map across the whole
+// 4096 m, 4 m per texel) modulates them apart. It multiplies, so it keeps hue and only moves
+// value, and it lands after the ecology tint, which is the same idea two octaves coarser.
+//
+// The channel is CENTRED on 0.5. That makes zero mean "darken by the full strength" rather
+// than "no effect", which is why MaterialForge only sets a non-zero strength when it has an
+// occlusion map to attach, and why the shader default is 0.
+half3 TarsiegeMacroVariation(half3 albedo, half macro)
+{
+    return albedo * (1.0h + (macro * 2.0h - 1.0h) * _TarsiegeMacroStrength);
 }
 
 // Wet ground is DARKER and SHINIER — water fills the surface's pores, so less light scatters
@@ -367,36 +418,89 @@ half4 TarsiegeTriplanarAlbedo(float3 positionWS, half3 blend, int cliffSlice)
 
 #if defined(_TARSIEGE_PARALLAX) && defined(_MASKMAP)
 
-// Splat-weighted surface height at a terrain UV. Height is the mask map's B channel
-// (TerrainForge bakes _disp.png there). Explicit gradients: inside the march the UV is
-// a loop variable, so implicit derivatives would be meaningless and would also drop the
-// sampler to full rate.
-half TarsiegeSurfaceHeight(float2 uvMain, half4 splatControl, half4 hasMask,
-                           float2 dUVdx, float2 dUVdy)
+// Which of the four roles has the most weight here, and how to read that role out of a
+// half4 without dynamic indexing (which forces the whole vector to memory on some targets).
+int TarsiegeDominantRole(half4 w)
 {
+    int i = (w.g > w.r) ? 1 : 0;
+    half m = max(w.r, w.g);
+    i = (w.b > m) ? 2 : i;  m = max(m, w.b);
+    i = (w.a > m) ? 3 : i;
+    return i;
+}
+
+half TarsiegeSelect4(half4 v, int i)
+{
+    half2 ab = (i < 2) ? v.xy : v.zw;
+    return ((i & 1) == 0) ? ab.x : ab.y;
+}
+
+// ---- the space the march runs in --------------------------------------------------------
+//
+// ONE loop, two coordinate spaces, chosen by how layers are actually sampled:
+//
+//   layer array   WORLD XZ, IN METRES. Every layer UV on that path is derived from
+//                 positionWS, so an offset expressed in terrain UV reaches NOTHING — which
+//                 is exactly what this pass did from the moment the array path was enabled
+//                 until this fix. It wrote its result into IN.uvSplat01/23, which only the
+//                 four-texture branches read, so the whole march was dead code and the
+//                 compiler removed it: the effect vanished silently and for FREE. Measured
+//                 A/B, same session, control bookmark within 1%: restoring it costs 3-8%.
+//                 The 5-16% in TERRAIN_SURFACE.md is a PRE-ARRAY number for the four-mask
+//                 march and is not what this pass costs now.
+//   four-texture  TERRAIN UV, which is what _Splat0_ST..3_ST transform.
+//
+// Amplitude follows the space — metres, or metres over terrain size. MaterialForge derives
+// both from the one constant TerrainParallaxDepthMetres, so they cannot drift apart.
+
+// Surface height at a marching-space coordinate. Height is the mask map's B channel
+// (TerrainForge bakes _disp.png there). Explicit gradients: inside the march the coordinate
+// is a loop variable, so implicit derivatives would be meaningless and would also drop the
+// sampler to full rate.
+//
+// ONE fetch on the array path, not four. The old four-mask blend predates the role index:
+// there was no per-pixel notion of WHICH material's relief a pixel shows, so it blended all
+// four and threw most of it away. The index map answers that directly, so the march follows
+// the dominant role's slice. That is the 4x saving TERRAIN_SURFACE.md names.
+//
+// The cost is a seam wherever dominance flips: the marched height field switches source, so
+// the offset jumps by up to the full amplitude (0.45 m) across that line. It is a STATIC
+// line in world space, and the alternative — picking stochastically so the flip stipples —
+// trades it for per-pixel noise in a shading term with no TAA to resolve it. Static beats
+// crawling here. If it ever reads badly, shrink _ParallaxDepthMetres before adding fetches.
+half TarsiegeSurfaceHeight(float2 p, float2 dpdx, float2 dpdy,
+                           half4 splatControl, half4 hasMask, int slice, half sliceHasMask)
+{
+#if defined(_TARSIEGE_LAYER_ARRAY)
+    float4 t = LOAD_TEXTURE2D(_TarsiegeSliceTiling, int2(slice, 0));
+    half h = SAMPLE_TEXTURE2D_ARRAY_GRAD(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray,
+                                         p * t.xy + t.zw, slice,
+                                         dpdx * t.xy, dpdy * t.xy).b;
+    return lerp(0.5h, h, sliceHasMask);
+#else
     half4 h;
-    h.x = SAMPLE_TEXTURE2D_GRAD(_Mask0, sampler_Mask0, uvMain * _Splat0_ST.xy + _Splat0_ST.zw,
-                                dUVdx * _Splat0_ST.xy, dUVdy * _Splat0_ST.xy).b;
-    h.y = SAMPLE_TEXTURE2D_GRAD(_Mask1, sampler_Mask0, uvMain * _Splat1_ST.xy + _Splat1_ST.zw,
-                                dUVdx * _Splat1_ST.xy, dUVdy * _Splat1_ST.xy).b;
-    h.z = SAMPLE_TEXTURE2D_GRAD(_Mask2, sampler_Mask0, uvMain * _Splat2_ST.xy + _Splat2_ST.zw,
-                                dUVdx * _Splat2_ST.xy, dUVdy * _Splat2_ST.xy).b;
-    h.w = SAMPLE_TEXTURE2D_GRAD(_Mask3, sampler_Mask0, uvMain * _Splat3_ST.xy + _Splat3_ST.zw,
-                                dUVdx * _Splat3_ST.xy, dUVdy * _Splat3_ST.xy).b;
+    h.x = SAMPLE_TEXTURE2D_GRAD(_Mask0, sampler_Mask0, p * _Splat0_ST.xy + _Splat0_ST.zw,
+                                dpdx * _Splat0_ST.xy, dpdy * _Splat0_ST.xy).b;
+    h.y = SAMPLE_TEXTURE2D_GRAD(_Mask1, sampler_Mask0, p * _Splat1_ST.xy + _Splat1_ST.zw,
+                                dpdx * _Splat1_ST.xy, dpdy * _Splat1_ST.xy).b;
+    h.z = SAMPLE_TEXTURE2D_GRAD(_Mask2, sampler_Mask0, p * _Splat2_ST.xy + _Splat2_ST.zw,
+                                dpdx * _Splat2_ST.xy, dpdy * _Splat2_ST.xy).b;
+    h.w = SAMPLE_TEXTURE2D_GRAD(_Mask3, sampler_Mask0, p * _Splat3_ST.xy + _Splat3_ST.zw,
+                                dpdx * _Splat3_ST.xy, dpdy * _Splat3_ST.xy).b;
     // A layer with no mask map contributes flat mid-height rather than a hole.
     h = lerp(half4(0.5h, 0.5h, 0.5h, 0.5h), h, hasMask);
     return dot(splatControl, h);
+#endif
 }
 
-// Terrain-UV offset along the view ray. Returns zero wherever the effect is faded out,
-// which is the common case and costs one branch instead of a march.
+// Offset along the view ray, in the marching space. Returns zero wherever the effect is
+// faded out, which is the common case and costs one branch instead of a march.
 //
-// COST NOTE: this samples all four mask maps per step, because after the mossy-rock
-// layer swap every layer carries real relief and restricting it to the dominant layer
-// leaves a seam wherever dominance flips. That makes the step count the expensive dial.
-// If frame time needs it, marching only the dominant layer is the 4x saving to reach
-// for first, ahead of shortening the fade.
-float2 TarsiegeParallaxOffset(float2 uvMain, half4 splatControl, half4 hasMask,
+// The derivatives are passed IN, not taken here: they used to be read after the early-out,
+// i.e. inside divergent control flow, where the result is undefined by the language even
+// though every compiler we build with hoists them.
+float2 TarsiegeParallaxOffset(float2 p, float2 dpdx, float2 dpdy,
+                              half4 splatControl, half4 hasMask, int slice, half sliceHasMask,
                               float3 positionWS, half3 geoNormalWS)
 {
     float3 viewVec = GetWorldSpaceViewDir(positionWS);
@@ -417,12 +521,15 @@ float2 TarsiegeParallaxOffset(float2 uvMain, half4 splatControl, half4 hasMask,
     half3 viewTS = half3(dot(viewWS, tangentWS), dot(viewWS, bitangentWS),
                          dot(viewWS, geoNormalWS));
 
+#if defined(_TARSIEGE_LAYER_ARRAY)
+    float amplitude = _ParallaxDepthMetres;     // p is world XZ in metres
+#else
+    float amplitude = _ParallaxAmplitude;       // p is terrain UV
+#endif
+
     // Clamped so a grazing view cannot drive the offset to infinity and smear.
     half nz = max(viewTS.z, 0.05h);
-    float2 maxOffset = (float2)(viewTS.xy / nz) * _ParallaxAmplitude * fade;
-
-    float2 dUVdx = ddx(uvMain);
-    float2 dUVdy = ddy(uvMain);
+    float2 maxOffset = (float2)(viewTS.xy / nz) * amplitude * fade;
 
     // More steps when looking along the surface (where parallax is most visible and
     // most prone to stepping), fewer when looking straight down at it.
@@ -431,9 +538,10 @@ float2 TarsiegeParallaxOffset(float2 uvMain, half4 splatControl, half4 hasMask,
     float2 stepOffset = maxOffset * stepDepth;
 
     float prevDepth = 0.0, currDepth = 0.0;
-    float2 prevUV = uvMain, currUV = uvMain;
+    float2 prevP = p, currP = p;
     half prevHeight, currHeight;
-    currHeight = TarsiegeSurfaceHeight(currUV, splatControl, hasMask, dUVdx, dUVdy);
+    currHeight = TarsiegeSurfaceHeight(currP, dpdx, dpdy, splatControl, hasMask,
+                                       slice, sliceHasMask);
     prevHeight = currHeight;
 
     [loop]
@@ -441,10 +549,11 @@ float2 TarsiegeParallaxOffset(float2 uvMain, half4 splatControl, half4 hasMask,
     {
         if (currDepth >= 1.0 - currHeight)
             break;
-        prevDepth = currDepth; prevUV = currUV; prevHeight = currHeight;
+        prevDepth = currDepth; prevP = currP; prevHeight = currHeight;
         currDepth += stepDepth;
-        currUV -= stepOffset;
-        currHeight = TarsiegeSurfaceHeight(currUV, splatControl, hasMask, dUVdx, dUVdy);
+        currP -= stepOffset;
+        currHeight = TarsiegeSurfaceHeight(currP, dpdx, dpdy, splatControl, hasMask,
+                                           slice, sliceHasMask);
     }
 
     // One linear refinement across the straddled interval. Without it the step count
@@ -452,23 +561,22 @@ float2 TarsiegeParallaxOffset(float2 uvMain, half4 splatControl, half4 hasMask,
     float after = (1.0 - currHeight) - currDepth;
     float before = (1.0 - prevHeight) - prevDepth;
     float t = saturate(before / max(before - after, 1e-5));
-    return lerp(prevUV, currUV, t) - uvMain;
+    return lerp(prevP, currP, t) - p;
 }
 
 #endif // _TARSIEGE_PARALLAX && _MASKMAP
 
 void NormalMapMix(float2 terrainUV, float4 uvSplat01, float4 uvSplat23, inout half4 splatControl, inout half3 mixedNormal,
-                  float3 positionWS, half3 geoNormalWS)
+                  TarsiegeSampleFrame frame, half3 geoNormalWS)
 {
     #if defined(_NORMALMAP)
         half3 nrm = half(0.0);
 #if defined(_TARSIEGE_LAYER_ARRAY)
-        half4 nSlices = TarsiegeRoleSlices(terrainUV, positionWS);
-        int n0 = (int)nSlices.r, n1 = (int)nSlices.g, n2 = (int)nSlices.b, n3 = (int)nSlices.a;
-        nrm += splatControl.r * UnpackNormalScale(SampleSliceGrad(_TarsiegeNormalArray, sampler_TarsiegeAlbedoArray, positionWS, n0), _NormalScale0);
-        nrm += splatControl.g * UnpackNormalScale(SampleSliceGrad(_TarsiegeNormalArray, sampler_TarsiegeAlbedoArray, positionWS, n1), _NormalScale1);
-        nrm += splatControl.b * UnpackNormalScale(SampleSliceGrad(_TarsiegeNormalArray, sampler_TarsiegeAlbedoArray, positionWS, n2), _NormalScale2);
-        nrm += splatControl.a * UnpackNormalScale(SampleSliceGrad(_TarsiegeNormalArray, sampler_TarsiegeAlbedoArray, positionWS, n3), _NormalScale3);
+        int n0 = (int)frame.slices.r, n1 = (int)frame.slices.g, n2 = (int)frame.slices.b, n3 = (int)frame.slices.a;
+        nrm += splatControl.r * UnpackNormalScale(SampleSliceGrad(_TarsiegeNormalArray, sampler_TarsiegeAlbedoArray, frame, n0), _NormalScale0);
+        nrm += splatControl.g * UnpackNormalScale(SampleSliceGrad(_TarsiegeNormalArray, sampler_TarsiegeAlbedoArray, frame, n1), _NormalScale1);
+        nrm += splatControl.b * UnpackNormalScale(SampleSliceGrad(_TarsiegeNormalArray, sampler_TarsiegeAlbedoArray, frame, n2), _NormalScale2);
+        nrm += splatControl.a * UnpackNormalScale(SampleSliceGrad(_TarsiegeNormalArray, sampler_TarsiegeAlbedoArray, frame, n3), _NormalScale3);
 #else
         nrm += splatControl.r * UnpackNormalScale(SAMPLE_TEXTURE2D(_Normal0, sampler_Normal0, uvSplat01.xy), _NormalScale0);
         nrm += splatControl.g * UnpackNormalScale(SAMPLE_TEXTURE2D(_Normal1, sampler_Normal0, uvSplat01.zw), _NormalScale1);
@@ -488,17 +596,16 @@ void NormalMapMix(float2 terrainUV, float4 uvSplat01, float4 uvSplat23, inout ha
 }
 
 void SplatmapMix(float4 uvMainAndLM, float4 uvSplat01, float4 uvSplat23, inout half4 splatControl, out half weight, out half4 mixedDiffuse, out half4 defaultSmoothness, inout half3 mixedNormal,
-                 float3 positionWS, half3 geoNormalWS)
+                 TarsiegeSampleFrame frame, half3 geoNormalWS)
 {
     half4 diffAlbedo[4];
 
 #if defined(_TARSIEGE_LAYER_ARRAY)
-    half4 slices = TarsiegeRoleSlices(uvMainAndLM.xy, positionWS);
-    int s0 = (int)slices.r, s1 = (int)slices.g, s2 = (int)slices.b, s3 = (int)slices.a;
-    diffAlbedo[0] = SampleSliceGrad(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, positionWS, s0);
-    diffAlbedo[1] = SampleSliceGrad(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, positionWS, s1);
-    diffAlbedo[2] = SampleSliceGrad(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, positionWS, s2);
-    diffAlbedo[3] = SampleSliceGrad(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, positionWS, s3);
+    int s0 = (int)frame.slices.r, s1 = (int)frame.slices.g, s2 = (int)frame.slices.b, s3 = (int)frame.slices.a;
+    diffAlbedo[0] = SampleSliceGrad(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, frame, s0);
+    diffAlbedo[1] = SampleSliceGrad(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, frame, s1);
+    diffAlbedo[2] = SampleSliceGrad(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, frame, s2);
+    diffAlbedo[3] = SampleSliceGrad(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, frame, s3);
 #else
     diffAlbedo[0] = SAMPLE_TEXTURE2D(_Splat0, sampler_Splat0, uvSplat01.xy);
     diffAlbedo[1] = SAMPLE_TEXTURE2D(_Splat1, sampler_Splat0, uvSplat01.zw);
@@ -516,7 +623,12 @@ void SplatmapMix(float4 uvMainAndLM, float4 uvSplat01, float4 uvSplat23, inout h
 #else
         int cliffSlice = 0;           // unused on the four-texture path
 #endif
-        diffAlbedo[2] = lerp(diffAlbedo[2], TarsiegeTriplanarAlbedo(positionWS, blend, cliffSlice), tarsiegeSteep);
+        // WARPED but not marched: this sample takes implicit derivatives, so the smooth warp
+        // is safe to include (and cliffs need the lattice bent as much as the ground does)
+        // while the march's discrete offset is not.
+        diffAlbedo[2] = lerp(diffAlbedo[2],
+                             TarsiegeTriplanarAlbedo(frame.warpedPositionWS, blend, cliffSlice),
+                             tarsiegeSteep);
     }
 
     half4 diffuseAlpha = half4(diffAlbedo[0].a, diffAlbedo[1].a, diffAlbedo[2].a, diffAlbedo[3].a);
@@ -570,7 +682,7 @@ void SplatmapMix(float4 uvMainAndLM, float4 uvSplat01, float4 uvSplat23, inout h
     mixedDiffuse += diffAlbedo[2] * half4(_DiffuseRemapScale2.rgb * splatControl.bbb, 1.0h);
     mixedDiffuse += diffAlbedo[3] * half4(_DiffuseRemapScale3.rgb * splatControl.aaa, 1.0h);
 
-    NormalMapMix(uvMainAndLM.xy, uvSplat01, uvSplat23, splatControl, mixedNormal, positionWS, geoNormalWS);
+    NormalMapMix(uvMainAndLM.xy, uvSplat01, uvSplat23, splatControl, mixedNormal, frame, geoNormalWS);
 }
 
 #endif
@@ -716,7 +828,7 @@ Varyings SplatmapVert(Attributes v)
     return o;
 }
 
-void ComputeMasks(out half4 masks[4], half4 hasMask, Varyings IN)
+void ComputeMasks(out half4 masks[4], half4 hasMask, Varyings IN, TarsiegeSampleFrame frame)
 {
     masks[0] = 0.5h;
     masks[1] = 0.5h;
@@ -725,12 +837,11 @@ void ComputeMasks(out half4 masks[4], half4 hasMask, Varyings IN)
 
 #ifdef _MASKMAP
 #if defined(_TARSIEGE_LAYER_ARRAY)
-    half4 mSlices = TarsiegeRoleSlices(IN.uvMainAndLM.xy, IN.positionWS);
-    int m0 = (int)mSlices.r, m1 = (int)mSlices.g, m2 = (int)mSlices.b, m3 = (int)mSlices.a;
-    masks[0] = lerp(masks[0], SampleSliceGrad(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray, IN.positionWS, m0), hasMask.x);
-    masks[1] = lerp(masks[1], SampleSliceGrad(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray, IN.positionWS, m1), hasMask.y);
-    masks[2] = lerp(masks[2], SampleSliceGrad(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray, IN.positionWS, m2), hasMask.z);
-    masks[3] = lerp(masks[3], SampleSliceGrad(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray, IN.positionWS, m3), hasMask.w);
+    int m0 = (int)frame.slices.r, m1 = (int)frame.slices.g, m2 = (int)frame.slices.b, m3 = (int)frame.slices.a;
+    masks[0] = lerp(masks[0], SampleSliceGrad(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray, frame, m0), hasMask.x);
+    masks[1] = lerp(masks[1], SampleSliceGrad(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray, frame, m1), hasMask.y);
+    masks[2] = lerp(masks[2], SampleSliceGrad(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray, frame, m2), hasMask.z);
+    masks[3] = lerp(masks[3], SampleSliceGrad(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray, frame, m3), hasMask.w);
 #else
     masks[0] = lerp(masks[0], SAMPLE_TEXTURE2D(_Mask0, sampler_Mask0, IN.uvSplat01.xy), hasMask.x);
     masks[1] = lerp(masks[1], SAMPLE_TEXTURE2D(_Mask1, sampler_Mask0, IN.uvSplat01.zw), hasMask.y);
@@ -785,25 +896,63 @@ void SplatmapFragment(
     float2 splatUV = (IN.uvMainAndLM.xy * (_Control_TexelSize.zw - 1.0f) + 0.5f) * _Control_TexelSize.xy;
     half4 splatControl = SAMPLE_TEXTURE2D(_Control, sampler_Control, splatUV);
 
+    // ONE frame per pixel, and in particular ONE role-index fetch: ComputeMasks, SplatmapMix
+    // and NormalMapMix each used to call TarsiegeRoleSlices themselves, so the same index
+    // texel was fetched three times per pixel with the same arguments and the same answer.
+    TarsiegeSampleFrame frame;
+    frame.basePositionWS = IN.positionWS;
+    float2 tileWarp = TarsiegeTileWarp(IN.positionWS.xz);
+    frame.warpedPositionWS = IN.positionWS + float3(tileWarp.x, 0.0, tileWarp.y);
+    frame.samplePositionWS = frame.warpedPositionWS;
+    // Derivatives come from the RAW position: they must be smooth across the quad, and they
+    // are what stops a slice swap between neighbouring pixels from dropping the sampler to a
+    // far mip. The warp's own contribution to them is <= ~17% and deliberately ignored.
+    frame.dWSdx = ddx(IN.positionWS.xz);
+    frame.dWSdy = ddy(IN.positionWS.xz);
+    frame.slices = 0.0h;
+#if defined(_TARSIEGE_LAYER_ARRAY)
+    frame.slices = TarsiegeRoleSlices(IN.uvMainAndLM.xy, IN.positionWS);
+#endif
+
 #if defined(_TARSIEGE_PARALLAX) && defined(_MASKMAP)
     // Shift the sampling point along the view ray before ANY layer is read, so masks,
     // albedo and normals all agree on where the surface is. The control map itself is
     // deliberately NOT re-sampled: it is 1024 texels across 4096 m — 4 m per texel —
     // while this offset is centimetres, so it would return the same value for the cost
-    // of another fetch.
+    // of another fetch. The role index is skipped for the same reason.
     {
-        float2 parallaxUV = TarsiegeParallaxOffset(
-            IN.uvMainAndLM.xy, splatControl, hasMask,
-            IN.positionWS, normalize(half3(IN.normal.xyz)));
-        IN.uvSplat01.xy += parallaxUV * _Splat0_ST.xy;
-        IN.uvSplat01.zw += parallaxUV * _Splat1_ST.xy;
-        IN.uvSplat23.xy += parallaxUV * _Splat2_ST.xy;
-        IN.uvSplat23.zw += parallaxUV * _Splat3_ST.xy;
+        int dominant = TarsiegeDominantRole(splatControl);
+        int slice = (int)TarsiegeSelect4(frame.slices, dominant);
+        half sliceHasMask = TarsiegeSelect4(hasMask, dominant);
+
+#if defined(_TARSIEGE_LAYER_ARRAY)
+        // World XZ metres — the space every array sample is derived from. Writing the offset
+        // into IN.uvSplat01/23 here, as this used to, reaches NOTHING on this path: those UVs
+        // are read only by the four-texture branches, so the march was dead code the compiler
+        // deleted, and close-range facets have been quietly absent since the array landed.
+        // March in the WARPED space, not the raw one: the height field the march walks has to
+        // be the same one the albedo will end up showing, or the relief lands next to the rock
+        // instead of on it.
+        float2 offset = TarsiegeParallaxOffset(
+            frame.warpedPositionWS.xz, frame.dWSdx, frame.dWSdy, splatControl, hasMask,
+            slice, sliceHasMask, IN.positionWS, normalize(half3(IN.normal.xyz)));
+        frame.samplePositionWS.xz += offset;
+#else
+        float2 dUVdx = ddx(IN.uvMainAndLM.xy);
+        float2 dUVdy = ddy(IN.uvMainAndLM.xy);
+        float2 offset = TarsiegeParallaxOffset(
+            IN.uvMainAndLM.xy, dUVdx, dUVdy, splatControl, hasMask,
+            slice, sliceHasMask, IN.positionWS, normalize(half3(IN.normal.xyz)));
+        IN.uvSplat01.xy += offset * _Splat0_ST.xy;
+        IN.uvSplat01.zw += offset * _Splat1_ST.xy;
+        IN.uvSplat23.xy += offset * _Splat2_ST.xy;
+        IN.uvSplat23.zw += offset * _Splat3_ST.xy;
+#endif
     }
 #endif
 
     half4 masks[4];
-    ComputeMasks(masks, hasMask, IN);
+    ComputeMasks(masks, hasMask, IN, frame);
 
     half alpha = dot(splatControl, 1.0h);
 #ifdef _TERRAIN_BLEND_HEIGHT
@@ -816,7 +965,7 @@ void SplatmapFragment(
     half4 mixedDiffuse;
     half4 defaultSmoothness;
     SplatmapMix(IN.uvMainAndLM, IN.uvSplat01, IN.uvSplat23, splatControl, weight, mixedDiffuse, defaultSmoothness, normalTS,
-                IN.positionWS, normalize(half3(IN.normal.xyz)));
+                frame, normalize(half3(IN.normal.xyz)));
     half3 albedo = mixedDiffuse.rgb;
     albedo = TarsiegeEcologyAlbedo(IN.uvMainAndLM.xy, albedo);
 
@@ -834,9 +983,10 @@ void SplatmapFragment(
 
     half4 maskOcclusion = half4(masks[0].g, masks[1].g, masks[2].g, masks[3].g);
     defaultOcclusion = lerp(defaultOcclusion, maskOcclusion, hasMask);
-    half2 aoWet = TarsiegeOcclusionWetness(IN.uvMainAndLM.xy);
-    half occlusion = dot(splatControl, defaultOcclusion) * aoWet.r;
-    TarsiegeApplyWetness(aoWet.g, albedo, smoothness);
+    half3 aoWetMacro = TarsiegeOcclusionSample(IN.uvMainAndLM.xy);
+    half occlusion = dot(splatControl, defaultOcclusion) * aoWetMacro.r;
+    albedo = TarsiegeMacroVariation(albedo, aoWetMacro.b);
+    TarsiegeApplyWetness(aoWetMacro.g, albedo, smoothness);
 #endif
 
     InputData inputData;
