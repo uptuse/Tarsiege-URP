@@ -18,6 +18,9 @@ The measured commit is `f8b1101f0e114f988b58c576e1d95aec79b74189`. GitHub Action
 `ubuntu-24.04`. The job passed both the packet-captured smoke and the unchanged ten-iteration,
 30-second-per-iteration soak.
 
+The temporary branch push trigger was removed in cleanup commit
+`543362fe4e8e6959e78202fce411662fc898f6d2`; the draft measurement PR was closed without merge.
+
 ## Gate record
 
 | Gate | Successor evidence | Result |
