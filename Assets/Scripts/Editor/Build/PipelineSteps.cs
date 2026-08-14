@@ -46,6 +46,8 @@ namespace Tarsiege.EditorBuild
             { "SetupUrp", UrpSetup.Run },
             { "FetchAssets", AssetFetcher.Run },
             { "ForgeTerrain", TerrainForge.Run },
+            // Read-only terrain measurement: height hash, site pins, slope bands, ski-line rock.
+            { "TerrainFingerprint", TerrainFingerprint.Run },
             { "ForgeGrass", GrassForge.Run },
             { "ForgeMaterials", MaterialForge.Run },
             { "UpgradePlaneMaterials", PlaneMaterialUpgrade.Run },

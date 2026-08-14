@@ -5,11 +5,23 @@ namespace Tarsiege
     [CreateAssetMenu(menuName = "Tarsiege/Presentation/Art Direction Profile")]
     public sealed class ArtDirectionProfile : ScriptableObject
     {
-        public const float DefaultClearMeanFreePath = 2400f;
-        public const float DefaultStormMeanFreePath = 850f;
-        public const float DefaultFogBaseHeight = 260f;
+        // THESE DEFAULTS ARE THE SHIPPED ATMOSPHERE, not placeholders.
+        //
+        // AestheticForge emits ArtDirection.asset from a bare CreateInstance<ArtDirectionProfile>(),
+        // and Forge.CreateAsset CopySerialized's it over the existing asset — a wholesale field
+        // overwrite. So every value here IS what the next ForgeAesthetics run writes to disk, and
+        // anything tuned in the .asset instead of here is destroyed by the next forge of the
+        // env-reforge chain. That already happened once: the asset carried 650/400/165/0.52 while
+        // these constants still read 2400/850/260/0.14, one forge run away from deleting the
+        // atmosphere pass. Tune HERE; the asset is output.
+        //
+        // TerrainLookTests.FogProfile_IsTheAuthoredRuntimeSourceOfTruth pins code == asset.
+        public const float DefaultClearMeanFreePath = 650f;
+        public const float DefaultStormMeanFreePath = 400f;
+        public const float DefaultFogBaseHeight = 165f;
         public const float DefaultFogFalloff = 440f;
-        public const float DefaultFogSkyStrength = 0.14f;
+        public const float DefaultFogSkyStrength = 0.52f;
+        public static readonly Color DefaultClearFog = new(0.72f, 0.80f, 0.94f);
 
         [Header("Faction accents")]
         [ColorUsage(true, true)] public Color alphaAccent = new(0.05f, 4.5f, 6f);
@@ -47,7 +59,7 @@ namespace Tarsiege
         public Vector2 exposedMetalSmoothness = new(0.25f, 0.60f);
 
         [Header("Atmosphere")]
-        public Color clearFog = new(0.86f, 0.90f, 1f);
+        public Color clearFog = DefaultClearFog;
         public Color stormFog = new(0.62f, 0.68f, 0.80f);
         [Min(100f)] public float clearMeanFreePath = DefaultClearMeanFreePath;
         [Min(100f)] public float stormMeanFreePath = DefaultStormMeanFreePath;

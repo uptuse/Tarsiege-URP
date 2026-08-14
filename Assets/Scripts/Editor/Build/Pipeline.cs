@@ -24,6 +24,10 @@ namespace Tarsiege.EditorBuild
         public static void SetupUrp() => Guard(UrpSetup.Run);
         public static void FetchAssets() => Guard(AssetFetcher.Run);
         public static void ForgeTerrain() => Guard(TerrainForge.Run);
+        // Read-only: measures the baked TerrainData into Artifacts/terrain/fingerprint.json.
+        // Asserts nothing — TerrainLookTests owns the pin, this produces the numbers you read
+        // when the pin goes red.
+        public static void TerrainFingerprint() => Guard(EditorBuild.TerrainFingerprint.Run);
         public static void ForgeGrass() => Guard(GrassForge.Run);
         public static void ForgeMaterials() => Guard(MaterialForge.Run);
         public static void UpgradePlaneMaterials() => Guard(PlaneMaterialUpgrade.Run);

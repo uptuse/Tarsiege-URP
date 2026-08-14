@@ -15,12 +15,12 @@ namespace Tarsiege.EditorBuild
     internal static class TerrainForge
     {
         const int Seed = 1337;
-        const int HRes = 2049;           // heightmap resolution
+        internal const int HRes = 2049;  // heightmap resolution
         const int ARes = 1024;           // alphamap resolution
         const int NLayers = 4;           // MUST stay 4 — see LayerDefs (single-pass terrain)
-        const float Size = 4096f;        // meters
-        const float Height = 600f;       // meters (height range)
-        const string TerrainPath = "Assets/Settings/TarsiegeTerrain.asset";
+        internal const float Size = 4096f;   // meters
+        internal const float Height = 600f;  // meters (height range)
+        internal const string TerrainPath = "Assets/Settings/TarsiegeTerrain.asset";
         internal const string EcologyPath = "Assets/Settings/TarsiegeTerrainEcology.png";
         const int EcologyResolution = 512;
         const string ScatterPath = "Assets/Settings/rock_scatter.json";
@@ -59,8 +59,8 @@ namespace Tarsiege.EditorBuild
         /// </summary>
         static float[,] _flowMap;
 
-        static readonly Vector2 SiteA = new Vector2(900f, 1000f);   // player plateau (h = 0.30)
-        static readonly Vector2 SiteB = new Vector2(3200f, 3100f);  // hostile plateau (h = 0.40)
+        internal static readonly Vector2 SiteA = new Vector2(900f, 1000f);   // player plateau (h = 0.30)
+        internal static readonly Vector2 SiteB = new Vector2(3200f, 3100f);  // hostile plateau (h = 0.40)
 
         // S-curve valley polyline A -> B.
         static readonly Vector2[] ValleyPath =
@@ -200,12 +200,28 @@ namespace Tarsiege.EditorBuild
         static float[] _cumLen; static float _pathLen;
         static Vector2[] _activeValleyPath = ValleyPath;
 
-        internal static void Run()
+        /// <summary>
+        /// The valley centreline this map is actually shaped around: the authored route from
+        /// EnvironmentAuthoring when it exists, else the hardcoded <see cref="ValleyPath"/>.
+        ///
+        /// This is a shared resolver rather than an inline lookup because the two were allowed to
+        /// drift: SceneForge.BuildSkiCourse still carries a hardcoded route byte-identical to the
+        /// FALLBACK, so its practice gates were placed against a centreline the terrain no longer
+        /// uses (control points up to 116.6 m apart; gates land 1-34 m off the authored axis, and
+        /// gate 2 sits outside the authored 22 m visual corridor). Every consumer calls this.
+        /// </summary>
+        internal static Vector2[] ResolveValleyPath()
         {
             var authoring = AssetDatabase.LoadAssetAtPath<EnvironmentAuthoringProfile>(
                 "Assets/Resources/Data/Presentation/EnvironmentAuthoring.asset");
-            if (authoring != null && authoring.PrimaryRoute?.worldPoints?.Length >= 2)
-                _activeValleyPath = authoring.PrimaryRoute.worldPoints;
+            return authoring != null && authoring.PrimaryRoute?.worldPoints?.Length >= 2
+                ? authoring.PrimaryRoute.worldPoints
+                : ValleyPath;
+        }
+
+        internal static void Run()
+        {
+            _activeValleyPath = ResolveValleyPath();
             InitNoise();
             InitPolyline();
 
@@ -1368,12 +1384,7 @@ namespace Tarsiege.EditorBuild
             TerrainData td = AssetDatabase.LoadAssetAtPath<TerrainData>(TerrainPath);
             if (td == null)
                 throw new InvalidOperationException("Missing existing terrain: " + TerrainPath);
-            var authoring = AssetDatabase.LoadAssetAtPath<EnvironmentAuthoringProfile>(
-                "Assets/Resources/Data/Presentation/EnvironmentAuthoring.asset");
-            _activeValleyPath = authoring != null &&
-                authoring.PrimaryRoute?.worldPoints?.Length >= 2
-                ? authoring.PrimaryRoute.worldPoints
-                : ValleyPath;
+            _activeValleyPath = ResolveValleyPath();
             InitNoise();
             InitPolyline();
             float[,] heights = td.GetHeights(0, 0, td.heightmapResolution, td.heightmapResolution);
@@ -1654,10 +1665,7 @@ namespace Tarsiege.EditorBuild
             // Keep this method independently callable for fast coverage-only rebuilds.
             // A domain reload resets the authored route/noise caches even when the
             // TerrainData itself remains valid.
-            var authoring = AssetDatabase.LoadAssetAtPath<EnvironmentAuthoringProfile>(
-                "Assets/Resources/Data/Presentation/EnvironmentAuthoring.asset");
-            if (authoring != null && authoring.PrimaryRoute?.worldPoints?.Length >= 2)
-                _activeValleyPath = authoring.PrimaryRoute.worldPoints;
+            _activeValleyPath = ResolveValleyPath();
             InitNoise();
             InitPolyline();
 
