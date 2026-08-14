@@ -829,16 +829,13 @@ namespace Tarsiege.EditorBuild
         }
 
         /// <summary>
-        /// HDRP/Unlit, SurfaceType Transparent, fog disabled (mandatory: the height
-        /// fog band would otherwise fully swallow anything near the horizon at
-        /// 4.5-5 km), sorted at the head of the transparent queue.
-        /// </summary>
-        /// <summary>
-        /// URP/Unlit sky element. The HDRP names this was written against (_UnlitColor,
-        /// _UnlitColorMap, _SurfaceType, _BlendMode) do not exist on URP/Unlit and fail
-        /// silently, which left every SkyRig element opaque white and blew out the night sky.
-        /// URP surface state has to be driven explicitly: _Surface, _Blend, blend factors,
-        /// ZWrite, render queue and the _ALPHAPREMULTIPLY_ON / _SURFACE_TYPE_TRANSPARENT keywords.
+        /// URP/Unlit sky element, transparent and sorted at the head of the transparent
+        /// queue. The HDRP names this was written against (_UnlitColor, _UnlitColorMap,
+        /// _SurfaceType, _BlendMode) do not exist on URP/Unlit and fail silently, which left
+        /// every SkyRig element opaque white and blew out the night sky. URP surface state
+        /// has to be authored explicitly (_Surface, _Blend, _Cull, _QueueOffset) and then
+        /// SETTLED through URP's own validation, which derives the blend factors, ZWrite,
+        /// keywords, render queue and shader-pass toggles from them.
         /// </summary>
         static void CreateUnlit(string name, string texPath, Color hdrColor, bool additive,
                                 float sortPriority, bool doubleSided = false, float alpha = 1f)
@@ -856,21 +853,31 @@ namespace Tarsiege.EditorBuild
                 else Debug.LogWarning("[Forge] " + name + ": texture missing at " + texPath);
             }
 
-            // Transparent surface, additive or alpha.
+            // Transparent surface, additive or alpha. These four are the AUTHORED inputs;
+            // everything URP derives from them is left to SetMaterialKeywords below so that
+            // each serialized field has exactly one writer.
             SafeSetFloat(mat, "_Surface", 1f);
             SafeSetFloat(mat, "_Blend", additive ? 2f : 0f);
-            SafeSetFloat(mat, "_ZWrite", 0f);
             SafeSetFloat(mat, "_Cull", doubleSided ? 0f : 2f);
-            SafeSetFloat(mat, "_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
-            SafeSetFloat(mat, "_DstBlend", additive
-                ? (float)UnityEngine.Rendering.BlendMode.One
-                : (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-            mat.SetOverrideTag("RenderType", "Transparent");
-            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-            mat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
             // sortPriority carried over as a render-queue offset (HDRP had a dedicated field).
-            mat.renderQueue =
-                (int)UnityEngine.Rendering.RenderQueue.Transparent + Mathf.RoundToInt(sortPriority);
+            // It has to travel in _QueueOffset: URP recomputes the queue as Transparent +
+            // _QueueOffset, so a bare mat.renderQueue write is silently discarded the first
+            // time anything validates the material.
+            SafeSetFloat(mat, "_QueueOffset", sortPriority);
+
+            // URP's own material validation — the same call MaterialPostprocessor makes for a
+            // newly created Unlit material (ShaderUtils.UpdateMaterial -> UnlitShader
+            // .SetMaterialKeywords). It derives _SrcBlend/_DstBlend and their alpha twins,
+            // _ZWrite, _AlphaToMask, the RenderType tag, the surface keywords, the render
+            // queue, and the DepthOnly/ShadowCaster/MotionVectors pass toggles, and mirrors
+            // _BaseMap/_BaseColor into the obsolete _MainTex/_Color aliases URP keeps for
+            // lightmapping.
+            //
+            // Without it the forge emitted a half-configured material that Unity rewrote the
+            // moment anything validated it, so a committed .mat could never survive a
+            // re-forge: sky elements still wrote depth, cast shadows and rendered into motion
+            // vectors, and the queue offset above was thrown away.
+            BaseShaderGUI.SetMaterialKeywords(mat);
 
             Forge.CreateAsset(mat, MatDir + name + ".mat");
         }
