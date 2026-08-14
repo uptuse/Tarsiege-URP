@@ -43,8 +43,6 @@ namespace Tarsiege.Networking
 
         /// <summary>How often the grant/spend instrument samples, in arrivals. ~1 s at 60 Hz.</summary>
         const int BudgetSampleArrivals = 60;
-        // Row 17 trained value. Networking-private; R9 may retain or refuse it, never tune it.
-        const uint AuthorityHeadroomTicks = 6u;
 
         double _nextCommandSendAt;
         ushort _nextCommandSequence;
@@ -66,8 +64,6 @@ namespace Tarsiege.Networking
         /// when it moves.</para>
         /// </summary>
         ClientTickEstimator _tickEstimator;
-        readonly CorrectionAuthorityProjector _authorityProjector =
-            new CorrectionAuthorityProjector();
         bool _tickSubscribed;
         int _budgetSampleCountdown;
         bool _authorityStallReported;
@@ -190,9 +186,6 @@ void Awake()
         public override void OnNetworkSpawn()
         {
             base.OnNetworkSpawn();
-            // A pooled NetworkBehaviour starts each ownership session with fresh clock evidence.
-            _authorityProjector.Reset();
-            _tickEstimator = null;
             _trace = FindAnyObjectByType<NetworkTraceRecorder>();
 
             // STOPGAP TEAM ASSIGNMENT — deliberately the smallest thing that works.
@@ -501,9 +494,6 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
                 weaponSlot);
             command = ClampMoveMagnitude(command);
 
-            // Row 17: only a fully constructed sequence+stamp becomes correction-addressable.
-            _authorityProjector.RecordSent(sequence, _commandTick);
-
             PushSendHistory(command);
 
             // D-3b row 4b — THE OWNER PREDICTS EXACTLY WHAT IT SENT. The controller is fed the
@@ -598,30 +588,26 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
 
             uint observed = unchecked((uint)manager.NetworkTickSystem.ServerTime.Tick);
 
-            uint stamp;
-            uint traceObserved = observed;
-            double traceRtt = rtt;
+            // Rows 12–14 (BUNDLE_PLAN §§19–21) ATTEMPTED AND REVERTED here. R6 proved
+            // paired convergence but raw observation jitter became stamp jitter. R7's
+            // symmetric deadband made stamps quiet but preserved wrong +2 modes. R8's
+            // one-sided ceiling eliminated those modes (H1 passed) and all correction bars
+            // passed (H3), yet future admission still failed in nine rows: NGO ServerTime's
+            // observed tick is not an absolute server authority reference. The §21 refusal
+            // restores row 11's standing path. See the frozen
+            // MULTIPLAYER_D3_OBSERVATION_CEILING_RESULT.md; D-11a/D-11b remain open defects.
+            uint stamp = _tickEstimator.EstimateSendTick(observed, rtt);
 
-            // Row 17 (BUNDLE_PLAN §24): after the first resolved correction, consume its
-            // receipt-aged, width-2-filtered sent stamp. Only fresh R9 validates trained h6.
-            if (_authorityProjector.TryProject(out uint authorityRaw, out uint authorityFed))
-            {
-                _tickEstimator.AdvanceOneTick();
-                stamp = _tickEstimator.EstimateSendTick(
-                    unchecked(authorityFed + AuthorityHeadroomTicks), 0d);
-                traceObserved = authorityRaw;
-                traceRtt = 0d;
-            }
-            else
-            {
-                // The pre-anchor standing row-11 path remains byte-for-byte in behavior.
-                stamp = _tickEstimator.EstimateSendTick(observed, rtt);
-            }
-
+            // Row 11 (BUNDLE_PLAN §18): the estimator's whole visible state at the moment a
+            // stamp is issued, stashed for the estimator_sample emission beside command_sent.
+            // R4 refuted the ship-latency mechanism and left the stamp path as the surviving
+            // candidate for the bimodal margin collapse — this is the instrument that makes it
+            // measurable per mint. Stash-then-emit rather than emit-here so the fallback
+            // (free-running counter, no estimator) emits nothing instead of a zeroed row.
             _hasMintSample = true;
-            _mintObserved = traceObserved;
-            _mintRttMs = traceRtt * 1000d;
-            _mintLead = unchecked((int)(stamp - traceObserved));
+            _mintObserved = observed;
+            _mintRttMs = rtt * 1000d;
+            _mintLead = unchecked((int)(stamp - observed));
             _mintSlew = _tickEstimator.LastSlewTicks;
             _mintSlewTotal = _tickEstimator.SlewTicksTotal;
             _mintSeeded = _tickEstimator.IsSeeded;
@@ -1489,11 +1475,6 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
                 return;
             }
 
-            // Row 17: decoded authority evidence stages only its applied sequence. The
-            // projector resolves against its bounded local sent-stamp ring.
-            _authorityProjector.TryStageCorrection(
-                message.Correction.LastAcceptedSequence);
-
             OwnerCorrectionIngress.Accept(
                 in message, SandboxSimulationSessionInstaller.PredictionController);
 
@@ -1631,8 +1612,6 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
 
         public override void OnNetworkDespawn()
         {
-            _authorityProjector.Reset();
-            _tickEstimator = null;
             UnsubscribeSendCadence();
             if (IsServer && _weapons != null) _weapons.Fired -= OnAuthoritativeWeaponFired;
             if (IsServer && _avatar != null && _avatar.health != null)

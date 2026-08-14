@@ -201,15 +201,21 @@ ring, next-mint correction activation, receipt age, row13 width-2 boundary filte
 land only as an experiment. R5/R8 are training, never validation. Fresh PlayerBuilder R9 must
 pass admitted/smooth stamps, H3, attribution, surface and tests; any failure reverts row17 alone
 without tuning. The clean <=2.0/s + bias<.3 target remains on the later cadence re-attempt.
-**ROW 17 CODE LANDED 2026-08-13** (`2b60545`, R9 next): pure 128-entry Networking projector,
-receipt activation/age, width-2 filter, paired h6, row11 pre-anchor fallback, explicit lifecycle
-reset. Focused pins 11/11; compile/console clean; editor gates green; EditMode 846 with inherited
-red set, PlayMode 95/89/6/0 SAME; protocol v10 / `c84c03cf571ad49e` / golden `44dc…` unchanged.
-Known ambient hazards: this editor accumulates state (`timeScale` 0.02 found once, reset);
-`JetpackThrowIKDriver.cs:45`'s `timeScale = 0f` is now tracked and `#if UNITY_EDITOR`-gated
-(`12a1a06`) — cleared as a player-build hazard.
-Resume from the CHARTER (R25–R27bis) + BUNDLE_PLAN + ledger. Executors: Opus; reviews:
-frontier seat. Branch `claude/hud-playtest-fixes`. Do not switch branches.
+**ROW 17 MEASURED, REFUTED, AND REVERTED 2026-08-14**
+(`MULTIPLAYER_D3_RECEIPT_AUTHORITY_RESULT.md` FROZEN; R9 27/27; Player SHA `663d9445…eccd`):
+J1 fails one of 48 rows on the absolute off-mode bar (`0.01004394 > 0.01`) although
+holds+skips max 49, delta p50 +6…+8, future/stale zero, and shutouts zero. J2 passes fully
+(att 0, soft grid 10,966, hard max 57, RHX non-absorbing). J3 independently fails:
+attribution is `residue` with 15 unexplained hard corrections. The §24 refusal executed with
+no retune: projector, h6 wiring/lifecycle, and all 13 pins removed; `NetworkPlayerOwnership.cs`
+is byte-identical to pre-row17 row 11. Post-refusal compile/console clean; surviving focused
+set 17/17; EditMode 838 with the inherited red set unchanged; live PlayMode 95/89/6/0 SAME;
+surface v10 / `c84c03cf571ad49e` / golden `44dc…` byte-identical. **Cadence remains
+ineligible.** Clean <=2.0/s and bias<.3 remain outstanding. Next action is a new reviewed
+ruling that explains the off-mode and unexplained-hard residue without fitting R9; do not code
+row 18 by implication.
+Resume from the CHARTER (R25–R27bis) + BUNDLE_PLAN §24 result + ledger. Executors: Opus;
+reviews: frontier seat. Branch `claude/hud-playtest-fixes`. Do not switch branches.
 
 ## Forbidden today
 Protocol goldens/history move only via staged user-run scripts. **v10 is FROZEN (row 10,
