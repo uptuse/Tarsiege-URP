@@ -122,6 +122,119 @@ measurement nobody has taken.
 **Poly Haven remains the source for better blade art** — CC0, and already where every terrain
 layer comes from. The current blades are still procedurally baked by `GrassForge`.
 
+---
+
+## 4.1b BUILD, DO NOT BUY — the MicroSplat replacement plan
+
+**Decision taken 2026-08-13, after re-running the MicroSplat evaluation against what actually
+shipped.** The free work in this session ate most of the case for buying it:
+
+| module | why we wanted it | status |
+|---|---|---|
+| Tessellation ($20) | flat silhouettes | **obsolete** — `TerrainSurfaceForge` displaces the real heightmap at `LayerAmplitude 62`, up to ±29 m, and it is the collider. Strictly better than a visual-only tessellation. |
+| Terrain Blending | rocks read as stickers | **mostly obsolete** — the crags are terrain now, not meshes |
+| Runtime Procedural Texturing | the 4 m alphamap smear | **value collapsed** — 2.27 M grass instances cover the ground |
+| Global Texturing | macro albedo | **partly done** — ecology map + the L2 LUT |
+| Anti-Tiling / Texture Clusters | 36 repeats of `rock_face_03` | **reduced** — heavy fog hides the far repeats; mid-range still tiles |
+
+What genuinely survived: **the 4-layer ceiling**, **Trax**, **Wetness**.
+
+Pricing check, verified on the store: MicroSplat **core is free** and does up to **32 textures in
+one pass** — but pipeline support is sold separately, so **the real floor is $20**
+(`MicroSplat - URP for Unity 6`). ⚠️ There are two SKUs, `URP for Unity 6` (tested 6000.0.23f1)
+and `URP for Unity 6.3`, and this project is on **6000.5.3f1** — neither is confirmed. Ask the
+publisher before paying; the wrong one is a compile wall, not a degraded feature.
+
+**But the port is the real cost, and it is the reason to build instead.** Porting means rewriting
+the ecology map, baked occlusion, POM and triplanar as MicroSplat extension modules — days of
+work to *lose* nothing and gain modules that are now redundant. All three remaining items are
+buildable, and the layer one is cheaper to build than to port to.
+
+### (a) 32-layer texture array — the big one, do it first
+
+**The insight that makes it FPS-neutral:** Unity's stock 4-layer terrain shader samples ALL FOUR
+layers at every pixel — 12 fetches (albedo/normal/mask ×4) — even where three weights are zero.
+So blending **the top 4 of N** from a texture array is the *same per-pixel cost* at any N. You are
+not adding work, you are choosing which four. This is exactly what MicroSplat does and there is
+nothing proprietary about it.
+
+Three pieces:
+
+1. **A forge that packs the arrays.** 15 authored `TerrainLayer` assets already exist
+   (`Assets/Settings/Layer_*.asset`) with albedo, normal, mask and tile size. Pack into
+   `Texture2DArray`s. Standard `Editor/Build/` work, GUID-stable via `Forge.CreateAsset`.
+2. **Change what `PaintSplats` EMITS, not how it decides.** Today it writes a 4-channel alphamap.
+   Instead write two RGBA maps: **layer index** (which 4 layers matter at this texel) and
+   **weight**. Every slope/curvature/province rule is untouched — only the encoding changes.
+3. **Shader change** in `TarsiegeTerrainTriplanar.shader`: sample the array by index instead of
+   `_Splat0-3`. Triplanar, POM, baked AO and the ecology map all stay.
+
+**Risks, stated honestly:**
+- Shader work in a 1,396-line file with load-bearing tuning — `_TriplanarScale` is hard-matched to
+  the 112 m rock tile, and the POM fade band is tuned against `basemapDistance 4000`. Read
+  `docs/TERRAIN_SURFACE.md` before touching either.
+- You leave Unity's Inspector terrain-painting workflow behind. Fine here — `PaintSplats`
+  generates everything — but it is one-way.
+- Texture array VRAM: 15 layers × 3 maps at full res is real. Budget it before committing.
+- `Assets/Tests/EditMode/TerrainLookTests.cs` asserts **exactly 4 terrain layers** and the
+  `Tarsiege/TerrainTriplanar` shader. It WILL go red; that is a legitimate expectation change and
+  needs a rowed reason + owner + expiry in `Tools/testledger/expected-failures.tsv` in the same
+  change, not a silent bless.
+
+**Payoff:** the 11 unused layer assets become usable — `snow_02` and `snow_field_aerial` mean a
+snow line, and across 600 m of vertical range **altitude is currently invisible from ground
+colour**. That is the single biggest readability gap left in the terrain.
+
+**Estimate: ~2 focused days.**
+
+### (b) Wetness — cheapest win remaining, half a day
+
+A shader term, not a system: **darken albedo, raise smoothness** where wet. ~20 lines.
+
+The mask already exists. `BakeEcology` computes `drainage` and `moisture`
+(`0.08 + 0.46*drainage + 0.20*valley + 0.16*province + …`) and bakes the ecology map, whose alpha
+channel already carries a signed value term. Bake wetness into a channel there and the shader
+costs **zero extra texture samples**.
+
+If hydraulic erosion is ever switched on, its flow-accumulation map is a strictly better mask than
+the `BroadConcavity` proxy — that was the whole point of emitting it.
+
+### (c) Trax / ski trails — 2–3 days, and safe by construction
+
+A **world-space persistent buffer**, not a screen effect:
+
+1. An RT (~1024²) covering a sliding window around the camera
+2. Players stamp a brush into it as they move
+3. The terrain shader samples it and shifts snow → packed/dark
+4. Fades over time
+
+**Two reasons this is safer here than it looks:**
+- **It does not violate the temporal ban.** The rejection of TAA/Lumen/TSR
+  (`SceneForge.cs:1167`) is about SCREEN-SPACE reprojection smearing under fast camera motion.
+  A world-space buffer is anchored to the terrain and does not reproject — 150 km/h does not
+  touch it.
+- **Visual-only**, so it cannot affect the ski constraint, the collider, or D-3b prediction. It
+  cannot break gameplay even when it is wrong.
+
+**The actual hard parts:** re-centring the sliding window without smearing the accumulated
+history, and stamping for ALL players rather than just the local one.
+
+**Cost: one RT + one sample in the terrain shader.**
+
+### Order and rationale
+
+1. **(b) Wetness** — half a day, no new samples, immediate visible return. Warm-up.
+2. **(a) Texture array** — the real prize, and the risky one. Plan it properly before editing the
+   shader.
+3. **(c) Trax** — most distinctive, but wants (a) landed first so there is a snow layer to carve.
+
+Total ~5 days for the entire remaining MicroSplat case, at **$0**, keeping the ecology map, baked
+occlusion, POM and triplanar intact.
+
+**The honest framing:** the real argument for buying was never features, it was *not maintaining a
+custom terrain shader*. That decision is 1,396 lines behind you and this session added several
+hundred more. Building is now the cheaper path in both directions.
+
 ### 4.2 Enemy silhouette — finish the set
 
 Already landed: team paint coverage 3.5% → 60% (17.1× separation), the two-property emissive fix,
