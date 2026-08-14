@@ -221,7 +221,16 @@ characterization/training, never validation. A zero-unresolved, parameter-free m
 may earn a separately ruled experiment and fresh R10; residue stops D-3b fitting and routes the
 remaining clock/window contract to a separately reviewed successor. No gate or h6/width2 value
 moves, and no Row 18 outcome makes D-3 behavior green.
-Resume from the CHARTER (R25–R27bis) + BUNDLE_PLAN §25 + ledger row 18. Executors: Opus;
+**ROW 18 MEASURED RESIDUE 2026-08-14**
+(`MULTIPLAYER_D3_R9_RESIDUE_RECON_RESULT.md` FROZEN; analyzer `b9ec12da…`; JSON `7dc50d5b…`):
+integrity passes and the J1 failure reproduces exactly (3,186 joins, 32 holds, 17 skips,
+`0.01004394` off-mode, +2/-2 boundaries 16/16), but 16 non-unit intervals remain causally
+unresolved. All 15 J3 hard events join; 10 position hards are exact stamp transitions and five
+velocity hards remain unresolved. Branch evidence is correctly unsupported because R9 lacks the
+Q-to-local-L* mapping; exact server fills at the hard ticks are zero. Verdict `residue`: stop R9
+mechanism fitting. No code or threshold change follows.
+Resume from the CHARTER (R25–R27bis) + frozen row 18 result. Next: author the explicit
+scope-bounded D-3b closure/route ruling; do not implement another D-3b mechanism. Executors: Opus;
 reviews: frontier seat. Branch `claude/hud-playtest-fixes`. Do not switch branches.
 
 ## Forbidden today
