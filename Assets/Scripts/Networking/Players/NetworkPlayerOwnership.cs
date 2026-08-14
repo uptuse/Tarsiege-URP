@@ -64,6 +64,9 @@ namespace Tarsiege.Networking
         /// when it moves.</para>
         /// </summary>
         ClientTickEstimator _tickEstimator;
+        LoadDriver _loadDriver;
+        readonly LoadDriverCadence _loadCadence = new LoadDriverCadence();
+
         bool _tickSubscribed;
         int _budgetSampleCountdown;
         bool _authorityStallReported;
@@ -265,6 +268,7 @@ bool simulatesMovement =
             if (_motor != null) _motor.enableRenderInterpolation = !IsServer;
 if (_motor != null) _motor.enabled = simulatesMovement;
 
+            ConfigureLoadDriver();
             SubscribeSendCadence();
 
             if (IsServer && _weapons != null) _weapons.Fired += OnAuthoritativeWeaponFired;
@@ -455,78 +459,92 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
         /// </summary>
         void SendOneCommand()
         {
-            // THE STAMP. D-1 stamped a free-running 60 Hz counter of the client's own and let the
-            // server rebase it once, never correcting afterwards. D-2 stamps an ESTIMATE OF THE
-            // SERVER'S TICK with bounded slew, so an authority-side discontinuity becomes a ramp
-            // the acceptance window absorbs instead of a step that reads as the client
-            // misbehaving. The estimator NEVER revises a stamp it has already issued
-            // (C-D2-2): this is the only call site, it runs once per send, and _sendHistory holds
-            // the values it returned, not a reference to it.
+            // THE CADENCE DECISION COMES FIRST, and it is the whole of both defects here.
+            // A duplicate observation must cost nothing, and the mint below is not free: it
+            // drives ClientTickEstimator, whose StampsIssued contract is "one per send,
+            // never revised". Deciding after minting burns a slew step on a command that
+            // will never exist, so slew_total stops equalling the sum of the slews.
+            uint driverTick = 0u;
+            if (_loadDriver != null && !TryTakeLoadDriverTick(out driverTick)) return;
+
             _commandTick = NextCommandTick();
+            ushort sequence = unchecked((ushort)(_nextCommandSequence + 1));
 
-            Vector2 move = _syntheticCommand
-                ? _syntheticMove
-                : (_input != null ? _input.Move : Vector2.zero);
-            bool space = _syntheticCommand ? _syntheticSpace : _input != null && _input.SpaceHeld;
-            bool ski = _syntheticCommand ? _syntheticSki : _input != null && _input.SkiHeld;
-            bool fire = _syntheticCommand ? _syntheticFire : _input != null && _input.FireHeld;
-            float yaw = _syntheticCommand
-                ? _syntheticYaw
-                : (_avatar != null ? _avatar.YawDegrees : transform.eulerAngles.y);
-            float pitch = _syntheticCommand
-                ? _syntheticPitch
-                : (_avatar != null ? _avatar.PitchDegrees : 0f);
+            PlayerCommand command;
+            if (_loadDriver != null)
+            {
+                if (!_loadDriver.TryBuild(
+                        driverTick, _commandTick, sequence, out command))
+                    return;
+            }
+            else
+            {
+                Vector2 move = _syntheticCommand
+                    ? _syntheticMove
+                    : (_input != null ? _input.Move : Vector2.zero);
+                bool space = _syntheticCommand
+                    ? _syntheticSpace
+                    : _input != null && _input.SpaceHeld;
+                bool ski = _syntheticCommand
+                    ? _syntheticSki
+                    : _input != null && _input.SkiHeld;
+                bool fire = _syntheticCommand
+                    ? _syntheticFire
+                    : _input != null && _input.FireHeld;
+                float yaw = _syntheticCommand
+                    ? _syntheticYaw
+                    : (_avatar != null ? _avatar.YawDegrees : transform.eulerAngles.y);
+                float pitch = _syntheticCommand
+                    ? _syntheticPitch
+                    : (_avatar != null ? _avatar.PitchDegrees : 0f);
 
-            ushort sequence = unchecked(++_nextCommandSequence);
+                command = new PlayerCommand(
+                    _commandTick,
+                    sequence,
+                    QuantizeAxis(move.x),
+                    QuantizeAxis(move.y),
+                    QuantizeYaw(yaw),
+                    QuantizePitch(pitch),
+                    (space ? CommandButton.Jet : CommandButton.None) |
+                    (ski ? CommandButton.Ski : CommandButton.None) |
+                    (fire ? CommandButton.Fire : CommandButton.None),
+                    LocalWeaponSlotIntent());
+                command = ClampMoveMagnitude(command);
+            }
 
-            // WEAPON-SWITCH INTENT, as an ABSOLUTE slot indexed from 1. The owner's local
-            // WeaponController is the record of what it has ASKED for: Cycle and SelectSlot are
-            // input GESTURES resolved locally, and the resulting absolute slot is what rides the
-            // wire. A cycle-shaped intent would be wrong three times out of four under §C2
-            // redundancy; an absolute slot is idempotent.
-            byte weaponSlot = LocalWeaponSlotIntent();
+            _nextCommandSequence = sequence;
+            SubmitBuiltCommand(in command);
+        }
 
-            var command = new PlayerCommand(
-                _commandTick,
-                sequence,
-                QuantizeAxis(move.x),
-                QuantizeAxis(move.y),
-                QuantizeYaw(yaw),
-                QuantizePitch(pitch),
-                (space ? CommandButton.Jet : CommandButton.None) |
-                (ski ? CommandButton.Ski : CommandButton.None) |
-                (fire ? CommandButton.Fire : CommandButton.None),
-                weaponSlot);
-            command = ClampMoveMagnitude(command);
+        /// <summary>
+        /// The sole post-build owner command path. Human input and E4 load input join here
+        /// after producing one already-quantized value; history, prediction, evidence and RPC
+        /// therefore cannot diverge by producer.
+        /// </summary>
+        void SubmitBuiltCommand(in PlayerCommand command)
+        {
+            if (command.Tick != _commandTick ||
+                command.Sequence != _nextCommandSequence ||
+                command.ValidateFields() != SimDiagnosticCode.None)
+                throw new System.InvalidOperationException(
+                    "The owner command builder returned a non-canonical command.");
 
             PushSendHistory(command);
 
-            // D-3b row 4b — THE OWNER PREDICTS EXACTLY WHAT IT SENT. The controller is fed the
-            // command AFTER quantization and after ClampMoveMagnitude, so the input the local
-            // motor integrates is bit-for-bit the input the server will integrate: §C15.1's "one
-            // integrator" is a claim about the same code AND the same numbers. Feeding it the
-            // pre-quantized floats would make every tick diverge by a rounding step and would
-            // charge that divergence to the network.
-            //
-            // Fed here rather than from a tick hook because THIS is the moment a sequence is
-            // minted (`_nextCommandSequence` above): the sequence is what a correction is
-            // addressed by (OQ-B12bis), so a command the history recorded but the wire never
-            // carried — or the reverse — would be an addressing key that names nothing.
-            // A send that outruns the sim clock overwrites the staged slot and is COUNTED there
-            // (OwnerPredictionController.OverwrittenStagedCommandCount); under ≤ addressing a
-            // sequence that was sent but never locally predicted resolves to the nearest earlier
-            // entry, which is ordinary rather than a fault.
             if (IsOwner && !IsServer)
                 SandboxSimulationSessionInstaller.PredictionController?.SubmitCommand(command);
 
+            bool space = command.IsHeld(CommandButton.Jet);
+            bool ski = command.IsHeld(CommandButton.Ski);
+            bool fire = command.IsHeld(CommandButton.Fire);
             _trace?.RecordEvidence("command_sent",
-                ("seq", sequence),
-                ("tick", _commandTick),
-                ("slot", weaponSlot),
+                ("seq", command.Sequence),
+                ("tick", command.Tick),
+                ("slot", command.WeaponSlot),
                 ("client_index", _syntheticClientIndex),
                 ("phase", _syntheticPhase),
-                ("move_x", move.x),
-                ("move_y", move.y),
+                ("move_x", command.MoveXUnit),
+                ("move_y", command.MoveYUnit),
                 ("space", space),
                 ("ski", ski),
                 ("fire", fire),
@@ -534,14 +552,12 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
                 ("y", transform.position.y),
                 ("z", transform.position.z));
 
-            // Row 11 (BUNDLE_PLAN §18): estimator_sample — one per mint, only when the
-            // estimator was actually consulted (the free-running fallback stamps without one).
             if (_hasMintSample)
             {
                 _hasMintSample = false;
                 _trace?.RecordEvidence("estimator_sample",
-                    ("seq", sequence),
-                    ("stamp", _commandTick),
+                    ("seq", command.Sequence),
+                    ("stamp", command.Tick),
                     ("observed", _mintObserved),
                     ("rtt_ms", _mintRttMs),
                     ("lead", _mintLead),
@@ -560,6 +576,7 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
                         _sendHistory[0], _sendHistory[1], _sendHistory[2], _sendHistory[3])
                 });
         }
+
 
         /// <summary>
         /// The tick to stamp on the command being built now.
@@ -1651,6 +1668,7 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
                 bootstrap.UnregisterAvatar(_avatar);
             if (IsServer && _avatar != null) _avatar.ClearExternalInput();
             ClearSyntheticCommand();
+            _loadDriver = null;
             LocalPlayerContext.Clear(_avatar);
             SetOwnerPresentation(false);
             base.OnNetworkDespawn();
@@ -1688,6 +1706,48 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
             foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
                 if (child.name == objectName) return child;
             return null;
+        }
+
+        void ConfigureLoadDriver()
+        {
+            if (!IsOwner || !IsClient || IsServer) return;
+
+            if (!LoadDriverConfig.TryParse(
+                    LaunchConfigProvider.Arguments,
+                    out LoadDriverConfig config,
+                    out string error))
+                throw new System.InvalidOperationException(
+                    "Invalid E4 load-driver command line: " + error);
+
+            if (!config.Enabled) return;
+            if (LaunchConfigProvider.Current.Role != LaunchRole.Client)
+                throw new System.InvalidOperationException(
+                    "The E4 load driver requires a standalone client role.");
+
+            _loadDriver = new LoadDriver(
+                new LoadProfile(), config.Seed, _nextCommandSequence);
+            _loadCadence.Reset();
+            _syntheticClientIndex = config.ClientIndex;
+            _syntheticPhase = 0;
+        }
+
+        /// <summary>
+        /// Reads the cadence clock that actually gated this call and hands it to
+        /// <see cref="LoadDriverCadence"/>. <c>_tickSubscribed</c> is in the condition on
+        /// purpose: Update's fallback arm and the NGO tick handler are mutually exclusive
+        /// (Update returns early when subscribed), so the clock that decided WHEN must be the
+        /// clock that decides WHICH TICK. Reading LocalTime while the wall clock was driving
+        /// is what made a legitimate cadence switch throw out of the send path.
+        /// </summary>
+        bool TryTakeLoadDriverTick(out uint driverTick)
+        {
+            NetworkManager manager = NetworkManager;
+            bool fromNetworkTick = _tickSubscribed &&
+                                   manager != null && manager.NetworkTickSystem != null;
+            uint observed = fromNetworkTick
+                ? unchecked((uint)manager.NetworkTickSystem.LocalTime.Tick)
+                : unchecked(_loadCadence.DriverTick + 1u);
+            return _loadCadence.TryAdvance(fromNetworkTick, observed, out driverTick);
         }
     }
 }

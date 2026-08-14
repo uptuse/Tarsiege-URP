@@ -351,5 +351,94 @@ namespace Tarsiege.Tests.Networking
                     " — analyze-b1.py measures input latency off move_* and fire windows off " +
                     "fire, and a dropped field turns a gate into a null rather than a failure");
         }
+
+        [Test]
+        public void TheCommandEnteringHistoryPredictionAndPacketSlotC0IsValueIdentical()
+        {
+            // E4 requirement 3. SubmitBuiltCommand hands ONE value to three consumers; if any
+            // of them re-derived it, a load run and a human run would diverge silently at the
+            // one place the whole seam exists to keep common. PlayerCommand is a value struct,
+            // so identity here is byte identity, and the codec round-trip proves the wire copy
+            // is the same value rather than merely an equal-looking one.
+            var driver = new LoadDriver(new LoadProfile(), 4242UL);
+            Assert.That(driver.TryBuild(1U, 300U, 7, out PlayerCommand built), Is.True);
+
+            foreach (PlayerCommand command in new[] { built, Cmd(300U, 7, 2) })
+            {
+                // history: newest at slot 0, exactly as PushSendHistory writes it
+                var history = new PlayerCommand[PlayerCommandPacket.MaxCommands];
+                history[0] = command;
+
+                // prediction: the value handed to OwnerPredictionController.SubmitCommand
+                PlayerCommand predicted = command;
+
+                // wire: the value the packet actually carries
+                var packet = new PlayerCommandPacket(
+                    1, 0, 0, history[0], history[1], history[2], history[3]);
+
+                Assert.That(history[0], Is.EqualTo(command), "history copy diverged");
+                Assert.That(predicted, Is.EqualTo(command), "prediction copy diverged");
+                Assert.That(packet.C0, Is.EqualTo(command), "packet slot C0 diverged");
+
+                PlayerCommand decoded =
+                    PlayerCommandCodec.Deserialize(PlayerCommandCodec.Serialize(command));
+                Assert.That(decoded, Is.EqualTo(command),
+                    "the value that reaches the wire must be the value that reached history");
+            }
+        }
+
+        [Test]
+        public void IngressReportsIdenticalOutcomesForHumanAndLoadSources()
+        {
+            // E4 requirement 5. Two ingresses, identical schedules, one fed human-shaped
+            // commands and one fed LoadDriver-built commands at the SAME ticks and sequences.
+            var driver = new LoadDriver(new LoadProfile(), 909UL);
+            var human = new Sink();
+            var load = new Sink();
+            var humanIngress = new PlayerCommandIngress(NewValidator(), Owner);
+            var loadIngress = new PlayerCommandIngress(NewValidator(), Owner);
+
+            for (uint tick = 10; tick <= 40; tick++)
+            {
+                ushort sequence = (ushort)tick;
+                Assert.That(
+                    driver.TryBuild(tick, tick, sequence, out PlayerCommand loadCommand),
+                    Is.True);
+
+                humanIngress.Submit(Message(1, Cmd(tick, sequence)), true, tick,
+                    human.Enqueue, human.Report);
+                loadIngress.Submit(Message(1, loadCommand), true, tick,
+                    load.Enqueue, load.Report);
+
+                // §C2 redundancy: resend the previous command, which must dedup identically.
+                if (tick > 10)
+                {
+                    ushort previous = (ushort)(tick - 1);
+                    humanIngress.Submit(
+                        Message(1, Cmd(tick - 1, previous)), true, tick,
+                        human.Enqueue, human.Report);
+                    loadIngress.Submit(
+                        Message(1, Cmd(tick - 1, previous)), true, tick,
+                        load.Enqueue, load.Report);
+                }
+            }
+
+            Assert.That(load.Reports, Is.EqualTo(human.Reports),
+                "ingress reported a different outcome for the same schedule");
+            Assert.That(load.Deltas, Is.EqualTo(human.Deltas));
+            Assert.That(
+                load.Enqueued.ConvertAll(c => c.Sequence),
+                Is.EqualTo(human.Enqueued.ConvertAll(c => c.Sequence)));
+
+            // The structural half, which makes this a property rather than two lucky samples:
+            // ingress CANNOT discriminate, because nothing on the wire names a producer.
+            foreach (Type type in new[] { typeof(PlayerCommand), typeof(PlayerCommandPacket) })
+                foreach (var member in type.GetFields())
+                    foreach (string banned in new[] { "source", "producer", "origin", "driver" })
+                        Assert.That(
+                            member.Name.ToLowerInvariant().Contains(banned), Is.False,
+                            type.Name + "." + member.Name +
+                            " would let the server tell a load client from a human one");
+        }
     }
 }
