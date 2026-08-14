@@ -64,6 +64,9 @@ These are red hypotheses to test, not permission to edit around a failure:
 - `Assets/Tests/PlayMode/Tarsiege.Tests.PlayMode.asmdef` — add only direct
   `Unity.Netcode.Runtime`; another package reference requires a compile-proven amendment
 - `.github/workflows/multiplayer.yml` — existing soak count 3 becomes the map-required 10
+- `Tools/boundary/a2/reason-codes.tsv` — add exactly one emitted `session_end` reason,
+  `session_shutdown`, because a normal terminal network shutdown is neither application quit nor
+  component disable; this is a reason-code registry row, not a trace-schema or protocol atom
 
 `NetworkSessionBridge`, `GameEvents`, `LocalPlayerContext`, `MatchAuthority`, and
 `Tools/soak-multiplayer.sh` are test consumers and remain byte-identical unless red evidence forces
@@ -129,7 +132,9 @@ If the red hypotheses reproduce, the narrow repair is:
 3. Session-local diagnostic counters and owner warning state reset exactly once per new session;
    delegate lists remain stable.
 4. Recorder end/unsubscribe/dispose is idempotent and tied to the true terminal lifecycle where a
-   writer exists. Re-enabling or double shutdown cannot duplicate subscriptions or writers.
+   writer exists. A true terminal Offline writes `session_end.reason=session_shutdown`, whose
+   registry row lands in the same change. Re-enabling or double shutdown cannot duplicate
+   subscriptions or writers.
 
 Any repair outside those mechanisms stops for a plan amendment. No threshold or sleep duration may
 be tuned from the five-cycle result.
@@ -178,3 +183,14 @@ separate-process simulation correctness, or shipping soak duration. It satisfies
 session-shell contract and unblocks the next parity ruling.
 
 **Pre-declared protocol atoms: 0.**
+
+## 8. Source-driven scope amendment — 2026-08-14, after planted red and before repair validation
+
+The planted lifecycle red proved the recorder now observes a terminal state while its component
+remains enabled. The only registered normal-end reasons were `application_quit` and
+`component_disabled`; emitting either for an in-process network shutdown would make the trace
+factually false. `session_shutdown` is therefore added to the allowed file list above and to the
+reason-code registry in the repair change. The carrier remains the existing `session_end` event,
+so its schema, required fields and status do not move. No gate, timeout, lifecycle condition,
+protocol surface or acceptance threshold changes. The reason registry/trace registry validator
+must pass before K3.
