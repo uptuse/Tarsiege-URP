@@ -38,22 +38,23 @@ namespace Tarsiege.EditorBuild
         /// It is off because the run that surfaced a visible regression — the mid-field rock
         /// ridge flattening into a bare worn-ground channel — reproduced IDENTICALLY at zero
         /// droplets. Erosion was not the cause and never was. The change came from re-running
-        /// ForgeTerrain at all: the terrain this file currently generates is not the terrain
-        /// that was on disk, because the file is mid-revert in the working tree (see the
-        /// staged TerrainMicroreliefLock deletion). Until that revert is settled, ANY forge run
-        /// here re-rolls the map, and no terrain experiment can be attributed to its own change.
+        /// ForgeTerrain at all, against a file that was then mid-revert: the terrain it
+        /// generated was not the terrain on disk, so no terrain experiment could be attributed
+        /// to its own change.
         ///
-        /// So the erosion is unproven rather than rejected, and the flow map it produces is
-        /// still the right replacement for BroadConcavity in BakeEcology. Re-enable it only
-        /// after the revert lands, against a baseline forged from the settled file.
+        /// That revert has since landed and the heightmap is pinned by TerrainLookTests, so a
+        /// re-forge is attributable again — the pin is what says whether the map moved.
+        /// The erosion is therefore unproven rather than rejected, and the flow map it produces
+        /// is still the right replacement for BroadConcavity in BakeEcology. Re-enabling it
+        /// MOVES THE HEIGHTMAP, which is the collider: it re-blesses the pin and is a gameplay
+        /// change, not a look change. Do it as its own reviewed lane, never drive-by.
         /// </summary>
         const int HydraulicDroplets = 0;
 
         /// <summary>
         /// Flow accumulation from the last <see cref="HydraulicErosion"/> run, at heightmap
         /// resolution. Static rather than threaded through PaintSplats/BakeEcology so the
-        /// erosion change stays a small, reviewable diff — the terrain forge is mid-revert in
-        /// the working tree and every extra call-site edit is another conflict surface.
+        /// erosion change stays a small, reviewable diff.
         /// Null until erosion has run; every consumer must treat null as "no flow data".
         /// </summary>
         static float[,] _flowMap;

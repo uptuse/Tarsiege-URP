@@ -101,12 +101,6 @@ namespace Tarsiege.EditorBuild
             { "ForgeGeneratedWeapons", WeaponVisualForge.Forge },
             // Procedural app icon + application identity; orphaned previously.
             { "ForgeIcons", IconForge.Run },
-            // Phrase-gated acceptance of a new texture-to-heightmap policy. Refuses
-            // unless TARSIEGE_MICRORELIEF_APPROVAL carries the approval phrase, so
-            // being reachable from a chain cannot approve anything by itself.
-            { "ApproveTerrainMicrorelief", TerrainMicroreliefGuard.ApproveFromBatch },
-            // Read-only measurement of the baked TerrainData vs the source depth maps.
-            { "TerrainReliefEvidence", TerrainReliefEvidence.Run },
             // Arg-taking audits, parameterized via env (batch has no argv per step).
             { "AuditAnimOrientation", () => AnimOrientationAudit.Run(
                 EnvOr("TARSIEGE_OUT_DIR", "Artifacts/audits"),
