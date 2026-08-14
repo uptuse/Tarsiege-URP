@@ -136,6 +136,8 @@ Material:
     - _Smoothness1: 0.5
     - _Smoothness2: 0.5
     - _Smoothness3: 0.5
+    - _TarsiegeIndexBlend: 1
+    - _TarsiegeIndexTexel: 0.0009765625
     - _TriplanarScale: 0.008928572
     - _TriplanarSharpness: 5
     - _TriplanarSlopeEnd: 0.55

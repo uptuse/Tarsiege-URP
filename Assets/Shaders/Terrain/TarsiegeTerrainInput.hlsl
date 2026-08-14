@@ -39,6 +39,8 @@ TEXTURE2D(_TarsiegeRoleIndex);          SAMPLER(sampler_TarsiegeRoleIndex);
 // asset, so an array bound that way reads back as ZEROS on load and every UV collapses to one
 // texel — the terrain renders as flat average colour with no shader error and no magenta.
 TEXTURE2D(_TarsiegeSliceTiling);        SAMPLER(sampler_TarsiegeSliceTiling);
+float _TarsiegeIndexTexel;
+float _TarsiegeIndexBlend;
 
 TEXTURE2D(_TarsiegeOcclusionMap);
 SAMPLER(sampler_TarsiegeOcclusionMap);

@@ -68,18 +68,53 @@ struct Varyings
 #if defined(_TARSIEGE_LAYER_ARRAY)
 // The four slice indices filling the four roles here. LOD 0 and point sampling are both
 // deliberate: an interpolated index is a material that does not exist.
-half4 TarsiegeRoleSlices(float2 terrainUV)
+// Cheap stable 2D hash. World-space input on purpose — a screen-space hash would crawl under
+// camera motion, and this project has no TAA to resolve it.
+float2 TarsiegeHash2(float2 p)
 {
+    float3 p3 = frac(float3(p.xyx) * float3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return frac((p3.xx + p3.yz) * p3.zy);
+}
+
+// The four slice indices filling the four roles here.
+//
+// STOCHASTIC LOOKUP, and this is what makes materials blend at all. The index map is
+// point-sampled by necessity — an interpolated index is a material that does not exist — so a
+// texel boundary is a HARD swap, and at 4 m texels that reads as sharp rectangular patches on
+// the ground and blocky steps up a mountainside. Dithering the SELECTION at bake time only
+// moves the seam; it cannot soften it.
+//
+// Jittering the lookup UV per pixel does soften it: near a boundary, neighbouring pixels land
+// in different index texels and pick different materials, so the seam becomes a fine stipple
+// that reads as a gradient at any distance. Costs a hash and no extra texture fetch, which is
+// why it is done here rather than by blending two materials per role (that would double every
+// albedo, normal and mask sample).
+//
+// The jitter fades out with the pixel footprint: once one pixel covers more than an index
+// texel the boundary is already sub-pixel, and jittering there would only add noise.
+half4 TarsiegeRoleSlices(float2 terrainUV, float3 positionWS)
+{
+    float texelUV = _TarsiegeIndexTexel;                 // 1 / index map resolution
+    float footprint = max(length(ddx(terrainUV)), length(ddy(terrainUV)));
+    float fade = saturate(1.0 - footprint / max(texelUV, 1e-6));
+
+    float2 jitter = (TarsiegeHash2(positionWS.xz * 1.4) - 0.5)
+                  * (texelUV * _TarsiegeIndexBlend * fade);
+
     return SAMPLE_TEXTURE2D_LOD(_TarsiegeRoleIndex, sampler_TarsiegeRoleIndex,
-                                terrainUV, 0) * 255.0h;
+                                terrainUV + jitter, 0) * 255.0h;
 }
 
 // World-planar UV for a slice. Cannot come from _Splat0_ST..3_ST any more: Unity writes those
 // from the four TerrainLayers, and a role can now resolve to a material with a different tile.
 float2 TarsiegeSliceUV(float3 positionWS, int slice)
 {
-    float4 t = SAMPLE_TEXTURE2D_LOD(_TarsiegeSliceTiling, sampler_TarsiegeSliceTiling,
-                                    float2((slice + 0.5) / 32.0, 0.5), 0);
+    // LOAD, not a filtered sample. This is an indexed table lookup, not a texture: point
+    // filtering already meant the sampler was doing nothing useful, and a texel fetch skips
+    // the filter unit entirely. It runs once per layer sample (12x per pixel), so the
+    // difference is not academic.
+    float4 t = LOAD_TEXTURE2D(_TarsiegeSliceTiling, int2(slice, 0));
     return positionWS.xz * t.xy + t.zw;
 }
 
@@ -96,8 +131,11 @@ float2 TarsiegeSliceUV(float3 positionWS, int slice)
 void TarsiegeSliceUVGrad(float3 positionWS, int slice,
                          out float2 uv, out float2 duvdx, out float2 duvdy)
 {
-    float4 t = SAMPLE_TEXTURE2D_LOD(_TarsiegeSliceTiling, sampler_TarsiegeSliceTiling,
-                                    float2((slice + 0.5) / 32.0, 0.5), 0);
+    // LOAD, not a filtered sample. This is an indexed table lookup, not a texture: point
+    // filtering already meant the sampler was doing nothing useful, and a texel fetch skips
+    // the filter unit entirely. It runs once per layer sample (12x per pixel), so the
+    // difference is not academic.
+    float4 t = LOAD_TEXTURE2D(_TarsiegeSliceTiling, int2(slice, 0));
     uv    = positionWS.xz * t.xy + t.zw;
     duvdx = ddx(positionWS.xz) * t.xy;
     duvdy = ddy(positionWS.xz) * t.xy;
@@ -425,7 +463,7 @@ void NormalMapMix(float2 terrainUV, float4 uvSplat01, float4 uvSplat23, inout ha
     #if defined(_NORMALMAP)
         half3 nrm = half(0.0);
 #if defined(_TARSIEGE_LAYER_ARRAY)
-        half4 nSlices = TarsiegeRoleSlices(terrainUV);
+        half4 nSlices = TarsiegeRoleSlices(terrainUV, positionWS);
         int n0 = (int)nSlices.r, n1 = (int)nSlices.g, n2 = (int)nSlices.b, n3 = (int)nSlices.a;
         nrm += splatControl.r * UnpackNormalScale(SampleSliceGrad(_TarsiegeNormalArray, sampler_TarsiegeAlbedoArray, positionWS, n0), _NormalScale0);
         nrm += splatControl.g * UnpackNormalScale(SampleSliceGrad(_TarsiegeNormalArray, sampler_TarsiegeAlbedoArray, positionWS, n1), _NormalScale1);
@@ -455,7 +493,7 @@ void SplatmapMix(float4 uvMainAndLM, float4 uvSplat01, float4 uvSplat23, inout h
     half4 diffAlbedo[4];
 
 #if defined(_TARSIEGE_LAYER_ARRAY)
-    half4 slices = TarsiegeRoleSlices(uvMainAndLM.xy);
+    half4 slices = TarsiegeRoleSlices(uvMainAndLM.xy, positionWS);
     int s0 = (int)slices.r, s1 = (int)slices.g, s2 = (int)slices.b, s3 = (int)slices.a;
     diffAlbedo[0] = SampleSliceGrad(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, positionWS, s0);
     diffAlbedo[1] = SampleSliceGrad(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, positionWS, s1);
@@ -687,7 +725,7 @@ void ComputeMasks(out half4 masks[4], half4 hasMask, Varyings IN)
 
 #ifdef _MASKMAP
 #if defined(_TARSIEGE_LAYER_ARRAY)
-    half4 mSlices = TarsiegeRoleSlices(IN.uvMainAndLM.xy);
+    half4 mSlices = TarsiegeRoleSlices(IN.uvMainAndLM.xy, IN.positionWS);
     int m0 = (int)mSlices.r, m1 = (int)mSlices.g, m2 = (int)mSlices.b, m3 = (int)mSlices.a;
     masks[0] = lerp(masks[0], SampleSliceGrad(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray, IN.positionWS, m0), hasMask.x);
     masks[1] = lerp(masks[1], SampleSliceGrad(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray, IN.positionWS, m1), hasMask.y);

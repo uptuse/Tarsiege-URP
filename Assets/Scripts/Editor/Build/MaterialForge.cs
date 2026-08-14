@@ -581,6 +581,9 @@ namespace Tarsiege.EditorBuild
             // A texture, not SetVectorArray — see TerrainLayerArrayForge.WriteTilingLut for why
             // the array form silently reads back as zeros.
             SafeSetTexture(mat, "_TarsiegeSliceTiling", tiling);
+            // The jitter width is expressed in index texels, so the shader needs the texel size.
+            SafeSetFloat(mat, "_TarsiegeIndexTexel", 1f / index.width);
+            SafeSetFloat(mat, "_TarsiegeIndexBlend", 1.0f);
 
             // ---------------------------------------------------------------------------------
             // NOT ENABLED YET — the sampling path is wired and compiles, but renders WRONG.

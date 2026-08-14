@@ -42,6 +42,11 @@ Shader "Tarsiege/TerrainTriplanar"
         [NoScaleOffset] _TarsiegeRoleIndex("Role Material Index (RGBA)", 2D) = "black" {}
         // xy = 1/tileMetres per slice, one texel per slice.
         [NoScaleOffset] _TarsiegeSliceTiling("Slice Tiling LUT", 2D) = "black" {}
+        // 1 / index-map resolution, and how many texels the per-pixel jitter may reach.
+        // The jitter is what turns a hard 4 m index boundary into a readable blend; 0 disables it
+        // and restores the blocky patches, which is the useful A/B.
+        _TarsiegeIndexTexel("Index Texel Size (1/res)", Float) = 0.0009765625
+        _TarsiegeIndexBlend("Index Blend Width (texels)", Range(0, 4)) = 1.6
 
         // R = baked occlusion, G = wetness (TerrainSurfaceForge.BakeOcclusion packs both).
         // White default keeps an unassigned map neutral for AO — note that also reads as fully
