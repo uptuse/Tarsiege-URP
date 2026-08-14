@@ -62,6 +62,18 @@ The existing classifier and wiring planted fixtures must remain green, and a pla
 case must prove exit 2. Functional-only emulated runs may still exist for their documented purpose,
 but `execution_mode=emulated` is inadmissible as K5 evidence.
 
+### Native measurement access amendment
+
+**Approved before edit.** GitHub Actions was enabled, but the repository API reported zero
+registered workflows. The default branch is `master`, while this workflow allowed pushes only to
+`main`; `workflow_dispatch` returned 404, and draft PR #1 produced no run. To expose the existing
+K5 measurement without merging, changing the default branch, or altering a gate, the workflow may
+add exactly `claude/hud-playtest-fixes` beside `main` in `on.push.branches`. No path filter, event,
+job, runner, dependency, command, iteration, duration, threshold, permission, concurrency rule, or
+artifact setting may change. Remove the temporary branch entry only after terminal K5 evidence and
+the run ID are secured and its disposition is recorded. Record both the measured commit SHA and
+cleanup SHA. The frozen result remains untouched.
+
 ## 4. Candidate authorization and refusal
 
 After the harness corrections above:
