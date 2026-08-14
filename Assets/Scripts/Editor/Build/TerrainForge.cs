@@ -1565,11 +1565,27 @@ namespace Tarsiege.EditorBuild
                 if (alt01 >= cands[i].minAlt && alt01 <= cands[i].maxAlt) total += cands[i].share;
             if (total <= 0f) return (byte)cands[0].slice;   // never leave a role unfilled
 
+            // Warp the SAMPLE POINT, not the result. A boundary that follows the cluster field's
+            // own contour reads as a smooth curve stair-stepped across 4 m texels; warping the
+            // coordinate at ~28 m makes it wander at a scale bigger than a texel, so the same
+            // point sampling reads as interlocking patches instead of a staircase.
+            float wx = x + (Fbm(x + 77f, z - 133f, 28f, _offsWarpX) * 2f - 1f) * 34f;
+            float wz = z + (Fbm(x - 211f, z + 59f, 28f, _offsWarpY) * 2f - 1f) * 34f;
+
+            // Dither ONLY enough to break the boundary, not enough to randomise the pick.
+            // This was 0.22, which is nearly four times the field's own spread — measured
+            // sigma is ~0.06 about 0.5 for this Fbm — so it swamped the signal and every texel
+            // chose independently: salt-and-pepper 4 m blocks rather than regions.
             float dither = (Hash01(Mathf.FloorToInt(x * 0.25f),
-                                   Mathf.FloorToInt(z * 0.25f), 131 + role) - 0.5f) * 0.22f;
-            float c = Mathf.Clamp01(
-                Fbm(x + 613f * (role + 1), z - 419f * (role + 1),
-                    ClusterScale[role], _offsSplat) + dither);
+                                   Mathf.FloorToInt(z * 0.25f), 131 + role) - 0.5f) * 0.03f;
+
+            // Expand the field to its USABLE range before selecting. At sigma 0.06 about 0.5 the
+            // raw value spans roughly 0.35-0.65, so mapping it straight onto cumulative weights
+            // made the first and last candidates in every role unreachable — a material could be
+            // in the palette, in the cluster, and still never appear anywhere on the map.
+            float raw = Fbm(wx + 613f * (role + 1), wz - 419f * (role + 1),
+                            ClusterScale[role], _offsSplat) + dither;
+            float c = Mathf.Clamp01((raw - 0.35f) / 0.30f);
 
             float t = c * total;
             for (int i = 0; i < cands.Length; i++)

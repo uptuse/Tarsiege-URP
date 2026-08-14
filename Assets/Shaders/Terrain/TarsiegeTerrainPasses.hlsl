@@ -82,6 +82,36 @@ float2 TarsiegeSliceUV(float3 positionWS, int slice)
                                     float2((slice + 0.5) / 32.0, 0.5), 0);
     return positionWS.xz * t.xy + t.zw;
 }
+
+// UV *and* its analytic derivatives for a slice.
+//
+// Hardware derivatives are unusable here. Two neighbouring pixels in a quad can select
+// DIFFERENT slices with different tile sizes, so the UV jumps between them and ddx/ddy spike —
+// the sampler then drops to a far mip and the ground smears along every material boundary.
+//
+// ddx(positionWS) is smooth across the quad regardless of which material each pixel picked, so
+// scaling that by this pixel's own 1/tile gives the derivative the UV *would* have had if the
+// whole quad shared this slice. That is the correct gradient for this sample, and it removes
+// the smear without softening anything real.
+void TarsiegeSliceUVGrad(float3 positionWS, int slice,
+                         out float2 uv, out float2 duvdx, out float2 duvdy)
+{
+    float4 t = SAMPLE_TEXTURE2D_LOD(_TarsiegeSliceTiling, sampler_TarsiegeSliceTiling,
+                                    float2((slice + 0.5) / 32.0, 0.5), 0);
+    uv    = positionWS.xz * t.xy + t.zw;
+    duvdx = ddx(positionWS.xz) * t.xy;
+    duvdy = ddy(positionWS.xz) * t.xy;
+}
+
+#define TARSIEGE_SAMPLE_SLICE(tex, samp, posWS, slice) \
+    SampleSliceGrad(TEXTURE2D_ARRAY_ARGS(tex, samp), posWS, slice)
+
+half4 SampleSliceGrad(TEXTURE2D_ARRAY_PARAM(tex, samp), float3 positionWS, int slice)
+{
+    float2 uv, dx, dy;
+    TarsiegeSliceUVGrad(positionWS, slice, uv, dx, dy);
+    return SAMPLE_TEXTURE2D_ARRAY_GRAD(tex, samp, uv, slice, dx, dy);
+}
 #endif
 
 half TarsiegeBakedOcclusion(float2 terrainUV)
@@ -397,10 +427,10 @@ void NormalMapMix(float2 terrainUV, float4 uvSplat01, float4 uvSplat23, inout ha
 #if defined(_TARSIEGE_LAYER_ARRAY)
         half4 nSlices = TarsiegeRoleSlices(terrainUV);
         int n0 = (int)nSlices.r, n1 = (int)nSlices.g, n2 = (int)nSlices.b, n3 = (int)nSlices.a;
-        nrm += splatControl.r * UnpackNormalScale(SAMPLE_TEXTURE2D_ARRAY(_TarsiegeNormalArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(positionWS, n0), n0), _NormalScale0);
-        nrm += splatControl.g * UnpackNormalScale(SAMPLE_TEXTURE2D_ARRAY(_TarsiegeNormalArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(positionWS, n1), n1), _NormalScale1);
-        nrm += splatControl.b * UnpackNormalScale(SAMPLE_TEXTURE2D_ARRAY(_TarsiegeNormalArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(positionWS, n2), n2), _NormalScale2);
-        nrm += splatControl.a * UnpackNormalScale(SAMPLE_TEXTURE2D_ARRAY(_TarsiegeNormalArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(positionWS, n3), n3), _NormalScale3);
+        nrm += splatControl.r * UnpackNormalScale(SampleSliceGrad(_TarsiegeNormalArray, sampler_TarsiegeAlbedoArray, positionWS, n0), _NormalScale0);
+        nrm += splatControl.g * UnpackNormalScale(SampleSliceGrad(_TarsiegeNormalArray, sampler_TarsiegeAlbedoArray, positionWS, n1), _NormalScale1);
+        nrm += splatControl.b * UnpackNormalScale(SampleSliceGrad(_TarsiegeNormalArray, sampler_TarsiegeAlbedoArray, positionWS, n2), _NormalScale2);
+        nrm += splatControl.a * UnpackNormalScale(SampleSliceGrad(_TarsiegeNormalArray, sampler_TarsiegeAlbedoArray, positionWS, n3), _NormalScale3);
 #else
         nrm += splatControl.r * UnpackNormalScale(SAMPLE_TEXTURE2D(_Normal0, sampler_Normal0, uvSplat01.xy), _NormalScale0);
         nrm += splatControl.g * UnpackNormalScale(SAMPLE_TEXTURE2D(_Normal1, sampler_Normal0, uvSplat01.zw), _NormalScale1);
@@ -427,10 +457,10 @@ void SplatmapMix(float4 uvMainAndLM, float4 uvSplat01, float4 uvSplat23, inout h
 #if defined(_TARSIEGE_LAYER_ARRAY)
     half4 slices = TarsiegeRoleSlices(uvMainAndLM.xy);
     int s0 = (int)slices.r, s1 = (int)slices.g, s2 = (int)slices.b, s3 = (int)slices.a;
-    diffAlbedo[0] = SAMPLE_TEXTURE2D_ARRAY(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(positionWS, s0), s0);
-    diffAlbedo[1] = SAMPLE_TEXTURE2D_ARRAY(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(positionWS, s1), s1);
-    diffAlbedo[2] = SAMPLE_TEXTURE2D_ARRAY(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(positionWS, s2), s2);
-    diffAlbedo[3] = SAMPLE_TEXTURE2D_ARRAY(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(positionWS, s3), s3);
+    diffAlbedo[0] = SampleSliceGrad(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, positionWS, s0);
+    diffAlbedo[1] = SampleSliceGrad(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, positionWS, s1);
+    diffAlbedo[2] = SampleSliceGrad(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, positionWS, s2);
+    diffAlbedo[3] = SampleSliceGrad(_TarsiegeAlbedoArray, sampler_TarsiegeAlbedoArray, positionWS, s3);
 #else
     diffAlbedo[0] = SAMPLE_TEXTURE2D(_Splat0, sampler_Splat0, uvSplat01.xy);
     diffAlbedo[1] = SAMPLE_TEXTURE2D(_Splat1, sampler_Splat0, uvSplat01.zw);
@@ -659,10 +689,10 @@ void ComputeMasks(out half4 masks[4], half4 hasMask, Varyings IN)
 #if defined(_TARSIEGE_LAYER_ARRAY)
     half4 mSlices = TarsiegeRoleSlices(IN.uvMainAndLM.xy);
     int m0 = (int)mSlices.r, m1 = (int)mSlices.g, m2 = (int)mSlices.b, m3 = (int)mSlices.a;
-    masks[0] = lerp(masks[0], SAMPLE_TEXTURE2D_ARRAY(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(IN.positionWS, m0), m0), hasMask.x);
-    masks[1] = lerp(masks[1], SAMPLE_TEXTURE2D_ARRAY(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(IN.positionWS, m1), m1), hasMask.y);
-    masks[2] = lerp(masks[2], SAMPLE_TEXTURE2D_ARRAY(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(IN.positionWS, m2), m2), hasMask.z);
-    masks[3] = lerp(masks[3], SAMPLE_TEXTURE2D_ARRAY(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray, TarsiegeSliceUV(IN.positionWS, m3), m3), hasMask.w);
+    masks[0] = lerp(masks[0], SampleSliceGrad(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray, IN.positionWS, m0), hasMask.x);
+    masks[1] = lerp(masks[1], SampleSliceGrad(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray, IN.positionWS, m1), hasMask.y);
+    masks[2] = lerp(masks[2], SampleSliceGrad(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray, IN.positionWS, m2), hasMask.z);
+    masks[3] = lerp(masks[3], SampleSliceGrad(_TarsiegeMaskArray, sampler_TarsiegeAlbedoArray, IN.positionWS, m3), hasMask.w);
 #else
     masks[0] = lerp(masks[0], SAMPLE_TEXTURE2D(_Mask0, sampler_Mask0, IN.uvSplat01.xy), hasMask.x);
     masks[1] = lerp(masks[1], SAMPLE_TEXTURE2D(_Mask1, sampler_Mask0, IN.uvSplat01.zw), hasMask.y);

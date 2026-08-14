@@ -302,6 +302,14 @@ namespace Tarsiege.EditorBuild
                 packed++;
             }
 
+            // ⚠ HAZARD, currently benign, recorded rather than churned: Unity's Graphics.CopyTexture
+            // docs say do NOT call Apply after CopyTexture — it can upload stale or undefined CPU
+            // data over the GPU copy — and these sources import isReadable:0, which is exactly the
+            // case the warning is about. It demonstrably produces correct arrays here (verified by
+            // capture: full detail at range, all 21 slices sampling), so it is left alone rather
+            // than "fixed" blind at the end of a long change. If arrays ever come back garbage or
+            // machine-dependent, delete this Apply first.
+            // https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Graphics.CopyTexture.html
             array.Apply(updateMipmaps: false, makeNoLongerReadable: true);
             // Measure the SAVED asset, not the local: CreateAsset copy-serializes into the
             // existing asset (to hold the GUID) and destroys the temporary, so touching `array`
