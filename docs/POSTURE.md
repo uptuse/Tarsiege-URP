@@ -1,11 +1,30 @@
 # Posture — what is live right now
 
-Last-Reviewed: 2026-08-13 (D-3b row 13 ruled + code landed — measured-width observation deadband + paired call; measurement half OPEN, blocked on editor-lease contention with the live terrain-look lane)
+Last-Reviewed: 2026-08-14 (D-3b closed / D-4 skipped; D-10 fixed on native CI evidence; E4 seam landed and tested; two CI reds fixed — see "Measured 2026-08-14" below)
 
 Hand-written and deliberately short. This is the ONLY hand-maintained volatile file in the repo:
 it answers what is active, what is forbidden today, and what comes next. It states no background,
 no rationale, and nothing already in `MULTIPLAYER_DESIGN.md`, `MULTIPLAYER_PLAN.md`, or `docs/adr/`.
 If it starts growing sections, it has become a second handoff doc — cut it back.
+
+## Measured 2026-08-14 — corrections to numbers stated below
+Three claims in the D-3b narrative below no longer reproduce; the narrative is kept as the
+historical record, and these are the current measurements.
+- **Roslyn ratchet "+20" is stale.** `boundary check` reports NO regression against the
+  144-finding baseline and 19 findings BELOW it. The jetpack/gun `Runtime/Movement/` files were
+  reclassified presentation in `boundary.json`. Re-recording the baseline is a **deny-listed**
+  blessing act, not a fix — it is not done here.
+- **"A2-003 1 / A2-005 4 inherited" is stale.** All nine A2 rules run with zero findings.
+  A2-005's last two findings were the retired `SpinfusorBE` manifest row, removed at `27d2a9ad`.
+- **The Roslyn §C9 gate had never run in CI at all** — `.gitignore`'s blanket `*.csproj` excluded
+  the hand-written analyzer project, so every run exited 2 before a rule fired. Fixed at
+  `63dcfcac`. The gate now RUNS on the committed tree and reports 10 real findings there; nine
+  clear with the uncommitted `boundary.json` roles and the `FirstPersonGunFineTunePanel.cs`
+  deletion, and the tenth (`PlayerAvatar.cs` SIM001 2 vs 1 allowed, the free-look
+  `Time.deltaTime`) is a genuine post-baseline regression owned by the camera lane.
+- **A2-009 does not exist in CI.** The rule, `feature_dod_validator.py`, its test and
+  `feature-dod.tsv` are all uncommitted, so the committed gate runs EIGHT rules. The continuation
+  result and the `strip.localonly` ledger row both assume nine.
 
 ## Active lane
 **D-3 IN FLIGHT — milestones M1–M5 LANDED AND MEASURED** (ledger:
@@ -237,6 +256,13 @@ five velocity hards, clean soft/bias gate and B2-3 envelope remain unresolved an
 separately reviewed D-3 successor capable of owning atoms. No more D-3b implementation rows.
 After closure, D-4 scope review is next; D-10 continues lane-free in parallel. Executors: Opus;
 reviews: frontier seat. Branch `claude/hud-playtest-fixes`. Do not switch branches.
+**ROW 19 CLOSED / D-4 DISPOSED 2026-08-14**
+(`MULTIPLAYER_D3B_CLOSURE_RESULT_2026-08-14.md`, `MULTIPLAYER_D4_SCOPE_RESULT.md`): D-3b
+is closed only as `activation landed, absorbing failure fixed, residual routed`; no residual
+behavior gate was promoted. D-4 is **SKIPPED with its reserved slot unspent** because C4/C5
+already shipped event-key schema v2, the stream discriminator, global ordinal allocation,
+bounded dedup/trim/reset, and commit-adapter wiring. Protocol remains v10. The protocol lane
+moves to D-6; D-5 and D-8 consume the existing C4 machinery rather than creating a second ledger.
 
 ## Forbidden today
 Protocol goldens/history move only via staged user-run scripts. **v10 is FROZEN (row 10,

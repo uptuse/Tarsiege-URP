@@ -5,7 +5,7 @@
      Sequence and gates live in docs/MULTIPLAYER_PLAN.md.
      This file is the only place volatile status is recorded. -->
 
-**Commit:** `3703618` (working tree dirty)
+**Commit:** `ea4082da` (working tree dirty)
 **Unity:** 6000.5.3f1
 
 ## Multiplayer packages
@@ -20,27 +20,27 @@
 
 ## Simulation-boundary debt (§C9)
 
-Measured by `Tools/boundary/boundary` — Roslyn over 271 files, semantic model from UnityEngine modules + Library/ScriptAssemblies. Comments, strings, doc blocks, `nameof` and shadowed identifiers are excluded, so these are references the compiler agrees exist.
+Measured by `Tools/boundary/boundary` — Roslyn over 286 files, semantic model from UnityEngine modules + Library/ScriptAssemblies. Comments, strings, doc blocks, `nameof` and shadowed identifiers are excluded, so these are references the compiler agrees exist.
 
 | Role | Files |
 |---|---:|
-| simulation | 122 |
-| presentation | 63 |
-| harness | 47 |
-| infrastructure | 37 |
-| unclassified | 2 |
+| simulation | 120 |
+| presentation | 69 |
+| harness | 51 |
+| infrastructure | 43 |
+| unclassified | 3 |
 
 | Rule | Violation | Findings | Files | Baseline |
 |---|---|---:|---:|---:|
-| `BND001` | File has no boundary classification | 2 | 2 | 0 |
-| `SIM001` | Wall-clock time in simulation | 79 | 34 | 76 |
+| `BND001` | File has no boundary classification | 3 | 3 | 0 |
+| `SIM001` | Wall-clock time in simulation | 61 | 27 | 76 |
 | `SIM002` | Unseeded randomness in simulation | 2 | 2 | 2 |
-| `SIM003` | Direct Instantiate/Destroy in simulation | 13 | 8 | 13 |
+| `SIM003` | Direct Instantiate/Destroy in simulation | 12 | 7 | 13 |
 | `SIM004` | Static GameEvents from simulation | 28 | 9 | 28 |
 | `SIM005` | Direct Physics query in simulation | 21 | 17 | 24 |
-| `SIM007` | Live input read in simulation | 6 | 3 | 1 |
+| `SIM007` | Live input read in simulation | 1 | 1 | 1 |
 
-**Above baseline by 20.** New gameplay is bypassing the boundary.
+**At or below baseline.**
 
 Track the trend, not the absolute: a rising count between two commits means new gameplay is
 bypassing the architecture faster than it is being brought inside. That rule is now enforced
