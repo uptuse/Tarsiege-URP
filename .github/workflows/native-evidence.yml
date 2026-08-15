@@ -216,6 +216,11 @@ jobs:
       - name: Probe the client
         if: inputs.mode == 'client-probe'
         run: |
+          # GitHub invokes every `run:` block as `bash -e`, so the FIRST crashing variant
+          # aborts the step and the remaining three never execute — which is exactly what
+          # happened on run 31882349588: `bare` segfaulted, exit 139, and the gdb backtrace
+          # was never collected. Here a crash IS the measurement, so -e must be off.
+          set +e
           set -uo pipefail
           sudo apt-get update -qq && sudo apt-get install -y -qq gdb xvfb >/dev/null
           root="/Users/koshy/Tarsiege-v12-inputs/${{ inputs.run_id }}"
@@ -225,6 +230,24 @@ jobs:
           secs="${{ inputs.seconds }}"
 
           note() { echo; echo "===== $1 ====="; }
+
+          # gdb runs FIRST because it is the only variant that produces something the
+          # player's own five-frame handler cannot, and the cheapest insurance against
+          # losing it to some later mishap in this step.
+          note "gdb — the backtrace the player's own handler cannot produce"
+          timeout 180 gdb -batch -nx \
+            -ex "handle SIGSEGV stop nopass" \
+            -ex run \
+            -ex "echo \n===== BACKTRACE =====\n" \
+            -ex "bt full" \
+            -ex "echo \n===== THREADS =====\n" \
+            -ex "thread apply all bt" \
+            -ex "echo \n===== SHARED LIBRARIES =====\n" \
+            -ex "info sharedlibrary" \
+            -ex "info registers" \
+            --args "$exe" -batchmode -nographics -logFile "$out/gdb-player.log" \
+            -autoQuitSeconds "$secs" 2>&1 | tee "$out/gdb.txt"
+          echo "gdb exit: $?" | tee "$out/gdb.exit"
 
           note "bare — no -role, batchmode + nographics"
           timeout 60 "$exe" -batchmode -nographics -logFile "$out/bare.log" \
@@ -243,20 +266,6 @@ jobs:
             -autoQuitSeconds "$secs"
           echo "xvfb exit: $?" | tee "$out/xvfb.exit"
 
-          note "gdb — the backtrace the player's own handler cannot produce"
-          timeout 180 gdb -batch -nx \
-            -ex "handle SIGSEGV stop nopass" \
-            -ex run \
-            -ex "echo \n===== BACKTRACE =====\n" \
-            -ex "bt full" \
-            -ex "echo \n===== THREADS =====\n" \
-            -ex "thread apply all bt" \
-            -ex "echo \n===== SHARED LIBRARIES =====\n" \
-            -ex "info sharedlibrary" \
-            -ex "info registers" \
-            --args "$exe" -batchmode -nographics -logFile "$out/gdb-player.log" \
-            -autoQuitSeconds "$secs" 2>&1 | tee "$out/gdb.txt"
-
           # Read these carefully: 0 means the player ran and quit cleanly, 139 means
           # SIGSEGV (128+11), and 124 means it was still alive when `timeout` fired —
           # which for a variant with no -role is SURVIVAL, not failure. The question this
@@ -268,6 +277,10 @@ jobs:
           for log in "$out"/*.log; do
             echo "--- $log"; tail -20 "$log" 2>/dev/null || echo "(no log)"
           done
+
+          # A probe reports; it does not judge. The crash is the finding, so the step
+          # succeeds and the reader draws the conclusion from the exit table above.
+          exit 0
 
       - name: Report the probe
         if: always() && inputs.mode == 'client-probe'
