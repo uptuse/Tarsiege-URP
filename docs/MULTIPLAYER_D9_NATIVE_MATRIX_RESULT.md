@@ -192,4 +192,127 @@ return `SAME`.
 No release receipt. No fleet record. No scale result. No bandwidth receipt. One passing probe server
 in an emulated container is **strip-and-attestation evidence only** — it is not the A/B approval
 matrix, and host-mode evidence remains inadmissible throughout.
+
+---
+
+## Appendix, 2026-08-15 — Blocker 2 is SETTLED, and the answer is "not the emulator"
+
+Blocker 2 above set its own test: *"This needs real `linux/amd64` hardware (or a hardware-virtualised
+VM) to settle. Do not claim the matrix, a receipt, or a scale result until a Linux client survives
+scene load there."* That test has now been run. **The client did not survive.**
+
+| | Linux client under QEMU TCG | Linux client, bare-metal x86-64 |
+|---|---|---|
+| Host | `linux/amd64` container on an arm64 Mac | hosted `ubuntu-24.04`, **AMD EPYC 9V74**, kernel 6.17 |
+| Invocation | `-batchmode -nographics`, no `-role` | `-batchmode -nographics`, no `-role` |
+| Netcode prefab registration | reached | reached |
+| **next** | `SIGSEGV`, exit 139, 5 frames in `PlayerMain` | **`SIGSEGV`, exit 139, 5 frames in `PlayerMain`** |
+
+Probe run `31882349588` (`mode=client-probe`). The crash is byte-identical in shape:
+`Caught fatal signal - signo:11 code:1 errno:0 addr:(nil)`, then `#1 PlayerMain(int, char**)`.
+The same crash is present in the matrix runs' own `incumbent-client.log` for `31881145475` and
+`31881381094`, inside the evidence artifacts those runs uploaded.
+
+**The emulation reading is withdrawn.** The macOS comparison in the table above remains factually
+correct and remains the reason the hypothesis was reasonable — but it varies platform, render
+backend and CPU architecture at once, which this document already flagged as "not proof". A
+same-platform, same-invocation control on real hardware is the discriminating experiment, and it
+came out the other way.
+
+### The cause: the Null graphics device
+
+Probe `31882588588` varied one thing at a time on one machine, in one run, with one binary:
+
+| variant | invocation | exit |
+|---|---|---|
+| `bare` | `-batchmode -nographics`, no `-role` | **139** (`SIGSEGV`) |
+| `role` | `-batchmode -nographics -role=client` | **139** (`SIGSEGV`) |
+| `xvfb` | `-batchmode` under Xvfb, **no** `-nographics` | **64** — clean |
+
+The surviving run is unambiguous: `Selected window backend: x11`, `Renderer: llvmpipe (LLVM
+20.1.2)`, `Mesa 25.2.8`, then the same Netcode prefab-registration lines the crashing variants
+reach, then a full `[FrameBudget]` frame loop at `dropped=0`, a clean Physics/Input shutdown and
+exit 64 — the same clean exit code the macOS control produced. Zero `fatal signal` lines.
+
+**The variable is the graphics device.** Not the CPU, not emulation, not networking. `-role` makes
+no difference in either direction.
+
+Two consequences, and they are different sizes:
+
+1. **The matrix is unblocked.** Its clients no longer pass `-nographics` and the run executes under
+   one Xvfb (one X server for the whole matrix, not `xvfb-run` per client, so every `Popen` stays
+   pointed at the real player rather than a wrapper script). `--execute` refuses on unset `DISPLAY`.
+2. **The underlying headless bug is NOT fixed and is still owed.** E5's 64-client fixture and any
+   recorded fleet need a client that survives `-nographics`; 64 software renderers is not a
+   substitute. Chasing it needs a `gdb` variant that passes Mono's GC signals through — this probe's
+   gdb run halted at startup on `SIGPWR`, so it produced a GC worker's stack rather than the
+   faulting thread's. `handle SIGPWR nostop noprint pass` and the same for `SIGXCPU`.
+
+### With clients that survive: D-7's chain completes natively, and the refusal moves again
+
+Run `31882877373` is the first native matrix execution in which clients actually connect. Case AA's
+server records the **complete D-7 chain, twice** — once per client:
+
+```
+connection_approval_accepted → client_connected → player_spawned → late_join_activated → baseline_full_sent
+```
+
+with `late_join_activated {"cid":1,"completed_tick":1167}`. Both clients then ran a real session
+against the dedicated server: 2915 server ticks, 2126 `command_accepted`, 4 `baseline_full_sent`,
+and on the clients 1386/1097 `baseline_received` with 1361/1075 `baseline_applied`, plus corrections
+and clock-phase samples throughout. **`connection_approval_accepted` and `late_join_activated` have
+now been observed on a native dedicated Linux server for the first time.** One `tick_overrun`
+(backlog 3) with `ShedNonessentialWork` — E8's ladder behaving as designed on a 2-core runner.
+
+AA then refused, deeper in, on a genuinely different predicate:
+
+```
+AA: empty visible-source set or no same-tick received/applied current full remote baseline
+```
+
+`require_full_baseline_truth` demands a `baseline_applied` with `full=true, owner=false,
+remote_writer=true` whose `tick` **equals** the `tick` of the `baseline_received` that carried it.
+What the traces actually contain:
+
+| client | full `baseline_received` | matching full `baseline_applied` | skew |
+|---|---|---|---|
+| first (truth) | tick 1582 | tick **1598** (`owner=false`, `remote_writer=true`) | **+16** |
+| first (truth) | tick 1608 | tick 1618 (`owner=true` — wrong role for this predicate) | +10 |
+| incumbent | tick 1168 | tick **1194** (`owner=true`) | +26 |
+| incumbent | tick 1608 | tick **1608** (`owner=false`, `remote_writer=true`) | **0** |
+
+The pattern is consistent and worth stating precisely: **a full baseline received at join time is
+applied at a later tick than it is stamped; a full baseline received once the client's clock has
+converged is applied on exactly its own tick.** The incumbent lives long enough to receive a second
+full — the one describing the truth client's entity when it spawns at t≈9.2 s — and that one is
+same-tick and satisfies the predicate. The truth client only ever receives its remote full at join,
+inside the convergence window, so it never produces a same-tick remote apply.
+
+**Raising `--seconds` will not fix this**, and it should not be tried as one: full baselines are sent
+on visibility events, not periodically, so a longer-lived truth client simply idles. The truth
+client's remote full arrives at join by construction.
+
+**This is left OPEN for a reviewer, deliberately not "fixed".** Whether a join-time baseline applying
+16 ticks after its stamp is correct convergence behaviour or an authority defect is an
+experiment-interpretation question against §C, and the predicate is exactly the kind of integrity
+check the posture forbids loosening. Do not relax `require_full_baseline_truth` to make AA pass.
+
+Also noticed and not fixed (unrelated, reported per contract): the `[FrameBudget]` line prints
+`gpu=n/a(Metal)` on Linux, so that backend string is hardcoded; and the client logs two invalid
+network prefabs, `Vehicle_Sparrow` and `Vehicle_R35`, each missing a `NetworkObject` component.
+Neither is implicated in the crash — the surviving xvfb run prints both and is healthy.
+
+Two consequences for how the earlier refusals should be read:
+
+- **`content_hash_mismatch` was never observed.** It occurs in run `31881381094`'s log only as the
+  `expect_first` field of the four-case plan, which `--execute` echoes before running anything. The
+  run refused at case AA, so AB/BA never executed. No rejection path has yet been exercised natively.
+- **D-7 was never exercised.** The AA server emitted `session_start → candidate_bind →
+  server_started`, then 3079 ticks alone and `session_end`. No `connection_approval_accepted`, no
+  client. `late_join_activated` is absent because there was nothing to admit.
+
+The harness contributed to the misreading and is fixed: `wait_for_event_count` watched only the
+server process, so a client that died in the first seconds surfaced, a full timeout later, as
+"timed out waiting for `late_join_activated`". It now watches the client processes and refuses by
+the true cause with the signal named.
 </content>

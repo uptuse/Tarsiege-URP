@@ -129,12 +129,15 @@ refuses Darwin, Windows, ARM64, and other architectures even if the ELF files ex
 
 ### Where `--execute` can actually run
 
-`linux/amd64` is a real constraint, not a formality. On an Apple Silicon Mac, Docker's
-`linux/amd64` is QEMU TCG — every instruction interpreted — and the Linux client
-segfaults there during scene load **with no `-role` argument at all**, while a macOS
-player from the same tree runs a full frame loop and exits clean. That comparison is in
-`docs/MULTIPLAYER_D9_NATIVE_MATRIX_RESULT.md`. It reads as an emulation artifact and is
-not proven to be one.
+`linux/amd64` is a real constraint, not a formality: `--execute` refuses anything else.
+
+Separately — and do not conflate the two — **the Linux client segfaults during scene load
+with no `-role` argument at all, on real bare-metal x86-64 as well as under QEMU TCG**
+(probe run `31882349588`). It was briefly recorded as an emulation artifact because a
+macOS player from the same tree runs a full frame loop and exits clean; that reading is
+withdrawn, since macOS varies platform, render backend and architecture at once. The
+settlement is the appendix in `docs/MULTIPLAYER_D9_NATIVE_MATRIX_RESULT.md`. **Every
+matrix case needs a surviving client, so this blocks execution regardless of host.**
 
 `.github/workflows/native-evidence.yml` is the settled answer: a manually dispatched
 `ubuntu-24.04` job on genuine x86-64. It executes the matrix and nothing else — Unity MCP

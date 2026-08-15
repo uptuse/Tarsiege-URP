@@ -1,5 +1,36 @@
 # Handoff — 2026-08-15, native Linux evidence
 
+> **CORRECTED LATER THE SAME DAY — read this box before the findings below.** Two of the three
+> findings were wrong, and both were wrong in the same way: a conclusion drawn without reading the
+> run's own evidence artifact.
+>
+> 1. **The client crash is NOT an emulation artifact — it is the Null graphics device.** One
+>    binary, one bare-metal AMD EPYC machine, one run (probe `31882588588`): `-nographics` exits
+>    **139 with `-role` and 139 without**; the same client under Xvfb runs a full frame loop and
+>    exits **64**. Finding 1 below is withdrawn. The matrix clients now run with a real GL context,
+>    which unblocks the matrix — but the headless bug itself is still open, and E5's 64-client
+>    fixture will need it fixed rather than worked around.
+> 2. **`late_join_activated` was absent because no client ever connected — and D-7 is now PROVEN.**
+>    The AA server emitted `server_started` then 3079 clean ticks alone, with no
+>    `connection_approval_accepted`. Finding 3's handoff to D-7 is withdrawn. With surviving clients
+>    (run `31882877373`) the whole chain appears twice, natively, for the first time.
+> 3. **`content_hash_mismatch` was never observed.** It appears in the run log only as the
+>    `expect_first` field of the echoed case plan. The run refused at case AA; AB/BA never ran.
+>
+> The harness that produced the misleading refusal is fixed: `wait_for_event_count` watched only the
+> server, so a dead client read as a missing server event. It now watches the clients and names the
+> signal.
+>
+> **Where the lane actually stands: the refusal is three causes deeper.** AA now refuses on
+> `empty visible-source set or no same-tick received/applied current full remote baseline`. A full
+> baseline received at join applies ~10–26 ticks after its stamp; one received after clock
+> convergence applies same-tick. The truth client only ever receives a remote full at join.
+> **Do not raise `--seconds` and do not loosen the predicate** — full baselines are sent on
+> visibility events, and that predicate is a posture-protected integrity check. It is an
+> experiment-interpretation call for a reviewer. Detail and the tick table are in
+> `MULTIPLAYER_D9_NATIVE_MATRIX_RESULT.md`; current state is `docs/POSTURE.md`. The findings below
+> are kept unedited for provenance.
+
 Written at the end of an Opus session that ran out of weekly budget. **Read `docs/POSTURE.md`
 first; this file only says what moved today and what the next agent should pick up.** Fable is
 expected to take this next and choose its own high-impact focus — so this states findings and open

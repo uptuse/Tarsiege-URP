@@ -1,7 +1,7 @@
 # Posture — what is live right now
 
-Last-Reviewed: 2026-08-14 (v12 finalized; all four A/B targets built and the A/B/A cycle closed;
-the matrix RAN and correctly REFUSED — one blocker fixed, one open on the Linux client)
+Last-Reviewed: 2026-08-15 (the Linux-client crash is the NULL GRAPHICS DEVICE, not the emulator and
+not D-7 — matrix clients now run under Xvfb; D-7 was never exercised because no client connected)
 
 Hand-written and deliberately short. This is the ONLY hand-maintained volatile file in the repo:
 it answers what is active, what is forbidden today, and what comes next. It states no background,
@@ -65,17 +65,21 @@ Heavy cycle closed on all three equalities (`verify-cycle: pass`), and container
   `ResolveLaunchExecutable` now uses `argv[0]` → `"<exe>_Data"` sibling → `/proc/self/exe`,
   fail-closed, pinned by a regression test. A probe server from the fixed tree emits `candidate_bind`
   with family A's exact hash and payload, then `server_started`, 1163 ticks, exit 0.
-- **Blocker 2 — CLOSED, it was the emulator.** On a real x86-64 GitHub runner the Linux client loads,
-  connects and runs; there is no `SIGSEGV`. The crash exists only under Docker's QEMU TCG on Apple
-  Silicon. **Do not chase a headless-client crash — it does not exist off TCG.** Superseded text
-  follows for provenance: the client segfaults during scene load **with no `-role` at all**, so
-  it is neither networking nor this change. A macOS player from the same tree, same headless
-  invocation, is identical in the log up to the Netcode prefab lines and then runs a full frame loop
-  and shuts down clean — so this reads as a `QEMU TCG` emulation artifact, not a client regression,
-  but the render backends differ and that is not proof. **Needs real linux/amd64 hardware.**
-  Until then **every native lane needing a Linux client is blocked here**: the matrix, the E1/E2
-  bandwidth receipt, quiet/traversal captures, and E7's relevance run. **That blocker now has a
-  home, and it is VERIFIED:** `.github/workflows/native-evidence.yml`, a dispatch-only
+- **Blocker 2 — DIAGNOSED 2026-08-15. It is the Null graphics device, and it was never the
+  emulator.** Probe `31882588588` ran one binary on one bare-metal AMD EPYC machine in one run:
+  `-batchmode -nographics` exits **139 with `-role` and 139 without it**; the same client under
+  Xvfb with Mesa llvmpipe runs a full frame loop at `dropped=0`, shuts down cleanly and exits
+  **64**. The variable is the graphics device — not the CPU, not emulation, not networking. The
+  crash point is identical to the QEMU one: after Netcode prefab registration,
+  `signo:11 code:1 addr:(nil)`, five frames in `PlayerMain`. The earlier closure rested on a macOS
+  control that varies platform, render backend and architecture at once; that reading is withdrawn.
+  **Unblocked for the matrix:** the matrix clients no longer pass `-nographics` and the run happens
+  under one Xvfb; `--execute` refuses on unset `DISPLAY`. **NOT fixed, and still owed:** the client's
+  actual headless bug. E5's 64-client fixture and any recorded fleet need a real headless client —
+  64 llvmpipe renderers is not that. `mode=client-probe` is the lane for chasing it; a `gdb` run
+  must pass Mono's GC signals through (`handle SIGPWR nostop noprint pass`, likewise `SIGXCPU`) or
+  it halts at startup, as `31882588588` did.
+  **The execution host is real and VERIFIED:** `.github/workflows/native-evidence.yml`, a dispatch-only
   `ubuntu-24.04` job on genuine x86-64. Registered on `master` (the default branch is what raises
   `workflow_dispatch`); real runs dispatch with `--ref` so they execute against this branch's
   tooling. Plumbing run `31879527619` passed in 62 s: `uname -m` = **x86_64**, runner suite 18/18,
@@ -87,12 +91,29 @@ Heavy cycle closed on all three equalities (`verify-cycle: pass`), and container
 
   **Rebuilt and shipped.** Run `v12-5f172291-20260815t103247z` — four unique build GUIDs, cycle
   `130→131→130` pass — is uploaded to release `matrix-v12-5f172291-20260815t103247z`. On the runner
-  it now clears download, expand, dependency audit and **preflight `matrix-ready`**, reaches
-  `content_hash_mismatch` (the AB/BA rejection cases working) and refuses at
-  **`timed out waiting for late_join_activated count 1`** — D-7's admission event. **The window is ruled out:** runs `31881145475`
-  (12 s) and `31881381094` (30 s) refused with the identical message, so the event is absent rather
-  than late, and the cause is **D-7**. Its server chain `connection_approval_accepted → baseline_full_sent →
-  player_spawned → late_join_activated` has never been observed complete natively.
+  it clears download, expand, dependency audit and **preflight `matrix-ready`**, then refuses at
+  **`timed out waiting for late_join_activated count 1`**.
+
+  **D-7 IS NOT THE CAUSE — that reading is withdrawn, and D-7 is now positively PROVEN.** Reading
+  the refused run's own artifact settled it: the server emitted `session_start → candidate_bind →
+  server_started`, then **3079 clean ticks alone** and `session_end`, with no
+  `connection_approval_accepted`, because the incumbent client had segfaulted ~3 s in. Nothing in
+  that run tested D-7. With clients that survive (`31882877373`) the full chain
+  `connection_approval_accepted → client_connected → player_spawned → late_join_activated →
+  baseline_full_sent` appears **twice**, natively, for the first time.
+
+  **The live refusal is now `AA: empty visible-source set or no same-tick received/applied current
+  full remote baseline`** — three causes deeper than where the day started. Characterised in the
+  result doc: a full baseline received at join applies ~10–26 ticks after its stamp, while one
+  received after clock convergence applies same-tick. The truth client only ever gets a remote full
+  at join, so it never satisfies the predicate. **Do not raise `--seconds` (fulls are sent on
+  visibility events, not periodically) and do not loosen the predicate** — this is an
+  experiment-interpretation question for a reviewer against §C.
+  Two further corrections to the same reading: `content_hash_mismatch` was **never observed** — it
+  appears in the run log only as the `expect_first` field of the echoed case plan, and the run
+  refused at case AA, so AB/BA never executed. And the refusal named D-7's event only because
+  `wait_for_event_count` watched the server process alone; it now watches the clients and refuses by
+  the corpse, with the signal named (`Tools/session/v12-native-matrix.py`, 21/21, planted red).
   Full handoff: `HANDOFF_2026-08-15_LINUX_EVIDENCE.md`.
 
 Run `v12-dd180cfd-20260815t004052z` is **VOID as matrix input** — all four targets predate the fix,
@@ -124,8 +145,8 @@ and it must not be "fixed" by relaxing that gate's cleanliness check. Detail:
 | D-4 | **SKIPPED, slot unspent** — C4/C5 already shipped its machinery (`MULTIPLAYER_D4_SCOPE_RESULT.md`) |
 | D-5 | exact source-census/scope record exists; production merge/cancel wiring remains open |
 | D-6 | v11 baseline/state-channel transaction is live: bounded full/delta/recovery/ack machinery and production transport are landed |
-| D-9 | v12 content approval and canonical manifest are live. Four targets built + A/B/A cycle closed; matrix ran and REFUSED. Server attestation blocker fixed; native AA/AB/BA/BB evidence remains OPEN behind the Linux-client segfault |
-| D-7 | fixed-capacity tick-deadlined late-join admission is wired; its native release proof remains blocked on D-9's matrix |
+| D-9 | v12 content approval and canonical manifest are live. Four targets built + A/B/A cycle closed; matrix ran and REFUSED at case AA. Server attestation blocker fixed and proven native; native AA/AB/BA/BB evidence remains OPEN behind the Linux-client segfault, which is **native, not emulation** |
+| D-7 | **its chain is now PROVEN NATIVE.** Run `31882877373` case AA records `connection_approval_accepted → client_connected → player_spawned → late_join_activated → baseline_full_sent` twice on a dedicated Linux server, `completed_tick 1167`. The earlier suspicion of D-7 was an artifact of a crashed client and is withdrawn |
 | D-8 | generation-aware final-state → committed-effects → despawn ordering policy + tests. **Production wiring is further along than this table said:** `LifecycleCommittedEffectsSystem` (id 35) is live in the authoritative schedule at stage 11 order 1, between `CommitAdapterSystem` and `DespawnExecutionSystem`, and is now pinned. `DespawnOrderingViolation` still has no emitter, so the rest of the wiring is OPEN |
 | D-10 | landed on native CI evidence |
 | E1/E2 | v12 registry/goldens are finalized; decoder/capture tooling plus quiet/traversal runtime selectors are landed. No native bandwidth receipt exists; traversal still lacks the live NGO framing/type map |
@@ -179,7 +200,7 @@ update did not take or call Unity.
 | Finalized-v12 server | BuildReport `760927c4d80a490ebd2d129153981703` succeeded; managed/payload-root/ELF/launch receipts green |
 | `gate_ledger.py` | every rule ran and passed; 70 gates, 21 blocked; ship audit remains non-pass with 23 local + 7 external gaps |
 | EditMode / PlayMode full | 1007 (967/**39**/1) and 118 (111/**7**/0); both reddiff **SAME** after **IMPROVED**. Six of the seven reds inherited from `453ea06c` are retired by making the decisions their pins were waiting for (D-7 `LateJoinNotReady` leaves `DeclaredUnmapped`; E8/D-6 authority members + literals reviewed against §C11; D-8's `LifecycleCommittedEffectsSystem` pinned at stage 11 order 1). Only production code was read, none changed |
-| Native D-9 / scale evidence | **RUN ONCE, REFUSED:** no A/B matrix pass, no recorded fleet, no quiet/traversal receipt; traversal type map absent. Server `candidate_bind` now proven native; client blocked |
+| Native D-9 / scale evidence | **RUN, REFUSED AT CASE AA — but three refusal causes deep now.** No A/B matrix pass, no recorded fleet, no quiet/traversal receipt; traversal type map absent. Proven native so far: `candidate_bind`, a full two-client session (2915 server ticks, 2126 `command_accepted`), and D-7's complete admission chain. Open refusal is the same-tick full-remote-baseline predicate (`31882877373`) |
 
 Local host-mode editor evidence is developer convenience, never evidence for server-authority,
 latency or scale claims.

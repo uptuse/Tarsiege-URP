@@ -5,10 +5,13 @@
 This project's evidence contract says every authority, latency and scale claim must come from a
 dedicated server with remote clients (§C11, `MULTIPLAYER_DESIGN.md`), and the dedicated server is
 **Linux x86-64**. The developer machine is an Apple Silicon Mac. It can *build* Linux players
-perfectly well; it cannot *be* one. Docker's `linux/amd64` there is QEMU TCG — pure software
-interpretation — and the Linux client segfaults during scene load under it while a macOS player
-from the same tree runs clean (`docs/MULTIPLAYER_D9_NATIVE_MATRIX_RESULT.md`). That is the whole
-reason this directory exists.
+perfectly well; it cannot *be* one. That is the whole reason this directory exists.
+
+⚠ **The Linux client segfaults during scene load on real x86-64 too** — bare metal, no QEMU, with
+no `-role` argument at all (probe run `31882349588`; appendix in
+`docs/MULTIPLAYER_D9_NATIVE_MATRIX_RESULT.md`). This was briefly recorded as an emulation artifact
+on the strength of a clean macOS run; that reading is withdrawn, because macOS varies platform,
+render backend and architecture at once. **Do not re-close it without a same-platform control.**
 
 ## The division of labour — do not blur it
 
