@@ -23,16 +23,22 @@ name: Native Linux evidence (D-9 matrix)
 on:
   workflow_dispatch:
     inputs:
-      release_tag:
-        description: "Release tag holding the sealed input bundle"
+      mode:
+        description: "plumbing = prove the environment in ~1 minute, no bundle. full = run the matrix."
         required: true
+        type: choice
+        default: plumbing
+        options: [plumbing, full]
+      release_tag:
+        description: "Release tag holding the sealed input bundle (full mode only)"
+        required: false
       asset:
         description: "Bundle asset name (.tar or .tar.zst) on that release"
-        required: true
+        required: false
         default: "v12-matrix-inputs.tar"
       run_id:
         description: "Run id — must match the sealed bundle's directory name"
-        required: true
+        required: false
       port_base:
         description: "First of four consecutive free ports"
         required: false
@@ -80,7 +86,34 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" /Users/koshy/Tarsiege-v12-inputs /Users/koshy/Tarsiege-v12-results
           ls -la /Users/koshy
 
+      # PLUMBING MODE. Everything that can fail for a reason unrelated to the thing being
+      # measured — a missing rg, an unresolvable absolute path, a python that cannot import
+      # the runner, an architecture that is not what we came here for — fails HERE, in about
+      # a minute, instead of after a multi-gigabyte download. The first real run should not
+      # also be the first test of the harness.
+      - name: Plumbing self-test
+        run: |
+          set -euo pipefail
+          echo "arch: $(uname -m)  (must be x86_64 — the whole point of this runner)"
+          test "$(uname -m)" = "x86_64" || { echo "::error::not x86_64"; exit 1; }
+          command -v rg >/dev/null || { echo "::error::ripgrep missing"; exit 1; }
+          test -L /Users/koshy/Tarsiege-URP || { echo "::error::checkout symlink missing"; exit 1; }
+          test -f /Users/koshy/Tarsiege-URP/Tools/session/v12-native-matrix.py \
+            || { echo "::error::matrix runner not reachable through the symlink"; exit 1; }
+          python3 -m unittest Tools.session.test_v12_native_matrix -v 2>&1 | tail -3
+          RG=/Users/koshy/Tarsiege-URP/Tools/session/rg-shim.sh \
+            Tools/check-simulation-boundary.sh --root /Users/koshy/Tarsiege-URP --print-fingerprint
+          echo "PLUMBING OK — this runner can host a real matrix execution."
+
+      - name: Require a bundle for full mode
+        if: inputs.mode == 'full'
+        run: |
+          set -euo pipefail
+          test -n "${{ inputs.release_tag }}" || { echo "::error::release_tag required in full mode"; exit 1; }
+          test -n "${{ inputs.run_id }}" || { echo "::error::run_id required in full mode"; exit 1; }
+
       - name: Download the sealed input bundle
+        if: inputs.mode == 'full'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -94,6 +127,7 @@ jobs:
       # The bundle must expand to the SAME directory name it was sealed under, because
       # every path inside matrix-builds.json is absolute and names that run id.
       - name: Expand into the sealed run root
+        if: inputs.mode == 'full'
         run: |
           set -euo pipefail
           bundle="/tmp/bundle/${{ inputs.asset }}"
@@ -110,6 +144,7 @@ jobs:
       # multiplayer.yml audits this the same way; a missing .so here would otherwise
       # surface as an unexplained non-zero exit inside a matrix case.
       - name: Dependency audit
+        if: inputs.mode == 'full'
         run: |
           set -euo pipefail
           root="/Users/koshy/Tarsiege-v12-inputs/${{ inputs.run_id }}"
@@ -121,6 +156,7 @@ jobs:
       # exact four-case plan WITHOUT starting a process or creating output. If this
       # refuses, --execute would refuse for the same reason and cost ten more minutes.
       - name: Matrix preflight
+        if: inputs.mode == 'full'
         run: |
           set -euo pipefail
           python3 Tools/session/v12-native-matrix.py \
@@ -133,6 +169,7 @@ jobs:
       # --execute refuses Darwin, Windows and ARM64 even when the ELF files are present.
       # On this runner it finally gets the CPU it has been asking for.
       - name: Execute AA/AB/BA/BB
+        if: inputs.mode == 'full'
         run: |
           set -euo pipefail
           python3 Tools/session/v12-native-matrix.py \
@@ -144,7 +181,7 @@ jobs:
       # repo on the Free plan has only 500 MB of Actions storage and this is a means to
       # an end, not an archive. Download and file anything worth keeping.
       - name: Upload matrix evidence
-        if: always()
+        if: always() && inputs.mode == 'full'
         uses: actions/upload-artifact@v4
         with:
           name: d9-native-matrix-${{ inputs.run_id }}
@@ -156,7 +193,7 @@ jobs:
       # of it — "process exited before server_started count 1: -6" is what named the
       # Process.MainModule bug. Surface it without having to open the log.
       - name: Report
-        if: always()
+        if: always() && inputs.mode == 'full'
         run: |
           {
             echo "## D-9 native matrix — ${{ inputs.run_id }}"
