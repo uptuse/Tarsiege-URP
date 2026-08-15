@@ -352,19 +352,17 @@ jobs:
       # --execute refuses Darwin, Windows and ARM64 even when the ELF files are present.
       # On this runner it finally gets the CPU it has been asking for.
       #
-      # THE WHOLE MATRIX RUNS UNDER ONE Xvfb, and that is not cosmetic. The clients no
-      # longer pass -nographics because the Null graphics device segfaults the Linux
-      # player during scene load on this very hardware (probe 31882588588). One X server
-      # for the whole run — rather than xvfb-run per client — keeps every Popen pointed
-      # at the real player process, so poll() and terminate() mean what the runner thinks
-      # they mean instead of tracking a wrapper script. --execute refuses if DISPLAY is
-      # unset rather than silently falling back to the configuration that crashes.
+      # NO X SERVER, and every process stays headless. The Linux player's startup crash is
+      # not caused by -nographics — it is caused by having no NAMED window backend, which
+      # it then strcasecmps (probe 31895796527, gdb: __strcasecmp_l_avx2 under PlayerMain).
+      # The runner sets SDL_VIDEODRIVER=dummy for its client processes, so they report
+      # "Selected window backend: dummy", keep "Forcing GfxDevice: Null", render nothing,
+      # and survive. An earlier revision ran the whole matrix under Xvfb; that also worked
+      # but paid for a real llvmpipe context per client, which cannot scale to E5's fleet.
       - name: Execute AA/AB/BA/BB
         if: inputs.mode == 'full'
         run: |
           set -euo pipefail
-          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb >/dev/null
-          xvfb-run -a --server-args="-screen 0 640x480x24" \
           python3 Tools/session/v12-native-matrix.py \
             --manifest "/Users/koshy/Tarsiege-v12-inputs/${{ inputs.run_id }}/matrix-builds.json" \
             --out "/Users/koshy/Tarsiege-v12-results/${{ inputs.run_id }}" \

@@ -598,31 +598,28 @@ class NativeMatrixTests(unittest.TestCase):
         with self.assertRaisesRegex(matrix.Refusal, "baseline_rejected"):
             matrix.require_full_baseline_truth(rejected, "AA")
 
-    def test_clients_never_run_headless_but_the_server_still_does(self) -> None:
-        """-nographics segfaults the Linux client; the dedicated server is unaffected.
+    def test_every_process_runs_headless(self) -> None:
+        """-nographics is correct for all three roles and must stay.
 
-        Probe run 31882588588, one machine, one binary: -nographics exited 139 both with
-        and without -role, while the same client under Xvfb ran a full frame loop and
-        exited 64. If this ever flips back, every matrix case refuses before activation.
+        The Linux player's startup crash is not caused by -nographics; it is caused by no
+        NAMED window backend (probe 31895796527: SDL_VIDEODRIVER=dummy exits 64 WITH
+        -nographics, while an unnamed backend exits 139). Dropping -nographics would make
+        every client render for no reason and would not scale to a 64-client fleet.
         """
         plan = self._plan("AB")
-        for label in ("incumbent", "first"):
-            self.assertNotIn("-nographics", plan[label], f"{label} must not run headless")
+        for label in ("incumbent", "first", "server"):
+            self.assertIn("-nographics", plan[label], f"{label} must run headless")
             self.assertIn("-batchmode", plan[label])
-            self.assertIn("-role=client", plan[label])
-        self.assertIn("-nographics", plan["server"])
 
-    def test_execute_refuses_without_a_display(self) -> None:
-        previous = os.environ.pop("DISPLAY", None)
-        try:
-            with self.assertRaisesRegex(matrix.Refusal, "DISPLAY"):
-                matrix.require_display()
-            os.environ["DISPLAY"] = ":99"
-            matrix.require_display()
-        finally:
-            os.environ.pop("DISPLAY", None)
-            if previous is not None:
-                os.environ["DISPLAY"] = previous
+    def test_clients_are_given_a_named_window_backend(self) -> None:
+        """Without this the Linux client strcasecmps a null backend name and dies."""
+        environment = matrix.client_environment()
+        self.assertEqual(environment["SDL_VIDEODRIVER"], "dummy")
+        self.assertEqual(matrix.HEADLESS_VIDEO_DRIVER, "dummy")
+        # it must EXTEND the ambient environment, not replace it — the players still need
+        # HOME, PATH and the loader variables to start at all
+        for key in os.environ:
+            self.assertIn(key, environment, f"{key} was dropped from the client environment")
 
     def test_describe_exit_names_the_signal_that_killed_a_player(self) -> None:
         self.assertEqual(matrix.describe_exit(0), "0")

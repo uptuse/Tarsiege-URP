@@ -58,22 +58,29 @@ def require_linux_amd64_host() -> None:
         raise Refusal("native matrix execution requires a linux/amd64 host")
 
 
-def require_display() -> None:
-    """Refuse to execute without an X display for the clients to render into.
+HEADLESS_VIDEO_DRIVER = "dummy"
 
-    The clients deliberately do not pass -nographics: the Null graphics device kills the
-    Linux player during scene load. Without DISPLAY the players would fall back to exactly
-    the configuration that crashes, and every case would refuse for a reason that has
-    nothing to do with content approval. Fail here instead, where the message is useful.
+
+def client_environment() -> dict[str, str]:
+    """The environment a Linux client must have to survive its own startup.
+
+    Unity 6000.5.3f1's Linux player crashes during startup when no window backend is
+    selected: it calls strcasecmp on the backend name it did not get. gdb puts the fault at
+    `__strcasecmp_l_avx2` directly under `PlayerMain` inside UnityPlayer.so, and one log
+    line tracks it exactly across every probe variant of runs 31895559409/31895796527 —
+
+        "Selected window backend: (null)"   bare / -role / SDL_VIDEODRIVER=offscreen -> 139
+        "Selected window backend: dummy"    SDL_VIDEODRIVER=dummy                    ->  64
+        "Selected window backend: x11"      under Xvfb                               ->  64
+
+    Naming ANY backend avoids it. `dummy` is the one to name: it needs no display server,
+    and it leaves `-nographics` in force, so the client still reports `Forcing GfxDevice:
+    Null` and renders nothing. Xvfb also worked but paid for a real llvmpipe context per
+    client, which does not scale to E5's 64-client fleet.
+
+    This is an engine defect, not a project one — no project C# reaches that code path.
     """
-    if not os.environ.get("DISPLAY"):
-        raise Refusal(
-            "native matrix execution requires DISPLAY: the clients render into a real GL "
-            "context because -nographics segfaults the Linux player during scene load. "
-            "Run the matrix under an X server, e.g. "
-            "xvfb-run -a --server-args='-screen 0 640x480x24' python3 "
-            "Tools/session/v12-native-matrix.py ... --execute"
-        )
+    return {**os.environ, "SDL_VIDEODRIVER": HEADLESS_VIDEO_DRIVER}
 
 
 def sha256_file(path: Path) -> str:
@@ -574,18 +581,15 @@ def commands(
     case_out = out / case["case_id"]
 
     def client(label: str, family: str, lifetime: int) -> list[str]:
-        # NO -nographics, and that is load-bearing. Under the Null graphics device the
-        # Linux client segfaults during scene load on real bare-metal x86-64 — with or
-        # without -role — five frames deep in PlayerMain, so no case can ever reach an
-        # activation. The same binary on the same machine given a real GL context runs a
-        # full frame loop and exits clean (probe run 31882588588: nographics 139/139,
-        # xvfb 64). The caller supplies that context by running the matrix under an X
-        # server; require_display() below refuses if it did not. The SERVER keeps
-        # -nographics: it is a dedicated-server subtarget with no graphics at all and it
-        # already runs clean for thousands of ticks.
+        # -nographics is correct and stays. What the Linux player cannot survive is having
+        # no NAMED window backend, which is a different thing: it strcasecmps the backend
+        # name it did not get. client_environment() names `dummy`, so the client is fully
+        # headless (Forcing GfxDevice: Null, no display server, nothing rendered) AND does
+        # not crash. Every client Popen must use that environment.
         return [
             builds[family]["client"]["path"],
             "-batchmode",
+            "-nographics",
             "-role=client",
             "-address=127.0.0.1",
             f"-port={port}",
@@ -1046,7 +1050,7 @@ def execute_case(plan: dict[str, Any], seconds: int) -> dict[str, Any]:
     try:
         server = subprocess.Popen(plan["server"])
         wait_for_event_count(out / "server.ndjson", "server_started", 1, server, seconds + 15)
-        incumbent = subprocess.Popen(plan["incumbent"])
+        incumbent = subprocess.Popen(plan["incumbent"], env=client_environment())
         wait_for_event_count(
             out / "server.ndjson",
             "late_join_activated",
@@ -1057,7 +1061,7 @@ def execute_case(plan: dict[str, Any], seconds: int) -> dict[str, Any]:
         )
         if incumbent.poll() is not None:
             raise Refusal(f"{plan['case']['case_id']}: incumbent exited after activation")
-        first = subprocess.Popen(plan["first"])
+        first = subprocess.Popen(plan["first"], env=client_environment())
         expectation = (
             "an approved client must run its lifetime and quit"
             if plan["case"]["expect_first"] == "approved"
@@ -1074,7 +1078,7 @@ def execute_case(plan: dict[str, Any], seconds: int) -> dict[str, Any]:
             raise Refusal(f"{plan['case']['case_id']}: incumbent exited during first client")
         recovery_status = None
         if plan["recovery"] is not None:
-            recovery = subprocess.Popen(plan["recovery"])
+            recovery = subprocess.Popen(plan["recovery"], env=client_environment())
             recovery_status = wait_for_exit(
                 recovery,
                 f"{plan['case']['case_id']}: recovery client",
@@ -1176,7 +1180,6 @@ def main() -> int:
             print(json.dumps(preflight, indent=2, sort_keys=True))
             return 0
         require_linux_amd64_host()
-        require_display()
         if out.exists():
             raise Refusal("matrix output root already exists; evidence is never overwritten")
         out.mkdir(parents=True)
