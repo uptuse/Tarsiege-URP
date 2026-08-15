@@ -284,6 +284,22 @@ jobs:
             -autoQuitSeconds "$secs"
           echo "xvfb exit: $?" | tee "$out/xvfb.exit"
 
+          # THE POINT OF THESE TWO. The fault is strcasecmp on a NULL string inside
+          # UnityPlayer.so, and the log line that tracks it exactly is
+          # "Selected window backend": (null) crashes, x11 does not. If SDL can be pushed
+          # to name a headless driver instead of returning nothing, the string stops being
+          # null and the player may survive with NO display server at all — which is what
+          # E5's 64-client fleet needs, because 64 llvmpipe renderers is not a fleet.
+          # Xvfb already works; this is the cheaper path, not a replacement for it.
+          for driver in dummy offscreen; do
+            note "sdl-$driver — a named headless backend, no X server"
+            SDL_VIDEODRIVER="$driver" timeout 60 "$exe" -batchmode -nographics \
+              -logFile "$out/sdl-$driver.log" -autoQuitSeconds "$secs"
+            echo "sdl-$driver exit: $?" | tee "$out/sdl-$driver.exit"
+            printf 'sdl-%s backend: ' "$driver"
+            grep -m1 "Selected window backend" "$out/sdl-$driver.log" || echo "(no line)"
+          done
+
           # Read these carefully: 0 means the player ran and quit cleanly, 139 means
           # SIGSEGV (128+11), and 124 means it was still alive when `timeout` fired —
           # which for a variant with no -role is SURVIVAL, not failure. The question this
