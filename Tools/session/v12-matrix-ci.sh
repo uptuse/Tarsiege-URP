@@ -68,16 +68,31 @@ if [ "$mode" = "full" ]; then
   done
 
   tag="matrix-$run_id"
-  say "packing $root"
-  tar -cf "/tmp/$ASSET" -C "$INPUT_ROOT" "$run_id" || die "tar failed"
+
+  # SHIP THE TARS, NOT THE EXPANDED TREES. capture-target already sealed each target as a
+  # plain tar with RELATIVE members and required the archived executable to byte-match the
+  # launch file, so a tar reconstructs its own build root exactly. Shipping both halves
+  # would double a 9 GB payload for no added proof.
+  say "packing $root (sealed tars + receipts only)"
+  rm -rf /tmp/v12ship && mkdir -p "/tmp/v12ship/$run_id"
+  ( cd "$root" && find . \( -name '*.tar' -o -name '*.json' -o -name '*-buildreport.tsv' \) -print0 \
+      | tar -cf - --null -T - ) | ( cd "/tmp/v12ship/$run_id" && tar -xf - ) || die "stage failed"
+  tar -cf "/tmp/$ASSET" -C /tmp/v12ship "$run_id" || die "tar failed"
   say "packed $(du -h "/tmp/$ASSET" | cut -f1)"
 
-  say "uploading to release $tag"
+  # A GitHub release asset is capped at 2 GB and each client tar alone is 2.0 GB, so the
+  # bundle is split. Parts are reassembled on the runner with cat, in sorted order.
+  rm -f "/tmp/$ASSET.part-"*
+  split -b 1900m "/tmp/$ASSET" "/tmp/$ASSET.part-" || die "split failed"
+  parts=$(ls "/tmp/$ASSET.part-"* | wc -l | tr -d ' ')
+  say "split into $parts part(s)"
+
+  say "uploading to release $tag — this is gigabytes; expect it to take a while"
   gh release view "$tag" >/dev/null 2>&1 \
     || gh release create "$tag" --notes "sealed D-9 matrix inputs for $run_id" >/dev/null \
     || die "could not create release $tag"
-  gh release upload "$tag" "/tmp/$ASSET" --clobber >/dev/null || die "upload failed"
-  rm -f "/tmp/$ASSET"
+  gh release upload "$tag" "/tmp/$ASSET.part-"* --clobber >/dev/null || die "upload failed"
+  rm -f "/tmp/$ASSET" "/tmp/$ASSET.part-"*; rm -rf /tmp/v12ship
 fi
 
 say "dispatching $WORKFLOW (mode=$mode, ref=$ref)"

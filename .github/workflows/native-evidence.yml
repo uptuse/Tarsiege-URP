@@ -120,9 +120,17 @@ jobs:
           set -euo pipefail
           gh release download "${{ inputs.release_tag }}" \
             --repo "$GITHUB_REPOSITORY" \
-            --pattern "${{ inputs.asset }}" \
+            --pattern "${{ inputs.asset }}*" \
             --dir /tmp/bundle
           ls -la /tmp/bundle
+          # A release asset is capped at 2 GB and a client tar alone is 2.0 GB, so the
+          # bundle arrives split. Reassemble in sorted order — `split` names parts so that
+          # lexical order IS byte order.
+          if ls /tmp/bundle/*.part-* >/dev/null 2>&1; then
+            cat /tmp/bundle/*.part-* > "/tmp/bundle/${{ inputs.asset }}"
+            rm -f /tmp/bundle/*.part-*
+          fi
+          ls -la "/tmp/bundle/${{ inputs.asset }}"
 
       # The bundle must expand to the SAME directory name it was sealed under, because
       # every path inside matrix-builds.json is absolute and names that run id.
@@ -137,6 +145,21 @@ jobs:
           esac
           root="/Users/koshy/Tarsiege-v12-inputs/${{ inputs.run_id }}"
           test -f "$root/matrix-builds.json" || { echo "::error::bundle did not expand to $root"; exit 1; }
+
+          # The bundle carries the SEALED TARS, not the expanded trees — shipping both
+          # would double the payload for no added proof. capture-target wrote each tar with
+          # relative members and required the archived executable to byte-match the launch
+          # file, so expanding a tar into its build root reconstructs exactly what the
+          # manifest's digests were taken over. The runner re-verifies every one of them.
+          for fam in A B; do
+            for tgt in server client; do
+              case "$tgt" in server) exe=TarsiegeServer ;; *) exe=TarsiegeClient ;; esac
+              mkdir -p "$root/families/$fam/$tgt"
+              tar -xf "$root/families/$fam/$tgt.tar" -C "$root/families/$fam/$tgt"
+              test -f "$root/families/$fam/$tgt/$exe" \
+                || { echo "::error::$fam/$tgt did not expand to $exe"; exit 1; }
+            done
+          done
           chmod +x "$root"/families/*/server/TarsiegeServer "$root"/families/*/client/TarsiegeClient
           df -h /
 
