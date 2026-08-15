@@ -170,12 +170,39 @@ def validate_local_hosts(server_host: str, client_hosts: Iterable[str]) -> None:
             + ", ".join(unsupported))
 
 
+HEADLESS_VIDEO_DRIVER = "dummy"
+
+
+def child_environment(role: str) -> dict[str, str]:
+    """Name a window backend for client processes, or they die during startup.
+
+    Unity 6000.5.3f1's Linux player calls strcasecmp on the window-backend name when
+    none was selected, and faults on the null. gdb puts it at ``__strcasecmp_l_avx2``
+    directly under ``PlayerMain`` inside UnityPlayer.so. Probe 31895796527, one binary on
+    one machine:
+
+        "Selected window backend: (null)"  -nographics alone          -> 139 SIGSEGV
+        "Selected window backend: dummy"   SDL_VIDEODRIVER=dummy      ->  64 clean
+
+    ``dummy`` needs no display server and leaves ``-nographics`` in force, so the client
+    still reports ``Forcing GfxDevice: Null`` and renders nothing — which is what a scale
+    fleet requires, since 64 software-rendered clients is not a fleet.
+
+    Without this every native capture — quiet, traversal and scale alike — fails during
+    client startup for a reason that has nothing to do with load. The dedicated server is
+    unaffected: it is a server subtarget with no window system at all.
+    """
+    if role == "server":
+        return dict(os.environ)
+    return {**os.environ, "SDL_VIDEODRIVER": HEADLESS_VIDEO_DRIVER}
+
+
 def start_child(role: str, index: int, host: str, command: list[str],
                 trace: Path, log: Path) -> Child:
     process = subprocess.Popen(
         command, cwd=str(REPO_ROOT), stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        start_new_session=True,
+        start_new_session=True, env=child_environment(role),
     )
     return Child(role, index, host, process, trace, log)
 

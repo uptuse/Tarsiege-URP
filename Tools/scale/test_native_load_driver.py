@@ -29,6 +29,31 @@ class NativeLoadDriverTests(unittest.TestCase):
             self.assertIn("-loadCondition=rtt-50-c08", command)
             self.assertFalse(any("b1Scenario" in item for item in command))
 
+    def test_clients_get_a_named_window_backend_and_stay_headless(self):
+        """Without a named backend the Linux client segfaults during startup.
+
+        Unity 6000.5.3f1 strcasecmps the window-backend name it never received (probe
+        31895796527: -nographics alone exits 139, SDL_VIDEODRIVER=dummy exits 64). Every
+        native capture — quiet, traversal and scale alike — would fail in client startup
+        for a reason unrelated to load. -nographics must STAY: a fleet cannot afford 64
+        software renderers, and dummy needs no display server.
+        """
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            command = driver.client_command(
+                self.args(root), 0, root / "c.ndjson", root / "c.log")
+            self.assertIn("-nographics", command)
+
+        environment = driver.child_environment("client")
+        self.assertEqual(environment["SDL_VIDEODRIVER"], "dummy")
+        server_environment = driver.child_environment("server")
+        self.assertNotIn(
+            "SDL_VIDEODRIVER", server_environment,
+            "the dedicated server has no window system and must not be given one")
+        import os as _os
+        for key in _os.environ:
+            self.assertIn(key, environment, f"{key} was dropped from the client environment")
+
     def test_quiet_profile_is_an_explicit_distinct_selector(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

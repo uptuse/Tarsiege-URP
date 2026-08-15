@@ -86,12 +86,17 @@ Heavy cycle closed on all three equalities (`verify-cycle: pass`), and container
   crash point is identical to the QEMU one: after Netcode prefab registration,
   `signo:11 code:1 addr:(nil)`, five frames in `PlayerMain`. The earlier closure rested on a macOS
   control that varies platform, render backend and architecture at once; that reading is withdrawn.
-  **Unblocked for the matrix:** the matrix clients no longer pass `-nographics` and the run happens
-  under one Xvfb; `--execute` refuses on unset `DISPLAY`. **NOT fixed, and still owed:** the client's
-  actual headless bug. E5's 64-client fixture and any recorded fleet need a real headless client —
-  64 llvmpipe renderers is not that. `mode=client-probe` is the lane for chasing it; a `gdb` run
-  must pass Mono's GC signals through (`handle SIGPWR nostop noprint pass`, likewise `SIGXCPU`) or
-  it halts at startup, as `31882588588` did.
+  **SOLVED, and it unblocks every native client lane — not just the matrix.** `-nographics` was
+  never the problem; having no *named* window backend is. `SDL_VIDEODRIVER=dummy` names one, needs
+  no display server, and leaves `-nographics` in force, so the client still reports
+  `Forcing GfxDevice: Null` and renders nothing. That is a genuinely headless client, which is what
+  E5's fleet needs — the earlier Xvfb workaround bought a real llvmpipe context per client and could
+  never have scaled to 64. Applied in **both** launchers: `v12-native-matrix.py` and
+  `Tools/scale/native_load_driver.py`. The latter had the same latent crash, so **quiet, traversal
+  and scale captures would all have died in client startup for a reason unrelated to load** — none
+  had been run far enough to find out.
+  ⚠ A `gdb` probe must pass Mono's GC signals through (`handle SIGPWR nostop noprint pass`, likewise
+  `SIGXCPU`) or it halts at startup and reports an idle GC worker, as `31882588588` did.
   **The execution host is real and VERIFIED:** `.github/workflows/native-evidence.yml`, a dispatch-only
   `ubuntu-24.04` job on genuine x86-64. Registered on `master` (the default branch is what raises
   `workflow_dispatch`); real runs dispatch with `--ref` so they execute against this branch's
@@ -167,6 +172,14 @@ needs `rg` present on both host and container.
 Quiet has no native capture; traversal has neither a native capture nor the required live NGO
 framing/message-type map. Candidate/fleet rows are still examples, so G8 staging and the native
 scale/chaos/capture gates must continue to refuse.
+
+**But the reason they were unrunnable is now gone.** `native_load_driver.py` launched its clients
+`-nographics` with no named window backend, so every capture would have segfaulted during client
+startup — quiet, traversal and scale alike, for a reason having nothing to do with load. Fixed with
+the same `SDL_VIDEODRIVER=dummy` the matrix uses. **`quiet-v1` is the tractable next capture:** its
+only condition is `quiet-c01`, a single client, which a 2-core hosted runner can host — unlike
+`traversal-v1`'s `traversal-c64`. Nothing about the refusals above is relaxed by this; they refuse
+for want of a *capture*, and a capture is now possible to attempt.
 
 **Needs an owner decision (not a lane):** a fresh checkout of this repo opened in Unity 6000.5.3f1
 silently **empties `m_RuntimeSettings.m_List`** in `Assets/UniversalRenderPipelineGlobalSettings.asset`
