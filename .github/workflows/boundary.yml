@@ -15,7 +15,7 @@ on:
       - "Tools/boundary/**"
       - ".github/workflows/boundary.yml"
   push:
-    branches: [main]
+    branches: [master]
 
 concurrency:
   group: boundary-${{ github.ref }}

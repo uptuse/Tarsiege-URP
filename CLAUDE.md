@@ -43,7 +43,8 @@ Directory-scoped `CLAUDE.md` files carry the detailed rules and **auto-load only
 file in that directory** — so read the relevant one *before* planning work there:
 `Assets/Scripts/Simulation/` (determinism, SIM001–007, protocol freeze) · `Assets/Scripts/Editor/Build/`
 (forge conventions, Guard trap, GUID stability) · `Assets/Scripts/Networking/` (NGO session layer) ·
-`Assets/Scripts/Runtime/Net/` (wire + NDJSON trace contracts) · `Assets/Tests/` · `Tools/` · `docs/`.
+`Assets/Scripts/Runtime/Net/` (wire + NDJSON trace contracts) · `Assets/Tests/` · `Tools/` · `docs/` ·
+`.github/` (**the Mac builds, Linux executes** — CI strategy, dispatch mechanics, minute budget).
 
 Skills carry the runbooks: `gate-runbook` (exact gate commands) · `mcp-validation` (MCP sequence +
 tool catalog) · `red-set-policy` · `lease-and-lanes` · `artifacts-and-evidence`. Commands:

@@ -14,7 +14,7 @@ on:
       - "Tools/boundary/a2/**"
       - ".github/workflows/release-gates.yml"
   push:
-    branches: [main]
+    branches: [master]
 
 permissions:
   contents: read

@@ -36,7 +36,7 @@ on:
       - "Packages/**"
       - "ProjectSettings/**"
   push:
-    branches: [main]
+    branches: [master]
 
 concurrency:
   group: multiplayer-${{ github.ref }}
@@ -137,8 +137,18 @@ jobs:
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s Tools/release -p 'test_*.py'
           Tools/release/check-server-strip.sh
 
+  # OFF UNLESS A RUNNER EXISTS. This job needs a self-hosted macOS runner with a licensed
+  # Unity; the repo currently reports zero registered runners. Without this guard a push to
+  # master queues the job for its full 90-minute timeout waiting for a machine that will
+  # never answer, and `smoke` — which needs it — waits behind it.
+  #
+  # To turn the Unity half of CI on: register the runner, then set the repository variable
+  #   gh variable set SELF_HOSTED_MAC --body true
+  # Skipping here also skips `smoke`, which is the correct behaviour: no builds, nothing to
+  # smoke. The hosted Linux jobs above are unaffected and still gate every pull request.
   build:
     name: Test and build Linux players
+    if: vars.SELF_HOSTED_MAC == 'true'
     runs-on: [self-hosted, macOS]
     timeout-minutes: 90
     steps:
