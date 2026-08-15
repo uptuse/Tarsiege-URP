@@ -71,6 +71,19 @@ jobs:
       - name: Ensure ripgrep
         run: command -v rg || (sudo apt-get update && sudo apt-get install -y ripgrep)
 
+      # A hosted runner ships ~25 GB of toolchains this job never touches, and the first
+      # full attempt (run 31880960560) was killed mid-expand with no failed step — the
+      # signature of the disk filling. The payload needs the sealed tars AND the trees they
+      # expand to, ~9 GB, on top of the checkout. Reclaim first, measure, and say so.
+      - name: Reclaim disk
+        if: inputs.mode == 'full'
+        run: |
+          set -euo pipefail
+          echo "before:"; df -h / | tail -1
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+                      /usr/local/share/boost /usr/local/share/powershell || true
+          echo "after:"; df -h / | tail -1
+
       # Unity's build reports carry macOS absolute paths, and V12_BUILD_ORCHESTRATION.md
       # is explicit: "Preserve them in Linux rather than rewriting Unity evidence." The
       # sanctioned docker invocation mounts the checkout and the sealed run read-only AT
@@ -124,13 +137,17 @@ jobs:
             --dir /tmp/bundle
           ls -la /tmp/bundle
           # A release asset is capped at 2 GB and a client tar alone is 2.0 GB, so the
-          # bundle arrives split. Reassemble in sorted order — `split` names parts so that
-          # lexical order IS byte order.
+          # bundle arrives split. STREAM the parts straight through tar in sorted order
+          # (`split` names them so lexical order IS byte order) rather than reassembling a
+          # 4.5 GB file first — that intermediate copy is pure peak-disk cost, and peak disk
+          # is what killed the first attempt.
           if ls /tmp/bundle/*.part-* >/dev/null 2>&1; then
-            cat /tmp/bundle/*.part-* > "/tmp/bundle/${{ inputs.asset }}"
-            rm -f /tmp/bundle/*.part-*
+            cat /tmp/bundle/*.part-* | tar -x -C /Users/koshy/Tarsiege-v12-inputs
+          else
+            tar -xf "/tmp/bundle/${{ inputs.asset }}" -C /Users/koshy/Tarsiege-v12-inputs
           fi
-          ls -la "/tmp/bundle/${{ inputs.asset }}"
+          rm -rf /tmp/bundle
+          df -h / | tail -1
 
       # The bundle must expand to the SAME directory name it was sealed under, because
       # every path inside matrix-builds.json is absolute and names that run id.
@@ -138,11 +155,6 @@ jobs:
         if: inputs.mode == 'full'
         run: |
           set -euo pipefail
-          bundle="/tmp/bundle/${{ inputs.asset }}"
-          case "$bundle" in
-            *.zst) sudo apt-get install -y zstd && zstd -d -c "$bundle" | tar -x -C /Users/koshy/Tarsiege-v12-inputs ;;
-            *)     tar -xf "$bundle" -C /Users/koshy/Tarsiege-v12-inputs ;;
-          esac
           root="/Users/koshy/Tarsiege-v12-inputs/${{ inputs.run_id }}"
           test -f "$root/matrix-builds.json" || { echo "::error::bundle did not expand to $root"; exit 1; }
 
