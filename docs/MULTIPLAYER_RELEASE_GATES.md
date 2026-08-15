@@ -245,6 +245,30 @@ the same execution environment:
   its checkout, then invoke the adopted verifier command above while both roots still
   exist. This does not intrinsically require hosted CI; it does require clean-tree
   executions that one long-running dirty Editor session cannot supply.
+
+  **ATTEMPTED 2026-08-15, REFUSED TWICE — and the refusals are the finding.** Two detached
+  worktrees of `f8f2e43f` were created clean (`git status --porcelain` empty in both), the
+  32-test preflight passed exactly 32/32, and the emitter still refused, because **Unity's
+  own first import dirties the checkout it is being asked to certify**. Two independent
+  causes, in order:
+
+  1. `Assets/UniversalRenderPipelineGlobalSettings.asset` — the first import **empties
+     `m_RuntimeSettings.m_List`**, fifteen `rid` entries to `[]`, with `m_AssetVersion: 10`
+     unchanged. It is a one-time migration: restoring the file and re-running against the
+     now-warm `Library/` does not reproduce it. A fresh checkout hits it every time, so it
+     recurs once per checkout — which is exactly what this gate needs two of. **This is not
+     a gate defect and must not be fixed by relaxing the cleanliness check.** It is a live
+     render-pipeline question — a committed URP settings asset that this Unity silently
+     rewrites — and it belongs to the project owner, not to a release-evidence lane.
+  2. `Assets/Settings/LUTs.meta` was never committed, while every PNG inside
+     `Assets/Settings/LUTs/` and every one of their `.meta` files is tracked. Unity requires
+     a folder `.meta`, so each fresh checkout generated one — with a **different random
+     GUID** each time (`82227824…` in the working tree, `1445d27a…` in the new worktree).
+     That is GUID instability across clones, independent of this gate. **Fixed** by
+     committing the folder meta at the working tree's existing GUID.
+
+  With (2) fixed, (1) alone still blocks `version.contenthash`, and it needs an owner
+  decision rather than a workaround.
 - `scale.render`: `Tools/scale/orchestrate.py` deliberately writes an empty
   `scale-inputs.json`, all checked-in topology rows are co-tenanted and
   `render_eligible=false`, and no analyzer currently converts `FrameBudgetMonitor`
