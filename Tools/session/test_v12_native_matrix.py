@@ -496,6 +496,32 @@ class NativeMatrixTests(unittest.TestCase):
         with self.assertRaisesRegex(matrix.Refusal, "exact A/A"):
             matrix.load_cases(cases)
 
+    def test_clients_never_run_headless_but_the_server_still_does(self) -> None:
+        """-nographics segfaults the Linux client; the dedicated server is unaffected.
+
+        Probe run 31882588588, one machine, one binary: -nographics exited 139 both with
+        and without -role, while the same client under Xvfb ran a full frame loop and
+        exited 64. If this ever flips back, every matrix case refuses before activation.
+        """
+        plan = self._plan("AB")
+        for label in ("incumbent", "first"):
+            self.assertNotIn("-nographics", plan[label], f"{label} must not run headless")
+            self.assertIn("-batchmode", plan[label])
+            self.assertIn("-role=client", plan[label])
+        self.assertIn("-nographics", plan["server"])
+
+    def test_execute_refuses_without_a_display(self) -> None:
+        previous = os.environ.pop("DISPLAY", None)
+        try:
+            with self.assertRaisesRegex(matrix.Refusal, "DISPLAY"):
+                matrix.require_display()
+            os.environ["DISPLAY"] = ":99"
+            matrix.require_display()
+        finally:
+            os.environ.pop("DISPLAY", None)
+            if previous is not None:
+                os.environ["DISPLAY"] = previous
+
     def test_describe_exit_names_the_signal_that_killed_a_player(self) -> None:
         self.assertEqual(matrix.describe_exit(0), "0")
         self.assertEqual(matrix.describe_exit(2), "2")

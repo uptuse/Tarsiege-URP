@@ -2,12 +2,13 @@ name: Native Linux evidence (D-9 matrix)
 
 # The one thing a developer Mac cannot supply: a REAL linux/amd64 CPU.
 #
-# Docker on Apple Silicon runs x86-64 under QEMU TCG — pure software interpretation —
-# and the Linux client segfaults there during scene load with no -role argument at all,
-# while a macOS player from the same tree runs a full frame loop and exits clean. That
-# comparison is recorded in docs/MULTIPLAYER_D9_NATIVE_MATRIX_RESULT.md. It reads as an
-# emulation artifact, but it cannot be PROVEN one from that machine. This workflow is
-# where it gets settled, on hardware that is actually x86-64.
+# Docker on Apple Silicon runs x86-64 under QEMU TCG — pure software interpretation — and
+# the Linux client segfaults there during scene load with no -role argument at all. That
+# looked like an emulation artifact next to a clean macOS run. This workflow settled it on
+# hardware that is actually x86-64, and the answer was NO: the client segfaults identically
+# on bare metal (probe run 31882349588). See the appendix in
+# docs/MULTIPLAYER_D9_NATIVE_MATRIX_RESULT.md. The matrix stays blocked until a Linux
+# client survives scene load anywhere; `mode=client-probe` is the lane for chasing that.
 #
 # WHAT THIS JOB DELIBERATELY DOES NOT DO: build the players, capture a content identity,
 # or touch Heavy.asset. Tools/session/V12_BUILD_ORCHESTRATION.md gives Unity MCP sole
@@ -317,10 +318,20 @@ jobs:
 
       # --execute refuses Darwin, Windows and ARM64 even when the ELF files are present.
       # On this runner it finally gets the CPU it has been asking for.
+      #
+      # THE WHOLE MATRIX RUNS UNDER ONE Xvfb, and that is not cosmetic. The clients no
+      # longer pass -nographics because the Null graphics device segfaults the Linux
+      # player during scene load on this very hardware (probe 31882588588). One X server
+      # for the whole run — rather than xvfb-run per client — keeps every Popen pointed
+      # at the real player process, so poll() and terminate() mean what the runner thinks
+      # they mean instead of tracking a wrapper script. --execute refuses if DISPLAY is
+      # unset rather than silently falling back to the configuration that crashes.
       - name: Execute AA/AB/BA/BB
         if: inputs.mode == 'full'
         run: |
           set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb >/dev/null
+          xvfb-run -a --server-args="-screen 0 640x480x24" \
           python3 Tools/session/v12-native-matrix.py \
             --manifest "/Users/koshy/Tarsiege-v12-inputs/${{ inputs.run_id }}/matrix-builds.json" \
             --out "/Users/koshy/Tarsiege-v12-results/${{ inputs.run_id }}" \

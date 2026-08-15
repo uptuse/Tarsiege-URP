@@ -58,6 +58,24 @@ def require_linux_amd64_host() -> None:
         raise Refusal("native matrix execution requires a linux/amd64 host")
 
 
+def require_display() -> None:
+    """Refuse to execute without an X display for the clients to render into.
+
+    The clients deliberately do not pass -nographics: the Null graphics device kills the
+    Linux player during scene load. Without DISPLAY the players would fall back to exactly
+    the configuration that crashes, and every case would refuse for a reason that has
+    nothing to do with content approval. Fail here instead, where the message is useful.
+    """
+    if not os.environ.get("DISPLAY"):
+        raise Refusal(
+            "native matrix execution requires DISPLAY: the clients render into a real GL "
+            "context because -nographics segfaults the Linux player during scene load. "
+            "Run the matrix under an X server, e.g. "
+            "xvfb-run -a --server-args='-screen 0 640x480x24' python3 "
+            "Tools/session/v12-native-matrix.py ... --execute"
+        )
+
+
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -556,10 +574,18 @@ def commands(
     case_out = out / case["case_id"]
 
     def client(label: str, family: str, lifetime: int) -> list[str]:
+        # NO -nographics, and that is load-bearing. Under the Null graphics device the
+        # Linux client segfaults during scene load on real bare-metal x86-64 — with or
+        # without -role — five frames deep in PlayerMain, so no case can ever reach an
+        # activation. The same binary on the same machine given a real GL context runs a
+        # full frame loop and exits clean (probe run 31882588588: nographics 139/139,
+        # xvfb 64). The caller supplies that context by running the matrix under an X
+        # server; require_display() below refuses if it did not. The SERVER keeps
+        # -nographics: it is a dedicated-server subtarget with no graphics at all and it
+        # already runs clean for thousands of ticks.
         return [
             builds[family]["client"]["path"],
             "-batchmode",
-            "-nographics",
             "-role=client",
             "-address=127.0.0.1",
             f"-port={port}",
@@ -1056,6 +1082,7 @@ def main() -> int:
             print(json.dumps(preflight, indent=2, sort_keys=True))
             return 0
         require_linux_amd64_host()
+        require_display()
         if out.exists():
             raise Refusal("matrix output root already exists; evidence is never overwritten")
         out.mkdir(parents=True)
