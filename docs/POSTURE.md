@@ -1,7 +1,7 @@
 # Posture — what is live right now
 
 Last-Reviewed: 2026-08-15 (CASE AA PASSES natively and AB's content_hash_mismatch rejection fires;
-the crash was the Null graphics device, and the open blocker is a refused client that never exits)
+the refused-client hang is FIXED in source and now needs a player rebuild + reseal to close AB)
 
 Hand-written and deliberately short. This is the ONLY hand-maintained volatile file in the repo:
 it answers what is active, what is forbidden today, and what comes next. It states no background,
@@ -111,13 +111,19 @@ Heavy cycle closed on all three equalities (`verify-cycle: pass`), and container
   (an apply behind its own baseline; a later full's apply credited to an earlier one).
 
   **AB's rejection also works: `connection_approval_rejected` with `content_hash_mismatch` fired
-  natively for the first time.** The live refusal is now what happens AFTER a rejection — the
-  refused client never exits. `NetworkTraceRecorder.End("session_shutdown")` sets `_ended`, and
-  `Update()`'s `if (_ended) return;` sits *above* the `AutoQuitSeconds` branch, so the auto-quit can
-  never fire. `validate_case` requires a refused client to exit zero, so this is a product defect,
-  not a harness expectation. **Fix is one branch in
-  `Assets/Scripts/Networking/Bootstrap/NetworkTraceRecorder.cs`; it needs a player rebuild and
-  reseal of all four targets, so it is the next agent's first job, not a drive-by.**
+  natively for the first time.** AB then refused because the refused client never exits:
+  `NetworkTraceRecorder.End("session_shutdown")` sets `_ended`, and `Update()`'s
+  `if (_ended) return;` sits *above* the `AutoQuitSeconds` branch, so the auto-quit can never fire.
+  `validate_case` requires a refused client to exit zero, so it is a product defect.
+
+  **FIXED IN SOURCE, NOT YET IN A PLAYER.** The refused-session branch now calls
+  `Application.Quit(0)` when `ShouldQuitAfterSessionShutdown(AutoQuitSeconds)` — an evidence run,
+  and only an evidence run, so an interactive session is never quit out from under a player. Pinned
+  by three EditMode tests including one that asserts the `_ended` latch still precedes auto-quit.
+  Editor-side: EditMode 1010 (971/39/0), PlayMode 118 (111/7/0), both reddiff SAME, ratchet clean.
+  **Editor-side green says nothing about a stripped player** — this lane learned that from
+  `Process.MainModule`. **Next step: rebuild and reseal all four Linux targets under
+  `V12_BUILD_ORCHESTRATION.md` with the lease held, then one dispatch.**
   Two further corrections to the same reading: `content_hash_mismatch` was **never observed** — it
   appears in the run log only as the `expect_first` field of the echoed case plan, and the run
   refused at case AA, so AB/BA never executed. And the refusal named D-7's event only because
@@ -208,7 +214,7 @@ update did not take or call Unity.
 | D-9 matrix/prep tooling | lane-little-endian approval-payload contract and raw-display-hash refusal green 25/25; no builds/runs |
 | Finalized-v12 server | BuildReport `760927c4d80a490ebd2d129153981703` succeeded; managed/payload-root/ELF/launch receipts green |
 | `gate_ledger.py` | every rule ran and passed; 70 gates, 21 blocked; ship audit remains non-pass with 23 local + 7 external gaps |
-| EditMode / PlayMode full | 1007 (967/**39**/1) and 118 (111/**7**/0); both reddiff **SAME** after **IMPROVED**. Six of the seven reds inherited from `453ea06c` are retired by making the decisions their pins were waiting for (D-7 `LateJoinNotReady` leaves `DeclaredUnmapped`; E8/D-6 authority members + literals reviewed against §C11; D-8's `LifecycleCommittedEffectsSystem` pinned at stage 11 order 1). Only production code was read, none changed |
+| EditMode / PlayMode full | **2026-08-15: 1010 (971/39/0) and 118 (111/7/0), both reddiff `SAME`**, +3 for `NetworkTraceRecorderQuitTests`. ⚠ The EditMode red set was assembled from four **uncapped** slice runs totalling exactly 1010 — MCP `get_test_job` caps `failures_so_far` at 25 and returns a null `result` at that size, so one full run cannot be trusted for a verdict. Prior record: 1007 (967/**39**/1) and 118 (111/**7**/0); both reddiff **SAME** after **IMPROVED**. Six of the seven reds inherited from `453ea06c` are retired by making the decisions their pins were waiting for (D-7 `LateJoinNotReady` leaves `DeclaredUnmapped`; E8/D-6 authority members + literals reviewed against §C11; D-8's `LifecycleCommittedEffectsSystem` pinned at stage 11 order 1). Only production code was read, none changed |
 | Native D-9 / scale evidence | **CASE AA PASSES; AB REFUSES.** Still no four-case matrix pass, no recorded fleet, no quiet/traversal receipt; traversal type map absent. Proven native: `candidate_bind`, a full two-client session (2915 server ticks, 2126 `command_accepted`), D-7's complete admission chain, and `content_hash_mismatch` rejection. Open refusal: a refused client never exits (`31883724866`) |
 
 Local host-mode editor evidence is developer convenience, never evidence for server-authority,

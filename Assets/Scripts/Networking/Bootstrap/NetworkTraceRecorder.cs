@@ -159,6 +159,15 @@ void Update()
                 End("session_shutdown");
                 UnsubscribeTick();
                 DisposeWriter();
+                // End() latches _ended, and Update() returns on `if (_ended) return;` ABOVE
+                // the AutoQuitSeconds branch — so once the session has ended, the auto-quit
+                // timer can never fire and an evidence run idles until something kills it.
+                // A client refused at content approval takes exactly this path: it records
+                // its rejection, tears the session down, and then never exits. The D-9
+                // matrix requires a refused client to exit zero, and run 31883724866 spent
+                // its whole AB budget waiting for one that could not.
+                if (ShouldQuitAfterSessionShutdown(_config.AutoQuitSeconds))
+                    Application.Quit(0);
             }
             else
             {
@@ -299,6 +308,18 @@ void OnNetworkTick()
         {
             End("application_quit");
         }
+
+        /// <summary>
+        /// Whether a process whose session has ended should quit itself.
+        /// <para>
+        /// True exactly when this is an evidence run — `-autoQuitSeconds` above zero is what
+        /// marks one. An interactive session must never be quit out from under a player just
+        /// because a connection dropped, and a run that was told to quit after N seconds has
+        /// nothing left to do once its session is over.
+        /// </para>
+        /// </summary>
+        internal static bool ShouldQuitAfterSessionShutdown(int autoQuitSeconds) =>
+            autoQuitSeconds > 0;
 
         void EndAndQuit(string reason, int exitCode)
         {

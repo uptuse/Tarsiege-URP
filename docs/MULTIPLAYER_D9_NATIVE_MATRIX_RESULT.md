@@ -350,11 +350,36 @@ the end of its log are the harness's own `SIGTERM`, not a self-quit.
 This is a genuine product defect, not a harness expectation: `validate_case` requires
 `first_status == 0`, i.e. a refused client is *supposed* to exit zero.
 
-**The fix is one branch** in `Assets/Scripts/Networking/Bootstrap/NetworkTraceRecorder.cs` — an
-ended session must still honour `AutoQuitSeconds` (or quit directly on a refused shutdown). It is
-deliberately NOT applied here, because it changes the players, and changing the players means
-rebuilding and resealing all four Linux targets under `V12_BUILD_ORCHESTRATION.md` with the editor
-lease held — a deliberate operation, not a drive-by. **This is the top of the next agent's list.**
+**FIXED in source 2026-08-15**, in `Assets/Scripts/Networking/Bootstrap/NetworkTraceRecorder.cs`.
+The refused-session branch now decides whether to quit instead of falling into the latch:
+
+```csharp
+if (ShouldQuitAfterSessionShutdown(_config.AutoQuitSeconds))
+    Application.Quit(0);
+```
+
+`ShouldQuitAfterSessionShutdown` is `autoQuitSeconds > 0` — an evidence run, and only an evidence
+run. An interactive session must never be quit out from under a player because a connection
+dropped, which is why the rule is a named predicate rather than an inline condition, and why it is
+pinned by a test rather than left to be re-derived. Exit code 0 because `validate_case` requires
+`first_status == 0`: a refused client did its job.
+
+Three EditMode tests pin it (`NetworkTraceRecorderQuitTests`): the predicate itself, that the
+shutdown path quits rather than idles, and — the load-bearing one — that the `_ended` latch still
+sits *above* the `AutoQuitSeconds` branch. If that ordering ever changes, the timer could fire on
+its own and this rule would deserve rewriting rather than silently doubling up.
+
+Editor-side verification: compile clean, console clean, EditMode **1010 (971/39/0)** and PlayMode
+**118 (111/7/0)**, both `reddiff` **SAME**, Roslyn ratchet no regression against the 144 baseline.
+The full EditMode red set had to be assembled from four *uncapped* slice runs totalling exactly
+1010, because MCP's `get_test_job` caps `failures_so_far` at 25 and returns a null `result` for a
+run that size — the cap is a false-green trap, and a single full run cannot be trusted for a
+red-set verdict.
+
+**Still owed: a player rebuild.** Editor-side green says nothing about a stripped player — that is
+this lane's own hard-won lesson from the `Process.MainModule` bug. Closing AB natively needs all
+four Linux targets rebuilt and resealed under `V12_BUILD_ORCHESTRATION.md` with the editor lease
+held, then one dispatch. That is a deliberate operation, and it is the next step.
 
 The harness no longer hides it: `wait_for_exit` refuses with which player failed to exit and what
 was expected of it, instead of the previous `AB: process timed out`, which named neither.

@@ -28,13 +28,17 @@
 > at 1598, carrying *more* current state. Fixed by identifying the apply by window, plus two new
 > refusals the check never had.
 >
-> **The open blocker is one branch of production code.** AB's rejection works — the real
-> `content_hash_mismatch` fires natively — but the refused client then never exits.
-> `NetworkTraceRecorder.End("session_shutdown")` sets `_ended`, and `Update()`'s `if (_ended) return;`
-> sits above the `AutoQuitSeconds` branch, so auto-quit can never fire. `validate_case` requires a
-> refused client to exit zero, so it is a product defect. **Fixing it changes the players, so it
-> needs a rebuild and reseal of all four Linux targets with the editor lease — a deliberate
-> operation, and the next agent's first job.** Detail in
+> **AB's rejection works** — the real `content_hash_mismatch` fires natively — but the refused
+> client then never exited: `End("session_shutdown")` sets `_ended`, and `Update()`'s
+> `if (_ended) return;` sits above the `AutoQuitSeconds` branch, so auto-quit could never fire.
+> **That is now FIXED in source** (`Application.Quit(0)` when
+> `ShouldQuitAfterSessionShutdown(AutoQuitSeconds)`), pinned by three EditMode tests, with EditMode
+> 1010 (971/39/0) and PlayMode 118 (111/7/0) both `SAME` and the ratchet clean.
+>
+> **NEXT STEP, and it is a deliberate one: rebuild and reseal all four Linux targets** under
+> `V12_BUILD_ORCHESTRATION.md` with the editor lease held, then one dispatch. Editor-side green says
+> nothing about a stripped player — this lane learned that the expensive way from
+> `Process.MainModule`. Detail in
 > `MULTIPLAYER_D9_NATIVE_MATRIX_RESULT.md`; current state is `docs/POSTURE.md`. The findings below
 > are kept unedited for provenance.
 
