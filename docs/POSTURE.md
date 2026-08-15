@@ -116,6 +116,19 @@ Heavy cycle closed on all three equalities (`verify-cycle: pass`), and container
   `if (_ended) return;` sits *above* the `AutoQuitSeconds` branch, so the auto-quit can never fire.
   `validate_case` requires a refused client to exit zero, so it is a product defect.
 
+  **⚠ AA's pass was LUCK, and a truer client proved it.** The headless crash is an engine bug —
+  Unity's Linux player `strcasecmp`s a window-backend name it never received (gdb:
+  `__strcasecmp_l_avx2` under `PlayerMain`); naming any backend avoids it, and
+  `SDL_VIDEODRIVER=dummy` gives a genuinely headless client with no display server, which is what
+  E5's fleet needs. The matrix now uses it instead of Xvfb. With a client that boots fast rather
+  than crawling through llvmpipe, AA immediately refused: the server escalated E8's ladder to
+  `RefuseAdmissions` at `overrun_count 2` on a **2-tick** backlog 2.4 s after start, and refused a
+  client 5.8 s later. `ServerOverrunTerminalPolicy` counts overrun ticks **cumulatively for the
+  server's whole life, never decays, and only escalates**; the live config refuses at 2. The
+  earlier AA pass recorded only one overrun and kept admissions open by coincidence.
+  **Design call for the owner, not a lane fix — do not retune the thresholds to make AA pass.**
+  Full record in the result doc.
+
   **FIXED IN SOURCE, NOT YET IN A PLAYER.** The refused-session branch now calls
   `Application.Quit(0)` when `ShouldQuitAfterSessionShutdown(AutoQuitSeconds)` — an evidence run,
   and only an evidence run, so an interactive session is never quit out from under a player. Pinned

@@ -384,6 +384,66 @@ held, then one dispatch. That is a deliberate operation, and it is the next step
 The harness no longer hides it: `wait_for_exit` refuses with which player failed to exit and what
 was expected of it, instead of the previous `AB: process timed out`, which named neither.
 
+### The engine bug behind the headless crash, and what a real headless client then exposed
+
+With Mono's GC signals passed through (`handle SIGPWR/SIGXCPU nostop noprint pass` — without
+them gdb halts at startup and reports an idle GC worker), gdb named the fault:
+
+```
+#0  __strcasecmp_l_avx2 () at ../sysdeps/x86_64/multiarch/strcmp-avx2.S:283
+#1  ?? () from UnityPlayer.so
+#2  PlayerMain(int, char**) () from UnityPlayer.so
+```
+
+A case-insensitive compare on the main thread, straight out of `PlayerMain`, at a null address.
+One log line separates every variant across probes `31895559409` and `31895796527`:
+
+| `Selected window backend:` | variants | exit |
+|---|---|---|
+| `(null)` | bare · `-role=client` · `SDL_VIDEODRIVER=offscreen` | **139 SIGSEGV** |
+| `dummy` | `SDL_VIDEODRIVER=dummy` | 64 clean |
+| `x11` | under Xvfb | 64 clean |
+
+**Unity 6000.5.3f1's Linux player strcasecmps a window-backend name it never received.** It is an
+engine defect; no project C# reaches that path, and `-role` changes nothing either way.
+
+`SDL_VIDEODRIVER=dummy` is the fix worth having: the client keeps `-nographics`, still reports
+`Forcing GfxDevice: Null`, renders nothing, needs no display server, and runs a full session. Xvfb
+also worked but bought a real llvmpipe context per client, which cannot scale to E5's 64-client
+fleet. The matrix now uses `dummy`.
+
+### ⚠ AA's pass was luck: the overrun ladder latches on a lifetime count
+
+Switching to a genuinely fast headless client immediately changed the AA result, and the reason is
+a real finding rather than a driver problem. Run `31896113150`, server side:
+
+```
+t=0.302  server_started
+t=2.447  tick_overrun backlog_ticks=10  ->  ShedNonessentialWork   (overrun_count 1)
+t=2.448  tick_overrun backlog_ticks=2   ->  RefuseAdmissions       (overrun_count 2)
+t=8.297  connection_approval_rejected   reason server_overrun_refused_admission
+```
+
+The server refused a client **5.8 seconds after** a 2-tick backlog that lasted about a millisecond.
+
+`ServerOverrunTerminalPolicy.ObserveCompletedLogicalTick` increments `_observedOverrunTicks`, a
+**cumulative lifetime counter with no decay**, and the state machine only ever escalates —
+`Healthy → NonessentialWorkShed → AdmissionsRefused → MatchAborted`, with no path back. The live
+configuration refuses admissions at **2 overrun ticks, ever**. So two transient blips during server
+startup close the server to all new players permanently, and a third threshold aborts the match.
+
+**Why this was invisible until now, and why it matters more than the AA result:** in the earlier
+passing run the client rendered through llvmpipe and took ~20 s to reach the server, and that run
+happened to record only *one* overrun. Admissions stayed open by coincidence. **AA passed because
+its client was accidentally slow, not because the system admits clients reliably.** A gate that
+depends on a coin flip was never green in the way it appeared.
+
+The one-way shape is deliberate — the type is named `TerminalPolicy` and E8 landed with tests. The
+part worth a design decision is the **trigger**: a never-decaying lifetime count means overruns,
+which are ordinary over a 16v16 match, accumulate until every server eventually refuses all joins
+and then aborts. A sustained-rate or windowed trigger would say something different. **This is a
+design call for the owner, not a lane fix** — do not retune the thresholds to make AA pass.
+
 Also noticed and not fixed (unrelated, reported per contract): the `[FrameBudget]` line prints
 `gpu=n/a(Metal)` on Linux, so that backend string is hardcoded; and the client logs two invalid
 network prefabs, `Vehicle_Sparrow` and `Vehicle_R35`, each missing a `NetworkObject` component.
