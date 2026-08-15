@@ -1,7 +1,7 @@
 # Posture — what is live right now
 
-Last-Reviewed: 2026-08-15 (CASE AA PASSES natively and AB's content_hash_mismatch rejection fires;
-the refused-client hang is FIXED in source and now needs a player rebuild + reseal to close AB)
+Last-Reviewed: 2026-08-15 (**D-9's native AA/AB/BA/BB content-approval matrix PASSES** on rebuilt
+targets — run `31901072483`, verdict `passed`, A/B/A negative control closed)
 
 Hand-written and deliberately short. This is the ONLY hand-maintained volatile file in the repo:
 it answers what is active, what is forbidden today, and what comes next. It states no background,
@@ -27,7 +27,20 @@ crash dump, and the pre-restore ProjectSettings). The D-3 R2–R9 matrices are a
 
 ## Active lane
 
-**D-9 — protocol v12 content approval, native evidence tranche.**
+**D-9 — protocol v12 content approval, native evidence tranche. THE MATRIX PASSES.**
+
+> **Run `31901072483`, run id `v12-5f172291-20260815t181524z`, verdict `passed`.** All four cases
+> green on a genuine bare-metal `ubuntu-24.04` x86-64 runner, against two independently built Linux
+> families with four unique BuildReport GUIDs (`154f4f8e` / `163d5976` / `779228fa` / `03879da5`),
+> manifest `b789ef4f…`. AA and BB approve with 0 rejections; **AB and BA each reject exactly once
+> with `content_hash_mismatch` and then recover**, and every process in every case exits 0 —
+> including the refused clients, which proves the `NetworkTraceRecorder` fix in a stripped player,
+> not just in the editor. `server_settle` records **0 startup overruns** in all four. The A/B/A
+> negative control closed: Heavy 130 → 131 → 130 with the restored SHA byte-equal to baseline.
+> Evidence filed at `Artifacts/d9-native-matrix/` (gitignored; 7-day artifact retention upstream).
+>
+> This is the lane's deliverable. It is a content-approval result **only** — still not a bandwidth
+> receipt, a recorded fleet, a scale result or a ship verdict.
 
 v12 is LIVE and finalized under promotion token `dd180cfd…00c9bd`: history rows 11 (D-6
 baseline/state channel, `ecd1edf1bf541ac5`) and 12 (D-9 content approval,
@@ -228,7 +241,7 @@ update did not take or call Unity.
 | Finalized-v12 server | BuildReport `760927c4d80a490ebd2d129153981703` succeeded; managed/payload-root/ELF/launch receipts green |
 | `gate_ledger.py` | every rule ran and passed; 70 gates, 21 blocked; ship audit remains non-pass with 23 local + 7 external gaps |
 | EditMode / PlayMode full | **2026-08-15: 1010 (971/39/0) and 118 (111/7/0), both reddiff `SAME`**, +3 for `NetworkTraceRecorderQuitTests`. ⚠ The EditMode red set was assembled from four **uncapped** slice runs totalling exactly 1010 — MCP `get_test_job` caps `failures_so_far` at 25 and returns a null `result` at that size, so one full run cannot be trusted for a verdict. Prior record: 1007 (967/**39**/1) and 118 (111/**7**/0); both reddiff **SAME** after **IMPROVED**. Six of the seven reds inherited from `453ea06c` are retired by making the decisions their pins were waiting for (D-7 `LateJoinNotReady` leaves `DeclaredUnmapped`; E8/D-6 authority members + literals reviewed against §C11; D-8's `LifecycleCommittedEffectsSystem` pinned at stage 11 order 1). Only production code was read, none changed |
-| Native D-9 / scale evidence | **CASE AA PASSES; AB REFUSES.** Still no four-case matrix pass, no recorded fleet, no quiet/traversal receipt; traversal type map absent. Proven native: `candidate_bind`, a full two-client session (2915 server ticks, 2126 `command_accepted`), D-7's complete admission chain, and `content_hash_mismatch` rejection. Open refusal: a refused client never exits (`31883724866`) |
+| Native D-9 matrix | **PASSED — AA/AB/BA/BB, run `31901072483`.** Four unique build GUIDs, both rejection cells firing `content_hash_mismatch` and recovering, every process exit 0, A/B/A closed. Still NOT: a bandwidth receipt, a recorded fleet, a quiet/traversal receipt, a scale result, or a ship verdict. Traversal type map still absent |
 
 Local host-mode editor evidence is developer convenience, never evidence for server-authority,
 latency or scale claims.

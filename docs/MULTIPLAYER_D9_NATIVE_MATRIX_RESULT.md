@@ -384,6 +384,36 @@ held, then one dispatch. That is a deliberate operation, and it is the next step
 The harness no longer hides it: `wait_for_exit` refuses with which player failed to exit and what
 was expected of it, instead of the previous `AB: process timed out`, which named neither.
 
+## ✅ RESULT — the matrix PASSES (2026-08-15, run `31901072483`)
+
+Run id `v12-5f172291-20260815t181524z`, verdict **`passed`**, manifest `b789ef4f…`, on a bare-metal
+`ubuntu-24.04` x86-64 runner.
+
+| case | result | rejections | activation tick | settle (quiet/overruns) | exits |
+|---|---|---|---|---|---|
+| AA | passed | 0 | 781 | 143 / **0** | all 0 |
+| AB | passed | **1** | 1103 | 132 / **0** | all 0, incl. recovery |
+| BA | passed | **1** | 722 | 134 / **0** | all 0, incl. recovery |
+| BB | passed | 0 | 431 | 134 / **0** | all 0 |
+
+Four unique BuildReport GUIDs — `154f4f8e` / `163d5976` (A server/client), `779228fa` / `03879da5`
+(B server/client). The A/B/A negative control closed: Heavy 130 → 131 → 130 with the restored asset
+SHA byte-equal to baseline (`33a0b952…`), so the mutation that distinguishes the families was real
+and was fully reversed.
+
+**What each cell proves.** AA and BB are the matching-content cells and approve cleanly. **AB and BA
+each reject exactly once with `content_hash_mismatch` and then admit a matching recovery client** —
+the mismatched-content rejection path, exercised natively, in both directions. Every process in
+every case exits 0, **including the refused clients**, which is the `NetworkTraceRecorder`
+refused-session fix working in a stripped player rather than only in the editor.
+
+**What it is not.** A content-approval result. Not a bandwidth receipt, not a recorded fleet, not a
+scale result, not a ship verdict. Host-mode evidence remains inadmissible.
+
+Evidence filed at `Artifacts/d9-native-matrix/` (gitignored; upstream artifact retention is 7 days).
+
+---
+
 ### The engine bug behind the headless crash, and what a real headless client then exposed
 
 With Mono's GC signals passed through (`handle SIGPWR/SIGXCPU nostop noprint pass` — without
