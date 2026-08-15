@@ -235,20 +235,37 @@ jobs:
           # gdb runs FIRST because it is the only variant that produces something the
           # player's own five-frame handler cannot, and the cheapest insurance against
           # losing it to some later mishap in this step.
+          #
+          # MONO'S GC SIGNALS MUST BE PASSED THROUGH OR THE PROBE MEASURES NOTHING.
+          # libmonobdwgc uses SIGPWR and SIGXCPU to suspend and resume managed threads,
+          # dozens of times per second. gdb stops on both by default, so run 31882588588
+          # halted at "Thread 4 received signal SIGPWR" with the player still on its Mono
+          # path lines, and the backtrace it printed was an idle GC worker parked on a
+          # futex — not the fault, just whatever thread gdb happened to be holding.
+          # nostop/noprint/pass makes gdb ignore them and deliver them to the runtime.
           note "gdb — the backtrace the player's own handler cannot produce"
-          timeout 180 gdb -batch -nx \
-            -ex "handle SIGSEGV stop nopass" \
+          timeout 300 gdb -batch -nx \
+            -ex "handle SIGPWR nostop noprint pass" \
+            -ex "handle SIGXCPU nostop noprint pass" \
+            -ex "handle SIG33 nostop noprint pass" \
+            -ex "handle SIGSEGV stop print nopass" \
             -ex run \
-            -ex "echo \n===== BACKTRACE =====\n" \
+            -ex "echo \n===== FAULTING THREAD =====\n" \
             -ex "bt full" \
-            -ex "echo \n===== THREADS =====\n" \
+            -ex "echo \n===== ALL THREADS =====\n" \
             -ex "thread apply all bt" \
-            -ex "echo \n===== SHARED LIBRARIES =====\n" \
+            -ex "echo \n===== FAULT CONTEXT =====\n" \
+            -ex "info registers rip rsp rbp" \
             -ex "info sharedlibrary" \
-            -ex "info registers" \
             --args "$exe" -batchmode -nographics -logFile "$out/gdb-player.log" \
             -autoQuitSeconds "$secs" 2>&1 | tee "$out/gdb.txt"
           echo "gdb exit: $?" | tee "$out/gdb.exit"
+
+          # The player's own handler prints five unresolved frames and dies. Its log is
+          # still worth keeping next to gdb's view: if gdb's presence perturbs the crash
+          # away (a timing-dependent fault would), the two disagree and that is a finding.
+          note "gdb-player.log tail — what the player itself saw"
+          tail -25 "$out/gdb-player.log" 2>/dev/null || echo "(no player log)"
 
           note "bare — no -role, batchmode + nographics"
           timeout 60 "$exe" -batchmode -nographics -logFile "$out/bare.log" \
