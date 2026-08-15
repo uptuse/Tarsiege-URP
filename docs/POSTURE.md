@@ -84,6 +84,14 @@ Quiet has no native capture; traversal has neither a native capture nor the requ
 framing/message-type map. Candidate/fleet rows are still examples, so G8 staging and the native
 scale/chaos/capture gates must continue to refuse.
 
+**Needs an owner decision (not a lane):** a fresh checkout of this repo opened in Unity 6000.5.3f1
+silently **empties `m_RuntimeSettings.m_List`** in `Assets/UniversalRenderPipelineGlobalSettings.asset`
+(15 `rid` entries → `[]`, `m_AssetVersion` unchanged). One-time per checkout, so it recurs on every
+clone. It blocks `version.contenthash` — the only `ready` local-unity gate that needed no Linux —
+and it must not be "fixed" by relaxing that gate's cleanliness check. Detail:
+`MULTIPLAYER_RELEASE_GATES.md`. The second cause found alongside it, an uncommitted
+`Assets/Settings/LUTs.meta` giving every clone a different folder GUID, is fixed.
+
 ## Where each phase actually stands
 
 | | State |
