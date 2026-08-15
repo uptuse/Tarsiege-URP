@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "claim": "editor-diagnostic-not-release-evidence",
+  "scene": "Assets/Scenes/TarsiegeSandbox.unity",
+  "unity_version": "6000.5.3f1",
+  "platform": "OSXEditor",
+  "players": 64,
+  "tick_rate_hz": 60,
+  "occlusion_refresh_hz": 10,
+  "observer_target_relations": 4032,
+  "queries_per_tick_min": 672,
+  "queries_per_tick_max": 672,
+  "warmup_ticks": 30,
+  "sample_ticks": 360,
+  "hits_including_warmup": 203775,
+  "managed_allocated_bytes_during_samples": 0,
+  "p50_ms": 0.9848,
+  "p95_ms": 1.0268,
+  "p99_ms": 1.1191,
+  "max_ms": 1.2143,
+  "p99_budget_ms": 2,
+  "verdict": "pass"
+}

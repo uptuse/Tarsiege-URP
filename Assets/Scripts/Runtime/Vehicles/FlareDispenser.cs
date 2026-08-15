@@ -1,5 +1,6 @@
 using UnityEngine;
 
+using Tarsiege.Simulation;
 namespace Tarsiege
 {
     /// <summary>
@@ -8,10 +9,9 @@ namespace Tarsiege
     /// The Flare prefab (Weapons scope) self-manages its lifetime.
     /// </summary>
     public class FlareDispenser : MonoBehaviour
-    {
-        public int flares = 6;
-        public float cooldown = 2f;
-        public Transform dropPoint; // forge-set; fallback below the hull
+    {        [SimField(SimFieldClass.SimConfig)] public int flares = 6;
+        [SimField(SimFieldClass.SimConfig)] public float cooldown = 2f;
+        [SimField(SimFieldClass.SimConfig)] public Transform dropPoint; // forge-set; fallback below the hull
 
         public int Remaining => flares;
 

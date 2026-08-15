@@ -43,8 +43,10 @@ ArtDirectionProfile	Presentation	script	Assets/Scripts/Runtime/Presentation/ArtD
 EnvironmentAuthoringProfile	Presentation	script	Assets/Scripts/Runtime/Presentation/EnvironmentAuthoringProfile.cs	sky, fog and lighting authoring
 JetpackPostureSet	Presentation	script	Assets/Scripts/Runtime/Presentation/JetpackPostureSet.cs	vane and fairing poses; read by JetpackVisualController only
 SurfaceResponseProfile	Presentation	script	Assets/Scripts/Runtime/Presentation/SurfaceResponseProfile.cs	impact decals and audio per surface
-VisualQualityProfile	Presentation	script	Assets/Scripts/Runtime/Presentation/VisualQualityProfile.cs	render scale and post-processing tiers
-WeaponPresentationProfile	Presentation	script	Assets/Scripts/Runtime/Presentation/WeaponPresentationProfile.cs	muzzle flash, tracer and shell VFX — §C5 layer 2b cues
+VisualQualityProfile	Presentation	script	Assets/Scripts/Presentation/Rendering/VisualQualityProfile.cs	render scale and post-processing tiers
+WeaponPresentationProfile	Presentation	script	Assets/Scripts/Presentation/Weapons/WeaponPresentationProfile.cs	muzzle flash, tracer and shell VFX — §C5 layer 2b cues
+FirstPersonAnimationRecipe	Presentation	script	Assets/Scripts/Runtime/Movement/FirstPersonAnimationRecipe.cs	first-person authored animation timing and camera-space pose; never read by simulation
+FirstPersonWeaponRecipe	Presentation	script	Assets/Scripts/Runtime/Movement/FirstPersonWeaponRecipe.cs	first-person rig, IK and viewmodel authoring; never read by simulation
 CreditsManifest	Presentation	script	Assets/Scripts/Runtime/UI/CreditsManifest.cs	attribution text
 UiSkinManifest	Presentation	script	Assets/Scripts/Runtime/UI/UiSkinManifest.cs	UI theme
 _PhysicsSettings	PhysicsSettings	file	ProjectSettings/DynamicsManager.asset	gravity, default contact offset, solver iterations, layer collision matrix — §C8 names physics settings and layer masks explicitly

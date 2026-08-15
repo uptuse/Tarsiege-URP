@@ -46,6 +46,9 @@ namespace Tarsiege
         [SimField(SimFieldClass.SimConfig)]
         readonly IEntityInstanceResolver _instanceResolver;
         [SimField(SimFieldClass.SimConfig)]
+        readonly IAuthoritativeLifecycleOrdering _lifecycleOrdering;
+
+        [SimField(SimFieldClass.SimConfig)]
         readonly IDynamicColliderRegistrar _colliderRegistrar;
 
         public CommittedEventLog Log => _log;
@@ -87,6 +90,13 @@ namespace Tarsiege
         /// entity's colliders gain query identity on the same journal entry that created
         /// the entity.
         /// </summary>
+
+        /// <summary>
+        /// D-8's one production ordering guard, shared by final-state commit,
+        /// committed-effect drain and removal.
+        /// </summary>
+        public IAuthoritativeLifecycleOrdering LifecycleOrdering => _lifecycleOrdering;
+
         public IDynamicColliderRegistrar ColliderRegistrar => _colliderRegistrar;
 
         public SimulationSessionCapabilities(
@@ -97,7 +107,8 @@ namespace Tarsiege
             ICommittedEventHandler[] committedHandlers,
             ILocalCueSink localCueSink,
             SimTick baseline,
-            ISimDiagnostics diagnostics = null)
+            ISimDiagnostics diagnostics = null,
+            IAuthoritativeLifecycleOrdering lifecycleOrdering = null)
         {
             if (lifecycleBackend == null)
                 throw new ArgumentNullException(nameof(lifecycleBackend));
@@ -131,6 +142,8 @@ namespace Tarsiege
                 CommittedEventProtocol.LocalCueRetentionTicks);
             _cuePump = new LocalCuePumpSystem(_router, _cues);
             _instanceResolver = lifecycleBackend as IEntityInstanceResolver;
+            _lifecycleOrdering = lifecycleOrdering;
+
             _colliderRegistrar = lifecycleBackend as IDynamicColliderRegistrar;
 
             if (baseline.Value != 0UL)

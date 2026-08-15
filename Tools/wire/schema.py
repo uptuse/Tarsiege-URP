@@ -139,6 +139,63 @@ def read_keyvalue(path: Path, code: str) -> dict:
     return out
 
 
+def read_a2_config_keyvalues(path: Path, code: str) -> dict:
+    """Read scalar values from A2's mixed scalar/repeatable config table.
+
+    The A2 boundary checker owns this file.  Its first section is a key/value table,
+    while later protocol-governance rows deliberately use five columns for the
+    repeatable ``state_struct`` and ``state_array`` records.  E1 only consumes the
+    scalar sizing keys, but must still reject an unknown row shape instead of silently
+    treating a damaged config as valid.
+    """
+    if not path.is_file():
+        raise CannotRun(code, f"{path}: missing")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise CannotRun(code, f"{path}: unreadable ({exc})") from exc
+
+    out: dict[str, str] = {}
+    seen_header = False
+    for lineno, raw in enumerate(text.splitlines(), start=1):
+        if raw.startswith("#") or not raw.strip():
+            continue
+        cells = raw.split("\t")
+        if not seen_header:
+            if cells != ["key", "value"]:
+                raise CannotRun(
+                    code,
+                    f"{path}:{lineno}: header is {cells!r}, expected ['key', 'value']",
+                )
+            seen_header = True
+            continue
+
+        key = cells[0]
+        if key in {"state_struct", "state_array"}:
+            expected_columns = 5 if key == "state_struct" else 4
+            if len(cells) != expected_columns:
+                raise CannotRun(
+                    code,
+                    f"{path}:{lineno}: {key} has {len(cells)} columns, "
+                    f"expected {expected_columns}",
+                )
+            continue
+        if len(cells) != 2:
+            raise CannotRun(
+                code,
+                f"{path}:{lineno}: {len(cells)} columns, expected 2",
+            )
+        if key in out:
+            raise CannotRun(code, f"{path}:{lineno}: duplicate key {key!r}")
+        out[key] = cells[1]
+
+    if not seen_header:
+        raise CannotRun(code, f"{path}: no header row")
+    if not out:
+        raise CannotRun(code, f"{path}: header only, no scalar rows")
+    return out
+
+
 def require_key(config: dict, key: str, path: Path, code: str) -> str:
     if key not in config:
         raise CannotRun(code, f"{path}: missing required key {key!r}")
@@ -182,6 +239,13 @@ SCALAR_FORMATS = {
 CODEC_BITS = {name: struct.calcsize(fmt) * 8 for name, fmt in SCALAR_FORMATS.items()}
 CODEC_BITS["bit"] = 1
 CODEC_BITS["none"] = 0
+
+
+def fixed_bytes_length(codec: str) -> int | None:
+    if not codec.startswith("bytes") or not codec[5:].isdigit():
+        return None
+    length = int(codec[5:])
+    return length if length > 0 else None
 
 
 class Field:
@@ -246,7 +310,10 @@ WIRE_KINDS = {"rpc", "netvar"}
 # order for it would be inventing a format to make a table look complete. Its golden is
 # a fingerprint row, like ProtocolMessageSchema, and it is treated as one.
 SIGNATURE_ONLY_KINDS = {"config_layout"}
-BYTE_LAYOUT_KINDS = {"rpc", "netvar", "state_codec", "frame_header", "record_header"}
+BYTE_LAYOUT_KINDS = {
+    "rpc", "netvar", "state_codec", "connection_payload", "frame_header",
+    "record_header"
+}
 LAYOUT_KINDS = BYTE_LAYOUT_KINDS | SIGNATURE_ONLY_KINDS
 PACKINGS = {"struct_packed", "rpc_param"}
 
@@ -275,6 +342,10 @@ class Registry:
                                        "E1-001")
         self.history_rows = read_table(self.dir / "registry-history.tsv",
                                        HISTORY_HEADER, "E1-008")
+        self.protocol_version = parse_int(
+            self.history_rows[-1]["protocol_version"],
+            f"{self.dir / 'registry-history.tsv'}: current protocol_version",
+            "E1-008")
 
         self.types = self._index(self.types_rows, "type", "types.tsv")
         self.quantization = self._index(self.quant_rows, "rule", "quantization.tsv")
@@ -316,7 +387,7 @@ class Registry:
         # The A2 sizing model is READ from the A2 config, never restated here.
         a2_config_path = root / require_key(self.config, "a2_config", self.config_path,
                                             "E1-001")
-        a2_config = read_keyvalue(a2_config_path, "E1-006")
+        a2_config = read_a2_config_keyvalues(a2_config_path, "E1-006")
         self.framing_allowance = parse_int(
             require_key(a2_config, "rpc_framing_allowance_bytes", a2_config_path,
                         "E1-006"),
@@ -375,7 +446,8 @@ class Registry:
             raise CannotRun(code, f"types.tsv: no declared width for type "
                                   f"{type_name!r}")
         codec = row["codec"]
-        if codec not in CODEC_BITS:
+        if (codec not in CODEC_BITS and codec not in self.messages and
+                fixed_bytes_length(codec) is None):
             raise CannotRun(
                 code, f"types.tsv:{row['_line']}: unknown codec {codec!r}")
         return codec
@@ -627,12 +699,30 @@ class Registry:
             value = values[field.name]
             if codec == "none":
                 continue
+            if codec in self.messages:
+                nested = self.encode(codec, value)
+                expected_nested = bits // 8
+                if bits % 8 != 0 or len(nested) != expected_nested:
+                    raise CannotRun(
+                        "E1-004", f"{field.key}: nested codec {codec} wrote "
+                        f"{len(nested)} bytes; field declares {bits} bits")
+                out.extend(nested)
+                continue
             if codec == "bit":
                 if not isinstance(value, bool):
                     raise CannotRun(
                         "E1-007", f"{field.key}: a boolean field requires true or "
                         f"false, got {value!r}")
                 out.append(1 if value else 0)
+                continue
+            fixed_bytes = fixed_bytes_length(codec)
+            if fixed_bytes is not None:
+                if (not isinstance(value, (bytes, bytearray)) or
+                        len(value) != fixed_bytes):
+                    raise CannotRun(
+                        "E1-007", f"{field.key}: {codec} requires exactly "
+                        f"{fixed_bytes} bytes")
+                out.extend(value)
                 continue
             if codec in ("f32x3", "u64x4"):
                 width = 3 if codec == "f32x3" else 4
@@ -721,6 +811,15 @@ class Registry:
             index += 1
             if codec == "none":
                 continue
+            if codec in self.messages:
+                if bits % 8 != 0:
+                    raise CannotRun(
+                        "E1-004", f"{field.key}: nested codec {codec} is not "
+                        "byte-aligned")
+                size = bits // 8
+                values[field.name] = self.decode(codec, data[offset:offset + size])
+                offset += size
+                continue
             if codec == "bit":
                 raw_bool = data[offset]
                 if raw_bool not in (0, 1):
@@ -730,10 +829,15 @@ class Registry:
                 values[field.name] = bool(raw_bool)
                 offset += 1
                 continue
+            fixed_bytes = fixed_bytes_length(codec)
+            if fixed_bytes is not None:
+                values[field.name] = bytes(data[offset:offset + fixed_bytes])
+                offset += fixed_bytes
+                continue
             size = struct.calcsize(SCALAR_FORMATS[codec])
             raw = struct.unpack_from(SCALAR_FORMATS[codec], data, offset)
             offset += size
-            value = list(raw) if codec == "f32x3" else raw[0]
+            value = list(raw) if codec in ("f32x3", "u64x4") else raw[0]
             rule = self.quantization.get(field.quantization)
             if rule is not None and rule["kind"] == "fixed_point":
                 value = self.dequantize(field, value)
@@ -772,15 +876,22 @@ class Registry:
 
 
 def parse_value(text: str):
+    if text.startswith("hex:"):
+        try:
+            return bytes.fromhex(text[4:])
+        except ValueError:
+            raise CannotRun("E1-007", "vector contains invalid hex bytes") from None
     if text == "true":
         return True
     if text == "false":
         return False
     if ";" in text:
-        return [float(part) for part in text.split(";")]
+        return [parse_value(part) for part in text.split(";")]
+    if _is_int(text):
+        return int(text, 0)
     if "." in text or "e" in text or "E" in text:
         return float(text)
-    return int(text, 0)
+    raise CannotRun("E1-007", f"vector scalar {text!r} is neither integer nor float")
 
 
 # ---------------------------------------------------------------------------

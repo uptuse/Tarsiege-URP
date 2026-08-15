@@ -8,7 +8,11 @@
         "Tarsiege.Editor",
         "Tarsiege.Networking",
         "Tarsiege.Simulation",
-        "Tarsiege.Simulation.Unity"
+        "Tarsiege.Simulation.Unity",
+        "Tarsiege.Presentation",
+        "Tarsiege.Presentation.Networking",
+        "Unity.Cinemachine",
+        "Unity.Netcode.Runtime"
     ],
     "includePlatforms": [
         "Editor"

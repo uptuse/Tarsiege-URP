@@ -9,6 +9,8 @@ namespace Tarsiege
     /// </summary>
     public interface ISkyDirector
     {
+        float StormWeight01 { get; set; }
+
         /// <summary>
         /// Sun sweep speed in degrees per minute (settings "todSpeed", 0..8).
         /// 0 must freeze the clock and preserve the forged/tuned look.

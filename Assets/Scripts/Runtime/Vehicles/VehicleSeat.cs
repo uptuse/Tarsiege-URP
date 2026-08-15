@@ -1,6 +1,5 @@
-using Unity.Cinemachine;
 using UnityEngine;
-using UnityEngine.InputSystem;
+using Tarsiege.Simulation;
 
 namespace Tarsiege
 {
@@ -18,27 +17,25 @@ namespace Tarsiege
     /// </summary>
     public class VehicleSeat : MonoBehaviour, IInteractable
     {
-        public SeatRole role = SeatRole.Pilot;
-        public Transform seatAnchor;         // forge-set
-        public Transform[] exitPoints;       // forge-set
-        public CinemachineCamera seatCamera; // forge-set
-
+        [SimField(SimFieldClass.SimConfig)] public SeatRole role = SeatRole.Pilot;
+        [SimField(SimFieldClass.SimConfig)] public Transform seatAnchor; // forge-set
+        [SimField(SimFieldClass.SimConfig)] public Transform[] exitPoints; // forge-set
+        [SimField(SimFieldClass.Presentation)] public Component seatCamera; // forge-set
         [Header("Seat weapons (optional, forge-set — e.g. Shrike blasters)")]
-        public WeaponDefinition[] seatWeapons;
-        public Transform[] seatMuzzles;
-        public float fireInterval = 0.22f;
+        [SimField(SimFieldClass.SimConfig)] public WeaponDefinition[] seatWeapons;
+        [SimField(SimFieldClass.SimConfig)] public Transform[] seatMuzzles;
+        [SimField(SimFieldClass.SimConfig)] public float fireInterval = 0.22f;
 
         [Header("Bomb drop (optional, forge-set — e.g. Havoc belly bombs, G key)")]
-        public Transform bombBay;
-        public ProjectileWeaponDef bombDef;
-        public float bombInterval = 0.6f;
+        [SimField(SimFieldClass.SimConfig)] public Transform bombBay;
+        [SimField(SimFieldClass.SimConfig)] public ProjectileWeaponDef bombDef;
+        [SimField(SimFieldClass.SimConfig)] public float bombInterval = 0.6f;
 
         public PlayerAvatar Occupant => _occupant;
         public bool IsOccupied => _occupant != null;
 
         PlayerAvatar _occupant;
         PlayerInputRelay _relay;
-        CameraDirector _director;
         Transform _followAnchor;   // non-null = manual pose follow instead of parenting
         bool _parentedAvatar;      // avatar was reparented under the anchor (must unparent on exit)
 
@@ -117,10 +114,7 @@ namespace Tarsiege
             _relay.FireReleased += OnFireReleased;
             _relay.GrenadeThrown += OnBombRequested;
 
-            _director = avatar.GetComponentInChildren<CameraDirector>(true);
-            if (_director == null) _director = FindAnyObjectByType<CameraDirector>();
-            if (_director != null && seatCamera != null)
-                _director.EnterVehicleCamera(seatCamera);
+            RuntimePresentationHooks.VehicleSeatCamera?.Invoke(this, avatar, true);
 
             if (role == SeatRole.Pilot && _motor != null)
             {
@@ -184,8 +178,7 @@ namespace Tarsiege
                 _motor.moveInput = _relay.Move;
                 _motor.lookInput += _relay.Look; // motor consumes + zeroes in its own Update
                 _motor.liftInput = _relay.SpaceHeld ? 1f : (_relay.AltHeld ? -1f : 0f);
-                var kb = Keyboard.current;
-                _motor.boostHeld = kb != null && kb.leftShiftKey.isPressed;
+                _motor.boostHeld = _relay.BoostHeld;
             }
 
             if (_fireHeld && HasSeatWeapons && Time.time >= _nextFireTime)
@@ -343,8 +336,7 @@ namespace Tarsiege
             Vector3 vel = (_rb != null ? _rb.linearVelocity : Vector3.zero) + extraVel;
             avatar.EnableAfterSeat(exitPos, vel);
 
-            if (_director != null) _director.ExitVehicleCamera();
-            _director = null;
+            RuntimePresentationHooks.VehicleSeatCamera?.Invoke(this, avatar, false);
         }
 
         Vector3 PickExitPosition()

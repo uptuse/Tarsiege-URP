@@ -7,6 +7,10 @@ using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using NUnit.Framework;
+
+
+using Tarsiege.SimulationUnity;
+using Tarsiege.Simulation;
 using Tarsiege.Networking;
 using Unity.Netcode;
 using Unity.Netcode.Transports.UTP;
@@ -89,9 +93,12 @@ namespace Tarsiege.Tests
             yield return null;
         }
 
-        [UnityTest]
+[UnityTest]
         public IEnumerator FiveSessionCycles_LeaveNoSessionShellResidue()
         {
+            SimulationContentManifest previousManifest = null;
+            byte[] previousPayload = null;
+
             for (int cycle = 0; cycle < 5; cycle++)
             {
                 AssertInitialOffline(cycle);
@@ -103,20 +110,34 @@ namespace Tarsiege.Tests
 
                 Assert.That(_bridge.StartHost(FreeLoopbackPort()), Is.True,
                     "cycle " + cycle + " failed to start a real host");
+
+                SimulationContentManifest manifest =
+                    Private<SimulationContentManifest>(_session, "_sessionContentManifest");
+                byte[] payload = Private<byte[]>(_session, "_connectionApprovalPayload");
+                Assert.That(manifest, Is.SameAs(SessionContentSnapshot.Current));
+                Assert.That(_manager.NetworkConfig.ConnectionData, Is.SameAs(payload));
+                if (previousManifest != null)
+                {
+                    Assert.That(manifest, Is.Not.SameAs(previousManifest),
+                        "the next logical session reused a released manifest identity");
+                    Assert.That(payload, Is.Not.SameAs(previousPayload),
+                        "the next logical session reused a released approval payload");
+                }
+                previousManifest = manifest;
+                previousPayload = payload;
+
                 yield return WaitFor(
                     () => _session.State == NetworkSessionController.SessionState.Connected &&
                           _manager.IsHost && _manager.IsListening,
                     "cycle " + cycle + " never self-connected");
 
                 SpawnTestNetworkObject(cycle);
-                Assert.That(CountNetworkObjects(), Is.GreaterThan(_networkObjectBaseline),
-                    "a connected cycle must spawn something or the residue count is vacuous");
+                Assert.That(CountNetworkObjects(), Is.GreaterThan(_networkObjectBaseline));
                 PlantSessionResidue();
 
                 _bridge.Shutdown();
                 Assert.That(_session.State,
-                    Is.EqualTo(NetworkSessionController.SessionState.ShuttingDown),
-                    "Shutdown published Offline synchronously while NGO still owned transport state");
+                    Is.EqualTo(NetworkSessionController.SessionState.ShuttingDown));
 
                 yield return WaitFor(
                     () => !_manager.IsListening && !_manager.ShutdownInProgress,
@@ -314,13 +335,12 @@ namespace Tarsiege.Tests
         void PlantSessionResidue()
         {
             SimulationDiagnostics.ReportTickOverrun(3, 1010, "D10 planted observation");
-            SetStatic(typeof(NetworkPlayerOwnership), "s_WarnedOwnerAuthority", true);
             SetPrivate(_session, "_initialClientRetryCount", 1);
             SetAutoProperty(_session, "LastRejectionReasonCode", "d10_planted");
             SetAutoProperty(_session, "LastError", "d10_planted");
         }
 
-        void AssertOfflineResidue(object cycle)
+void AssertOfflineResidue(object cycle)
         {
             string label = "offline checkpoint " + cycle;
             Assert.That(_manager.IsListening, Is.False, label);
@@ -336,6 +356,14 @@ namespace Tarsiege.Tests
             Assert.That(Private<bool>(_session, "_explicitShutdown"), Is.False, label);
             Assert.That(Private<int>(_session, "_initialClientRetryCount"), Is.Zero, label);
             Assert.That(Private<object>(_session, "_initialClientRetryRoutine"), Is.Null, label);
+            Assert.That(Private<object>(_session, "_shutdownRoutine"), Is.Null, label);
+            Assert.That(Private<object>(_session, "_sessionContentManifest"), Is.Null, label);
+            Assert.That(Private<object>(_session, "_connectionApprovalPayload"), Is.Null, label);
+            Assert.That(Private<bool>(_session, "_logicalSessionTerminal"), Is.True, label);
+            Assert.That(SessionContentSnapshot.Current, Is.Null, label);
+            Assert.That(_manager.ConnectionApprovalCallback, Is.Null, label);
+            Assert.That(_manager.NetworkConfig.ConnectionData, Is.Empty, label);
+            Assert.That(_manager.NetworkConfig.ConnectionApproval, Is.False, label);
             Assert.That(CountNetworkObjects(), Is.EqualTo(_networkObjectBaseline), label);
             Assert.That(LocalPlayerContext.Avatar, Is.Null, label);
             Assert.That(MatchAuthority.Current, Is.TypeOf<LocalMatchAuthority>(), label);
@@ -345,8 +373,6 @@ namespace Tarsiege.Tests
             Assert.That(DiagnosticHandlerCount(), Is.EqualTo(_diagnosticHandlerBaseline), label);
             Assert.That(SimulationDiagnostics.TickOverrunObservations, Is.Zero, label);
             Assert.That(SimulationDiagnostics.MaximumBacklogTicks, Is.Zero, label);
-            Assert.That(Static<bool>(typeof(NetworkPlayerOwnership), "s_WarnedOwnerAuthority"),
-                Is.False, label);
             Assert.That(TraceWriter(), Is.Null, label);
             Assert.That(TraceTickSubscribed(), Is.False, label);
             Assert.That(TraceTickSystem(), Is.Null, label);
@@ -553,5 +579,230 @@ namespace Tarsiege.Tests
                 Role = role;
             }
         }
-    }
+
+        [UnityTest]
+        public IEnumerator DisableHardTerminalStopsNgoBeforeReleasingContent()
+        {
+            Assert.That(_bridge.StartHost(FreeLoopbackPort()), Is.True);
+            yield return WaitFor(
+                () => _session.State == NetworkSessionController.SessionState.Connected,
+                "host never connected before disable");
+
+            SimulationContentManifest owned = SessionContentSnapshot.Current;
+            _session.enabled = false;
+
+            bool releasedWhileNgoActive = false;
+            int frame = 0;
+            while (frame++ < WaitFrameCap &&
+                   (_manager.IsListening || _manager.ShutdownInProgress))
+            {
+                if (SessionContentSnapshot.Current == null)
+                    releasedWhileNgoActive = true;
+                yield return null;
+            }
+
+            Assert.That(releasedWhileNgoActive, Is.False,
+                "disable released content while NGO still owned transport state");
+            Assert.That(_manager.IsListening, Is.False);
+            Assert.That(_manager.ShutdownInProgress, Is.False);
+            yield return WaitFor(
+                () => SessionContentSnapshot.Current == null,
+                "external terminal finalizer did not release content after NGO stopped");
+            Assert.That(owned, Is.Not.Null);
+            Assert.That(_manager.ConnectionApprovalCallback, Is.Null);
+            Assert.That(_manager.NetworkConfig.ConnectionData, Is.Empty);
+            Assert.That(_manager.NetworkConfig.ConnectionApproval, Is.False);
+            Assert.That(_session.State,
+                Is.EqualTo(NetworkSessionController.SessionState.Offline));
+        }
+
+
+[UnityTest]
+        public IEnumerator StaleControllerRefusesBeforeTouchingNewerHostOrApproval()
+        {
+            SimulationContentManifest stale =
+                Private<SimulationContentManifest>(_session, "_sessionContentManifest");
+            Assert.That(SessionContentSnapshot.Release(stale), Is.True);
+
+            SimulationContentManifest current = CanonicalManifestSource.Build();
+            SessionContentSnapshot.GetOrFreeze(() => current);
+
+            var hostObject = new GameObject("D10NewerBoundHost");
+            SimulationHostBootstrap currentHost =
+                hostObject.AddComponent<SimulationHostBootstrap>();
+            currentHost.enabled = false;
+            SetStatic(
+                typeof(SandboxSimulationSessionInstaller),
+                "<Bootstrap>k__BackingField",
+                currentHost);
+            SetStatic(
+                typeof(SandboxSimulationSessionInstaller),
+                "<BoundContentManifest>k__BackingField",
+                current);
+
+            byte[] sentinel = { 9, 8 };
+            _manager.NetworkConfig.ConnectionData = sentinel;
+            _manager.NetworkConfig.ConnectionApproval = true;
+
+            MethodInfo complete = typeof(NetworkSessionController).GetMethod(
+                "CompleteLogicalSessionContent",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(complete, Is.Not.Null);
+            TargetInvocationException wrapper = Assert.Throws<TargetInvocationException>(
+                () => complete.Invoke(_session, null));
+            Assert.That(wrapper.InnerException, Is.TypeOf<InvalidOperationException>());
+            Assert.That(wrapper.InnerException.Message, Does.Contain("stale"));
+            Assert.That(SessionContentSnapshot.Current, Is.SameAs(current));
+            Assert.That(SandboxSimulationSessionInstaller.BoundContentManifest,
+                Is.SameAs(current));
+            Assert.That(SandboxSimulationSessionInstaller.Bootstrap, Is.SameAs(currentHost));
+            Assert.That(currentHost, Is.Not.Null,
+                "stale owner destroyed the newer bound host");
+            Assert.That(_manager.NetworkConfig.ConnectionData, Is.SameAs(sentinel));
+            Assert.That(_manager.NetworkConfig.ConnectionApproval, Is.True);
+
+            SetPrivate(_session, "_logicalSessionTerminal", true);
+            SetPrivate<SimulationContentManifest>(_session, "_sessionContentManifest", null);
+            SetPrivate<byte[]>(_session, "_connectionApprovalPayload", null);
+            SandboxSimulationSessionInstaller.Teardown();
+            Assert.That(SessionContentSnapshot.Release(current), Is.True);
+            _manager.NetworkConfig.ConnectionData = Array.Empty<byte>();
+            _manager.NetworkConfig.ConnectionApproval = false;
+            yield return null;
+        }
+
+
+[UnityTest]
+        public IEnumerator StartFalseRunsFullTerminalCleanupAndPublishesFailed()
+        {
+            LogAssert.Expect(LogType.Error, "[NetworkSession] expected-start-failure");
+            MethodInfo complete = typeof(NetworkSessionController).GetMethod(
+                "CompleteStart", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(complete, Is.Not.Null);
+
+            bool started = (bool)complete.Invoke(
+                _session, new object[] { false, "expected-start-failure" });
+
+            Assert.That(started, Is.False);
+            Assert.That(_session.State,
+                Is.EqualTo(NetworkSessionController.SessionState.Failed));
+            Assert.That(_session.Role,
+                Is.EqualTo(NetworkSessionController.SessionRole.None));
+            Assert.That(_session.LastError, Is.EqualTo("expected-start-failure"));
+            Assert.That(SessionContentSnapshot.Current, Is.Null);
+            Assert.That(Private<object>(_session, "_sessionContentManifest"), Is.Null);
+            Assert.That(Private<object>(_session, "_connectionApprovalPayload"), Is.Null);
+            Assert.That(Private<bool>(_session, "_logicalSessionTerminal"), Is.True);
+            yield return null;
+        }
+
+
+[UnityTest]
+        public IEnumerator RetryDelayShutdownStopsRetryAndReleasesCachedPayload()
+        {
+            MethodInfo apply = typeof(NetworkSessionController).GetMethod(
+                "ApplyConnectionApproval",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(apply, Is.Not.Null);
+
+            byte[] cached = Private<byte[]>(_session, "_connectionApprovalPayload");
+            apply.Invoke(_session, null);
+            Assert.That(_manager.NetworkConfig.ConnectionData, Is.SameAs(cached));
+            apply.Invoke(_session, null);
+            Assert.That(_manager.NetworkConfig.ConnectionData, Is.SameAs(cached),
+                "an initial retry rebuilt its approval payload");
+
+            Coroutine pending = _session.StartCoroutine(PendingRetryMarker());
+            SetPrivate(_session, "_initialClientRetryRoutine", pending);
+            _session.Shutdown();
+
+            Assert.That(Private<object>(_session, "_initialClientRetryRoutine"), Is.Null);
+            AssertOfflineResidue("retry-delay-shutdown");
+            yield return null;
+            yield return null;
+            AssertOfflineResidue("retry-delay-post-terminal");
+        }
+
+
+[UnityTest]
+        public IEnumerator OfflineCompositionSharesControllerIdentityAndReleasesOnShutdown()
+        {
+            SimulationContentManifest owned =
+                Private<SimulationContentManifest>(_session, "_sessionContentManifest");
+            Assert.That(owned, Is.SameAs(SessionContentSnapshot.Current));
+
+            SetStatic(
+                typeof(SandboxSimulationSessionInstaller),
+                "<BoundContentManifest>k__BackingField",
+                owned);
+            Assert.That(
+                SandboxSimulationSessionInstaller.BoundContentManifest,
+                Is.SameAs(owned),
+                "offline composition did not retain the controller-owned identity");
+
+            _session.Shutdown();
+
+            Assert.That(SessionContentSnapshot.Current, Is.Null);
+            Assert.That(SandboxSimulationSessionInstaller.BoundContentManifest, Is.Null);
+            AssertOfflineResidue("offline-composition");
+            yield return null;
+        }
+
+
+static IEnumerator PendingRetryMarker()
+        {
+            while (true)
+                yield return null;
+        }
+
+
+[UnityTest]
+        public IEnumerator DestroyConnectedRootFinalizesOnceAndAllowsDistinctNextSnapshot()
+        {
+            Assert.That(_bridge.StartHost(FreeLoopbackPort()), Is.True);
+            yield return WaitFor(
+                () => _session.State == NetworkSessionController.SessionState.Connected,
+                "host never connected before root destruction");
+
+            SimulationContentManifest first = SessionContentSnapshot.Current;
+            Assert.That(first, Is.Not.Null);
+
+            UnityEngine.Object.Destroy(_root);
+            _root = null;
+
+            bool releasedWhileNgoActive = false;
+            int frame = 0;
+            while (frame++ < WaitFrameCap)
+            {
+                bool ngoActive = _manager != null &&
+                    (_manager.IsListening || _manager.ShutdownInProgress);
+                bool released = SessionContentSnapshot.Current == null;
+                if (released && ngoActive)
+                    releasedWhileNgoActive = true;
+                if (released && !ngoActive)
+                    break;
+                yield return null;
+            }
+
+            Assert.That(releasedWhileNgoActive, Is.False);
+            Assert.That(SessionContentSnapshot.Current, Is.Null,
+                "destroyed-root finalizer never released its snapshot");
+            Assert.That(SessionContentSnapshot.Release(first), Is.False,
+                "destroyed-root finalization released the same identity more than once");
+
+            yield return null;
+            Assert.That(
+                UnityEngine.Object.FindObjectsByType<NetworkSessionTerminalFinalizer>(
+                    FindObjectsInactive.Include,
+                    FindObjectsSortMode.None),
+                Is.Empty,
+                "destroyed-root finalization left an orphan enabled owner");
+
+            SimulationContentManifest next = CanonicalManifestSource.Build();
+            Assert.That(
+                SessionContentSnapshot.GetOrFreeze(() => next), Is.SameAs(next));
+            Assert.That(next, Is.Not.SameAs(first));
+            Assert.That(SessionContentSnapshot.Release(next), Is.True);
+        }
+}
 }

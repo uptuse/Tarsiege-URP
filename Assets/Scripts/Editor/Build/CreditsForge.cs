@@ -155,6 +155,40 @@ namespace Tarsiege.EditorBuild
                 redistributable = true,
             });
 
+            list.Add(new CreditsEntry
+            {
+                id = "daniel-wood-scifi-plasma-gun",
+                section = CreditsSection.ThirdPartyArt,
+                title = "Sci-Fi Plasma Gun",
+                author = "Daniel Wood",
+                role = "Mortar weapon model and authored PBR textures.",
+                license = "CC BY 4.0",
+                licenseUrl = "https://creativecommons.org/licenses/by/4.0/",
+                sourceUrl = "https://sketchfab.com/3d-models/sci-fi-plasma-gun-35d1a819b7934bbb9af31ddc7348fb2e",
+                attribution = "Sci-Fi Plasma Gun by Daniel Wood",
+                requiresAttribution = true,
+                licenseVerified = true,
+                assetPath = "Assets/Content/Weapons/LockedModels/Swaps/SciFiPlasmaGun",
+                redistributable = true,
+            });
+
+            list.Add(new CreditsEntry
+            {
+                id = "manny-ruiz-scifi-plasma-gun",
+                section = CreditsSection.ThirdPartyArt,
+                title = "Sci-fi Plasma Gun",
+                author = "Manny Ruiz; original gun design by Eldar Safin",
+                role = "Feel-test weapon candidate and authored PBR textures.",
+                license = "CC BY 4.0",
+                licenseUrl = "https://creativecommons.org/licenses/by/4.0/",
+                sourceUrl = "https://sketchfab.com/3d-models/sci-fi-plasma-gun-7d3c20c761be48fa974aac0ab22fe560",
+                attribution = "Sci-fi Plasma Gun by Manny Ruiz; original gun design by Eldar Safin",
+                requiresAttribution = true,
+                licenseVerified = true,
+                assetPath = "Assets/ThirdParty/Weapons/sci-fi-plasma-gun-manny-ruiz",
+                redistributable = true,
+            });
+
             // ------------------------------------------------------------------ code
             list.Add(new CreditsEntry
             {

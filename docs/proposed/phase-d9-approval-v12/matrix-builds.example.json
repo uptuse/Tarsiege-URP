@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "protocol_version": 12,
+  "a2_fingerprint": "1520346cb6c3708c",
+  "e1_fingerprint": "18c56576ac53447d",
+  "golden_sha256": "a7e27bdf21f5db614a82f2d979d9aeb6afacd29e78e3464b3adb23d97327fd98",
+  "builds": {
+    "A": {
+      "server_executable": "/absolute/path/to/build-A/server/Tarsiege",
+      "client_executable": "/absolute/path/to/build-A/client/Tarsiege",
+      "content_hash": "REPLACE_WITH_64_LOWERCASE_HEX",
+      "payload_hex": "REPLACE_WITH_68_LOWERCASE_HEX",
+      "provenance": "REPLACE_WITH_COMMIT_WORKTREE_AND_BUILD_REPORT",
+      "mutation": "none"
+    },
+    "B": {
+      "server_executable": "/absolute/path/to/build-B/server/Tarsiege",
+      "client_executable": "/absolute/path/to/build-B/client/Tarsiege",
+      "content_hash": "REPLACE_WITH_DIFFERENT_64_LOWERCASE_HEX",
+      "payload_hex": "REPLACE_WITH_DIFFERENT_68_LOWERCASE_HEX",
+      "provenance": "REPLACE_WITH_COMMIT_WORKTREE_AND_BUILD_REPORT",
+      "mutation": "Assets/Resources/Data/Armors/Heavy.asset: mass 130 -> 131"
+    }
+  }
+}

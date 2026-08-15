@@ -1,5 +1,4 @@
 using UnityEngine;
-using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
 
 namespace Tarsiege
@@ -65,8 +64,7 @@ namespace Tarsiege
             {
                 // Read directly: there is no PlayerInputRelay before the player spawns,
                 // and this screen is reachable from the pre-spawn main menu.
-                var kb = Keyboard.current;
-                if (kb != null && kb.escapeKey.wasPressedThisFrame) Close();
+                if (ClientInputBackendRegistry.WasPressed(ClientShortcut.Escape)) Close();
             }
 
             _blockedLastFrame = MenuLayer.Above(MenuLayerId.Credits);

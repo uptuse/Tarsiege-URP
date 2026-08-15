@@ -227,6 +227,7 @@ namespace Tarsiege.Tests.Networking
             {
                 "--role=client",
                 "--loadProfile=scale-v1",
+                "--loadCondition=rtt-100-c64",
                 "--loadSeed", "18446744073709551615",
                 "--loadClientIndex=64",
             };
@@ -236,10 +237,12 @@ namespace Tarsiege.Tests.Networking
             Assert.That(parsed.Seed, Is.EqualTo(ulong.MaxValue));
             Assert.That(parsed.ClientIndex, Is.EqualTo(64));
             Assert.That(parsed.Profile, Is.EqualTo(LoadDriverConfig.ScaleProfile));
+            Assert.That(parsed.Condition, Is.EqualTo("rtt-100-c64"));
 
             string[] competing =
             {
-                "--loadProfile=scale-v1", "--loadSeed=1", "--loadClientIndex=1",
+                "--loadProfile=scale-v1", "--loadCondition=rtt-50-c08",
+                "--loadSeed=1", "--loadClientIndex=1",
                 "--b1Scenario=course-combat",
             };
             Assert.That(LoadDriverConfig.TryParse(
@@ -249,7 +252,87 @@ namespace Tarsiege.Tests.Networking
             Assert.That(LoadDriverConfig.TryParse(
                 new[] { "--loadProfile=scale-v1", "--loadSeed=1" },
                 out _, out string missingIndex), Is.False);
-            StringAssert.Contains("loadClientIndex", missingIndex);
+            StringAssert.Contains("loadCondition", missingIndex);
+        }
+
+        [TestCase("scale-v1", "rtt-50-c08")]
+        [TestCase("scale-v1", "rtt-100-c08")]
+        [TestCase("scale-v1", "rtt-50-c16")]
+        [TestCase("scale-v1", "rtt-100-c16")]
+        [TestCase("scale-v1", "rtt-50-c32")]
+        [TestCase("scale-v1", "rtt-100-c32")]
+        [TestCase("scale-v1", "rtt-50-c64")]
+        [TestCase("scale-v1", "rtt-100-c64")]
+        [TestCase("scale-v1", "soak-64-wrap")]
+        [TestCase("quiet-v1", "quiet-c01")]
+        [TestCase("traversal-v1", "traversal-c64")]
+        public void LoadDriverProfileConditionPairsAreClosed(string profile, string condition)
+        {
+            string[] arguments =
+            {
+                "--loadProfile=" + profile,
+                "--loadCondition=" + condition,
+                "--loadSeed=9",
+                "--loadClientIndex=1",
+            };
+            Assert.That(LoadDriverConfig.TryParse(
+                arguments, out LoadDriverConfig parsed, out string error), Is.True, error);
+            Assert.That(parsed.Profile, Is.EqualTo(profile));
+            Assert.That(parsed.Condition, Is.EqualTo(condition));
+
+            arguments[1] = "--loadCondition=undeclared";
+            Assert.That(LoadDriverConfig.TryParse(
+                arguments, out _, out string rejected), Is.False);
+            StringAssert.Contains("not declared", rejected);
+        }
+
+        [Test]
+        public void QuietProfileEmitsOnlyTickAndSequence()
+        {
+            List<PlayerCommand> commands = Run(
+                LoadProfile.ForProfile(LoadDriverConfig.QuietProfile), 0xBEEFUL, 1024);
+            foreach (PlayerCommand command in commands)
+            {
+                Assert.That(command.MoveX, Is.Zero);
+                Assert.That(command.MoveY, Is.Zero);
+                Assert.That(command.Yaw, Is.Zero);
+                Assert.That(command.Pitch, Is.Zero);
+                Assert.That(command.Buttons, Is.EqualTo(CommandButton.None));
+                Assert.That(command.WeaponSlot, Is.Zero);
+            }
+        }
+
+        [Test]
+        public void TraversalProfileIsDeterministicAndCannotFireOrSwitchWeapons()
+        {
+            LoadProfile profile = LoadProfile.ForProfile(LoadDriverConfig.TraversalProfile);
+            List<PlayerCommand> first = Run(profile, 0x1234UL, 1024);
+            List<PlayerCommand> second = Run(profile, 0x1234UL, 1024);
+
+            Assert.That(second, Is.EqualTo(first));
+            Assert.That(first.Exists(command => command.MoveX != 0 || command.MoveY != 0), Is.True);
+            Assert.That(first.Exists(command => command.Yaw != 0 || command.Pitch != 0), Is.True);
+            Assert.That(first.Exists(command =>
+                (command.Buttons & (CommandButton.Jet | CommandButton.Ski)) != 0), Is.True);
+            Assert.That(first.TrueForAll(command =>
+                (command.Buttons & CommandButton.Fire) == 0), Is.True);
+            Assert.That(first.TrueForAll(command => command.WeaponSlot == 0), Is.True);
+        }
+
+        [Test]
+        public void ProductionLoadDriverBindsProfileAndEmitsRegisteredEcho()
+        {
+            string root = Path.GetDirectoryName(Application.dataPath) ?? ".";
+            string source = File.ReadAllText(Path.Combine(
+                root, "Assets/Scripts/Networking/Players/NetworkPlayerOwnership.cs"));
+            StringAssert.Contains("LoadProfile.ForProfile(config.Profile)", source);
+            StringAssert.Contains("RecordEvidence(\"load_profile_active\"", source);
+            foreach (string field in new[] { "profile", "condition", "client_index", "seed" })
+                StringAssert.Contains("(\"" + field + "\",", source);
+
+            string registry = File.ReadAllText(Path.Combine(
+                root, "Tools/boundary/a2/trace-events.tsv"));
+            StringAssert.Contains("load_profile_active\t1\tclient", registry);
         }
 
         [Test]

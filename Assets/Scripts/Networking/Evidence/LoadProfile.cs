@@ -82,6 +82,25 @@ namespace Tarsiege.Networking
             WeaponSlotCount = weaponSlotCount;
         }
 
+        public static LoadProfile ForProfile(string profile)
+        {
+            if (string.Equals(profile, LoadDriverConfig.ScaleProfile, StringComparison.Ordinal))
+                return new LoadProfile();
+            if (string.Equals(profile, LoadDriverConfig.QuietProfile, StringComparison.Ordinal))
+                return new LoadProfile(
+                    moveMagnitude: 0,
+                    firePeriodTicks: 0, fireHeldTicks: 0,
+                    jetPeriodTicks: 0, jetHeldTicks: 0,
+                    skiPeriodTicks: 0, skiHeldTicks: 0,
+                    yawUnitsPerTick: 0, pitchUnits: 0,
+                    weaponSwitchTicks: 0, weaponSlotCount: 0);
+            if (string.Equals(profile, LoadDriverConfig.TraversalProfile, StringComparison.Ordinal))
+                return new LoadProfile(
+                    firePeriodTicks: 0, fireHeldTicks: 0,
+                    weaponSwitchTicks: 0, weaponSlotCount: 0);
+            throw new ArgumentException("Unknown load profile.", nameof(profile));
+        }
+
         static void ValidateCadence(uint period, uint held, string heldParameter)
         {
             if (period == 0)
@@ -102,10 +121,12 @@ namespace Tarsiege.Networking
             uint churnSegment = (uint)(ordinal / RelevanceChurnTicks);
             ulong yawOrigin = Mix(seed, YawSalt, 0);
             uint yawTravel = unchecked((uint)ordinal * YawUnitsPerTick);
-            ushort yaw = (churnSegment & 1U) == 0U
+            bool hasLook = YawUnitsPerTick != 0 || PitchUnits != 0;
+            ushort yaw = !hasLook ? (ushort)0 : (churnSegment & 1U) == 0U
                 ? unchecked((ushort)((uint)yawOrigin + yawTravel))
                 : unchecked((ushort)((uint)yawOrigin - yawTravel));
-            short pitch = (churnSegment & 1U) == 0U ? PitchUnits : (short)-PitchUnits;
+            short pitch = !hasLook ? (short)0 :
+                (churnSegment & 1U) == 0U ? PitchUnits : (short)-PitchUnits;
 
             CommandButton buttons = CommandButton.None;
             if (IsHeld(seed, FireSalt, ordinal, FirePeriodTicks, FireHeldTicks))

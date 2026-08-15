@@ -10,7 +10,7 @@
 #
 #     Tools/wire/schema.py --emit-view protocol-messages
 #
-# The three fingerprints this registry computes are asserted equal to the three in
+# The five fingerprints this registry computes are asserted equal to the five in
 # golden/protocol-vectors.tsv by test_schema.py. Three independent copies — the golden,
 # the A2 table, and this registry — all derived, none typed by hand.
 #
@@ -18,11 +18,9 @@
 #
 #   rpc            a [Rpc] method in Assets/Scripts/Networking. Has a wire message_id.
 #   netvar         a NetworkVariable<T> field. Has a wire message_id.
-#   state_codec    a struct with a hand-written codec (PlayerMovementState). It has NO
-#                  message_id, because no message carries it yet. When Phase D writes
-#                  the snapshot message, that message gets an ID and references this
-#                  layout; inventing the ID now would put a message in the registry
-#                  that no code sends.
+#   state_codec    a struct with a hand-written codec. It has NO message_id because it
+#                  is a payload layout, not a transport member. RPC wrapper parameter
+#                  types reference these canonical bytes where code carries one.
 #   frame_header   the Tarsiege frame layout decode.py parses. Declared, not emitted —
 #                  see framing.tsv and docs/WIRE_SCHEMA.md § What is declared vs proven.
 #   record_header  the per-message record inside a frame.
@@ -51,8 +49,8 @@
 # lane cannot quietly raise a ceiling the A2 gate enforces.
 #
 # declared_size_bytes is the size a C# constant states independently, and `-` where no
-# constant does. PlayerMovementStateCodec.ByteSize is 77; E1-004 requires the bit sum in
-# fields.tsv to round to exactly that. Adding a field without touching the codec fails.
+# constant does. E1-004 requires each codec field sum to round to that exact constant.
+# Adding a field without touching the codec fails.
 #
 # The classification column of fields.tsv is `-` everywhere except a config_layout,
 # where it carries the §C6 class the surface signature includes.
@@ -62,10 +60,25 @@
 
 message_id	name	kind	packing	sendto	delivery	max_size_bytes	declared_size_bytes	version_added	note
 
-1	NetworkPlayerOwnership.SubmitInputRpc	rpc	rpc_param	Server	Unreliable	96	-	1	client command: sequence, move x/y, three action bits, yaw, pitch, two scenario bytes = 25 bytes on the wire. Unreliable is correct — a dropped command is superseded by the next one, and §C2 resends nothing.
+1	NetworkPlayerOwnership.SubmitInputRpc	rpc	rpc_param	Server	Unreliable	128	-	8	D-1 command ingress: one 61-byte PlayerCommandPacketMessage plus RpcParams. Four fixed command slots carry current + previous 3 with canonical zero-fill; transport delivery remains Unreliable.
 2	NetworkPlayerOwnership.HitConfirmedRpc	rpc	rpc_param	Owner	Reliable	64	-	1	server confirmation: command sequence and damage = 8 bytes. Reliable because it is a §C5 layer 3 committed effect and must arrive exactly once.
 3	NetworkPlayerOwnership._scenarioStartServerTime	netvar	rpc_param	-	ReliableSequenced	64	-	1	replicated scenario epoch, one double. Server-write, everyone-read; the B1 harness aligns its measurement window on it.
--	PlayerMovementState	state_codec	struct_packed	-	-	-	77	1	the §C6 movement state. 613 declared bits round to 77 bytes = PlayerMovementStateCodec.ByteSize, and golden/protocol-vectors.tsv is reproduced from this layout by E1-007. No message carries it yet.
--	SimulationConfig	config_layout	struct_packed	-	-	-	-	1	the §C8 match-start freeze. It has a canonical SIGNATURE and no byte layout: connection approval compares a hash, nothing serializes the struct, and declaring a byte order for it would invent a format to make a table look complete. Its golden is a SimulationConfigLayout fingerprint row.
+5	NetworkPlayerOwnership.OwnerCorrectionRpc	rpc	rpc_param	Owner	Reliable	192	-	10	D-3 server-to-owner correction: one 85-byte OwnerCorrectionMessage; Reliable is the frozen v10 policy
+6	NetworkPlayerOwnership.BaselineFullRpc	rpc	rpc_param	SpecifiedInParams	Reliable	768	-	11	D-6 fixed 667-byte full baseline; destination is selected by RpcTarget in parameters.
+7	NetworkPlayerOwnership.StateDeltaRpc	rpc	rpc_param	SpecifiedInParams	Unreliable	768	-	11	D-6 sparse replaceable state delta, modeled here at its reviewed 652-byte maximum.
+8	NetworkPlayerOwnership.BaselineControlRpc	rpc	rpc_param	Server	Reliable	96	-	11	D-6 fixed 19-byte bounded recovery request or applied acknowledgement.
+-	PlayerMovementState	state_codec	struct_packed	-	-	-	77	1	the §C6 movement state. 613 declared bits round to 77 bytes = PlayerMovementStateCodec.ByteSize, and golden/protocol-vectors.tsv is reproduced from this layout by E1-007. OwnerCorrection embeds the same canonical 77 bytes.
+-	HealthState	state_codec	struct_packed	-	-	-	27	6	C5 health/death state codec, including the two-byte schema header and death/commit ticks
+-	ProjectileState	state_codec	struct_packed	-	-	-	65	6	C5 deterministic projectile state codec, including the two-byte schema header
+-	PackControllerState	state_codec	struct_packed	-	-	-	367	6	C5 pack state codec with fixed-capacity, count-prefixed entity collections and canonical zero padding
+-	PlayerCommand	state_codec	struct_packed	-	-	-	14	8	D-1 integer-only command codec; nested in PlayerCommandPacket without a per-command header
+-	PlayerCommandPacket	state_codec	struct_packed	-	-	-	61	8	D-1 fixed four-slot command packet codec with one two-byte schema header
+-	OwnerCorrection	state_codec	struct_packed	-	-	-	85	10	D-3 correction codec: header, authoritative tick, acknowledged sequence, and one nested movement state
+-	AvatarBaselineFull	state_codec	struct_packed	-	-	-	667	11	D-6 fixed full-baseline envelope with the canonical 615-byte seven-component payload.
+-	AvatarStateDelta	state_codec	struct_packed	-	-	-	652	11	D-6 maximum sparse-delta layout: 37-byte header plus at most 615 component bytes.
+-	AvatarStateDeltaSparse	state_codec	struct_packed	-	-	-	114	11	D-6 movement-only sparse-delta layout: the same 37-byte header plus the canonical 77-byte movement payload.
+-	BaselineControl	state_codec	struct_packed	-	-	-	19	11	D-6 fixed recovery request/applied-ack control codec.
+-	SimulationConfig	config_layout	struct_packed	-	-	-	-	2	the §C8 match-start freeze. It has a canonical SIGNATURE and no byte layout: connection approval compares a hash, nothing serializes the struct, and declaring a byte order for it would invent a format to make a table look complete. Its golden is a SimulationConfigLayout fingerprint row.
 -	TarsiegeFrameHeader	frame_header	struct_packed	-	-	-	12	1	twelve bytes at offset 0 of a Tarsiege UDP payload. DECLARED BY THIS LANE, not emitted by any build today.
 -	TarsiegeMessageRecord	record_header	struct_packed	-	-	-	4	1	four bytes before each message payload inside a frame.
+-	ConnectionApprovalPayload	connection_payload	struct_packed	Server	NGOHandshake	34	34	12	NGO connection-request data: ushort protocol version followed by ContentHash256 A/B/C/D, exactly 34 bytes and not a Tarsiege message ID.

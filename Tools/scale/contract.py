@@ -27,10 +27,23 @@ TOPOLOGY_HEADER = (
 )
 SCALE_COUNTS = (8, 16, 32, 64)
 SCALE_RTT_MS = (50, 100)
+LOAD_PROFILES = {
+    "scale": "scale-v1",
+    "soak": "scale-v1",
+    "capture": "quiet-v1",
+    "traversal": "traversal-v1",
+}
 
 
 class ContractError(RuntimeError):
     """An input or artifact cannot support the requested operation."""
+
+
+def load_profile_for_mode(mode: str) -> str:
+    try:
+        return LOAD_PROFILES[mode]
+    except KeyError as exc:
+        raise ContractError(f"unsupported topology mode {mode!r}") from exc
 
 
 def require_mapping(value: Any, label: str) -> Mapping[str, Any]:
@@ -216,8 +229,9 @@ def load_topologies(path: Path, *, relaxed: bool = False) -> list[Topology]:
         row = dict(zip(TOPOLOGY_HEADER, cells))
         label = f"{path}:{line_number}"
         mode = row["mode"]
-        if mode not in ("scale", "soak"):
-            raise ContractError(f"{label}: mode must be scale or soak")
+        if mode not in LOAD_PROFILES:
+            raise ContractError(
+                f"{label}: mode must be one of {', '.join(LOAD_PROFILES)}")
         condition = require_text(row["condition"], f"{label}: condition")
         if condition in conditions:
             raise ContractError(f"{label}: duplicate condition {condition!r}")
@@ -254,6 +268,14 @@ def load_topologies(path: Path, *, relaxed: bool = False) -> list[Topology]:
             if mode == "soak" and (duration < 14400 or not force_wrap):
                 raise ContractError(
                     f"{label}: soak rows require >=14400 seconds and forced wrap")
+            if mode == "capture" and (duration < 600 or repetitions < 3):
+                raise ContractError(
+                    f"{label}: capture rows require >=600 seconds and >=3 repetitions")
+            if mode == "traversal" and (
+                    count != 64 or duration < 600 or repetitions < 3):
+                raise ContractError(
+                    f"{label}: traversal rows require exactly 64 clients, >=600 seconds "
+                    "and >=3 repetitions")
         records.append(topology)
     if not header_seen:
         raise ContractError(f"{path}: topology header is missing")
@@ -404,6 +426,19 @@ def validate_trace(path: Path, expected_role: str) -> list[Mapping[str, Any]]:
     return events
 
 
+def validate_load_profile_echo(events: Iterable[Mapping[str, Any]], *,
+                               profile: str, condition: str) -> None:
+    echoes = [event for event in events if event.get("ev") == "load_profile_active"]
+    if len(echoes) != 1:
+        raise ContractError(
+            "standalone client trace must contain exactly one target-emitted "
+            "load_profile_active event")
+    echo = echoes[0]
+    if echo.get("profile") != profile or echo.get("condition") != condition:
+        raise ContractError(
+            "target-emitted load profile/scenario echo does not match the selected run")
+
+
 def validate_capture(run_dir: Path, raw: Any, *, fixture_mode: bool) -> dict[str, str]:
     block = require_mapping(raw, "native evidence.capture")
     capture = require_descendant(
@@ -476,6 +511,12 @@ def validate_native_run(path: Path, topology: Topology, build: BuildAttestation,
                  "impairment", "force_wrap"):
         if declared_topology.get(name) != expected_topology[name]:
             raise ContractError(f"native evidence.topology.{name} does not match the plan")
+    profile = require_mapping(raw.get("load_profile"), "native evidence.load_profile")
+    expected_profile = load_profile_for_mode(topology.mode)
+    if profile.get("id") != expected_profile:
+        raise ContractError(
+            f"native evidence load profile is {profile.get('id')!r}, expected "
+            f"{expected_profile!r}")
     processes = raw.get("processes")
     if not isinstance(processes, list):
         raise ContractError("native evidence.processes must be an array")
@@ -525,6 +566,9 @@ def validate_native_run(path: Path, topology: Topology, build: BuildAttestation,
         events = validate_trace(trace, str(role))
         if role == "dedicated-server":
             server_events = events
+        elif topology.mode == "traversal":
+            validate_load_profile_echo(
+                events, profile=expected_profile, condition=topology.condition)
     assert server_events is not None
     connected_ids = {event.get("cid") for event in server_events
                      if event.get("ev") == "client_connected"}

@@ -1,0 +1,327 @@
+{
+  "gate_id": "audit.local-gates",
+  "recorded_at": "2026-08-15T00:47:00.561406Z",
+  "results": [
+    {
+      "command": "bash Tools/release/check-server-strip.sh --assemblies",
+      "duration_seconds": 0.16621,
+      "exit_code": 0,
+      "gates": [
+        "strip.asmdef"
+      ],
+      "outcome": "pass",
+      "stderr": "",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "\u00a7C1 dedicated-server stripping \u2014 assemblies and sources\n  tree:     /Users/koshy/Tarsiege-URP\n  scope:    /Users/koshy/Tarsiege-URP/Assets  (project assemblies only; package internals excluded)\n  policy:   /Users/koshy/Tarsiege-URP/Tools/release/server-strip-policy.tsv\n  baseline: /Users/koshy/Tarsiege-URP/Tools/release/server-strip-baseline.tsv\n\n  violations in tree:        0\n  accepted by the baseline:  0\n  ABOVE the baseline:        0\n  recorded, non-failing:     0\n\n  RATCHET PASS \u2014 no violation above the accepted baseline\n  NOT ZERO-VIOLATION PROOF: 0 live violation(s) remain accepted.\n  Run --no-baseline; only exit 0 there proves the \u00a7C1 boundary is clean.\n",
+      "stdout_bytes": 676,
+      "stdout_sha256": "86ff5e05d6d243c83cd059028de820defbf2a974106ba6539a08ac3be1d0de00"
+    },
+    {
+      "command": "bash Tools/release/check-server-strip.sh --symbols",
+      "duration_seconds": 1.44387,
+      "exit_code": 0,
+      "gates": [
+        "strip.symbols"
+      ],
+      "outcome": "pass",
+      "stderr": "",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "\u00a7C1 dedicated-server stripping \u2014 assemblies and sources\n  tree:     /Users/koshy/Tarsiege-URP\n  scope:    /Users/koshy/Tarsiege-URP/Assets  (project assemblies only; package internals excluded)\n  policy:   /Users/koshy/Tarsiege-URP/Tools/release/server-strip-policy.tsv\n  baseline: /Users/koshy/Tarsiege-URP/Tools/release/server-strip-baseline.tsv\n\n  violations in tree:        0\n  accepted by the baseline:  0\n  ABOVE the baseline:        0\n  recorded, non-failing:     0\n\n  RATCHET PASS \u2014 no violation above the accepted baseline\n  NOT ZERO-VIOLATION PROOF: 0 live violation(s) remain accepted.\n  Run --no-baseline; only exit 0 there proves the \u00a7C1 boundary is clean.\n",
+      "stdout_bytes": 676,
+      "stdout_sha256": "86ff5e05d6d243c83cd059028de820defbf2a974106ba6539a08ac3be1d0de00"
+    },
+    {
+      "command": "python3 Tools/release/boundary_rule.py --rule A2-009",
+      "duration_seconds": 8.690053,
+      "exit_code": 0,
+      "gates": [
+        "strip.localonly"
+      ],
+      "outcome": "pass",
+      "stderr": "",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "A2-009 passed inside the aggregate boundary run\n",
+      "stdout_bytes": 48,
+      "stdout_sha256": "424807c94e1d73f9a63cea6a1ef0cbfd7cbf2df253e7f45eadb2038fee3b6281"
+    },
+    {
+      "command": "Tools/release/validate-server-payload-roots.py",
+      "duration_seconds": 0.03969,
+      "exit_code": 0,
+      "gates": [
+        "strip.payload-roots"
+      ],
+      "outcome": "pass",
+      "stderr": "",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "\u00a7C1 dedicated-server payload root attribution\n  report:       /Users/koshy/Tarsiege-URP/Builds/Logs/linux-server-buildreport.tsv\n  attribution:  /Users/koshy/Tarsiege-URP/Tools/release/server-payload-roots.tsv\n  build:        760927c4d80a490ebd2d129153981703\n  payloads:     0\n  root rows:    0\n  PASS \u2014 no forbidden payload remains; attribution receipt is empty\n",
+      "stdout_bytes": 366,
+      "stdout_sha256": "55e628a1f8781bf3fc4eba00585d6e929542b78cc6700e74b5b907691170484c"
+    },
+    {
+      "command": "Tools/wire/schema.py",
+      "duration_seconds": 0.036193,
+      "exit_code": 0,
+      "gates": [
+        "version.registry",
+        "bw.schema"
+      ],
+      "outcome": "pass",
+      "stderr": "",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "E1  wire schema registry OK\n",
+      "stdout_bytes": 28,
+      "stdout_sha256": "2f2de5ef2ca0685d634fddae3f151b7ebe6f64cd83a534dc986a652c0655704c"
+    },
+    {
+      "command": "Tools/check-simulation-boundary.sh",
+      "duration_seconds": 8.30383,
+      "exit_code": 0,
+      "gates": [
+        "version.surface"
+      ],
+      "outcome": "pass",
+      "stderr": "",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "\nTarsiege simulation boundary \u2014 \u00a7C9 phase A2 (rg)\n\n  root  /Users/koshy/Tarsiege-URP\n  48 simulation files \u00b7 1129 declarations \u00b7 7 wire members \u00b7 47 content entries\n\n  Rule     Title                                                   Findings  Status\n  \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\n  A2-001   Forbidden API or dependency in simulation code                 0  OK\n  A2-002   Unclassified mutable simulation field                          0  OK\n  A2-003   Network prefab without stable ID or full entity policy         0  OK\n  A2-004   Duplicated stable ID, message ID or enum value                 0  OK\n  A2-005   Simulation-sensitive content missing from the manifest         0  OK\n  A2-006   Protocol surface changed without version and goldens           0  OK\n  A2-007   Network message without max size or delivery policy            0  OK\n  A2-008   Evidence-log allowlist and count baseline                      0  OK/SKIP\n  A2-009   Missing or incomplete \u00a7C14 feature DoD record                 0  OK\n\n  A2-008: the allowlist and count baseline were validated; no evidence log was\n          presented, so nothing was measured against them. SKIPPED is not a pass.\n          Pass --evidence-log FILE, or --require-evidence to make absence fail.\n\n  All nine \u00a7C9 rules ran. No findings.\n\n",
+      "stdout_bytes": 1505,
+      "stdout_sha256": "6935c225ad65c061cc45a20e7ddcfaa65ee4716a2971262155fb47afacc6e35f"
+    },
+    {
+      "command": "python3 -m unittest discover -s Tools/services -t Tools/services -p 'test_*.py'",
+      "duration_seconds": 0.179138,
+      "exit_code": 0,
+      "gates": [
+        "registry.contract",
+        "registry.ttl",
+        "registry.filter",
+        "identity.token",
+        "identity.slot",
+        "identity.approval",
+        "sec.bind",
+        "sec.bounds",
+        "sec.unknownkeys",
+        "chaos.identity",
+        "chaos.clockskew"
+      ],
+      "outcome": "pass",
+      "stderr": ".....................................................[identity] refusing to start. This service issues forgeable tokens and authenticates\n[identity] nobody. Pass --i-understand-this-is-a-fake-authority to run it locally.\n.................................................................................................................s................................................................s..........\n----------------------------------------------------------------------\nRan 242 tests in 0.101s\n\nOK (skipped=2)\n",
+      "stderr_bytes": 522,
+      "stderr_sha256": "97dfe032c29baa7f086efdd745a140d03784e34580e78da8ff9134dd3c5df6d3",
+      "stdout": "",
+      "stdout_bytes": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "python3 -m unittest discover -s Tools/wire -p 'test_decode.py'",
+      "duration_seconds": 0.618069,
+      "exit_code": 0,
+      "gates": [
+        "bw.decode",
+        "bw.residual"
+      ],
+      "outcome": "pass",
+      "stderr": "................\n----------------------------------------------------------------------\nRan 16 tests in 0.579s\n\nOK\n",
+      "stderr_bytes": 115,
+      "stderr_sha256": "5a82e1dbad67a0007abeff0210617783d54e3d6997aa72c30d0e3d6560ed2d76",
+      "stdout": "",
+      "stdout_bytes": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "command": "python3 Tools/release/security_scope.py",
+      "duration_seconds": 0.029272,
+      "exit_code": 0,
+      "gates": [
+        "sec.scope"
+      ],
+      "outcome": "pass",
+      "stderr": "",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "security scope closure OK\n",
+      "stdout_bytes": 26,
+      "stdout_sha256": "532c2a10ae9650c95ba3b5403447fddf5a14b7e8f7a97685e907065ea16af5cd"
+    },
+    {
+      "command": "python3 Tools/release/artifact_hygiene.py --artifacts Artifacts/release-input",
+      "duration_seconds": 0.031077,
+      "exit_code": 0,
+      "gates": [
+        "sec.artifacts"
+      ],
+      "outcome": "pass",
+      "stderr": "",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "artifact hygiene OK\n",
+      "stdout_bytes": 20,
+      "stdout_sha256": "7223be19a9db80e3c4851e53d67c5620d88d07ac66cb1a99c821023c2039e08f"
+    },
+    {
+      "command": "python3 Tools/release/artifact_hygiene.py --tree",
+      "duration_seconds": 17.744638,
+      "exit_code": 0,
+      "gates": [
+        "sec.secrets"
+      ],
+      "outcome": "pass",
+      "stderr": "",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "artifact hygiene OK\n",
+      "stdout_bytes": 20,
+      "stdout_sha256": "7223be19a9db80e3c4851e53d67c5620d88d07ac66cb1a99c821023c2039e08f"
+    },
+    {
+      "command": "python3 Tools/release/security_scope.py --deps",
+      "duration_seconds": 0.030521,
+      "exit_code": 0,
+      "gates": [
+        "sec.deps"
+      ],
+      "outcome": "pass",
+      "stderr": "",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "security dependency closure OK\n",
+      "stdout_bytes": 31,
+      "stdout_sha256": "7465411a66562a8f6c63b387af1474e926331ddbd51e453764325a014bb2b50f"
+    },
+    {
+      "command": "bash Tools/release/run-chaos.sh --case disk-full",
+      "duration_seconds": 0.076337,
+      "exit_code": 0,
+      "gates": [
+        "chaos.diskfull"
+      ],
+      "outcome": "pass",
+      "stderr": "",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "release chaos disk-full passed\n",
+      "stdout_bytes": 31,
+      "stdout_sha256": "7550a60984b34e8d5246e467ea75292ff8eb03c2ef8dbf2d4e9748f22525e284"
+    },
+    {
+      "command": "python3 Tools/release/runbook_lint.py",
+      "duration_seconds": 0.035393,
+      "exit_code": 0,
+      "gates": [
+        "ops.runbooks"
+      ],
+      "outcome": "pass",
+      "stderr": "",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "release runbook commands OK\n",
+      "stdout_bytes": 28,
+      "stdout_sha256": "9960f15ed5d623f88b970f7a4f917c0f920913c1316218181884c7150d019299"
+    },
+    {
+      "command": "python3 Tools/release/runbook_lint.py --gates",
+      "duration_seconds": 0.033243,
+      "exit_code": 0,
+      "gates": [
+        "ops.gatecoverage"
+      ],
+      "outcome": "pass",
+      "stderr": "",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "release runbook commands and gate coverage OK\n",
+      "stdout_bytes": 46,
+      "stdout_sha256": "774945c10c9c637bea310742b8623ed7ed4863bccd624593022830e276d3a949"
+    },
+    {
+      "command": "python3 Tools/release/artifact_hygiene.py --retention",
+      "duration_seconds": 0.08265,
+      "exit_code": 0,
+      "gates": [
+        "ops.retention"
+      ],
+      "outcome": "pass",
+      "stderr": "",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "retention classified 2408 files, 4174008938 bytes; 0 eligible for pruning\nartifact hygiene OK\n",
+      "stdout_bytes": 94,
+      "stdout_sha256": "3c0279e22cf5383037edd069ef197e6301ffb148de714e9323aafb8245251651"
+    },
+    {
+      "command": "python3 Tools/release/run_local_gates.py --check-workflow",
+      "duration_seconds": 0.036575,
+      "exit_code": 0,
+      "gates": [
+        "ci.enforced"
+      ],
+      "outcome": "pass",
+      "stderr": "",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "release CI workflow covers every push and pull request\n",
+      "stdout_bytes": 55,
+      "stdout_sha256": "f6c36013b2cd42967d8738d33e86fbc144e0f5f8cd91f47404925a17252810c1"
+    },
+    {
+      "command": "python3 -m unittest discover -s Tools/release -p 'test_*.py'",
+      "duration_seconds": 2.755195,
+      "exit_code": 0,
+      "gates": [
+        "stage.bundle",
+        "stage.determinism"
+      ],
+      "outcome": "pass",
+      "stderr": "...........................................................................................................................................................................................\n----------------------------------------------------------------------\nRan 187 tests in 2.666s\n\nOK\n",
+      "stderr_bytes": 287,
+      "stderr_sha256": "0f433fe80678fb948e0b4b388f571f6f466f4d8293a134069a914b45cdbc640e",
+      "stdout": "\n== one.gate, two.gate\n$ python3 -c 'print(42)'\n42\n\nlocal release gates: 1 unique commands; 0 findings; 0 unable\n",
+      "stdout_bytes": 113,
+      "stdout_sha256": "5060090e927b65b11f4d31598b837d5922e2ce2952b2efac0807a33272a7dd64"
+    },
+    {
+      "command": "python3 Tools/release/run_local_gates.py --check-stage-workflow",
+      "duration_seconds": 0.037881,
+      "exit_code": 0,
+      "gates": [
+        "stage.workflow"
+      ],
+      "outcome": "pass",
+      "stderr": "",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "release staging workflow is local-only and contract-complete\n",
+      "stdout_bytes": 61,
+      "stdout_sha256": "534d3f4a35861e5458491024441b80891ca90eb3dfe7331d372d1f554407f56e"
+    },
+    {
+      "command": "python3 Tools/release/phase_g_audit.py",
+      "duration_seconds": 0.038804,
+      "exit_code": 0,
+      "gates": [
+        "audit.classes"
+      ],
+      "outcome": "pass",
+      "stderr": "",
+      "stderr_bytes": 0,
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stdout": "Phase G evidence classes OK\n",
+      "stdout_bytes": 28,
+      "stdout_sha256": "e0cc67add3fd32d3d2216c3f0d4e4740dc4d6fc4c65b05d901d236e417a90ed6"
+    }
+  ],
+  "runner": "python3 Tools/release/run_local_gates.py --ci",
+  "started_at": "2026-08-15T00:46:20.152424Z",
+  "summary": {
+    "commands": 20,
+    "findings": 0,
+    "unable": 0,
+    "verdict": "pass"
+  }
+}

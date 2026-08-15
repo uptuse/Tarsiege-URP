@@ -796,6 +796,19 @@ failure §C16 names: "a player who exists to the server and is invisible or misp
 **Done.** No activation before all three acknowledgements; every hold coded; the mid-course join
 artifact recorded under `Artifacts/multiplayer-d7-latejoin-<date>/`.
 
+**Implementation update (2026-08-14):** the tick-driven admission policy, production controller
+hold, and current-full-baseline truth seam are landed. NGO approval always creates a connected
+observer with no player object; the server records content approval, consumes scene-synchronization
+completion, polls `NetworkPlayerOwnership` through `ILateJoinBaselineSource`, disconnects an
+incomplete handshake at the fixed tick deadline with `late_join_not_ready`, and only then calls
+`SpawnAsPlayerObject`. The source requires positive full-send and acknowledgement facts, accepts a
+real tick-zero acknowledgement, and invalidates the old acknowledgement when recovery sends a new
+full baseline. Unity MCP EditMode job `76a0ce…` passed 23/23 and PlayMode job `447b703…` passed 1/1,
+with clean compilation and console. The PlayMode test proves an approved connection remains
+playerless before authoritative admission. This bundle is not fully activatable yet: D-9's complete
+content approval is a v12 transaction and is not approved, and the native mid-course harness
+artifact above must still be recorded. Nothing here claims or spends v12.
+
 ---
 
 ### D-8 — Spawn and despawn ordering (§C16) · lane-free · blocked on C
@@ -826,6 +839,14 @@ events arrive — and what stops the kill feed and the scoreboard racing each ot
 **Done.** Ordering declared, enforced and tested from the violating side; pooled respawn preserves
 identity; `Health.ApplyDamage`'s `Destroy(gameObject)` path no longer reaches a network object
 (§C5's founding example).
+
+**Implementation update (2026-08-14):** production activation is landed. One
+`LifecycleOrderingPolicy` is composed into both `SimulationDamageEgress` and
+`PooledEntityLifecycleBackend`; committed death advances final state, the commit-effects stage
+advances committed effects, and `DespawnExecutionSystem` must advance despawn before removal.
+Direct authoritative lifecycle despawns traverse the same three ordinals. Refused or skipped
+ordering fails closed. Focused Unity evidence is 24/24 EditMode and 3/3 PlayMode, including a real
+production `SessionCapabilitiesInstaller` + `SimulationHostBootstrap` lethal-damage path.
 
 ---
 

@@ -1,0 +1,1 @@
+-	ConnectionApprovalPayload	connection_payload	struct_packed	Server	NGOHandshake	34	34	12	NGO connection-request data: ushort protocol version followed by ContentHash256 A/B/C/D, exactly 34 bytes and not a Tarsiege message ID.

@@ -1,0 +1,30 @@
+{
+  "aabb_candidates_per_query_mean": 1.087797619047619,
+  "claim": "standalone-broadphase-model-not-server-evidence",
+  "colliders": 685,
+  "geometry": "/Users/koshy/Tarsiege-URP/Tools/relevancy/collider-aabbs.tsv",
+  "geometry_sha256": "d48eb0f48830c1ee188875fd85b948931adfe548926b586c48d623dbd1b91c58",
+  "leaf_size": 8,
+  "model_budget_verdict": "fail",
+  "model_max_ms": 12.305375,
+  "model_p50_ms": 10.825042,
+  "model_p95_ms": 11.567917,
+  "model_p99_ms": 11.997959,
+  "node_visits_per_query_mean": 20.00347222222222,
+  "observer_target_relations": 4032,
+  "occlusion_refresh_hz": 10,
+  "p99_budget_ms": 2.0,
+  "players": 64,
+  "queries_measured": 80640,
+  "queries_per_tick_max": 672,
+  "queries_per_tick_min": 672,
+  "runtime": {
+    "platform": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
+    "python": "3.13.14"
+  },
+  "sample_ticks": 120,
+  "schedule_batches": 6,
+  "schema": 1,
+  "tick_rate_hz": 60,
+  "warmup_ticks": 10
+}

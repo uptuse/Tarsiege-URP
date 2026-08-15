@@ -36,6 +36,7 @@ for name in ("server", "client", "out", "count", "port", "seconds", "delay-ms",
              "topology-sha256", "condition"):
     p.add_argument("--" + name, required=True)
 p.add_argument("--capture", action="store_true")
+p.add_argument("--load-profile", default="scale-v1")
 p.add_argument("--force-tick-wrap", action="store_true")
 p.add_argument("--force-sequence-wrap", action="store_true")
 a = p.parse_args()
@@ -67,6 +68,8 @@ for i in range(1, count+1):
         {"ev":"session_start","role_effective":"client","trace_schema":1,
          "protocol_version":1,"t":0.0},
         {"ev":"client_connected","cid":i,"t":0.2},
+        {"ev":"load_profile_active","profile":a.load_profile,
+         "condition":a.condition,"t":0.3},
         {"ev":"session_end","reason":"complete","t":1.0},
     ]
     processes.append({"role":"standalone-client","index":i,"host":hosts[i-1],
@@ -92,6 +95,8 @@ record = {
             "loss_percent":int(a.loss_percent),"loss_interval":int(a.loss_interval)},
         "force_wrap":a.force_tick_wrap and a.force_sequence_wrap},
     "processes":processes,
+    "load_profile":{"id":a.load_profile,"seed_derivation":"sha256:tarsiege-e4-v1",
+                    "client_indices":list(range(1,count+1))},
     "capture":{"path":capture.name,"sha256":capture_sha,
                "provenance":provenance.name},
     "console":{"clean":True,"unexpected_errors":0,"unexpected_exceptions":0,

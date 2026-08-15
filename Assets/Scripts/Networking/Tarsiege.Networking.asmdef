@@ -7,8 +7,7 @@
         "Tarsiege.Runtime",
         "Unity.Netcode.Runtime",
         "Unity.Networking.Transport",
-        "Unity.Multiplayer.Tools.NetworkSimulator.Runtime",
-        "Unity.Cinemachine"
+        "Unity.Multiplayer.Tools.NetworkSimulator.Runtime"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

@@ -56,6 +56,12 @@
         "**/*Viewmodel*.cs",
         "**/Camera*.cs",
         "**/*AnimationDriver.cs",
+        "Assets/Scripts/Runtime/Movement/FirstPersonArmPresentation.cs",
+        "Assets/Scripts/Runtime/Movement/JetpackSkiElectricField.cs",
+        "Assets/Scripts/Runtime/Movement/JetpackThrowAction.cs",
+        "Assets/Scripts/Runtime/Movement/WeaponMechanicalAnimator.cs",
+        "Assets/Scripts/Runtime/Movement/WeaponPresentation.cs",
+        "Assets/Scripts/Runtime/World/SkyDirector.cs",
         "Assets/Scripts/Runtime/Presentation/**",
         "Assets/Scripts/Runtime/UI/**",
         "Assets/Scripts/Runtime/Core/FxAutoReturn.cs"
@@ -67,7 +73,9 @@
         "**/AssemblyInfo.cs",
         "Assets/Scripts/Runtime/Net/**",
         "Assets/Scripts/Networking/Bootstrap/**",
+        "Assets/Scripts/Networking/Discovery/**",
         "Assets/Scripts/Networking/Evidence/**",
+        "Assets/Scripts/Networking/Identity/**",
         "Assets/Scripts/Runtime/Core/GameBootstrap.cs",
         "Assets/Scripts/Runtime/Core/GameEvents.cs",
         "Assets/Scripts/Runtime/Core/GameLayers.cs",
@@ -108,6 +116,7 @@
         "Assets/Scripts/Runtime/Core/DamageInfo.cs",
         "Assets/Scripts/Runtime/Core/DeterministicRng.cs",
         "Assets/Scripts/Runtime/Core/Health.cs",
+        "Assets/Scripts/Runtime/Core/HealthTombstones.cs",
         "Assets/Scripts/Runtime/Core/HealthStateAdapter.cs",
         "Assets/Scripts/Runtime/Core/InteractionProbe.cs",
         "Assets/Scripts/Runtime/Core/Loadout.cs",
@@ -120,6 +129,7 @@
         "Assets/Scripts/Runtime/Core/Team.cs",
         "Assets/Scripts/Runtime/Core/WorldBounds.cs",
         "Assets/Scripts/Networking/Match/**",
+        "Assets/Scripts/Networking/Relevancy/**",
         "Assets/Scripts/Networking/Players/**"
       ]
     }

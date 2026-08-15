@@ -55,9 +55,6 @@ namespace Tarsiege.Tests
             // RollbackDepthExceeded LEFT THIS LIST AT D-3 M3 — this note reserved it for "D-3
             // (rollback depth) … when they build those paths", D-3 built them, and its ladder
             // emits the code. A refusal a trace cannot name is a refusal nobody can count.
-            SimDiagnosticCode.BaselineMissing,
-            SimDiagnosticCode.BaselineInvalid,
-            SimDiagnosticCode.BaselineRecoveryRateExceeded,
             SimDiagnosticCode.LateJoinNotReady,
             SimDiagnosticCode.DespawnOrderingViolation
         };
@@ -177,8 +174,8 @@ namespace Tarsiege.Tests
                 }
             }
 
-            Assert.That(mapped, Is.EqualTo(23), "the mapped set is 23 of 31 members today");
-            Assert.That(DeclaredUnmapped.Length, Is.EqualTo(8));
+            Assert.That(mapped, Is.EqualTo(26), "the mapped set is 26 of 31 members today");
+            Assert.That(DeclaredUnmapped.Length, Is.EqualTo(5));
         }
 
         [Test]
@@ -207,7 +204,7 @@ namespace Tarsiege.Tests
                 }
             }
 
-            Assert.That(checkedCodes, Is.EqualTo(23), "a filter matching nothing is a false green");
+            Assert.That(checkedCodes, Is.EqualTo(26), "a filter matching nothing is a false green");
         }
 
         [Test]

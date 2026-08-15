@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using Tarsiege.Simulation;
-using Unity.Cinemachine;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -508,15 +507,13 @@ namespace Tarsiege
             // Strip the human-facing organs. The relay would repossess skiHeld;
             // an enabled CinemachineCamera at priority 20 would steal the brain.
             DestroyAll<PlayerInputRelay>(go);
-            DestroyAll<CameraDirector>(go);
-            DestroyAll<CameraModeController>(go);
             DestroyAll<ViewmodelController>(go);
             // JetpackMotionState is NOT a human organ — it is a presentation driver
             // that self-ticks off this bot's own PlayerMotor (speed01, posture, jerk).
             // Stripping it left every bot's jet trails and vapor-snap/afterburner FX
             // dead on the field; distant bots are already culled by the ribbon's
             // maxRibbonDistance, so keeping it is cheap and makes the battlefield live.
-            DestroyAll<CinemachineCamera>(go);
+            RuntimePresentationHooks.SanitizeOfflineBot?.Invoke(go);
             // Netcode components by name: Tarsiege.Runtime cannot reference the
             // Networking assembly or Unity.Netcode (the dependency is one-way).
             // NetworkObject stays: RequireComponent ordering makes its removal

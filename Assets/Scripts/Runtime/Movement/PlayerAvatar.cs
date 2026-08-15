@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Tarsiege.Simulation;
 using UnityEngine;
 
 namespace Tarsiege
@@ -9,9 +10,8 @@ namespace Tarsiege
     /// owns the camera rig look, applies loadouts, and handles vehicle-seat handoff.
     /// </summary>
     public class PlayerAvatar : MonoBehaviour
-    {
-        public Team team = Team.Alpha;
-        public Transform cameraRig;   // pitch pivot at eye height (assigned by PrefabForge)
+    {        [SimField(SimFieldClass.SimConfig)] public Team team = Team.Alpha;
+        [SimField(SimFieldClass.Presentation)] public Transform cameraRig;   // pitch pivot at eye height (assigned by PrefabForge)
 
         [HideInInspector] public PlayerMotor motor;
         [HideInInspector] public PlayerInputRelay relay;
@@ -52,7 +52,7 @@ float _pitch;
         const float FreeLookRecenterTick = 0.032f;
 
         float _freeLookYaw;
-        CameraModeController _cameraMode;
+        IAvatarViewModeState _cameraMode;
 
         /// <summary>View-only yaw offset from body facing, degrees. Presentation.</summary>
         public float FreeLookYawDegrees => _freeLookYaw;
@@ -71,7 +71,7 @@ void Awake()
             ammo = GetComponent<AmmoInventory>();
             interaction = GetComponent<InteractionProbe>();
             targetable = GetComponent<TargetableEntity>();
-            _cameraMode = GetComponent<CameraModeController>();
+            _cameraMode = GetComponent<IAvatarViewModeState>();
 
             _yaw = transform.eulerAngles.y;
             if (cameraRig != null)
@@ -335,7 +335,7 @@ public void SetExternalInput(
 
         public void MarkFired()
         {
-            if (targetable != null) targetable.LastFiredTime = Time.time;
+            if (targetable != null) targetable.MarkFiredForLegacyPresentation();
         }
     }
 }

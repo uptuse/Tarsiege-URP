@@ -27,7 +27,7 @@ namespace Tarsiege
     public sealed class JetpackPostureSet : ScriptableObject
     {
         public const int PostureCount = 5;
-        public const int LightPodCount = 6;
+        public const int LightPodCount = 4;
         public const int MediumPodCount = 4;
         public const int HeavyPodCount = 2;
         [Obsolete("Use GetPodCount(tier); retained for Medium compatibility.")]

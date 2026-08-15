@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from contract import (ContractError, SCALE_COUNTS, load_topologies,
-                      validate_matrix_coverage)
+                      validate_load_profile_echo, validate_matrix_coverage)
 
 
 HERE = Path(__file__).resolve().parent
@@ -18,6 +18,14 @@ class TopologyTests(unittest.TestCase):
         self.assertEqual(sorted({row.client_count for row in rows if row.mode == "scale"}),
                          list(SCALE_COUNTS))
         self.assertTrue(any(row.mode == "soak" and row.force_wrap for row in rows))
+        quiet = [row for row in rows if row.mode == "capture"]
+        self.assertEqual([(row.condition, row.client_count) for row in quiet],
+                         [("quiet-c01", 1)])
+        traversal = [row for row in rows if row.mode == "traversal"]
+        self.assertEqual(
+            [(row.condition, row.client_count, row.repetitions,
+              row.duration_seconds) for row in traversal],
+            [("traversal-c64", 64, 3, 600)])
 
     def test_host_expansion_is_explicit_and_render_is_refused_when_cotenanted(self):
         row = next(row for row in load_topologies(HERE / "topology.tsv")
@@ -47,6 +55,20 @@ class TopologyTests(unittest.TestCase):
         with self.assertRaises(ContractError) as caught:
             validate_matrix_coverage(rows)
         self.assertIn("64@100ms", str(caught.exception))
+
+    def test_traversal_requires_one_matching_target_profile_echo(self):
+        validate_load_profile_echo(
+            [{"ev": "load_profile_active", "profile": "traversal-v1",
+              "condition": "traversal-c64"}],
+            profile="traversal-v1", condition="traversal-c64")
+        with self.assertRaisesRegex(ContractError, "exactly one"):
+            validate_load_profile_echo(
+                [], profile="traversal-v1", condition="traversal-c64")
+        with self.assertRaisesRegex(ContractError, "does not match"):
+            validate_load_profile_echo(
+                [{"ev": "load_profile_active", "profile": "scale-v1",
+                  "condition": "traversal-c64"}],
+                profile="traversal-v1", condition="traversal-c64")
 
 
 if __name__ == "__main__":

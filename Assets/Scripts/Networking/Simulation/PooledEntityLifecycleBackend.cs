@@ -47,6 +47,8 @@ namespace Tarsiege.Networking
         SimColliderRegistry _colliderRegistry;
         [SimField(SimFieldClass.SimConfig)]
         SimColliderRegistrationToken _colliderToken;
+        [SimField(SimFieldClass.Presentation)]
+        IAuthoritativeLifecycleOrdering _lifecycleOrdering;
 
         public PooledEntityLifecycleBackend(
             IReadOnlyDictionary<uint, GameObject> prefabsByContent,
@@ -114,6 +116,25 @@ namespace Tarsiege.Networking
             return new PooledEntityLifecycleBackend(catalog, maxTrackedInstances);
         }
 
+
+        /// <summary>
+        /// Binds D-8's single ordering guard before the first lifecycle operation.
+        /// </summary>
+        public void BindLifecycleOrdering(
+            IAuthoritativeLifecycleOrdering lifecycleOrdering)
+        {
+            if (lifecycleOrdering == null)
+                throw new ArgumentNullException(nameof(lifecycleOrdering));
+            if (_lifecycleOrdering != null &&
+                !ReferenceEquals(_lifecycleOrdering, lifecycleOrdering))
+                throw new InvalidOperationException(
+                    "The lifecycle backend already has a different D-8 ordering guard.");
+            if (TrackedCount != 0)
+                throw new InvalidOperationException(
+                    "D-8 ordering must bind before the first lifecycle instance.");
+            _lifecycleOrdering = lifecycleOrdering;
+        }
+
         public int TrackedCount
         {
             get
@@ -167,6 +188,17 @@ namespace Tarsiege.Networking
             if (!TryRent(request.Content, false, out int slot, out LifecycleEntityTag tag,
                     out rejectionCode))
                 return false;
+
+
+            if (_lifecycleOrdering != null &&
+                !_lifecycleOrdering.TryBegin(
+                    request.Entity, out SimDiagnosticCode orderingCode))
+            {
+                ReleaseSlot(slot);
+                return Fail(
+                    $"despawn_ordering_violation:{orderingCode}",
+                    out rejectionCode);
+            }
 
             tag.BindAuthoritative(request.Entity, request.Content);
 
@@ -236,6 +268,14 @@ namespace Tarsiege.Networking
             if (!tag.IsAlive)
                 return Fail("lifecycle.artifact_dead", out rejectionCode);
 
+
+            if (_lifecycleOrdering != null &&
+                !_lifecycleOrdering.TryBegin(
+                    authoritativeEntity, out SimDiagnosticCode orderingCode))
+                return Fail(
+                    $"despawn_ordering_violation:{orderingCode}",
+                    out rejectionCode);
+
             tag.PromoteToAuthoritative(authoritativeEntity);
             _slots[slot].Predicted = false;
 
@@ -268,6 +308,19 @@ namespace Tarsiege.Networking
             int slot = FindSlot(instance as LifecycleEntityTag, false);
             if (slot < 0)
                 return Fail("lifecycle.foreign_instance", out rejectionCode);
+
+
+            if (_lifecycleOrdering != null)
+            {
+                EntityId entity = _slots[slot].Tag.EntityId;
+                SimDiagnosticCode orderingCode;
+                if (!_lifecycleOrdering.TryEmitFinalState(entity, out orderingCode) ||
+                    !_lifecycleOrdering.TryEmitCommittedEffects(entity, out orderingCode) ||
+                    !_lifecycleOrdering.TryEmitDespawn(entity, out orderingCode))
+                    return Fail(
+                        $"despawn_ordering_violation:{orderingCode}",
+                        out rejectionCode);
+            }
 
             if (!TryReleaseNetworked(slot))
                 return Fail("lifecycle.ngo_despawn_failed", out rejectionCode);

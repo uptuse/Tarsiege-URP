@@ -108,6 +108,9 @@ namespace Tarsiege.EditorBuild
         /// </summary>
         public static void ForgeColliderIdentity() => Guard(ColliderIdentityForge.Run);
 
+        /// <summary>Exports deterministic world AABBs for the E6 offline occlusion-cost model.</summary>
+        public static void ExportRelevancyGeometry() => Guard(RelevancyGeometryExporter.Run);
+
         /// <summary>
         /// Adds missing spawn markers to the saved scene in place. ForgeScene rebuilds
         /// from an empty scene, so this is the step to use when the scene carries work

@@ -454,11 +454,17 @@ namespace Tarsiege
                 // They are registered only for an event-carrying session: without a router
                 // there is nothing to emit into, and a window with no egress would be a
                 // mechanism that looks live and drops kills.
-                _damageEgress = new SimulationDamageEgress(capabilities.Router);
+                _damageEgress = new SimulationDamageEgress(
+                    capabilities.Router,
+                    capabilities.LifecycleOrdering);
                 RegisterGuarded(new DamageEgressWindowSystem(_damageEgress));
                 _deathState = new DeathStateCommitSystem(_damageEgress, capabilities.Frontier);
                 RegisterGuarded(_deathState);
                 RegisterGuarded(capabilities.CuePump);
+                _lifecycleCommittedEffects =
+                    new LifecycleCommittedEffectsSystem(_damageEgress);
+                RegisterGuarded(_lifecycleCommittedEffects);
+
                 RegisterGuarded(capabilities.CommitSystem);
                 // D-3 M4. Registered in the SAME block as the window and the death state,
                 // because the three are one mechanism: without the executor, Health defers a
@@ -545,6 +551,8 @@ namespace Tarsiege
         [SimField(SimFieldClass.SimConfig)]
         DeathStateCommitSystem _deathState;
         [SimField(SimFieldClass.SimConfig)]
+        LifecycleCommittedEffectsSystem _lifecycleCommittedEffects;
+
         DespawnExecutionSystem _despawnExecution;
 
         /// <summary>
@@ -1296,6 +1304,30 @@ namespace Tarsiege
             _gameplayActors?.ReleaseAll();
 
             _applier?.ReleaseAll();
+
+            // A scene can outlive its serial simulation session (role transitions,
+            // reconnect and repeated-session tests all do this). Release only bindings
+            // owned by this host's world; GroundProbe deliberately refuses rebinding to
+            // a foreign live world, and teardown must not weaken that guard.
+            if (_world != null)
+            {
+                GroundProbe[] probes = UnityEngine.Object.FindObjectsByType<GroundProbe>(
+                    FindObjectsInactive.Include);
+                for (int i = 0; i < probes.Length; i++)
+                {
+                    if (!ReferenceEquals(probes[i].WorldOrNull, _world)) continue;
+
+                    // The actor set has just released this motor, which would otherwise
+                    // resume its local Update loop against an intentionally unbound probe
+                    // during the session-handoff frame. An ended session may neither keep
+                    // driving nor hand simulation back implicitly. The next ownership or
+                    // session composition explicitly enables/drives the motor it owns.
+                    PlayerMotor motor = probes[i].GetComponent<PlayerMotor>();
+                    if (motor != null) motor.enabled = false;
+                    probes[i].UnbindWorldQuery(_world);
+                }
+            }
+
             if (s_Instance == this) s_Instance = null;
         }
 

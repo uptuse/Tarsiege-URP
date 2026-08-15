@@ -39,8 +39,27 @@ namespace Tarsiege.Tests
         [UnitySetUp]
         public IEnumerator SetUp()
         {
+            // A fresh-process CLI run uses -batchmode, where MenuScreen deliberately skips
+            // the boot menu and GameBootstrap immediately spawns an offline avatar. That
+            // avatar legitimately registers dynamic colliders, but this fixture is measuring
+            // the scene-authored dynamics before play begins. Recreate the same held-at-menu
+            // state the in-editor/MCP run has, explicitly, rather than making the assertion
+            // depend on how the runner launched Unity.
+            GameBootstrap.HoldForMenu = true;
             SceneManager.LoadScene(MapColliderRevision.SourceScene, LoadSceneMode.Single);
             yield return null;
+
+            // LoadScene completes activation at the next frame boundary in a UnityTest. In
+            // batch mode Start has therefore already performed its intentional auto-play by
+            // the time the coroutine resumes. Remove that runner-only avatar and let the
+            // simulation bootstrap prune its dynamic collider registrations before measuring
+            // the authored set.
+            GameBootstrap sceneBootstrap = Object.FindAnyObjectByType<GameBootstrap>();
+            if (sceneBootstrap != null) sceneBootstrap.enabled = false;
+            PlayerAvatar batchAvatar = LocalPlayerContext.Avatar;
+            (sceneBootstrap?.SpawnHandler as RespawnManager)?.DespawnLocalAvatar();
+            if (batchAvatar != null) Object.DestroyImmediate(batchAvatar.gameObject);
+            Object.FindAnyObjectByType<MenuScreen>()?.Open();
             yield return null;
             yield return null;
         }
@@ -70,6 +89,7 @@ namespace Tarsiege.Tests
             if (sandbox.IsValid() && sandbox.isLoaded)
                 yield return SceneManager.UnloadSceneAsync(sandbox);
             yield return null;
+            GameBootstrap.HoldForMenu = false;
 
             // The leak is now a NAMED assertion owned by the fixture that can cause it.
             // A future regression fails here, in the test that loaded the scene, instead
@@ -124,7 +144,7 @@ namespace Tarsiege.Tests
             // that tick's state is final. It is registered in the SERVER composition only
             // (SandboxSimulationSessionInstaller.Install); the shipping scene composes Server,
             // which is why it appears here and would not on a predicting client.
-            Assert.That(bootstrap.Host.SystemCount, Is.EqualTo(11),
+            Assert.That(bootstrap.Host.SystemCount, Is.EqualTo(12),
                 "C1 ingest + two movement substeps + C3 gameplay + the C5 projectile " +
                 "system, the C5 M4 window and death-state systems, then the C4 cue pump " +
                 "and commit adapter, then D-3 M4's DespawnExecutionSystem, then D-3b M4's " +

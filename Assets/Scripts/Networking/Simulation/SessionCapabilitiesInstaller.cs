@@ -24,7 +24,7 @@ namespace Tarsiege.Networking
         /// the layer-2b sink — presentation owns what a cue looks like; this composer
         /// refuses to invent a silent one.
         /// </summary>
-        public static SimulationSessionCapabilities Build(
+public static SimulationSessionCapabilities Build(
             SimulationAuthority authority,
             PooledEntityLifecycleBackend backend,
             ILocalCueSink cueSink,
@@ -33,6 +33,10 @@ namespace Tarsiege.Networking
         {
             if (backend == null) throw new ArgumentNullException(nameof(backend));
             if (cueSink == null) throw new ArgumentNullException(nameof(cueSink));
+
+            var ordering = new LifecycleOrderingPolicy(
+                CommittedEventProtocol.MaxLifecycleJournalEntries);
+            backend.BindLifecycleOrdering(ordering);
 
             var handlers = new ICommittedEventHandler[]
             {
@@ -56,14 +60,15 @@ namespace Tarsiege.Networking
                 handlers,
                 cueSink,
                 baseline,
-                diagnostics);
+                diagnostics,
+                ordering);
         }
 
         /// <summary>
         /// Convenience for the NGO composition: catalog from the manager's registered
         /// network prefabs, bounds from the protocol.
         /// </summary>
-        public static SimulationSessionCapabilities BuildFromNetworkPrefabs(
+public static SimulationSessionCapabilities BuildFromNetworkPrefabs(
             SimulationAuthority authority,
             NetworkManager manager,
             ILocalCueSink cueSink,

@@ -32,7 +32,7 @@ import scale_report as evidence_scale_report  # noqa: E402
 
 from contract import (  # noqa: E402
     BuildAttestation, ContractError, NativeRun, Topology, load_json,
-    load_topologies, sha256_file, validate_build_attestation,
+    load_profile_for_mode, load_topologies, sha256_file, validate_build_attestation,
     validate_matrix_coverage, validate_native_run,
 )
 
@@ -92,6 +92,7 @@ def command_for(driver: Path, server: Path, client: Path, run_dir: Path,
         "--prereg-sha256", prereg_sha256,
         "--topology-sha256", topology_sha256,
         "--condition", topology.condition,
+        "--load-profile", load_profile_for_mode(topology.mode),
         "--capture",
     ]
     if topology.force_wrap:
@@ -390,7 +391,7 @@ def run(args: argparse.Namespace) -> int:
 
 def parser() -> argparse.ArgumentParser:
     subject = argparse.ArgumentParser(description=__doc__)
-    subject.add_argument("mode", choices=("scale", "soak"))
+    subject.add_argument("mode", choices=("scale", "soak", "capture", "traversal"))
     subject.add_argument("--topology", type=Path, default=HERE / "topology.tsv")
     subject.add_argument("--server", type=Path, required=True)
     subject.add_argument("--client", type=Path, required=True)

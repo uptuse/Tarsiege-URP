@@ -13,7 +13,7 @@ namespace Tarsiege
     public class BaseAlarmSystem : MonoBehaviour
     {
         [Tooltip("Forge-wired alarm loop clip (AudioForge 'alarm_klaxon'). Optional.")]
-        public AudioClip klaxonClip;
+        public Object klaxonClip;
         public float alarmDuration = 60f;
         public float rangeBuff = 1.25f;
         public float refireBuff = 0.75f;
@@ -24,6 +24,9 @@ namespace Tarsiege
         public static BaseAlarmSystem Instance { get; private set; }
 
         public bool AlarmActive { get; private set; }
+        public Vector3 PresentationAudioPosition => _haveBetaCenter
+            ? _betaCenter + Vector3.up * 8f
+            : FallbackBetaCenter();
 
         /// <summary>Captures conceded so far; steps the turret buffs up.</summary>
         public int EscalationLevel { get; private set; }
@@ -38,7 +41,6 @@ namespace Tarsiege
         readonly HashSet<Health> _watched = new HashSet<Health>();
         float _rewatchTimer;
         float _alarmLeft;
-        AudioSource _klaxon;
         Vector3 _betaCenter;
         bool _haveBetaCenter;
 
@@ -164,26 +166,7 @@ namespace Tarsiege
             _alarmLeft = alarmDuration;
             ApplyBuffs();
 
-            if (klaxonClip != null && _klaxon == null)
-            {
-                var go = new GameObject("BetaKlaxon");
-                go.transform.position = _haveBetaCenter
-                    ? _betaCenter + Vector3.up * 8f
-                    : FallbackBetaCenter();
-                _klaxon = go.AddComponent<AudioSource>();
-                _klaxon.clip = klaxonClip;
-                _klaxon.loop = true;
-                _klaxon.spatialBlend = 1f;
-                _klaxon.maxDistance = 600f;
-                _klaxon.rolloffMode = AudioRolloffMode.Linear;
-                _klaxon.volume = 0.9f;
-                SoundMixer.Register(_klaxon, SoundBucket.Sfx);
-                _klaxon.Play();
-            }
-            else if (_klaxon != null)
-            {
-                _klaxon.Play();
-            }
+            RuntimePresentationHooks.BaseAlarmAudio?.Invoke(this, true);
 
             GameEvents.Notify("BETA BASE ALARM — defenses heightened");
             UIRouter.Instance?.Hud?.ShowAlert("BETA BASE ALARM", 4f);
@@ -191,10 +174,10 @@ namespace Tarsiege
 
         void EndAlarm()
         {
-            if (!AlarmActive && _klaxon == null) return;
+            if (!AlarmActive) return;
             AlarmActive = false;
             SetTurretBuff(1f, 1f);
-            if (_klaxon != null) _klaxon.Stop();
+            RuntimePresentationHooks.BaseAlarmAudio?.Invoke(this, false);
         }
 
         void SetTurretBuff(float range, float refire)

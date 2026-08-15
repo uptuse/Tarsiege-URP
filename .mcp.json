@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "UnityMCP": {
+      "type": "stdio",
+      "command": "/opt/homebrew/bin/uvx",
+      "args": [
+        "--offline",
+        "--from",
+        "mcpforunityserver==10.0.0",
+        "mcp-for-unity"
+      ],
+      "env": {}
+    }
+  }
+}

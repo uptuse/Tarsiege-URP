@@ -1,0 +1,274 @@
+{
+  "audit": "g8.ship-gaps",
+  "gaps": {
+    "external": [
+      {
+        "blocked_by": "provider:hosting",
+        "evidence_class": "external",
+        "gate_id": "registry.reachability",
+        "reasons": [
+          "blocked:provider:hosting",
+          "missing-receipt"
+        ]
+      },
+      {
+        "blocked_by": "provider:identity",
+        "evidence_class": "external",
+        "gate_id": "identity.provider",
+        "reasons": [
+          "blocked:provider:identity",
+          "missing-receipt"
+        ]
+      },
+      {
+        "blocked_by": "provider:hosting",
+        "evidence_class": "external",
+        "gate_id": "scale.realnetwork",
+        "reasons": [
+          "blocked:provider:hosting",
+          "missing-receipt"
+        ]
+      },
+      {
+        "blocked_by": "provider:signing",
+        "evidence_class": "external",
+        "gate_id": "sec.signing",
+        "reasons": [
+          "blocked:provider:signing",
+          "missing-receipt"
+        ]
+      },
+      {
+        "blocked_by": "provider:hosting",
+        "evidence_class": "external",
+        "gate_id": "stage.deploy",
+        "reasons": [
+          "blocked:provider:hosting",
+          "missing-receipt"
+        ]
+      },
+      {
+        "blocked_by": "real-players",
+        "evidence_class": "external",
+        "gate_id": "audit.publicsoak",
+        "reasons": [
+          "blocked:real-players",
+          "missing-receipt"
+        ]
+      },
+      {
+        "blocked_by": "provider:hosting",
+        "evidence_class": "external",
+        "gate_id": "audit.cost",
+        "reasons": [
+          "blocked:provider:hosting",
+          "missing-receipt"
+        ]
+      }
+    ],
+    "locally_actionable": [
+      {
+        "blocked_by": "no-recorded-fleet",
+        "evidence_class": "local-provable",
+        "gate_id": "version.fleet",
+        "reasons": [
+          "blocked:no-recorded-fleet",
+          "missing-receipt"
+        ]
+      },
+      {
+        "blocked_by": "no-recorded-fleet",
+        "evidence_class": "local-provable",
+        "gate_id": "version.rollback",
+        "reasons": [
+          "blocked:no-recorded-fleet",
+          "missing-receipt"
+        ]
+      },
+      {
+        "blocked_by": "no-recorded-fleet",
+        "evidence_class": "local-provable",
+        "gate_id": "version.compat",
+        "reasons": [
+          "blocked:no-recorded-fleet",
+          "missing-receipt"
+        ]
+      },
+      {
+        "blocked_by": "no-contenthash-emissions",
+        "evidence_class": "local-unity",
+        "gate_id": "version.contenthash",
+        "reasons": [
+          "blocked:no-contenthash-emissions",
+          "missing-receipt"
+        ]
+      },
+      {
+        "blocked_by": "no-recorded-fleet",
+        "evidence_class": "local-linux",
+        "gate_id": "bw.capture.quiet",
+        "reasons": [
+          "blocked:no-recorded-fleet",
+          "missing-receipt"
+        ]
+      },
+      {
+        "blocked_by": "no-netcode-framing-type-map",
+        "evidence_class": "local-linux",
+        "gate_id": "bw.capture.traversal",
+        "reasons": [
+          "blocked:no-netcode-framing-type-map",
+          "missing-receipt"
+        ]
+      },
+      {
+        "evidence_class": "local-linux",
+        "gate_id": "bw.capture.projectiles",
+        "reasons": [
+          "missing-receipt"
+        ]
+      },
+      {
+        "evidence_class": "local-linux",
+        "gate_id": "bw.capture.latejoin",
+        "reasons": [
+          "missing-receipt"
+        ]
+      },
+      {
+        "evidence_class": "local-linux",
+        "gate_id": "bw.capture.events",
+        "reasons": [
+          "missing-receipt"
+        ]
+      },
+      {
+        "evidence_class": "local-linux",
+        "gate_id": "bw.capture.loss",
+        "reasons": [
+          "missing-receipt"
+        ]
+      },
+      {
+        "blocked_by": "no-recorded-fleet",
+        "evidence_class": "local-linux",
+        "gate_id": "scale.connect",
+        "reasons": [
+          "blocked:no-recorded-fleet",
+          "missing-receipt"
+        ]
+      },
+      {
+        "evidence_class": "local-linux",
+        "gate_id": "scale.serverframe",
+        "reasons": [
+          "missing-receipt"
+        ]
+      },
+      {
+        "evidence_class": "local-linux",
+        "gate_id": "scale.overrun",
+        "reasons": [
+          "missing-receipt"
+        ]
+      },
+      {
+        "blocked_by": "no-render-metric-producer",
+        "evidence_class": "local-unity",
+        "gate_id": "scale.render",
+        "reasons": [
+          "blocked:no-render-metric-producer",
+          "missing-receipt"
+        ]
+      },
+      {
+        "evidence_class": "local-linux",
+        "gate_id": "scale.corrections",
+        "reasons": [
+          "missing-receipt"
+        ]
+      },
+      {
+        "evidence_class": "local-linux",
+        "gate_id": "scale.impairment",
+        "reasons": [
+          "missing-receipt"
+        ]
+      },
+      {
+        "blocked_by": "no-compressed-counter-build",
+        "evidence_class": "local-linux",
+        "gate_id": "chaos.wrap",
+        "reasons": [
+          "blocked:no-compressed-counter-build",
+          "missing-receipt"
+        ]
+      },
+      {
+        "blocked_by": "no-recorded-fleet",
+        "evidence_class": "local-linux",
+        "gate_id": "chaos.serverkill",
+        "reasons": [
+          "blocked:no-recorded-fleet",
+          "missing-receipt"
+        ]
+      },
+      {
+        "blocked_by": "no-chaos-injection-build",
+        "evidence_class": "local-unity",
+        "gate_id": "chaos.overrun",
+        "reasons": [
+          "blocked:no-chaos-injection-build",
+          "missing-receipt"
+        ]
+      },
+      {
+        "blocked_by": "no-macos-runner",
+        "evidence_class": "local-unity",
+        "gate_id": "ci.consoleevidence",
+        "reasons": [
+          "reporting-only",
+          "blocked:no-macos-runner",
+          "missing-receipt"
+        ]
+      },
+      {
+        "blocked_by": "no-recorded-fleet",
+        "evidence_class": "local-linux",
+        "gate_id": "stage.image",
+        "reasons": [
+          "blocked:no-recorded-fleet",
+          "missing-receipt"
+        ]
+      },
+      {
+        "blocked_by": "release-evidence-incomplete",
+        "evidence_class": "local-provable",
+        "gate_id": "audit.ship",
+        "reasons": [
+          "blocked:release-evidence-incomplete",
+          "missing-receipt"
+        ]
+      },
+      {
+        "evidence_class": "local-linux",
+        "gate_id": "audit.soak",
+        "reasons": [
+          "missing-receipt"
+        ]
+      }
+    ]
+  },
+  "inputs": {
+    "ledger": "Tools/release/release-gates.tsv",
+    "ledger_sha256": "e17cdba413b1f2ce72586b0ce30367d683bdd80fe5011701e3d5bdc2003252ad",
+    "receipts": "Tools/release/release-evidence.tsv",
+    "receipts_sha256": "3472d0a6b46de232227f609e4fe322f7c03bfb2de2b1a38832ec03094b84dbe7"
+  },
+  "recorded_at": "2026-08-15T00:47:27.298620Z",
+  "ship_verdict": "fail",
+  "summary": {
+    "external": 7,
+    "locally_actionable": 23
+  }
+}

@@ -7,6 +7,12 @@ on:
       - "Assets/Scripts/Networking/**"
       - "Assets/Scripts/Runtime/Net/**"
       - "Assets/Scripts/Runtime/Movement/**"
+      - "Assets/Scripts/Runtime/Simulation/**"
+      - "Assets/Scripts/Runtime/Core/**"
+      - "Assets/Scripts/Runtime/Health/**"
+      - "Assets/Scripts/Runtime/Weapons/**"
+      - "Assets/Scripts/Runtime/Base/**"
+      - "Assets/Scripts/Runtime/Vehicles/**"
       - "Assets/Scripts/Simulation/**"
       - "Assets/Tests/**"
       # A2-003 reads the §C11 policy out of the prefab itself, so a prefab edit can
@@ -18,6 +24,14 @@ on:
       - "Tools/exec-environment.py"
       - "Tools/check-simulation-boundary.sh"
       - "Tools/boundary/a2/**"
+      - "Tools/wire/**"
+      - "Tools/evidence/**"
+      - "Tools/scale/**"
+      - "Tools/services/**"
+      - "Tools/replay/**"
+      - "Tools/release/**"
+      - "Tools/testledger/**"
+      - "Tools/run-tests.sh"
       - ".github/workflows/multiplayer.yml"
       - "Packages/**"
       - "ProjectSettings/**"
@@ -97,6 +111,32 @@ jobs:
             a2-lint.out
           if-no-files-found: warn
 
+  tooling:
+    name: Multiplayer contract tooling
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Wire registry and decoder
+        shell: bash
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 Tools/wire/schema.py
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s Tools/wire -p 'test_*.py'
+
+      - name: Evidence registry
+        shell: bash
+        run: PYTHONDONTWRITEBYTECODE=1 Tools/evidence/run-tests.sh
+
+      - name: Services, replay, scale, and release contracts
+        shell: bash
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s Tools/services -t Tools/services -p 'test_*.py'
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s Tools/replay -p 'test_*.py'
+          PYTHONDONTWRITEBYTECODE=1 Tools/scale/run-tests.sh
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s Tools/release -p 'test_*.py'
+          Tools/release/check-server-strip.sh
+
   build:
     name: Test and build Linux players
     runs-on: [self-hosted, macOS]
@@ -114,13 +154,15 @@ jobs:
           test -x "$editor"
           echo "UNITY_EDITOR=$editor" >> "$GITHUB_ENV"
 
-      - name: Networking EditMode tests
+      - name: Full Unity test ledgers
         shell: bash
         run: |
           mkdir -p Artifacts/ci
-          "$UNITY_EDITOR" -batchmode -nographics -quit -projectPath "$PWD" \
-            -runTests -testPlatform EditMode -testFilter Tarsiege.Tests.Networking \
-            -testResults Artifacts/ci/editmode.xml -logFile Artifacts/ci/editmode.log
+          Tools/run-tests.sh --self-test
+          Tools/run-tests.sh EditMode --timeout 1800 --keep-xml | tee Artifacts/ci/editmode-verdict.json
+          Tools/run-tests.sh PlayMode --timeout 1800 --keep-xml | tee Artifacts/ci/playmode-verdict.json
+          cp "$(ls -t Artifacts/logs/tests-EditMode-*.log | head -1)" Artifacts/ci/editmode.log
+          cp "$(ls -t Artifacts/logs/tests-PlayMode-*.log | head -1)" Artifacts/ci/playmode.log
 
       - name: Build Linux server and client
         shell: bash
@@ -144,6 +186,10 @@ jobs:
           path: |
             Artifacts/ci/editmode.xml
             Artifacts/ci/editmode.log
+            Artifacts/ci/playmode.log
+            Artifacts/ci/*-verdict.json
+            Artifacts/test-ledger/*.json
+            Artifacts/testresults/*.xml
             Builds/Logs/*.log
           if-no-files-found: warn
 

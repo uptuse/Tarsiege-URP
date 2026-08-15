@@ -5,6 +5,8 @@
         "Tarsiege.Simulation",
         "Tarsiege.Runtime",
         "Tarsiege.Networking",
+        "Tarsiege.Presentation",
+        "Tarsiege.Presentation.Networking",
         "Unity.Netcode.Runtime",
         "Unity.InputSystem",
         "Unity.Cinemachine",

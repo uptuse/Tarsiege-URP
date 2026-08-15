@@ -194,11 +194,24 @@ namespace Tarsiege.Tests
             "InventoryScreen.ArmorOrder",
             // Generated 1:1 from content-manifest.tsv by gen_manifest_ids.py; read-only
             // by construction and pinned by the C4CanonicalManifestTests drift test.
+            "MapColliderCanonicalizer.BoxProperties",
+            "MapColliderCanonicalizer.CapsuleProperties",
+            "MapColliderCanonicalizer.ColliderProperties",
+            "MapColliderCanonicalizer.MeshProperties",
+            "MapColliderCanonicalizer.SphereProperties",
+            "MapColliderCanonicalizer.TerrainProperties",
+            "MapInitialPopulationCanonicalizer.PresentationRootComponents",
+            "NetworkPrefabCanonicalizer.CompositionOnlyComponentTypes",
+            "NetworkPrefabCanonicalizer.ExcludedGameplayFields",
+            "NetworkPrefabCanonicalizer.GameplayComponentTypes",
+            "NetworkPrefabCanonicalizer.PresentationComponentTypes",
+
             "ContentManifestIds.Armor",
             "ContentManifestIds.Weapon",
             "ContentManifestIds.Pack",
             "ContentManifestIds.Vehicle",
-            "ContentManifestIds.TurretBarrel"
+            "ContentManifestIds.TurretBarrel",
+            "ContentManifestIds.NetworkPrefab"
         };
 
         /// <summary>

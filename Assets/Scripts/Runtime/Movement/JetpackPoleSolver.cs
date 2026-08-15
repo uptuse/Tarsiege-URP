@@ -219,7 +219,7 @@ namespace Tarsiege
                     authority * Mathf.Max(motionCharacter, 0.1f));
                 Quaternion sweep = SweepLayer(motion.localVelocity, motion.speed01, i);
                 Quaternion idle = IdleLayer(_activePosture, i, time);
-                Quaternion twist = TwistLayer(motion.speed01, i, time);
+                Quaternion twist = TwistLayer(_activePosture, motion.speed01, i, time);
                 Quaternion outrigger = OutriggerCantLayer(
                     _activePosture, motion.carve, i);
                 Quaternion airbornePhysics = AirbornePhysicsLayer(motion, i);
@@ -407,9 +407,15 @@ namespace Tarsiege
         Quaternion IdleLayer(
             JetpackPosture posture, int podIndex, float time)
         {
-            float amplitude = posture == JetpackPosture.Armed
-                ? 1.55f
-                : posture == JetpackPosture.Stowed ? 0.65f : 1.10f;
+            // Dead still when stowed or skiing. Both postures are supposed to read as
+            // ONE rigid object — a pack folded into itself, or a board under the feet.
+            // Per-pod desynced wobble (NoisePhase) on a folded Light pack is what made
+            // its pods look like beating wings; the same wobble on a deployed board
+            // is what made the board look like it was coming apart.
+            if (posture == JetpackPosture.Stowed || posture == JetpackPosture.Ski)
+                return Quaternion.identity;
+
+            float amplitude = posture == JetpackPosture.Armed ? 1.55f : 1.10f;
             float phase = NoisePhase[podIndex % NoisePhase.Length];
             float t = time * (0.54f + podIndex * 0.037f) + phase;
             float diagonal = DiagonalSign(podIndex);
@@ -421,8 +427,14 @@ namespace Tarsiege
         }
 
         Quaternion TwistLayer(
-            float speed01, int podIndex, float time)
+            JetpackPosture posture, float speed01, int podIndex, float time)
         {
+            // Same rule as IdleLayer, and it mattered more here: twist scales with
+            // speed01, so the fastest skiing produced the most per-pod counter-twist
+            // on what should be a rigid board.
+            if (posture == JetpackPosture.Stowed || posture == JetpackPosture.Ski)
+                return Quaternion.identity;
+
             float diagonal = DiagonalSign(podIndex);
             float twist = Mathf.Sin(time * 0.61f +
                           NoisePhase[podIndex % NoisePhase.Length]) *
@@ -556,9 +568,22 @@ namespace Tarsiege
                 : default;
         }
 
+        /// <summary>
+        /// Pods that leave the pack and become the ski board.
+        /// </summary>
+        /// <remarks>
+        /// InnerSkiRail counts. Heavy's two pods are authored InnerSkiRail (its rails
+        /// deploy from inside the macro housing rather than detaching outright), and
+        /// testing only for SkiRotor silently excluded the entire Heavy class from the
+        /// retract/rotate/extend choreography below — it fell through to the generic
+        /// 0.40 s transition, which is why Heavy's board read as broken and gapped
+        /// while Light and Medium did not.
+        /// </remarks>
         bool IsDetachingPod(int podIndex)
         {
-            return Role(podIndex).function == JetpackPodFunction.SkiRotor;
+            JetpackPodFunction function = Role(podIndex).function;
+            return function == JetpackPodFunction.SkiRotor ||
+                   function == JetpackPodFunction.InnerSkiRail;
         }
 
         float SkiDelay(int podIndex)

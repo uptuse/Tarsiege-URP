@@ -155,7 +155,44 @@ namespace Tarsiege.EditorBuild
                 " bytes — 2 of header ahead of 83 of payload — and not an empty buffer, and " +
                 "that the header is written even when every field is zero.");
 
-            Row(sb, "correction-extremes", "OwnerCorrection",
+            
+
+            // ---- D-6: full baselines, sparse deltas and bounded recovery ---------------
+            Row(sb, "baseline-full-minimum", "AvatarBaselineFull",
+                AvatarBaselineFullCodec.Serialize(BaselineFull(false)),
+                "Smallest valid full baseline: one entity and generation, zero weapons, zero " +
+                "heading, the required full component mask, and all seven canonical default " +
+                "component payloads. Proves the fixed envelope is " +
+                AvatarBaselineFullCodec.ByteSize + " bytes.");
+
+            Row(sb, "baseline-full-four-weapon-extremes", "AvatarBaselineFull",
+                AvatarBaselineFullCodec.Serialize(BaselineFull(true)),
+                "Four occupied weapon slots with boundary integer identities, near-wrap entity, " +
+                "tick and generation values, a maximal layout/content identity, and heading at " +
+                "the largest exactly represented integer below 360.");
+
+            Row(sb, "baseline-delta-movement", "AvatarStateDeltaSparse",
+                AvatarStateDeltaCodec.Serialize(BaselineDelta(0x01)),
+                "Movement-only sparse delta. Its payload is exactly the 77-byte movement " +
+                "component and proves mask-driven framing does not write six absent bodies.");
+
+            Row(sb, "baseline-delta-all", "AvatarStateDelta",
+                AvatarStateDeltaCodec.Serialize(BaselineDelta(0x7f)),
+                "All-component delta at AvatarStateDeltaCodec.MaxByteSize. Proves the variable " +
+                "delta framing reaches but never exceeds the reviewed maximum.");
+
+            Row(sb, "baseline-control-request", "BaselineControl",
+                BaselineControlCodec.Serialize(BaselineControlValue(
+                    BaselineControlOperation.RequestFull)),
+                "Reliable bounded-recovery request with a near-wrap entity, generation and " +
+                "baseline tick.");
+
+            Row(sb, "baseline-control-applied-ack", "BaselineControl",
+                BaselineControlCodec.Serialize(BaselineControlValue(
+                    BaselineControlOperation.AppliedAck)),
+                "Reliable applied acknowledgement. Differs from the request in the operation " +
+                "byte only, pinning both members of the closed control enum.");
+Row(sb, "correction-extremes", "OwnerCorrection",
                 OwnerCorrectionCodec.Serialize(ExtremeCorrection()),
                 "Every field at a boundary a wrap-blind, sign-blind or nesting-blind encoder " +
                 "loses: tick one below the uint wrap, sequence one below the ushort wrap, and a " +
@@ -247,5 +284,107 @@ namespace Tarsiege.EditorBuild
             sb.Append(id).Append('\t').Append(type).Append('\t')
               .Append(hex).Append('\t').Append(description).Append('\n');
         }
-    }
+    
+
+static byte[] SparseBaselineComponents(byte[] full, byte mask)
+        {
+            int length = AvatarBaselineComponentLayout.SparsePayloadSize(mask);
+            var sparse = new byte[length];
+            int fullOffset = 0;
+            int sparseOffset = 0;
+            for (int component = 0;
+                 component < AvatarBaselineComponentLayout.ComponentCount;
+                 component++)
+            {
+                int componentSize = AvatarBaselineComponentLayout.SizeAt(component);
+                if ((mask & (1 << component)) != 0)
+                {
+                    Buffer.BlockCopy(
+                        full, fullOffset, sparse, sparseOffset, componentSize);
+                    sparseOffset += componentSize;
+                }
+                fullOffset += componentSize;
+            }
+            return sparse;
+        }
+
+
+static byte[] BaselineComponents()
+        {
+            byte[][] parts =
+            {
+                PlayerMovementStateCodec.Serialize(default),
+                GroundProbeStateCodec.Serialize(default),
+                EnergyPoolStateCodec.Serialize(EnergyPoolState.Default),
+                HealthStateCodec.Serialize(HealthState.Default),
+                WeaponControllerStateCodec.Serialize(WeaponControllerState.Default),
+                AmmoInventoryStateCodec.Serialize(AmmoInventoryState.CreateEmpty()),
+                PackControllerStateCodec.Serialize(PackControllerState.CreateEmpty())
+            };
+            var payload = new byte[AvatarBaselineComponentLayout.FullPayloadSize];
+            int offset = 0;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                Buffer.BlockCopy(parts[i], 0, payload, offset, parts[i].Length);
+                offset += parts[i].Length;
+            }
+            if (offset != payload.Length)
+                throw new InvalidOperationException(
+                    "The D-6 component layout did not fill its declared baseline body.");
+            return payload;
+        }
+
+
+static BaselineControl BaselineControlValue(
+            BaselineControlOperation operation)
+        {
+            return new BaselineControl
+            {
+                Operation = operation,
+                EntityId = ulong.MaxValue - 1UL,
+                Generation = uint.MaxValue - 1U,
+                BaselineTick = uint.MaxValue - 2U
+            };
+        }
+
+
+static AvatarStateDelta BaselineDelta(byte mask)
+        {
+            byte[] components = BaselineComponents();
+            byte[] sparse = SparseBaselineComponents(components, mask);
+            return new AvatarStateDelta
+            {
+                EntityId = ulong.MaxValue - 1UL,
+                AuthoritativeTick = uint.MaxValue - 1U,
+                Generation = uint.MaxValue - 1U,
+                BaselineTick = uint.MaxValue - 2U,
+                LayoutFingerprint = ulong.MaxValue,
+                HeadingDegrees = 359f,
+                ComponentMask = mask,
+                PayloadLength = checked((ushort)sparse.Length),
+                ComponentPayloads = sparse
+            };
+        }
+
+
+static AvatarBaselineFull BaselineFull(bool extremes)
+        {
+            return new AvatarBaselineFull
+            {
+                EntityId = extremes ? ulong.MaxValue - 1UL : 1UL,
+                AuthoritativeTick = extremes ? uint.MaxValue - 1U : 0U,
+                Generation = extremes ? uint.MaxValue - 1U : 1U,
+                LayoutFingerprint = extremes ? ulong.MaxValue : 1UL,
+                ArmourManifestContentId = extremes ? uint.MaxValue : 1U,
+                WeaponCount = extremes ? (byte)4 : (byte)0,
+                Weapon0 = extremes ? 1U : 0U,
+                Weapon1 = extremes ? 2U : 0U,
+                Weapon2 = extremes ? uint.MaxValue - 1U : 0U,
+                Weapon3 = extremes ? uint.MaxValue : 0U,
+                HeadingDegrees = extremes ? 359f : 0f,
+                ComponentMask = 0x7f,
+                ComponentPayloads = BaselineComponents()
+            };
+        }
+}
 }

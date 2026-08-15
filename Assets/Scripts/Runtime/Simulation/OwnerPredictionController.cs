@@ -447,6 +447,19 @@ namespace Tarsiege
             ResetPrediction();
         }
 
+        /// <summary>
+        /// Adopts a complete authoritative aggregate. The caller restores that aggregate at
+        /// stage 1 before invoking this seam; every prediction frontier is then discarded so
+        /// no command or correction captured against the previous baseline can replay over it.
+        /// </summary>
+        public void ResetForAuthoritativeBaseline()
+        {
+            if (!_ownerBound)
+                throw new InvalidOperationException(
+                    "An authoritative owner baseline requires a bound prediction owner.");
+            ResetPrediction();
+        }
+
         void ResetPrediction()
         {
             _history.Reset();

@@ -21,6 +21,10 @@ namespace Tarsiege.Tests.Lifecycle
         static string InventoryPath => Path.Combine(
             Application.dataPath, "..", "Tools", "boundary", "a2", "content-manifest.tsv");
 
+        static string NetworkPrefabInventoryPath => Path.Combine(
+            Application.dataPath, "..", "Tools", "boundary", "a2", "network-prefabs.tsv");
+
+
         static Dictionary<uint, string> InventoryRows()
         {
             var rows = new Dictionary<uint, string>();
@@ -32,6 +36,16 @@ namespace Tarsiege.Tests.Lifecycle
                 string[] parts = raw.Split('\t');
                 rows.Add(uint.Parse(parts[0]), parts[1]);
             }
+            foreach (string raw in File.ReadAllLines(NetworkPrefabInventoryPath))
+            {
+                string line = raw.Trim();
+                if (line.Length == 0 || line.StartsWith("#") ||
+                    line.StartsWith("prefab_path"))
+                    continue;
+                string[] parts = raw.Split('\t');
+                rows.Add(uint.Parse(parts[1]), "NetworkPrefab");
+            }
+
             return rows;
         }
 
@@ -50,6 +64,9 @@ namespace Tarsiege.Tests.Lifecycle
                 generated.Add(pair.Value, "Vehicle");
             foreach (KeyValuePair<string, uint> pair in ContentManifestIds.TurretBarrel)
                 generated.Add(pair.Value, "TurretBarrel");
+            foreach (KeyValuePair<string, uint> pair in ContentManifestIds.NetworkPrefab)
+                generated.Add(pair.Value, "NetworkPrefab");
+
             generated.Add(ContentManifestIds.SettingsDynamicsManagerId, "PhysicsSettings");
             generated.Add(ContentManifestIds.SettingsTimeManagerId, "PhysicsSettings");
             generated.Add(ContentManifestIds.MapRevisionId, "MapColliderRevision");

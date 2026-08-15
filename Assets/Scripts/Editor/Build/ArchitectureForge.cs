@@ -657,6 +657,7 @@ namespace Tarsiege.EditorBuild
                 probe.resolution = 256;
                 probe.blendDistance = 8f;
                 probe.boxProjection = true;
+                probe.intensity = .35f;
                 // URP uses the stock ReflectionProbe with no additional data component.
             }
             catch (Exception e)

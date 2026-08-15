@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using Tarsiege.Networking;
 using UnityEngine;
-using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
 
 namespace Tarsiege
@@ -92,8 +91,7 @@ namespace Tarsiege
             {
                 // No PlayerInputRelay exists before the player spawns, so Esc is read
                 // directly here (the TuningScreen.cs:209-229 idiom).
-                var kb = Keyboard.current;
-                if (kb != null && kb.escapeKey.wasPressedThisFrame) Close();
+                if (ClientInputBackendRegistry.WasPressed(ClientShortcut.Escape)) Close();
             }
 
             _blockedLastFrame = MenuLayer.Above(MenuLayerId.Multiplayer);

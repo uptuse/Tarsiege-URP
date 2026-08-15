@@ -13,6 +13,7 @@ namespace Tarsiege.Tests.Networking
             var definition = ScriptableObject.CreateInstance<HitscanWeaponDef>();
             try
             {
+                definition.weaponId = "Blaster";
                 definition.spreadDegrees = 2.5f;
                 definition.maxSpreadDegrees = 5f;
                 WeaponController controller = gameObject.AddComponent<WeaponController>();

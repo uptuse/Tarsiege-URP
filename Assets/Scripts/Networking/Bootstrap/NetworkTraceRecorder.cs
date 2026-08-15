@@ -6,6 +6,7 @@ using System.Text;
 using Unity.Netcode;
 using Unity.Netcode.Transports.UTP;
 using UnityEngine;
+using Tarsiege.Simulation;
 
 namespace Tarsiege.Networking
 {
@@ -35,7 +36,8 @@ namespace Tarsiege.Networking
         bool _quitAfterClientDisconnect;
         bool _ended;
         bool _sawShuttingDown;
-        
+        bool _candidateBindRecorded;
+
         readonly HashSet<ulong> _everRemoteClientIds = new HashSet<ulong>();
         readonly HashSet<ulong> _completedRemoteClientIds = new HashSet<ulong>();
         int _expectedRemoteClients;
@@ -56,7 +58,7 @@ readonly HashSet<ulong> _remoteClientIds = new HashSet<ulong>();
         static void InstallForEvidenceRun()
         {
             LaunchConfig config = LaunchConfigProvider.Current;
-            
+
             if (!config.IsTracing && config.AutoQuitSeconds <= 0) return;
 
             var session = FindAnyObjectByType<NetworkSessionController>();
@@ -395,7 +397,7 @@ void OnNetworkTick()
         }
 
         double Now => Time.realtimeSinceStartupAsDouble - _processStartedAt;
-    
+
 
 /// <summary>
         /// Adds a typed evidence event to the same ordered process trace. Callers must keep
@@ -405,6 +407,44 @@ void OnNetworkTick()
         {
             if (string.IsNullOrWhiteSpace(eventName)) return;
             Write(eventName, fields);
+        }
+
+        internal void RecordCandidateBind(
+            SimulationContentManifest manifest,
+            byte[] payload,
+            LaunchRole role)
+        {
+            if (_candidateBindRecorded) return;
+            if (!EnsureTraceInitialized()) return;
+            try
+            {
+                string buildGuid = Application.buildGUID;
+                if (Application.isEditor && string.IsNullOrWhiteSpace(buildGuid))
+                    buildGuid = "editor";
+                RuntimeCandidateIdentity identity =
+                    RuntimeCandidateAttestation.CaptureCurrentProcess(
+                        manifest, payload, role, buildGuid);
+                Write("candidate_bind",
+                    ("role", identity.Role),
+                    ("family_id", identity.FamilyId),
+                    ("build_guid", identity.BuildGuid),
+                    ("protocol_version", identity.ProtocolVersion),
+                    ("manifest_format_version", identity.ManifestFormatVersion),
+                    ("manifest_entry_count", identity.ManifestEntryCount),
+                    ("content_hash", identity.ContentHash),
+                    ("payload_hex", identity.PayloadHex),
+                    ("executable_sha256", identity.ExecutableSha256));
+                _candidateBindRecorded = true;
+            }
+            catch (Exception exception)
+            {
+                _traceUnavailable = true;
+                Debug.LogError(
+                    "[NetworkTrace] Cannot attest runtime candidate: " + exception,
+                    this);
+                DisposeWriter();
+                if (Application.isBatchMode) Application.Quit(3);
+            }
         }
 
 public void MarkRemoteClientCompleted(ulong clientId)

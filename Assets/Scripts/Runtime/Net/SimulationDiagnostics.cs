@@ -15,7 +15,7 @@ namespace Tarsiege
         
         public static int LastReporterInstanceId { get; private set; }
         public static string LastReporterName { get; private set; } = "";
-public static int MaximumBacklogTicks { get; private set; }
+        public static int MaximumBacklogTicks { get; private set; }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void Reset()
@@ -23,7 +23,6 @@ public static int MaximumBacklogTicks { get; private set; }
             TickOverrun = null;
             ResetSessionObservations();
         }
-
         public static void ResetSessionObservations()
         {
             TickOverrunObservations = 0;
@@ -31,6 +30,12 @@ public static int MaximumBacklogTicks { get; private set; }
             LastReporterName = "";
             MaximumBacklogTicks = 0;
         }
+        /// <summary>
+        /// Latches optional telemetry/replay work off for the current session.
+        /// Only ResetSessionObservations may re-enable it.
+        /// </summary>
+
+
 
 public static void ReportTickOverrun(int backlogTicks,
                                              int reporterInstanceId = 0,

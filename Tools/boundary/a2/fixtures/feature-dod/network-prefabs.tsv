@@ -1,0 +1,3 @@
+prefab_path	stable_id	authority	simulation	replication	persistence	visibility	lifecycle	relevance	note
+Assets/Player.prefab	7001	Server	ServerOnly	StateSnapshots	MatchScoped	Public	ServerSpawned	Always	fixture player
+Assets/Vehicle.prefab	7002	Server	ServerOnly	StateSnapshots	MatchScoped	Public	ServerSpawned	Always	fixture vehicle

@@ -1,0 +1,1 @@
+content_hash_mismatch	compatibility	Networking connection approval (§C8)	failure	planned	connection_approval_rejected	SimulationContentHash disagreed at approval. §C8: identity is never a path, a name, or an incidental prefab hash, so this rejection names the hash and not the file that differed.

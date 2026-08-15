@@ -1,0 +1,1 @@
+approval-version-content-sentinel	ConnectionApprovalPayload	34120102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20	ProtocolVersion 0x1234; ContentHash A=0x0807060504030201, B=0x100f0e0d0c0b0a09, C=0x1817161514131211, D=0x201f1e1d1c1b1a19. Proves exact 34-byte layout and little-endian word order.

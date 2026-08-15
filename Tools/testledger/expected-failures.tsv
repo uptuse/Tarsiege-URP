@@ -18,10 +18,7 @@
 *MatchWorldResetTests*	EditMode	World reset restore regressions (vertical-slice known red x7)	vertical-slice	2026-09-30
 *SpawnAllocationTests*	EditMode	Team spawn allocation fallback rework pending (known red x14)	vertical-slice	2026-09-30
 *CreditsTests*	EditMode	Red by design until third-party licences verified (WeaponImports.json unverified rows)	content	2027-01-31
-*WeaponControllerEvidenceOverrideTests*	EditMode	Weapon '' lacks registered StableContentId pending A2-006 protocol freeze (known red x1; glob fixed 2026-08-02 — old *StableContentId* matched the message, not the test id)	networking	2026-10-31
 Tarsiege.Tests.StaticResetTests.RegistriesResetClearsEveryClosedRegistry	EditMode	Registry audit in bots-lane construction zone (vertical-slice ledger known red; blessed exact id 2026-08-02)	bots	2026-09-30
-Tarsiege.Tests.Lifecycle.C4CanonicalManifestTests.CoverageIsTheExactInventory	EditMode	Spinfusor retirement (0322bae) removed SpinfusorBE from Resources while the frozen C4 inventory still lists 22 weapons; inventory reconcile owed by the retirement lane	content	2026-09-30
-Tarsiege.Tests.Lifecycle.C4CanonicalManifestTests.WeaponAssetNamesEqualTheirWeaponIdsAndResolveProtocolIds	EditMode	Same cause: 21 of 22 inventoried weapons load post spinfusor retirement (0322bae)	content	2026-09-30
 Tarsiege.Tests.ProjectGunPresentationTests.FirstPersonPrefab_HasThreeIndependentHumanoidRigsAndIkTargets	EditMode	1P prefab rig count 7 vs 10 after jetpack/gun production pass (12a1a06) reworked arm rigs; presentation reconcile owed	content	2026-09-30
 Tarsiege.Tests.RibbonTrailTests.CoreAndEnvelopeShareCentersAndRecolorLiveWithSpeed	EditMode	Ski/jet ribbon retune in jetpack production pass (12a1a06) changed layer counts and headings; trail tests not updated with it	content	2026-09-30
 Tarsiege.Tests.RibbonTrailTests.EmitsAlongFlatRearwardHeadingWithWiderLayersAndNoUpwardBias	EditMode	Same ribbon retune (12a1a06)	content	2026-09-30

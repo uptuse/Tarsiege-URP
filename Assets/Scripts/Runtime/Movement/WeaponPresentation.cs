@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Tarsiege
@@ -14,6 +15,10 @@ namespace Tarsiege
             OneShot,
             ContinuousRotor,
         }
+
+        [Header("First-person recipe")]
+        [Tooltip("Shared source of truth used by every armor tier for this weapon.")]
+        public FirstPersonWeaponRecipe firstPersonRecipe;
 
         [Header("Weapon-space anchors")]
         public Transform gripR;
@@ -34,11 +39,52 @@ namespace Tarsiege
         public Vector3 firstPersonRigEuler;
         public Vector3 firstPersonRigScale = Vector3.one * 0.68f;
 
+        [Header("First-person hands")]
+        [Tooltip("Allows this weapon to show and solve first-person hands while the project remains in the conservative weapon-only rollout.")]
+        public bool firstPersonHandsEnabled;
+        [Tooltip("Weapon-local palm-center correction relative to Grip_R.")]
+        public Vector3 firstPersonRightHandPositionOffset;
+        public Vector3 firstPersonRightHandEulerOffset;
+        [Tooltip("Camera-space correction for the right elbow hint. Usually the automatic value is enough.")]
+        public Vector3 firstPersonRightElbowHintOffset;
+        [Tooltip("Palm-center correction for the support hand, in world metres along Grip_L's axes (independent of model import scale).")]
+        public Vector3 firstPersonLeftHandPositionOffset;
+        public Vector3 firstPersonLeftHandEulerOffset;
+        [Tooltip("Camera-space correction for the left elbow hint. Usually the automatic value is enough.")]
+        public Vector3 firstPersonLeftElbowHintOffset;
+
+        [Header("First-person joint overrides")]
+        [Tooltip("Per-joint rotation corrections and pins authored in Pose Studio.")]
+        public List<FirstPersonJointOverride> firstPersonJointOverrides =
+            new List<FirstPersonJointOverride>();
+
+        [Header("First-person finger grip")]
+        [Tooltip("Adds a weapon-specific grip after the Animator has evaluated, preserving future idle/fire/reload motion underneath it.")]
+        public bool firstPersonFingerGripEnabled;
+        [Range(0f, 100f)] public float firstPersonRightFingerCurl = 80f;
+        [Range(0f, 100f)] public float firstPersonLeftFingerCurl = 55f;
+        [Range(0f, 1f)] public float firstPersonRightIndexCurlRatio = 0.35f;
+        [Range(0f, 1f)] public float firstPersonThumbCurlRatio = 0.45f;
+
+        [Header("First-person authored animation")]
+        [Tooltip("Lets the humanoid idle/action clips move the weapon and both IK targets around the approved anchor.")]
+        public bool firstPersonAnimationEnabled;
+        [Range(0f, 1f)] public float firstPersonAnimationPositionWeight = 0.6f;
+        [Range(0f, 1f)] public float firstPersonAnimationRotationWeight = 0.7f;
+
         [Header("Embedded animation")]
         public AnimationPolicy animationPolicy;
         [Min(0.01f)] public float rotorHoldSeconds = 0.16f;
 
         float _lastFireTime = float.NegativeInfinity;
+
+        public FirstPersonAnimationRecipe FirstPersonAnimationRecipe =>
+            firstPersonRecipe != null ? firstPersonRecipe.animationRecipe : null;
+
+        void Awake()
+        {
+            if (firstPersonRecipe != null) firstPersonRecipe.ApplyTo(this);
+        }
 
         public void Configure(Transform right, Transform left, Transform muzzle,
             float length, Vector3 modelEuler, Vector3 rigPosition, Vector3 rigEuler,
@@ -96,6 +142,12 @@ namespace Tarsiege
         public void NotifyFired()
         {
             _lastFireTime = Time.unscaledTime;
+            WeaponMechanicalAnimator mechanical = GetComponent<WeaponMechanicalAnimator>();
+            if (mechanical != null)
+            {
+                mechanical.NotifyFired();
+                return;
+            }
             foreach (Animation animation in GetComponentsInChildren<Animation>(true))
             {
                 if (animationPolicy == AnimationPolicy.None) continue;
@@ -109,6 +161,7 @@ namespace Tarsiege
 
         void Update()
         {
+            if (GetComponent<WeaponMechanicalAnimator>() != null) return;
             if (animationPolicy != AnimationPolicy.ContinuousRotor ||
                 Time.unscaledTime - _lastFireTime <= rotorHoldSeconds) return;
 

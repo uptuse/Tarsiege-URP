@@ -1,0 +1,72 @@
+{
+  "gate_id": "strip.elf",
+  "outcome": "pass",
+  "meaning": "current finalized-v12 Linux server ELF has no forbidden native graphics or audio dependency",
+  "runner": "Tools/release/verify-server-elf.sh",
+  "recorded_at": "2026-08-15T00:15:05Z",
+  "build_guid": "760927c4d80a490ebd2d129153981703",
+  "candidate_identity": {
+    "protocol_version": 12,
+    "a2_fingerprint": "1520346cb6c3708c",
+    "e1_fingerprint": "18c56576ac53447d",
+    "golden_sha256": "a7e27bdf21f5db614a82f2d979d9aeb6afacd29e78e3464b3adb23d97327fd98",
+    "promotion_token": "dd180cfd526c04e563b9aca3b3d31a3c10657e045dda7c830612244f2200c9bd",
+    "promotion_state": "finalized",
+    "version_receipt": {
+      "path": "Tools/release/evidence/v12.version-gates.json",
+      "sha256": "b80f4a81fccc706d7ebb0a572f936a04265147995d0d563536e10c720c63b9d4"
+    }
+  },
+  "execution": {
+    "container_image": "ubuntu:24.04",
+    "container_digest": "sha256:4fbb8e6a8395de5a7550b33509421a2bafbc0aab6c06ba2cef9ebffbc7092d90",
+    "platform": "linux/amd64",
+    "command": "docker run --rm --platform linux/amd64 -v $PWD:/w -w /w ubuntu:24.04 bash -lc 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq file binutils libc-bin >/tmp/strip-elf-apt.log && bash /w/Tools/release/verify-server-elf.sh --server /w/Builds/Linux64/TarsiegeServer'",
+    "exit_code": 0,
+    "ldd": "ldd",
+    "elf_inspector": "readelf",
+    "forbidden_library_findings": 0,
+    "recorded_non_failing_findings": 0
+  },
+  "binary": {
+    "path": "Builds/Linux64/TarsiegeServer",
+    "sha256": "d823adf98a2846b4ade9e027db1510cb8a4befad6773f2c64fe4fe396de65c30",
+    "size_bytes": 5000,
+    "file": "ELF 64-bit LSB pie executable, x86-64, dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, for GNU/Linux 3.14.0, BuildID[sha1]=edec4ea3cdd439b101f348c705696c0854315494, stripped"
+  },
+  "native_player": {
+    "path": "Builds/Linux64/UnityPlayer.so",
+    "sha256": "052a35c3ea11da619e20cb977389ae05b1eeeba022047a534b80a601df2886b8",
+    "size_bytes": 39931544
+  },
+  "build_report": {
+    "path": "Builds/Logs/linux-server-buildreport.tsv",
+    "sha256": "15dc5f789bf58248be674284ec66fdbd1ccb3e30ba4827ba6f907dc3f02461ee"
+  },
+  "verifier": {
+    "path": "Tools/release/verify-server-elf.sh",
+    "sha256": "af125cd85d32c49a68b6fa390558be7a6af1a26a868a2169a9e45fd9796fd144"
+  },
+  "policy": {
+    "path": "Tools/release/server-strip-policy.tsv",
+    "sha256": "2a1348e5c00e36b8ebb28a5e9857dc6f1fa32c1e1a38be6b67f372325990f0dc",
+    "forbidden_values": [
+      "libGL",
+      "libX11",
+      "libasound",
+      "libpulse",
+      "libXrandr",
+      "libvulkan",
+      "libGLX"
+    ]
+  },
+  "resolved_dependencies": [
+    "UnityPlayer.so",
+    "libm.so.6",
+    "libgcc_s.so.1",
+    "libc.so.6",
+    "libanl.so.1",
+    "ld-linux-x86-64.so.2"
+  ],
+  "scope_note": "This receipt proves the native ELF deny list only. The separately receipted managed BuildReport gate is green for the same finalized-v12 build GUID."
+}

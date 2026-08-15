@@ -9,8 +9,8 @@ using UnityEngine.SceneManagement;
 namespace Tarsiege
 {
     /// <summary>
-    /// One static map collider's permanent identity and its ALREADY-QUANTIZED world
-    /// transform: the unit manifest row 6101 hashes. Manifest closure step 2.
+    /// One static map collider's permanent identity, explicit collision semantics,
+    /// and already-quantized world transform: the unit manifest row 6101 hashes.
     ///
     /// <para>Quantization happens on the WRITE side (the forge) so the shipped table
     /// carries the integers that are hashed — no float re-rounding, no platform
@@ -20,6 +20,18 @@ namespace Tarsiege
     {
         public readonly uint StableColliderId;
         public readonly byte ColliderClass;
+        public readonly int GameplayLayer;
+        public readonly bool GameObjectActiveInHierarchy;
+        public readonly bool ColliderEnabled;
+        public readonly bool IsTrigger;
+        public readonly bool ProvidesContacts;
+        public readonly bool HasModifiableContacts;
+        public readonly int ContactOffsetMicro;
+        public readonly uint IncludeLayers;
+        public readonly uint ExcludeLayers;
+        public readonly int LayerOverridePriority;
+        public readonly MapColliderShapeData Shape;
+        public readonly MapPhysicsMaterialData PhysicsMaterial;
         public readonly int PositionXMillimetres;
         public readonly int PositionYMillimetres;
         public readonly int PositionZMillimetres;
@@ -34,6 +46,18 @@ namespace Tarsiege
         public MapColliderRevisionEntry(
             uint stableColliderId,
             byte colliderClass,
+            int gameplayLayer,
+            bool gameObjectActiveInHierarchy,
+            bool colliderEnabled,
+            bool isTrigger,
+            bool providesContacts,
+            bool hasModifiableContacts,
+            int contactOffsetMicro,
+            uint includeLayers,
+            uint excludeLayers,
+            int layerOverridePriority,
+            MapColliderShapeData shape,
+            MapPhysicsMaterialData physicsMaterial,
             int positionXMillimetres,
             int positionYMillimetres,
             int positionZMillimetres,
@@ -47,6 +71,18 @@ namespace Tarsiege
         {
             StableColliderId = stableColliderId;
             ColliderClass = colliderClass;
+            GameplayLayer = gameplayLayer;
+            GameObjectActiveInHierarchy = gameObjectActiveInHierarchy;
+            ColliderEnabled = colliderEnabled;
+            IsTrigger = isTrigger;
+            ProvidesContacts = providesContacts;
+            HasModifiableContacts = hasModifiableContacts;
+            ContactOffsetMicro = contactOffsetMicro;
+            IncludeLayers = includeLayers;
+            ExcludeLayers = excludeLayers;
+            LayerOverridePriority = layerOverridePriority;
+            Shape = shape;
+            PhysicsMaterial = physicsMaterial;
             PositionXMillimetres = positionXMillimetres;
             PositionYMillimetres = positionYMillimetres;
             PositionZMillimetres = positionZMillimetres;
@@ -57,6 +93,23 @@ namespace Tarsiege
             ScaleXMillimetres = scaleXMillimetres;
             ScaleYMillimetres = scaleYMillimetres;
             ScaleZMillimetres = scaleZMillimetres;
+        }
+        public void ValidateOrThrow()
+        {
+            if (StableColliderId == 0U)
+                throw new InvalidOperationException(
+                    "Map collider revision entry has no stable collider id.");
+            if (ColliderClass != (byte)SimColliderClass.StaticLevel)
+                throw new InvalidOperationException(
+                    $"Map collider {StableColliderId} has non-static class {ColliderClass}.");
+            if (GameplayLayer < 0 || GameplayLayer > 31)
+                throw new InvalidOperationException(
+                    $"Map collider {StableColliderId} has invalid gameplay layer {GameplayLayer}.");
+            if (ContactOffsetMicro <= 0)
+                throw new InvalidOperationException(
+                    $"Map collider {StableColliderId} has invalid contact offset {ContactOffsetMicro}.");
+            Shape.ValidateOrThrow(StableColliderId);
+            PhysicsMaterial.ValidateOrThrow(StableColliderId);
         }
     }
 
@@ -159,7 +212,7 @@ namespace Tarsiege
         /// told apart by a hit, so it is a registration failure, not a guess.
         /// </summary>
         public static MapColliderRevisionEntry AuthorStaticLevel(
-            GameObject target, uint stableColliderId)
+            GameObject target, uint stableColliderId, string physicsMaterialGuid = null)
         {
             if (target == null) throw new ArgumentNullException(nameof(target));
             if (stableColliderId == 0U)
@@ -171,58 +224,74 @@ namespace Tarsiege
                     target.name + ": expected exactly one Collider, found " +
                     colliders.Length + " — a stable id cannot address two shapes.");
 
+            Collider collider = colliders[0];
+            MapColliderCanonicalizer.ValidateSupportedPropertySurface(collider);
+
             SimColliderAuthoring authoring = target.GetComponent<SimColliderAuthoring>();
             if (authoring == null) authoring = target.AddComponent<SimColliderAuthoring>();
             authoring.Configure(stableColliderId, 0UL, SimColliderClass.StaticLevel);
 
-            return Quantize(stableColliderId, target.transform);
+            return CaptureStaticLevel(collider, stableColliderId, physicsMaterialGuid);
         }
 
         /// <summary>
-        /// Millimetre position/scale, micro rotation, sign-canonicalized quaternion.
-        /// See <c>CanonicalManifestSource.EncodeMapColliderRevision</c> for why.
+        /// Captures every explicitly classified collision input for one static map
+        /// collider without mutating its identity stamp.
         /// </summary>
-        public static MapColliderRevisionEntry Quantize(
-            uint stableColliderId, Transform transform)
+        public static MapColliderRevisionEntry CaptureStaticLevel(
+            Collider collider, uint stableColliderId, string physicsMaterialGuid = null)
         {
-            if (transform == null) throw new ArgumentNullException(nameof(transform));
+            if (collider == null) throw new ArgumentNullException(nameof(collider));
             if (stableColliderId == 0U)
                 throw new ArgumentOutOfRangeException(nameof(stableColliderId));
 
+            MapColliderCanonicalizer.ValidateSupportedPropertySurface(collider);
+            Transform transform = collider.transform;
             Vector3 position = transform.position;
             Quaternion rotation = transform.rotation;
             Vector3 scale = transform.lossyScale;
 
-            // q and -q are the same rotation and must not hash apart.
             if (rotation.w < 0f)
                 rotation = new Quaternion(
                     -rotation.x, -rotation.y, -rotation.z, -rotation.w);
 
-            return new MapColliderRevisionEntry(
+            var entry = new MapColliderRevisionEntry(
                 stableColliderId,
                 (byte)SimColliderClass.StaticLevel,
-                Q(position.x, PositionScale),
-                Q(position.y, PositionScale),
-                Q(position.z, PositionScale),
-                Q(rotation.x, RotationScale),
-                Q(rotation.y, RotationScale),
-                Q(rotation.z, RotationScale),
-                Q(rotation.w, RotationScale),
-                Q(scale.x, PositionScale),
-                Q(scale.y, PositionScale),
-                Q(scale.z, PositionScale));
+                collider.gameObject.layer,
+                collider.gameObject.activeInHierarchy,
+                collider.enabled,
+                collider.isTrigger,
+                collider.providesContacts,
+                collider.hasModifiableContacts,
+                MapColliderCanonicalizer.Q(collider.contactOffset, RotationScale),
+                unchecked((uint)collider.includeLayers.value),
+                unchecked((uint)collider.excludeLayers.value),
+                collider.layerOverridePriority,
+                MapColliderCanonicalizer.CaptureShape(collider),
+                MapColliderCanonicalizer.CaptureMaterial(
+                    collider.sharedMaterial, physicsMaterialGuid),
+                MapColliderCanonicalizer.Q(position.x, PositionScale),
+                MapColliderCanonicalizer.Q(position.y, PositionScale),
+                MapColliderCanonicalizer.Q(position.z, PositionScale),
+                MapColliderCanonicalizer.Q(rotation.x, RotationScale),
+                MapColliderCanonicalizer.Q(rotation.y, RotationScale),
+                MapColliderCanonicalizer.Q(rotation.z, RotationScale),
+                MapColliderCanonicalizer.Q(rotation.w, RotationScale),
+                MapColliderCanonicalizer.Q(scale.x, PositionScale),
+                MapColliderCanonicalizer.Q(scale.y, PositionScale),
+                MapColliderCanonicalizer.Q(scale.z, PositionScale));
+            entry.ValidateOrThrow();
+            return entry;
         }
 
-        static int Q(float value, int scale)
-        {
-            if (float.IsNaN(value) || float.IsInfinity(value))
-                throw new InvalidOperationException(
-                    "Non-finite transform component cannot be quantized.");
-            double scaled = Math.Round((double)value * scale, MidpointRounding.AwayFromZero);
-            if (scaled > int.MaxValue || scaled < int.MinValue)
-                throw new InvalidOperationException(
-                    "Transform component " + value + " overflows the quantized range.");
-            return (int)scaled;
-        }
+
+        /// <summary>Canonical source-mesh geometry digest used by row 6101.</summary>
+        public static ContentHash256 MeshGeometryDigest(Mesh mesh) =>
+            MapColliderCanonicalizer.ComputeMeshGeometryDigest(mesh);
+
+        /// <summary>Canonical terrain height/hole geometry digest used by row 6101.</summary>
+        public static ContentHash256 TerrainGeometryDigest(TerrainData terrain) =>
+            MapColliderCanonicalizer.ComputeTerrainGeometryDigest(terrain);
     }
 }

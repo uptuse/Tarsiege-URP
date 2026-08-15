@@ -23,7 +23,7 @@ namespace Tarsiege
 public float probeDistance = 0.55f;
 
         [Tooltip("Presentation-only slerp rate for VisualNormal. Physics reads Normal.")]
-        [SimField(SimFieldClass.SimConfig)]
+        [SimField(SimFieldClass.Presentation)]
         
 public float normalSmoothing = 12f;
 
@@ -119,6 +119,21 @@ public float normalSampleRadius = 0.7f;
                 throw new InvalidOperationException(
                     "GroundProbe world query is already bound.");
             _world = world;
+        }
+
+        /// <summary>
+        /// Releases a session-owned query without allowing one session to tear down a
+        /// binding installed by another owner. A mismatched owner is a no-op; callers
+        /// must still use <see cref="BindWorldQuery"/>, whose foreign-world rejection
+        /// remains fail-closed.
+        /// </summary>
+        public bool UnbindWorldQuery(ISimWorldQuery expectedWorld)
+        {
+            if (expectedWorld == null)
+                throw new ArgumentNullException(nameof(expectedWorld));
+            if (!ReferenceEquals(_world, expectedWorld)) return false;
+            _world = null;
+            return true;
         }
 
         /// <summary>

@@ -19,10 +19,16 @@ namespace Tarsiege.Tests.Lifecycle
     [TestFixture]
     public sealed class C4MapColliderRevisionTests
     {
-        static MapColliderRevisionEntry Entry(uint id, int x = 0, byte kind = 1)
+static MapColliderRevisionEntry Entry(uint id, int x = 0, byte kind = 1)
         {
             return new MapColliderRevisionEntry(
-                id, kind, x, 0, 0,
+                id, kind, 0, true, true, false, false, false,
+                10000, 0U, 0U, 0,
+                new MapColliderShapeData(
+                    MapColliderShapeKind.Box, 0, 0, 0,
+                    1000, 1000, 1000, 0, 0, 0, false, 0, default),
+                default,
+                x, 0, 0,
                 0, 0, 0, MapColliderIdentity.RotationScale,
                 MapColliderIdentity.PositionScale,
                 MapColliderIdentity.PositionScale,
@@ -71,7 +77,7 @@ namespace Tarsiege.Tests.Lifecycle
             Assert.That(present, Is.True, "row 6101 is no longer optional");
             Assert.That(found.Kind, Is.EqualTo(SimulationContentKind.MapColliderRevision));
             Assert.That(found.SchemaVersion,
-                Is.EqualTo(CanonicalManifestSource.PayloadSchemaVersion));
+                Is.EqualTo(CanonicalManifestSource.MapColliderRevisionPayloadSchemaVersion));
             Assert.That(found.CanonicalPayload.Length, Is.GreaterThan(1),
                 "the payload must carry real entries, not just a tag");
         }
@@ -110,14 +116,15 @@ namespace Tarsiege.Tests.Lifecycle
         public void RotationSignIsCanonicalized()
         {
             var go = new GameObject("rot");
+            go.AddComponent<BoxCollider>();
             try
             {
                 go.transform.rotation = new Quaternion(0.5f, 0.5f, 0.5f, 0.5f);
                 MapColliderRevisionEntry positive =
-                    MapColliderIdentity.Quantize(7U, go.transform);
+                    MapColliderIdentity.CaptureStaticLevel(go.GetComponent<Collider>(), 7U);
                 go.transform.rotation = new Quaternion(-0.5f, -0.5f, -0.5f, -0.5f);
                 MapColliderRevisionEntry negative =
-                    MapColliderIdentity.Quantize(7U, go.transform);
+                    MapColliderIdentity.CaptureStaticLevel(go.GetComponent<Collider>(), 7U);
                 Assert.That(negative.RotationWMicro, Is.EqualTo(positive.RotationWMicro),
                     "q and -q are the same rotation and must not hash apart");
                 Assert.That(negative.RotationXMicro, Is.EqualTo(positive.RotationXMicro));
@@ -138,11 +145,11 @@ namespace Tarsiege.Tests.Lifecycle
             {
                 go.AddComponent<BoxCollider>();
                 go.transform.position = new Vector3(10f, 2f, -3f);
-                var before = new[] { MapColliderIdentity.Quantize(9U, go.transform) };
+                var before = new[] { MapColliderIdentity.CaptureStaticLevel(go.GetComponent<Collider>(), 9U) };
 
                 // One millimetre — the quantum itself, the smallest real map edit.
                 go.transform.position = new Vector3(10.001f, 2f, -3f);
-                var after = new[] { MapColliderIdentity.Quantize(9U, go.transform) };
+                var after = new[] { MapColliderIdentity.CaptureStaticLevel(go.GetComponent<Collider>(), 9U) };
 
                 Assert.That(
                     CanonicalManifestSource.EncodeMapColliderRevision(after),
@@ -150,13 +157,13 @@ namespace Tarsiege.Tests.Lifecycle
                     "moving a map collider must move the map revision hash");
 
                 go.transform.rotation = Quaternion.Euler(0f, 1f, 0f);
-                var rotated = new[] { MapColliderIdentity.Quantize(9U, go.transform) };
+                var rotated = new[] { MapColliderIdentity.CaptureStaticLevel(go.GetComponent<Collider>(), 9U) };
                 Assert.That(
                     CanonicalManifestSource.EncodeMapColliderRevision(rotated),
                     Is.Not.EqualTo(CanonicalManifestSource.EncodeMapColliderRevision(after)));
 
                 go.transform.localScale = new Vector3(2f, 1f, 1f);
-                var scaled = new[] { MapColliderIdentity.Quantize(9U, go.transform) };
+                var scaled = new[] { MapColliderIdentity.CaptureStaticLevel(go.GetComponent<Collider>(), 9U) };
                 Assert.That(
                     CanonicalManifestSource.EncodeMapColliderRevision(scaled),
                     Is.Not.EqualTo(CanonicalManifestSource.EncodeMapColliderRevision(rotated)));

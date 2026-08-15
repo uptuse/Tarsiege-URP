@@ -539,7 +539,7 @@ namespace Tarsiege.EditorBuild
             flare.samples.Override(1);            // 1 sample: the ghost count is already enough
 
             var balance = AddComponent<WhiteBalance>(profile);
-            balance.temperature.Override(9f);
+            balance.temperature.Override(0f);
             balance.tint.Override(0f);
 
             // Fast ski/jet movement must remain readable. Even CameraOnly motion blur smears
@@ -555,14 +555,17 @@ namespace Tarsiege.EditorBuild
             // daytime snapshot (bootTimeOfDay01 0.638) and glows wrongly at dusk/night
             // without this. intensityMultiplier 0 falls back to the ambient probe.
             var apv = AddComponent<ProbeVolumesOptions>(profile);
-            apv.intensityMultiplier.Override(3.5f);
+            apv.intensityMultiplier.Override(1f);
 
             // SkyDirector drives postExposure here; it must exist and be overridden or the
             // day/night curve has nothing to write to.
             var color = AddComponent<ColorAdjustments>(profile);
             color.postExposure.Override(0f);
-            color.contrast.Override(8f);
-            color.saturation.Override(-6f);
+            // Muted daylight without flattening the directional sun. These are explicit
+            // midpoint choices from the terrain-look sweep; postExposure remains owned by
+            // SkyDirector/ScreenshotTool so deterministic EV captures still work.
+            color.contrast.Override(2f);
+            color.saturation.Override(0f);
 
             EditorUtility.SetDirty(profile);
             Forge.Ok(VolumeProfilePath + " (components)");

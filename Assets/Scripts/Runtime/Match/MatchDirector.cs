@@ -14,7 +14,7 @@ namespace Tarsiege
     /// Authoritative state is read back through this component rather than pushed out
     /// as static events. Only one-shot presentation beats go through GameEvents.
     /// </summary>
-    public class MatchDirector : MonoBehaviour
+    public class MatchDirector : MonoBehaviour, IAuthoritativeMatchTermination
     {
         public static MatchDirector Instance { get; private set; }
 
@@ -180,6 +180,29 @@ namespace Tarsiege
             ReturnAllFlags();
             BaseAlarmSystem.Instance?.SetLatched(false);
         }
+
+public bool TryAbort(
+            SimTick completedTick,
+            string reasonCode,
+            out MatchAbortReceipt receipt)
+        {
+            bool wasActive = _core != null && _core.State == MatchState.Active;
+            if (!MatchAuthority.IsAuthority || string.IsNullOrWhiteSpace(reasonCode))
+            {
+                receipt = new MatchAbortReceipt(
+                    completedTick, reasonCode, wasActive, matchEnded: false);
+                return false;
+            }
+
+            if (wasActive)
+                AbandonMatch();
+
+            bool ended = _core == null || _core.State != MatchState.Active;
+            receipt = new MatchAbortReceipt(
+                completedTick, reasonCode, wasActive, ended);
+            return ended;
+        }
+
 
         // ------------------------------------------------------------------ flag requests
 

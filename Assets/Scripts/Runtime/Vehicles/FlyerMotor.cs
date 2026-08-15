@@ -1,5 +1,6 @@
 using UnityEngine;
 
+using Tarsiege.Simulation;
 namespace Tarsiege
 {
     /// <summary>
@@ -10,8 +11,7 @@ namespace Tarsiege
     /// </summary>
     [RequireComponent(typeof(Rigidbody))]
     public class FlyerMotor : MonoBehaviour
-    {
-        public VehicleDefinition def; // forge-set
+    {        [SimField(SimFieldClass.SimConfig)] public VehicleDefinition def; // forge-set
 
         // --- Inputs (written by VehicleSeat each frame) ---
         [HideInInspector] public Vector2 moveInput;   // x = strafe, y = forward thrust

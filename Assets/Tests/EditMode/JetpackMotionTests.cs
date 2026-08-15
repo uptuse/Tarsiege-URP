@@ -110,8 +110,7 @@ namespace Tarsiege.Tests
             foreach (JetpackArmorTier tier in System.Enum.GetValues(
                          typeof(JetpackArmorTier)))
             {
-                int expected = tier == JetpackArmorTier.Light ? 6 :
-                               tier == JetpackArmorTier.Heavy ? 2 : 4;
+                int expected = tier == JetpackArmorTier.Heavy ? 2 : 4;
                 Assert.AreEqual(expected, set.GetPodCount(tier));
                 foreach (JetpackPosture posture in System.Enum.GetValues(
                              typeof(JetpackPosture)))

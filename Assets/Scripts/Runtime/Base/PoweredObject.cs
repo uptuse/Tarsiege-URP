@@ -14,7 +14,7 @@ namespace Tarsiege
 
         public Team team = Team.Neutral;
         [Tooltip("Optional looping hum, played while powered.")]
-        public AudioSource hum;
+        public Component hum;
 
         public bool IsPowered { get; private set; } = true;
         public event Action<bool> PowerStateChanged;
@@ -79,11 +79,7 @@ namespace Tarsiege
 
             ApplyEmission(powered);
 
-            if (hum != null)
-            {
-                if (powered && !hum.isPlaying) hum.Play();
-                else if (!powered && hum.isPlaying) hum.Stop();
-            }
+            RuntimePresentationHooks.PoweredObjectAudio?.Invoke(this, powered);
 
             PowerStateChanged?.Invoke(powered);
         }

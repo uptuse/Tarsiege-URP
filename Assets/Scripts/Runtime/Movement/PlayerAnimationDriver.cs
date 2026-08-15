@@ -10,7 +10,7 @@ namespace Tarsiege
     ///
     /// 3P params: VelX, VelZ, Grounded, Jetting, Skiing, SkiSpeed01,
     /// AimPitch01, Shoot, Reload, Die.
-    /// 1P params: Speed, Grounded, Shoot, Reload.
+    /// 1P params: Speed, Grounded, Shoot, Reload, Equip.
     /// Skiing owns a dedicated low/high-speed crouch blend, with lean layered on top.
     /// </summary>
     public class PlayerAnimationDriver : MonoBehaviour
@@ -45,6 +45,7 @@ namespace Tarsiege
         static readonly int HashSpeed = Animator.StringToHash("Speed");
         static readonly int HashShoot = Animator.StringToHash("Shoot");
         static readonly int HashReload = Animator.StringToHash("Reload");
+        static readonly int HashEquip = Animator.StringToHash("Equip");
         static readonly int HashDie = Animator.StringToHash("Die");
 
         PlayerAvatar _avatar;
@@ -60,6 +61,7 @@ namespace Tarsiege
         float _leanRoll;
         Vector3 _prevHorizontalVel;
         int _pendingWeaponTrigger;
+        int _pendingFirstPersonTrigger;
         bool _resolved;
 
         void Awake()
@@ -194,6 +196,12 @@ namespace Tarsiege
             {
                 firstPersonAnimator.SetFloat(HashSpeed, horizontal.magnitude);
                 firstPersonAnimator.SetBool(HashGrounded, _motor.Grounded);
+                if (_pendingFirstPersonTrigger != 0 &&
+                    HasParameter(firstPersonAnimator, _pendingFirstPersonTrigger))
+                {
+                    firstPersonAnimator.SetTrigger(_pendingFirstPersonTrigger);
+                    _pendingFirstPersonTrigger = 0;
+                }
             }
             DriveWeaponAnimators(horizontal.magnitude, _motor.Grounded);
             if (_pendingWeaponTrigger != 0 && TriggerWeaponAnimators(_pendingWeaponTrigger))
@@ -327,9 +335,36 @@ namespace Tarsiege
 
         void OnWeaponChanged(WeaponDefinition def)
         {
-            // Weapon swap doubles as the reload/ready gesture (no reload mechanic yet).
-            if (def != null) SetTriggerBoth(HashReload);
+            if (def == null) return;
+
+            // Equip/switch is its own semantic event in 1P even though the source pack
+            // supplies one shared ready/reload motion. Keeping a distinct trigger lets
+            // a dedicated draw clip replace it later without changing gameplay code.
+            if (firstPersonAnimator != null && firstPersonAnimator.isActiveAndEnabled &&
+                HasParameter(firstPersonAnimator, HashEquip))
+                firstPersonAnimator.SetTrigger(HashEquip);
+            else
+                _pendingFirstPersonTrigger = HashEquip;
+
+            // Third person does not yet have a dedicated draw clip.
+            if (thirdPersonAnimator != null && thirdPersonAnimator.isActiveAndEnabled)
+                thirdPersonAnimator.SetTrigger(HashReload);
+
+            _pendingWeaponTrigger = HashEquip;
+            if (TriggerWeaponAnimators(HashEquip)) _pendingWeaponTrigger = 0;
         }
+
+        /// <summary>Public hook for the future magazine/ammo reload mechanic.</summary>
+        public void PlayReloadAnimation() => SetTriggerBoth(HashReload);
+
+        /// <summary>Immediate presentation hook; gameplay fire detection uses the same path.</summary>
+        public void PlayFireAnimation() => SetTriggerBoth(HashShoot);
+
+        /// <summary>Public hook for scripted equips that do not change weapon slots.</summary>
+        public void PlayEquipAnimation() => OnWeaponChanged(
+            _avatar != null && _avatar.weapons != null
+                ? _avatar.weapons.Current
+                : null);
 
         void OnDied(Health h, DamageInfo info)
         {

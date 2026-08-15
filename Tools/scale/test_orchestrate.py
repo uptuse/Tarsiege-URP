@@ -74,6 +74,38 @@ class OrchestrationTests(unittest.TestCase):
             self.assertEqual(report["cells"]["tick_wrap_count"]["verdict"], "pass")
             self.assertEqual(report["cells"]["sequence_wrap_count"]["verdict"], "pass")
 
+    def test_quiet_capture_uses_distinct_profile_and_topology(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            bundle = fixture_bundle(root)
+            out = root / "quiet-fixture"
+            args = self.arguments(root, bundle, out)
+            args[0] = "capture"
+            args[args.index("--condition") + 1] = "quiet-c01"
+            self.assertEqual(orchestrate.main(args), 0)
+            native = json.loads((out / "runs/quiet-c01-r01/native-evidence.json").read_text())
+            self.assertEqual("quiet-v1", native["load_profile"]["id"])
+            matrix = json.loads((out / "matrix.json").read_text())
+            self.assertEqual(["quiet-c01"], matrix["conditions"])
+            self.assertFalse(matrix["evidence_claim"])
+
+    def test_traversal_capture_uses_distinct_profile_and_64_clients(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            bundle = fixture_bundle(root)
+            out = root / "traversal-fixture"
+            args = self.arguments(root, bundle, out)
+            args[0] = "traversal"
+            args[args.index("--condition") + 1] = "traversal-c64"
+            self.assertEqual(orchestrate.main(args), 0)
+            native = json.loads(
+                (out / "runs/traversal-c64-r01/native-evidence.json").read_text())
+            self.assertEqual("traversal-v1", native["load_profile"]["id"])
+            self.assertEqual(64, native["topology"]["client_count"])
+            matrix = json.loads((out / "matrix.json").read_text())
+            self.assertEqual(["traversal-c64"], matrix["conditions"])
+            self.assertFalse(matrix["evidence_claim"])
+
     def test_attestation_hash_mismatch_fails_before_driver_launch(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

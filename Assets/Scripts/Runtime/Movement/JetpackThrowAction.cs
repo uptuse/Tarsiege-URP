@@ -34,6 +34,9 @@ namespace Tarsiege
         JetpackThrowIKDriver _ikDriver;
 
         bool _subscribed;
+        // Whether the in-flight gesture owns the first-person arms. False on the
+        // ski-launch path so the player's own viewmodel is never hidden.
+        bool _firstPersonGesture = true;
         readonly List<GameObject> _suppressedIk = new List<GameObject>();
 
         static readonly int TriggerHash = Animator.StringToHash(TriggerName);
@@ -101,7 +104,20 @@ namespace Tarsiege
             _subscribed = false;
         }
 
-        void OnJetpackLaunchStarted() => Play();
+        /// <summary>
+        /// Ski launch plays the gesture as a THIRD-PERSON-ONLY body throw.
+        /// </summary>
+        /// <remarks>
+        /// This used to call the full <see cref="Play()"/>, and the full gesture
+        /// deactivates the held weapon node on BOTH sockets so the hands are free
+        /// (<see cref="SuppressHeldWeaponsAndIk"/>). Since every grounded Shift press
+        /// raises SkiLaunchStarted, the reported bug — "pressing shift in 1P, the gun
+        /// disappears and then reappears" — was that suppression firing on the player's
+        /// own viewmodel once per ski entry. In first person you are sighted down the
+        /// weapon; the board throw is a body gesture and has no business taking the gun
+        /// out of your hands.
+        /// </remarks>
+        void OnJetpackLaunchStarted() => Play(firstPersonGesture: false);
 
         /// <summary>
         /// Plays the gesture in any movement state. The normal runtime path is the
@@ -109,8 +125,16 @@ namespace Tarsiege
         /// directly while stationary, running, jetting or diving.
         /// </summary>
         [ContextMenu("Preview Jetpack Throw")]
-        public void Play()
+        public void Play() => Play(firstPersonGesture: true);
+
+        /// <param name="firstPersonGesture">
+        /// When false the first-person animator is not triggered and the first-person
+        /// viewmodel is left alone. The third-person body still performs the full throw,
+        /// so other players see the gesture exactly as before.
+        /// </param>
+        public void Play(bool firstPersonGesture)
         {
+            _firstPersonGesture = firstPersonGesture;
             if (!isActiveAndEnabled || IsPlaying) return;
             ResolveDependencies();
             if (_animation != null) _animation.ResolveAnimators();
@@ -129,7 +153,8 @@ namespace Tarsiege
             if (_animation != null)
             {
                 triggered |= Trigger(_animation.thirdPersonAnimator);
-                triggered |= Trigger(_animation.firstPersonAnimator);
+                if (_firstPersonGesture)
+                    triggered |= Trigger(_animation.firstPersonAnimator);
             }
             if (!triggered) return;
 
@@ -207,12 +232,17 @@ namespace Tarsiege
             if (_viewmodels != null)
             {
                 _viewmodels.Resolve();
-                SetCurrentWeaponActive(_viewmodels.viewmodelSocket, "VM_", false);
+                // The 1P viewmodel is only taken out of the player's hands for a
+                // deliberate first-person gesture. On the ski-launch path this stays
+                // active — see OnJetpackLaunchStarted.
+                if (_firstPersonGesture)
+                    SetCurrentWeaponActive(_viewmodels.viewmodelSocket, "VM_", false);
                 SetCurrentWeaponActive(_viewmodels.weaponSocket3P, "W3P_", false);
             }
 
             _suppressedIk.Clear();
-            SuppressNamedIk(_animation != null ? _animation.firstPersonAnimator : null);
+            if (_firstPersonGesture)
+                SuppressNamedIk(_animation != null ? _animation.firstPersonAnimator : null);
             SuppressNamedIk(_animation != null ? _animation.thirdPersonAnimator : null);
         }
 

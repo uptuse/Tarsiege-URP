@@ -1,5 +1,6 @@
 using UnityEngine;
 
+using Tarsiege.Simulation;
 namespace Tarsiege
 {
     public interface IInteractable
@@ -18,11 +19,10 @@ namespace Tarsiege
     /// and boarding needed a direct Interact call).
     /// </summary>
     public class InteractionProbe : MonoBehaviour
-    {
-        public float range = 3.5f;
+    {        [SimField(SimFieldClass.SimConfig)] public float range = 3.5f;
         [Tooltip("Probe thickness: aim tolerance for small colliders on big visuals.")]
-        public float probeRadius = 0.35f;
-        public Transform viewOrigin; // camera rig; set by PlayerAvatar
+        [SimField(SimFieldClass.SimConfig)] public float probeRadius = 0.35f;
+        [SimField(SimFieldClass.SimConfig)] public Transform viewOrigin; // camera rig; set by PlayerAvatar
 
         public IInteractable Current { get; private set; }
         public string CurrentPrompt { get; private set; }

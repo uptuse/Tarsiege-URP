@@ -37,7 +37,7 @@ namespace Tarsiege
         [Tooltip("Fraction of shooter velocity inherited by projectiles (the Tribes feel).")]
         public float inheritFactor = 0f;
         public GameObject muzzleFlashPrefab;   // nullable
-        public AudioClip fireSound;            // nullable
+        public Object fireSound;               // nullable; Presentation casts to AudioClip
 
         public virtual bool IsAutomatic => false;
 

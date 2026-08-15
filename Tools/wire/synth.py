@@ -79,7 +79,7 @@ RECORD_HEADER = "TarsiegeMessageRecord"
 
 def build_frame(registry: Registry, payloads: list[tuple[int, bytes]], *,
                 sequence: int = 1, synthetic: bool = True,
-                protocol_version: int = 1, magic: int | None = None,
+                protocol_version: int | None = None, magic: int | None = None,
                 frame_size_override: int | None = None,
                 count_override: int | None = None) -> bytes:
     """One Tarsiege frame: a header, then (message_id, payload) records.
@@ -99,7 +99,8 @@ def build_frame(registry: Registry, payloads: list[tuple[int, bytes]], *,
     total = header_bytes + len(body)
     header = registry.encode(FRAME_HEADER, {
         "magic": registry.frame_magic if magic is None else magic,
-        "protocol_version": protocol_version,
+        "protocol_version": (registry.protocol_version
+                             if protocol_version is None else protocol_version),
         "flags": registry.frame_flag_synthetic if synthetic else 0,
         "frame_sequence": sequence,
         "message_count": len(payloads) if count_override is None else count_override,
@@ -113,19 +114,13 @@ def encode_message_payload(registry: Registry, name: str, values: dict) -> bytes
 
 
 def sample_command(registry: Registry, sequence: int) -> bytes:
-    """A representative SubmitInputRpc payload — 25 declared bytes."""
+    """A representative v8 SubmitInputRpc payload — one 61-byte command packet."""
+    _, packet = registry.vectors()["commandpacket-single"]
+    packet = dict(packet)
+    packet["C0.Tick"] = sequence
+    packet["C0.Sequence"] = sequence
     return registry.encode("NetworkPlayerOwnership.SubmitInputRpc", {
-        "sequence": sequence,
-        "moveX": 0.5,
-        "moveY": -0.25,
-        "space": True,
-        "ski": False,
-        "fire": True,
-        "yaw": 90.0,
-        "pitch": -12.5,
-        "scenarioPhase": 2,
-        "scenarioClientIndex": 1,
-        "rpcParams": None,
+        "packet": packet,
     })
 
 

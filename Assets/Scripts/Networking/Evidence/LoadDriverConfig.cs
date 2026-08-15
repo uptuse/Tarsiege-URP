@@ -11,22 +11,27 @@ namespace Tarsiege.Networking
     public readonly struct LoadDriverConfig
     {
         public const string ScaleProfile = "scale-v1";
+        public const string QuietProfile = "quiet-v1";
+        public const string TraversalProfile = "traversal-v1";
 
-        public LoadDriverConfig(bool enabled, string profile, ulong seed, byte clientIndex)
+        public LoadDriverConfig(
+            bool enabled, string profile, string condition, ulong seed, byte clientIndex)
         {
             Enabled = enabled;
             Profile = profile ?? "";
+            Condition = condition ?? "";
             Seed = seed;
             ClientIndex = clientIndex;
         }
 
         public bool Enabled { get; }
         public string Profile { get; }
+        public string Condition { get; }
         public ulong Seed { get; }
         public byte ClientIndex { get; }
 
         public static LoadDriverConfig Disabled =>
-            new LoadDriverConfig(false, "", 0UL, 0);
+            new LoadDriverConfig(false, "", "", 0UL, 0);
 
         public static bool TryParse(
             IReadOnlyList<string> arguments,
@@ -34,6 +39,7 @@ namespace Tarsiege.Networking
             out string error)
         {
             string profile = null;
+            string condition = null;
             string seedText = null;
             string clientIndexText = null;
             string legacyScenario = null;
@@ -52,6 +58,8 @@ namespace Tarsiege.Networking
 
                 if (string.Equals(name, "loadProfile", StringComparison.OrdinalIgnoreCase))
                     profile = hasValue ? value : null;
+                else if (string.Equals(name, "loadCondition", StringComparison.OrdinalIgnoreCase))
+                    condition = hasValue ? value : null;
                 else if (string.Equals(name, "loadSeed", StringComparison.OrdinalIgnoreCase))
                     seedText = hasValue ? value : null;
                 else if (string.Equals(name, "loadClientIndex", StringComparison.OrdinalIgnoreCase))
@@ -60,7 +68,7 @@ namespace Tarsiege.Networking
                     legacyScenario = hasValue ? value : "";
             }
 
-            if (profile == null && seedText == null && clientIndexText == null)
+            if (profile == null && condition == null && seedText == null && clientIndexText == null)
             {
                 config = Disabled;
                 error = null;
@@ -72,8 +80,14 @@ namespace Tarsiege.Networking
                     "loadProfile cannot run beside the legacy b1Scenario producer.",
                     out config, out error);
 
-            if (!string.Equals(profile, ScaleProfile, StringComparison.OrdinalIgnoreCase))
-                return Fail("loadProfile must be '" + ScaleProfile + "'.", out config, out error);
+            if (!TryCanonicalProfile(profile, out string canonicalProfile))
+                return Fail(
+                    "loadProfile must be one of '" + ScaleProfile + "', '" + QuietProfile +
+                    "', or '" + TraversalProfile + "'.", out config, out error);
+            if (!IsDeclaredCondition(canonicalProfile, condition))
+                return Fail(
+                    "loadCondition is not declared for loadProfile '" + canonicalProfile + "'.",
+                    out config, out error);
             if (!ulong.TryParse(
                     seedText, NumberStyles.None, CultureInfo.InvariantCulture, out ulong seed))
                 return Fail("loadSeed must be an unsigned 64-bit integer.", out config, out error);
@@ -82,7 +96,8 @@ namespace Tarsiege.Networking
                     out byte clientIndex) || clientIndex == 0)
                 return Fail("loadClientIndex must be an integer in 1..255.", out config, out error);
 
-            config = new LoadDriverConfig(true, ScaleProfile, seed, clientIndex);
+            config = new LoadDriverConfig(
+                true, canonicalProfile, condition, seed, clientIndex);
             error = null;
             return true;
         }
@@ -123,11 +138,45 @@ namespace Tarsiege.Networking
 
         static bool IsKnown(string name) =>
             string.Equals(name, "loadProfile", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(name, "loadCondition", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(name, "loadSeed", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(name, "loadClientIndex", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(name, "b1Scenario", StringComparison.OrdinalIgnoreCase);
 
         static bool LooksLikeFlag(string token) =>
             !string.IsNullOrEmpty(token) && token[0] == '-';
+
+        static bool TryCanonicalProfile(string profile, out string canonical)
+        {
+            foreach (string candidate in new[] { ScaleProfile, QuietProfile, TraversalProfile })
+            {
+                if (!string.Equals(profile, candidate, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                canonical = candidate;
+                return true;
+            }
+            canonical = null;
+            return false;
+        }
+
+        static bool IsDeclaredCondition(string profile, string condition)
+        {
+            if (string.Equals(profile, QuietProfile, StringComparison.Ordinal))
+                return string.Equals(condition, "quiet-c01", StringComparison.Ordinal);
+            if (string.Equals(profile, TraversalProfile, StringComparison.Ordinal))
+                return string.Equals(condition, "traversal-c64", StringComparison.Ordinal);
+            if (string.Equals(condition, "soak-64-wrap", StringComparison.Ordinal))
+                return true;
+
+            if (string.IsNullOrEmpty(condition) ||
+                !condition.StartsWith("rtt-", StringComparison.Ordinal))
+                return false;
+            string[] fields = condition.Split('-');
+            if (fields.Length != 3 ||
+                (fields[1] != "50" && fields[1] != "100"))
+                return false;
+            return fields[2] == "c08" || fields[2] == "c16" ||
+                   fields[2] == "c32" || fields[2] == "c64";
+        }
     }
 }

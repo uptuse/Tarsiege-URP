@@ -37,7 +37,7 @@ other current-state claim in this repository. Re-derive from `STATUS.generated.m
 | A2 largely landed: `Tarsiege.Simulation` asmdef, `SimContext`, `SimPipeline`/`SimStage`, `EntityPolicy`, `SimulationContentManifestBuilder`, `ProtocolMessageRegistry`, `StableIdRegistry<T>`, `SimFieldAttribute`, `StateHashBuilder`, `IComponentStateAdapter`, deterministic RNG, `PlayerMovementStateCodec` (77 B) | `Assets/Scripts/Simulation/*.cs` |
 | **Two non-overlapping §C9 gates**, by design: Roslyn over `Runtime`/`Networking` with a ratcheted baseline (SIM001–SIM007, 144 findings), and shell/awk over `Assets/Scripts/Simulation` + asset tables at zero tolerance (A2-001…A2-008) | `Tools/boundary/`, `Tools/check-simulation-boundary.sh`, `MULTIPLAYER_A2_LINT.md` |
 | C, B2 and D have not started. No capture/restore aggregate, no shadow simulation, no prediction, no reconciliation | absence of any adapter registry population; `network-prefabs.tsv` records `simulation=ServerOnly` for `Player.prefab` |
-| **No git remote is configured.** Both workflows exist and neither has ever run | `git remote -v` is empty |
+| `origin` is configured and reachable; its default branch is `master`. The local release workflows are not present on that hosted default branch, recent hosted runs are red/cancelled, and `master` reports `protected=false` (detailed protection/ruleset APIs return 403 on the current private-repository plan). | `Tools/release/remote_truth.py`; `Tools/release/evidence/g8.remote-truth.json` |
 | **No identity, auth, lobby, relay or matchmaking package is installed**, deliberately | `Packages/manifest.json`; `MULTIPLAYER_TEMPLATE_AUDIT.md` §Decision |
 | ADR-0005 (relevancy ↔ anti-cheat) is **Proposed**, and self-declares that it **blocks Phase E** | `adr/0005-relevancy-anticheat-tradeoff.md` |
 | The console-evidence CI job is `continue-on-error` against an uncalibrated baseline | `.github/workflows/multiplayer.yml`, job `a2-evidence` |
@@ -212,6 +212,16 @@ Scripted command agents. Not shipping bots (ADR-0006), no decision layer, no nav
 | **Gate** | A driver-produced session and a human-produced session are indistinguishable at the command-accept stage — same validation path, same rate limits, no bypass. |
 | **Boundary hazard** | This is the *second* synthetic input path in the tree. If `B1ScenarioCoordinator` survives alongside it, both §C9 gates must police two producers forever, and the frozen B1 command line pins the old one. Retire it in the same change, and re-run the archived B1 matrix once against the replacement to prove equivalence before deleting. |
 
+**Implementation update (2026-08-14):** `scale-v1` is bound inside
+`NetworkPlayerOwnership` before the shared production `SubmitBuiltCommand` seam, and
+`Tools/scale/native_load_driver.py` now supplies the separately executable target-build launcher.
+It starts one dedicated server plus 1–64 standalone clients, selects the deterministic profile,
+captures the real UDP stream with `tcpdump`, applies the A2-008 console baseline, and writes E5's
+fail-closed `native-evidence.json`. It refuses remote-host topologies until a remote executor exists.
+The remaining E4/E5 evidence blocker is an attested native Linux server/client build and host, not
+an unwired command producer. The legacy B1 producer remains only because its frozen-archive
+equivalence/retirement gate has not been rerun.
+
 ### E5 · Scale orchestration — **N (drives U builds), Local**
 
 8 → 16 → 32 → 64 in target builds, on containers, following the existing smoke pattern.
@@ -226,14 +236,14 @@ Scripted command agents. Not shipping bots (ADR-0006), no decision layer, no nav
 
 ### E6 · Relevancy decision — **N, Local (threat model) + Cloud-authority (playtest)**
 
-ADR-0005 is Proposed and says it blocks Phase E. It has four named preconditions; three of them are
-desk work an Opus lane can do now.
+**Implemented 2026-08-14.** ADR-0009 supersedes ADR-0005 and binds the hybrid policy, the
+community-server anti-cheat posture, delayed public spectators, and the 64-player query schedule.
 
 | | |
 |---|---|
-| **New** | `docs/RELEVANCY_THREAT_MODEL.md` · `Tools/relevancy/occlusion_cost.py` (standalone geometry benchmark: N spotting queries against the exported collider set at 64 players, no Unity) · `adr/0007-relevancy-visibility-policy.md` (supersedes 0005 with a Decided status) |
-| **Precondition status** | (1) threat-model each option — **doable now**; (2) cost server-side occlusion queries at 64 against the 16.67 ms budget — **doable now as an offline benchmark**, confirmed in Unity later; (3) playtest whether hybrid culling reads as popping — **needs E4 + real players**; (4) decide jointly with anti-cheat posture (G9) — **doable now**. |
-| **Recommendation** | Decide (1), (2) and (4) before D lands, and record the hybrid as Decided-pending-playtest with an explicit falsification condition. A Proposed ADR that blocks a phase is a schedule risk carried as a document. |
+| **Landed** | `docs/RELEVANCY_THREAT_MODEL.md` · `Tools/relevancy/occlusion_cost.py` · deterministic 685-collider Unity export · Unity Physics cost probe · `adr/0009-hybrid-relevancy-and-community-anticheat.md` |
+| **Cost status** | 4,032 ordered relations refresh at 10 Hz in six batches of 672. The current Unity Editor probe is 1.1191 ms p99 with zero managed allocation against ADR-0009's provisional 2 ms slice. Native 64-player confirmation remains part of §7.2, not a local-editor release claim. |
+| **Remaining falsification** | Real-player popping/readability and the scripted 900 m carrier shot remain release gates. They can supersede the decision; they no longer leave the implementation policy undefined. |
 
 ### E7 · Relevancy implementation and automated observer — **H** · *dep E6, E4*
 
@@ -245,17 +255,26 @@ desk work an Opus lane can do now.
 | **Gate** | See §7.2. |
 | **Why the observer is N** | "No in-sight player disappears needs an automated observer and path dataset." Both are trace analysis over a declared path set. Writing them in Unity would make the assertion untestable without a build. |
 
+**Implementation update (2026-08-14):** the bounded solver, server-owned spot leases, six-batch
+schedule, presentation-only stale-pose hold, path observer, and focused PlayMode tests are landed.
+The exact/coarse transport binding remains a protocol-v11 task: NGO object hiding can withhold exact
+`NetworkTransform` state, but coarse carrier/spot data needs its own E1-declared schema and may not be
+faked by leaving the exact object visible.
+
 ### E8 · Server overrun terminal path — **U** · *may be pulled into D*
 
-§C2 specifies: emit metrics → stop admitting players and shed non-gameplay work → after a bounded
-budget, abort the match with a reason code. **None of the shedding or aborting exists.**
-`SimulationDiagnostics.ReportTickOverrun` counts and raises an event; nothing acts on it.
+The pure ordered policy and its production activation are landed. The serial host emits a typed
+server/live-only completed-tick callback after backlog accounting; the shipping composition binds a
+session-generation-scoped coordinator, explicitly records telemetry/replay as absent today, closes
+connection approval after the shed receipt, obtains a reason-bearing authoritative match-abort
+receipt, and only then shuts down transport. The zero-tolerance operational budget is the shortest
+non-collapsed ladder: observation 1 sheds, 2 refuses, 3 aborts.
 
 | | |
 |---|---|
-| **Touched** | `Assets/Scripts/Runtime/Net/SimulationDiagnostics.cs` · `Assets/Scripts/Networking/Bootstrap/NetworkSessionController.cs` · `Assets/Tests/EditMode/Networking/OverrunPolicyTests.cs` (new) |
+| **Touched** | `Assets/Scripts/SimulationUnity/SimulationHost.cs` · `Assets/Scripts/SimulationUnity/IAuthoritativeCompletedTickObserver.cs` · `Assets/Scripts/Networking/Bootstrap/ServerOverrunRuntime.cs` · `Assets/Scripts/Networking/Bootstrap/NetworkSessionController.cs` · `Assets/Scripts/Networking/Simulation/SandboxSimulationSessionInstaller.cs` · `Assets/Scripts/Runtime/Match/IAuthoritativeMatchTermination.cs` · `Assets/Scripts/Runtime/Match/MatchDirector.cs` |
 | **Gate** | A server driven past its budget sheds telemetry batching and replay recording first, refuses new connections second, and aborts with a registered reason code third — in that order, provably, and never by dropping a logical tick. |
-| **Standing** | B1 already recorded 38-tick backlogs at two clients. Every 64-player CPU claim is unsound until this lands, so it is a **precondition of the E scale gate**, not a nice-to-have. Argue for pulling it into D. |
+| **Standing** | Production path landed; focused evidence is 11/11 EditMode and 3/3 PlayMode. Native 64-player CPU evidence remains a separate E-GATE requirement. |
 
 ### E9 · Per-type budget ledger and scale report — **N, Local** · *dep E2, E3*
 
@@ -299,6 +318,13 @@ late for stated reasons.
 | **F2-G · base and objective systems** | `Runtime/Base/*` (13 files: `Generator`, `PowerNetwork`, `PoweredObject`, `ForceField`, `InventoryStation`, `VehicleStation`, `RepairableSwitch`, `SensorNetwork`, `PulseSensor`, `BaseTurret`, `StructureShatter`, `TurretBarrelDef`, `BaseLabel`) + `Runtime/AI/TurretBrain.cs`, `TargetFilter.cs` | This is where "server-authoritative timers keep wall-clock until their Phase F slot" comes due — the bulk of the 76 SIM001 findings. Large, but internally parallel across subsystems once the clock migration pattern is set by the first one. | — |
 | **F2-H · CTF and match** | `Runtime/Match/CarryableFlag.cs`, `FlagStand.cs`, `MatchCore.cs`, `MatchDirector.cs`, `MatchWorldReset.cs` | §C16 despawn ordering: an entity's last state and its committed death/score events have a specified order, "or kill feeds and scoring race each other." Needs F2-A's committed-effect path proven under load first. | F3 match start |
 | **F2-I · vehicles** | `Runtime/Vehicles/VehicleRoot.cs`, `VehicleSeat.cs`, `FlyerMotor.cs`, `VehicleJetRig.cs`, `VehicleDefinition.cs` | The plan's labelled **known-unplayable interim**: server-authoritative and interpolated means the driver eats full RTT. Land it labelled, then follow *immediately* with driver prediction. §C15.1 applies — `FlyerMotor` is a second integrator under the same one-implementation-per-locomotion-type rule. `VehicleDefinition` carries no seats or weapons, so "new content works automatically" does not hold here. | F6 vehicle use |
+
+**F2-A implementation update (2026-08-14):** the damage spine's mechanism was already landed by
+the C5/D lifecycle work: predicted death is reversible state, damage/death events leave through the
+committed-event path, `Health.TryExecuteCommittedDespawn` is the sole governed removal seam, and
+tombstones preserve retired victim identity. Focused Unity tests for health death commitment,
+despawn execution, and lifecycle ordering are green. This closes F2-A's code dependency for later
+waves; it does not claim the per-wave native dedicated-server/load/bandwidth exit criteria below.
 
 **Per-wave exit criteria, identical for all nine:** a filled `feature-dod.tsv` row; a passing entity
 policy validation; a ledger row whose measured bandwidth is within its allocation under E5 load; zero
@@ -358,6 +384,11 @@ plumbing, which migrates from direct motor field writes to ticked command execut
 | **Existing** | `Runtime/Net/ServerBookmarkStore.cs` is the honest direct-connect fallback and stays. It is a recents list, not discovery, and its own comment says so. |
 | **Local ceiling** | Everything except real NAT/firewall reachability and multi-region placement. A registry that lists servers a client cannot actually reach is the failure mode; **reachability verification requires a real internet path.** |
 
+**Implementation update (2026-08-14):** the bounded loopback registry, TTL/filtering service tests,
+Unity discovery protocol, launch configuration, and dedicated-server `ServerHeartbeat` are landed.
+The heartbeat is installed on the session object, off by default, and never makes discovery
+load-bearing for a running match. Real reachability, TLS, and multi-region operation remain external.
+
 ### G2 · Identity boundary — **N to specify and build (Local), Cloud-authority + external account to validate**
 
 **Nothing exists today.** No auth package, no token, no account concept anywhere in the tree. That
@@ -370,6 +401,14 @@ because every option has an account blocker (§11).
 | **New (U)** | `Assets/Scripts/Networking/Identity/ConnectionApproval.cs` — token validation joins the existing §C8 content-hash rejection at approval |
 | **Invariant to fix now** | **The simulation never sees an account.** Identity resolves to an opaque, per-match player slot before `SimContext` exists. Otherwise account identity leaks into `SimState`, into the content hash, and into replays — and the §C14 answer to "what state is captured, restored, hashed, replicated" becomes unanswerable. |
 | **Provider-independent half** | Token format, validation path, ban/authorization list, revocation propagation, and the approval-rejection reason codes are all provider-independent and buildable now against a fake issuer. Only the issuer swap is provider-specific. |
+
+**Implementation update (2026-08-14):** `docs/IDENTITY_BOUNDARY.md`, the bounded local fake authority
+under `Tools/services/identity/`, and `Assets/Scripts/Networking/Identity/IdentityApproval.cs`
+implement and test token parsing, protocol-first validation order, revocation staleness, bans, coarse
+client reasons, bounded reconnect reservations, and opaque per-match slot allocation. The
+provider-independent Unity evaluator is green. Installing a provider token validator into the frozen
+v10 NGO approval payload, live revocation polling, and a real provider adapter remain open; the content
+hash is still incomplete and therefore must not become a live compatibility gate.
 
 ### G3 · Reconnect and session resumption — **U** · *dep D, §C16*
 
@@ -390,12 +429,22 @@ processes, or a query surface.
 | **Must specify** | Retention. `Artifacts/` already holds 30+ B1 run directories, is gitignored, and the repo's own `.gitignore` records that the disk is ~97% full. Scale and soak artifacts are an order of magnitude larger. A retention policy is not hygiene here, it is a capacity blocker. |
 | **Sheddable** | §C2's terminal path sheds telemetry batching under overrun. The backend must treat gaps as expected and labelled, not as data loss. |
 
+**Implementation update (2026-08-14):** the bounded local ingest/query/retention core and loopback
+service are landed under `Tools/services/observability/`, including explicit telemetry-gap records
+for shedding, restart, and truncation. Native Unity emission into this schema and hosted operation
+remain open, so this is a local backend contract rather than production observability evidence.
+
 ### G5 · Replay — **H**
 
 - **G5a (N)** — format spec, writer/reader, validator, golden replays: `Tools/replay/format.py`,
   `Tools/replay/test_format.py`, `docs/REPLAY_FORMAT.md`. Buildable now; it is the E1 wire schema
   plus a container and an index.
 - **G5b (U)** — the recorder in the dedicated server, and playback in the client.
+
+**G5a implementation update (2026-08-14):** the versioned bounded container, writer, reader,
+validator, index, gap/shedding representation, format document, and 22-test suite are landed in
+`Tools/replay/` and `docs/REPLAY_FORMAT.md`. G5b remains open; no shipping server records or client
+plays this container yet.
 
 Constraint: replay recording is **sheddable work** under §C2's overrun path, so the format must
 tolerate a truncated or gapped stream and say so in its header, rather than being a stream that is
@@ -419,26 +468,46 @@ unattended soak gates shipping."
 | **New** | `Tools/scale/soak-long.sh` · `Tools/evidence/drift.py` (leak, allocation growth, tick-time drift, ID exhaustion, sequence wrap, dedup-key growth) · `Tools/evidence/test_drift.py` |
 | **Must exercise** | Sequence and tick **wrap** — §C16 requires defined widths and wrap-comparison rules, and a wrap that only occurs after hours is precisely what a short soak cannot find. Force it with a compressed-counter build rather than waiting for wall-clock. |
 
+**Implementation update (2026-08-14):** `Tools/scale/soak-long.sh`, the uninterrupted-soak
+orchestration path, durability schema, and `Tools/scale/drift.py` with its focused suite are landed.
+No four-hour native 64-client run is claimed: the server/client builds, E4 executable driver, native
+durability emitter, and Linux host remain prerequisites rather than modeled values.
+
 ### G8 · Deployment and release — **N, Local to build; Cloud-authority to run** · *dep G1, G2*
 
 | | |
 |---|---|
 | **New** | `Tools/release/server-image.Dockerfile` (the *shipping* server image; `Tools/docker/linux-player.Dockerfile` is a test harness image and stays separate) · `Tools/release/stage.sh` · `Tools/release/version-gate.sh` (refuses to deploy a build whose protocol version or content hash disagrees with the fleet, per §C8) · `.github/workflows/release.yml` |
-| **Blocked by** | **No git remote exists.** Both current workflows have never executed. Until an origin, a self-hosted licensed macOS runner, and LFS are in place, every gate in this repository is local-only and unenforced. |
+| **Blocked by** | The reachable `origin` does not yet contain the local release workflows on its default branch, recent hosted runs are not green, and `master` is not protected. A self-hosted licensed macOS runner, LFS-capable hosted workflow, registry credentials, TLS endpoint, and reachable fleet are still required for enforced deployment evidence. |
+
+**Implementation update (2026-08-14):** the local staging half is landed:
+`Tools/release/server-image.Dockerfile` is a non-root headless shipping image distinct from the Xvfb
+test harness; `Tools/release/stage.sh` validates a recorded candidate against the fleet before writing
+a deterministic server archive and non-deployment attestation. Staging now also runs the
+provider-independent G1/G2 service contracts and requires a hashed green Unity report containing
+both `DiscoveryProtocolTests` and `IdentityApprovalTests`; matching version numbers alone can no
+longer stage a candidate whose discovery/identity boundary is red. `.github/workflows/release.yml`
+builds that image context but deliberately has no push/deploy job. Real registry, hosting,
+credentials, signing, and a recorded fleet remain external G8 release gates.
 
 ### G9 · Anti-cheat posture — **N (decision), Cloud-authority (validation)** · *paired with E6*
 
-ADR-0005 says relevancy and anti-cheat are one decision. Resolve them in one ADR. The realistic
-options — EAC via Epic, BattlEye commercially, or a trusted-server/community-admin model — differ by
-an order of magnitude in cost and in how much wallhack exposure they tolerate. **A community-hosted
-trusted-server model tolerates more exposure and is the only option with no external account
-blocker**, which makes it the correct default until a distribution decision forces otherwise.
+ADR-0009 resolves the paired decision: authoritative community-hosted servers and administrators are
+the default launch posture. EAC/BattlEye is not a dependency until distribution, commercial,
+platform, privacy, and operational ownership exist, and client anti-tamper never relaxes the hybrid
+server-side withholding rule.
 
 ### G10 · Load and cost validation — **N to model, Cloud-authority to prove** · *dep G7, G8*
 
 `Tools/release/cost_model.py` from measured server CPU and egress (E9's ledger is the input). The
 model is buildable now and wrong until a real host prices it: egress pricing, instance ceilings, and
 join-churn autoscaling behaviour are all provider facts.
+
+**Implementation update (2026-08-14):** the fail-closed model and its input contract are landed in
+`Tools/release/cost_model.py` and `docs/COST_MODEL.md`. It requires separately sourced native scale
+cells plus explicit provider pricing/capacity facts, rejects missing measurements and unknown fields,
+and always emits `cost-model-not-release-evidence`. The external `audit.cost` gate remains unfilled
+until a real autoscaling deployment supplies authoritative prices, capacity, and join-churn behavior.
 
 ---
 
@@ -473,7 +542,8 @@ render percentile is claimed; any run against a fixture-tagged capture.
 
 ### 7.2 Relevancy gate
 
-**Blocked on E6.** Assertions, once the policy is Decided:
+**Preregistration:** `docs/MULTIPLAYER_E7_PREREGISTRATION.md`. ADR-0009 decides the policy; the
+native run can falsify it but no longer has to infer it.
 
 - **Visibility invariant:** across the declared path dataset, no player who is in line of sight and
   within the engagement envelope is ever absent from a client's received set — asserted offline by
@@ -569,7 +639,7 @@ Ordered by lead time, because that is what determines when to start them, not by
 
 | # | Blocker | Blocks | Lead time | Note |
 |---|---|---|---|---|
-| 1 | **No git remote.** Neither workflow has ever run. | Every §C9 gate as an *enforced* gate; G8 | hours | The cheapest blocker in the list and the one that currently invalidates the most. Needs an origin, LFS (`multiplayer.yml` checks out with `lfs: true`), and branch protection. |
+| 1 | **Hosted enforcement is absent.** `origin` is reachable, but the local release workflows are absent from hosted `master`; recent runs are red/cancelled and `master` reports `protected=false`. | Every §C9 gate as an *enforced* gate; G8 | hours | Publish the reviewed workflows, configure LFS (`multiplayer.yml` checks out with `lfs: true`), make required checks green, and enable branch protection. The current plan denies detailed protection/ruleset inspection (HTTP 403), so the final control must be verified independently. |
 | 2 | **Self-hosted macOS runner** with a licensed Unity 6000.5.3f1 | Every Unity artifact in CI, hence the `smoke` job that depends on it | days | Registration + a Unity licence usable in batchmode. Single point of failure (§11.11). |
 | 3 | **Docker Hub pull limits** — `ubuntu:24.04`, `nicolaka/netshoot:latest` | Smoke, scale, soak in CI | hours | Mirror to a registry the runner owns, or the gates fail intermittently for reasons unrelated to the code. |
 | 4 | **Cloud hosting for dedicated servers** — bare metal, a hyperscaler, Hetzner, Multiplay/GSH, or Edgegap | G8 real deploy, G10 cost, all live-authority gates | weeks (procurement + billing) | Needs a billing entity. Start the account before the code needs it. |

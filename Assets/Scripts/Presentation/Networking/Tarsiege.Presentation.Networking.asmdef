@@ -1,0 +1,21 @@
+{
+    "name": "Tarsiege.Presentation.Networking",
+    "rootNamespace": "Tarsiege.Networking.Presentation",
+    "references": [
+        "Tarsiege.Networking",
+        "Tarsiege.Presentation",
+        "Tarsiege.Runtime",
+        "Unity.Cinemachine"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "!UNITY_SERVER"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

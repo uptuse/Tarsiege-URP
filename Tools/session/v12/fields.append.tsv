@@ -1,0 +1,2 @@
+ConnectionApprovalPayload	1	ProtocolVersion	ushort	16	raw_u16	-	1	Little-endian SimulationProtocol.Version at offsets 0..1.
+ConnectionApprovalPayload	2	ContentHash	ContentHash256	256	raw_u64x4	-	1	Little-endian ContentHash256 A/B/C/D at offsets 2..33.

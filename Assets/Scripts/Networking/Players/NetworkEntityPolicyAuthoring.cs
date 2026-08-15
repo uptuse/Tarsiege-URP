@@ -6,14 +6,14 @@ namespace Tarsiege.Networking
     [DisallowMultipleComponent]
     public sealed class NetworkEntityPolicyAuthoring : MonoBehaviour
     {
-        [SerializeField, Min(1)] uint stableContentId;
-        [SerializeField] EntityAuthorityPolicy authority = EntityAuthorityPolicy.Server;
-        [SerializeField] EntitySimulationPolicy simulation = EntitySimulationPolicy.OwnerPredicted;
-        [SerializeField] EntityReplicationPolicy replication = EntityReplicationPolicy.StateSnapshots;
-        [SerializeField] EntityPersistencePolicy persistence = EntityPersistencePolicy.MatchScoped;
-        [SerializeField] EntityVisibilityPolicy visibility = EntityVisibilityPolicy.Public;
-        [SerializeField] EntityLifecyclePolicy lifecycle = EntityLifecyclePolicy.ServerSpawned;
-        [SerializeField] EntityRelevancePolicy relevance = EntityRelevancePolicy.DistanceTiered;
+        [SerializeField, Min(1), SimField(SimFieldClass.SimConfig)] uint stableContentId;
+        [SerializeField, SimField(SimFieldClass.SimConfig)] EntityAuthorityPolicy authority = EntityAuthorityPolicy.Server;
+        [SerializeField, SimField(SimFieldClass.SimConfig)] EntitySimulationPolicy simulation = EntitySimulationPolicy.OwnerPredicted;
+        [SerializeField, SimField(SimFieldClass.SimConfig)] EntityReplicationPolicy replication = EntityReplicationPolicy.StateSnapshots;
+        [SerializeField, SimField(SimFieldClass.SimConfig)] EntityPersistencePolicy persistence = EntityPersistencePolicy.MatchScoped;
+        [SerializeField, SimField(SimFieldClass.SimConfig)] EntityVisibilityPolicy visibility = EntityVisibilityPolicy.Public;
+        [SerializeField, SimField(SimFieldClass.SimConfig)] EntityLifecyclePolicy lifecycle = EntityLifecyclePolicy.ServerSpawned;
+        [SerializeField, SimField(SimFieldClass.SimConfig)] EntityRelevancePolicy relevance = EntityRelevancePolicy.DistanceTiered;
 
         public uint StableContentId => stableContentId;
 

@@ -84,13 +84,16 @@ class Widths(unittest.TestCase):
         self.assertEqual(registry.layout_bytes("PlayerMovementState"), 77)
         self.assertEqual(registry.round_once_bytes("PlayerMovementState"), 77)
 
-    def test_five_bools_share_one_byte_in_a_struct_and_bill_a_byte_each_as_rpc(self):
+    def test_nested_command_and_movement_widths_match_the_deployed_codecs(self):
         registry = Registry.load(REPO_ROOT)
         self.assertEqual(registry.type_bits("bool", "struct_packed", "E1-002"), 1)
         self.assertEqual(registry.type_bits("bool", "rpc_param", "E1-002"), 8)
-        # SubmitInputRpc's three bools cost 24 bits; PlayerMovementState's five cost 5.
+        # PlayerMovementState's five flags share its final byte. SubmitInputRpc now
+        # carries the fixed four-command packet introduced at protocol v8.
+        self.assertEqual(registry.layout_bytes("PlayerCommand"), 14)
+        self.assertEqual(registry.layout_bytes("PlayerCommandPacket"), 61)
         self.assertEqual(registry.layout_bytes(
-            "NetworkPlayerOwnership.SubmitInputRpc"), 25)
+            "NetworkPlayerOwnership.SubmitInputRpc"), 61)
 
     def test_a_field_with_no_width_is_a_finding_naming_the_line(self):
         with TempRegistry() as tree:
@@ -180,16 +183,6 @@ class Quantization(unittest.TestCase):
 
     def test_noncanonical_boolean_inputs_and_padding_are_rejected(self):
         registry = Registry.load(FIXTURES / "valid")
-        repository = Registry.load(REPO_ROOT)
-        with self.assertRaises(schema.CannotRun):
-            repository.encode("NetworkPlayerOwnership.SubmitInputRpc", {
-                "sequence": 1, "moveX": 0.0, "moveY": 0.0,
-                "space": 1, "ski": False, "fire": False,
-                "yaw": 0.0, "pitch": 0.0,
-                "scenarioPhase": 0, "scenarioClientIndex": 0,
-                "rpcParams": None,
-            })
-
         encoded = bytearray(registry.encode("FixtureState", {
             "tick": 7, "yaw": 12.34, "flagA": True, "flagB": False}))
         encoded[-1] |= 0x80
@@ -197,20 +190,33 @@ class Quantization(unittest.TestCase):
             registry.decode("FixtureState", bytes(encoded))
         self.assertIn("nonzero padding", caught.exception.message)
 
-    def test_boolean_rpc_bytes_other_than_zero_or_one_do_not_decode(self):
+    def test_movement_state_rejects_nonzero_flag_padding(self):
         registry = Registry.load(REPO_ROOT)
-        name = "NetworkPlayerOwnership.SubmitInputRpc"
-        encoded = bytearray(registry.encode(name, {
-            "sequence": 1, "moveX": 0.0, "moveY": 0.0,
-            "space": False, "ski": False, "fire": False,
-            "yaw": 0.0, "pitch": 0.0,
-            "scenarioPhase": 0, "scenarioClientIndex": 0,
-            "rpcParams": None,
-        }))
-        encoded[12] = 2
+        name, values = registry.vectors()["mv-default"]
+        encoded = bytearray(registry.encode(name, values))
+        encoded[-1] |= 0x80
         with self.assertRaises(schema.CannotRun) as caught:
             registry.decode(name, bytes(encoded))
-        self.assertIn("canonical 0 or 1", caught.exception.message)
+        self.assertIn("nonzero padding", caught.exception.message)
+
+    def test_fixed_byte_payload_codec_round_trips_and_rejects_wrong_length(self):
+        registry = Registry.load(REPO_ROOT)
+        name, values = registry.vectors()["baseline-full-minimum"]
+        encoded = registry.encode(name, values)
+        decoded = registry.decode(name, encoded)
+        self.assertEqual(decoded["ComponentPayloads"],
+                         values["ComponentPayloads"])
+
+        invalid = dict(values)
+        invalid["ComponentPayloads"] = values["ComponentPayloads"][:-1]
+        with self.assertRaises(schema.CannotRun) as caught:
+            registry.encode(name, invalid)
+        self.assertIn("requires exactly 615 bytes", caught.exception.message)
+
+    def test_hex_vector_value_is_bytes_and_invalid_hex_fails_closed(self):
+        self.assertEqual(schema.parse_value("hex:0001ff"), b"\x00\x01\xff")
+        with self.assertRaises(schema.CannotRun):
+            schema.parse_value("hex:0")
 
 
 class Goldens(unittest.TestCase):
@@ -222,17 +228,23 @@ class Goldens(unittest.TestCase):
             self.registry.path("a2_golden_vectors", "E1-007"),
             ["id", "type", "hex", "inputs"], "E1-007")
 
-    def test_movement_vectors_reproduce_byte_for_byte(self):
+    def test_all_declared_state_vectors_reproduce_byte_for_byte(self):
         vectors = self.registry.vectors()
-        reproduced = 0
+        reproduced: set[str] = set()
         for row in self.golden:
             if row["id"] not in vectors:
                 continue
             message, values = vectors[row["id"]]
             self.assertEqual(self.registry.encode(message, values).hex(), row["hex"],
                              f"{row['id']} does not reproduce")
-            reproduced += 1
-        self.assertEqual(reproduced, 2, "both movement vectors must be covered")
+            reproduced.add(row["id"])
+        expected = {
+            row["id"] for row in self.golden
+            if row["type"] not in
+               {"ProtocolMessageSchema", "SimulationConfigLayout"}
+        }
+        self.assertEqual(reproduced, expected,
+                         "every frozen state golden needs machine-readable inputs")
 
     def test_message_fingerprints_are_derived_and_match_three_places(self):
         a2 = schema.read_table(
@@ -240,16 +252,16 @@ class Goldens(unittest.TestCase):
             ["message_id", "member", "max_size_bytes", "delivery",
              "schema_fingerprint", "note"], "E1-010")
         by_member = {row["member"]: row["schema_fingerprint"] for row in a2}
-        checked = 0
+        expected = 0
         for row in self.golden:
             if row["type"] != "ProtocolMessageSchema":
                 continue
+            expected += 1
             derived = self.registry.schema_fingerprint(row["id"])
             self.assertEqual(derived, row["hex"], f"{row['id']} golden")
             self.assertEqual(derived, by_member[row["id"]], f"{row['id']} A2 table")
             self.assertEqual(self.registry.signature(row["id"]), row["inputs"])
-            checked += 1
-        self.assertEqual(checked, 3)
+        self.assertGreaterEqual(expected, 5)
 
     def test_simulation_config_layout_fingerprint_is_derived_not_transcribed(self):
         rows = [r for r in self.golden if r["type"] == "SimulationConfigLayout"]
@@ -300,7 +312,8 @@ class DeclaredSizes(unittest.TestCase):
 
     def test_the_ceiling_is_read_from_the_a2_config_not_restated_here(self):
         registry = Registry.load(REPO_ROOT)
-        a2 = schema.read_keyvalue(REPO_ROOT / "Tools/boundary/a2/config.tsv", "E1-006")
+        a2 = schema.read_a2_config_keyvalues(
+            REPO_ROOT / "Tools/boundary/a2/config.tsv", "E1-006")
         self.assertEqual(registry.size_ceiling,
                          int(a2["message_max_size_ceiling_bytes"]))
         self.assertEqual(registry.framing_allowance,

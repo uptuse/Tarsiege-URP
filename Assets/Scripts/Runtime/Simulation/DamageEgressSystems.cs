@@ -124,7 +124,11 @@ namespace Tarsiege
                     if (!_egress.TryGetBound(entities[i], out Health health) || health == null)
                         continue;
                     if (!health.IsDead) continue;
-                    if (health.TryCommitDespawn(frontier, out _)) _committedDespawns++;
+                    if (health.TryCommitDespawn(frontier, out _))
+                    {
+                        _egress.RequireFinalState(new EntityId(entities[i]));
+                        _committedDespawns++;
+                    }
                     else dead++;
                 }
 
@@ -135,6 +139,49 @@ namespace Tarsiege
                 // Closed whatever happened above: a window left open would let the next
                 // frame's out-of-tick damage report a stale tick as if it were live.
                 _egress.CloseTick();
+            }
+        }
+    }
+
+
+    /// <summary>
+    /// D-8's production bridge between the commit drain and removal. It advances
+    /// every committed death through the CommittedEffects ordinal only after
+    /// CommitAdapterSystem (order 0) completed successfully.
+    /// </summary>
+    public sealed class LifecycleCommittedEffectsSystem : ISimSystem
+    {
+        public const uint SystemId = 35;
+
+        [SimField(SimFieldClass.SimConfig)]
+        readonly SimulationDamageEgress _egress;
+
+        [SimField(SimFieldClass.Presentation)]
+        long _completedEntities;
+
+        public LifecycleCommittedEffectsSystem(SimulationDamageEgress egress) =>
+            _egress = egress ?? throw new ArgumentNullException(nameof(egress));
+
+        public uint StableSystemId => SystemId;
+        public SimStage Stage => SimStage.CommitConfirmedEffects;
+        public short OrderWithinStage => 1;
+        public long CompletedEntityCount => _completedEntities;
+
+        public void Tick(in SimContext context)
+        {
+            if (context.IsReplay || context.Authority != SimulationAuthority.Server) return;
+
+            IReadOnlyList<ulong> entities = _egress.BoundEntitiesAscending;
+            for (int i = 0; i < entities.Count; i++)
+            {
+                var entity = new EntityId(entities[i]);
+                if (!_egress.TryGetBound(entities[i], out Health health) || health == null ||
+                    health.DespawnCommitTick.Value == 0UL ||
+                    _egress.HasCompletedDespawn(entity))
+                    continue;
+
+                _egress.RequireCommittedEffects(entity);
+                _completedEntities++;
             }
         }
     }
@@ -211,12 +258,22 @@ namespace Tarsiege
             {
                 if (!_egress.TryGetBound(entities[i], out Health health) || health == null)
                     continue;
-                if (health.DespawnCommitTick.Value == 0UL) continue;
+                if (health.DespawnCommitTick.Value == 0UL ||
+                    _egress.HasCompletedDespawn(new EntityId(entities[i]))) continue;
                 _due.Add(health);
             }
 
             for (int i = 0; i < _due.Count; i++)
-                if (_due[i] != null && _due[i].TryExecuteCommittedDespawn()) _executedDespawns++;
+            {
+                Health health = _due[i];
+                if (health == null) continue;
+                var entity = new EntityId(health.BoundEntity);
+                _egress.RequireDespawn(entity);
+                if (!health.TryExecuteCommittedDespawn())
+                    throw new InvalidOperationException(
+                        $"D-8 authorized despawn but entity {entity.Value} refused removal.");
+                _executedDespawns++;
+            }
 
             // Never hold a body reference between ticks: the objects in here are on their
             // way to being destroyed, and a retained one would be a fake-null next tick.

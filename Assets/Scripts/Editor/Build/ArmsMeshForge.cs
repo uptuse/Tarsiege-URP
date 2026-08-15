@@ -64,7 +64,8 @@ namespace Tarsiege.EditorBuild
         /// so descendants of the avatar's upper-arm bones are authoritative; legacy
         /// name matching remains only as a fallback for non-humanoid imports.
         /// </summary>
-        internal static int SliceInPlace(GameObject root, Animator animator, string assetPrefix)
+        internal static int SliceInPlace(GameObject root, Animator animator,
+            string assetPrefix, bool includeUpperArms = true)
         {
             Forge.EnsureFolder(MeshDir.TrimEnd('/'));
             int kept = 0;
@@ -83,7 +84,8 @@ namespace Tarsiege.EditorBuild
                     continue;
                 }
 
-                bool[] armBone = ArmBoneFlags(smr.bones, animator);
+                bool[] armBone = ArmBoneFlags(
+                    smr.bones, animator, includeUpperArms);
                 Mesh sliced = Slice(src, armBone, assetPrefix + "_" + smr.name);
                 if (sliced == null)
                 {
@@ -103,7 +105,8 @@ namespace Tarsiege.EditorBuild
             return kept;
         }
 
-        static bool[] ArmBoneFlags(Transform[] bones, Animator animator)
+        static bool[] ArmBoneFlags(Transform[] bones, Animator animator,
+            bool includeUpperArms)
         {
             var flags = new bool[bones != null ? bones.Length : 0];
             Transform left = animator != null
@@ -115,12 +118,34 @@ namespace Tarsiege.EditorBuild
             for (int i = 0; i < flags.Length; i++)
             {
                 Transform bone = bones[i];
+                if (bone == null) continue;
+                bool inLeftArm = left != null &&
+                    (bone == left || bone.IsChildOf(left));
+                bool inRightArm = right != null &&
+                    (bone == right || bone.IsChildOf(right));
+                bool upperArm = IsUpperArmBone(bone);
                 flags[i] = bone != null &&
-                    ((left != null && (bone == left || bone.IsChildOf(left))) ||
-                     (right != null && (bone == right || bone.IsChildOf(right))) ||
-                     ((left == null || right == null) && IsArmBone(bone.name)));
+                    (((inLeftArm || inRightArm) &&
+                      (includeUpperArms || !upperArm)) ||
+                     ((left == null || right == null) && IsArmBone(bone.name) &&
+                      (includeUpperArms || !upperArm)));
             }
             return flags;
+        }
+
+        static bool IsUpperArmBone(Transform bone)
+        {
+            for (Transform current = bone; current != null; current = current.parent)
+            {
+                string n = current.name.ToLowerInvariant();
+                if (n.StartsWith("lowerarm_") || n.StartsWith("hand_") ||
+                    n.EndsWith("_forearm_muscle"))
+                    return false;
+                if (n.StartsWith("upperarm_") ||
+                    n.EndsWith("_upperarm_muscle"))
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>

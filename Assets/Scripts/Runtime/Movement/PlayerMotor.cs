@@ -1,5 +1,4 @@
 using System;
-using Unity.Cinemachine;
 using UnityEngine;
 using Tarsiege.Simulation;
 using Tarsiege.SimulationUnity;
@@ -294,9 +293,6 @@ public float skiFloorSpeed = 40f;
         float _appliedStepOffset = float.NaN; // native setter is not free; write on change
         [SimField(SimFieldClass.DerivedCache)]
         float _walkableCos = -2f;             // cos(walkableAngle), refreshed per tick
-        [SimField(SimFieldClass.DerivedCache)]
-        CinemachineImpulseSource _groundPoundImpulse;
-
         // Fixed-step simulation + render interpolation.
         [SimField(SimFieldClass.Presentation)]
         double _accumulator;
@@ -743,11 +739,8 @@ void Update()
                         if (fx != null)
                             fx.transform.localScale = Vector3.one * fxScale;
 
-                        if (_groundPoundImpulse == null)
-                            _groundPoundImpulse = GetComponentInChildren<CinemachineImpulseSource>();
-                        if (_groundPoundImpulse != null)
-                            _groundPoundImpulse.GenerateImpulseWithVelocity(
-                                Vector3.up * Mathf.Lerp(0.3f, 1.2f, t));
+                        RuntimePresentationHooks.GroundPoundImpulse?.Invoke(
+                            this, Vector3.up * Mathf.Lerp(0.3f, 1.2f, t));
                     }
                 }
             }

@@ -2,6 +2,7 @@ using System.Collections;
 using System.IO;
 using NUnit.Framework;
 using Tarsiege;
+using Unity.Cinemachine;
 using UnityEngine;
 using UnityEngine.TestTools;
 
@@ -474,7 +475,63 @@ namespace Tarsiege.Tests
         }
 
         [UnityTest]
-        public IEnumerator JetpackSkiLaunchAndMagneticReseatWorkAtSixFourTwoPods()
+        public IEnumerator ThirdPersonChaseFraming_UsesThirtyPercentSpeedPinch()
+        {
+            BuildRamp(0f);
+            var prefab = Resources.Load<GameObject>("Prefabs/Player/Player");
+            Assert.IsNotNull(prefab, "forged Player prefab missing");
+            _player = Object.Instantiate(prefab,
+                new Vector3(0f, SurfaceY(0f, 0f) + 1f, 0f),
+                Quaternion.identity);
+            _motor = _player.GetComponent<PlayerMotor>();
+            _energy = _player.GetComponent<EnergyPool>();
+
+            var probe = _player.GetComponent<GroundProbe>();
+            if (probe != null) probe.BindWorldQuery(new OfflineWorldQuery());
+            var relay = _player.GetComponent<PlayerInputRelay>();
+            if (relay != null) Object.Destroy(relay);
+
+            var cameraMode = _player.GetComponent<CameraModeController>();
+            Assert.IsNotNull(cameraMode);
+            Assert.AreEqual(0.105f, cameraMode.chaseHeightBoost, 0.0001f,
+                "3P speed height pinch must stay at 30% of the old value.");
+            Assert.AreEqual(0.075f, cameraMode.chaseSpeedPullIn, 0.0001f,
+                "3P speed boom pinch must stay at 30% of the old value.");
+
+            for (int frame = 0; frame < 45; frame++) yield return null;
+            Assert.IsTrue(_motor.Grounded, SettleReport("flat ground (forged prefab)"));
+            _motor.SetVelocity(Vector3.zero);
+
+            cameraMode.SetMode(true);
+            for (int frame = 0; frame < 10; frame++) yield return null;
+
+            var follow = _player.GetComponentInChildren<CinemachineFollow>(true);
+            Assert.IsNotNull(follow, "PlayerChaseCam has no CinemachineFollow.");
+            Assert.That(follow.TrackerSettings.PositionDamping,
+                Is.EqualTo(new Vector3(0.09f, 0.15f, 0.09f)),
+                "3P chase position damping must stay at 30% of the old value.");
+            Assert.That(follow.TrackerSettings.RotationDamping,
+                Is.EqualTo(new Vector3(0f, 0.075f, 0f)),
+                "3P chase rotation damping must stay at 30% of the old value.");
+            Assert.AreEqual(0.3f, follow.TrackerSettings.QuaternionDamping, 0.0001f,
+                "3P chase quaternion damping must stay at 30% of the old value.");
+            Vector3 offsetAtRest = follow.FollowOffset;
+
+            _motor.enabled = false;
+            _motor.SetVelocity(new Vector3(120f, 35f, 0f));
+            for (int frame = 0; frame < 120; frame++) yield return null;
+            Vector3 offsetAtSpeed = follow.FollowOffset;
+
+            Assert.That(offsetAtSpeed.x, Is.EqualTo(offsetAtRest.x).Within(0.0001f));
+            Assert.That(offsetAtSpeed.y,
+                Is.EqualTo(offsetAtRest.y + cameraMode.chaseHeightBoost).Within(0.001f));
+            Assert.That(offsetAtSpeed.z,
+                Is.EqualTo(offsetAtRest.z * (1f - cameraMode.chaseSpeedPullIn))
+                    .Within(0.001f));
+        }
+
+        [UnityTest]
+        public IEnumerator JetpackSkiLaunchAndMagneticReseatWorkAtFourFourTwoPods()
         {
             BuildRamp(0f);
             var prefab = Resources.Load<GameObject>("Prefabs/Player/Player");

@@ -49,14 +49,10 @@ namespace Tarsiege.Editor
                     continue;
                 }
 
-                Remove<Renderer>(root);
-                Remove<Light>(root);
-                Remove<ReflectionProbe>(root);
-                Remove<Camera>(root);
-                Remove<AudioSource>(root);
-                Remove<AudioListener>(root);
-                Remove<AudioReverbZone>(root);
-                Remove<ParticleSystem>(root);
+                // Remove presentation scripts before the engine components they require.
+                // Unity refuses to remove a required AudioSource/Camera/Renderer while its
+                // dependent MonoBehaviour is still attached to the transient build scene.
+                Remove<SfxSourceTag>(root);
                 Remove<FrameBudgetMonitor>(root);
                 Remove<VisualQualityController>(root);
                 Remove<DynamicResolutionController>(root);
@@ -73,6 +69,30 @@ namespace Tarsiege.Editor
                 // designation aid with no authoritative state behind them.
                 Remove<SpotHud>(root);
                 Remove<SpotSystem>(root);
+
+                // Package presentation components can carry RequireComponent edges to
+                // Light/Camera. Remove them by assembly before the engine components so
+                // Unity does not record false build errors while processing its transient
+                // scene copy. This deliberately does not mutate the source scene.
+                foreach (MonoBehaviour behaviour in
+                         root.GetComponentsInChildren<MonoBehaviour>(true))
+                {
+                    if (behaviour == null) continue;
+                    string assembly = behaviour.GetType().Assembly.GetName().Name;
+                    if (assembly.StartsWith("Unity.RenderPipelines.Universal") ||
+                        assembly == "Unity.Cinemachine" ||
+                        assembly.StartsWith("Tarsiege.Presentation"))
+                        Object.DestroyImmediate(behaviour);
+                }
+
+                Remove<Renderer>(root);
+                Remove<Light>(root);
+                Remove<ReflectionProbe>(root);
+                Remove<Camera>(root);
+                Remove<AudioSource>(root);
+                Remove<AudioListener>(root);
+                Remove<AudioReverbZone>(root);
+                Remove<ParticleSystem>(root);
             }
         }
 

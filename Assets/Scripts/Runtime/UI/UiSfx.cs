@@ -7,14 +7,14 @@ namespace Tarsiege
     /// it may not move back into this file.</summary>
     public static class UiSfx
     {
-        static UiSfxSource _source;
+        static IUiSfxSink _source;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics() => _source = null;
 
-        public static void Bind(UiSfxSource source) => _source = source;
+        public static void Bind(IUiSfxSink source) => _source = source;
 
-        public static void Unbind(UiSfxSource source)
+        public static void Unbind(IUiSfxSink source)
         {
             if (_source == source) _source = null;
         }
@@ -28,5 +28,11 @@ namespace Tarsiege
         {
             if (_source != null) _source.PlayConfirm();
         }
+    }
+
+    public interface IUiSfxSink
+    {
+        void PlayClick();
+        void PlayConfirm();
     }
 }

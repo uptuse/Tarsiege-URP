@@ -121,10 +121,9 @@ namespace Tarsiege.Tests
             Assert.That(bootstrap.Host.IsFatal, Is.False);
             Assert.That(
                 bootstrap.Host.SystemCount,
-                Is.EqualTo(11),
-                "production ten-system event composition (six, plus the C5 projectile " +
-                "system, plus C5 M4's egress window and death-state systems, plus D-3 M4's " +
-                "stage-11 DespawnExecutionSystem) plus the test emitter");
+                Is.EqualTo(12),
+                "production composition includes D-8's post-commit ordering system " +
+                "between the commit adapter and despawn, plus the test emitter");
 
             // Host leg: every production handler translated exactly once, and the
             // layer-2b cue played exactly once, in the same host tick.
@@ -191,6 +190,13 @@ namespace Tarsiege.Tests
                     2UL));
             Assert.That(despawned.Applied, Is.True, despawned.RejectionCode);
             Assert.That(pooled.activeSelf, Is.False, "a despawned instance returns to the pool");
+            Assert.That(
+                capabilities.LifecycleOrdering.TryGetCurrent(
+                    new EntityId(42UL), out uint generation, out byte ordinal),
+                Is.True);
+            Assert.That(generation, Is.EqualTo(1U));
+            Assert.That(ordinal, Is.EqualTo((byte)LifecycleOrdinal.Despawn));
+
             Assert.That(backend.TryResolve(new EntityId(42UL), out _), Is.False);
         }
 

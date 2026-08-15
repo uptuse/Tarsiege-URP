@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.InputSystem;
 
 namespace Tarsiege
 {
@@ -29,15 +28,8 @@ namespace Tarsiege
         {
             Tick(Time.deltaTime);
 
-            if (PhotoMode.Active) return;
-            if (UIRouter.Instance != null && UIRouter.Instance.AnyModalOpen) return;
-            if (SettingsScreen.Instance != null && SettingsScreen.Instance.IsOpen) return;
-            if (CommandMapScreen.Instance != null && CommandMapScreen.Instance.IsOpen) return;
-
-            bool pressed =
-                (Keyboard.current != null && Keyboard.current.qKey.wasPressedThisFrame) ||
-                (Mouse.current != null && Mouse.current.middleButton.wasPressedThisFrame);
-            if (pressed) TryPingFromView();
+            if (MenuLayer.AnyOpen) return;
+            if (ClientInputBackendRegistry.WasPressed(ClientShortcut.Ping)) TryPingFromView();
         }
 
         /// <summary>Advances cooldown + all owned markers; destroys expired ones.</summary>

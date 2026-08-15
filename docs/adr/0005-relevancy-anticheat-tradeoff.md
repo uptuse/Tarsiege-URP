@@ -1,6 +1,6 @@
 # ADR-0005 — Relevancy visibility policy and its wallhack exposure
 
-**Status:** **Proposed — not yet decided.** Blocks Phase E.
+**Status:** Superseded by ADR-0009.
 **Contract:** [§C12](../MULTIPLAYER_DESIGN.md)
 
 ## Context

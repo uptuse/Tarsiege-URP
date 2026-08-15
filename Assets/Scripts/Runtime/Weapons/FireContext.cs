@@ -61,5 +61,35 @@ namespace Tarsiege
         /// such owner (turrets, vehicles), which is why those keep the legacy path.
         /// </summary>
         public PackController projectileOwner;
+
+        // ------------------------------------------------ presentation-only muzzle
+        //
+        // PURELY COSMETIC. Nothing here may influence hit resolution, damage, spread, or
+        // any value that reaches simulation state — `origin` above stays the single
+        // authoritative source for all of that.
+        //
+        // Why it exists: the authoritative muzzle is a node on CameraRig at
+        // (0, -0.15, 0.3), i.e. essentially screen centre, so every tracer, beam and
+        // projectile visibly emanated from the middle of the view rather than from the
+        // gun in the player's hands. This carries the VISIBLE barrel so the effect can
+        // start where the weapon actually is.
+        //
+        // Additive and defaults to zero, so turret / vehicle / test builders that never
+        // set it keep the old behaviour by construction — see HasVisualOrigin.
+
+        /// <summary>
+        /// World position of the visible muzzle, or zero when the caller has no viewmodel.
+        /// Cosmetic only. Read through <see cref="VisualOrigin"/>, never directly.
+        /// </summary>
+        public Vector3 visualOrigin;
+
+        /// <summary>True when a caller supplied a visible muzzle.</summary>
+        public bool HasVisualOrigin => visualOrigin != Vector3.zero;
+
+        /// <summary>
+        /// Where a cosmetic effect should START. Falls back to the authoritative origin,
+        /// so a caller that never sets <see cref="visualOrigin"/> is unchanged.
+        /// </summary>
+        public Vector3 VisualOrigin => HasVisualOrigin ? visualOrigin : origin;
     }
 }

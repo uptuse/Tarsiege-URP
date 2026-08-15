@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "replacements": [
+    {
+      "path": "Assets/Scripts/Networking/Bootstrap/NetworkSessionController.cs",
+      "old": "            ApprovalDecision decision = ConnectionApprovalGate.Decide(request.Payload);",
+      "new": "            ApprovalDecision decision = ConnectionApprovalGate.Decide(\n                request.Payload, _sessionContentManifest.Hash);"
+    },
+    {
+      "path": "Assets/Scripts/Networking/Bootstrap/NetworkSessionController.cs",
+      "old": "                // Pre-D9's two-byte version-only gate may approve transport access,\n                // but it is not content compatibility. Fail closed until the complete\n                // 32-byte canonical manifest hash is active in the 34-byte payload.\n                if (ConnectionApprovalGate.PayloadBytes ==\n                    ConnectionApprovalGate.HashOffset + 32)\n                    _contentApprovedClients.Add(request.ClientNetworkId);",
+      "new": "                _contentApprovedClients.Add(request.ClientNetworkId);"
+    },
+    {
+      "path": "Assets/Scripts/Networking/Bootstrap/NetworkSessionController.cs",
+      "old": "                byte[] payload = ConnectionApprovalGate.BuildLocalPayload();",
+      "new": "                byte[] payload =\n                    ConnectionApprovalGate.BuildLocalPayload(manifest.Hash);"
+    },
+    {
+      "path": "Assets/Scripts/Networking/Bootstrap/NetworkSessionController.cs",
+      "old": "                        \"The legacy connection-approval payload has an invalid size.\");",
+      "new": "                        \"The version-and-content approval payload has an invalid size.\");"
+    },
+    {
+      "path": "Assets/Tests/EditMode/Networking/SessionContentSnapshotTests.cs",
+      "old": "                Count(controller, \"ConnectionApprovalGate.BuildLocalPayload()\"), Is.EqualTo(1));",
+      "new": "                Count(controller,\n                    \"ConnectionApprovalGate.BuildLocalPayload(manifest.Hash)\"), Is.EqualTo(1));"
+    }
+  ]
+}

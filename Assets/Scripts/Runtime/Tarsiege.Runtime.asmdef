@@ -4,12 +4,8 @@
     "references": [
         "Tarsiege.Simulation",
         "Tarsiege.Simulation.Unity",
-        "Unity.InputSystem",
-        "Unity.Cinemachine",
-        "Unity.RenderPipelines.Universal.Runtime",
         "Unity.RenderPipelines.Core.Runtime",
-        "Unity.Mathematics",
-        "Unity.Animation.Rigging"
+        "Unity.Mathematics"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

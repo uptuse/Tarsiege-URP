@@ -53,6 +53,13 @@ namespace Tarsiege.SimulationUnity
 
         [SimField(SimFieldClass.DerivedCache)]
         static SimulationHost s_BoundHost;
+        [SimField(SimFieldClass.Presentation)]
+        IAuthoritativeCompletedTickObserver _completedTickObserver;
+        [SimField(SimFieldClass.DerivedCache)]
+        ulong _sessionGeneration;
+        [SimField(SimFieldClass.DerivedCache)]
+        static ulong s_NextSessionGeneration;
+
 
         /// <summary>
         /// Whether ANY serial host is currently bound in this process. Exposed so a test
@@ -75,6 +82,9 @@ namespace Tarsiege.SimulationUnity
         public long CompletedTickCount => _completedTicks;
         public double PendingSeconds => _accumulator;
         public ulong MatchSeed => matchSeed;
+
+        public ulong SessionGeneration => _sessionGeneration;
+
 
         public int MaxCatchUpTicks
         {
@@ -102,6 +112,7 @@ namespace Tarsiege.SimulationUnity
         static void ResetStatics()
         {
             s_BoundHost = null;
+            s_NextSessionGeneration = 0UL;
             SimTickScope.ResetStatics();
         }
 
@@ -129,7 +140,29 @@ namespace Tarsiege.SimulationUnity
             _clock = clock ?? throw new ArgumentNullException(nameof(clock));
             _interpolator = interpolator;
             s_BoundHost = this;
+            _sessionGeneration = unchecked(++s_NextSessionGeneration);
+            if (_sessionGeneration == 0UL)
+                _sessionGeneration = unchecked(++s_NextSessionGeneration);
+
         }
+
+public void BindCompletedTickObserver(
+            IAuthoritativeCompletedTickObserver observer)
+        {
+            if (_contexts == null)
+                throw new InvalidOperationException(
+                    "A completed-tick observer may only bind after the host session.");
+            if (_completedTicks != 0L)
+                throw new InvalidOperationException(
+                    "A completed-tick observer must bind before the first logical tick.");
+            if (_contexts.Authority != SimulationAuthority.Server ||
+                _contexts.ExecutionMode != SimulationExecutionMode.Live)
+                throw new InvalidOperationException(
+                    "Only a live server host may publish authoritative completed ticks.");
+            _completedTickObserver = observer ??
+                throw new ArgumentNullException(nameof(observer));
+        }
+
 
         public void Register(ISimSystem system)
         {
@@ -154,7 +187,7 @@ namespace Tarsiege.SimulationUnity
             _interpolator?.ApplyRenderAlpha(InterpolationAlpha);
         }
 
-        public int Advance(double elapsedSeconds)
+public int Advance(double elapsedSeconds)
         {
             if (double.IsNaN(elapsedSeconds) ||
                 double.IsInfinity(elapsedSeconds) ||
@@ -173,6 +206,7 @@ namespace Tarsiege.SimulationUnity
                     nameof(elapsedSeconds), "Elapsed time overflowed the accumulator.");
             _accumulator = accumulated;
 
+            SimTick tickBeforeAdvance = _tick;
             int ran = 0;
             while (_accumulator >= TickSeconds && ran < maxCatchUpTicks)
             {
@@ -212,11 +246,31 @@ namespace Tarsiege.SimulationUnity
             ISimDiagnostics diagnostics = _contexts.Diagnostics;
             if (ran > 0) diagnostics.Counter(SimMetrics.TicksCompleted, ran);
 
+            int backlog = 0;
             if (_accumulator >= TickSeconds)
             {
                 double owed = Math.Floor(_accumulator / TickSeconds);
-                int backlog = owed > int.MaxValue ? int.MaxValue : (int)owed;
+                backlog = owed > int.MaxValue ? int.MaxValue : (int)owed;
                 diagnostics.Counter(SimMetrics.TickOverrunBacklogTicks, backlog);
+            }
+
+            // E8 consumes every committed logical tick in order. Backlog belongs only to
+            // the final tick of this Advance: the catch-up cap is known to be exhausted only
+            // after the batch finishes. Earlier ticks are still reported as healthy, so the
+            // policy never infers a skipped logical tick or aborts at a tick the host ran past.
+            if (_completedTickObserver != null && ran > 0)
+            {
+                for (int i = 1; i <= ran; i++)
+                {
+                    SimTick completed = new SimTick(
+                        unchecked(tickBeforeAdvance.Value + (ulong)i));
+                    _completedTickObserver.OnAuthoritativeCompletedTick(
+                        completed,
+                        i == ran ? backlog : 0,
+                        _contexts.Authority,
+                        _contexts.ExecutionMode,
+                        _sessionGeneration);
+                }
             }
 
             PublishCommandCounters(diagnostics);

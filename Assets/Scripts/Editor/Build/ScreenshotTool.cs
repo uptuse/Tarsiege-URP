@@ -39,6 +39,30 @@ namespace Tarsiege.EditorBuild
 
         enum PovMode { None, FirstPerson, ThirdPerson }
 
+        /// <summary>
+        /// One body in a POV bookmark's cast. Member 0 is the SUBJECT: the camera is
+        /// framed on it and every other member is placed relative to it. A bookmark
+        /// that names no cast is implicitly a cast of one built from its own pov*
+        /// fields, which is what weapon_pov and thirdperson have always been.
+        /// </summary>
+        class CastMember
+        {
+            /// <summary>ArmorDefinition name; null keeps the prefab's authored tier.</summary>
+            public string armor;
+            /// <summary>TP clip base name. Null = "Stand--Idle".</summary>
+            public string clip;
+            /// <summary>Pod deployment posture; null leaves the authored stow.</summary>
+            public JetpackPosture? posture;
+            /// <summary>Develop the exhaust plume and drive the nozzles hot.</summary>
+            public bool jets;
+            /// <summary>Placement relative to the subject, in the shared yaw frame
+            /// (right, up, forward). The subject itself sits at zero.</summary>
+            public Vector3 offset;
+            /// <summary>Body euler (pitch, yaw, roll) on top of the shared yaw. The yaw
+            /// term is how a supporting body turns to face the subject.</summary>
+            public Vector3 tilt;
+        }
+
         class Bookmark
         {
             public Vector2 pos;        // world XZ
@@ -63,6 +87,22 @@ namespace Tarsiege.EditorBuild
             public bool smoothTerminator;
             public bool interiorAnchors;       // reframe from architecture anchors if present
             public PovMode pov = PovMode.None; // temporary Player instance framing
+
+            // --- hero POV extras (hero_heavy_jet). Every one is inert at its default,
+            // so the existing weapon_pov / thirdperson bookmarks are untouched.
+            /// <summary>Metres to lift the SUBJECT above the terrain — an airborne cast.
+            /// The camera and every other member derive from the lifted origin.</summary>
+            public float povAirHeight;
+            /// <summary>Chase-camera offset in the subject's yaw frame. Null = the
+            /// default over-the-shoulder rig used by `thirdperson`.</summary>
+            public Vector3? povCamOffset;
+            /// <summary>Look-target offset in the subject's yaw frame. Null = the
+            /// default. Bias this away from the body to push the subject off-centre.</summary>
+            public Vector3? povLookOffset;
+            /// <summary>The bodies to spawn, subject first. Null = a single undressed
+            /// member, which is what weapon_pov and thirdperson have always been.</summary>
+            public CastMember[] povCast;
+
             public string scenario = "clear_day";
             public VisualQualityTier qualityTier = VisualQualityTier.High;
 
@@ -240,6 +280,63 @@ namespace Tarsiege.EditorBuild
                 pos = AlphaLocal(20f, -60f), lookAt = AlphaLocal(0f, -32f),
                 heightOffset = 0f, lookHeight = 6f, pov = PovMode.ThirdPerson,
             },
+            // Hero shot: heavy armor under jet, 26 m over the Alpha plateau rim, with
+            // the whole Beta valley behind it. Shares `dusk`'s vantage and sun setup —
+            // the only lighting in the set that models the ridge instead of flattening
+            // it — so this frame is directly comparable to a known-good capture.
+            //
+            // Framing: the camera sits 9 m back and 2.6 m to the body's RIGHT while the
+            // look target is biased left and high, which lands the flyer ~10% left of
+            // centre and ~48% of the way down the frame. Subject in the lower-left
+            // third, valley throat filling the rest. The sun (az 315) is then ~93 deg
+            // camera-left, i.e. square onto the flyer's visible side rather than behind
+            // it — lit subject against the hazed valley, not a silhouette.
+            ["hero_heavy_jet"] = new Bookmark
+            {
+                pos = new Vector2(900f, 1250f), lookAt = new Vector2(3200f, 3100f),
+                heightOffset = 25f, pov = PovMode.ThirdPerson,
+                timeOfDay01 = 0.786f, sunEuler = new Vector3(7f, 315f, 0f),
+                sunTempK = 4200f, fixedEV = 11f, smoothTerminator = true,
+                povAirHeight = 26f,
+                povCamOffset = new Vector3(2.6f, 2.2f, -9.0f),
+                povLookOffset = new Vector3(-2.0f, 2.6f, 16.0f),
+                // Heavy closing on a light and a medium. Depth does the storytelling:
+                // the subject is 9 m from the lens and the other two sit 28-33 m out,
+                // so all three read at once without overlapping, and the size falloff
+                // between them is what sells the valley's scale.
+                //
+                // Each supporting body's yaw is the bearing back to the subject
+                // (atan2 of its own offset, negated), so both are turned into the
+                // fight rather than flying alongside it. Nose-down pitch plus opposed
+                // bank gives a still the direction of travel it otherwise cannot show.
+                povCast = new[]
+                {
+                    // Subject: lower-left foreground, banked left.
+                    new CastMember
+                    {
+                        armor = "Heavy", clip = "Jump--InAir",
+                        posture = JetpackPosture.Thrust, jets = true,
+                        offset = Vector3.zero,
+                        tilt = new Vector3(12f, 0f, -8f),
+                    },
+                    // Light: high and right, hard bank, bearing -162 deg back onto the heavy.
+                    new CastMember
+                    {
+                        armor = "Light", clip = "Jump--InAir",
+                        posture = JetpackPosture.Thrust, jets = true,
+                        offset = new Vector3(9f, 8f, 28f),
+                        tilt = new Vector3(8f, -162f, 26f),
+                    },
+                    // Medium: centre-left, deepest, bearing 159 deg back onto the heavy.
+                    new CastMember
+                    {
+                        armor = "Medium", clip = "Jump--InAir",
+                        posture = JetpackPosture.Thrust, jets = true,
+                        offset = new Vector3(-13f, 6f, 33f),
+                        tilt = new Vector3(5f, 159f, -18f),
+                    },
+                },
+            },
         };
 
         internal static void Run()
@@ -292,7 +389,7 @@ namespace Tarsiege.EditorBuild
             if (quality != null) quality.Apply();
             BookmarkState state = BookmarkState.Apply(bm);
             GameObject go = null;
-            GameObject povPlayer = null;
+            List<GameObject> povCast = null;
             RenderTexture rt = null;
             Texture2D tex = null;
             try
@@ -339,9 +436,9 @@ namespace Tarsiege.EditorBuild
                     camLook = aLook;
                 }
 
-                povPlayer = bm.pov != PovMode.None
-                    ? SpawnPovPlayer(bm, terrain, ref camPos, ref camLook)
-                    : null;
+                povCast = bm.pov != PovMode.None
+                    ? SpawnPovCast(bm, terrain, ref camPos, ref camLook)
+                    : new List<GameObject>();
 
                 go.transform.position = camPos;
                 go.transform.LookAt(camLook);
@@ -403,7 +500,10 @@ namespace Tarsiege.EditorBuild
                     UnityEngine.Object.DestroyImmediate(rt);
                 }
                 if (go != null) UnityEngine.Object.DestroyImmediate(go);
-                if (povPlayer != null) UnityEngine.Object.DestroyImmediate(povPlayer);
+                if (povCast != null)
+                    for (int i = 0; i < povCast.Count; i++)
+                        if (povCast[i] != null)
+                            UnityEngine.Object.DestroyImmediate(povCast[i]);
                 state?.Restore();
             }
         }
@@ -548,33 +648,75 @@ namespace Tarsiege.EditorBuild
         }
 
         /// <summary>
-        /// Instantiate the Player prefab (edit mode: no Awake/Update runs) for the
-        /// weapon_pov / thirdperson bookmarks and reposition the camera around it.
-        /// Trail/particle children are force-cleared so nothing can streak the
-        /// frame, and each branch bakes its rig into the matching idle pose via
-        /// PoseIdle so the shot shows what the player actually sees rather than a
-        /// bind-pose T. Returns the temporary instance (caller destroys it).
+        /// Instantiate a POV bookmark's cast (edit mode: no Awake/Update runs) and frame
+        /// the camera on its subject. Trail/particle children are force-cleared so
+        /// nothing can streak the frame, and every body is baked into a real pose via
+        /// PoseIdle rather than left in a bind-pose T. Returns the temporary instances,
+        /// subject first; the caller destroys them all.
         /// </summary>
-        static GameObject SpawnPovPlayer(Bookmark bm, Terrain terrain,
+        static List<GameObject> SpawnPovCast(Bookmark bm, Terrain terrain,
             ref Vector3 camPos, ref Vector3 camLook)
         {
+            var spawned = new List<GameObject>();
             var prefab = Resources.Load<GameObject>(TarsiegePaths.PlayerPrefabDir + "Player");
             if (prefab == null)
             {
                 Debug.LogWarning("[Forge] pov bookmark: Player prefab missing; capturing scene only.");
-                return null;
+                return spawned;
             }
 
-            Vector3 feet = OnTerrain(terrain, bm.pos, 0f);
+            Vector3 origin = OnTerrain(terrain, bm.pos, bm.povAirHeight);
             Vector3 lookTarget = OnTerrain(terrain, bm.lookAt, bm.lookHeight);
-            Vector3 fwd = lookTarget - feet;
+            Vector3 fwd = lookTarget - origin;
             fwd.y = 0f;
             Quaternion yaw = fwd.sqrMagnitude > 0.01f
                 ? Quaternion.LookRotation(fwd.normalized)
                 : Quaternion.identity;
 
+            // An undressed member reproduces the legacy path exactly: the prefab's own
+            // armor tier, Stand--Idle, pods as authored, no plume.
+            CastMember[] cast = bm.povCast ?? new[] { new CastMember() };
+
+            for (int i = 0; i < cast.Length; i++)
+            {
+                GameObject actor = SpawnActor(
+                    prefab, bm, cast[i], origin + yaw * cast[i].offset, yaw, i);
+                if (actor != null) spawned.Add(actor);
+            }
+
+            // Framing hangs off the SUBJECT's origin, never off a spawned transform:
+            // member 0 is banked, and reading the camera out of a tilted body would
+            // roll the horizon with it.
+            if (bm.pov == PovMode.FirstPerson)
+            {
+                Transform rig = spawned.Count > 0
+                    ? FindDeep(spawned[0].transform, "CameraRig") : null;
+                Vector3 eye = rig != null ? rig.position : origin + Vector3.up * 1.7f;
+                camPos = eye;
+                camLook = eye + yaw * Vector3.forward * 30f + Vector3.up * 1.5f;
+            }
+            else
+            {
+                Vector3 chase = bm.povCamOffset ?? new Vector3(0.6f, 1.9f, -4.6f);
+                Vector3 look = bm.povLookOffset ?? new Vector3(0f, 1.5f, 4f);
+                camPos = origin + yaw * chase;
+                camLook = origin + yaw * look;
+            }
+            return spawned;
+        }
+
+        /// <summary>
+        /// Instantiate and dress one cast member. Only the subject (index 0) may use
+        /// the FirstPerson branch; supporting bodies are always third-person, since a
+        /// second set of view arms would render into the same frame.
+        /// </summary>
+        static GameObject SpawnActor(GameObject prefab, Bookmark bm, CastMember member,
+            Vector3 feet, Quaternion yaw, int index)
+        {
             var player = UnityEngine.Object.Instantiate(prefab, feet, yaw);
-            player.name = "PovPlayer";
+            player.name = index == 0 ? "PovPlayer" : "PovCast_" + index;
+            if (member.tilt != Vector3.zero)
+                player.transform.rotation = yaw * Quaternion.Euler(member.tilt);
 
             // Nothing pooled/emissive may streak a still: kill trails (SkiTrail is
             // forged emitting=false + point-free, but stay safe against drift) and
@@ -594,9 +736,8 @@ namespace Tarsiege.EditorBuild
 
             Transform body = FindDeep(player.transform, "ThirdPersonBody");
             Transform arms = FindDeep(player.transform, "FirstPersonRig");
-            Transform rig = FindDeep(player.transform, "CameraRig");
 
-            if (bm.pov == PovMode.FirstPerson)
+            if (bm.pov == PovMode.FirstPerson && index == 0)
             {
                 // Body casts shadows only (matches CameraModeController 1P policy).
                 if (body != null)
@@ -618,9 +759,6 @@ namespace Tarsiege.EditorBuild
                             r.enabled = true;
                     ActivateFirstViewmodel(arms, "VM_");
                 }
-                Vector3 eye = rig != null ? rig.position : feet + Vector3.up * 1.7f;
-                camPos = eye;
-                camLook = eye + yaw * Vector3.forward * 30f + Vector3.up * 1.5f;
             }
             else // ThirdPerson
             {
@@ -634,13 +772,197 @@ namespace Tarsiege.EditorBuild
                         r.enabled = true;
                         r.shadowCastingMode = ShadowCastingMode.On;
                     }
-                    PoseIdle(body, CharacterPaths.TpClipDir, "Stand--Idle");
-                    ActivateFirstViewmodel(body, "W3P_");
+                    // Pose and viewmodel resolve UNDER the selected tier: each TIER_*
+                    // child carries its own humanoid Animator and weapon socket, and
+                    // both lookups include inactive objects, so passing the body root
+                    // binds whichever tier happens to sort first (PrefabForge makes the
+                    // same distinction when it serializes the prefab).
+                    Transform tier = ActivateArmorTier(body, member.armor) ?? body;
+                    PoseIdle(tier, CharacterPaths.TpClipDir, member.clip ?? "Stand--Idle");
+                    ActivateFirstViewmodel(tier, "W3P_");
+                    // Mount the jetpack AFTER posing: BindUpperBackMount calibrates off
+                    // the live chest/neck/shoulder bones, so on an unposed rig it would
+                    // fit the pack to a bind pose the shot never renders.
+                    MountJetpack(player, member);
                 }
-                camPos = feet + yaw * new Vector3(0.6f, 1.9f, -4.6f);
-                camLook = feet + Vector3.up * 1.5f + yaw * Vector3.forward * 4f;
             }
             return player;
+        }
+
+        /// <summary>
+        /// Select one TIER_* child of the 3P body, exactly as ArmorVisualController does
+        /// at runtime, and return it. A null/empty <paramref name="armor"/> returns null
+        /// and touches nothing — the bookmarks that predate armor selection keep the
+        /// tier the prefab ships active and the body root they always resolved against.
+        /// </summary>
+        static Transform ActivateArmorTier(Transform body, string armor)
+        {
+            if (body == null || string.IsNullOrEmpty(armor)) return null;
+
+            string want = "TIER_" + armor;
+            Transform selected = null;
+            foreach (Transform child in body)
+            {
+                if (!child.name.StartsWith("TIER_", StringComparison.Ordinal)) continue;
+                bool active = child.name == want;
+                child.gameObject.SetActive(active);
+                if (active) selected = child;
+            }
+            if (selected == null)
+                Debug.LogWarning("[Forge] pov bookmark: no '" + want +
+                                 "' under the 3P body — capturing the authored tier.");
+            return selected;
+        }
+
+        /// <summary>
+        /// Fit the armor tier's jetpack to the posed body and, if the bookmark asks for
+        /// one, settle its pods into a deployment posture.
+        ///
+        /// <b>Why this is needed at all.</b> The pack is mounted at RUNTIME:
+        /// <c>JetpackVisualController.BindUpperBackMount</c> reparents JetRig_* onto the
+        /// UpperChest bone and <c>SetArmorModelVisibility</c> picks which tier's rig is
+        /// visible. An edit-mode Instantiate runs no Awake, so an untouched instance
+        /// renders the authored Medium rig sitting at the player origin. ApplyArmorProfile
+        /// is public precisely so loadout previews can drive that path without a
+        /// CharacterController; this is the same use.
+        /// </summary>
+        static void MountJetpack(GameObject player, CastMember member)
+        {
+            if (string.IsNullOrEmpty(member.armor)) return;
+
+            if (!Enum.TryParse(member.armor, true, out JetpackArmorTier tier))
+            {
+                Debug.LogWarning("[Forge] pov bookmark: '" + member.armor +
+                                 "' is not a JetpackArmorTier — jetpack left unmounted.");
+                return;
+            }
+
+            var jet = player.GetComponent<JetpackVisualController>();
+            var armor = Resources.Load<ArmorDefinition>(TarsiegePaths.ArmorDir + member.armor);
+            if (jet == null || armor == null)
+            {
+                Debug.LogWarning("[Forge] pov bookmark: jetpack controller or " +
+                                 TarsiegePaths.ArmorDir + member.armor +
+                                 " missing — jetpack left unmounted.");
+                return;
+            }
+
+            // Degrade, never throw: a hero still is not worth taking the batch down.
+            try
+            {
+                jet.ApplyArmorProfile(armor);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[Forge] pov bookmark: ApplyArmorProfile(" + member.armor +
+                                 ") failed (" + e.Message + ") — jetpack left unmounted.");
+                return;
+            }
+
+            if (member.posture.HasValue) PosePods(player, tier, member.posture.Value);
+            if (member.jets) IgniteJets(player, tier);
+        }
+
+        /// <summary>
+        /// Develop the exhaust plume and drive the nozzles hot.
+        ///
+        /// <b>Why Simulate.</b> The jet emitters are world-space, looping, playOnAwake=false
+        /// systems that <see cref="JetpackVisualController"/> starts each frame from
+        /// SetEmission. Edit mode runs no Update, so a Play() alone leaves the plume
+        /// empty; ParticleSystem.Simulate steps a system forward without a running
+        /// player loop, and the paused state it leaves behind survives the warmup
+        /// renders unchanged — which is exactly what a deterministic capture needs.
+        /// Each system is stepped past its OWN longest startLifetime (PrefabForge:
+        /// SmokeWisps 3.1-4.2 s, HeatCore 0.10-0.20 s) or the column is a stub at the
+        /// nozzle. Rates match the runtime's full-thrust values.
+        ///
+        /// The RibbonTrail exhaust is deliberately NOT revived: it builds its mesh from
+        /// a motion history appended per-frame, and a body that has never moved has no
+        /// history to build from. Particles carry the plume in a still.
+        /// </summary>
+        static void IgniteJets(GameObject player, JetpackArmorTier tier)
+        {
+            Transform rigRoot = FindDeep(player.transform, "JetRig_" + tier);
+            if (rigRoot == null)
+            {
+                Debug.LogWarning("[Forge] pov bookmark: no JetRig_" + tier + " — no plume.");
+                return;
+            }
+
+            int lit = 0;
+            foreach (ParticleSystem ps in rigRoot.GetComponentsInChildren<ParticleSystem>(true))
+            {
+                bool smoke = ps.name == "SmokeWisps";
+                // GroundWash is driven by a nozzle-to-ground raycast the still has no
+                // way to satisfy, and firing it midair would put a dust ring in the sky.
+                if (!smoke && ps.name != "HeatCore") continue;
+
+                ps.gameObject.SetActive(true);
+                var emission = ps.emission;
+                emission.enabled = true;
+                emission.rateOverTime = smoke ? 42f : 52f;
+                ps.Simulate(smoke ? 4.4f : 0.35f, true, true);
+                lit++;
+            }
+
+            // Nozzle emission is a per-frame MaterialPropertyBlock write in DriveGlow,
+            // so an unrun instance shows cold nozzles over a live plume. Same property
+            // names, pinned at a thrust-bright value instead of a ground-proximity curve.
+            var block = new MaterialPropertyBlock();
+            Color hot = new Color(0.45f, 0.85f, 1f) * 6f;
+            int glows = 0;
+            foreach (Renderer r in rigRoot.GetComponentsInChildren<Renderer>(true))
+            {
+                if (!r.name.EndsWith("NozzleGlow", StringComparison.Ordinal)) continue;
+                r.GetPropertyBlock(block);
+                block.SetColor("_BaseColor", hot);
+                block.SetColor("_EmissionColor", hot);
+                r.SetPropertyBlock(block);
+                glows++;
+            }
+
+            Debug.Log("[Forge] pov bookmark: " + tier + " jets — " + lit +
+                      " emitters simulated, " + glows + " nozzles driven hot.");
+        }
+
+        /// <summary>
+        /// Put the pods where <see cref="JetpackPoleSolver"/> would leave them once its
+        /// springs have settled — the steady state of a zero-motion snapshot, which is
+        /// <c>restRotation</c> and the authored dormant socket plus <c>socketOffset</c>.
+        /// The solver itself is frame-driven and cannot converge inside a still capture.
+        ///
+        /// Pod names and their ORDER mirror PrefabForge's per-tier rig builders; the
+        /// posture set is indexed by that same ordinal, so the two must not drift.
+        /// </summary>
+        static void PosePods(GameObject player, JetpackArmorTier tier, JetpackPosture posture)
+        {
+            var postures = Resources.Load<JetpackPostureSet>("Data/Presentation/JetpackPostures");
+            if (postures == null)
+            {
+                Debug.LogWarning("[Forge] pov bookmark: JetpackPostures missing — pods stay stowed.");
+                return;
+            }
+
+            string[] pods = tier == JetpackArmorTier.Heavy
+                ? new[] { "L", "R" }
+                : new[] { "UL", "UR", "LL", "LR" };
+
+            for (int i = 0; i < pods.Length; i++)
+            {
+                Transform pivot = FindDeep(player.transform, "JetPivot_" + tier + "_" + pods[i]);
+                if (pivot == null) continue;
+                try
+                {
+                    JetpackPostureSet.PolePose pose = postures.GetPose(tier, posture, i);
+                    pivot.localPosition += pose.socketOffset;
+                    pivot.localRotation = pose.restRotation;
+                }
+                catch (Exception e)
+                {
+                    Debug.LogWarning("[Forge] pov bookmark: " + tier + "/" + posture +
+                                     " pod " + pods[i] + " (" + e.Message + ") — left stowed.");
+                }
+            }
         }
 
         /// <summary>

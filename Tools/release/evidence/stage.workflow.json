@@ -1,0 +1,22 @@
+{
+  "gate_id": "stage.workflow",
+  "runner": "python3 Tools/release/run_local_gates.py --check-stage-workflow",
+  "started_at": "2026-08-14T23:39:17Z",
+  "finished_at": "2026-08-14T23:39:17Z",
+  "exit_code": 0,
+  "output": "release staging workflow is local-only and contract-complete",
+  "inputs": {
+    "workflow": {
+      "path": ".github/workflows/release.yml",
+      "sha256": "00579adf80a08783a6a1196eed28b5e5ef6131b7ee0eee461b1511e2dfa6eeab"
+    },
+    "contract_checker": {
+      "path": "Tools/release/run_local_gates.py",
+      "sha256": "ed87d4b0af8dc4361399d9b2649c3b816fce6679ca9c8bf7333f21eb17afe29d"
+    },
+    "image_runner": {
+      "path": "Tools/release/stage_image.py",
+      "sha256": "c1df2c9c7344886c41d281c76922538312a1d30ab76186956be18b31d418fbe9"
+    }
+  }
+}

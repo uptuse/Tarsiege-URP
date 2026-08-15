@@ -770,6 +770,7 @@ namespace Tarsiege.EditorBuild
             ac.AddParameter("Grounded", AnimatorControllerParameterType.Bool);
             ac.AddParameter("Shoot", AnimatorControllerParameterType.Trigger);
             ac.AddParameter("Reload", AnimatorControllerParameterType.Trigger);
+            ac.AddParameter("Equip", AnimatorControllerParameterType.Trigger);
 
             AnimatorStateMachine sm = ac.layers[0].stateMachine;
 
@@ -797,6 +798,7 @@ namespace Tarsiege.EditorBuild
 
             AddTriggerOverride(sm, loco, "Shoot", LoadClip(fp, "Firstperson--Shoot"), 0.02f);
             AddTriggerOverride(sm, loco, "Reload", LoadClip(fp, "Firstperson--Reload"), 0.05f);
+            AddTriggerOverride(sm, loco, "Equip", LoadClip(fp, "Firstperson--Reload"), 0.04f);
             return ac;
         }
 
@@ -812,6 +814,7 @@ namespace Tarsiege.EditorBuild
             ac.AddParameter("Grounded", AnimatorControllerParameterType.Bool);
             ac.AddParameter("Shoot", AnimatorControllerParameterType.Trigger);
             ac.AddParameter("Reload", AnimatorControllerParameterType.Trigger);
+            ac.AddParameter("Equip", AnimatorControllerParameterType.Trigger);
 
             AnimatorStateMachine sm = ac.layers[0].stateMachine;
             AnimatorState loco = ac.CreateBlendTreeInController(
@@ -839,6 +842,8 @@ namespace Tarsiege.EditorBuild
                 LoadClip(fp, "Firstperson--Shoot_Weapon"), 0.02f);
             AddTriggerOverride(sm, loco, "Reload",
                 LoadClip(fp, "Firstperson--Reload_Weapon"), 0.05f);
+            AddTriggerOverride(sm, loco, "Equip",
+                LoadClip(fp, "Firstperson--Reload_Weapon"), 0.04f);
             return ac;
         }
 
@@ -1016,8 +1021,10 @@ namespace Tarsiege.EditorBuild
         /// MuzzleVisual markers. The arms are the full Trooper model — full skeleton, so
         /// the humanoid FP clips drive it exactly as they drive the 3P body — with every
         /// skinned mesh sliced down to its arm triangles by ArmsMeshForge, which is what
-        /// keeps a torso and a pair of legs out of the camera. The ViewmodelSocket hangs
-        /// off the right hand so the weapon stays in the grip the clips pose. Wave-2
+        /// keeps a torso and a pair of legs out of the camera. A motion proxy hangs off
+        /// the right hand while an independent ViewmodelSocket carries the weapon; the
+        /// runtime maps authored motion onto the approved camera-space anchor, then
+        /// solves both arms back to the moving grips without an IK feedback loop. Wave-2
         /// PrefabForge instantiates this under CameraRig as "FirstPersonRig" at local
         /// (0, -0.12, 0.10). Renderers cast no shadows.
         /// </summary>
@@ -1047,7 +1054,10 @@ namespace Tarsiege.EditorBuild
                     BuildArmsTier(tierRoot.transform, tier, fbx, avatar, ac1p, weapon1p);
                     if (!Mathf.Approximately(tier.VisualScale, 1f))
                         tierRoot.transform.localScale = Vector3.one * tier.VisualScale;
-                    tierRoot.SetActive(tier.Tier == "Medium");
+                    // All armor classes currently share the approved Light 1P rig.
+                    // ArmorVisualController preserves this policy at runtime; making
+                    // Light the prefab default also avoids a one-frame Medium bind.
+                    tierRoot.SetActive(tier.Tier == "Light");
                 }
 
                 foreach (var r in root.GetComponentsInChildren<Renderer>(true))
@@ -1079,18 +1089,23 @@ namespace Tarsiege.EditorBuild
             else AssignRobotMaterials(arms, tier.Character, "Base");
 
             int drawn = ArmsMeshForge.SliceInPlace(arms, animator,
-                "arms_" + tier.Tier.ToLowerInvariant());
+                "arms_" + tier.Tier.ToLowerInvariant(),
+                includeUpperArms: false);
             if (drawn == 0)
                 Debug.LogWarning("[Forge] ForgeCharacter: " + tier.Tier +
                                  " 1P arm slice kept no geometry.");
             AlignArmsToCamera(arms, animator);
 
             Transform rightHand = animator.GetBoneTransform(HumanBodyBones.RightHand);
-            var socket = new GameObject("ViewmodelSocket");
-            socket.transform.SetParent(rightHand != null ? rightHand : arms.transform, false);
+            var motionProxy = new GameObject("ViewmodelMotionProxy");
+            motionProxy.transform.SetParent(
+                rightHand != null ? rightHand : arms.transform, false);
             if (rightHand != null)
-                socket.transform.localRotation = CalibrateGripRotation(
+                motionProxy.transform.localRotation = CalibrateGripRotation(
                     arms, animator, FirstPersonArmPose);
+
+            var socket = new GameObject("ViewmodelSocket");
+            socket.transform.SetParent(arms.transform, false);
 
             AddModelViewmodel(socket, "VM_tf_weapon_a", CharacterPaths.WeaponA1P,
                 active: true, muzzleLocal: new Vector3(0f, 0.05f, 0.8f), controller: weapon1p);

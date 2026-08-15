@@ -188,7 +188,7 @@ namespace Tarsiege
                     if (rb != null) rb.AddForce(impulse, ForceMode.Impulse);
                 }
 
-                SpawnTracer(ctx.origin, hit.point);
+                SpawnTracer(ctx.VisualOrigin, hit.point);
                 var impact = new ImpactContext(hit.point, hit.normal,
                     dir * Mathf.Max(1f, damage), damage, ctx.team,
                     ImpactPresentation.Classify(hit.collider), hit.collider);
@@ -196,7 +196,7 @@ namespace Tarsiege
                 return;
             }
 
-            SpawnTracer(ctx.origin, ctx.origin + dir * range);
+            SpawnTracer(ctx.VisualOrigin, ctx.origin + dir * range);
         }
 
         void SpawnTracer(Vector3 from, Vector3 to)

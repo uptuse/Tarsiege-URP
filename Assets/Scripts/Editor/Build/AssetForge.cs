@@ -257,7 +257,13 @@ namespace Tarsiege.EditorBuild
             plasma.damage = 60f;
             plasma.splashRadius = 3f;
             plasma.impulseNs = 600f;
-            plasma.muzzleSpeed = 45f;
+            // 45 -> 35. NOT a presentation change: muzzleSpeed feeds
+            // ProjectileWeaponDef velocity, which is quantised into ProjectileState and
+            // hashed, and it is canonically serialised into the content manifest
+            // (CanonicalManifestSource, Plasma = row 2016). Lead and effective range
+            // move with it. It does NOT touch the frozen protocol vectors, so no
+            // version bump — but this belongs to the content gate, not the polish pass.
+            plasma.muzzleSpeed = 35f;
             plasma.projectileGravity = 0f;
             plasma.lifetime = 4f;
             plasma.bounces = 0;
@@ -520,7 +526,10 @@ namespace Tarsiege.EditorBuild
             repair.range = 15f;
             repair.energyDrainPerSecond = 8f;
             repair.beamRadius = 0.4f;
-            repair.beamColor = new Color(0.25f, 0.85f, 1f);
+            // RED. Repair and Targeting share one source model and now share one
+            // first-person placement, so colour is the only thing telling them apart in
+            // the hand: repair reads red, targeting reads green.
+            repair.beamColor = new Color(1f, 0.22f, 0.18f);
             repair.healPerSecond = 25f;
             repair.selfHealPerSecond = 10f;
             repair.targetEnergyDrainPerSecond = 0f;
@@ -545,7 +554,8 @@ namespace Tarsiege.EditorBuild
             // beam as inert); it also gates painting behind the energy economy.
             tl.energyDrainPerSecond = 10f;
             tl.beamRadius = 0.2f;
-            tl.beamColor = new Color(1f, 0.25f, 0.2f);
+            // GREEN — see the repair note above. Red now belongs to the repair gun.
+            tl.beamColor = new Color(0.24f, 1f, 0.42f);
             tl.healPerSecond = 0f;
             tl.selfHealPerSecond = 0f;
             tl.targetEnergyDrainPerSecond = 0f;
@@ -831,20 +841,23 @@ namespace Tarsiege.EditorBuild
                             JetpackPodFunction.BackAuthority, 0.02f),
                         JetpackRole("UR", JetpackPodSide.Right, 0,
                             JetpackPodFunction.BackAuthority, 0.03f),
-                        JetpackRole("ML", JetpackPodSide.Left, 1,
-                            JetpackPodFunction.BackAuthority, 0.00f),
-                        JetpackRole("MR", JetpackPodSide.Right, 1,
-                            JetpackPodFunction.BackAuthority, 0.01f),
-                        JetpackRole("LL", JetpackPodSide.Left, 2,
+                        JetpackRole("LL", JetpackPodSide.Left, 1,
                             JetpackPodFunction.SkiRotor, 0.04f),
-                        JetpackRole("LR", JetpackPodSide.Right, 2,
+                        JetpackRole("LR", JetpackPodSide.Right, 1,
                             JetpackPodFunction.SkiRotor, 0.05f),
                     },
-                    new[] { 8f, -8f, 5f, -5f, 2f, -2f },
-                    new[] { -94f, 94f, -90f, 90f, -86f, 86f },
-                    new[] { -124f, 124f, -104f, 104f, -84f, 84f },
-                    new[] { -96f, 96f, -90f, 90f, -84f, 84f },
-                    new[] { -126f, 126f, -92f, 92f, -58f, 58f }),
+                    // Light now follows Medium's readable four-pack topology while
+                    // retaining the cylindrical turbine silhouette.
+                    //
+                    // Convention: pods thrust along local -Y, so Quaternion.Euler(_,0,z)
+                    // maps that to (sin z, -cos z, 0). |z| = 90 is straight out to the
+                    // side; ABOVE 90 is out-and-UP, BELOW 90 is out-and-DOWN.
+                    //
+                    new[] { 8f, -8f, 3f, -3f },
+                    new[] { -116f, 116f, -58f, 58f },
+                    new[] { -126f, 126f, -64f, 64f },
+                    new[] { -108f, 108f, -62f, 62f },
+                    new[] { -132f, 132f, -42f, 42f }),
                 JetpackTierPostures(
                     JetpackArmorTier.Medium,
                     new[]

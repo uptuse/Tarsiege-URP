@@ -76,6 +76,9 @@ state_struct	ProjectileState	ProjectileStateCodec	ByteSize	header
 state_struct	PlayerCommand	PlayerCommandCodec	ByteSize	none
 state_struct	PlayerCommandPacket	PlayerCommandPacketCodec	ByteSize	header
 state_struct	OwnerCorrection	OwnerCorrectionCodec	ByteSize	header
+state_struct	AvatarBaselineFull	AvatarBaselineFullCodec	ByteSize	header
+state_struct	AvatarStateDelta	AvatarStateDeltaCodec	MaxByteSize	header
+state_struct	BaselineControl	BaselineControlCodec	ByteSize	header
 #
 # FIXED-CAPACITY ARRAY FIELDS — repeatable, four columns after the key:
 #   state_array <TAB> <state type> <TAB> <field name> <TAB> <bytes on the wire>
@@ -88,6 +91,8 @@ state_struct	OwnerCorrection	OwnerCorrectionCodec	ByteSize	header
 # which a struct with an array field joined the clause.
 state_array	PackControllerState	DeployedEntities	64
 state_array	PackControllerState	ProjectileEntities	256
+state_array	AvatarBaselineFull	ComponentPayloads	615
+state_array	AvatarStateDelta	ComponentPayloads	615
 
 # --- A2-007: sizing model. A declared maximum must cover the parameters actually on
 # the wire plus a fixed framing allowance, and must still fit inside one datagram.

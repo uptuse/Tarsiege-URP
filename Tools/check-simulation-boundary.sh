@@ -51,6 +51,7 @@
 #           without a version bump and new goldens
 #   A2-007  every network message declares a nonzero maximum size and a delivery policy
 #   A2-008  the evidence-log allowlist and count baseline are well formed, and applied
+#   A2-009  every network prefab has a complete §C14 Definition-of-Done record
 #
 # FAIL-CLOSED. A rule that cannot run is not a rule that passed. A missing inventory, a
 # malformed header, a wrong column count, an unresolvable GUID, a parameter type with
@@ -79,8 +80,8 @@
 #                           inspect the SimulationConfig surface and layout hash
 #     --list-rules          one line per rule
 #
-# Portability: bash 3.2 (macOS system bash), POSIX awk, rg, and either shasum or
-# sha256sum. No jq, no python, no bash-4 associative arrays, no GNU-only flags.
+# Portability: bash 3.2 (macOS system bash), POSIX awk, rg, Python 3 (A2-009), and
+# either shasum or sha256sum. No jq, no bash-4 associative arrays, no GNU-only flags.
 
 set -eu
 
@@ -117,7 +118,7 @@ esac
 
 # ---------------------------------------------------------------------------- rules
 
-ALL_RULES="A2-001 A2-002 A2-003 A2-004 A2-005 A2-006 A2-007 A2-008"
+ALL_RULES="A2-001 A2-002 A2-003 A2-004 A2-005 A2-006 A2-007 A2-008 A2-009"
 
 rule_title() {
     case "$1" in
@@ -129,6 +130,7 @@ rule_title() {
         A2-006) echo "Protocol surface changed without version and goldens" ;;
         A2-007) echo "Network message without max size or delivery policy" ;;
         A2-008) echo "Evidence-log allowlist and count baseline" ;;
+        A2-009) echo "Missing or incomplete §C14 feature DoD record" ;;
         *)      echo "unknown rule" ;;
     esac
 }
@@ -141,6 +143,7 @@ fi
 # ------------------------------------------------------------------ infrastructure
 
 RG="${RG:-rg}"
+PYTHON="${PYTHON:-python3}"
 if ! command -v "$RG" >/dev/null 2>&1; then
     printf 'check-simulation-boundary: ripgrep (rg) not found.\n' >&2
     printf '  This gate is rg-based by design (§C9). Install ripgrep, or set RG=/path/to/rg.\n' >&2
@@ -1957,6 +1960,63 @@ check_evidence() {
     done < "$WORK/evidence-baseline.tsv"
 }
 
+# ------------------------------------------------------- A2-009  §C14 feature record
+
+# The standalone validator owns the closed schema and inventory closure. This wrapper
+# translates its 0 / 1 / 2 states into this gate's OK / FAIL / UNABLE contract. An
+# absent interpreter or validator is UNABLE, never a quiet A2-009 pass.
+check_feature_dod() {
+    _validator="$SELF_DIR/boundary/a2/feature_dod_validator.py"
+    _table="$A2/feature-dod.tsv"
+    if [ ! -f "$_validator" ]; then
+        unable A2-009 "Tools/boundary/a2/feature_dod_validator.py" \
+            "the §C14 validator is missing"
+        return 0
+    fi
+    if ! command -v "$PYTHON" >/dev/null 2>&1; then
+        unable A2-009 "$(rel "$_table")" \
+            "Python 3 is unavailable (set PYTHON=/path/to/python3)"
+        return 0
+    fi
+
+    _out="$WORK/feature-dod-validator.out"
+    _structured="$WORK/feature-dod-validator.tsv"
+    _rc=0
+    "$PYTHON" -B "$_validator" --root "$ROOT" --format tsv > "$_out" 2>&1 || _rc=$?
+    awk -F'\t' '$1 ~ /^F1-DOD-[0-9][0-9][0-9]$/ && NF >= 3 { print }' \
+        "$_out" > "$_structured"
+
+    case "$_rc" in
+        0)
+            if [ -s "$_structured" ]; then
+                unable A2-009 "$(rel "$_table")" \
+                    "the §C14 validator emitted findings but exited 0"
+            fi
+            ;;
+        1)
+            if [ ! -s "$_structured" ]; then
+                _why="$(awk '{ gsub(/\t/, " "); printf "%s%s", (n++ ? " / " : ""), $0 }' "$_out")"
+                unable A2-009 "$(rel "$_table")" \
+                    "the §C14 validator exited 1 without a structured finding${_why:+: $_why}"
+                return 0
+            fi
+            while IFS=$'\t' read -r _fcode _subject _detail; do
+                emit A2-009 "$(rel "$_table")" 0 "$_fcode $_subject: $_detail"
+            done < "$_structured"
+            ;;
+        2)
+            _why="$(awk '{ gsub(/\t/, " "); printf "%s%s", (n++ ? " / " : ""), $0 }' "$_out")"
+            unable A2-009 "$(rel "$_table")" \
+                "${_why:-the §C14 validator could not read its authority tables}"
+            ;;
+        *)
+            _why="$(awk '{ gsub(/\t/, " "); printf "%s%s", (n++ ? " / " : ""), $0 }' "$_out")"
+            unable A2-009 "$(rel "$_table")" \
+                "the §C14 validator exited unexpectedly with status $_rc${_why:+: $_why}"
+            ;;
+    esac
+}
+
 # ----------------------------------------------------------------------- reporting
 
 report() {
@@ -2019,7 +2079,7 @@ report() {
         printf '  One or more rules COULD NOT RUN, and a rule that cannot run has not passed.\n'
         printf '  This run proves nothing about: %s\n\n' "$(LC_ALL=C sort -u "$UNABLE" | tr '\n' ' ')"
     elif [ "$_total" -eq 0 ]; then
-        printf '  All eight §C9 rules ran. No findings.\n\n'
+        printf '  All nine §C9 rules ran. No findings.\n\n'
     fi
 }
 
@@ -2194,6 +2254,7 @@ check_messages
 check_duplicates
 check_protocol_lock
 check_evidence
+check_feature_dod
 
 report
 

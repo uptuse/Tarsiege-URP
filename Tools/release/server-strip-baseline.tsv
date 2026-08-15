@@ -18,12 +18,3 @@
 # build strips by luck rather than by construction. Rows come OUT as the coupling
 # is removed; a row going IN is a regression and needs its reason in the diff.
 rule_id	subject	file	max_count
-R2-REF-001	Tarsiege.Networking	Tarsiege.Networking.asmdef	1
-R2-SYM-001	Tarsiege.Networking	Assets/Scripts/Networking/Players/NetworkPlayerOwnership.cs	2
-R2-SYM-003	Tarsiege.Networking	Assets/Scripts/Networking/Players/NetworkPlayerOwnership.cs	1
-R2-SYM-004	Tarsiege.Networking	Assets/Scripts/Networking/Players/NetworkPlayerOwnership.cs	1
-R2-SYM-005	Tarsiege.Networking	Assets/Scripts/Networking/Players/NetworkPlayerOwnership.cs	1
-R2-SYM-006	Tarsiege.Networking	Assets/Scripts/Networking/Players/NetworkPlayerOwnership.cs	4
-R2-TRN-001	Tarsiege.Networking	Tarsiege.Networking.asmdef	1
-R2-TRN-002	Tarsiege.Networking	Tarsiege.Networking.asmdef	1
-R2-TRN-003	Tarsiege.Networking	Tarsiege.Networking.asmdef	1

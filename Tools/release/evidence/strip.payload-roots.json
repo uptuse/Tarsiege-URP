@@ -1,0 +1,18 @@
+{
+  "gate_id": "strip.payload-roots",
+  "outcome": "pass",
+  "meaning": "no-remaining-payload-debt",
+  "runner": "Tools/release/validate-server-payload-roots.py",
+  "recorded_at": "2026-08-15T00:13:08.058551Z",
+  "build_guid": "760927c4d80a490ebd2d129153981703",
+  "payloads": [],
+  "root_rows": 0,
+  "report": {
+    "path": "Builds/Logs/linux-server-buildreport.tsv",
+    "sha256": "15dc5f789bf58248be674284ec66fdbd1ccb3e30ba4827ba6f907dc3f02461ee"
+  },
+  "attribution": {
+    "path": "Tools/release/server-payload-roots.tsv",
+    "sha256": "1f5ca7380d1727cb8e738c9df8f120eb31f9bbb707748cceddf582745b93e052"
+  }
+}

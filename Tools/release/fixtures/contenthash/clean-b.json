@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "kind": "tarsiege.simulation-content-hash-emission",
+  "fixture": true,
+  "run_id": "fixture-run-b",
+  "emitted_at": "2026-08-14T21:01:00Z",
+  "unity_version": "6000.5.3f1",
+  "checkout": {
+    "root": "/fixture/tarsiege-contenthash-b",
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "tree": "89abcdef0123456789abcdef0123456789abcdef",
+    "clean": true
+  },
+  "manifest": {
+    "format_version": 1,
+    "entry_count": 42,
+    "content_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+}

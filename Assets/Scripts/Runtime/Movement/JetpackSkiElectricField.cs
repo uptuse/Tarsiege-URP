@@ -18,10 +18,16 @@ namespace Tarsiege
 
         [SerializeField] JetpackVisualController controller;
         [SerializeField] Material electricityMaterial;
-        [SerializeField, Range(6, 16)] int boltCount = 12;
-        [SerializeField, Min(0.05f)] float radius = 0.42f;
+        [SerializeField, Range(6, 16)] int boltCount = 7;
+        // Fallback only. The live radius is the ACTIVE TIER's board radius, read from
+        // the controller each frame — a hardcoded 0.42 put the rim inside Heavy's own
+        // 0.55 m capsule, so the widest class skied inside its own effect.
+        [SerializeField, Min(0.05f)] float radius = 0.52f;
         [SerializeField, Min(0.005f)] float coreWidth = 0.016f;
-        [SerializeField, Range(2f, 15f)] float refreshHz = 8f;
+        // 8 Hz reseeded the entire field on a visible beat, which is most of why this
+        // read as fake rather than electrical. 24 Hz sits above the eye's ability to
+        // lock onto the cadence.
+        [SerializeField, Range(2f, 30f)] float refreshHz = 24f;
         [SerializeField] Color blue = new Color(0.12f, 0.72f, 1f, 1f);
         [SerializeField] Color white = new Color(0.88f, 0.97f, 1f, 1f);
 
@@ -149,38 +155,55 @@ namespace Tarsiege
                 if (_bolts[i] != null) _bolts[i].enabled = enabled;
         }
 
+        /// <summary>
+        /// Arcs that HUG THE RIM of the board, not chords across it.
+        /// </summary>
+        /// <remarks>
+        /// The previous build picked two random angles anywhere on the circle and ran a
+        /// jagged line between them. Long chords cutting through the middle of the disc
+        /// are what made this read as cartoon lightning rather than a charged edge: the
+        /// field had no silhouette, just a scribble inside a circle.
+        ///
+        /// Now each arc walks a SHORT angular sweep at a near-constant radius, so the
+        /// population traces the board's outline and the disc reads as an object with a
+        /// live edge. Jag is applied radially and vertically about that arc, scaled by
+        /// the live board radius so it stays proportionate across armor tiers.
+        /// </remarks>
         void RebuildBolts(float time)
         {
+            float boardRadius = controller != null && controller.SkiBoardRadius > 0.05f
+                ? controller.SkiBoardRadius
+                : radius;
+
             for (int boltIndex = 0; boltIndex < _bolts.Length; boltIndex++)
             {
                 LineRenderer bolt = _bolts[boltIndex];
                 if (bolt == null) continue;
-                bool upper = (boltIndex & 1) == 0;
-                float sign = upper ? 1f : -1f;
+                float sign = (boltIndex & 1) == 0 ? 1f : -1f;
                 float seed = _generation * 19.17f + boltIndex * 7.31f;
-                float a0 = Hash(seed) * Mathf.PI * 2f;
-                float sweep = Mathf.Lerp(.58f, 1.82f, Hash(seed + 2.4f));
-                float a1 = a0 + (boltIndex % 3 == 0 ? -sweep : sweep);
-                float r0 = radius * Mathf.Lerp(.62f, 1f, Hash(seed + 4.9f));
-                float r1 = radius * Mathf.Lerp(.48f, 1f, Hash(seed + 8.1f));
-                Vector3 start = new Vector3(Mathf.Cos(a0) * r0,
-                    sign * Mathf.Lerp(.035f, .12f, Hash(seed + 1.2f)),
-                    Mathf.Sin(a0) * r0);
-                Vector3 end = new Vector3(Mathf.Cos(a1) * r1,
-                    sign * Mathf.Lerp(.045f, .16f, Hash(seed + 6.7f)),
-                    Mathf.Sin(a1) * r1);
-                Vector3 chord = end - start;
-                Vector3 lateral = Vector3.Cross(Vector3.up, chord).normalized;
+
+                // Spread the population around the rim, then jitter, so the arcs never
+                // clump into one glowing side of the board.
+                float a0 = (boltIndex / (float)_bolts.Length) * Mathf.PI * 2f +
+                           (Hash(seed) - .5f) * .55f;
+                // Short sweeps only: ~14 to ~40 degrees of rim each.
+                float sweep = Mathf.Lerp(.24f, .70f, Hash(seed + 2.4f)) *
+                              (boltIndex % 3 == 0 ? -1f : 1f);
+
                 for (int point = 0; point < PointCount; point++)
                 {
                     float t = point / (PointCount - 1f);
+                    // Fade the jag in and out so each arc lands cleanly on the rim at
+                    // both ends instead of terminating in mid-air.
                     float envelope = Mathf.Sin(t * Mathf.PI);
-                    float jag = (Hash(seed + point * 3.77f) - .5f) * radius * .16f;
-                    float vertical = (Hash(seed + point * 5.13f + 11f) - .5f) *
-                                     .10f * envelope;
-                    _points[point] = Vector3.Lerp(start, end, t) +
-                                     lateral * jag * envelope +
-                                     Vector3.up * vertical;
+                    float angle = a0 + sweep * t;
+                    float radial = boardRadius *
+                        (1f + (Hash(seed + point * 3.77f) - .5f) * .14f * envelope);
+                    float vertical = sign *
+                        Mathf.Lerp(.012f, .055f, Hash(seed + point * 5.13f + 11f)) *
+                        envelope;
+                    _points[point] = new Vector3(
+                        Mathf.Cos(angle) * radial, vertical, Mathf.Sin(angle) * radial);
                 }
                 bolt.SetPositions(_points);
             }

@@ -1,0 +1,86 @@
+name: Stage multiplayer release
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_artifact:
+        description: Artifact containing Builds/Linux64 and candidate-version.tsv
+        required: true
+        type: string
+
+concurrency:
+  group: multiplayer-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    name: Validate and stage server image context
+    runs-on: ubuntu-24.04
+    environment: release-staging
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.candidate_artifact }}
+          path: Artifacts/release-input
+
+      - name: Refuse an incomplete candidate bundle
+        shell: bash
+        run: |
+          test -x Artifacts/release-input/Builds/Linux64/TarsiegeServer
+          test -f Artifacts/release-input/candidate-version.tsv
+          test -f Artifacts/release-input/g1-g2-unity-tests.xml
+          test -f Artifacts/release-input/strip.buildreport.json
+          test -f Artifacts/release-input/strip.elf.json
+
+      - name: Run provider-independent G1 and G2 service contracts
+        shell: bash
+        run: |
+          python3 -m unittest discover \
+            -s Tools/services -t Tools/services -p 'test_*.py'
+
+      - name: Refuse credentials or account identifiers in the candidate evidence
+        shell: bash
+        run: |
+          python3 Tools/release/artifact_hygiene.py \
+            --artifacts Artifacts/release-input
+
+      - name: Verify the dedicated server artifact is actually stripped
+        shell: bash
+        run: |
+          Tools/release/verify-server-elf.sh \
+            --server Artifacts/release-input/Builds/Linux64/TarsiegeServer
+
+      - name: Validate, stage, build, and verify the shipping image
+        shell: bash
+        run: |
+          python3 Tools/release/stage_image.py \
+            --server-root Artifacts/release-input/Builds/Linux64 \
+            --candidate Artifacts/release-input/candidate-version.tsv \
+            --fleet Tools/release/fleet-versions.tsv \
+            --unity-contract-report Artifacts/release-input/g1-g2-unity-tests.xml \
+            --buildreport-receipt Artifacts/release-input/strip.buildreport.json \
+            --elf-receipt Artifacts/release-input/strip.elf.json \
+            --output Artifacts/release-stage \
+            --evidence Artifacts/release-stage-image.json
+
+      - name: Scan the deterministic stage manifest
+        shell: bash
+        run: |
+          python3 Tools/release/artifact_hygiene.py \
+            --artifacts Artifacts/release-stage
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tarsiege-release-stage
+          path: |
+            Artifacts/release-stage
+            Artifacts/release-stage-image.json
+          if-no-files-found: error
+
+  # Deliberately no push/deploy job. Provider credentials, registry, signing and a real
+  # recorded fleet are external G8 blockers; adding one is an explicit environment-owned
+  # change, not something this local workflow guesses.

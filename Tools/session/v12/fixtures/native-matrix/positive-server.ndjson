@@ -1,0 +1,8 @@
+{"ev":"server_started","t":0.0}
+{"ev":"connection_approval_accepted","t":0.5,"cid":1}
+{"ev":"player_spawned","t":0.9,"cid":1,"entity":41}
+{"ev":"late_join_activated","t":1.0,"cid":1,"completed_tick":3}
+{"ev":"connection_approval_accepted","t":2.0,"cid":2}
+{"ev":"baseline_full_sent","t":2.2,"cid":2,"full":true,"tick":8,"entity":41}
+{"ev":"player_spawned","t":2.9,"cid":2,"entity":42}
+{"ev":"late_join_activated","t":3.0,"cid":2,"completed_tick":9}

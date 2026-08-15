@@ -69,6 +69,7 @@ namespace Tarsiege.Networking
 
         public static SimulationHostBootstrap Bootstrap { get; private set; }
         public static string LastRefusal { get; private set; }
+        internal static SimulationContentManifest BoundContentManifest { get; private set; }
 
         /// <summary>
         /// D-3b M3 — the session's owner-prediction path, or null in every composition that
@@ -99,6 +100,12 @@ namespace Tarsiege.Networking
         /// other's.</para>
         /// </summary>
         public static OwnerCorrectionSendSystem CorrectionSender { get; private set; }
+
+        /// <summary>D6 client ingress/apply path; null on authority.</summary>
+        public static BaselineApplySystem BaselineApplier { get; private set; }
+
+        /// <summary>D6 authoritative snapshot/recovery path; null on clients.</summary>
+        public static BaselineSnapshotSendSystem BaselineSender { get; private set; }
 
         /// <summary>
         /// D-3b row 4b — the correction policy the owner binds with. <b>PROVISIONAL AND
@@ -166,13 +173,16 @@ namespace Tarsiege.Networking
         /// </summary>
         public static int ProvisionalBranchDisagreementGraceTicks => 2;
 
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()
         {
             Bootstrap = null;
             LastRefusal = null;
+            BoundContentManifest = null;
             PredictionController = null;
             CorrectionSender = null;
+            BaselineApplier = null;
+            BaselineSender = null;
         }
 
         /// <summary>
@@ -229,6 +239,24 @@ namespace Tarsiege.Networking
             Bootstrap = authority == SimulationAuthority.PredictingOwner
                 ? InstallPredictingOwner(matchSeed)
                 : Install(authority, matchSeed);
+
+            if (role == LaunchRole.Host || role == LaunchRole.Server)
+            {
+                NetworkSessionController session =
+                    NetworkManager.Singleton.GetComponent<NetworkSessionController>();
+                if (session == null)
+                    throw new InvalidOperationException(
+                        "A live server requires NetworkSessionController for E8.");
+                MatchDirector match = MatchDirector.Instance;
+                if (match == null)
+                    throw new InvalidOperationException(
+                        "A live server requires MatchDirector for reason-bearing E8 abort.");
+                session.ConfigureAuthoritativeOverrun(
+                    Bootstrap.Host,
+                    match,
+                    new NoNonessentialServerWork());
+            }
+
             LastRefusal = null;
         }
 
@@ -253,17 +281,18 @@ namespace Tarsiege.Networking
                 ? SimulationAuthority.PredictingOwner
                 : SimulationAuthority.Server;
 
-        void OnDestroy()
+void OnDestroy()
         {
-            // The statics are cleared HERE, synchronously, rather than being left to the
-            // host object's own death: Destroy is deferred to end-of-frame, and a
-            // half-torn-down singleton that outlives its scene is exactly the leak that
-            // made ten unrelated PlayMode tests inherit a live session.
+            // Destroying the scene consumer must never release the controller-owned
+            // snapshot. It only tears down and forgets its own bound host/reference.
             SimulationHostBootstrap host = Bootstrap;
             Bootstrap = null;
             LastRefusal = null;
+            BoundContentManifest = null;
             PredictionController = null;
             CorrectionSender = null;
+            BaselineApplier = null;
+            BaselineSender = null;
             if (host != null) Destroy(host.gameObject);
         }
 
@@ -275,14 +304,17 @@ namespace Tarsiege.Networking
         /// would leave <see cref="SimulationHostBootstrap.Instance"/> live for a frame,
         /// and the next composition would refuse as "already_composed".
         /// </summary>
-        public static void Teardown()
+public static void Teardown()
         {
             SimulationHostBootstrap host =
                 Bootstrap != null ? Bootstrap : SimulationHostBootstrap.Instance;
             Bootstrap = null;
             LastRefusal = null;
+            BoundContentManifest = null;
             PredictionController = null;
             CorrectionSender = null;
+            BaselineApplier = null;
+            BaselineSender = null;
             if (host != null) DestroyImmediate(host.gameObject);
         }
 
@@ -298,6 +330,8 @@ namespace Tarsiege.Networking
             // from surviving a client session into a server one in the same process.
             PredictionController = null;
             CorrectionSender = null;
+            BaselineApplier = null;
+            BaselineSender = null;
 
             NetworkManager manager = NetworkManager.Singleton;
             if (manager == null)
@@ -306,7 +340,7 @@ namespace Tarsiege.Networking
                     "lifecycle backend's content catalog; composing without it would " +
                     "mean a backend that cannot spawn what the match contains.");
 
-            SimulationContentManifest manifest = CanonicalManifestSource.Build();
+            SimulationContentManifest manifest = SessionContentSnapshot.GetOrFreeze();
 
             // The lifecycle backend's content catalog: pack/weapon deployables (C4 item 6)
             // plus, since C5 milestone 5, every migrated projectile weapon's prefab keyed
@@ -353,6 +387,10 @@ namespace Tarsiege.Networking
             var sender = new OwnerCorrectionSendSystem();
             bootstrap.RegisterSessionSystem(sender);
             CorrectionSender = sender;
+            var baselineSender = new BaselineSnapshotSendSystem();
+            bootstrap.RegisterSessionSystem(baselineSender);
+            BaselineSender = baselineSender;
+            BoundContentManifest = manifest;
             return bootstrap;
         }
 
@@ -451,8 +489,10 @@ namespace Tarsiege.Networking
             // it publishes no corrections. Clearing keeps a server session's sender from
             // surviving into a client one in the same process (a PlayMode run is one process).
             CorrectionSender = null;
+            BaselineSender = null;
+            BaselineApplier = null;
 
-            SimulationContentManifest manifest = CanonicalManifestSource.Build();
+            SimulationContentManifest manifest = SessionContentSnapshot.GetOrFreeze();
 
             var hostObject = new GameObject("SimulationHost");
             SimulationHostBootstrap bootstrap =
@@ -472,7 +512,11 @@ namespace Tarsiege.Networking
             var controller = new OwnerPredictionController(
                 SimulationHostBootstrap.OwnerPredictionSystemId);
             bootstrap.RegisterSessionSystem(controller);
+            var baselineApplier = new BaselineApplySystem();
+            bootstrap.RegisterSessionSystem(baselineApplier);
+            BaselineApplier = baselineApplier;
             PredictionController = controller;
+            BoundContentManifest = manifest;
             return bootstrap;
         }
     }

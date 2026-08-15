@@ -194,6 +194,11 @@ class RuleTests(LedgerFixture):
     def test_adopted_runner_path_must_exist(self):
         self.assertIn("R1-010", self.check(row(runner="Tools/release/absent-runner.sh")))
 
+    def test_adopted_runner_output_paths_need_not_exist_before_the_run(self):
+        self.assertNotIn("R1-010", self.check(row(
+            runner="python3 --output Tools/release/future-output.json "
+                   "--evidence=Tools/release/future-evidence.json")))
+
     def test_proposed_runner_path_may_be_future_work(self):
         self.assertNotIn("R1-010", self.check(
             row(status=gl.PROPOSED, runner="Tools/release/absent-runner.sh")))
@@ -276,23 +281,49 @@ class RealLedgerTests(unittest.TestCase):
                          "\n".join(f.render() for f in findings))
 
     def test_provider_gates_stay_external(self):
-        """The two rows most likely to be reclassified under schedule pressure."""
-        for gate_id in ("registry.reachability", "identity.provider", "sec.anticheat",
-                        "audit.cost", "audit.publicsoak", "scale.realnetwork"):
+        """Provider rows still selected by the launch posture remain external."""
+        expected = {
+            "registry.reachability", "identity.provider", "scale.realnetwork",
+            "sec.signing", "stage.deploy", "audit.publicsoak", "audit.cost",
+        }
+        self.assertEqual(
+            {gate.gate_id for gate in self.ledger.of_class(gl.EXTERNAL)}, expected)
+        for gate_id in sorted(expected):
             with self.subTest(gate_id=gate_id):
                 gate = self.ledger.by_id(gate_id)
                 self.assertIsNotNone(gate, f"{gate_id} left the ledger")
                 self.assertEqual(gate.evidence_class, gl.EXTERNAL)
                 self.assertFalse(gate.claimable)
 
-    def test_scale_cpu_gates_stay_blocked_on_the_overrun_path(self):
-        """Execution map §11.7: B1 recorded 38-tick backlogs at TWO clients and §C2's
-        shed-then-abort path is unimplemented, so every 64-player CPU claim is unsound
-        until E8 lands. Unblocking these without E8 is the specific mistake."""
+    def test_commercial_anticheat_gate_is_retired_by_adr0009_launch_posture(self):
+        gate = self.ledger.by_id("sec.anticheat")
+        self.assertIsNotNone(gate)
+        self.assertEqual(gate.status, gl.RETIRED)
+        self.assertEqual(gate.evidence_class, gl.NOT_EVIDENCE)
+        self.assertEqual(gate.blocked_by, gl.NO_BLOCKER)
+        self.assertIn("ADR-0009", gate.contract)
+        self.assertFalse(gate.claimable)
+
+    def test_scale_cpu_gates_are_unblocked_after_strip_clean_candidate(self):
+        """E8 drives the production controller and the current native candidate has
+        matching green managed-payload and ELF receipts. The proposed scale gates are
+        therefore missing Linux runs, not still blocked on server stripping."""
         for gate_id in ("scale.serverframe", "scale.overrun"):
             with self.subTest(gate_id=gate_id):
                 self.assertEqual(self.ledger.by_id(gate_id).blocked_by,
-                                 "E8-overrun-policy-absent")
+                                 gl.NO_BLOCKER)
+
+    def test_existing_native_artifact_removes_generic_no_server_build_blocker(self):
+        self.assertEqual(self.ledger.blocked_by("no-server-build"), [])
+        self.assertEqual(self.ledger.by_id("strip.elf").blocked_by, "none")
+        for gate_id in ("version.fleet", "version.rollback", "version.compat"):
+            with self.subTest(gate_id=gate_id):
+                self.assertEqual(self.ledger.by_id(gate_id).blocked_by,
+                                 "no-recorded-fleet")
+        self.assertEqual(self.ledger.by_id("chaos.wrap").blocked_by,
+                         "no-compressed-counter-build")
+        self.assertEqual(self.ledger.by_id("chaos.overrun").blocked_by,
+                         "no-chaos-injection-build")
 
     def test_console_evidence_is_reporting_only(self):
         """It carries continue-on-error against an uncalibrated baseline, and the job's
@@ -301,6 +332,21 @@ class RealLedgerTests(unittest.TestCase):
         gate = self.ledger.by_id("ci.consoleevidence")
         self.assertEqual(gate.status, gl.REPORTING)
         self.assertFalse(gate.has_verdict)
+
+    def test_contenthash_tools_verifier_is_adopted_but_waits_for_unity_emissions(self):
+        gate = self.ledger.by_id("version.contenthash")
+        self.assertEqual(gate.status, gl.READY)
+        self.assertEqual(gate.blocked_by, "no-contenthash-emissions")
+        self.assertIn("Tools/release/verify-contenthash-repro.py", gate.runner)
+        self.assertNotIn("--recompute", gate.runner)
+
+    def test_traversal_capture_is_adopted_but_waits_for_netcode_type_map(self):
+        gate = self.ledger.by_id("bw.capture.traversal")
+        self.assertEqual(gate.status, gl.READY)
+        self.assertEqual(gate.blocked_by, "no-netcode-framing-type-map")
+        self.assertIn("--gate bw.capture.traversal", gate.runner)
+        self.assertIn("runtime profile and echo are implemented", gate.note)
+        self.assertIn("framing.tsv", gate.note)
 
     def test_every_linux_only_gate_names_its_artifact(self):
         for gate in self.ledger.of_class(gl.LOCAL_LINUX):

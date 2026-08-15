@@ -418,7 +418,7 @@ class TheRealRegistries(unittest.TestCase):
         codes = reg.load_reason_codes(REPO_ROOT / reg.REASON_CODES_TSV)
         emitted_today = {
             # NetworkPlayerOwnership.RejectCommand
-            "sender_mismatch", "duplicate_or_out_of_order", "non_finite", "range",
+            "sender_mismatch", "non_finite", "range",
             "scenario_metadata", "scenario_client_changed", "scenario_phase_regression",
             # NetworkTraceRecorder session-end reasons
             "client_completed", "client_incomplete", "application_quit",
@@ -432,6 +432,11 @@ class TheRealRegistries(unittest.TestCase):
             with self.subTest(code=code):
                 self.assertIn(code, codes)
                 self.assertEqual(codes[code].status, "emitted")
+
+        retired_code = "duplicate_or_out_of_order"
+        self.assertIn(retired_code, codes)
+        self.assertEqual(codes[retired_code].status, "retired")
+        self.assertNotIn(retired_code, emitted_today)
 
     def test_every_event_in_the_archived_traces_is_registered(self):
         events = reg.load_trace_events(REPO_ROOT / reg.TRACE_EVENTS_TSV)

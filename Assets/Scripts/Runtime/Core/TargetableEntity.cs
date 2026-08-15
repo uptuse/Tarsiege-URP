@@ -1,5 +1,6 @@
 using UnityEngine;
 
+using Tarsiege.Simulation;
 namespace Tarsiege
 {
     public enum TargetKind
@@ -16,11 +17,10 @@ namespace Tarsiege
     /// consumed by AI + sensor systems.
     /// </summary>
     public class TargetableEntity : MonoBehaviour
-    {
-        public Team team = Team.Neutral;
-        public TargetKind kind = TargetKind.Infantry;
+    {        [SimField(SimFieldClass.SimConfig)] public Team team = Team.Neutral;
+        [SimField(SimFieldClass.SimConfig)] public TargetKind kind = TargetKind.Infantry;
         [Tooltip("Offset from transform.position to aim at (e.g. chest height).")]
-        public Vector3 aimOffset = Vector3.up;
+        [SimField(SimFieldClass.SimConfig)] public Vector3 aimOffset = Vector3.up;
 
         public bool IsCloaked { get; private set; }
         public float LastFiredTime { get; set; } = -999f;
@@ -37,7 +37,14 @@ namespace Tarsiege
         public bool IsAlive => _health == null || _health.IsAlive;
         public bool FiredRecently => _simulationTargetabilityBound
             ? _simulationFiredRecently
-            : Time.time - LastFiredTime < 2f;
+            : LegacyPresentationTime - LastFiredTime < 2f;
+
+        // One legacy wall-clock seam for the offline/presentation fallback. Authoritative
+        // sessions bind fired-recently through SetSimulationTargetability instead.
+        static float LegacyPresentationTime => Time.time;
+
+        public void MarkFiredForLegacyPresentation() =>
+            LastFiredTime = LegacyPresentationTime;
 
         internal void SetSimulationTargetability(bool cloaked, bool firedRecently)
         {

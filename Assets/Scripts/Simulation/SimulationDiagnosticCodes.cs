@@ -164,12 +164,11 @@ namespace Tarsiege.Simulation
         /// registered codes each (promoted/demoted/evicted/hysteresis_held; shed/refused/
         /// aborted). A function cannot pick, and folding four relevance outcomes into one
         /// string would destroy exactly the distinction E7's gate measures.</description></item>
-        /// <item><description>The baseline, late-join and despawn-ordering members have no
-        /// registered code yet. Registering one means choosing its severity and its owning
-        /// emitter, which D-6/D-7/D-8 decide when they build those paths — inventing the rows
-        /// here would put a guess in an append-only registry. <b>The rollback members are no
-        /// longer among them:</b> D-3 built that path and registered them, which is exactly the
-        /// condition this note reserved them for.</description></item>
+        /// <item><description>The despawn-ordering member has no registered code yet.
+        /// D-6 has now built the baseline path and D-7 has built the late-join deadline,
+        /// registered their codes, and owns their emitters. D-8 makes the same decision
+        /// only when it builds its rejection path. <b>The rollback members are likewise no longer among them:</b>
+        /// D-3 built that path and registered them, exactly as this note required.</description></item>
         /// </list>
         /// </summary>
         public static bool TryGetRegisteredCode(SimDiagnosticCode code, out string registered)
@@ -204,7 +203,17 @@ namespace Tarsiege.Simulation
                 case SimDiagnosticCode.PredictedArtifactCancelled: registered = "predicted_artifact_cancel_timeout"; return true;
 
                 // --- event dedup.
-                case SimDiagnosticCode.EventDuplicateSuppressed: registered = "event_duplicate_suppressed"; return true;
+                
+                
+                // --- baselines and bounded recovery. D-6 owns these emitters.
+                case SimDiagnosticCode.BaselineMissing: registered = "baseline_missing"; return true;
+                case SimDiagnosticCode.BaselineInvalid: registered = "baseline_invalid"; return true;
+                case SimDiagnosticCode.BaselineRecoveryRateExceeded: registered = "baseline_recovery_rate_exceeded"; return true;
+
+                // --- admission. D-7 emits this only at the authoritative tick deadline,
+                //     before any player object exists for the joining client.
+                case SimDiagnosticCode.LateJoinNotReady: registered = "late_join_not_ready"; return true;
+case SimDiagnosticCode.EventDuplicateSuppressed: registered = "event_duplicate_suppressed"; return true;
 
                 // --- owner prediction. D-3 M3 registers these, and it registers
                 // `RollbackDepthExceeded` with them: the unmapped note below names D-3 as the

@@ -1,7 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
 using Unity.Netcode;
-using Unity.Netcode.Components; // NetworkTransform lives here, not in Unity.Netcode
 
 using Tarsiege.Simulation;
 using EntityId = Tarsiege.Simulation.EntityId;
@@ -17,7 +16,7 @@ namespace Tarsiege.Networking
     [DisallowMultipleComponent]
     [RequireComponent(typeof(NetworkObject))]
     [RequireComponent(typeof(PlayerAvatar))]
-    public sealed class NetworkPlayerOwnership : NetworkBehaviour, IOwnerCorrectionSource
+    public sealed class NetworkPlayerOwnership : NetworkBehaviour, IOwnerCorrectionSource, ILateJoinBaselineSource
     {
         PlayerAvatar _avatar;
         PlayerInputRelay _input;
@@ -25,8 +24,43 @@ namespace Tarsiege.Networking
         WeaponController _weapons;
         PackController _packs;
         InteractionProbe _interaction;
-        CameraModeController _cameraMode;
-        CameraDirector _cameraDirector;
+        INetworkOwnerPresentationGate _presentationGate;
+        sealed class BaselineObserverSlot
+        {
+            public bool Occupied;
+            public ulong ClientId;
+            public uint LastSeenTick;
+            public uint BaselineTick;
+            public uint AcknowledgedBaselineTick;
+            public bool HasAcknowledgedBaseline;
+            public ulong ConfigSignature;
+            public float LastHeading;
+            public bool ForceFull;
+            public byte[][] LastComponents;
+
+            public void Clear()
+            {
+                Occupied = false;
+                ClientId = 0UL;
+                LastSeenTick = 0U;
+                BaselineTick = 0U;
+                AcknowledgedBaselineTick = 0U;
+                HasAcknowledgedBaseline = false;
+                ConfigSignature = 0UL;
+                LastHeading = 0f;
+                ForceFull = false;
+                LastComponents = null;
+            }
+        }
+
+        readonly BaselineObserverSlot[] _baselineObservers =
+            new BaselineObserverSlot[BaselineSnapshotSendSystem.SourceCapacity];
+        readonly ulong[] _baselineObserverScratch =
+            new ulong[BaselineSnapshotSendSystem.SourceCapacity];
+        AvatarStateAdapterSet _baselineAdapters;
+        RemoteSnapshotPresenter _remoteSnapshotPresenter;
+        uint _baselineGeneration;
+
 
 
         const double CommandSendInterval = 1d / NetworkSessionController.AuthoritativeTickRate;
@@ -65,6 +99,7 @@ namespace Tarsiege.Networking
         /// </summary>
         ClientTickEstimator _tickEstimator;
         LoadDriver _loadDriver;
+        bool _loadProfileActiveRecorded;
         readonly LoadDriverCadence _loadCadence = new LoadDriverCadence();
 
         bool _tickSubscribed;
@@ -125,6 +160,9 @@ byte _syntheticPhase;
         byte _syntheticWeaponSlot;
 
 
+        public bool HasRemoteBaselineWriter =>
+            _remoteSnapshotPresenter != null && _remoteSnapshotPresenter.IsSeeded;
+
         public ushort LastSentCommandSequence => _nextCommandSequence;
         public ushort LastServerCommandSequence => _lastServerCommandSequence;
 
@@ -139,47 +177,19 @@ public byte ServerScenarioPhase { get; private set; }
             new NetworkVariable<double>(-1d, NetworkVariableReadPermission.Everyone,
                                         NetworkVariableWritePermission.Server);
 
-        /// <summary>
-        /// DEMO SCAFFOLDING — superseded by D-6's baseline/state channel; delete with it
-        /// (that deletion is its own version bump, already scheduled).
-        ///
-        /// <para>The player's CURRENT health, server-write / everyone-read. It exists for
-        /// one reason: without it the server could revive a dead player and the owner would
-        /// never find out, so a networked death was permanent (measured 2026-08-05). It is a
-        /// PRESENTATION FEED per §C6 — the client displays the server's answer and nothing
-        /// in the simulation may read it.</para>
-        ///
-        /// <para>Scope is deliberately one float. <c>maxHealth</c> is NOT replicated (it is
-        /// armor content both peers already agree on through the content manifest), which
-        /// leaves one accepted residual: an armor change mid-life can briefly scale the
-        /// displayed fraction against a stale maximum. Energy is excluded entirely.</para>
-        /// </summary>
-        readonly NetworkVariable<float> _replicatedHealth =
-            new NetworkVariable<float>(0f, NetworkVariableReadPermission.Everyone,
-                                       NetworkVariableWritePermission.Server);
-NetworkTransform _netTransform;
 
-        static bool s_WarnedOwnerAuthority;
 
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        static void ResetStatics() => ResetSessionDiagnostics();
 
-        internal static void ResetSessionDiagnostics()
-        {
-            s_WarnedOwnerAuthority = false;
-        }
 
 void Awake()
         {
-            _netTransform = GetComponent<NetworkTransform>();
             _avatar = GetComponent<PlayerAvatar>();
             _input = GetComponent<PlayerInputRelay>();
             _motor = GetComponent<PlayerMotor>();
             _weapons = GetComponent<WeaponController>();
             _packs = GetComponent<PackController>();
             _interaction = GetComponent<InteractionProbe>();
-            _cameraMode = GetComponent<CameraModeController>();
-            _cameraDirector = GetComponentInChildren<CameraDirector>(true);
+            _presentationGate = GetComponent<INetworkOwnerPresentationGate>();
 
             // The same prefab remains valid for the offline sandbox. The immutable launch
             // role is available before NetworkManager starts listening, so it is the
@@ -194,6 +204,16 @@ void Awake()
         public override void OnNetworkSpawn()
         {
             base.OnNetworkSpawn();
+            if (IsServer)
+            {
+                _baselineGeneration = unchecked(_baselineGeneration + 1U);
+                if (_baselineGeneration == 0U) _baselineGeneration = 1U;
+            }
+            for (int i = 0; i < _baselineObservers.Length; i++)
+            {
+                _baselineObservers[i] ??= new BaselineObserverSlot();
+                _baselineObservers[i].Clear();
+            }
             _trace = FindAnyObjectByType<NetworkTraceRecorder>();
 
             // STOPGAP TEAM ASSIGNMENT — deliberately the smallest thing that works.
@@ -236,31 +256,13 @@ void Awake()
             OwnerPredictionController predictionPath =
                 SandboxSimulationSessionInstaller.PredictionController;
             bool predictsOwnMovement = ownsPresentation && !IsServer && predictionPath != null;
-            bool boundPrediction = false;
 
-            // PHASE 1: movement is OWNER-authoritative (NetworkTransform.AuthorityMode =
-            // Owner). If the server also advanced the motor it would drive
-            // CharacterController.Move against a transform the interpolator is writing,
-            // and the two would fight every frame. Phase 2 flips this back to
-            // simulatesGameplay when the server takes the motor.
-            bool ownerAuthoritativeMovement =
-                _netTransform != null && !_netTransform.IsServerAuthoritative();
-
-
-// D-3b row 4b: `|| predictsOwnMovement` is THE OWNER MOTOR RE-ENABLE. Under the shipping
-            // server-authoritative NetworkTransform this expression evaluated to IsServer, so an
-            // owning client's motor was switched OFF and its avatar was moved entirely by the
-            // interpolator — server-authoritative movement with a full RTT of input latency,
-            // which is the momentum regression D-3 exists to end. The motor comes back on for
-            // the predicting owner and for nobody else; every remote proxy still interpolates.
-bool simulatesMovement =
-                (ownerAuthoritativeMovement ? ownsPresentation : simulatesGameplay) ||
-                predictsOwnMovement;
+            // The authority simulates every avatar; a pure client simulates only its bound
+            // predicting owner. Remote transforms are written solely by D-6 snapshots.
+bool simulatesMovement = simulatesGameplay || predictsOwnMovement;
 
             if (_input != null) _input.enabled = ownsPresentation;
             if (_interaction != null) _interaction.enabled = ownsPresentation;
-            if (_cameraMode != null) _cameraMode.enabled = ownsPresentation;
-            if (_cameraDirector != null) _cameraDirector.enabled = ownsPresentation;
 
             // The server retains simulation components. A pure observing client does
             // not advance another player's motor, weapons, or pack state locally.
@@ -293,31 +295,14 @@ if (_motor != null) _motor.enabled = simulatesMovement;
             if (IsServer && _avatar != null) _avatar.ApplyLoadout(NetworkSpawnLoadout());
 
             if (IsServer && _avatar != null && _avatar.health != null)
-            {
                 _avatar.health.Died += OnServerAvatarDied;
-                // Seed before subscribing to Changed so a client joining later reads the
-                // CURRENT value rather than the constructor's zero — a late joiner seeing a
-                // full-health player who is actually nearly dead is the same class of lie
-                // this variable exists to end.
-                _replicatedHealth.Value = _avatar.health.Current;
-                _avatar.health.Changed += OnServerHealthChanged;
-            }
-            if (!IsServer)
-                _replicatedHealth.OnValueChanged += OnReplicatedHealthChanged;
 if (_weapons != null) _weapons.enabled = simulatesGameplay;
             if (_packs != null) _packs.enabled = simulatesGameplay;
 
             SetOwnerPresentation(ownsPresentation);
 
-            // R24: the owning client MIRRORS the server's kit so the HUD, viewmodel and
-            // armour tuning stop lying. See MirrorServerLoadoutForPresentation.
-            if (ownsPresentation && _avatar != null) MirrorServerLoadoutForPresentation();
-
-            // Placement must happen on whichever side owns the transform, or it does not
-            // replicate and the player snaps straight back. Under the default
-            // server-authoritative setup that is the server; if the prefab is flipped to
-            // owner authority for a bring-up session, it is the owner.
-            bool placesSelf = ownerAuthoritativeMovement ? ownsPresentation : IsServer;
+            // Initial placement is authoritative and enters the next full baseline.
+            bool placesSelf = IsServer;
             if (placesSelf && SpawnPoints.TryPick(_avatar != null ? _avatar.team : Team.Alpha,
                                                  out Vector3 pos, out Quaternion rot))
             {
@@ -352,13 +337,9 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
 
                 // D-3b row 4b — THE LIVE LOOP CLOSES HERE, and the three calls are one act.
                 //
-                // RegisterPredictedOwner hands the owner's motor to the movement substeps (and
-                // so sets DrivenExternally, without which the controller's replay bracket
-                // THROWS); BindOwner gives the controller the avatar and the client-local
-                // policy; the suppression below removes the second writer the first two create.
-                // Any one of them alone is the strictly-worse free-running state the M4
-                // hand-back names — a motor with no correction path, a controller with no
-                // owner, or a predicted transform an interpolator overwrites every frame.
+                // RegisterPredictedOwner hands the owner's motor to the movement substeps
+                // (and sets DrivenExternally); BindOwner gives the controller the avatar and
+                // client-local policy. D-6 owns the only remote transform writer.
                 //
                 // The thresholds are the COMPOSITION's, not this component's, for the reason
                 // CorrectionThresholds ships no default: see
@@ -372,14 +353,12 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
                         _avatar,
                         SandboxSimulationSessionInstaller.ProvisionalOwnerCorrectionThresholds,
                         SandboxSimulationSessionInstaller.ProvisionalBranchDisagreementGraceTicks);
-                    boundPrediction = true;
                 }
             }
 
             // Keyed on the BIND having happened, not on the intent to bind: the block above can
             // be skipped entirely (no bound host), and suppressing the interpolator for an owner
             // that is not predicting would leave an avatar with no writer at all.
-            ApplyPredictedOwnerTransformSuppression(boundPrediction);
 
             // D-3b M4 — THE SERVER SEND SIDE's per-owner registration.
             //
@@ -394,8 +373,10 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
             // and the block above is a throw.
             if (IsServer)
                 SandboxSimulationSessionInstaller.CorrectionSender?.Register(this);
-
-            WarnIfOwnerAuthoritativeMovement(ownerAuthoritativeMovement);
+            if (IsServer)
+                SandboxSimulationSessionInstaller.BaselineSender?.Register(this);
+            else
+                SandboxSimulationSessionInstaller.BaselineApplier?.Register(this);
         }
 
         /// <summary>
@@ -1241,21 +1222,13 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
         /// is answered by there being nothing to authorise.</para>
         /// </summary>
         /// <summary>Server: publish the authoritative value. Write side of the NV.</summary>
-        void OnServerHealthChanged(float current, float max)
-        {
-            if (!IsServer || !IsSpawned) return;
-            _replicatedHealth.Value = current;
-        }
+
 
         /// <summary>
         /// Client: display the server's answer. Gated on <c>!IsServer</c> so a host — which
         /// is both — never feeds its own authoritative Health back into itself.
         /// </summary>
-        void OnReplicatedHealthChanged(float previous, float current)
-        {
-            if (IsServer || _avatar == null || _avatar.health == null) return;
-            _avatar.health.ApplyReplicated(current);
-        }
+
 
         void OnServerAvatarDied(Health victim, DamageInfo info)
         {
@@ -1309,67 +1282,8 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
         /// loadout is a wire message that does not exist yet; until it does everyone spawns
         /// with the same known kit and the authority is unambiguous.</para>
         ///
-        /// <para>THE R24 RESIDUAL IS CLOSED AT D-1. It read: "the owning CLIENT's replica still
-        /// has an empty <c>WeaponController</c> … the client's HUD and viewmodel have nothing to
-        /// show." <see cref="MirrorServerLoadoutForPresentation"/> filled the slot list, and D-1
-        /// removed the one-slot truncation that made the list unswitchable, so the owner now has
-        /// the full kit locally and its switch intent reaches the server. What remains open is a
-        /// DIFFERENT claim, and it is D-6's: the client learns what it ASKED FOR, not what the
-        /// server GRANTED.</para>
         /// </summary>
-        static Loadout NetworkSpawnLoadout() => new Loadout();
-
-        /// <summary>
-        /// R24 SCAFFOLDING — HALF SPENT AT D-1, WITH THE REMAINING TRIGGER NARROWED. The owning
-        /// client applies the server's kit locally for PRESENTATION ONLY. It is correct for
-        /// exactly one reason: <see cref="NetworkSpawnLoadout"/> is a CONSTANT, so both ends
-        /// derive the same kit from the same code with nothing on the wire. **The moment LOADOUT
-        /// SELECTION rides the wire, this method and its call site are deleted in that same
-        /// change** — a mirror of a value that can differ per player is a lie that looks like a
-        /// feature.
-        ///
-        /// <para>THE TRIGGER WAS A DISJUNCTION AND IS NOW NOT. It read "the moment loadout
-        /// selection OR WEAPON-SWITCH INTENT rides the wire". Weapon-switch intent rode the wire
-        /// at D-1, and it falsified exactly ONE clause of this method: the one-slot truncation.
-        /// It falsified NOTHING ELSE, because a switch is a choice among an ALREADY-FIXED KIT —
-        /// <c>SelectSlot</c> and <c>Cycle</c> only index the slot list, and only <c>SetLoadout</c>
-        /// (reached solely through <c>PlayerAvatar.ApplyLoadout</c>) can change kit MEMBERSHIP,
-        /// which no networked path calls. So the truncation died at D-1 and the derivation did
-        /// not, and the surviving trigger names the one event that can still falsify it. Ruling:
-        /// R26, <c>docs/proposed/phase-d-pre/CHARTER.md</c>.</para>
-        ///
-        /// <para>WHAT IT STILL MIRRORS:</para>
-        /// <list type="bullet">
-        /// <item><b>Armour — the real bug.</b> Without it the client predicts movement with the
-        /// prefab's default tuning while the server steps Medium: a live divergence in the one
-        /// system the whole project exists for.</item>
-        /// <item><b>The FULL kit, no longer truncated.</b> D-1 removed
-        /// <c>RemoveRange(1, ...)</c>. With switch intent on the wire the owner asks for slot 2
-        /// of a list a truncation had cut to one entry, so the truncation stopped being merely
-        /// redundant and became WRONG. The active slot is now driven by the owner's own intent
-        /// stream — the same absolute slot it stamps into every command — instead of by removing
-        /// the choice.</item>
-        /// <item><b>refill: false.</b> No health or energy write — those are replicated, and a
-        /// local refill would fight <c>ApplyReplicated</c>. Ammo is never restocked locally
-        /// because a locally simulated magazine drifts from the server's within one clip.</item>
-        /// <item><b>The client's WeaponController stays DISABLED</b> (<c>_weapons.enabled =
-        /// simulatesGameplay</c>). No second firing simulation exists — this fills the slot list
-        /// the HUD and viewmodel read, and <c>SelectSlot</c> on a disabled controller is a list
-        /// index, not a simulation.</item>
-        /// </list>
-        ///
-        /// <para>THE GAP THIS CANNOT CLOSE, NAMED RATHER THAN LEFT TO BE REDISCOVERED: the client
-        /// learns what it ASKED FOR, not what the server GRANTED. A switch refused for ammo,
-        /// death or reload state has no return path until authoritative weapon state reaches the
-        /// client — which is the baseline/state channel, i.e. <b>D-6</b>.
-        /// <c>WeaponControllerState</c> already has a codec; carrying it is that bundle's.</para>
-        /// </summary>
-        void MirrorServerLoadoutForPresentation()
-        {
-            _avatar.ApplyLoadout(NetworkSpawnLoadout().Clone(), refill: false);
-        }
-
-        void OnAuthoritativeWeaponFired(WeaponDefinition definition)
+        static Loadout NetworkSpawnLoadout() => new Loadout();void OnAuthoritativeWeaponFired(WeaponDefinition definition)
         {
             if (!IsServer) return;
             _trace?.RecordEvidence("b1_shot_fired",
@@ -1585,51 +1499,447 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
         }
 
 
-
-
-
-
-
-
-
-        /// <summary>
-        /// D-3b row 4b, ruling OQ-B3 — applies <see cref="PredictedOwnerTransformPolicy"/>, and
-        /// applies it rather than restating it.
-        ///
-        /// <para><b>The RULE lives in its own file and this is only the application of it.</b>
-        /// The rule is a total function over four booleans and must be asserted over its whole
-        /// truth table; naming this <c>NetworkBehaviour</c> to do that would require
-        /// <c>Unity.Netcode.Runtime</c> in the test assemblies, which declare
-        /// <c>overrideReferences: true</c> and do not carry it (CS0012). Moving the rule to a
-        /// plain static type in this same folder and assembly is the fix
-        /// <c>Assets/Tests/CLAUDE.md</c> prefers — no asmdef reference is added, and asmdef
-        /// references are a serial-only surface.</para>
-        ///
-        /// <para>The component is RE-ENABLED rather than left suppressed when prediction is off,
-        /// because a <c>NetworkObject</c> is RECYCLED across a respawn and a stale suppression
-        /// would leave a proxy that never moves again.</para>
-        /// </summary>
-        void ApplyPredictedOwnerTransformSuppression(bool predictsOwnMovement)
+[Rpc(SendTo.SpecifiedInParams, Delivery = RpcDelivery.Reliable)]
+        void BaselineFullRpc(BaselineFullMessage message, RpcParams rpcParams = default)
         {
-            if (_netTransform == null) return;
-            _netTransform.enabled = !PredictedOwnerTransformPolicy.Suppresses(
-                IsOwner, IsClient, IsServer, predictsOwnMovement);
+            if (message.DecodeCode != SimDiagnosticCode.None)
+            {
+                RecordBaselineStageTrace(false, true, 0U, message.DecodeCode);
+                return;
+            }
+
+            EntityBaselineStageResult result =
+                SandboxSimulationSessionInstaller.BaselineApplier != null
+                    ? SandboxSimulationSessionInstaller.BaselineApplier.StageFull(
+                        this, message.Baseline)
+                    : EntityBaselineStageResult.Reject(SimDiagnosticCode.BaselineInvalid);
+            RecordBaselineStageTrace(
+                result.Accepted, true, message.Baseline.AuthoritativeTick, result.Code);
         }
 
-        /// <summary>
-        /// PHASE 1 ONLY. Delete together with the owner-authoritative NetworkTransform when
-        /// Phase 2 lands. Loud and permanent on purpose: owner authority over position is
-        /// acceptable while there is no combat, and unacceptable the moment there is.
-        /// </summary>
-        void WarnIfOwnerAuthoritativeMovement(bool ownerAuthoritative)
+[Rpc(SendTo.SpecifiedInParams, Delivery = RpcDelivery.Unreliable)]
+        void StateDeltaRpc(StateDeltaMessage message, RpcParams rpcParams = default)
         {
-            if (s_WarnedOwnerAuthority || !IsServer || !ownerAuthoritative) return;
-            s_WarnedOwnerAuthority = true;
-            Debug.LogWarning("[NetworkPlayerOwnership] SCAFFOLDING: player movement is OWNER-"
-                + "authoritative — clients are trusted with their own position. This violates "
-                + "docs/MULTIPLAYER_DESIGN.md §C15.2 (commands carry input, never displacement) "
-                + "and must be replaced by server-authoritative simulation with owner prediction "
-                + "before any combat networking ships.", this);
+            if (message.DecodeCode != SimDiagnosticCode.None)
+            {
+                RecordBaselineStageTrace(false, false, 0U, message.DecodeCode);
+                return;
+            }
+
+            EntityBaselineStageResult result =
+                SandboxSimulationSessionInstaller.BaselineApplier != null
+                    ? SandboxSimulationSessionInstaller.BaselineApplier.StageDelta(
+                        this, message.Delta, LatestAllowedBaselineTick())
+                    : EntityBaselineStageResult.Reject(SimDiagnosticCode.BaselineInvalid);
+            RecordBaselineStageTrace(
+                result.Accepted, false, message.Delta.AuthoritativeTick, result.Code);
+        }
+
+[Rpc(SendTo.Server, Delivery = RpcDelivery.Reliable)]
+        void BaselineControlRpc(
+            BaselineControlMessage message,
+            RpcParams rpcParams = default)
+        {
+            if (!IsServer || message.DecodeCode != SimDiagnosticCode.None) return;
+            BaselineSnapshotSendSystem sender =
+                SandboxSimulationSessionInstaller.BaselineSender;
+            BaselineRecoveryResult result = sender != null
+                ? sender.HandleControl(
+                    this,
+                    rpcParams.Receive.SenderClientId,
+                    message.Control,
+                    ServerSimTick())
+                : BaselineRecoveryResult.Reject(SimDiagnosticCode.BaselineInvalid);
+            if (!result.Accepted)
+            {
+                _trace?.RecordEvidence(
+                    "baseline_rejected",
+                    ("full", true),
+                    ("tick", message.Control.BaselineTick),
+                    ("reason", SimDiagnosticCodes.ToRegisteredCode(result.Code)));
+            }
+        }
+
+void RecordBaselineStageTrace(
+            bool accepted,
+            bool full,
+            uint tick,
+            SimDiagnosticCode code)
+        {
+            if (accepted)
+            {
+                _trace?.RecordEvidence(
+                    "baseline_received",
+                    ("full", full),
+                    ("tick", tick));
+                return;
+            }
+
+            _trace?.RecordEvidence(
+                "baseline_rejected",
+                ("full", full),
+                ("tick", tick),
+                ("reason", SimDiagnosticCodes.ToRegisteredCode(code)));
+        }
+
+
+        internal EntityId BaselineEntityId => new EntityId(NetworkObjectId);
+        internal uint BaselineGeneration => _baselineGeneration;
+        internal PlayerAvatar BaselineAvatar => _avatar;
+        internal bool BaselineIsPredictingOwner =>
+            IsOwner && IsClient && !IsServer;
+
+        public bool IsBaselineVisibleTo(ulong clientId) =>
+            IsServer && IsSpawned && NetworkObject != null &&
+            NetworkObject.IsNetworkVisibleTo(clientId);
+
+public bool HasAcknowledgedCurrentBaseline(ulong clientId)
+        {
+            for (int i = 0; i < _baselineObservers.Length; i++)
+            {
+                BaselineObserverSlot slot = _baselineObservers[i];
+                if (slot == null || !slot.Occupied || slot.ClientId != clientId)
+                    continue;
+                return IsCurrentBaselineAcknowledgement(
+                    slot.LastComponents != null,
+                    slot.HasAcknowledgedBaseline,
+                    slot.BaselineTick,
+                    slot.AcknowledgedBaselineTick);
+            }
+            return false;
+        }
+
+public static bool IsCurrentBaselineAcknowledgement(
+            bool fullBaselineWasSent,
+            bool acknowledgementWasReceived,
+            uint baselineTick,
+            uint acknowledgedBaselineTick)
+        {
+            return fullBaselineWasSent &&
+                   acknowledgementWasReceived &&
+                   acknowledgedBaselineTick == baselineTick;
+        }
+
+
+
+        internal void ResetPredictionForBaseline()
+        {
+            OwnerPredictionController controller =
+                SandboxSimulationSessionInstaller.PredictionController;
+            if (controller == null || !controller.IsBoundTo(_avatar))
+                throw new System.InvalidOperationException(
+                    "A full owner baseline arrived without the bound prediction path.");
+            controller.ResetForAuthoritativeBaseline();
+        }
+
+        internal void PublishRemoteBaselineSample(
+            uint tick,
+            SimVec3 position,
+            float headingDegrees)
+        {
+            if (BaselineIsPredictingOwner || IsServer) return;
+            if (_remoteSnapshotPresenter == null)
+            {
+                _remoteSnapshotPresenter =
+                    GetComponent<RemoteSnapshotPresenter>() ??
+                    gameObject.AddComponent<RemoteSnapshotPresenter>();
+            }
+
+            RemoteSnapshotInsertResult result =
+                _remoteSnapshotPresenter.Publish(tick, position, headingDegrees);
+            if (!result.Accepted)
+                throw new System.InvalidOperationException(
+                    "A validated remote baseline sample was refused by its buffer.");
+        }
+
+internal void RecordBaselineApplied(uint tick, bool full)
+        {
+            _trace?.RecordEvidence(
+                "baseline_applied",
+                ("entity", NetworkObjectId),
+                ("full", full),
+                ("owner", BaselineIsPredictingOwner),
+                ("remote_writer", !BaselineIsPredictingOwner &&
+                    _remoteSnapshotPresenter != null),
+                ("tick", tick));
+        }
+
+
+        internal void SendBaselineControl(
+            BaselineControlOperation operation,
+            uint generation,
+            uint baselineTick)
+        {
+            if (!IsClient || IsServer || !IsSpawned) return;
+            BaselineControlRpc(new BaselineControlMessage
+            {
+                Control = new BaselineControl
+                {
+                    Operation = operation,
+                    EntityId = NetworkObjectId,
+                    Generation = generation,
+                    BaselineTick = baselineTick
+                }
+            });
+        }
+
+        internal void PublishBaselineSnapshotTick(uint authoritativeTick)
+        {
+            if (!IsServer || !IsSpawned || NetworkObject == null) return;
+            NetworkManager manager = NetworkManager;
+            if (manager == null) return;
+
+            int observerCount = 0;
+            var observers = NetworkObject.GetObservers();
+            while (observers.MoveNext())
+            {
+                ulong clientId = observers.Current;
+                if (clientId == manager.LocalClientId) continue;
+                if (observerCount >= _baselineObserverScratch.Length)
+                    throw new System.InvalidOperationException(
+                        "The baseline observer scratch table is full.");
+                _baselineObserverScratch[observerCount++] = clientId;
+                BaselineObserverSlot slot = GetOrCreateBaselineObserver(clientId);
+                slot.LastSeenTick = authoritativeTick;
+            }
+
+            for (int i = 0; i < _baselineObservers.Length; i++)
+            {
+                BaselineObserverSlot slot = _baselineObservers[i];
+                if (slot.Occupied && slot.LastSeenTick != authoritativeTick)
+                    slot.Clear();
+            }
+            if (observerCount == 0) return;
+
+            _baselineAdapters ??= AvatarStateAdapterSet.Build(gameObject);
+            byte[][] components = _baselineAdapters.Registry.CaptureAll();
+            if (!TryCaptureBaselineConfiguration(
+                    out uint armourId, out uint[] weaponIds, out ulong configSignature))
+                throw new System.InvalidOperationException(
+                    "The authoritative avatar has no canonical baseline configuration.");
+
+            float heading = Mathf.Repeat(_avatar.YawDegrees, 360f);
+            for (int i = 0; i < observerCount; i++)
+            {
+                ulong clientId = _baselineObserverScratch[i];
+                BaselineObserverSlot slot = GetOrCreateBaselineObserver(clientId);
+                bool full = slot.ForceFull || slot.LastComponents == null ||
+                            slot.ConfigSignature != configSignature;
+                if (full)
+                {
+                    AvatarBaselineFull baseline = BuildFullBaseline(
+                        authoritativeTick, armourId, weaponIds, components, heading);
+                    slot.HasAcknowledgedBaseline = false;
+                    BaselineFullRpc(
+                        new BaselineFullMessage { Baseline = baseline },
+                        RpcTarget.Single(clientId, RpcTargetUse.Temp));
+                    _trace?.RecordEvidence(
+                        "baseline_full_sent",
+                        ("cid", clientId),
+                        ("entity", NetworkObjectId),
+                        ("full", true),
+                        ("tick", authoritativeTick));
+                    slot.BaselineTick = authoritativeTick;
+                    slot.ConfigSignature = configSignature;
+                    slot.ForceFull = false;
+                    slot.LastComponents = components;
+                    slot.LastHeading = heading;
+                    continue;
+                }
+
+                byte mask = ChangedComponentMask(slot.LastComponents, components);
+                if (!Mathf.Approximately(slot.LastHeading, heading)) mask |= 1;
+                if (mask == 0) continue;
+
+                AvatarStateDelta delta = BuildDelta(
+                    authoritativeTick,
+                    slot.BaselineTick,
+                    components,
+                    mask,
+                    heading);
+                StateDeltaRpc(
+                    new StateDeltaMessage { Delta = delta },
+                    RpcTarget.Single(clientId, RpcTargetUse.Temp));
+                slot.LastComponents = components;
+                slot.LastHeading = heading;
+            }
+        }
+
+        internal void RequestFullBaseline(ulong clientId)
+        {
+            for (int i = 0; i < _baselineObservers.Length; i++)
+            {
+                BaselineObserverSlot slot = _baselineObservers[i];
+                if (!slot.Occupied || slot.ClientId != clientId) continue;
+                slot.ForceFull = true;
+                slot.HasAcknowledgedBaseline = false;
+                return;
+            }
+        }
+
+        internal void AcknowledgeBaseline(
+            ulong clientId,
+            uint generation,
+            uint baselineTick)
+        {
+            for (int i = 0; i < _baselineObservers.Length; i++)
+            {
+                BaselineObserverSlot slot = _baselineObservers[i];
+                if (!slot.Occupied || slot.ClientId != clientId ||
+                    generation != _baselineGeneration ||
+                    baselineTick != slot.BaselineTick)
+                    continue;
+                slot.AcknowledgedBaselineTick = baselineTick;
+                slot.HasAcknowledgedBaseline = true;
+                return;
+            }
+        }
+
+        uint LatestAllowedBaselineTick()
+        {
+            NetworkManager manager = NetworkManager;
+            if (manager == null || manager.NetworkTickSystem == null)
+                return SimulationHostBootstrap.Instance != null
+                    ? SimulationHostBootstrap.Instance.CurrentSimTickLow32
+                    : 0U;
+            return unchecked((uint)manager.NetworkTickSystem.ServerTime.Tick);
+        }
+
+        AvatarBaselineFull BuildFullBaseline(
+            uint tick,
+            uint armourId,
+            uint[] weapons,
+            byte[][] components,
+            float heading)
+        {
+            return new AvatarBaselineFull
+            {
+                EntityId = NetworkObjectId,
+                AuthoritativeTick = tick,
+                Generation = _baselineGeneration,
+                LayoutFingerprint = _baselineAdapters.LayoutFingerprint,
+                ArmourManifestContentId = armourId,
+                WeaponCount = (byte)weapons.Length,
+                Weapon0 = weapons.Length > 0 ? weapons[0] : 0U,
+                Weapon1 = weapons.Length > 1 ? weapons[1] : 0U,
+                Weapon2 = weapons.Length > 2 ? weapons[2] : 0U,
+                Weapon3 = weapons.Length > 3 ? weapons[3] : 0U,
+                HeadingDegrees = heading,
+                ComponentMask = 0x7f,
+                ComponentPayloads = Flatten(components, 0x7f)
+            };
+        }
+
+        AvatarStateDelta BuildDelta(
+            uint tick,
+            uint baselineTick,
+            byte[][] components,
+            byte mask,
+            float heading)
+        {
+            byte[] payload = Flatten(components, mask);
+            return new AvatarStateDelta
+            {
+                EntityId = NetworkObjectId,
+                AuthoritativeTick = tick,
+                Generation = _baselineGeneration,
+                BaselineTick = baselineTick,
+                LayoutFingerprint = _baselineAdapters.LayoutFingerprint,
+                HeadingDegrees = heading,
+                ComponentMask = mask,
+                PayloadLength = (ushort)payload.Length,
+                ComponentPayloads = payload
+            };
+        }
+
+        bool TryCaptureBaselineConfiguration(
+            out uint armourId,
+            out uint[] weaponIds,
+            out ulong signature)
+        {
+            armourId = 0U;
+            weaponIds = null;
+            signature = 0UL;
+            Loadout loadout = _avatar != null ? _avatar.CurrentLoadout : null;
+            if (loadout == null ||
+                !ContentManifestIds.Armor.TryGetValue(loadout.armor, out armourId) ||
+                _weapons == null || _weapons.Slots == null ||
+                _weapons.Slots.Count > 4)
+                return false;
+
+            weaponIds = new uint[_weapons.Slots.Count];
+            unchecked
+            {
+                signature = 1469598103934665603UL;
+                signature = (signature ^ armourId) * 1099511628211UL;
+                for (int i = 0; i < weaponIds.Length; i++)
+                {
+                    WeaponDefinition weapon = _weapons.Slots[i];
+                    if (weapon == null ||
+                        !WeaponTypeIds.TryFromLegacyWeaponId(
+                            weapon.weaponId, out StableContentId stable))
+                        return false;
+                    weaponIds[i] = stable.Value;
+                    signature = (signature ^ stable.Value) * 1099511628211UL;
+                }
+            }
+            return true;
+        }
+
+        BaselineObserverSlot GetOrCreateBaselineObserver(ulong clientId)
+        {
+            for (int i = 0; i < _baselineObservers.Length; i++)
+                if (_baselineObservers[i].Occupied &&
+                    _baselineObservers[i].ClientId == clientId)
+                    return _baselineObservers[i];
+
+            for (int i = 0; i < _baselineObservers.Length; i++)
+            {
+                if (_baselineObservers[i].Occupied) continue;
+                _baselineObservers[i].Occupied = true;
+                _baselineObservers[i].ClientId = clientId;
+                _baselineObservers[i].ForceFull = true;
+                return _baselineObservers[i];
+            }
+            throw new System.InvalidOperationException(
+                "The baseline observer table is full.");
+        }
+
+        static byte ChangedComponentMask(byte[][] previous, byte[][] current)
+        {
+            byte mask = 0;
+            for (int component = 0; component < current.Length; component++)
+            {
+                byte[] left = previous[component];
+                byte[] right = current[component];
+                if (left.Length != right.Length)
+                {
+                    mask |= (byte)(1 << component);
+                    continue;
+                }
+                for (int i = 0; i < right.Length; i++)
+                {
+                    if (left[i] == right[i]) continue;
+                    mask |= (byte)(1 << component);
+                    break;
+                }
+            }
+            return mask;
+        }
+
+        static byte[] Flatten(byte[][] components, byte mask)
+        {
+            int size = AvatarBaselineComponentLayout.SparsePayloadSize(mask);
+            var payload = new byte[size];
+            int offset = 0;
+            for (int component = 0; component < components.Length; component++)
+            {
+                if ((mask & (1 << component)) == 0) continue;
+                byte[] source = components[component];
+                System.Buffer.BlockCopy(source, 0, payload, offset, source.Length);
+                offset += source.Length;
+            }
+            return payload;
         }
 
         public override void OnNetworkDespawn()
@@ -1637,31 +1947,26 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
             UnsubscribeSendCadence();
             if (IsServer && _weapons != null) _weapons.Fired -= OnAuthoritativeWeaponFired;
             if (IsServer && _avatar != null && _avatar.health != null)
-            {
                 _avatar.health.Died -= OnServerAvatarDied;
-                _avatar.health.Changed -= OnServerHealthChanged;
-            }
-            if (!IsServer)
-                _replicatedHealth.OnValueChanged -= OnReplicatedHealthChanged;
             _serverRespawnPending = false;
             // D-3b M4. Unregistered unconditionally rather than under `IsServer`: the flags a
             // despawn observes are not guaranteed to be the ones the spawn registered under,
             // and an unregister that finds nothing is a no-op by contract. A source left behind
             // is a destroyed component the send system would call into every tick.
             SandboxSimulationSessionInstaller.CorrectionSender?.Unregister(this);
+            SandboxSimulationSessionInstaller.BaselineSender?.Unregister(this);
+            SandboxSimulationSessionInstaller.BaselineApplier?.Unregister(this);
 
             // D-3b row 4b — the mirror of the bind, and unconditional for the same reason the
             // unregister above is: the flags a despawn observes are not guaranteed to be the
             // ones the spawn bound under. ReleaseOwner on a controller that never held this
             // avatar is not a no-op, so it is gated on the avatar identity the controller
             // actually holds — otherwise a second player's despawn would unbind the first.
-            // The suppression is lifted in the same breath: a recycled NetworkObject that
-            // respawned as a remote proxy with a disabled NetworkTransform would never move.
+            // Release the one predicting owner binding, if this was that avatar.
             OwnerPredictionController predictionPath =
                 SandboxSimulationSessionInstaller.PredictionController;
             if (predictionPath != null && predictionPath.IsBoundTo(_avatar))
                 predictionPath.ReleaseOwner();
-            if (_netTransform != null) _netTransform.enabled = true;
 
             SimulationHostBootstrap bootstrap = SimulationHostBootstrap.Instance;
             if (bootstrap != null && bootstrap.IsSessionBound && _avatar != null)
@@ -1669,6 +1974,7 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
             if (IsServer && _avatar != null) _avatar.ClearExternalInput();
             ClearSyntheticCommand();
             _loadDriver = null;
+            _loadProfileActiveRecorded = false;
             LocalPlayerContext.Clear(_avatar);
             SetOwnerPresentation(false);
             base.OnNetworkDespawn();
@@ -1677,35 +1983,7 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
 
         void SetOwnerPresentation(bool enabled)
         {
-            // The player rig carries no Camera and no AudioListener — those live on the
-            // scene's MainCamera (SceneForge). So the two loops below are near no-ops, and
-            // the REAL contention is the Cinemachine vcams: PrefabForge gives every player
-            // rig an FpsCamera at Priority 20, and a remote player's would steal the single
-            // scene CinemachineBrain out from under the local one.
-            foreach (Unity.Cinemachine.CinemachineCamera vcam in
-                     GetComponentsInChildren<Unity.Cinemachine.CinemachineCamera>(true))
-                vcam.enabled = enabled;
-
-            foreach (Camera playerCamera in GetComponentsInChildren<Camera>(true))
-                playerCamera.enabled = enabled;
-
-            foreach (AudioListener listener in GetComponentsInChildren<AudioListener>(true))
-                listener.enabled = enabled;
-
-            Transform firstPersonRig = FindDeep(transform, "FirstPersonRig") ??
-                                       FindDeep(transform, "TerraformerArms_1P");
-            if (!enabled && firstPersonRig != null)
-            {
-                foreach (Renderer renderer in firstPersonRig.GetComponentsInChildren<Renderer>(true))
-                    renderer.enabled = false;
-            }
-        }
-
-        static Transform FindDeep(Transform root, string objectName)
-        {
-            foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
-                if (child.name == objectName) return child;
-            return null;
+            _presentationGate?.SetOwnerPresentation(enabled);
         }
 
         void ConfigureLoadDriver()
@@ -1724,11 +2002,24 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
                 throw new System.InvalidOperationException(
                     "The E4 load driver requires a standalone client role.");
 
+            if (_trace == null)
+                throw new System.InvalidOperationException(
+                    "The E4 load driver requires a NetworkTraceRecorder for its profile echo.");
+            if (_loadProfileActiveRecorded)
+                throw new System.InvalidOperationException(
+                    "The E4 load profile was configured more than once in one network spawn.");
+
             _loadDriver = new LoadDriver(
-                new LoadProfile(), config.Seed, _nextCommandSequence);
+                LoadProfile.ForProfile(config.Profile), config.Seed, _nextCommandSequence);
             _loadCadence.Reset();
             _syntheticClientIndex = config.ClientIndex;
             _syntheticPhase = 0;
+            _trace.RecordEvidence("load_profile_active",
+                ("profile", config.Profile),
+                ("condition", config.Condition),
+                ("client_index", config.ClientIndex),
+                ("seed", config.Seed));
+            _loadProfileActiveRecorded = true;
         }
 
         /// <summary>

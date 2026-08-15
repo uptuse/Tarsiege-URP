@@ -65,6 +65,7 @@ namespace Tarsiege.Tests
                 yield return SceneManager.UnloadSceneAsync(sandbox);
             }
             yield return null;
+            GameBootstrap.HoldForMenu = false;
 
             Assert.That(SimulationHost.IsBoundInProcess, Is.False,
                 "this fixture left a serial SimulationHost bound in the process");
@@ -83,13 +84,25 @@ namespace Tarsiege.Tests
         [UnityTest]
         public IEnumerator MenuPlayDeathRespawnReturnReplay()
         {
-            var load = SceneManager.LoadSceneAsync("TarsiegeSandbox");
-            if (load == null)
-            {
-                Assert.Inconclusive("TarsiegeSandbox is not in the build settings.");
-                yield break;
-            }
-            while (!load.isDone) yield return null;
+            // MenuScreen intentionally does not hold batch-mode processes at its menu. A
+            // fresh-process CLI test run is batch mode, while an MCP/in-editor run is not,
+            // so relying on the runtime default makes this fixture test two different boot
+            // paths. Load synchronously so the fixture can set the gate before Start and
+            // open the menu after Awake but before GameBootstrap's first Update.
+            GameBootstrap.HoldForMenu = true;
+            SceneManager.LoadScene("TarsiegeSandbox", LoadSceneMode.Single);
+            yield return null;
+
+            // Scene activation happens at the frame boundary above. A CLI batch runner has
+            // already exercised the runtime's deliberate auto-play path, so normalize back to
+            // the front end this fixture owns before asserting its loop.
+            GameBootstrap sceneBootstrap = Object.FindAnyObjectByType<GameBootstrap>();
+            if (sceneBootstrap != null) sceneBootstrap.enabled = false;
+            PlayerAvatar batchAvatar = LocalPlayerContext.Avatar;
+            (sceneBootstrap?.SpawnHandler as RespawnManager)?.DespawnLocalAvatar();
+            if (batchAvatar != null) Object.DestroyImmediate(batchAvatar.gameObject);
+            MatchDirector.Instance?.AbandonMatch();
+            Object.FindAnyObjectByType<MenuScreen>()?.Open();
             yield return null;   // let Awakes and the boot gate settle
 
             // Determinism: this test exercises the loop, not the opposition. The
@@ -111,6 +124,11 @@ namespace Tarsiege.Tests
             yield return null;
             var firstLife = LocalPlayerContext.Avatar;
             Assert.That(firstLife, Is.Not.Null, "PLAY must spawn the local avatar.");
+
+            var menuDocument = menu.GetComponent<UnityEngine.UIElements.UIDocument>();
+            Assert.That(menuDocument, Is.Not.Null);
+            Assert.That(menuDocument.rootVisualElement.childCount, Is.Zero,
+                "PLAY must remove the live menu visual tree, not only release its state bit.");
 
             float t = 0f;
             while ((MatchDirector.Instance == null ||
@@ -178,6 +196,18 @@ namespace Tarsiege.Tests
                 "Replay must start a fresh raid.");
             Assert.That(MatchDirector.Instance.Core.Elapsed, Is.LessThan(5f),
                 "The fresh raid must begin from a reset clock.");
+
+            // OnDisable is the other lifecycle edge that used to clear only the state bit
+            // and leave the UIDocument's live tree covering the running world.
+            menu.Open();
+            yield return null;
+            Assert.That(menuDocument.rootVisualElement.childCount, Is.GreaterThan(0));
+            menu.enabled = false;
+            yield return null;
+            Assert.That(menu.IsOpen, Is.False);
+            Assert.That(menuDocument.rootVisualElement.childCount, Is.Zero,
+                "Disabling MenuScreen must remove every visual from its owned UIDocument.");
+            menu.enabled = true;
         }
     }
 }

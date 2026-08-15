@@ -1,0 +1,24 @@
+{
+  "gate_id": "chaos.registry",
+  "runner": "Unity MCP run_tests",
+  "unity_instance": "Tarsiege-URP@47449e40",
+  "job_id": "8040263a46344f0d9a430220dae74e03",
+  "mode": "EditMode",
+  "started_unix_ms": 1786739093270,
+  "finished_unix_ms": 1786739103087,
+  "summary": {
+    "total": 1,
+    "passed": 1,
+    "failed": 0,
+    "skipped": 0,
+    "duration_seconds": 2.1988977,
+    "result_state": "Passed"
+  },
+  "tests": [
+    {
+      "full_name": "Tarsiege.Tests.Networking.RegistryOutageFallbackTests.RegistryOutagePreservesPersistedDirectConnectBookmark",
+      "state": "Passed",
+      "duration_seconds": 1.299686
+    }
+  ]
+}

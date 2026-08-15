@@ -1,0 +1,5 @@
+# Every direct dependency in Packages/manifest.json must match exactly one rule.
+# Prefix rules end in '*'; exact rules take precedence.
+package	owner	license_family	record
+com.coplaydev.unity-mcp	Coplay	upstream-license	package_metadata
+com.unity.*	Unity Technologies	Unity terms	THIRD_PARTY.md

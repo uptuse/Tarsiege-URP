@@ -1,6 +1,7 @@
 using System;
 using UnityEngine;
 
+using Tarsiege.Simulation;
 namespace Tarsiege
 {
     /// <summary>
@@ -9,8 +10,7 @@ namespace Tarsiege
     /// relays missile lock warnings to the pilot HUD.
     /// </summary>
     public class VehicleRoot : MonoBehaviour
-    {
-        public VehicleDefinition def; // forge-set
+    {        [SimField(SimFieldClass.SimConfig)] public VehicleDefinition def; // forge-set
 
         /// <summary>True for 1 s after a missile lock warning targeted this vehicle. VehicleHud reads this.</summary>
         [HideInInspector] public bool IncomingLock;

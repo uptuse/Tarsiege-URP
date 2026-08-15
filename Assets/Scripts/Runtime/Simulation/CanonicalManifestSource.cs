@@ -16,17 +16,19 @@ namespace Tarsiege
     /// payloads — so a protocol-table divergence still moves the hash, and the two id
     /// spaces cannot collide.
     ///
-    /// <para>The map/collider revision row (6101) is PRESENT as of step 2: it hashes
-    /// the forge-authored static collider id set and their quantized transforms from
-    /// the generated <c>MapColliderRevision.g.cs</c> table, and fails closed on an
-    /// empty, unsorted or unidentified table. Named residuals that keep this hash from being §C8-complete — it
-    /// still must not gate a live connection — are collider SHAPE/geometry (6101
-    /// pins which colliders exist, their class and where they are, not their mesh),
-    /// the dynamic in-mask colliders whose identity only exists at spawn (step 3),
-    /// and player-component serialized tuning outside ArmorDefinition (step 5).</para>
+    /// <para>The map/collider revision row (6101) uses payload schema 3. It hashes
+    /// permanent identity, world transform, every explicitly supported collider
+    /// shape and source-geometry digest, gameplay layer/overrides, activation/contact
+    /// properties, and physics-material identity/data from the generated
+    /// <c>MapColliderRevision.g.cs</c> table. It fails closed on an empty, unsorted,
+    /// unidentified, unsupported, or internally inconsistent table. Other D9
+    /// residuals still prevent connection gating: registered network prefabs,
+    /// player-component serialized tuning, and canonical initial population.</para>
     /// </summary>
     public static class CanonicalManifestSource
     {
+        public const ushort NetworkPrefabPayloadSchemaVersion = 1;
+        public const ushort MapColliderRevisionPayloadSchemaVersion = 3;
         public const ushort PayloadSchemaVersion = 1;
 
         const float MilliScale = 1000f;
@@ -89,8 +91,28 @@ namespace Tarsiege
             entries.Add(new SimulationContentEntry(
                 new StableContentId(ContentManifestIds.MapRevisionId),
                 SimulationContentKind.MapColliderRevision,
-                PayloadSchemaVersion,
+                MapColliderRevisionPayloadSchemaVersion,
                 EncodeMapColliderRevision(MapColliderRevision.Entries())));
+
+            NetworkPrefabRevisionEntry[] networkPrefabs = NetworkPrefabRevision.Entries();
+            if (networkPrefabs == null ||
+                networkPrefabs.Length != ContentManifestIds.NetworkPrefab.Count)
+                throw new InvalidOperationException(
+                    "Generated network-prefab rows do not match the registered inventory.");
+            for (int i = 0; i < networkPrefabs.Length; i++)
+            {
+                NetworkPrefabRevisionEntry prefab = networkPrefabs[i];
+                prefab.ValidateOrThrow();
+                if (i > 0 &&
+                    prefab.StableContentId <= networkPrefabs[i - 1].StableContentId)
+                    throw new InvalidOperationException(
+                        "Generated network-prefab rows are not strictly ID-ascending.");
+                entries.Add(new SimulationContentEntry(
+                    new StableContentId(prefab.StableContentId),
+                    SimulationContentKind.NetworkPrefab,
+                    NetworkPrefabPayloadSchemaVersion,
+                    EncodeNetworkPrefab(prefab)));
+            }
 
             // §C8 serializes in stable-ID order regardless of Resources enumeration.
             entries.Sort((left, right) => left.Id.Value.CompareTo(right.Id.Value));
@@ -355,17 +377,17 @@ namespace Tarsiege
         }
 
         /// <summary>
-        /// Manifest closure step 2 — row 6101, the map/collider revision.
+        /// D9 row 6101 schema 3 — canonical static collision plus initial population.
         ///
         /// <para>Encoding (tag 10, little-endian throughout, same
         /// <see cref="CanonicalWriter"/> as every other row):</para>
         /// <list type="number">
         /// <item>uint32 entry count</item>
-        /// <item>per entry, ASCENDING by stable collider id:
-        ///   uint32 stableColliderId; byte colliderClass (the numeric
-        ///   <see cref="SimColliderClass"/>); int32 x/y/z position in MILLIMETRES;
-        ///   int32 x/y/z/w rotation in MICRO-units of the sign-canonicalized unit
-        ///   quaternion; int32 x/y/z lossy scale in MILLIMETRES (i.e. milli-units).</item>
+        /// <item>per entry, ASCENDING by stable collider id: permanent identity/class;
+        /// gameplay layer, activation/contact and layer-override properties; an
+        /// explicitly tagged shape union; canonical mesh/terrain source-geometry
+        /// SHA-256 where applicable; physics-material GUID identity and simulation
+        /// values; then quantized world transform.</item>
         /// </list>
         /// <para>Position/scale use the same millimetre quantum as
         /// <c>SimulationEventPayloads</c>; rotation uses micro because a unit
@@ -373,12 +395,10 @@ namespace Tarsiege
         /// ~0.06° of slop — coarse enough to hide a real map edit. Quaternion sign is
         /// canonicalized (w &lt; 0 negates all four) because q and -q are the same
         /// rotation and must not produce two hashes.</para>
-        /// <para>DELIBERATELY EXCLUDED: the generated table's <c>SourceScene</c>
-        /// (string identity; the row id IS the identity) and collider shape/extent.
-        /// Shape is a named
-        /// residual — this row pins WHICH colliders exist, their class and where they
-        /// are, not their geometry; geometry closure needs a mesh digest and is not
-        /// part of step 2.</para>
+        /// <para>Mesh geometry is source vertices/topology/indices, never a cooked
+        /// PhysX blob. Terrain geometry is source heights/holes/size. Presentation
+        /// names, normals, UVs, and the generated table's <c>SourceScene</c> string
+        /// are deliberately excluded.</para>
         /// </summary>
         public static byte[] EncodeMapColliderRevision(
             IReadOnlyList<MapColliderRevisionEntry> entries)
@@ -394,21 +414,54 @@ namespace Tarsiege
             for (int i = 0; i < entries.Count; i++)
             {
                 MapColliderRevisionEntry entry = entries[i];
-                if (entry.StableColliderId == 0U)
-                    throw new InvalidOperationException(
-                        $"Map collider revision entry {i} has no stable collider id.");
+                entry.ValidateOrThrow();
                 if (i > 0 && entry.StableColliderId <= entries[i - 1].StableColliderId)
                     throw new InvalidOperationException(
                         "Map collider revision entries must be strictly ascending by " +
                         $"stable collider id; entry {i} is {entry.StableColliderId} " +
                         $"after {entries[i - 1].StableColliderId}.");
-                if (!Enum.IsDefined(typeof(SimColliderClass), entry.ColliderClass))
-                    throw new InvalidOperationException(
-                        $"Map collider {entry.StableColliderId} has invalid class " +
-                        $"{entry.ColliderClass}.");
 
                 writer.UInt(entry.StableColliderId);
                 writer.Byte(entry.ColliderClass);
+                writer.Int(entry.GameplayLayer);
+                writer.Bool(entry.GameObjectActiveInHierarchy);
+                writer.Bool(entry.ColliderEnabled);
+                writer.Bool(entry.IsTrigger);
+                writer.Bool(entry.ProvidesContacts);
+                writer.Bool(entry.HasModifiableContacts);
+                writer.Int(entry.ContactOffsetMicro);
+                writer.UInt(entry.IncludeLayers);
+                writer.UInt(entry.ExcludeLayers);
+                writer.Int(entry.LayerOverridePriority);
+
+                MapColliderShapeData shape = entry.Shape;
+                writer.Byte((byte)shape.Kind);
+                writer.Int(shape.CenterXMillimetres);
+                writer.Int(shape.CenterYMillimetres);
+                writer.Int(shape.CenterZMillimetres);
+                writer.Int(shape.SizeXMillimetres);
+                writer.Int(shape.SizeYMillimetres);
+                writer.Int(shape.SizeZMillimetres);
+                writer.Int(shape.RadiusMillimetres);
+                writer.Int(shape.HeightMillimetres);
+                writer.Byte(shape.CapsuleDirection);
+                writer.Bool(shape.Convex);
+                writer.Int(shape.CookingOptions);
+                writer.ULong(shape.GeometryDigest.A);
+                writer.ULong(shape.GeometryDigest.B);
+                writer.ULong(shape.GeometryDigest.C);
+                writer.ULong(shape.GeometryDigest.D);
+
+                MapPhysicsMaterialData material = entry.PhysicsMaterial;
+                writer.Bool(material.IsAssigned);
+                writer.ULong(material.IdentityA);
+                writer.ULong(material.IdentityB);
+                writer.Int(material.DynamicFrictionMicro);
+                writer.Int(material.StaticFrictionMicro);
+                writer.Int(material.BouncinessMicro);
+                writer.Byte(material.FrictionCombine);
+                writer.Byte(material.BounceCombine);
+
                 writer.Int(entry.PositionXMillimetres);
                 writer.Int(entry.PositionYMillimetres);
                 writer.Int(entry.PositionZMillimetres);
@@ -420,6 +473,14 @@ namespace Tarsiege
                 writer.Int(entry.ScaleYMillimetres);
                 writer.Int(entry.ScaleZMillimetres);
             }
+            MapInitialPopulationRevisionEntry population =
+                MapInitialPopulationRevision.Entry();
+            population.ValidateOrThrow();
+            writer.Int(population.EntityCount);
+            writer.ULong(population.CanonicalDigest.A);
+            writer.ULong(population.CanonicalDigest.B);
+            writer.ULong(population.CanonicalDigest.C);
+            writer.ULong(population.CanonicalDigest.D);
             return writer.ToArray();
         }
 
@@ -480,6 +541,14 @@ namespace Tarsiege
                 _bytes.Add(tag);
             }
 
+            public void Bool(bool value) => Byte(value ? (byte)1 : (byte)0);
+
+            public void ULong(ulong value)
+            {
+                UInt((uint)value);
+                UInt((uint)(value >> 32));
+            }
+
             public void Byte(byte value) => _bytes.Add(value);
 
             public void Int(int value) => UInt(unchecked((uint)value));
@@ -510,5 +579,16 @@ namespace Tarsiege
 
             public byte[] ToArray() => _bytes.ToArray();
         }
-    }
+        public static byte[] EncodeNetworkPrefab(NetworkPrefabRevisionEntry entry)
+        {
+            entry.ValidateOrThrow();
+            var writer = new CanonicalWriter(11);
+            writer.UInt(entry.StableContentId);
+            writer.ULong(entry.CanonicalDigest.A);
+            writer.ULong(entry.CanonicalDigest.B);
+            writer.ULong(entry.CanonicalDigest.C);
+            writer.ULong(entry.CanonicalDigest.D);
+            return writer.ToArray();
+        }
+}
 }

@@ -30,20 +30,18 @@
 
 message	order	field	type	bits	quantization	classification	wire	note
 
-NetworkPlayerOwnership.SubmitInputRpc	1	sequence	uint	32	raw_u32	-	1	§C16 command sequence. Wrap comparison is IsSequenceNewer in NetworkPlayerOwnership; the encoding is a plain uint32.
-NetworkPlayerOwnership.SubmitInputRpc	2	moveX	float	32	raw_f32	-	1	§C16 says commands carry quantized input. This is raw float32 today; see quantization.tsv.
-NetworkPlayerOwnership.SubmitInputRpc	3	moveY	float	32	raw_f32	-	1	raw float32 today. Server clamps |moveX|,|moveY| <= 1 and the magnitude to 1.0001 on receipt.
-NetworkPlayerOwnership.SubmitInputRpc	4	space	bool	8	bool_byte	-	1	jump/jet intent. A whole byte because rpc_param packing bills bools individually.
-NetworkPlayerOwnership.SubmitInputRpc	5	ski	bool	8	bool_byte	-	1	ski intent.
-NetworkPlayerOwnership.SubmitInputRpc	6	fire	bool	8	bool_byte	-	1	fire intent. §C16: a pressed edge is never synthesized and never repeated.
-NetworkPlayerOwnership.SubmitInputRpc	7	yaw	float	32	raw_f32	-	1	degrees, raw float32 today.
-NetworkPlayerOwnership.SubmitInputRpc	8	pitch	float	32	raw_f32	-	1	degrees, raw float32 today. Server rejects outside [-89, 89].
-NetworkPlayerOwnership.SubmitInputRpc	9	scenarioPhase	byte	8	raw_u8	-	1	B1 harness field, not gameplay.
-NetworkPlayerOwnership.SubmitInputRpc	10	scenarioClientIndex	byte	8	raw_u8	-	1	B1 harness field, not gameplay.
-NetworkPlayerOwnership.SubmitInputRpc	11	rpcParams	RpcParams	0	unserialized	-	0	in the signature and the fingerprint; never on the wire.
+NetworkPlayerOwnership.SubmitInputRpc	1	packet	PlayerCommandPacketMessage	488	raw_bytes488	-	1	INetworkSerializable adapter delegates to the canonical 61-byte PlayerCommandPacketCodec.
+NetworkPlayerOwnership.SubmitInputRpc	2	rpcParams	RpcParams	0	unserialized	-	0	in the signature and the fingerprint; never on the wire.
 NetworkPlayerOwnership.HitConfirmedRpc	1	commandSequence	uint	32	raw_u32	-	1	the command this confirmation answers.
 NetworkPlayerOwnership.HitConfirmedRpc	2	damage	float	32	raw_f32	-	1	raw float32.
 NetworkPlayerOwnership._scenarioStartServerTime	1	value	double	64	raw_f64	-	1	the replicated value. NetworkVariable deltas are reliable and ordered.
+NetworkPlayerOwnership.OwnerCorrectionRpc	1	message	OwnerCorrectionMessage	680	raw_bytes680	-	1	INetworkSerializable adapter delegates to the canonical 85-byte OwnerCorrectionCodec.
+NetworkPlayerOwnership.BaselineFullRpc	1	message	BaselineFullMessage	5336	raw_bytes5336	-	1	INetworkSerializable adapter delegates to the canonical fixed 667-byte AvatarBaselineFullCodec.
+NetworkPlayerOwnership.BaselineFullRpc	2	rpcParams	RpcParams	0	unserialized	-	0	destination target metadata is in the signature and never serialized in the payload.
+NetworkPlayerOwnership.StateDeltaRpc	1	message	StateDeltaMessage	5216	raw_bytes5216	-	1	INetworkSerializable adapter delegates to AvatarStateDeltaCodec; this declares its maximum 652-byte payload.
+NetworkPlayerOwnership.StateDeltaRpc	2	rpcParams	RpcParams	0	unserialized	-	0	destination target metadata is in the signature and never serialized in the payload.
+NetworkPlayerOwnership.BaselineControlRpc	1	message	BaselineControlMessage	152	raw_bytes152	-	1	INetworkSerializable adapter delegates to the canonical fixed 19-byte BaselineControlCodec.
+NetworkPlayerOwnership.BaselineControlRpc	2	rpcParams	RpcParams	0	unserialized	-	0	sender metadata is supplied by NGO and never serialized in the payload.
 PlayerMovementState	1	Position	SimVec3	96	raw_f32x3	-	1	offset 0.
 PlayerMovementState	2	PreviousPosition	SimVec3	96	raw_f32x3	-	1	offset 12.
 PlayerMovementState	3	Velocity	SimVec3	96	raw_f32x3	-	1	offset 24.
@@ -64,6 +62,189 @@ SimulationConfig	2	TickRate	ushort	16	raw_u16	-	1	authoritative ticks per second
 SimulationConfig	3	MovementSubsteps	byte	8	raw_u8	-	1	§C3 movement substeps.
 SimulationConfig	4	MatchSeed	ulong	64	raw_u64	-	1	§C7 deterministic RNG seed.
 SimulationConfig	5	ContentHash	ContentHash256	256	raw_u64x4	-	1	§C8 SimulationContentHash. classification is `-`: SimulationConfig is a readonly struct, so no field carries a §C6 [SimField].
+SimulationConfig	6	DistanceQuantumMillimetres	ushort	16	raw_u16	-	1	C4 stable-collider ordering quantum frozen into the match-start configuration.
+
+HealthState	1	SchemaVersion	ushort	16	raw_u16	-	1	SimStateBytes two-byte header; HealthState.CurrentSchemaVersion = 2.
+HealthState	2	Current	float	32	raw_f32	-	1	current health.
+HealthState	3	Team	byte	8	raw_u8	-	1	team used by authoritative damage rules.
+HealthState	4	MaxHealthAtCapture	float	32	raw_f32	-	1	validation-only captured armor ceiling.
+HealthState	5	DeathTick	ulong	64	raw_u64	-	1	absolute death tick, zero while alive.
+HealthState	6	DespawnCommitTick	ulong	64	raw_u64	-	1	absolute committed despawn tick.
+
+ProjectileState	1	SchemaVersion	ushort	16	raw_u16	-	1	SimStateBytes two-byte header.
+ProjectileState	2	ShooterEntity	ulong	64	raw_u64	-	1	stable shooter EntityId raw value.
+ProjectileState	3	LaunchSequence	ulong	64	raw_u64	-	1	per-shooter launch identity.
+ProjectileState	4	PelletIndex	ushort	16	raw_u16	-	1	pellet ordinal.
+ProjectileState	5	WeaponContentId	uint	32	raw_u32	-	1	stable weapon content id raw value.
+ProjectileState	6	PositionXMillimetres	int	32	raw_i32	-	1	quantized position X in millimetres.
+ProjectileState	7	PositionYMillimetres	int	32	raw_i32	-	1	quantized position Y in millimetres.
+ProjectileState	8	PositionZMillimetres	int	32	raw_i32	-	1	quantized position Z in millimetres.
+ProjectileState	9	VelocityXMillimetresPerSecond	int	32	raw_i32	-	1	quantized velocity X.
+ProjectileState	10	VelocityYMillimetresPerSecond	int	32	raw_i32	-	1	quantized velocity Y.
+ProjectileState	11	VelocityZMillimetresPerSecond	int	32	raw_i32	-	1	quantized velocity Z.
+ProjectileState	12	SpawnTick	ulong	64	raw_u64	-	1	absolute spawn tick.
+ProjectileState	13	ExpiryTick	ulong	64	raw_u64	-	1	absolute expiry tick.
+ProjectileState	14	ImpactResolved	byte	8	raw_u8	-	1	canonical boolean byte, 0 or 1.
+
+PlayerCommand	1	Tick	uint	32	raw_u32	-	1	authoritative tick stamp.
+PlayerCommand	2	Sequence	ushort	16	raw_u16	-	1	wrap-safe per-client sequence.
+PlayerCommand	3	MoveX	sbyte	8	raw_i8	-	1	quantized stick X.
+PlayerCommand	4	MoveY	sbyte	8	raw_i8	-	1	quantized stick Y.
+PlayerCommand	5	Yaw	ushort	16	raw_u16	-	1	full-turn yaw units.
+PlayerCommand	6	Pitch	short	16	raw_i16	-	1	1/256 degree pitch units.
+PlayerCommand	7	Buttons	CommandButton	8	raw_u8	-	1	Jet/Ski/Fire level bits.
+PlayerCommand	8	WeaponSlot	byte	8	raw_u8	-	1	absolute desired weapon slot.
+
+PlayerCommandPacket	1	SchemaVersion	ushort	16	raw_u16	-	1	one packet-level schema header, PlayerCommand.CurrentSchemaVersion = 1.
+PlayerCommandPacket	2	Count	byte	8	raw_u8	-	1	occupied slots, 1..4.
+PlayerCommandPacket	3	ScenarioPhase	byte	8	raw_u8	-	1	B1 evidence metadata.
+PlayerCommandPacket	4	ScenarioClientIndex	byte	8	raw_u8	-	1	B1 evidence metadata.
+PlayerCommandPacket	5	C0.Tick	uint	32	raw_u32	-	1	newest command tick.
+PlayerCommandPacket	6	C0.Sequence	ushort	16	raw_u16	-	1	newest command sequence.
+PlayerCommandPacket	7	C0.MoveX	sbyte	8	raw_i8	-	1	newest command stick X.
+PlayerCommandPacket	8	C0.MoveY	sbyte	8	raw_i8	-	1	newest command stick Y.
+PlayerCommandPacket	9	C0.Yaw	ushort	16	raw_u16	-	1	newest command yaw.
+PlayerCommandPacket	10	C0.Pitch	short	16	raw_i16	-	1	newest command pitch.
+PlayerCommandPacket	11	C0.Buttons	CommandButton	8	raw_u8	-	1	newest command held levels.
+PlayerCommandPacket	12	C0.WeaponSlot	byte	8	raw_u8	-	1	newest command absolute weapon slot.
+PlayerCommandPacket	13	C1.Tick	uint	32	raw_u32	-	1	one-copy-old command tick.
+PlayerCommandPacket	14	C1.Sequence	ushort	16	raw_u16	-	1	one-copy-old command sequence.
+PlayerCommandPacket	15	C1.MoveX	sbyte	8	raw_i8	-	1	one-copy-old command stick X.
+PlayerCommandPacket	16	C1.MoveY	sbyte	8	raw_i8	-	1	one-copy-old command stick Y.
+PlayerCommandPacket	17	C1.Yaw	ushort	16	raw_u16	-	1	one-copy-old command yaw.
+PlayerCommandPacket	18	C1.Pitch	short	16	raw_i16	-	1	one-copy-old command pitch.
+PlayerCommandPacket	19	C1.Buttons	CommandButton	8	raw_u8	-	1	one-copy-old command held levels.
+PlayerCommandPacket	20	C1.WeaponSlot	byte	8	raw_u8	-	1	one-copy-old command absolute weapon slot.
+PlayerCommandPacket	21	C2.Tick	uint	32	raw_u32	-	1	two-copy-old command tick.
+PlayerCommandPacket	22	C2.Sequence	ushort	16	raw_u16	-	1	two-copy-old command sequence.
+PlayerCommandPacket	23	C2.MoveX	sbyte	8	raw_i8	-	1	two-copy-old command stick X.
+PlayerCommandPacket	24	C2.MoveY	sbyte	8	raw_i8	-	1	two-copy-old command stick Y.
+PlayerCommandPacket	25	C2.Yaw	ushort	16	raw_u16	-	1	two-copy-old command yaw.
+PlayerCommandPacket	26	C2.Pitch	short	16	raw_i16	-	1	two-copy-old command pitch.
+PlayerCommandPacket	27	C2.Buttons	CommandButton	8	raw_u8	-	1	two-copy-old command held levels.
+PlayerCommandPacket	28	C2.WeaponSlot	byte	8	raw_u8	-	1	two-copy-old command absolute weapon slot.
+PlayerCommandPacket	29	C3.Tick	uint	32	raw_u32	-	1	oldest command tick.
+PlayerCommandPacket	30	C3.Sequence	ushort	16	raw_u16	-	1	oldest command sequence.
+PlayerCommandPacket	31	C3.MoveX	sbyte	8	raw_i8	-	1	oldest command stick X.
+PlayerCommandPacket	32	C3.MoveY	sbyte	8	raw_i8	-	1	oldest command stick Y.
+PlayerCommandPacket	33	C3.Yaw	ushort	16	raw_u16	-	1	oldest command yaw.
+PlayerCommandPacket	34	C3.Pitch	short	16	raw_i16	-	1	oldest command pitch.
+PlayerCommandPacket	35	C3.Buttons	CommandButton	8	raw_u8	-	1	oldest command held levels.
+PlayerCommandPacket	36	C3.WeaponSlot	byte	8	raw_u8	-	1	oldest command absolute weapon slot.
+
+PackControllerState	1	SchemaVersion	ushort	16	raw_u16	-	1	SimStateBytes two-byte header, schema 4.
+PackControllerState	2	TableVersion	ushort	16	raw_u16	-	1	PackTypeIds table version.
+PackControllerState	3	EquippedPack	uint	32	raw_u32	-	1	stable pack content id raw value.
+PackControllerState	4	CloakBreakUntilTick	ulong	64	raw_u64	-	1	absolute cloak-break tick.
+PackControllerState	5	EnergyCapBonus	float	32	raw_f32	-	1	installed energy-cap bonus.
+PackControllerState	6	PackFlags	byte	8	raw_u8	-	1	IsActive bit 0 and ShieldInstalled bit 1, remaining bits canonical zero.
+PackControllerState	7	DeploySequence	ulong	64	raw_u64	-	1	pack deploy request sequence.
+PackControllerState	8	SatchelEntity	ulong	64	raw_u64	-	1	stable satchel entity id raw value.
+PackControllerState	9	DeployedCount	byte	8	raw_u8	-	1	used deployed-entity slots, bounded at 8.
+PackControllerState	10	DeployedEntity0	ulong	64	raw_u64	-	1	canonical EntityId-ascending fixed slot 0.
+PackControllerState	11	DeployedEntity1	ulong	64	raw_u64	-	1	canonical EntityId-ascending fixed slot 1.
+PackControllerState	12	DeployedEntity2	ulong	64	raw_u64	-	1	canonical fixed slot 2 or zero padding.
+PackControllerState	13	DeployedEntity3	ulong	64	raw_u64	-	1	canonical fixed slot 3 or zero padding.
+PackControllerState	14	DeployedEntity4	ulong	64	raw_u64	-	1	canonical fixed slot 4 or zero padding.
+PackControllerState	15	DeployedEntity5	ulong	64	raw_u64	-	1	canonical fixed slot 5 or zero padding.
+PackControllerState	16	DeployedEntity6	ulong	64	raw_u64	-	1	canonical fixed slot 6 or zero padding.
+PackControllerState	17	DeployedEntity7	ulong	64	raw_u64	-	1	canonical fixed slot 7 or zero padding.
+PackControllerState	18	ProjectileSequence	ulong	64	raw_u64	-	1	projectile allocation sequence.
+PackControllerState	19	ProjectileCount	byte	8	raw_u8	-	1	used projectile slots, bounded at 32.
+PackControllerState	20	ProjectileEntity0	ulong	64	raw_u64	-	1	canonical EntityId-ascending projectile slot 0.
+PackControllerState	21	ProjectileEntity1	ulong	64	raw_u64	-	1	canonical EntityId-ascending projectile slot 1.
+PackControllerState	22	ProjectileEntity2	ulong	64	raw_u64	-	1	canonical EntityId-ascending projectile slot 2.
+PackControllerState	23	ProjectileEntity3	ulong	64	raw_u64	-	1	canonical projectile slot 3 or zero padding.
+PackControllerState	24	ProjectileEntity4	ulong	64	raw_u64	-	1	canonical projectile slot 4 or zero padding.
+PackControllerState	25	ProjectileEntity5	ulong	64	raw_u64	-	1	canonical projectile slot 5 or zero padding.
+PackControllerState	26	ProjectileEntity6	ulong	64	raw_u64	-	1	canonical projectile slot 6 or zero padding.
+PackControllerState	27	ProjectileEntity7	ulong	64	raw_u64	-	1	canonical projectile slot 7 or zero padding.
+PackControllerState	28	ProjectileEntity8	ulong	64	raw_u64	-	1	canonical projectile slot 8 or zero padding.
+PackControllerState	29	ProjectileEntity9	ulong	64	raw_u64	-	1	canonical projectile slot 9 or zero padding.
+PackControllerState	30	ProjectileEntity10	ulong	64	raw_u64	-	1	canonical projectile slot 10 or zero padding.
+PackControllerState	31	ProjectileEntity11	ulong	64	raw_u64	-	1	canonical projectile slot 11 or zero padding.
+PackControllerState	32	ProjectileEntity12	ulong	64	raw_u64	-	1	canonical projectile slot 12 or zero padding.
+PackControllerState	33	ProjectileEntity13	ulong	64	raw_u64	-	1	canonical projectile slot 13 or zero padding.
+PackControllerState	34	ProjectileEntity14	ulong	64	raw_u64	-	1	canonical projectile slot 14 or zero padding.
+PackControllerState	35	ProjectileEntity15	ulong	64	raw_u64	-	1	canonical projectile slot 15 or zero padding.
+PackControllerState	36	ProjectileEntity16	ulong	64	raw_u64	-	1	canonical projectile slot 16 or zero padding.
+PackControllerState	37	ProjectileEntity17	ulong	64	raw_u64	-	1	canonical projectile slot 17 or zero padding.
+PackControllerState	38	ProjectileEntity18	ulong	64	raw_u64	-	1	canonical projectile slot 18 or zero padding.
+PackControllerState	39	ProjectileEntity19	ulong	64	raw_u64	-	1	canonical projectile slot 19 or zero padding.
+PackControllerState	40	ProjectileEntity20	ulong	64	raw_u64	-	1	canonical projectile slot 20 or zero padding.
+PackControllerState	41	ProjectileEntity21	ulong	64	raw_u64	-	1	canonical projectile slot 21 or zero padding.
+PackControllerState	42	ProjectileEntity22	ulong	64	raw_u64	-	1	canonical projectile slot 22 or zero padding.
+PackControllerState	43	ProjectileEntity23	ulong	64	raw_u64	-	1	canonical projectile slot 23 or zero padding.
+PackControllerState	44	ProjectileEntity24	ulong	64	raw_u64	-	1	canonical projectile slot 24 or zero padding.
+PackControllerState	45	ProjectileEntity25	ulong	64	raw_u64	-	1	canonical projectile slot 25 or zero padding.
+PackControllerState	46	ProjectileEntity26	ulong	64	raw_u64	-	1	canonical projectile slot 26 or zero padding.
+PackControllerState	47	ProjectileEntity27	ulong	64	raw_u64	-	1	canonical projectile slot 27 or zero padding.
+PackControllerState	48	ProjectileEntity28	ulong	64	raw_u64	-	1	canonical projectile slot 28 or zero padding.
+PackControllerState	49	ProjectileEntity29	ulong	64	raw_u64	-	1	canonical projectile slot 29 or zero padding.
+PackControllerState	50	ProjectileEntity30	ulong	64	raw_u64	-	1	canonical projectile slot 30 or zero padding.
+PackControllerState	51	ProjectileEntity31	ulong	64	raw_u64	-	1	canonical projectile slot 31 or zero padding.
+
+OwnerCorrection	1	SchemaVersion	ushort	16	raw_u16	-	1	SimStateBytes two-byte header, schema 1.
+OwnerCorrection	2	AuthoritativeTick	uint	32	raw_u32	-	1	server authoritative tick.
+OwnerCorrection	3	LastAcceptedSequence	ushort	16	raw_u16	-	1	last applied owner command sequence.
+OwnerCorrection	4	MovementState.Position	SimVec3	96	raw_f32x3	-	1	nested movement position.
+OwnerCorrection	5	MovementState.PreviousPosition	SimVec3	96	raw_f32x3	-	1	nested movement previous position.
+OwnerCorrection	6	MovementState.Velocity	SimVec3	96	raw_f32x3	-	1	nested movement velocity.
+OwnerCorrection	7	MovementState.Acceleration	SimVec3	96	raw_f32x3	-	1	nested movement acceleration.
+OwnerCorrection	8	MovementState.SimulationTick	long	64	raw_i64	-	1	nested movement local simulation tick.
+OwnerCorrection	9	MovementState.DiveRamp	float	32	raw_f32	-	1	nested movement dive ramp.
+OwnerCorrection	10	MovementState.GroundExemptTimer	float	32	raw_f32	-	1	nested movement grounded exemption timer.
+OwnerCorrection	11	MovementState.SkiExitTimer	float	32	raw_f32	-	1	nested movement ski exit timer.
+OwnerCorrection	12	MovementState.ReattachTimer	float	32	raw_f32	-	1	nested movement reattach timer.
+OwnerCorrection	13	MovementState.LastLandingQuality	float	32	raw_f32	-	1	nested movement landing quality.
+OwnerCorrection	14	MovementState.WasGrounded	bool	1	bool_bit	-	1	nested packed flag bit 0.
+OwnerCorrection	15	MovementState.Skiing	bool	1	bool_bit	-	1	nested packed flag bit 1.
+OwnerCorrection	16	MovementState.Jetting	bool	1	bool_bit	-	1	nested packed flag bit 2.
+OwnerCorrection	17	MovementState.Diving	bool	1	bool_bit	-	1	nested packed flag bit 3.
+OwnerCorrection	18	MovementState.Attached	bool	1	bool_bit	-	1	nested packed flag bit 4.
+
+AvatarBaselineFull	1	SchemaVersion	ushort	16	raw_u16	-	1	SimStateBytes two-byte header, schema 1.
+AvatarBaselineFull	2	EntityId	ulong	64	raw_u64	-	1	stable entity identity.
+AvatarBaselineFull	3	AuthoritativeTick	uint	32	raw_u32	-	1	tick captured by the authoritative BuildSnapshots stage.
+AvatarBaselineFull	4	Generation	uint	32	raw_u32	-	1	spawn generation; zero is invalid.
+AvatarBaselineFull	5	LayoutFingerprint	ulong	64	raw_u64	-	1	canonical component-layout identity.
+AvatarBaselineFull	6	ArmourManifestContentId	uint	32	raw_u32	-	1	canonical armor content identity.
+AvatarBaselineFull	7	WeaponCount	byte	8	raw_u8	-	1	occupied fixed weapon slots, 0..4.
+AvatarBaselineFull	8	Weapon0	uint	32	raw_u32	-	1	canonical weapon slot 0 or zero padding.
+AvatarBaselineFull	9	Weapon1	uint	32	raw_u32	-	1	canonical weapon slot 1 or zero padding.
+AvatarBaselineFull	10	Weapon2	uint	32	raw_u32	-	1	canonical weapon slot 2 or zero padding.
+AvatarBaselineFull	11	Weapon3	uint	32	raw_u32	-	1	canonical weapon slot 3 or zero padding.
+AvatarBaselineFull	12	HeadingDegrees	float	32	raw_f32	-	1	finite heading in [0,360).
+AvatarBaselineFull	13	ComponentMask	byte	8	raw_u8	-	1	fixed full mask 0x7f.
+AvatarBaselineFull	14	ComponentPayloads	AvatarComponentPayloads	4920	raw_bytes4920	-	1	all seven canonical component bodies in fixed layout order.
+
+AvatarStateDelta	1	SchemaVersion	ushort	16	raw_u16	-	1	SimStateBytes two-byte header, schema 1.
+AvatarStateDelta	2	EntityId	ulong	64	raw_u64	-	1	stable entity identity.
+AvatarStateDelta	3	AuthoritativeTick	uint	32	raw_u32	-	1	current authoritative sample tick.
+AvatarStateDelta	4	Generation	uint	32	raw_u32	-	1	spawn generation.
+AvatarStateDelta	5	BaselineTick	uint	32	raw_u32	-	1	full baseline this sparse delta depends on.
+AvatarStateDelta	6	LayoutFingerprint	ulong	64	raw_u64	-	1	canonical component-layout identity.
+AvatarStateDelta	7	HeadingDegrees	float	32	raw_f32	-	1	finite heading in [0,360).
+AvatarStateDelta	8	ComponentMask	byte	8	raw_u8	-	1	nonzero seven-bit sparse component mask.
+AvatarStateDelta	9	PayloadLength	ushort	16	raw_u16	-	1	actual sparse payload bytes; 615 in this declared maximum layout.
+AvatarStateDelta	10	ComponentPayloads	AvatarComponentPayloads	4920	raw_bytes4920	-	1	maximum seven-component payload; shorter masks serialize a strict prefix selected by layout.
+
+AvatarStateDeltaSparse	1	SchemaVersion	ushort	16	raw_u16	-	1	SimStateBytes two-byte header, schema 1.
+AvatarStateDeltaSparse	2	EntityId	ulong	64	raw_u64	-	1	stable entity identity.
+AvatarStateDeltaSparse	3	AuthoritativeTick	uint	32	raw_u32	-	1	current authoritative sample tick.
+AvatarStateDeltaSparse	4	Generation	uint	32	raw_u32	-	1	spawn generation.
+AvatarStateDeltaSparse	5	BaselineTick	uint	32	raw_u32	-	1	full baseline this sparse delta depends on.
+AvatarStateDeltaSparse	6	LayoutFingerprint	ulong	64	raw_u64	-	1	canonical component-layout identity.
+AvatarStateDeltaSparse	7	HeadingDegrees	float	32	raw_f32	-	1	finite heading in [0,360).
+AvatarStateDeltaSparse	8	ComponentMask	byte	8	raw_u8	-	1	movement-only mask 0x01 for this declared variant.
+AvatarStateDeltaSparse	9	PayloadLength	ushort	16	raw_u16	-	1	movement payload length 77.
+AvatarStateDeltaSparse	10	ComponentPayloads	AvatarMovementPayload	616	raw_bytes616	-	1	canonical movement component body only.
+
+BaselineControl	1	SchemaVersion	ushort	16	raw_u16	-	1	SimStateBytes two-byte header, schema 1.
+BaselineControl	2	Operation	BaselineControlOperation	8	raw_u8	-	1	RequestFull=1 or AppliedAck=2.
+BaselineControl	3	EntityId	ulong	64	raw_u64	-	1	stable baseline entity identity.
+BaselineControl	4	Generation	uint	32	raw_u32	-	1	spawn generation being recovered or acknowledged.
+BaselineControl	5	BaselineTick	uint	32	raw_u32	-	1	requested/applied full baseline tick.
 TarsiegeFrameHeader	1	magic	ushort	16	raw_u16	-	1	0x5457. Detects a payload that is not a Tarsiege frame; it does not authenticate one.
 TarsiegeFrameHeader	2	protocol_version	byte	8	raw_u8	-	1	SimulationProtocol.Version of the sender. A frame whose version is not the registry's is decoded but never attributed.
 TarsiegeFrameHeader	3	flags	byte	8	raw_u8	-	1	bit 0 = synthetic. A frame with bit 0 set can never contribute to a gate verdict; see attribute.py.
@@ -72,3 +253,5 @@ TarsiegeFrameHeader	5	message_count	ushort	16	raw_u16	-	1	number of records that
 TarsiegeFrameHeader	6	frame_size	ushort	16	raw_u16	-	1	total frame bytes including this header. Checked against the datagram, not trusted.
 TarsiegeMessageRecord	1	message_id	ushort	16	raw_u16	-	1	must resolve to a numeric message_id in messages.tsv; an unknown value is a finding, never a skip.
 TarsiegeMessageRecord	2	payload_size	ushort	16	raw_u16	-	1	bytes of payload following this record header.
+ConnectionApprovalPayload	1	ProtocolVersion	ushort	16	raw_u16	-	1	Little-endian SimulationProtocol.Version at offsets 0..1.
+ConnectionApprovalPayload	2	ContentHash	ContentHash256	256	raw_u64x4	-	1	Little-endian ContentHash256 A/B/C/D at offsets 2..33.

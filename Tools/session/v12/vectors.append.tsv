@@ -1,0 +1,2 @@
+approval-version-content-sentinel	ConnectionApprovalPayload	ProtocolVersion	0x1234
+approval-version-content-sentinel	ConnectionApprovalPayload	ContentHash	0x0807060504030201;0x100f0e0d0c0b0a09;0x1817161514131211;0x201f1e1d1c1b1a19

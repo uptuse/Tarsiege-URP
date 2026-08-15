@@ -94,6 +94,43 @@ namespace Tarsiege.EditorBuild
             Debug.Log("[PrefabForge] Approved two-stage X-jet integrated into Player.prefab.");
         }
 
+        [MenuItem("Tarsiege/Jetpack/Forge Light Turbine Variant")]
+        internal static void ForgeLightTurbineVariant()
+        {
+            const string prefabPath =
+                "Assets/Content/MaterialVariants/Wings/Prefabs/Light/" +
+                "Wings_Light_Turbine_Field.prefab";
+
+            PrimitiveCache.Clear();
+            Forge.EnsureFolder(
+                "Assets/Content/MaterialVariants/Wings/Prefabs/Light");
+
+            var container = new GameObject("LightTurbineVariantForgeRoot");
+            try
+            {
+                JetpackRigBuild build = BuildLightTurbineJetpackRig(container);
+                GameObject rig = build.binding.rigRoot.gameObject;
+                rig.name = "Wings_Light_Turbine_Field";
+                rig.transform.localPosition = Vector3.zero;
+                rig.transform.localRotation = Quaternion.identity;
+                rig.transform.localScale = Vector3.one;
+                rig.SetActive(true);
+                SwapLightTurbineToFieldMaterials(rig);
+                PrefabUtility.SaveAsPrefabAsset(rig, prefabPath);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(container);
+            }
+
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+            MaterialVariantForge.RenderNamedPrefab(
+                prefabPath, "Wings_Light_Turbine_Field");
+            Debug.Log(
+                "[PrefabForge] Built four-pod telescoping Light turbine variant.");
+        }
+
         // ==================================================================== helpers
 
         static Mesh LoadMesh(string meshName)
@@ -345,13 +382,13 @@ namespace Tarsiege.EditorBuild
             DeleteAssetsOfType<Texture2D>("Assets/Textures/Jetpack/Generated");
             ForgeJetpackTierMaterial(
                 "Light", "M_Tactical_Body", 17,
-                new Color(0.67f, 0.72f, 0.80f), 0.48f, 0.70f);
+                new Color(0.045f, 0.060f, 0.105f), 0.43f, 0.48f);
             ForgeJetpackTierMaterial(
                 "Medium", "M_Hunter_Body", 43,
-                new Color(0.61f, 0.67f, 0.75f), 0.42f, 0.78f);
+                new Color(0.045f, 0.060f, 0.105f), 0.40f, 0.52f);
             ForgeJetpackTierMaterial(
                 "Heavy", "M_Exterminator_Body", 79,
-                new Color(0.54f, 0.59f, 0.67f), 0.36f, 0.86f);
+                new Color(0.038f, 0.052f, 0.092f), 0.38f, 0.58f);
 
             // Compatibility aliases remain stable for older generated props. The
             // production jetpack rigs bind the class-specific materials above.
@@ -366,9 +403,9 @@ namespace Tarsiege.EditorBuild
 
             var mechanical = new Material(mechanicalSource)
                 { name = "M_JetpackMechanical" };
-            mechanical.SetColor("_BaseColor", new Color(0.46f, 0.50f, 0.58f));
+            mechanical.SetColor("_BaseColor", new Color(0.045f, 0.052f, 0.058f));
             mechanical.SetFloat("_Metallic", 0.94f);
-            mechanical.SetFloat("_Smoothness", 0.28f);
+            mechanical.SetFloat("_Smoothness", 0.36f);
             mechanical.SetFloat("_BumpScale", 1.24f);
             mechanical.SetFloat("_DetailNormalMapScale", 0.46f);
             mechanical.SetTextureScale("_BaseMap", new Vector2(1.65f, 1.65f));
@@ -376,6 +413,37 @@ namespace Tarsiege.EditorBuild
             mechanical.enableInstancing = true;
             MaterialForge.Validate(mechanical);
             Forge.CreateAsset(mechanical, MatDir + "M_JetpackMechanical.mat");
+
+            // Primary wing skin: the near-black textured surface is the visual basis
+            // of every tier. Armor and trim variants clone this or the restrained
+            // mechanical material instead of exposing the bright authored alloy.
+            var dark = new Material(LoadMat("M_Dark"))
+                { name = "M_JetpackDark" };
+            SetJetpackColor(dark, "_BaseColor", new Color(.009f, .012f, .016f, 1f));
+            SetJetpackColor(dark, "_Color", new Color(.009f, .012f, .016f, 1f));
+            SetJetpackFloat(dark, "_Metallic", .18f);
+            SetJetpackFloat(dark, "_Smoothness", .30f);
+            SetJetpackFloat(dark, "_BumpScale", .62f);
+            dark.enableInstancing = true;
+            MaterialForge.Validate(dark);
+            Forge.CreateAsset(dark, MatDir + "M_JetpackDark.mat");
+
+            // Wing-only powered-system material. Keeping this separate from the
+            // global cyan emissive prevents props and weapons from inheriting the
+            // restrained, low-luminance jetpack signal treatment.
+            var signal = new Material(LoadMat("M_Emissive_Alpha"))
+                { name = "M_JetpackSignal" };
+            SetJetpackColor(signal, "_BaseColor", new Color(0.040f, 0.055f, 0.082f, 1f));
+            SetJetpackColor(signal, "_Color", new Color(0.040f, 0.055f, 0.082f, 1f));
+            SetJetpackColor(signal, "_EmissionColor", new Color(0.14f, 0.20f, 0.30f, 1f));
+            SetJetpackFloat(signal, "_Metallic", 0.32f);
+            SetJetpackFloat(signal, "_Smoothness", 0.48f);
+            signal.EnableKeyword("_EMISSION");
+            signal.globalIlluminationFlags =
+                UnityEngine.MaterialGlobalIlluminationFlags.None;
+            signal.enableInstancing = true;
+            MaterialForge.Validate(signal);
+            Forge.CreateAsset(signal, MatDir + "M_JetpackSignal.mat");
         }
 
         static void ForgeJetpackTierMaterial(
@@ -413,14 +481,14 @@ namespace Tarsiege.EditorBuild
             SetJetpackTexture(armor, "_Emissive", emissive);
             SetJetpackTexture(armor, "_ArmorControl", control);
             SetJetpackColor(armor, "_BaseColor", Color.white);
-            SetJetpackColor(armor, "_PaintColor", Color.white);
+            SetJetpackColor(armor, "_PaintColor", neutral);
             SetJetpackColor(armor, "_SecondaryPaintColor",
-                Color.Lerp(neutral, Color.gray, 0.42f));
+                Color.Lerp(neutral, Color.black, 0.62f));
             SetJetpackColor(armor, "_MarkingColor",
-                Color.Lerp(neutral, Color.white, 0.55f));
+                new Color(0.18f, 0.24f, 0.34f, 1f));
             SetJetpackColor(armor, "_EmissiveColor",
-                new Color(0.02f, 0.72f, 1f, 1f));
-            SetJetpackFloat(armor, "_EmissiveStrength", 2.35f);
+                new Color(0.14f, 0.20f, 0.30f, 1f));
+            SetJetpackFloat(armor, "_EmissiveStrength", 0.85f);
             SetJetpackFloat(armor, "_PaintMetallic", metallic);
             SetJetpackFloat(armor, "_PaintRoughness", roughness);
             SetJetpackFloat(armor, "_WearAmount", tier == "Heavy" ? 0.38f : 0.28f);
@@ -432,9 +500,11 @@ namespace Tarsiege.EditorBuild
 
             var tierTrim = new Material(armor) { name = "M_Jetpack" + tier + "Trim" };
             SetJetpackColor(tierTrim, "_PaintColor",
-                Color.Lerp(neutral, Color.white, 0.18f));
+                tier == "Heavy"
+                    ? new Color(.105f, .080f, .052f, 1f)
+                    : new Color(.110f, .084f, .054f, 1f));
             SetJetpackColor(tierTrim, "_SecondaryPaintColor",
-                Color.Lerp(neutral, Color.black, 0.20f));
+                new Color(.052f, .043f, .034f, 1f));
             SetJetpackFloat(tierTrim, "_PaintMetallic", metallic * 0.72f);
             SetJetpackFloat(tierTrim, "_PaintRoughness", roughness * 0.88f);
             SetJetpackFloat(tierTrim, "_WearAmount", 0.20f);
@@ -711,8 +781,15 @@ namespace Tarsiege.EditorBuild
             mLight.color = new Color(1f, 0.8f, 0.4f);
             // Bloom 0.45 makes the old 5k/4m flash flood the foreground and wash
             // the lower HUD. Keep the transient readable but tightly localized.
-            mLight.intensity = 600f;
-            mLight.range = 2.2f;
+            //
+            // 600 -> 210. Playtest: "for many guns, the shots are too bright and it
+            // blinds the player / hides the gun in light." The flash is SHARED by every
+            // weapon, so this is the one knob that reaches all of them; per-weapon
+            // variants can come later if a specific gun still reads wrong. Range comes
+            // in with it so the pool of light stays around the barrel instead of
+            // washing the whole viewmodel.
+            mLight.intensity = 210f;
+            mLight.range = 1.6f;
             mLight.shadows = LightShadows.None;
             Save(muzzle, TarsiegePaths.FxPrefabDir, "FX_MuzzleFlash");
 
@@ -990,11 +1067,10 @@ namespace Tarsiege.EditorBuild
         /// ownership rather than movement feel. NetworkPlayerOwnership logs a permanent
         /// server-side warning whenever it is true.
         /// </summary>
-        const bool OwnerAuthoritativeMovement = false;
 
         /// <summary>
-        /// Makes the SAME prefab valid both offline and in a session. NetworkObject,
-        /// NetworkTransform and NetworkPlayerOwnership are all inert with no live
+        /// Makes the SAME prefab valid both offline and in a session. NetworkObject and
+        /// NetworkPlayerOwnership are inert with no live
         /// NetworkManager (NetworkPlayerOwnership.Awake already pre-gates for this), so a
         /// separate network variant would only double the GlobalObjectIdHash surface and
         /// give SmokeRunner/ArmorTierTests a second prefab to disagree about.
@@ -1009,12 +1085,8 @@ namespace Tarsiege.EditorBuild
             // the contaminated value into the asset. Reset it explicitly.
             netObject.SceneMigrationSynchronization = true;
 
-            var netTransform = go.AddComponent<Unity.Netcode.Components.NetworkTransform>();
-            netTransform.AuthorityMode = OwnerAuthoritativeMovement
-                ? Unity.Netcode.Components.NetworkTransform.AuthorityModes.Owner
-                : Unity.Netcode.Components.NetworkTransform.AuthorityModes.Server;
-
             go.AddComponent<Tarsiege.Networking.NetworkPlayerOwnership>();
+            go.AddComponent<Tarsiege.Networking.Presentation.NetworkOwnerPresentationGate>();
         }
 
         /// <summary>
@@ -1073,7 +1145,7 @@ namespace Tarsiege.EditorBuild
             var root = Child(parent, "Jetpack_X", new Vector3(0f, 1.442f, -0.312f));
             root.transform.localScale = Vector3.one * 0.88f;
 
-            JetpackRigBuild light = BuildLightJetpackRig(root);
+            JetpackRigBuild light = BuildLightTurbineJetpackRig(root);
             JetpackRigBuild medium = BuildMediumJetpackRig(root);
             JetpackRigBuild heavy = BuildHeavyJetpackRig(root);
 
@@ -1122,19 +1194,33 @@ namespace Tarsiege.EditorBuild
         static JetpackRigBuild BuildLightJetpackRig(GameObject root) =>
             AssembleJetpackTierRig(
                 root, JetpackArmorTier.Light,
-                new[] { "UL", "UR", "ML", "MR", "LL", "LR" },
+                new[] { "UL", "UR", "LL", "LR" },
                 new[]
                 {
-                    new Vector3(-0.102f, 0.145f, -0.035f),
-                    new Vector3( 0.102f, 0.145f, -0.035f),
-                    new Vector3(-0.102f, 0.065f, -0.032f),
-                    new Vector3( 0.102f, 0.065f, -0.032f),
-                    new Vector3(-0.098f,-0.015f, -0.028f),
-                    new Vector3( 0.098f,-0.015f, -0.028f),
+                    new Vector3(-0.108f, 0.135f, -0.038f),
+                    new Vector3( 0.108f, 0.135f, -0.038f),
+                    new Vector3(-0.086f,-0.025f, -0.035f),
+                    new Vector3( 0.086f,-0.025f, -0.035f),
                 },
-                new[] { 8f, -8f, 5f, -5f, 2f, -2f },
-                new[] { 0.72f, 0.72f, 0.56f, 0.56f, 0.42f, 0.42f },
-                new[] { false, false, false, false, true, true });
+                new[] { 8f, -8f, 3f, -3f },
+                new[] { 0.64f, 0.64f, 0.48f, 0.48f },
+                new[] { false, false, true, true });
+
+        static JetpackRigBuild BuildLightTurbineJetpackRig(GameObject root) =>
+            AssembleJetpackTierRig(
+                root, JetpackArmorTier.Light,
+                new[] { "UL", "UR", "LL", "LR" },
+                new[]
+                {
+                    new Vector3(-0.108f, 0.135f, -0.038f),
+                    new Vector3( 0.108f, 0.135f, -0.038f),
+                    new Vector3(-0.086f,-0.025f, -0.035f),
+                    new Vector3( 0.086f,-0.025f, -0.035f),
+                },
+                new[] { 8f, -8f, 3f, -3f },
+                new[] { 0.54f, 0.54f, 0.50f, 0.50f },
+                new[] { false, false, true, true },
+                lightTurbineStyle: true);
 
         static JetpackRigBuild BuildMediumJetpackRig(GameObject root) =>
             AssembleJetpackTierRig(
@@ -1171,7 +1257,8 @@ namespace Tarsiege.EditorBuild
             Vector3[] pivotPositions,
             float[] stowedAngles,
             float[] railLengths,
-            bool[] skiRotor)
+            bool[] skiRotor,
+            bool lightTurbineStyle = false)
         {
             string tierName = tier.ToString();
             var rigRoot = Child(root, "JetRig_" + tierName, Vector3.zero);
@@ -1179,6 +1266,7 @@ namespace Tarsiege.EditorBuild
             int count = names.Length;
             var pivots = new Transform[count];
             var nozzles = new Transform[count];
+            var telescopingStages = new Transform[count];
             var smoke = new ParticleSystem[count];
             var heat = new ParticleSystem[count];
             var wash = new ParticleSystem[count];
@@ -1218,15 +1306,25 @@ namespace Tarsiege.EditorBuild
                 {
                     deployment = Child(pivot, "SkiDeploy_" + names[i], Vector3.zero);
                     if (tier == JetpackArmorTier.Light)
-                        BuildLightRailModel(deployment, names[i], railLengths[i],
-                            paint, accents, glows, attachesByKey,
-                            out tip, out emitterY, out emitterZ);
+                    {
+                        if (lightTurbineStyle)
+                            BuildLightTurbinePodModel(
+                                deployment, names[i], railLengths[i],
+                                paint, accents, glows, attachesByKey,
+                                out tip, out emitterY, out emitterZ);
+                        else
+                            BuildLightRailModel(
+                                deployment, names[i], railLengths[i],
+                                paint, accents, glows, attachesByKey,
+                                out tip, out emitterY, out emitterZ);
+                    }
                     else
                         BuildMediumRailModel(deployment, names[i], railLengths[i],
                             paint, accents, glows, attachesByKey,
                             out tip, out emitterY, out emitterZ);
                 }
                 tips.Add(tip);
+                telescopingStages[i] = tip != null ? tip.parent : null;
                 if (skiRotor[i]) skiElements.Add(deployment.transform);
 
                 // Particle systems emit along +Z; +90 X maps them to local -Y.
@@ -1258,6 +1356,7 @@ namespace Tarsiege.EditorBuild
                     rigRoot = rigRoot.transform,
                     podPivots = pivots,
                     nozzleTransforms = nozzles,
+                    telescopingStages = telescopingStages,
                     skiElements = skiElements.ToArray(),
                     retractableTips = tips.ToArray(),
                     smokeParticles = smoke,
@@ -1353,7 +1452,7 @@ namespace Tarsiege.EditorBuild
                     "M_JetpackMechanical", new Vector3(0f, bridgeY[i], .002f),
                     new Vector3(bridgeWidth, .018f, .018f));
                 PrimChild(model, tier + "PowerSpine" + i, PrimitiveType.Cube,
-                    i == 1 ? "M_Emissive_Alpha" : JetpackTrimMaterial(tier),
+                    i == 1 ? "M_JetpackSignal" : JetpackTrimMaterial(tier),
                     new Vector3(0f, .100f - i * .065f, -.016f),
                     new Vector3(.018f, .043f, .010f));
             }
@@ -1469,6 +1568,211 @@ namespace Tarsiege.EditorBuild
                 out tip, out emitterY, out emitterZ);
         }
 
+        static void BuildLightTurbinePodModel(
+            GameObject deployment, string corner, float length,
+            List<Renderer> paint, List<Renderer> accents,
+            List<Renderer> nozzleGlows,
+            Dictionary<string, Transform> actuatorAttaches,
+            out Transform tip, out float emitterY, out float emitterZ)
+        {
+            const string tier = "Light";
+            const float radius = .052f;
+            const float receiverStart = -.080f;
+            float receiverLength = length * .46f;
+            float stageLength = length * .54f;
+
+            var model = Child(deployment,
+                "JetVisual_Light_Turbine_" + corner, Vector3.zero);
+            BuildRailJointHardware(model, tier, corner, radius * 2f, false);
+            Transform exposedBall = model.transform.Find(corner + "_BallSocket");
+            if (exposedBall != null)
+            {
+                MeshRenderer ballRenderer = exposedBall.GetComponent<MeshRenderer>();
+                MeshFilter ballFilter = exposedBall.GetComponent<MeshFilter>();
+                if (ballRenderer != null)
+                    UnityEngine.Object.DestroyImmediate(ballRenderer);
+                if (ballFilter != null)
+                    UnityEngine.Object.DestroyImmediate(ballFilter);
+                exposedBall.gameObject.SetActive(false);
+            }
+            PrimChild(model, corner + "_TurbineMountStud",
+                PrimitiveType.Cylinder, "M_JetpackMechanical",
+                new Vector3(0f, .004f, 0f),
+                new Vector3(radius * .46f, .015f, radius * .46f));
+            PrimChild(model, corner + "_TurbineTopCowl",
+                PrimitiveType.Cylinder, "M_JetpackDark",
+                new Vector3(0f, -.035f, 0f),
+                new Vector3(radius * 2.10f, .025f, radius * 2.10f));
+            PrimChild(model, corner + "_TurbineTopCap",
+                PrimitiveType.Cylinder, "M_JetpackLightTrim",
+                new Vector3(0f, -.008f, 0f),
+                new Vector3(radius * 1.92f, .005f, radius * 1.92f));
+
+            Mesh receiverMesh = BuildLightTurbineShellMesh(
+                "jetpack_light_turbine_receiver_" + corner.ToLowerInvariant(),
+                receiverStart, receiverLength, radius, radius * .93f);
+            var receiver = Child(model, "LightTurbineReceiver", Vector3.zero);
+            paint.Add(AddMesh(receiver, receiverMesh,
+                LoadMat("M_JetpackLightArmor")));
+
+            float receiverCenter = receiverStart - receiverLength * .50f;
+            for (int band = 0; band < 5; band++)
+            {
+                float y = receiverStart - receiverLength * (.08f + band * .205f);
+                PrimChild(model, corner + "_TurbineBand_" + band,
+                    PrimitiveType.Cylinder, "M_JetpackLightTrim",
+                    new Vector3(0f, y, 0f),
+                    new Vector3(radius * 2.08f, .006f, radius * 2.08f));
+            }
+
+            for (int rib = 0; rib < 8; rib++)
+            {
+                float angle = rib * 45f;
+                float radians = angle * Mathf.Deg2Rad;
+                PrimChild(model, corner + "_TurbineRib_" + rib,
+                    PrimitiveType.Cube, "M_JetpackDark",
+                    new Vector3(
+                        Mathf.Sin(radians) * radius,
+                        receiverCenter,
+                        Mathf.Cos(radians) * radius),
+                    new Vector3(.010f, receiverLength * .74f, .008f),
+                    new Vector3(0f, angle, 0f));
+            }
+
+            var receiverEnergy = PrimChild(model,
+                corner + "_TurbinePowerSpine", PrimitiveType.Cube,
+                "M_JetpackSignal",
+                new Vector3(0f, receiverCenter, -radius - .006f),
+                new Vector3(.016f, receiverLength * .44f, .006f));
+            accents.Add(receiverEnergy.GetComponent<MeshRenderer>());
+
+            for (int rail = 0; rail < 2; rail++)
+            {
+                string suffix = rail == 0 ? "A" : "B";
+                float side = rail == 0 ? -1f : 1f;
+                var attach = Child(model,
+                    tier + "ActuatorAttach_" + corner + "_" + suffix,
+                    new Vector3(
+                        side * radius * .82f, receiverCenter, -radius * .18f));
+                actuatorAttaches.Add(
+                    tier + "_" + corner + "_" + suffix, attach.transform);
+            }
+
+            float stageStart = receiverStart - receiverLength;
+            var stage = Child(model, "LightTelescopingStage", Vector3.zero);
+            Mesh stageMesh = BuildLightTurbineShellMesh(
+                "jetpack_light_turbine_stage_" + corner.ToLowerInvariant(),
+                stageStart, stageLength, radius * .88f, radius * .58f);
+            paint.Add(AddMesh(stage, stageMesh,
+                LoadMat("M_JetpackLightArmor")));
+
+            float stageCenter = stageStart - stageLength * .50f;
+            for (int band = 0; band < 4; band++)
+            {
+                float y = stageStart - stageLength * (.10f + band * .235f);
+                PrimChild(stage, corner + "_StageBand_" + band,
+                    PrimitiveType.Cylinder,
+                    band == 3 ? "M_JetpackDark" : "M_JetpackLightTrim",
+                    new Vector3(0f, y, 0f),
+                    new Vector3(radius * 1.84f, .005f, radius * 1.84f));
+            }
+
+            for (int petal = 0; petal < 8; petal++)
+            {
+                float angle = petal * 45f;
+                float radians = angle * Mathf.Deg2Rad;
+                PrimChild(stage, corner + "_ExhaustPetal_" + petal,
+                    PrimitiveType.Cube, "M_JetpackDark",
+                    new Vector3(
+                        Mathf.Sin(radians) * radius * .78f,
+                        stageCenter - stageLength * .06f,
+                        Mathf.Cos(radians) * radius * .78f),
+                    new Vector3(.008f, stageLength * .66f, .007f),
+                    new Vector3(0f, angle, 0f));
+            }
+
+            var stageEnergy = PrimChild(stage,
+                corner + "_StagePowerSpine", PrimitiveType.Cube,
+                "M_JetpackSignal",
+                new Vector3(0f, stageCenter, -radius * .84f),
+                new Vector3(.012f, stageLength * .38f, .005f));
+            accents.Add(stageEnergy.GetComponent<MeshRenderer>());
+
+            float tipY = stageStart - stageLength - .012f;
+            var tipObject = Child(stage, "RetractableTip_" + corner,
+                new Vector3(0f, tipY, 0f));
+            PrimChild(tipObject, corner + "_TurbineTipCollar",
+                PrimitiveType.Cylinder, "M_JetpackLightTrim", Vector3.zero,
+                new Vector3(radius * 1.10f, .008f, radius * 1.10f));
+            tip = tipObject.transform;
+
+            emitterY = tipY - .017f;
+            emitterZ = 0f;
+            PrimChild(stage, corner + "_TurbineNozzleCavity",
+                PrimitiveType.Cylinder, "M_JetpackDark",
+                new Vector3(0f, emitterY, 0f),
+                new Vector3(radius * 1.02f, .007f, radius * 1.02f));
+            var glow = PrimChild(stage, corner + "_TurbineNozzleGlow",
+                PrimitiveType.Cylinder, "M_JetpackSignal",
+                new Vector3(0f, emitterY - .002f, 0f),
+                new Vector3(radius * .62f, .005f, radius * .62f));
+            Renderer glowRenderer = glow.GetComponent<MeshRenderer>();
+            accents.Add(glowRenderer);
+            nozzleGlows.Add(glowRenderer);
+
+            BatchStaticPodRenderers(
+                model, tier, corner, paint, accents, nozzleGlows);
+        }
+
+        static Mesh BuildLightTurbineShellMesh(
+            string assetName,
+            float startY,
+            float length,
+            float topRadius,
+            float bottomRadius)
+        {
+            var builder = new MeshBuilder();
+            var spine = new[]
+            {
+                new Vector3(0f, startY, 0f),
+                new Vector3(0f, startY - length * .48f, 0f),
+                new Vector3(0f, startY - length, 0f),
+            };
+            float bottomScale = bottomRadius / Mathf.Max(.0001f, topRadius);
+            builder.LoftRolledEnds(
+                spine,
+                MeshBuilder.SuperEllipsePoints(16, topRadius, topRadius, 2f),
+                .003f,
+                new[] { 1f, .985f, bottomScale },
+                new[] { 1f, .985f, bottomScale });
+            return Forge.CreateAsset(
+                builder.Build(assetName, 48f),
+                MeshDir + "JetpackVariants/LightTurbine/" + assetName + ".asset");
+        }
+
+        static void SwapLightTurbineToFieldMaterials(GameObject root)
+        {
+            const string fieldRoot =
+                "Assets/Content/MaterialVariants/Wings/Materials/Field/";
+            foreach (Renderer renderer in
+                     root.GetComponentsInChildren<Renderer>(true))
+            {
+                Material[] materials = renderer.sharedMaterials;
+                bool changed = false;
+                for (int i = 0; i < materials.Length; i++)
+                {
+                    Material current = materials[i];
+                    if (current == null) continue;
+                    Material field = AssetDatabase.LoadAssetAtPath<Material>(
+                        fieldRoot + current.name + "_Field.mat");
+                    if (field == null) continue;
+                    materials[i] = field;
+                    changed = true;
+                }
+                if (changed) renderer.sharedMaterials = materials;
+            }
+        }
+
         static void BuildMediumRailModel(
             GameObject deployment, string corner, float length,
             List<Renderer> paint, List<Renderer> accents,
@@ -1497,7 +1801,9 @@ namespace Tarsiege.EditorBuild
             var model = Child(pivot, "JetVisual_Heavy_Pod_" + corner, Vector3.zero);
             BuildRailJointHardware(model, tier, corner, width, true);
 
-            float receiverLength = length * .68f;
+            // The fixed receiver is just under half the deployed length; the longer
+            // inner rail nests inside it so the parked silhouette reads at 1:2.
+            float receiverLength = length * .46f;
             Mesh receiver = BuildProductionRailShell(
                 "jetpack_heavy_macro_receiver_" + corner.ToLowerInvariant(),
                 -.080f, receiverLength, width, width * .72f, depth);
@@ -1509,7 +1815,7 @@ namespace Tarsiege.EditorBuild
             // The load-bearing macro housing remains bolted to the armor in Ski.
             // Only this nested inner rail magnetically ejects to form the rotor.
             deployment = Child(model, "SkiDeploy_" + corner, Vector3.zero);
-            float stageLength = length * .32f;
+            float stageLength = length * .54f;
             BuildRailStage(deployment, tier, corner,
                 -.080f - receiverLength, stageLength, width, depth,
                 paint, accents, nozzleGlows,
@@ -1529,7 +1835,9 @@ namespace Tarsiege.EditorBuild
             var model = Child(deployment,
                 "JetVisual_" + tier + "_Rail_" + corner, Vector3.zero);
             BuildRailJointHardware(model, tier, corner, width, false);
-            float receiverLength = length * .68f;
+            // A 46/54 receiver-stage split makes the real parked silhouette half
+            // the deployed length once the inner stage is fully nested.
+            float receiverLength = length * .46f;
             Mesh receiver = BuildProductionRailShell(
                 "jetpack_" + tier.ToLowerInvariant() + "_receiver_" + corner.ToLowerInvariant(),
                 -.080f, receiverLength, width * .94f, width * .72f, depth * .92f);
@@ -1538,7 +1846,7 @@ namespace Tarsiege.EditorBuild
             BuildRailReceiverDetails(model, tier, corner, receiverLength, width, depth,
                 paint, accents, actuatorAttaches, heavy: false);
             BuildRailStage(model, tier, corner,
-                -.080f - receiverLength, length * .32f, width, depth,
+                -.080f - receiverLength, length * .54f, width, depth,
                 paint, accents, nozzleGlows,
                 out tip, out emitterY, out emitterZ, tier + "TelescopingStage");
             BatchStaticPodRenderers(model, tier, corner, paint, accents, nozzleGlows);
@@ -1554,7 +1862,7 @@ namespace Tarsiege.EditorBuild
                 // keeps a fully round high-resolution ball while Light is faceted for
                 // weight and Heavy buries its lower-poly ball inside the torque cup.
                 PrimChild(model, corner + "_BallSocket", PrimitiveType.Sphere,
-                    "M_Dark", new Vector3(0f, -.005f, -.004f),
+                    "M_JetpackDark", new Vector3(0f, -.005f, -.004f),
                     new Vector3(socketRadius, socketRadius * .72f, socketRadius));
             }
             else
@@ -1565,7 +1873,7 @@ namespace Tarsiege.EditorBuild
                 var ballGo = Child(model, corner + "_BallSocket",
                     new Vector3(0f, -.005f, -.004f), new Vector3(-90f, 0f, 0f),
                     new Vector3(1f, .72f, 1f));
-                AddMesh(ballGo, ball, LoadMat("M_Dark"));
+                AddMesh(ballGo, ball, LoadMat("M_JetpackDark"));
             }
             Mesh bearing = BuildRolledCollarMesh(
                 "jetpack_" + tier.ToLowerInvariant() + "_bearing", socketRadius * 1.10f,
@@ -1603,7 +1911,7 @@ namespace Tarsiege.EditorBuild
             Dictionary<string, Transform> actuatorAttaches, bool heavy)
         {
             float center = -.080f - receiverLength * .50f;
-            PrimChild(model, corner + "_RecessedChannel", PrimitiveType.Cube, "M_Dark",
+            PrimChild(model, corner + "_RecessedChannel", PrimitiveType.Cube, "M_JetpackDark",
                 new Vector3(0f, center - receiverLength * .02f, -depth * .50f),
                 new Vector3(width * .54f, receiverLength * .68f, depth * .075f));
             for (int side = -1; side <= 1; side += 2)
@@ -1626,7 +1934,7 @@ namespace Tarsiege.EditorBuild
                         new Vector3(0f, 0f, side * 1.5f));
             }
             var energy = PrimChild(model, corner + "_PowerChannel", PrimitiveType.Cube,
-                "M_Emissive_Alpha",
+                "M_JetpackSignal",
                 new Vector3(0f, center - receiverLength * .04f, -depth * .555f),
                 new Vector3(width * .16f, receiverLength * .46f, depth * .09f));
             Renderer energyRenderer = energy.GetComponent<MeshRenderer>();
@@ -1687,7 +1995,7 @@ namespace Tarsiege.EditorBuild
                 startY, stageLength, width * .70f, width * .38f, depth * .68f);
             paint.Add(AddMesh(stage, stageMesh, LoadMat(JetpackArmorMaterial(tier))));
             float center = startY - stageLength * .48f;
-            PrimChild(stage, corner + "_StageRecess", PrimitiveType.Cube, "M_Dark",
+            PrimChild(stage, corner + "_StageRecess", PrimitiveType.Cube, "M_JetpackDark",
                 new Vector3(0f, center, -depth * .405f),
                 new Vector3(width * .36f, stageLength * .72f, depth * .075f));
             for (int side = -1; side <= 1; side += 2)
@@ -1696,7 +2004,7 @@ namespace Tarsiege.EditorBuild
                     new Vector3(side * width * .31f, center, -depth * .04f),
                     new Vector3(width * .09f, stageLength * .90f, depth * .78f));
             var energy = PrimChild(stage, corner + "_StageEnergy", PrimitiveType.Cube,
-                "M_Emissive_Alpha", new Vector3(0f, center - stageLength * .04f,
+                "M_JetpackSignal", new Vector3(0f, center - stageLength * .04f,
                     -depth * .45f),
                 new Vector3(width * .12f, stageLength * .54f, depth * .08f));
             accents.Add(energy.GetComponent<MeshRenderer>());
@@ -1713,7 +2021,7 @@ namespace Tarsiege.EditorBuild
             var cavity = Child(stage, corner + "_NozzleCavity",
                 new Vector3(0f, emitterY, emitterZ), null,
                 new Vector3(1f, .62f, 1f));
-            AddMesh(cavity, cavityMesh, LoadMat("M_Dark"));
+            AddMesh(cavity, cavityMesh, LoadMat("M_JetpackDark"));
             Mesh glowMesh = BuildHemisphereMesh(
                 "jetpack_" + tier.ToLowerInvariant() + "_nozzle_glow_" +
                 corner.ToLowerInvariant(), width * .10f, 8, upper: false);
@@ -1721,7 +2029,7 @@ namespace Tarsiege.EditorBuild
                 new Vector3(0f, emitterY, emitterZ), null,
                 new Vector3(1f, 2.2f, 1f));
             Renderer glowRenderer = AddMesh(
-                glow, glowMesh, LoadMat("M_Emissive_Alpha"));
+                glow, glowMesh, LoadMat("M_JetpackSignal"));
             accents.Add(glowRenderer);
             nozzleGlows.Add(glowRenderer);
         }
@@ -1822,14 +2130,16 @@ namespace Tarsiege.EditorBuild
                 if (renderer == null || tracked.Contains(renderer) ||
                     renderer.sharedMaterial == null)
                     continue;
-                // Heavy's nested ski rail must remain a separately moving island.
-                // Never bake descendants of its SkiDeploy node into the attached
-                // macro housing's static batches.
+                // A telescoping stage must remain a separately moving island.
+                // Never bake its detail meshes into the fixed receiver batches.
+                // Heavy also nests the whole moving rail below SkiDeploy.
                 bool underNestedDeployment = false;
                 for (Transform t = renderer.transform;
                      t != null && t != model.transform; t = t.parent)
                 {
-                    if (t.name.StartsWith("SkiDeploy_", StringComparison.Ordinal))
+                    if (t.name.StartsWith("SkiDeploy_", StringComparison.Ordinal) ||
+                        t.name.EndsWith("TelescopingStage", StringComparison.Ordinal) ||
+                        t.name.Equals("HeavyInnerRail", StringComparison.Ordinal))
                     {
                         underNestedDeployment = true;
                         break;
@@ -2544,12 +2854,26 @@ namespace Tarsiege.EditorBuild
             // explicitly here, or it does not ship.
             camMode.chaseHeight = 1.85f;
             camMode.chaseDistance = 2f;      // half of T1's CAM_MAX_DIST 4.0; tighter framing
-            camMode.chaseSpeedPullIn = 0.25f; // 25% closer again at full speed
+            camMode.chaseHeightBoost = 0.105f; // 30% of the old speed-height pinch
+            camMode.chaseHeightBoostSpeed = 80f;
+            camMode.chaseHeightBoostDamping = 4f;
+            camMode.chaseSpeedPullIn = 0.075f; // 30% of the old speed pull-in
             camMode.chaseDistanceMin = 1.2f; // must stay below chaseDistance (Start clamps)
             camMode.toggleBlendSeconds = 0.27f; // Tribes 1 dollied at CAM_SPEED 15
             camMode.chaseCam = ChaseCam(player,
                 new Vector3(0f, camMode.chaseHeight, -camMode.chaseDistance),
                 "PlayerChaseCam", lookAtHeight: 1.5f);
+            var playerChaseFollow = camMode.chaseCam.GetComponent<CinemachineFollow>();
+            if (playerChaseFollow != null)
+            {
+                playerChaseFollow.TrackerSettings.BindingMode =
+                    Unity.Cinemachine.TargetTracking.BindingMode.LockToTarget;
+                playerChaseFollow.TrackerSettings.PositionDamping =
+                    new Vector3(0.09f, 0.15f, 0.09f);
+                playerChaseFollow.TrackerSettings.RotationDamping =
+                    new Vector3(0f, 0.075f, 0f);
+                playerChaseFollow.TrackerSettings.QuaternionDamping = 0.3f;
+            }
 
             // --- Ski trail (progression cosmetic; SkiTrailController finds it by name).
             // Must be unable to render at spawn: emitting=false serializes as

@@ -1,0 +1,5 @@
+case_id	server_build	incumbent_build	first_client_build	expect_first	recovery_client_build	expect_recovery
+AA	A	A	A	approved	-	-
+AB	A	A	B	content_hash_mismatch	A	approved
+BA	B	B	A	content_hash_mismatch	B	approved
+BB	B	B	B	approved	-	-

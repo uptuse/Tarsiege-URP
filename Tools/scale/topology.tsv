@@ -10,4 +10,6 @@ scale	rtt-50-c32	32	local	local*32	25	0	0	0	3	600	false	false
 scale	rtt-100-c32	32	local	local*32	50	0	0	0	3	600	false	false
 scale	rtt-50-c64	64	local	local*64	25	0	0	0	3	600	false	false
 scale	rtt-100-c64	64	local	local*64	50	0	0	0	3	600	false	false
+capture	quiet-c01	1	local	local	0	0	0	0	3	600	false	false
+traversal	traversal-c64	64	local	local*64	0	0	0	0	3	600	false	false
 soak	soak-64-wrap	64	local	local*64	25	0	0	0	1	14400	true	false

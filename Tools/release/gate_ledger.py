@@ -119,12 +119,11 @@ REAL_PLAYERS = "real-players"
 BLOCKER_TOKENS = frozenset({
     NO_BLOCKER,
     # Infrastructure this project does not have yet, all of it in the execution map's §10.
-    "no-git-remote", "no-macos-runner", "no-linux-host", "no-server-build",
-    # Bundles whose absence blocks a gate. Named by bundle so R9 can report "this many
-    # gates unblock when E2 lands" rather than a list of unrelated-looking rows.
-    "E2-decoder-absent", "E4-load-driver-absent", "E5-orchestrator-absent",
-    "E6-adr0005-proposed", "E8-overrun-policy-absent", "G5a-replay-format-absent",
-    "F1-dod-table-absent",
+    "release-evidence-incomplete", "protocol-v11-operator-freeze",
+    "server-payload-not-stripped", "no-macos-runner", "no-linux-host",
+    "no-server-build", "no-recorded-fleet", "no-compressed-counter-build",
+    "no-chaos-injection-build", "no-contenthash-emissions",
+    "no-render-metric-producer", "no-netcode-framing-type-map",
     # Third parties.
     "provider:hosting", "provider:identity", "provider:anticheat",
     "provider:signing", "provider:registry-tls", "provider:observability",
@@ -493,7 +492,16 @@ def rule_adopted_runner_resolves(ledger: Ledger) -> list[Finding]:
             if not path.exists():
                 out.append(Finding("R1-010", g.gate_id,
                                    f"adopted runner path does not exist: {command}"))
+        output_value = False
         for word in words[1:]:
+            if output_value:
+                output_value = False
+                continue
+            if word in {"--output", "--evidence", "--report"}:
+                output_value = True
+                continue
+            if word.startswith(("--output=", "--evidence=", "--report=")):
+                continue
             if not word.startswith(("Tools/", "docs/", ".github/")):
                 continue
             path_text = word.rstrip(".,:;)")

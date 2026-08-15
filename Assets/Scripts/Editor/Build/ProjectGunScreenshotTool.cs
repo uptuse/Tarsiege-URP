@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace Tarsiege.EditorBuild
 {
-    /// <summary>Deterministic 7 weapons x 3 armors x 2 views acceptance capture.</summary>
+    /// <summary>Deterministic 9 weapons x 3 armors x 2 views acceptance capture.</summary>
     internal static class ProjectGunScreenshotTool
     {
         const string PlayerPath = "Assets/Resources/Prefabs/Player/Player.prefab";
@@ -18,7 +18,8 @@ namespace Tarsiege.EditorBuild
         static readonly string[] Ids =
         {
             "gun_spinfusor", "gun_grenade", "gun_plasma", "gun_laser",
-            "gun_mortar", "gun_chaingun", "gun_blaster"
+            "gun_mortar", "gun_chaingun", "gun_blaster", "gun_targeting",
+            "gun_repair"
         };
 
         [MenuItem("Tarsiege/Weapons/Capture Project Gun Matrix")]
@@ -83,6 +84,8 @@ namespace Tarsiege.EditorBuild
                         Transform fp = ActivateWeapon(fpSocket, "VM_", id);
                         Transform tp = ActivateWeapon(tpSocket, "W3P_", id);
 
+                        fpRoot.gameObject.SetActive(true);
+                        tpRoot.gameObject.SetActive(false);
                         SampleIdle(fpTier);
                         WeaponPresentation presentation =
                             fp.GetComponent<WeaponPresentation>();
@@ -98,8 +101,6 @@ namespace Tarsiege.EditorBuild
                         if (armPresentation != null) armPresentation.ApplyNow(true);
                         BindTarget(tpSocket, tp.GetComponent<WeaponPresentation>().gripL);
 
-                        fpRoot.gameObject.SetActive(true);
-                        tpRoot.gameObject.SetActive(false);
                         camera.transform.SetPositionAndRotation(
                             cameraRig.position, cameraRig.rotation);
                         Capture(camera, Path.Combine(Output,
@@ -113,6 +114,24 @@ namespace Tarsiege.EditorBuild
                                     "1p_fov" + fov + "_medium_" + id + ".png"));
                             }
                             camera.fieldOfView = 75f;
+
+                            WeaponMechanicalAnimator motion =
+                                fp.GetComponent<WeaponMechanicalAnimator>();
+                            if (motion != null)
+                            {
+                                motion.ResetPose();
+                                motion.PreviewPose(0f, -1f);
+                                Capture(camera, Path.Combine(Output,
+                                    "motion_idle_a_medium_" + id + ".png"));
+                                motion.PreviewPose(motion.idlePeriod * .25f, -1f);
+                                Capture(camera, Path.Combine(Output,
+                                    "motion_idle_b_medium_" + id + ".png"));
+                                motion.ResetPose();
+                                motion.PreviewPose(0f, .16f);
+                                Capture(camera, Path.Combine(Output,
+                                    "motion_fire_medium_" + id + ".png"));
+                                motion.ResetPose();
+                            }
                         }
 
                         fpRoot.gameObject.SetActive(false);
@@ -148,7 +167,7 @@ namespace Tarsiege.EditorBuild
             }
 
             AssetDatabase.Refresh();
-            Debug.Log("[ProjectGun] captured 70 matrix/FOV/angle acceptance frames to " + Output);
+            Debug.Log("[ProjectGun] captured 117 framing and motion acceptance frames to " + Output);
         }
 
         static Transform ActivateTier(Transform root, string armor)
@@ -186,7 +205,7 @@ namespace Tarsiege.EditorBuild
         static void SampleIdle(Transform tier)
         {
             Animator animator = tier.GetComponentInChildren<Animator>(true);
-            if (animator == null) return;
+            if (animator == null || !animator.gameObject.activeInHierarchy) return;
             AnimationClip clip = AssetDatabase.LoadAllAssetsAtPath(
                     CharacterPaths.FpClipDir + "Firstperson--Idle.anim.fbx")
                 .OfType<AnimationClip>()

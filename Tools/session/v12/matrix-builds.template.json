@@ -1,0 +1,78 @@
+{
+  "schema": "tarsiege-v12-native-matrix@1",
+  "candidate": {
+    "protocol_version": 12,
+    "a2_fingerprint": "1520346cb6c3708c",
+    "e1_fingerprint": "18c56576ac53447d",
+    "golden_sha256": "a7e27bdf21f5db614a82f2d979d9aeb6afacd29e78e3464b3adb23d97327fd98"
+  },
+  "negative_control": {
+    "asset_path": "Assets/Resources/Data/Armors/Heavy.asset",
+    "baseline_mass": 130,
+    "mutant_mass": 131,
+    "restored_mass": 130,
+    "baseline_asset_sha256": "REPLACE_WITH_64_LOWERCASE_HEX",
+    "mutant_asset_sha256": "REPLACE_WITH_DIFFERENT_64_LOWERCASE_HEX",
+    "restored_asset_sha256": "REPLACE_WITH_BASELINE_ASSET_SHA256",
+    "restored_content_hash": "REPLACE_WITH_BUILD_A_CONTENT_HASH",
+    "restored_payload_hex": "REPLACE_WITH_BUILD_A_34_BYTE_PAYLOAD"
+  },
+  "builds": {
+    "A": {
+      "manifest_format_version": 1,
+      "manifest_entry_count": "REPLACE_WITH_POSITIVE_INTEGER",
+      "content_hash": "REPLACE_WITH_64_LOWERCASE_HEX",
+      "payload_hex": "REPLACE_WITH_0c00_PLUS_CONTENT_HASH",
+      "mutation": "none",
+      "provenance": "REPLACE_WITH_COMMIT_WORKTREE_UNITY_VERSION_AND_BUILD_IDS",
+      "server": {
+        "path": "/absolute/path/to/build-A/server/Tarsiege",
+        "sha256": "REPLACE_WITH_64_LOWERCASE_HEX",
+        "build_guid": "REPLACE_WITH_32_LOWERCASE_HEX_FROM_SERVER_REPORT",
+        "artifact_path": "/absolute/path/to/build-A/server.tar",
+        "artifact_sha256": "REPLACE_WITH_64_LOWERCASE_HEX",
+        "artifact_executable_member": "Tarsiege",
+        "build_report_path": "/absolute/path/to/build-A/server-build-report.json",
+        "build_report_sha256": "REPLACE_WITH_64_LOWERCASE_HEX"
+      },
+      "client": {
+        "path": "/absolute/path/to/build-A/client/Tarsiege",
+        "sha256": "REPLACE_WITH_64_LOWERCASE_HEX",
+        "build_guid": "REPLACE_WITH_32_LOWERCASE_HEX_FROM_CLIENT_REPORT",
+        "artifact_path": "/absolute/path/to/build-A/client.tar",
+        "artifact_sha256": "REPLACE_WITH_64_LOWERCASE_HEX",
+        "artifact_executable_member": "Tarsiege",
+        "build_report_path": "/absolute/path/to/build-A/client-build-report.json",
+        "build_report_sha256": "REPLACE_WITH_64_LOWERCASE_HEX"
+      }
+    },
+    "B": {
+      "manifest_format_version": 1,
+      "manifest_entry_count": "REPLACE_WITH_POSITIVE_INTEGER",
+      "content_hash": "REPLACE_WITH_DIFFERENT_64_LOWERCASE_HEX",
+      "payload_hex": "REPLACE_WITH_0c00_PLUS_DIFFERENT_CONTENT_HASH",
+      "mutation": "Assets/Resources/Data/Armors/Heavy.asset: mass 130 -> 131",
+      "provenance": "REPLACE_WITH_COMMIT_WORKTREE_UNITY_VERSION_AND_BUILD_IDS",
+      "server": {
+        "path": "/absolute/path/to/build-B/server/Tarsiege",
+        "sha256": "REPLACE_WITH_64_LOWERCASE_HEX",
+        "build_guid": "REPLACE_WITH_32_LOWERCASE_HEX_FROM_SERVER_REPORT",
+        "artifact_path": "/absolute/path/to/build-B/server.tar",
+        "artifact_sha256": "REPLACE_WITH_64_LOWERCASE_HEX",
+        "artifact_executable_member": "Tarsiege",
+        "build_report_path": "/absolute/path/to/build-B/server-build-report.json",
+        "build_report_sha256": "REPLACE_WITH_64_LOWERCASE_HEX"
+      },
+      "client": {
+        "path": "/absolute/path/to/build-B/client/Tarsiege",
+        "sha256": "REPLACE_WITH_64_LOWERCASE_HEX",
+        "build_guid": "REPLACE_WITH_32_LOWERCASE_HEX_FROM_CLIENT_REPORT",
+        "artifact_path": "/absolute/path/to/build-B/client.tar",
+        "artifact_sha256": "REPLACE_WITH_64_LOWERCASE_HEX",
+        "artifact_executable_member": "Tarsiege",
+        "build_report_path": "/absolute/path/to/build-B/client-build-report.json",
+        "build_report_sha256": "REPLACE_WITH_64_LOWERCASE_HEX"
+      }
+    }
+  }
+}

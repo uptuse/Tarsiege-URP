@@ -1,0 +1,5 @@
+# Exact tracked path and detector only. No globs: an allowlist is reviewable only if
+# it points at the planted regression fixture that needs the token-shaped bytes.
+path	detector	reason
+Tools/release/test_artifact_hygiene.py	github-token	planted_scanner_regression_fixture
+Tools/release/test_artifact_hygiene.py	account-field	planted_scanner_regression_fixture

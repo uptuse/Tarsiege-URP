@@ -136,7 +136,7 @@ namespace Tarsiege
             Explosion.Apply(point, impactDamage, impactRadius, impactImpulse,
                 DamageType.Explosive, Team.Neutral, gameObject);
             FxUtil.Spawn("FX_Explosion_M", point, Quaternion.identity, 2f);
-            SkiFlowFeedback.Instance?.Kick(0.12f);
+            PresentationFeedbackEvents.SkiFlowKick?.Invoke(0.12f);
         }
     }
 }

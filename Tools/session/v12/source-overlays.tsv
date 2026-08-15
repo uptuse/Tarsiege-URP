@@ -1,0 +1,3 @@
+target	overlay
+Assets/Scripts/Networking/Bootstrap/ConnectionApprovalGate.cs	Tools/session/v12/source/ConnectionApprovalGate.cs.after
+Assets/Tests/EditMode/Networking/ConnectionApprovalGateTests.cs	Tools/session/v12/source/ConnectionApprovalGateTests.cs.after

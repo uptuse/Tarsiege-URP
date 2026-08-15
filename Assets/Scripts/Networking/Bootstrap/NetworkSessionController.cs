@@ -5,6 +5,9 @@ using Unity.Multiplayer.Tools.NetworkSimulator.Runtime;
 using Unity.Netcode;
 using Unity.Netcode.Transports.UTP;
 using UnityEngine;
+using Tarsiege.Simulation;
+using Tarsiege.SimulationUnity;
+
 
 namespace Tarsiege.Networking
 {
@@ -16,7 +19,7 @@ namespace Tarsiege.Networking
     [DisallowMultipleComponent]
     [RequireComponent(typeof(NetworkManager))]
     [RequireComponent(typeof(UnityTransport))]
-    public sealed class NetworkSessionController : MonoBehaviour
+    public sealed class NetworkSessionController : MonoBehaviour, IAuthoritativeCompletedTickObserver, IServerOverrunActionSink
     {
         public enum SessionState
         {
@@ -36,7 +39,7 @@ namespace Tarsiege.Networking
         }
 
         public const string DefaultAddress = LaunchConfig.DefaultAddress;
-        
+
         public const int AuthoritativeTickRate = 60;
         // A fresh transport driver gets a new UDP endpoint. Bounded retries protect
         // command-line clients from rare local/OS endpoint failures without turning
@@ -66,6 +69,23 @@ public const ushort DefaultPort = LaunchConfig.DefaultPort;
         int _initialClientRetryCount;
         bool _hasEverConnected;
         bool _explicitShutdown;
+        SimulationContentManifest _sessionContentManifest;
+        byte[] _connectionApprovalPayload;
+        bool _logicalSessionTerminal = true;
+        bool _terminalFinalizerPending;
+
+
+        SimulationHost _serverOverrunSource;
+        IAuthoritativeMatchTermination _serverMatchTermination;
+        IServerNonessentialWorkControl _serverNonessentialWork;
+        ServerOverrunRuntime _serverOverrun;
+
+        LateJoinAdmission _lateJoinAdmission = new LateJoinAdmission();
+        readonly HashSet<ulong> _contentApprovedClients = new HashSet<ulong>();
+        SimTick _lastAuthoritativeCompletedTick;
+        bool _sceneSynchronizationSubscribed;
+bool _serverOverrunShutdownPending;
+
 
 
         public SessionState State { get; private set; } = SessionState.Offline;
@@ -80,8 +100,21 @@ public const ushort DefaultPort = LaunchConfig.DefaultPort;
         /// needs a value that aggregates.
         /// </summary>
         public string LastRejectionReasonCode { get; private set; } = "";
+        public ServerOverrunState ServerOverrunState =>
+            _serverOverrun != null ? _serverOverrun.State : ServerOverrunState.Healthy;
+
+        // §C2 is zero-tolerance. These values make the shortest possible non-collapsed
+        // ladder: observation 1 sheds, 2 refuses, 3 aborts. They are operational policy,
+        // not Simulation protocol constants, and are emitted with every action.
+        public static ulong RefuseAdmissionAtOverrunObservation => 2UL;
+        public static ulong AbortAtOverrunObservation => 3UL;
+
         public NetworkManager Manager => _manager;
         public LaunchConfig LaunchConfiguration => _launchConfig;
+        NetworkTraceRecorder TraceRecorder =>
+            _traceRecorder != null
+                ? _traceRecorder
+                : (_traceRecorder = GetComponent<NetworkTraceRecorder>());
 
         public event Action<SessionState, SessionRole> StateChanged;
         public event Action<ulong> ClientConnected;
@@ -105,7 +138,7 @@ public const ushort DefaultPort = LaunchConfig.DefaultPort;
 
             if (_manager.NetworkConfig.NetworkTransport == null)
                 _manager.NetworkConfig.NetworkTransport = _transport;
-            
+
             _manager.NetworkConfig.TickRate = AuthoritativeTickRate;
 _manager.NetworkConfig.ProtocolVersion = TarsiegeProtocol.Version;
 
@@ -153,6 +186,9 @@ _manager.NetworkConfig.ProtocolVersion = TarsiegeProtocol.Version;
                 case LaunchRole.Server:
                     StartServer();
                     break;
+                default:
+                    if (EnsureSessionContentOwnership()) RecordCandidateBind();
+                    break;
             }
         }
 
@@ -191,10 +227,34 @@ void OnDisable()
                 _shutdownRoutine = null;
             }
 
-            if (_manager == null) return;
-            _manager.OnServerStarted -= OnServerStarted;
-            _manager.OnClientConnectedCallback -= OnClientConnected;
-            _manager.OnClientDisconnectCallback -= OnClientDisconnected;
+            if (_manager != null)
+            {
+                UnsubscribeSceneSynchronization();
+                _manager.OnServerStarted -= OnServerStarted;
+                _manager.OnClientConnectedCallback -= OnClientConnected;
+                _manager.OnClientDisconnectCallback -= OnClientDisconnected;
+
+                if (!_logicalSessionTerminal)
+                {
+                    ClearConnectionApprovalReferences();
+                    if (_manager.IsListening || _manager.ShutdownInProgress)
+                        _manager.Shutdown(true);
+                }
+            }
+
+            CompleteTerminalWhenNgoStops(SessionState.Offline, "");
+        }
+
+void OnDestroy()
+        {
+            if (_manager != null && !_logicalSessionTerminal &&
+                (_manager.IsListening || _manager.ShutdownInProgress))
+            {
+                ClearConnectionApprovalReferences();
+                _manager.Shutdown(true);
+            }
+
+            CompleteTerminalWhenNgoStops(SessionState.Offline, "");
         }
 
         public void ConfigureDirectConnection(string newAddress, ushort newPort)
@@ -205,6 +265,57 @@ void OnDisable()
             address = string.IsNullOrWhiteSpace(newAddress) ? DefaultAddress : newAddress.Trim();
             port = newPort == 0 ? DefaultPort : newPort;
         }
+
+public void ConfigureAuthoritativeOverrun(
+            SimulationHost source,
+            IAuthoritativeMatchTermination matchTermination,
+            IServerNonessentialWorkControl nonessentialWork = null)
+        {
+            if (source == null) throw new ArgumentNullException(nameof(source));
+            if (matchTermination == null)
+                throw new ArgumentNullException(nameof(matchTermination));
+            if (_serverOverrunSource != null && _serverOverrunSource != source)
+                throw new InvalidOperationException(
+                    "A network session may bind exactly one authoritative simulation host.");
+
+            _serverOverrunSource = source;
+            _serverMatchTermination = matchTermination;
+            _serverNonessentialWork = nonessentialWork ?? new NoNonessentialServerWork();
+            source.BindCompletedTickObserver(this);
+
+            if (Role == SessionRole.Host || Role == SessionRole.Server)
+                ArmServerOverrun();
+        }
+
+void ArmServerOverrun()
+        {
+            if (_serverOverrunSource == null)
+                return;
+            _serverOverrun = new ServerOverrunRuntime(
+                _serverOverrunSource.SessionGeneration,
+                RefuseAdmissionAtOverrunObservation,
+                AbortAtOverrunObservation,
+                _serverNonessentialWork,
+                _serverMatchTermination,
+                this);
+            _serverOverrunShutdownPending = false;
+        }
+
+public bool TryGetServerOverrunAdmissionRefusal(out string reasonCode)
+        {
+            if (_serverOverrun != null && !_serverOverrun.AdmissionsAllowed)
+            {
+                reasonCode =
+                    ServerOverrunTerminalPolicy.RefusedAdmissionReasonCode;
+                return true;
+            }
+
+            reasonCode = string.Empty;
+            return false;
+        }
+
+
+
 
         public bool StartHost()
         {
@@ -233,17 +344,20 @@ public bool StartClient()
             return CompleteStart(_manager.StartServer(), "NGO failed to start the server.");
         }
 
-public void Shutdown()
+        public void Shutdown()
         {
-            if (State == SessionState.Offline &&
-                (_manager == null || (!_manager.IsListening && !_manager.ShutdownInProgress)))
-                return;
-
             _explicitShutdown = true;
             if (_initialClientRetryRoutine != null)
             {
                 StopCoroutine(_initialClientRetryRoutine);
                 _initialClientRetryRoutine = null;
+            }
+
+            if (State == SessionState.Offline &&
+                (_manager == null || (!_manager.IsListening && !_manager.ShutdownInProgress)))
+            {
+                CompleteTerminalSession(SessionState.Offline, "");
+                return;
             }
 
             SetState(SessionState.ShuttingDown, Role);
@@ -272,10 +386,17 @@ public void Shutdown()
                 return false;
             }
 
+            if (!EnsureSessionContentOwnership())
+                return false;
+
             LastError = "";
             LastRejectionReasonCode = "";
             _explicitShutdown = false;
             EffectiveRole = ToLaunchRole(requestedRole);
+            RecordCandidateBind();
+            if (requestedRole == SessionRole.Host || requestedRole == SessionRole.Server)
+                ArmServerOverrun();
+
             SetState(SessionState.Starting, requestedRole);
             return true;
         }
@@ -283,7 +404,17 @@ public void Shutdown()
         bool CompleteStart(bool started, string error)
         {
             if (started) return true;
-            Fail(error);
+
+            Debug.LogError($"[NetworkSession] {error}", this);
+            if (_manager != null &&
+                (_manager.IsListening || _manager.ShutdownInProgress))
+            {
+                ClearConnectionApprovalReferences();
+                if (!_manager.ShutdownInProgress)
+                    _manager.Shutdown(true);
+            }
+
+            CompleteTerminalWhenNgoStops(SessionState.Failed, error);
             return false;
         }
 
@@ -309,8 +440,13 @@ public void Shutdown()
         /// </summary>
         void ApplyConnectionApproval()
         {
+            if (_connectionApprovalPayload == null ||
+                _connectionApprovalPayload.Length != ConnectionApprovalGate.PayloadBytes)
+                throw new InvalidOperationException(
+                    "Connection approval cannot be applied without the logical session payload.");
+
             _manager.NetworkConfig.ConnectionApproval = true;
-            _manager.NetworkConfig.ConnectionData = ConnectionApprovalGate.BuildLocalPayload();
+            _manager.NetworkConfig.ConnectionData = _connectionApprovalPayload;
             _manager.ConnectionApprovalCallback = OnConnectionApproval;
         }
 
@@ -318,30 +454,82 @@ public void Shutdown()
             NetworkManager.ConnectionApprovalRequest request,
             NetworkManager.ConnectionApprovalResponse response)
         {
-            ApprovalDecision decision = ConnectionApprovalGate.Decide(request.Payload);
-            response.Approved = decision.Approved;
-            response.CreatePlayerObject = decision.Approved;
-            response.Pending = false;
-            if (decision.Approved) return;
+            if (TryGetServerOverrunAdmissionRefusal(out string overrunReason))
+            {
+                _contentApprovedClients.Remove(request.ClientNetworkId);
+                response.Approved = false;
+                response.CreatePlayerObject = false;
+                response.Pending = false;
+                response.Reason = overrunReason;
+                LastRejectionReasonCode = overrunReason;
+                if (TraceRecorder != null)
+                    TraceRecorder.RecordEvidence(
+                        "connection_approval_rejected",
+                        ("cid", request.ClientNetworkId),
+                        ("reason", LastRejectionReasonCode));
+                return;
+            }
 
-            // The disconnect reason IS the registered §C13 code, not a sentence about it:
-            // an aggregator counts codes, and a peer that was refused should be able to
-            // say why in the same vocabulary the trace uses.
+            ApprovalDecision decision = ConnectionApprovalGate.Decide(
+                request.Payload, _sessionContentManifest.Hash);
+            response.Approved = decision.Approved;
+            // D7 owns activation. Approval creates a connected observer with no player
+            // object; the player is spawned only after scene, content and baseline proof.
+            response.CreatePlayerObject = false;
+            response.Pending = false;
+            if (decision.Approved)
+            {
+                _contentApprovedClients.Add(request.ClientNetworkId);
+                TraceRecorder?.RecordEvidence(
+                    "connection_approval_accepted",
+                    ("cid", request.ClientNetworkId));
+                return;
+            }
+
+            _contentApprovedClients.Remove(request.ClientNetworkId);
             response.Reason = decision.ReasonCode;
             LastRejectionReasonCode = decision.ReasonCode;
-            if (_traceRecorder != null)
-                _traceRecorder.RecordEvidence(
-                    "connection_approval_rejected", ("reason", decision.ReasonCode));
+            if (TraceRecorder != null)
+                TraceRecorder.RecordEvidence(
+                    "connection_approval_rejected",
+                    ("cid", request.ClientNetworkId),
+                    ("reason", decision.ReasonCode));
         }
 
         void OnServerStarted()
         {
+            SubscribeSceneSynchronization();
             if (Role == SessionRole.Server)
                 SetState(SessionState.Connected, Role);
         }
 
-void OnClientConnected(ulong clientId)
+        void OnClientConnected(ulong clientId)
         {
+            if (_manager != null && _manager.IsServer)
+            {
+                _lateJoinAdmission.Begin(clientId, _lastAuthoritativeCompletedTick);
+                if (_contentApprovedClients.Contains(clientId))
+                    _lateJoinAdmission.Acknowledge(
+                        clientId,
+                        LateJoinAcknowledgement.ContentCompatible,
+                        _lastAuthoritativeCompletedTick);
+
+                if (clientId == NetworkManager.ServerClientId ||
+                    !_manager.NetworkConfig.EnableSceneManagement)
+                    _lateJoinAdmission.Acknowledge(
+                        clientId,
+                        LateJoinAcknowledgement.SceneReady,
+                        _lastAuthoritativeCompletedTick);
+
+                // The server/host's local process already owns the authoritative world;
+                // it has no remote baseline transport to acknowledge.
+                if (clientId == NetworkManager.ServerClientId)
+                    _lateJoinAdmission.Acknowledge(
+                        clientId,
+                        LateJoinAcknowledgement.BaselineApplied,
+                        _lastAuthoritativeCompletedTick);
+            }
+
             if (clientId == _manager.LocalClientId)
             {
                 _hasEverConnected = true;
@@ -353,8 +541,11 @@ void OnClientConnected(ulong clientId)
             ClientConnected?.Invoke(clientId);
         }
 
-void OnClientDisconnected(ulong clientId)
+        void OnClientDisconnected(ulong clientId)
         {
+            _contentApprovedClients.Remove(clientId);
+            _lateJoinAdmission.Remove(clientId);
+
             string reason = _manager != null ? _manager.DisconnectReason : "";
             ClientDisconnected?.Invoke(clientId, reason);
 
@@ -373,11 +564,151 @@ void OnClientDisconnected(ulong clientId)
                 _explicitShutdown,
                 _initialClientRetryCount,
                 LastError);
-            SetState(SessionState.Offline, SessionRole.None);
 
-            if (shouldRetry && _initialClientRetryRoutine == null)
-                _initialClientRetryRoutine = StartCoroutine(RetryInitialClientConnection());
+            if (shouldRetry)
+            {
+                SetState(SessionState.Offline, SessionRole.None);
+                if (_initialClientRetryRoutine == null)
+                    _initialClientRetryRoutine =
+                        StartCoroutine(RetryInitialClientConnection());
+                return;
+            }
+
+            SessionRole disconnectedRole = Role;
+            SetState(SessionState.ShuttingDown, disconnectedRole);
+            if (_manager.IsListening && !_manager.ShutdownInProgress)
+                _manager.Shutdown();
+            EnsureShutdownCompletion();
         }
+
+        void SubscribeSceneSynchronization()
+        {
+            if (_sceneSynchronizationSubscribed || _manager == null ||
+                !_manager.IsServer || !_manager.NetworkConfig.EnableSceneManagement ||
+                _manager.SceneManager == null)
+                return;
+            _manager.SceneManager.OnSynchronizeComplete +=
+                OnSceneSynchronizationComplete;
+            _sceneSynchronizationSubscribed = true;
+        }
+
+        void UnsubscribeSceneSynchronization()
+        {
+            if (!_sceneSynchronizationSubscribed)
+                return;
+            if (_manager != null && _manager.SceneManager != null)
+                _manager.SceneManager.OnSynchronizeComplete -=
+                    OnSceneSynchronizationComplete;
+            _sceneSynchronizationSubscribed = false;
+        }
+
+        void OnSceneSynchronizationComplete(ulong clientId)
+        {
+            if (_manager == null || !_manager.IsServer)
+                return;
+            _lateJoinAdmission.Acknowledge(
+                clientId,
+                LateJoinAcknowledgement.SceneReady,
+                _lastAuthoritativeCompletedTick);
+        }
+
+        void ProcessLateJoinAdmissions(SimTick completedTick)
+        {
+            if (_manager == null || !_manager.IsServer)
+                return;
+
+            IReadOnlyList<ulong> connected = _manager.ConnectedClientsIds;
+            for (int i = connected.Count - 1; i >= 0; i--)
+            {
+                ulong clientId = connected[i];
+                if (clientId != NetworkManager.ServerClientId)
+                {
+                    BaselineSnapshotSendSystem sender =
+                        SandboxSimulationSessionInstaller.BaselineSender;
+                    if (sender != null &&
+                        sender.IsLateJoinBaselineComplete(clientId))
+                        _lateJoinAdmission.Acknowledge(
+                            clientId,
+                            LateJoinAcknowledgement.BaselineApplied,
+                            completedTick);
+                }
+
+                LateJoinAdmissionDecision decision =
+                    _lateJoinAdmission.Evaluate(clientId, completedTick);
+                if (decision.ShouldDisconnect)
+                {
+                    RejectLateJoin(clientId, decision);
+                    continue;
+                }
+                if (decision.IsActivatable && !decision.Activated)
+                    ActivateLateJoin(clientId, completedTick);
+            }
+        }
+
+        void RejectLateJoin(
+            ulong clientId,
+            in LateJoinAdmissionDecision decision)
+        {
+            string reason = SimDiagnosticCodes.ToRegisteredCode(
+                SimDiagnosticCode.LateJoinNotReady);
+            LastRejectionReasonCode = reason;
+            TraceRecorder?.RecordEvidence(
+                "late_join_rejected",
+                ("cid", clientId),
+                ("missing", (byte)decision.Missing),
+                ("reason", reason));
+            _manager.DisconnectClient(clientId, reason);
+        }
+
+        void ActivateLateJoin(ulong clientId, SimTick completedTick)
+        {
+            if (!_manager.ConnectedClients.TryGetValue(
+                    clientId, out NetworkClient client))
+                return;
+
+            if (client.PlayerObject == null)
+            {
+                GameObject prefab = _manager.NetworkConfig.PlayerPrefab;
+                NetworkObject prefabNetworkObject =
+                    prefab != null ? prefab.GetComponent<NetworkObject>() : null;
+                if (prefabNetworkObject == null)
+                {
+                    RejectLateJoin(
+                        clientId,
+                        _lateJoinAdmission.Evaluate(clientId, completedTick));
+                    return;
+                }
+
+                GameObject instance = Instantiate(
+                    prefab, prefab.transform.position, prefab.transform.rotation);
+                NetworkObject networkObject = instance.GetComponent<NetworkObject>();
+                try
+                {
+                    networkObject.SpawnAsPlayerObject(clientId, false);
+                    TraceRecorder?.RecordEvidence(
+                        "player_spawned",
+                        ("cid", clientId),
+                        ("entity", networkObject.NetworkObjectId));
+                }
+                catch
+                {
+                    Destroy(instance);
+                    throw;
+                }
+            }
+
+            LateJoinAdmissionDecision activated =
+                _lateJoinAdmission.Activate(clientId, completedTick);
+            if (!activated.Activated)
+                throw new InvalidOperationException(
+                    "D7 player spawn completed without an active admission decision.");
+
+            TraceRecorder?.RecordEvidence(
+                "late_join_activated",
+                ("cid", clientId),
+                ("completed_tick", completedTick.Value));
+        }
+
 
         void EnsureShutdownCompletion()
         {
@@ -404,16 +735,32 @@ void OnClientDisconnected(ulong clientId)
 
         void CompleteSessionShutdown()
         {
+            CompleteTerminalSession(SessionState.Offline, "");
+        }
+
+void CompleteTerminalSession(SessionState finalState, string error)
+        {
+            CompleteLogicalSessionContent();
+            UnsubscribeSceneSynchronization();
+            _contentApprovedClients.Clear();
+            _lateJoinAdmission = new LateJoinAdmission();
+            _lastAuthoritativeCompletedTick = default;
             _initialClientRetryRoutine = null;
+            _shutdownRoutine = null;
             _initialClientRetryCount = 0;
             _hasEverConnected = false;
+            _serverOverrun = null;
+            _serverOverrunSource = null;
+            _serverMatchTermination = null;
+            _serverNonessentialWork = null;
+            _serverOverrunShutdownPending = false;
+            _terminalFinalizerPending = false;
             _explicitShutdown = false;
             EffectiveRole = LaunchRole.None;
-            LastError = "";
+            LastError = error ?? "";
             LastRejectionReasonCode = "";
             SimulationDiagnostics.ResetSessionObservations();
-            NetworkPlayerOwnership.ResetSessionDiagnostics();
-            SetState(SessionState.Offline, SessionRole.None);
+            SetState(finalState, SessionRole.None);
         }
 
         static LaunchRole ToLaunchRole(SessionRole role)
@@ -445,7 +792,7 @@ void OnClientDisconnected(ulong clientId)
             Role = role;
             StateChanged?.Invoke(State, Role);
         }
-    
+
 
 void ApplyCommandLineClientConnectionPolicy()
         {
@@ -498,6 +845,168 @@ void ApplyCommandLineClientConnectionPolicy()
                    retryCount < CommandLineInitialRetryLimit &&
                    !string.IsNullOrEmpty(reason) &&
                    reason.IndexOf("MaxConnectionAttempts", StringComparison.Ordinal) >= 0;
+        }
+
+
+void LateUpdate()
+        {
+            if (!_serverOverrunShutdownPending) return;
+            _serverOverrunShutdownPending = false;
+            Shutdown();
+        }
+
+
+public void Record(
+            in ServerOverrunDecision decision,
+            int backlogTicks,
+            ulong sessionGeneration)
+        {
+            if (TraceRecorder != null)
+                TraceRecorder.RecordEvidence(
+                    "server_overrun_action",
+                    ("action", decision.Action.ToString()),
+                    ("backlog_ticks", backlogTicks),
+                    ("completed_tick", decision.CompletedTick.Value),
+                    ("overrun_count", decision.ObservedOverrunTicks),
+                    ("reason", decision.ReasonCode),
+                    ("session_generation", sessionGeneration));
+        }
+
+
+        public void OnAuthoritativeCompletedTick(
+            SimTick completedTick,
+            int backlogTicks,
+            SimulationAuthority authority,
+            SimulationExecutionMode executionMode,
+            ulong sessionGeneration)
+        {
+            _lastAuthoritativeCompletedTick = completedTick;
+            ProcessLateJoinAdmissions(completedTick);
+
+            if (_serverOverrun == null)
+                throw new InvalidOperationException(
+                    "A live network server tick arrived before E8 was armed.");
+            _serverOverrun.OnAuthoritativeCompletedTick(
+                completedTick,
+                backlogTicks,
+                authority,
+                executionMode,
+                sessionGeneration);
+            if (_serverOverrun.ShutdownRequested)
+                _serverOverrunShutdownPending = true;
+        }
+
+
+        void CompleteLogicalSessionContent()
+        {
+            if (_logicalSessionTerminal)
+                return;
+
+            SimulationContentManifest expected = _sessionContentManifest;
+            if (expected == null ||
+                !ReferenceEquals(SessionContentSnapshot.Current, expected))
+                throw new InvalidOperationException(
+                    "A stale logical-session controller cannot touch current session content.");
+
+            SimulationContentManifest bound =
+                SandboxSimulationSessionInstaller.BoundContentManifest;
+            if (bound != null && !ReferenceEquals(bound, expected))
+                throw new InvalidOperationException(
+                    "A stale logical-session controller cannot tear down the current host.");
+
+            _logicalSessionTerminal = true;
+            ClearConnectionApprovalReferences();
+            SandboxSimulationSessionInstaller.Teardown();
+            SessionContentSnapshot.Release(expected);
+            _sessionContentManifest = null;
+            _connectionApprovalPayload = null;
+        }
+
+        void ClearConnectionApprovalReferences()
+        {
+            if (_manager == null)
+                return;
+
+            _manager.ConnectionApprovalCallback = null;
+            _manager.NetworkConfig.ConnectionData = Array.Empty<byte>();
+            _manager.NetworkConfig.ConnectionApproval = false;
+        }
+
+        bool EnsureSessionContentOwnership()
+        {
+            if (_sessionContentManifest != null && _connectionApprovalPayload != null)
+                return true;
+            if (!_logicalSessionTerminal)
+                throw new InvalidOperationException(
+                    "A live logical session has incomplete canonical-content ownership.");
+
+            SimulationContentManifest manifest = null;
+            try
+            {
+                manifest = SessionContentSnapshot.GetOrFreeze();
+                byte[] payload =
+                    ConnectionApprovalGate.BuildLocalPayload(manifest.Hash);
+                if (payload == null || payload.Length != ConnectionApprovalGate.PayloadBytes)
+                    throw new InvalidOperationException(
+                        "The version-and-content approval payload has an invalid size.");
+
+                _sessionContentManifest = manifest;
+                _connectionApprovalPayload = payload;
+                _logicalSessionTerminal = false;
+                return true;
+            }
+            catch (Exception exception)
+            {
+                if (manifest != null &&
+                    ReferenceEquals(SessionContentSnapshot.Current, manifest))
+                {
+                    SimulationContentManifest bound =
+                        SandboxSimulationSessionInstaller.BoundContentManifest;
+                    if (bound == null || ReferenceEquals(bound, manifest))
+                    {
+                        SandboxSimulationSessionInstaller.Teardown();
+                        SessionContentSnapshot.Release(manifest);
+                    }
+                }
+
+                Fail("Canonical session content unavailable: " + exception.Message);
+                return false;
+            }
+        }
+
+        void RecordCandidateBind()
+        {
+            if (_sessionContentManifest == null || _connectionApprovalPayload == null)
+                throw new InvalidOperationException(
+                    "Runtime candidate binding requires owned frozen session content.");
+            TraceRecorder?.RecordCandidateBind(
+                _sessionContentManifest,
+                _connectionApprovalPayload,
+                EffectiveRole);
+        }
+
+
+void CompleteTerminalWhenNgoStops(SessionState finalState, string error)
+        {
+            if (_terminalFinalizerPending)
+                return;
+
+            if (_manager == null ||
+                (!_manager.IsListening && !_manager.ShutdownInProgress))
+            {
+                CompleteTerminalSession(finalState, error);
+                return;
+            }
+
+            _terminalFinalizerPending = true;
+            SetState(SessionState.ShuttingDown, Role);
+            NetworkSessionTerminalFinalizer.Schedule(
+                _manager,
+                () =>
+                {
+                    _terminalFinalizerPending = false;
+                    CompleteTerminalSession(finalState, error);
+                });
         }
 }
 }

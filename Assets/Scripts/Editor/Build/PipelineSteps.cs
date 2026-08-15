@@ -81,6 +81,7 @@ namespace Tarsiege.EditorBuild
             { "ForgeAesthetics", AestheticForge.Run },
             { "ForgeScene", SceneForge.Run },
             { "ForgeColliderIdentity", ColliderIdentityForge.Run },
+            { "ExportRelevancyGeometry", RelevancyGeometryExporter.Run },
             { "PatchSpawnPoints", SceneForge.PatchSpawnPoints },
             { "BakeApv", ApvForge.Run },
             { "CheckApv", ApvForge.Check },

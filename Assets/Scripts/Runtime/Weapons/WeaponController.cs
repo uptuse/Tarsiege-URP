@@ -31,8 +31,6 @@ namespace Tarsiege
         PackController _packs;
         [SimField(SimFieldClass.Presentation)]
         PlayerAvatar _avatar;
-        [SimField(SimFieldClass.Presentation)]
-        AudioSource _audio;
         [SimField(SimFieldClass.DerivedCache)]
         MissileLock _missileLock;
         [SimField(SimFieldClass.Presentation)]
@@ -121,7 +119,6 @@ namespace Tarsiege
             _ammo = GetComponent<AmmoInventory>();
             _packs = GetComponent<PackController>();
             _avatar = GetComponent<PlayerAvatar>();
-            _audio = GetComponent<AudioSource>();
             _viewmodel = GetComponent<ViewmodelController>();
 
             var health = GetComponent<Health>();
@@ -318,7 +315,9 @@ public void SetLoadout(List<WeaponDefinition> defs)
                 {
                     FireContext ctx = BuildContext(def);
                     Vector3 end = beam.BeamTick(ctx, dt, out bool paintedSurface);
-                    UpdateBeamLine(beam, ctx.origin, end);
+                    // Draw from the VISIBLE barrel; the beam was raycast from ctx.origin
+                    // (camera) and still is, so what it hits is unchanged.
+                    UpdateBeamLine(beam, ctx.VisualOrigin, end);
                     _beamPainting = paintedSurface;
                     _beamPaintPoint = end;
                     if ((end - ctx.origin).sqrMagnitude > 0.000001f)
@@ -514,8 +513,7 @@ bool TryFire(WeaponDefinition def, uint ammoTypeRaw)
                 GameObject fx = ObjectPool.Rent(def.muzzleFlashPrefab, flashAt.position, flashAt.rotation);
                 if (fx != null) ObjectPool.ReturnAfter(fx, 0.5f);
             }
-            if (_audio != null && def.fireSound != null)
-                _audio.PlayOneShot(def.fireSound);
+            RuntimePresentationHooks.WeaponAudio?.Invoke(this, def);
             if (_avatar != null) _avatar.MarkFired();
             Fired?.Invoke(def);
         }
@@ -583,6 +581,15 @@ bool TryFire(WeaponDefinition def, uint ammoTypeRaw)
                 lockTarget = _missileLock != null ? _missileLock.LockedTarget : null,
                 energyPool = _energy,
                 spreadDegrees = hs != null ? CurrentSpreadDegrees : 0f,
+
+                // COSMETIC ONLY — see FireContext.visualOrigin. This is the same
+                // MuzzleVisual transform PostFire already uses for the flash; it now
+                // also lets tracers and beams start at the gun instead of at the
+                // camera. `origin` and `direction` above are untouched, so hit
+                // resolution and everything that reaches simulation state are identical.
+                visualOrigin = _viewmodel != null && _viewmodel.MuzzleVisual != null
+                    ? _viewmodel.MuzzleVisual.position
+                    : Vector3.zero,
 
                 // C5 milestone 5 — the bound seam. All four come from the tick that is
                 // executing right now (_stepTick / _stepTickRate, stamped at the top of

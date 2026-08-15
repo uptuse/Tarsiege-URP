@@ -85,7 +85,8 @@ namespace Tarsiege.Tests
             AvatarGameplaySystem.SystemId,              // stage 5
             ProjectileSystem.SystemId,                  // stage 6
             DeathStateCommitSystem.SystemId,            // stage 7, order short.MaxValue
-            OwnerCorrectionSendSystem.SystemId,         // stage 10, order 0   (D-3b M4)
+            OwnerCorrectionSendSystem.SystemId,         // stage 10, order 0
+            BaselineSnapshotSendSystem.SystemId,        // stage 10, order 1 (D6)
             LocalCuePumpSystem.SystemId,                // stage 11, order -1
             CommitAdapterSystem.SystemId,               // stage 11, order 0
             DespawnExecutionSystem.SystemId             // stage 11, order short.MaxValue
@@ -108,6 +109,7 @@ namespace Tarsiege.Tests
         /// </summary>
         static readonly uint[] ExpectedClientSchedule =
         {
+            BaselineApplySystem.SystemId,                     // stage 1, order -2 (D6)
             SimulationHostBootstrap.OwnerPredictionSystemId, // stage 1, order -1
             SimulationHostBootstrap.CommandIngestSystemId,   // stage 1, order 0
             SimulationHostBootstrap.MovementSubstep1SystemId,
@@ -162,6 +164,17 @@ namespace Tarsiege.Tests
             // synchronously; the frame is yielded anyway so any Update that observes the
             // absence runs BEFORE a test body composes over it rather than during.
             DestroyLiveSession();
+
+            // The shipping scene intentionally auto-plays in a batch process, so its
+            // first frame can create an offline avatar even though an in-editor run is
+            // held at the menu. That avatar is not the subject of this composition
+            // fixture and its collider would otherwise be adopted once as a scene
+            // dynamic and again as an offline avatar by the authoritative case. Normalize
+            // both runners to the same no-player session boundary before composing.
+            var avatars = new List<PlayerAvatar>(RegistryOf<PlayerAvatar>.Items);
+            for (int i = 0; i < avatars.Count; i++)
+                if (avatars[i] != null)
+                    Object.DestroyImmediate(avatars[i].gameObject);
             yield return null;
 
             Assert.That(SimulationHostBootstrap.Instance, Is.Null,
@@ -288,6 +301,10 @@ namespace Tarsiege.Tests
                 "D-3b M4, §C11 on the EGRESS side: a predicting client has no authority, so " +
                 "it composes no owner-correction send side. A client publishing corrections " +
                 "would be telling its peers what its own prediction thinks");
+            Assert.That(SandboxSimulationSessionInstaller.BaselineApplier, Is.Not.Null,
+                "D6 client composition must publish its stage-1 bounded baseline applier");
+            Assert.That(SandboxSimulationSessionInstaller.BaselineSender, Is.Null,
+                "a predicting client has no authoritative baseline sender");
 
             // Now let it actually run. A session asserted about but never ticked is a
             // session nothing has been proven about.
@@ -404,6 +421,10 @@ namespace Tarsiege.Tests
             Assert.That(SandboxSimulationSessionInstaller.PredictionController, Is.Null,
                 "§C11: the two handles are never both non-null — a process either has " +
                 "authority or predicts");
+            Assert.That(SandboxSimulationSessionInstaller.BaselineSender, Is.Not.Null,
+                "D6 authority must compose its baseline snapshot and recovery sender");
+            Assert.That(SandboxSimulationSessionInstaller.BaselineApplier, Is.Null,
+                "an authoritative process does not apply transport baselines");
 
             Assert.That(_bootstrap.SessionAuthority,
                 Is.EqualTo(SimulationAuthority.Server));

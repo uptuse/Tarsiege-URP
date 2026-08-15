@@ -1,0 +1,13 @@
+{
+  "gate_id": "stage.determinism",
+  "runner": "python3 -m unittest discover -s Tools/release -p 'test_*.py'",
+  "started_at": "2026-08-14T20:29:32Z",
+  "finished_at": "2026-08-14T20:29:35Z",
+  "exit_code": 0,
+  "summary": {
+    "tests": 125,
+    "duration_seconds": 2.221,
+    "result": "OK"
+  },
+  "output": "Ran 125 tests in 2.221s\n\nOK"
+}

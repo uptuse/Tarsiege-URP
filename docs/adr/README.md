@@ -23,7 +23,8 @@ status is generated into `../STATUS.generated.md` and is never hand-written.
 | [0002](0002-ngo-for-transport-custom-replication.md) | NGO for session/transport; custom replication and prediction | Decided |
 | [0003](0003-authoritative-tick-60hz.md) | 60 Hz authoritative tick with two 120 Hz movement substeps | Decided |
 | [0004](0004-design-for-64-ship-what-passes.md) | Design for 64 players, ship what passes the gates | Decided |
-| [0005](0005-relevancy-anticheat-tradeoff.md) | Relevancy visibility policy and its wallhack exposure | **Proposed** |
+| [0005](0005-relevancy-anticheat-tradeoff.md) | Relevancy visibility policy and its wallhack exposure | Superseded by ADR-0009 |
 | [0006](0006-bots-enter-through-the-simulation-boundary.md) | Bots enter through the simulation boundary, not beside it | Decided |
 | [0007](0007-dynamic-collider-and-scene-entity-identity.md) | Dynamic collider and scene-entity identity | Decided |
 | [0008](0008-network-avatar-entity-id-namespace.md) | The low entity-id band is the network-avatar namespace | Decided |
+| [0009](0009-hybrid-relevancy-and-community-anticheat.md) | Hybrid relevancy and community-server anti-cheat posture | Decided |

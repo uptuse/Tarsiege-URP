@@ -1,0 +1,100 @@
+{
+  "gate_id": "strip.buildreport",
+  "outcome": "pass",
+  "meaning": "current finalized-v12 Linux server artifact contains no forbidden managed URP or audio payload",
+  "runner": "Tools/release/parse-build-report.py",
+  "recorded_at": "2026-08-15T00:15:05Z",
+  "build_guid": "760927c4d80a490ebd2d129153981703",
+  "candidate_identity": {
+    "protocol_version": 12,
+    "a2_fingerprint": "1520346cb6c3708c",
+    "e1_fingerprint": "18c56576ac53447d",
+    "golden_sha256": "a7e27bdf21f5db614a82f2d979d9aeb6afacd29e78e3464b3adb23d97327fd98",
+    "promotion_token": "dd180cfd526c04e563b9aca3b3d31a3c10657e045dda7c830612244f2200c9bd",
+    "promotion_state": "finalized",
+    "version_receipt": {
+      "path": "Tools/release/evidence/v12.version-gates.json",
+      "sha256": "b80f4a81fccc706d7ebb0a572f936a04265147995d0d563536e10c720c63b9d4"
+    }
+  },
+  "unity_build": {
+    "job_id": "unity-mcp-execute-code-760927c4",
+    "platform": "StandaloneLinux64",
+    "subtarget": "Server",
+    "result": "Succeeded",
+    "errors": 0,
+    "warnings": 40,
+    "duration_seconds": 53.032968
+  },
+  "managed_closure": {
+    "exact_names": [
+      "Unity.Cinemachine.dll",
+      "Unity.RenderPipeline.Universal.ShaderLibrary.dll",
+      "Unity.RenderPipelines.Universal.2D.Runtime.dll",
+      "Unity.RenderPipelines.Universal.Runtime.dll",
+      "UnityEngine.dll",
+      "UnityEngine.AudioModule.dll",
+      "UnityEngine.VideoModule.dll"
+    ],
+    "emitted_then_pruned": 6,
+    "retained_compatibility_facade": "UnityEngine.dll",
+    "retained_inbound_references": 0,
+    "forbidden_live_artifacts": 0
+  },
+  "verification": {
+    "command": "python3 Tools/release/parse-build-report.py --report Builds/Logs/linux-server-buildreport.tsv",
+    "exit_code": 0,
+    "build_files": 125,
+    "artifact_files": 126,
+    "emitted_then_pruned": 6,
+    "retained_facades": 1,
+    "forbidden_payload_findings": 0
+  },
+  "linux_launch": {
+    "container_image": "ubuntu:24.04",
+    "container_digest": "sha256:4fbb8e6a8395de5a7550b33509421a2bafbc0aab6c06ba2cef9ebffbc7092d90",
+    "platform": "linux/amd64",
+    "duration_seconds": 10,
+    "exit_code": 124,
+    "expected_exit": "timeout",
+    "domain_reload_completed": 1,
+    "assembly_load_errors": 0,
+    "fatal_errors": 0,
+    "presentation_serialization_warnings": 110,
+    "serialization_layout_warnings": 34,
+    "missing_presentation_script_warnings": 76,
+    "log": {
+      "path": "Builds/Logs/linux-server-launch-760927c4.log",
+      "sha256": "216cf83f619dc3d7d0c879d55c125e1f5dc8e12d678452ed7daaafbf337aefaa"
+    },
+    "scope_note": "The launch proves the pruned managed closure loads and runs without FileNotFound, TypeLoad, assembly-load, assertion, or fatal-signal errors. It honestly preserves 110 non-fatal presentation serialization warnings from stripped client-only scene data and makes no clean scene-serialization claim."
+  },
+  "inputs": {
+    "report": {
+      "path": "Builds/Logs/linux-server-buildreport.tsv",
+      "sha256": "15dc5f789bf58248be674284ec66fdbd1ccb3e30ba4827ba6f907dc3f02461ee"
+    },
+    "parser": {
+      "path": "Tools/release/parse-build-report.py",
+      "sha256": "f9d6ba28c65b7520b653b39efc8c8e964cf84bdad61f836eac23c12088f9bb9a"
+    },
+    "producer": {
+      "path": "Assets/Scripts/Editor/Build/PlayerBuilder.cs",
+      "sha256": "78c6f95aec8ae930ea535c0e6591ac090339ca959157a40159ce7a7bb89878f2"
+    },
+    "server": {
+      "path": "Builds/Linux64/TarsiegeServer",
+      "sha256": "d823adf98a2846b4ade9e027db1510cb8a4befad6773f2c64fe4fe396de65c30",
+      "size_bytes": 5000
+    },
+    "native_player": {
+      "path": "Builds/Linux64/UnityPlayer.so",
+      "sha256": "052a35c3ea11da619e20cb977389ae05b1eeeba022047a534b80a601df2886b8",
+      "size_bytes": 39931544
+    },
+    "compatibility_facade": {
+      "path": "Builds/Linux64/TarsiegeServer_Data/Managed/UnityEngine.dll",
+      "size_bytes": 95744
+    }
+  }
+}

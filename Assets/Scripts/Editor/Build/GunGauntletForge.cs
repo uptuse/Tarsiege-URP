@@ -57,6 +57,7 @@ namespace Tarsiege.EditorBuild
             public float Length = 0.9f;
             public Vector3 PreEuler = Vector3.zero;
             public bool FlipZ;
+            public float Roll;
             public float GripBack = 0.30f;   // fraction of length behind the origin
             public float BarrelY = 0.04f;    // barrel line height above the grip
 
@@ -68,6 +69,11 @@ namespace Tarsiege.EditorBuild
 
         static readonly Gun[] Guns =
         {
+            new Gun("sci-fi-plasma-gun-manny-ruiz", "Sci-Fi Plasma Gun (Manny Ruiz)", 0.55f)
+            {
+                FlipZ = true,
+                Roll = 180f,
+            },
             new Gun("sci-fi-gun", "Sci-Fi Gun", 0.9f),
             new Gun("sci-fi-gun-2", "Sci-Fi Gun II", 0.9f),
             new Gun("sci-fi-gun-3", "Sci-Fi Gun III", 0.9f),
@@ -385,6 +391,12 @@ namespace Tarsiege.EditorBuild
         /// </summary>
         static Channel ClassifyChannel(string rawName, out string key)
         {
+            // Texture-conversion downloads often preserve the original extension in
+            // names such as `Weapon_BaseColor.tga.png`. Path.GetFileNameWithoutExtension
+            // removes only `.png`; strip the residual image suffix as well so the base,
+            // normal, metal, roughness, AO and emissive maps stay in one material set.
+            rawName = Regex.Replace(rawName, @"\.(tga|png|jpe?g)$", "",
+                                    RegexOptions.IgnoreCase);
             string raw = rawName.ToLowerInvariant();
             string squashed = Squash(raw);
             key = "main";
@@ -681,6 +693,9 @@ namespace Tarsiege.EditorBuild
                 if (gun.FlipZ)
                     model.transform.localRotation =
                         Quaternion.Euler(0f, 180f, 0f) * model.transform.localRotation;
+                if (!Mathf.Approximately(gun.Roll, 0f))
+                    model.transform.localRotation =
+                        Quaternion.Euler(0f, 0f, gun.Roll) * model.transform.localRotation;
 
                 b = RendererBounds(root);
                 float longest = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));

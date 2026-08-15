@@ -1,0 +1,33 @@
+{
+  "gate_id": "strip.runtime-prune-preflight",
+  "outcome": "pass",
+  "meaning": "transaction-classified-not-pruned",
+  "runner": "Tools/release/validate-runtime-package-prune.py",
+  "recorded_at": "2026-08-14T22:24:47.593301Z",
+  "census_rows": 37,
+  "live_package_roots": 24,
+  "planned_guid_moves": 21,
+  "prune_references": [
+    "Unity.Cinemachine",
+    "Unity.InputSystem",
+    "Unity.RenderPipelines.Universal.Runtime"
+  ],
+  "inputs": {
+    "census": {
+      "path": "Tools/release/runtime-package-prune-census.tsv",
+      "sha256": "ec5e71479b884581b0b8b736af7ca1ab44da1406a0cdc142daa8f8a23cc9aea7"
+    },
+    "runtime_asmdef": {
+      "path": "Assets/Scripts/Runtime/Tarsiege.Runtime.asmdef",
+      "sha256": "61423a9d969a840bfe55dcce51fec94c10cdbdcc04a2819d5800fa6d5bc59ec0"
+    },
+    "presentation_asmdef": {
+      "path": "Assets/Scripts/Presentation/Tarsiege.Presentation.asmdef",
+      "sha256": "923a3ed38f42d0088355b9f0d52f5b4ad897e4e42cb34a17dbf94cb93f28582a"
+    },
+    "validator": {
+      "path": "Tools/release/validate-runtime-package-prune.py",
+      "sha256": "f0ea6015287870bc0e971384b05e9da520cd02f4f6cec7089d6e4997dcdc0b93"
+    }
+  }
+}

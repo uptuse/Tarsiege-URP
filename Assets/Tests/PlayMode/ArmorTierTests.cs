@@ -68,6 +68,17 @@ namespace Tarsiege.Tests
             return null;
         }
 
+        static Transform ActiveFirstPersonTier(GameObject player)
+        {
+            Transform root = null;
+            foreach (var t in player.GetComponentsInChildren<Transform>(true))
+                if (t.name == "FirstPersonRig") { root = t; break; }
+            if (root == null) return null;
+            foreach (Transform t in root)
+                if (t.name.StartsWith("TIER_") && t.gameObject.activeSelf) return t;
+            return null;
+        }
+
         [UnityTest]
         public IEnumerator BodyPrefab_HasAllThreeTiers_ExactlyOneActive()
         {
@@ -100,6 +111,12 @@ namespace Tarsiege.Tests
                 Assert.AreEqual("TIER_" + tier, active.name,
                     "wrong tier body active for armor " + tier);
 
+                Transform firstPerson = ActiveFirstPersonTier(_player);
+                Assert.IsNotNull(firstPerson,
+                    "no first-person tier active after applying " + tier);
+                Assert.AreEqual("TIER_Light", firstPerson.name,
+                    tier + " must reuse the approved Light first-person arms");
+
                 // Exactly one, still.
                 int activeCount = 0;
                 foreach (Transform t in BodyRoot(_player))
@@ -112,6 +129,10 @@ namespace Tarsiege.Tests
                 Assert.IsNotNull(driver.thirdPersonAnimator, "3P animator unresolved after " + tier);
                 Assert.IsTrue(driver.thirdPersonAnimator.transform.IsChildOf(active),
                     "3P animator is bound outside the active tier after " + tier);
+                Assert.IsNotNull(driver.firstPersonAnimator,
+                    "1P animator unresolved after " + tier);
+                Assert.IsTrue(driver.firstPersonAnimator.transform.IsChildOf(firstPerson),
+                    "1P animator is not bound to the shared Light tier after " + tier);
 
                 // The 3P weapon socket must live under the active tier too, or the
                 // weapon renders on a hidden body.
@@ -119,6 +140,10 @@ namespace Tarsiege.Tests
                 Assert.IsNotNull(vmc.weaponSocket3P, "3P weapon socket unresolved after " + tier);
                 Assert.IsTrue(vmc.weaponSocket3P.IsChildOf(active),
                     "3P weapon socket is bound outside the active tier after " + tier);
+                Assert.IsNotNull(vmc.viewmodelSocket,
+                    "1P weapon socket unresolved after " + tier);
+                Assert.IsTrue(vmc.viewmodelSocket.IsChildOf(firstPerson),
+                    "1P weapon socket is not bound to the shared Light tier after " + tier);
             }
         }
 

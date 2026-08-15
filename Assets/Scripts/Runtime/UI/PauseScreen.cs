@@ -1,5 +1,8 @@
 using UnityEngine;
 using UnityEngine.UIElements;
+#if ENABLE_INPUT_SYSTEM
+#endif
+
 
 namespace Tarsiege
 {
@@ -32,6 +35,8 @@ namespace Tarsiege
 
         PlayerInputRelay _boundRelay;
         bool _blockedLastFrame;
+        bool _contentHidden;
+
 
         /// <summary>Saved so closing restores whatever the game was running at.</summary>
         float _restoreTimeScale = 1f;
@@ -64,6 +69,9 @@ namespace Tarsiege
         {
             BindRelay(LocalPlayerContext.Avatar != null ? LocalPlayerContext.Avatar.relay : null);
 
+            if (IsOpen && HideKeyPressed()) ToggleOverlay();
+
+
             // Other Esc consumers close their own surfaces on the same event; use last
             // frame's state so we never reopen over something that just closed.
             // Pause is the precedence floor: it is the only screen that OPENS on Esc,
@@ -85,6 +93,11 @@ namespace Tarsiege
         void OnMenuToggled()
         {
             if (_blockedLastFrame) return;
+            if (_contentHidden)
+            {
+                ShowOverlay();
+                return;
+            }
             if (IsOpen) Close();
             else Open();
         }
@@ -131,6 +144,7 @@ namespace Tarsiege
         {
             _mode = mode;
             _edit = SettingsStore.Current.ToMatchRules();
+            _contentHidden = false;
             BuildUi();
             if (!IsOpen)
             {
@@ -302,6 +316,8 @@ namespace Tarsiege
             if (_mode == Mode.Paused)
             {
                 row.Add(Styles.Button("RESUME", Close));
+                row.Add(Styles.Button("HIDE UI · F7", HideOverlay));
+
                 if (canControl) row.Add(Styles.Button("RESTART", Restart));
                 if (canControl && director.Core.Rules.IsEndless)
                     row.Add(Styles.Button("END RUN", EndRun));
@@ -333,6 +349,31 @@ namespace Tarsiege
         /// avatar, and reopen the boot menu. Order matters — Close() first so the
         /// pause layer and timescale are restored before the menu takes capture.
         /// </summary>
+        static bool HideKeyPressed()
+        {
+            return ClientInputBackendRegistry.WasPressed(ClientShortcut.Diagnostics);
+        }
+
+        void ToggleOverlay()
+        {
+            if (_contentHidden) ShowOverlay();
+            else HideOverlay();
+        }
+
+        void HideOverlay()
+        {
+            if (!IsOpen || _rootLayer == null) return;
+            _contentHidden = true;
+            _rootLayer.style.display = DisplayStyle.None;
+        }
+
+        void ShowOverlay()
+        {
+            _contentHidden = false;
+            if (_rootLayer != null)
+                _rootLayer.style.display = DisplayStyle.Flex;
+        }
+
         void ReturnToMenu()
         {
             Close();
@@ -383,7 +424,7 @@ namespace Tarsiege
         void OpenSettings()
         {
             Close();
-            SettingsScreen.Instance?.Open();
+            SettingsPresentation.Current?.Open();
         }
 
         // ------------------------------------------------------------------ readout

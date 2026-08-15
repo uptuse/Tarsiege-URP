@@ -37,7 +37,7 @@ namespace Tarsiege
         VisualElement _builtOnRoot;
 
         bool _blockedLastFrame;
-        SettingsScreen _hookedSettings;
+        ISettingsPresentation _hookedSettings;
 
         void Awake()
         {
@@ -79,12 +79,32 @@ namespace Tarsiege
         /// </summary>
         void ReleaseLayer()
         {
-            if (!IsOpen) return;
+            // UIDocument can replace its root while entering Play Mode or rebuilding its
+            // panel. Never trust IsOpen or the cached element as proof that no visual
+            // remains: an orphaned live-root tree can otherwise cover gameplay after the
+            // state bit has already been released.
             IsOpen = false;
+            UnhookSettings();
+            RemoveVisualTree();
             MenuLayer.Set(MenuLayerId.Menu, false);
             MenuLayer.ApplyCapture();
         }
 
+        void RemoveVisualTree()
+        {
+            if (_rootLayer != null)
+                _rootLayer.RemoveFromHierarchy();
+
+            // This UIDocument is exclusively owned by MenuScreen. Clearing the current
+            // root is the authoritative cleanup when _rootLayer belongs to an older root
+            // generation (the exact state that produced the frozen-looking menu).
+            var liveRoot = _doc != null ? _doc.rootVisualElement : null;
+            liveRoot?.Clear();
+
+            _rootLayer = null;
+            _panel = null;
+            _builtOnRoot = null;
+        }
         void Update()
         {
             // UIDocument REPLACES rootVisualElement when sortingOrder changes, and Awake
@@ -159,13 +179,7 @@ namespace Tarsiege
             IsOpen = false;
 
             UnhookSettings();
-
-            if (_rootLayer != null)
-            {
-                _rootLayer.RemoveFromHierarchy();
-                _rootLayer = null;
-                _panel = null;
-            }
+            RemoveVisualTree();
 
             MenuLayer.Set(MenuLayerId.Menu, false);
             UIRouter.Instance?.SetHudVisible(true);
@@ -276,7 +290,7 @@ namespace Tarsiege
 
         void OpenOptions()
         {
-            var settings = SettingsScreen.Instance;
+            ISettingsPresentation settings = SettingsPresentation.Current;
             if (settings == null) return;
 
             // SettingsScreen draws at 50, BELOW this document at 70, so it would open
@@ -286,7 +300,7 @@ namespace Tarsiege
             settings.Open();
         }
 
-        void HookSettings(SettingsScreen settings)
+        void HookSettings(ISettingsPresentation settings)
         {
             if (_hookedSettings != null) return;
             settings.Closed += OnSettingsClosed;

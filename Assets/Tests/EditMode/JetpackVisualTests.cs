@@ -22,7 +22,7 @@ namespace Tarsiege.Tests
         }
 
         [Test]
-        public void PlayerOwnsIndependentSixFourTwoProductionRigs()
+        public void PlayerOwnsIndependentFourFourTwoProductionRigs()
         {
             var controller = _player.GetComponent<JetpackVisualController>();
             Assert.IsNotNull(controller);
@@ -34,12 +34,19 @@ namespace Tarsiege.Tests
             var electricField = _player.GetComponentInChildren<JetpackSkiElectricField>(true);
             Assert.IsNotNull(electricField,
                 "The production ski electricity field must be prefab-bound.");
-            Assert.That(electricField.RefreshHz, Is.InRange(6f, 10f),
+            // Range raised from (6,10). The old 8 Hz reseeded the WHOLE field on a beat
+            // slow enough for the eye to lock onto, which is most of why the reviewer
+            // called the arcs fake. The readable-beside-the-rotor concern is still real,
+            // so this stays bounded rather than becoming per-frame.
+            //
+            // NOTE: this whole effect is slated for replacement with particle ribbons
+            // ("I detest the electricity"), so treat this bound as provisional — it
+            // guards the current implementation, it does not bless it.
+            Assert.That(electricField.RefreshHz, Is.InRange(6f, 30f),
                 "Electricity must update slowly enough to remain readable beside the rotor.");
 
-            AssertTier(controller, "Light", 6, 2, 12, 6);
+            AssertTier(controller, "Light", 4, 2, 8, 4);
             Assert.IsNotNull(FindDeep(controller.JetpackRoot, "JetPivot_Light_UL"));
-            Assert.IsNotNull(FindDeep(controller.JetpackRoot, "JetPivot_Light_ML"));
             Assert.IsNotNull(FindDeep(controller.JetpackRoot, "JetPivot_Light_LL"));
 
             AssertTier(controller, "Medium", 4, 2, 8, 4);
@@ -94,13 +101,13 @@ namespace Tarsiege.Tests
         public void EachTierStaysInsideItsSilhouetteTriangleBudget()
         {
             var controller = _player.GetComponent<JetpackVisualController>();
-            AssertTriangleBudget(controller, "Light", 9000, 15000, 12);
+            AssertTriangleBudget(controller, "Light", 5000, 12000, 8);
             AssertTriangleBudget(controller, "Medium", 10000, 12000, 8);
             AssertTriangleBudget(controller, "Heavy", 3000, 15000, 4);
         }
 
         [Test]
-        public void BespokeTierMaterialsUseArmorShaderAndCompletePbrMaps()
+        public void TierArmorUsesMidnightNavyPbrSkinWithCompleteUrpMaps()
         {
             var controller = _player.GetComponent<JetpackVisualController>();
             foreach (string tier in new[] { "Light", "Medium", "Heavy" })
@@ -117,14 +124,20 @@ namespace Tarsiege.Tests
                         break;
                     }
                 Assert.IsNotNull(material, "Missing active " + materialName + ".");
-                Assert.AreEqual("Tarsiege/Character/SG_TarsiegeRobotArmor",
+                Assert.AreEqual("Universal Render Pipeline/Lit",
                     material.shader.name);
-                AssertMap(material, "_BaseColorMap", tier);
-                AssertMap(material, "_Normal", tier);
-                AssertMap(material, "_RoughMetAO", tier);
-                AssertMap(material, "_PaintMask", tier);
-                AssertMap(material, "_Emissive", tier);
-                AssertMap(material, "_ArmorControl", tier);
+                AssertMap(material, "_BaseMap");
+                AssertMap(material, "_BumpMap");
+                AssertMap(material, "_MetallicGlossMap");
+                AssertMap(material, "_OcclusionMap");
+                Color baseColor = material.GetColor("_BaseColor");
+                Assert.Less(Mathf.Max(baseColor.r,
+                    Mathf.Max(baseColor.g, baseColor.b)), .12f,
+                    tier + " armor must remain a dark military coating.");
+                Assert.Greater(baseColor.b, baseColor.g,
+                    tier + " armor must preserve the approved midnight-navy bias.");
+                Assert.Greater(baseColor.g, baseColor.r,
+                    tier + " armor must not drift toward purple or warm black.");
             }
         }
 
@@ -189,7 +202,7 @@ namespace Tarsiege.Tests
         {
             var set = Resources.Load<JetpackPostureSet>(
                 "Data/Presentation/JetpackPostures");
-            Assert.AreEqual(4, CountFunction(set, JetpackArmorTier.Light,
+            Assert.AreEqual(2, CountFunction(set, JetpackArmorTier.Light,
                 JetpackPodFunction.BackAuthority));
             Assert.AreEqual(2, CountFunction(set, JetpackArmorTier.Light,
                 JetpackPodFunction.SkiRotor));
@@ -329,11 +342,10 @@ namespace Tarsiege.Tests
             return count;
         }
 
-        static void AssertMap(Material material, string property, string tier)
+        static void AssertMap(Material material, string property)
         {
             Texture texture = material.GetTexture(property);
             Assert.IsNotNull(texture, material.name + " lacks " + property + ".");
-            StringAssert.StartsWith("T_Jetpack_" + tier, texture.name);
         }
 
         static void ApplyTier(JetpackVisualController controller, string tier)

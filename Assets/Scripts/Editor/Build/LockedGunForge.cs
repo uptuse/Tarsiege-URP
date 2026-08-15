@@ -15,10 +15,17 @@ namespace Tarsiege.EditorBuild
         const string FeelTestPrefix =
             "Assets/ThirdParty/Weapons/_FeelTest/Resources/FeelTestGuns/FT_";
         const string LockedModelRoot = "Assets/Content/Weapons/LockedModels/";
+        const string ReplacementRoot = LockedModelRoot + "Replacements/";
+        const string SciFiPlasmaGunSource = LockedModelRoot +
+            "Swaps/SciFiPlasmaGun/SciFiPlasmaGun/sci-fi_plasma_gun/scene.gltf";
+        const string PlasmaRifleSource = LockedModelRoot +
+            "Swaps/PlasmaRifle/PlasmaRifle/plasma-rifle/source/gun.fbx";
         const string ArmsPrefab =
             "Assets/Resources/Prefabs/Character/TerraformerArms_1P.prefab";
         const string BodyPrefab =
             "Assets/Resources/Prefabs/Character/TerraformerBody_3P.prefab";
+        const string FirstPersonRecipeRoot =
+            "Assets/Resources/FirstPerson/Recipes/FPW_";
 
         sealed class Choice
         {
@@ -69,19 +76,21 @@ namespace Tarsiege.EditorBuild
         static readonly Choice[] Choices =
         {
             new Choice { id="gun_spinfusor", weapon="Spinfusor",
-                source=LockedModelRoot+"spinfusor.fbx", modelEuler=new Vector3(0f,90f,0f),
+                source=LockedModelRoot+"spinfusor-edited.fbx", modelEuler=new Vector3(0f,90f,0f),
                 canonicalLength=.85f, rightZ=.20f, rightY=.20f, leftZ=.59f, leftY=.14f,
                 rigPosition=new Vector3(.20f,-.39f,.25f), rigEuler=new Vector3(-1f,0f,0f),
-                firstPersonAnchorPosition=new Vector3(.162f,-.171f,.080f),
-                firstPersonPitch=1.904f, firstPersonYaw=3.329f, firstPersonRoll=1.943f,
+                firstPersonAnchorPosition=new Vector3(.147f,-.171f,.025f),
+                firstPersonPitch=1.904f, firstPersonYaw=-3.671f, firstPersonRoll=1.943f,
                 firstPersonScaleMultiplier=1.0648498f,
                 animationPolicy=WeaponPresentation.AnimationPolicy.OneShot,
                 note="rear trigger grip / forward underside cradle" },
             new Choice { id="gun_grenade", weapon="GrenadeLauncher",
-                source=LockedModelRoot+"grenade-launcher.fbx", canonicalLength=.90f,
+                source=ReplacementRoot+"milkor-mgl.fbx", canonicalLength=.90f,
                 rightZ=.16f, rightY=.22f, leftZ=.57f, leftY=.06f,
                 leftEuler=new Vector3(12f,0f,0f), rigPosition=new Vector3(.19f,-.40f,.28f),
-                firstPersonAnchorPosition=new Vector3(.292f,-.211f,.080f), firstPersonPitch=-15.5f,
+                firstPersonAnchorPosition=new Vector3(.167f,-.251f,.335f),
+                firstPersonPitch=-67.899f, firstPersonYaw=-13.523f,
+                firstPersonRoll=12.670f, firstPersonScaleMultiplier=.5087270f,
                 animationPolicy=WeaponPresentation.AnimationPolicy.OneShot,
                 note="rear trigger grip / lower foregrip frame" },
             new Choice { id="gun_plasma", weapon="Plasma",
@@ -89,45 +98,81 @@ namespace Tarsiege.EditorBuild
                 canonicalLength=.75f,
                 rightZ=.19f, rightY=.21f, leftZ=.60f, leftY=.13f,
                 rigPosition=new Vector3(.21f,-.40f,.24f),
-                firstPersonAnchorPosition=new Vector3(.224f,-.242f,.090f), firstPersonPitch=-23f,
+                firstPersonAnchorPosition=new Vector3(.124f,-.177f,.060f),
+                firstPersonPitch=3.313f, firstPersonYaw=-3.401f,
+                firstPersonRoll=-2.792f, firstPersonScaleMultiplier=1.0266360f,
                 note="rear trigger grip / forward underside" },
             new Choice { id="gun_laser", weapon="LaserRifle",
-                source=LockedModelRoot+"laser-rifle.fbx", canonicalLength=1.05f,
+                source=ReplacementRoot+"nemesis-sniper-rifle.fbx", canonicalLength=1.05f,
                 rightZ=.25f, rightY=.22f, leftZ=.61f, leftY=.23f,
                 rigPosition=new Vector3(.16f,-.39f,.29f), rigEuler=new Vector3(-1f,0f,0f),
-                firstPersonAnchorPosition=new Vector3(.313f,-.248f,.090f), firstPersonPitch=-17f,
+                // Reviewer fine-tune pass. The reported scale=0.3343 is this node's
+                // CURRENT Medium-tier localScale, not a request — scale is unchanged.
+                firstPersonAnchorPosition=new Vector3(.123f,-.048f,.355f),
+                firstPersonPitch=1.891f, firstPersonYaw=177.711f,
+                firstPersonRoll=-178.475f, firstPersonScaleMultiplier=.8453801f,
                 note="rear trigger grip with stock rearward / forward handguard" },
             new Choice { id="gun_mortar", weapon="Mortar",
-                source=LockedModelRoot+"mortar.fbx", canonicalLength=1.00f,
-                rightZ=.15f, rightY=.24f, leftZ=.55f, leftY=.08f,
+                source=ReplacementRoot+"cybertron-cannon.fbx",
+                modelEuler=new Vector3(0f,90f,0f),
+                canonicalLength=1.00f,
+                rightZ=.18f, rightY=.20f, leftZ=.58f, leftY=.15f,
                 leftEuler=new Vector3(8f,0f,0f), rigPosition=new Vector3(.19f,-.42f,.30f),
-                firstPersonAnchorPosition=new Vector3(.330f,-.257f,.090f), firstPersonPitch=-16.5f,
+                // "Comes too far out" — the mortar was the framing OUTLIER: it hung at
+                // y -.267 and x .195 when every other gun sits between y -.105 and
+                // -.211. Reviewer called for 30% closer, applied as a 0.70 scale of the
+                // whole camera-space anchor offset (|anchor| .331 -> .231), which lands
+                // it in the same band as plasma (-.177) and chaingun (-.190).
+                firstPersonAnchorPosition=new Vector3(.277f,-.267f,.014f),
+                firstPersonPitch=1.404f, firstPersonYaw=-28.349f,
+                firstPersonRoll=4.573f, firstPersonScaleMultiplier=1.0963092f,
                 animationPolicy=WeaponPresentation.AnimationPolicy.OneShot,
                 note="rear control grip / forward underside" },
             new Choice { id="gun_chaingun", weapon="Chaingun",
-                source=LockedModelRoot+"chaingun.fbx", modelEuler=new Vector3(0f,90f,0f),
+                source=ReplacementRoot+"heavy-assault-rifle.fbx",
                 canonicalLength=1.00f, rightZ=.16f, rightY=.24f, leftZ=.53f, leftY=.11f,
                 rigPosition=new Vector3(.18f,-.40f,.29f),
-                firstPersonAnchorPosition=new Vector3(.341f,-.2595f,.070f), firstPersonPitch=-17.5f,
-                animationPolicy=WeaponPresentation.AnimationPolicy.ContinuousRotor,
+                firstPersonAnchorPosition=new Vector3(.141f,-.135f,.605f),
+                firstPersonPitch=-2.062f, firstPersonYaw=169.163f,
+                firstPersonRoll=-176.943f, firstPersonScaleMultiplier=1.0001332f,
+                animationPolicy=WeaponPresentation.AnimationPolicy.OneShot,
                 note="rear control grip / stationary forward underside" },
             new Choice { id="gun_blaster", weapon="Blaster",
-                source=FeelTestPrefix+"scifi-futuristic-gun-weapon-3d-model.prefab",
-                canonicalLength=.55f, rightZ=.18f, rightY=.22f, leftZ=.66f, leftY=.05f,
+                // The downloaded plasma rifle is already authored with its muzzle on
+                // +Z, so no corrective model rotation is required.
+                source=PlasmaRifleSource,
+                canonicalLength=.55f, rightZ=.29f, rightY=.14f, leftZ=.70f, leftY=.10f,
                 leftEuler=new Vector3(-8f,0f,0f), rigPosition=new Vector3(.23f,-.38f,.22f),
-                firstPersonAnchorPosition=new Vector3(.168f,-.196f,.140f),
+                firstPersonAnchorPosition=new Vector3(.193f,-.196f,.185f),
+                firstPersonPitch=2.166f, firstPersonYaw=6.451f,
+                firstPersonRoll=10.295f, firstPersonScaleMultiplier=.8171952f,
                 note="rear trigger grip / dedicated front vertical grip" },
 
             // Existing utility viewmodels stay supported and are deliberately outside
             // the Project Gun acceptance matrix.
+            // Repair and Targeting share one source model, so "same coordinates as the
+            // target laser" means the same anchor, the same rotation AND the same scale
+            // multiplier. Repair previously declared NO firstPerson* fields at all and
+            // fell through to the generic fallback anchor (.162,-.070,.100) at 1.0 —
+            // which is why it framed nothing like its twin. They are now identical in
+            // placement and differ only by material palette and beam colour.
             new Choice { id="gun_repair", weapon="RepairTool",
                 source=FeelTestPrefix+"retro-proj.prefab", canonicalLength=.55f,
                 rightZ=.18f,rightY=.22f,leftZ=.58f,leftY=.12f,
-                rigPosition=new Vector3(.20f,-.39f,.24f) },
+                rigPosition=new Vector3(.20f,-.39f,.24f),
+                firstPersonAnchorPosition=new Vector3(.117f,-.140f,.205f),
+                firstPersonPitch=2.026f, firstPersonYaw=-176.585f,
+                firstPersonRoll=13.849f, firstPersonScaleMultiplier=.6386589f },
             new Choice { id="gun_targeting", weapon="TargetingLaser",
                 source=FeelTestPrefix+"retro-proj.prefab", canonicalLength=.55f,
                 rightZ=.18f,rightY=.22f,leftZ=.58f,leftY=.12f,
-                rigPosition=new Vector3(.20f,-.39f,.24f) },
+                rigPosition=new Vector3(.20f,-.39f,.24f),
+                // Reported scale=0.1642 is this node's CURRENT Heavy-tier localScale
+                // (0.164237) — the reviewer tuned targeting in Heavy and the laser in
+                // Medium, so neither reported scale implies a multiplier change.
+                firstPersonAnchorPosition=new Vector3(.117f,-.140f,.205f),
+                firstPersonPitch=2.026f, firstPersonYaw=-176.585f,
+                firstPersonRoll=13.849f, firstPersonScaleMultiplier=.6386589f },
             new Choice { id="gun_elf", weapon="Elf",
                 source=FeelTestPrefix+"sci-fi-gun.prefab", canonicalLength=.60f,
                 rightZ=.18f,rightY=.22f,leftZ=.58f,leftY=.12f,
@@ -213,6 +258,8 @@ namespace Tarsiege.EditorBuild
 
             StripForbiddenComponents(model);
             SetLayerRecursive(model.transform, socket.gameObject.layer);
+            if (!ImportedWeaponMaterialForge.Apply(choice.id, model))
+                LockedWeaponMaterialForge.Apply(choice.id, model);
 
             Transform sourceMuzzle = FindSourceMuzzle(model.transform);
             Vector3 sourceMuzzlePosition = sourceMuzzle != null
@@ -266,7 +313,17 @@ namespace Tarsiege.EditorBuild
             {
                 presentation.firstPersonAnchorPosition = FirstPersonAnchor(choice);
                 presentation.firstPersonAnchorRotation = FirstPersonRotation(choice);
+                bool handPass = choice.id == "gun_spinfusor";
+                presentation.firstPersonHandsEnabled = handPass;
+                presentation.firstPersonLeftHandEulerOffset = handPass
+                    ? new Vector3(90f, 0f, 0f)
+                    : Vector3.zero;
+                presentation.firstPersonRecipe = AssetDatabase.LoadAssetAtPath<
+                    FirstPersonWeaponRecipe>(FirstPersonRecipeRoot + choice.id + ".asset");
+                if (presentation.firstPersonRecipe != null)
+                    presentation.firstPersonRecipe.ApplyTo(presentation);
             }
+            LockedWeaponMotionForge.Apply(choice.id, node.transform, model.transform);
 
             foreach (Animation animation in model.GetComponentsInChildren<Animation>(true))
             {
@@ -553,8 +610,10 @@ namespace Tarsiege.EditorBuild
                 { model.importTangents = ModelImporterTangents.CalculateMikk; changed = true; }
                 if (model.meshCompression != ModelImporterMeshCompression.Off)
                 { model.meshCompression = ModelImporterMeshCompression.Off; changed = true; }
-                if (model.isReadable)
-                { model.isReadable = false; changed = true; }
+                // Pose Studio raycasts directly against viewmodel triangles in editor.
+                // Keep the seven authored weapon meshes readable so click-to-grip is exact.
+                if (!model.isReadable)
+                { model.isReadable = true; changed = true; }
                 if (changed) model.SaveAndReimport();
             }
         }

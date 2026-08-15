@@ -148,22 +148,33 @@ namespace Tarsiege.EditorBuild
             return buf;
         }
 
+        /// <summary>
+        /// THICKER AND SLOWER than the original 0.30 s chirp, to match the fat slow bolt.
+        /// Three changes carry that: the whole envelope runs 0.46 s with a gentler
+        /// exponential decay (8 -> 4.5) so it does not snap shut; every frequency drops
+        /// roughly an octave (carrier 220 -> 110, chirp 300..120 -> 150..55) so it reads
+        /// as mass rather than a zap; and a small amount of the octave below is mixed in
+        /// under the FM to give it a body the pure carrier did not have.
+        /// </summary>
         static float[] PlasmaFire()
         {
-            int n = (int)(0.30f * SR);
+            const float dur = 0.46f;
+            int n = (int)(dur * SR);
             var buf = new float[n];
-            double phC = 0, phM = 0;
+            double phC = 0, phM = 0, phSub = 0;
             for (int i = 0; i < n; i++)
             {
                 float t = i / (float)SR;
-                float u = t / 0.30f;
-                float modF = Mathf.Lerp(600f, 80f, u);
+                float u = t / dur;
+                float modF = Mathf.Lerp(300f, 40f, u);
                 phM += 2.0 * Math.PI * modF / SR;
-                float index = 4f * (1f - u);
-                float baseF = Mathf.Lerp(300f, 120f, u); // down-chirp
-                phC += 2.0 * Math.PI * (220.0 + baseF) / SR;
+                float index = 5f * (1f - u);
+                float baseF = Mathf.Lerp(150f, 55f, u); // slower, deeper down-chirp
+                phC += 2.0 * Math.PI * (110.0 + baseF) / SR;
+                phSub += 2.0 * Math.PI * (55.0 + baseF * 0.5) / SR;
                 float s = (float)Math.Sin(phC + index * Math.Sin(phM));
-                buf[i] = s * Mathf.Exp(-t * 8f) * Mathf.Min(1f, t * 400f);
+                float sub = (float)Math.Sin(phSub) * 0.45f;
+                buf[i] = (s + sub) * Mathf.Exp(-t * 4.5f) * Mathf.Min(1f, t * 260f);
             }
             Normalize(buf, 0.8f);
             return buf;

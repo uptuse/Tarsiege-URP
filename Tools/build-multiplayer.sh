@@ -57,6 +57,38 @@ if [[ ! -x "$unity_editor" ]]; then
   exit 69
 fi
 
+# Unity batch mode cannot share a project lock with an open Editor. Fail before
+# creating partial build directories or truncating logs.
+instance_json="$project_root/Library/EditorInstance.json"
+open_pid=""
+if [[ -f "$instance_json" ]]; then
+  open_pid="$(awk -F': ' '/"process_id"/ { gsub(/[^0-9]/, "", $2); print $2; exit }' "$instance_json")"
+  [[ -n "$open_pid" ]] && ! kill -0 "$open_pid" 2>/dev/null && open_pid=""
+fi
+if [[ -n "$open_pid" ]]; then
+  echo "a Unity editor has this project open (pid $open_pid); close it before building" >&2
+  exit 2
+fi
+
+lease_sh="$script_dir/session/lease.sh"
+lease_owner="${TARSIEGE_LEASE_OWNER:-${USER:-unknown}-build}"
+acquired_lease=0
+if [[ -x "$lease_sh" ]]; then
+  if "$lease_sh" ensure --owner "$lease_owner" --ttl 7500 >/dev/null; then
+    acquired_lease=1
+  else
+    echo "editor lease is held by another owner" >&2
+    "$lease_sh" status >&2 2>/dev/null || true
+    exit 2
+  fi
+fi
+release_lease() {
+  if ((acquired_lease == 1)); then
+    "$lease_sh" release --owner "$lease_owner" >/dev/null 2>&1 || true
+  fi
+}
+trap release_lease EXIT
+
 mkdir -p "$build_root/Logs" "$build_root/Mac" "$build_root/Linux64" "$build_root/Linux64Client"
 
 run_build() {

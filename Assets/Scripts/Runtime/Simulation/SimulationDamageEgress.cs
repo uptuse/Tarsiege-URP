@@ -103,6 +103,8 @@ namespace Tarsiege
         [SimField(SimFieldClass.Presentation)]
         readonly SimulationEventRouter _router;
         [SimField(SimFieldClass.Presentation)]
+        readonly IAuthoritativeLifecycleOrdering _lifecycleOrdering;
+        [SimField(SimFieldClass.Presentation)]
         readonly Dictionary<ulong, Health> _bound = new Dictionary<ulong, Health>();
         [SimField(SimFieldClass.Presentation)]
         readonly List<ulong> _boundOrder = new List<ulong>();
@@ -127,11 +129,20 @@ namespace Tarsiege
         /// <see cref="CanEmit"/> is false and every <c>Health</c> keeps the legacy raise —
         /// fail-closed by saying so, not by absorbing the work.
         /// </param>
-        public SimulationDamageEgress(SimulationEventRouter router) => _router = router;
+        public SimulationDamageEgress(
+            SimulationEventRouter router,
+            IAuthoritativeLifecycleOrdering lifecycleOrdering = null)
+        {
+            _router = router;
+            _lifecycleOrdering = lifecycleOrdering;
+        }
 
         public bool IsOpen => _open;
         public SimTick ExecutingTick => _open ? _tick : default;
         public bool CanEmit => _router != null;
+
+        public bool EnforcesLifecycleOrdering => _lifecycleOrdering != null;
+
         public bool DefersDespawn => _open && _defersDespawn;
 
         /// <summary>Committed <c>DamageDealt</c> events recorded since bind. Diagnostic.</summary>
@@ -194,6 +205,9 @@ namespace Tarsiege
             if (_bound.TryGetValue(entity.Value, out Health existing) && existing == health) return;
             if (!_bound.ContainsKey(entity.Value)) InsertOrdered(entity.Value);
             _bound[entity.Value] = health;
+            if (_lifecycleOrdering != null &&
+                !_lifecycleOrdering.TryBegin(entity, out SimDiagnosticCode orderingCode))
+                throw OrderingFailure(entity, "begin", orderingCode);
             health.BindSimulationEgress(this, entity.Value);
         }
 
@@ -206,6 +220,44 @@ namespace Tarsiege
             _bound.Remove(entity);
             _boundOrder.Remove(entity);
         }
+
+
+
+        public bool HasCompletedDespawn(EntityId entity)
+        {
+            return _lifecycleOrdering != null &&
+                   _lifecycleOrdering.TryGetCurrent(
+                       entity, out _, out byte ordinal) &&
+                   ordinal == 3;
+        }
+
+        public void RequireFinalState(EntityId entity)
+        {
+            if (_lifecycleOrdering != null &&
+                !_lifecycleOrdering.TryEmitFinalState(entity, out SimDiagnosticCode code))
+                throw OrderingFailure(entity, "final-state", code);
+        }
+
+        public void RequireCommittedEffects(EntityId entity)
+        {
+            if (_lifecycleOrdering != null &&
+                !_lifecycleOrdering.TryEmitCommittedEffects(entity, out SimDiagnosticCode code))
+                throw OrderingFailure(entity, "committed-effects", code);
+        }
+
+        public void RequireDespawn(EntityId entity)
+        {
+            if (_lifecycleOrdering != null &&
+                !_lifecycleOrdering.TryEmitDespawn(entity, out SimDiagnosticCode code))
+                throw OrderingFailure(entity, "despawn", code);
+        }
+
+        static InvalidOperationException OrderingFailure(
+            EntityId entity,
+            string stage,
+            SimDiagnosticCode code) =>
+            new InvalidOperationException(
+                $"D-8 lifecycle ordering refused {stage} for entity {entity.Value}: {code}.");
 
         /// <summary>
         /// Bound Healths in ASCENDING ENTITY ORDER. The death-state system iterates this,

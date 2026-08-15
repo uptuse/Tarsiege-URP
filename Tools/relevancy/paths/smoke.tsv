@@ -1,0 +1,7 @@
+# E7 deterministic observer smoke path. Coordinates are metres in the sandbox frame.
+tick	cid	entity	observer_x	observer_y	observer_z	target_x	target_y	target_z	line_of_sight	in_engagement	carrier	spotted	expected_tier
+0	1	101	0	200	0	0	200	900	0	1	0	0	hidden
+1	1	101	0	200	0	0	200	900	1	1	0	0	full
+2	1	101	0	200	0	0	200	900	0	1	1	0	coarse
+3	1	101	0	200	0	0	200	900	0	1	0	1	coarse
+4	1	101	0	200	0	0	200	900	0	1	0	0	hidden

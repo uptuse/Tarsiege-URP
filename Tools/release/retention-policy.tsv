@@ -1,0 +1,8 @@
+# R8 evidence-retention policy. The first matching glob owns a file.
+# A non-zero max_total_bytes is a cap for the whole artifact tree; repeat the same
+# value on every row so changing rule order cannot change the cap.
+glob	max_age_days	min_keep	max_total_bytes
+Artifacts/release-*/**	14	2	8589934592
+Artifacts/testresults/**	30	20	8589934592
+Artifacts/logs/**	14	20	8589934592
+Artifacts/**	30	1	8589934592

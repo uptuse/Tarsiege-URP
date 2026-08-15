@@ -93,9 +93,14 @@ except Exception: print("")' 2>/dev/null)"
   exit 1
 fi
 
-unity_editor="/Applications/Unity/Hub/Editor/6000.5.3f1/Unity.app/Contents/MacOS/Unity"
+project_version="$(awk '/^m_EditorVersion:/ { print $2; exit }' "$project_root/ProjectSettings/ProjectVersion.txt")"
+if [[ -z "$project_version" ]]; then
+  emit '{"verdict":"tool-error","message":"ProjectVersion.txt has no m_EditorVersion"}'
+  exit 2
+fi
+unity_editor="/Applications/Unity/Hub/Editor/$project_version/Unity.app/Contents/MacOS/Unity"
 if [[ ! -x "$unity_editor" ]]; then
-  emit "{\"verdict\":\"tool-error\",\"message\":\"Unity 6000.5.3f1 not found at $unity_editor\"}"
+  emit "{\"verdict\":\"tool-error\",\"message\":\"Unity $project_version not found at $unity_editor\"}"
   exit 2
 fi
 

@@ -29,11 +29,11 @@ namespace Tarsiege
         bool _pressureHigh;
         int _betaBotsBase = -1;
         int _betaBotsWritten = -1;
-        SkyDirector _sky;
+        ISkyDirector _sky;
 
         void Start()
         {
-            _sky = FindAnyObjectByType<SkyDirector>();
+            _sky = SkyHook.Director;
             bool guide = !Application.isBatchMode &&
                          !MatchAuthority.IsNetworked &&
                          SettingsStore.Current.guidedIntro &&
@@ -225,7 +225,7 @@ namespace Tarsiege
                     _sky.StormWeight01, target, Time.deltaTime * 0.05f);
             }
             if (high)
-                FindAnyObjectByType<MusicDirector>()?.SetCombat(4f);
+                RuntimePresentationHooks.CombatMusic?.Invoke(4f);
         }
     }
 }

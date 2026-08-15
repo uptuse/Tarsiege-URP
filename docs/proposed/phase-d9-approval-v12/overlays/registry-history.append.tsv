@@ -1,0 +1,1 @@
+12	18c56576ac53447d	D9 v12 NGO connection-approval payload: non-message-ID connection_payload layout, exact 34-byte ushort version plus ContentHash256 A/B/C/D, with executable little-endian sentinel. Frozen atomically with A2 v12 and the content_hash_mismatch reason flip.

@@ -445,18 +445,7 @@ namespace Tarsiege
         /// sim-side reader may be added: this is a display of the server's answer, never an
         /// input to anyone's authority.</para>
         /// </summary>
-        public void ApplyReplicated(float current)
-        {
-            float clamped = Mathf.Clamp(current, 0f, maxHealth);
-            bool wasAlive = IsAlive;
-            if (Mathf.Approximately(clamped, Current)) return;
 
-            Current = clamped;
-            Changed?.Invoke(Current, maxHealth);
-
-            if (wasAlive && !IsAlive) Died?.Invoke(this, default);
-            else if (!wasAlive && IsAlive) Revived?.Invoke(this);
-        }
 
         public void SetHealth(float value)
         {
