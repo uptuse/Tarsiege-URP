@@ -496,6 +496,86 @@ class NativeMatrixTests(unittest.TestCase):
         with self.assertRaisesRegex(matrix.Refusal, "exact A/A"):
             matrix.load_cases(cases)
 
+    def _truth_trace(self, events: list[dict[str, Any]]) -> Path:
+        path = self.root / "truth.ndjson"
+        path.write_text(
+            "".join(
+                json.dumps({"t": round(0.1 * (index + 1), 4), **event}) + "\n"
+                for index, event in enumerate(events)
+            ),
+            encoding="utf-8",
+        )
+        return path
+
+    @staticmethod
+    def _recv(tick: int, full: bool = True) -> dict[str, Any]:
+        return {"ev": "baseline_received", "full": full, "tick": tick}
+
+    @staticmethod
+    def _apply(tick: int, entity: int = 1, owner: bool = False) -> dict[str, Any]:
+        return {
+            "ev": "baseline_applied", "entity": entity, "full": True,
+            "owner": owner, "remote_writer": not owner, "tick": tick,
+        }
+
+    def test_tick_distance_wraps_like_tickmath(self) -> None:
+        self.assertEqual(matrix.tick_distance(1598, 1582), 16)
+        self.assertEqual(matrix.tick_distance(1582, 1598), -16)
+        self.assertEqual(matrix.tick_distance(5, 5), 0)
+        # across the uint32 boundary, exactly as unchecked((int)(a - b)) does
+        self.assertEqual(matrix.tick_distance(2, 0xFFFFFFFE), 4)
+        self.assertEqual(matrix.tick_distance(0xFFFFFFFE, 2), -4)
+
+    def test_delta_merged_full_apply_is_accepted(self) -> None:
+        """The refusal that stalled the lane: a full apply carrying merged deltas.
+
+        Run 31882877373's truth client received its full at tick 1582, staged eight deltas
+        (1584..1598) within 7 ms, then applied at 1598. baseline_received.tick is the
+        message AuthoritativeTick; baseline_applied.tick is the snapshot LastStateTick,
+        which those deltas legitimately advance. Demanding equality measured the wrong
+        quantity, so this trace is the planted failure for the old predicate.
+        """
+        path = self._truth_trace(
+            [self._recv(1582)]
+            + [self._recv(tick, full=False) for tick in range(1584, 1600, 2)]
+            + [self._apply(1598)]
+        )
+        verdict = matrix.require_full_baseline_truth(path, "AA")
+        self.assertEqual(verdict["tick"], 1582)
+        self.assertEqual(verdict["applied_tick"], 1598)
+        self.assertEqual(verdict["merged_delta_ticks"], 16)
+        self.assertEqual(verdict["entity_count"], 1)
+
+    def test_apply_behind_its_own_baseline_still_refuses(self) -> None:
+        """New strictness: a snapshot older than the full it claims to apply is a defect."""
+        path = self._truth_trace([self._recv(1582), self._apply(1570)])
+        with self.assertRaisesRegex(matrix.Refusal, "behind the tick"):
+            matrix.require_full_baseline_truth(path, "AA")
+
+    def test_a_later_fulls_apply_cannot_satisfy_an_earlier_full(self) -> None:
+        """New strictness: each full baseline's window closes at the next one.
+
+        Without the bound, an unapplied full followed by a second full that IS applied
+        would credit the first — which is precisely the confusion this predicate exists
+        to prevent.
+        """
+        path = self._truth_trace(
+            [self._recv(1000), self._recv(2000), self._apply(2000)]
+        )
+        verdict = matrix.require_full_baseline_truth(path, "AA")
+        self.assertEqual(verdict["tick"], 2000, "the apply belongs to the second full")
+
+    def test_owner_only_or_rejected_baselines_still_refuse(self) -> None:
+        owner_only = self._truth_trace([self._recv(1582), self._apply(1598, owner=True)])
+        with self.assertRaisesRegex(matrix.Refusal, "empty visible-source set"):
+            matrix.require_full_baseline_truth(owner_only, "AA")
+        rejected = self._truth_trace(
+            [self._recv(1582), {"ev": "baseline_rejected", "full": True, "tick": 1582,
+                                "reason": "baseline_invalid"}, self._apply(1598)]
+        )
+        with self.assertRaisesRegex(matrix.Refusal, "baseline_rejected"):
+            matrix.require_full_baseline_truth(rejected, "AA")
+
     def test_clients_never_run_headless_but_the_server_still_does(self) -> None:
         """-nographics segfaults the Linux client; the dedicated server is unaffected.
 

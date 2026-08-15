@@ -730,41 +730,95 @@ def stop(process: subprocess.Popen[Any] | None) -> int | None:
         return process.wait(timeout=3)
 
 
+def tick_distance(candidate: int, baseline: int) -> int:
+    """Signed 32-bit wrap distance — the exact shape of TickMath.Distance."""
+    return ((candidate - baseline + 0x80000000) & 0xFFFFFFFF) - 0x80000000
+
+
 def require_full_baseline_truth(path: Path, label: str) -> dict[str, int]:
+    """Prove the truth client received a current full remote baseline and applied it.
+
+    THE APPLY TICK IS NOT THE RECEIVE TICK, and demanding equality was a measurement
+    defect, not a strictness. The two fields are different quantities in the production
+    code: `baseline_received.tick` is the message's `AuthoritativeTick`
+    (NetworkPlayerOwnership.BaselineFullRpc), while `baseline_applied.tick` is the stored
+    snapshot's `LastStateTick` (BaselineApplySystem.Apply). EntityBaselineStore stages a
+    full with `LastStateTick = AuthoritativeTick`, then every delta merged before the apply
+    system next runs advances `LastStateTick` while leaving `FullBaselineTick` alone.
+
+    Run 31882877373 shows exactly that: the truth client's full arrives at tick 1582, eight
+    deltas (1584..1598) stage within the next 7 ms, and the apply reports 1598 — correctly
+    flagged full, carrying strictly MORE current state than the full alone. Equality only
+    held when an apply happened to beat the first delta, as the incumbent's 1608 did.
+
+    So the window, not the equality, is what identifies the apply: the first full apply
+    after the receive, at a tick at or ahead of it, bounded by the NEXT full receive so a
+    later baseline's apply cannot be credited to this one. Every other condition — a full
+    apply, non-owner, remote writer, a non-empty entity set, no `baseline_rejected`
+    anywhere — is unchanged, and the upper bound is new strictness this predicate did not
+    previously have.
+    """
     events = read_events(path)
     if any(event["ev"] == "baseline_rejected" for event in events):
         raise Refusal(f"{label}: truth client recorded baseline_rejected")
-    for received_index, received in enumerate(events):
-        if received["ev"] != "baseline_received" or received.get("full") is not True:
-            continue
-        tick = received.get("tick")
-        if isinstance(tick, bool) or not isinstance(tick, int) or tick < 0:
-            continue
+
+    full_receives = [
+        index
+        for index, event in enumerate(events)
+        if event["ev"] == "baseline_received"
+        and event.get("full") is True
+        and isinstance(event.get("tick"), int)
+        and not isinstance(event.get("tick"), bool)
+        and event["tick"] >= 0
+    ]
+    for order, received_index in enumerate(full_receives):
+        tick = events[received_index]["tick"]
+        # A later full baseline opens a new window; its applies are not this one's.
+        limit = (
+            full_receives[order + 1]
+            if order + 1 < len(full_receives)
+            else len(events)
+        )
         entities = set()
         first_apply = None
-        for applied_index in range(received_index + 1, len(events)):
+        applied_tick = None
+        for applied_index in range(received_index + 1, limit):
             applied = events[applied_index]
-            if (
+            if not (
                 applied["ev"] == "baseline_applied"
                 and applied.get("full") is True
-                and applied.get("tick") == tick
                 and applied.get("owner") is False
                 and applied.get("remote_writer") is True
             ):
-                entity = applied.get("entity")
-                if isinstance(entity, int) and not isinstance(entity, bool) and entity >= 0:
-                    entities.add(entity)
-                    first_apply = first_apply if first_apply is not None else applied_index
+                continue
+            candidate = applied.get("tick")
+            if isinstance(candidate, bool) or not isinstance(candidate, int):
+                continue
+            # At or ahead of the full it carries: deltas may have advanced it, but a
+            # snapshot older than the baseline it claims to apply is a real defect.
+            if tick_distance(candidate, tick) < 0:
+                raise Refusal(
+                    f"{label}: full baseline applied at tick {candidate}, behind the "
+                    f"tick {tick} it was received at"
+                )
+            entity = applied.get("entity")
+            if isinstance(entity, int) and not isinstance(entity, bool) and entity >= 0:
+                entities.add(entity)
+                if first_apply is None:
+                    first_apply = applied_index
+                    applied_tick = candidate
         if entities:
             return {
                 "tick": tick,
+                "applied_tick": int(applied_tick),
+                "merged_delta_ticks": tick_distance(int(applied_tick), tick),
                 "received_index": received_index,
                 "applied_index": int(first_apply),
                 "entity_count": len(entities),
             }
     raise Refusal(
-        f"{label}: empty visible-source set or no same-tick received/applied current "
-        "full remote baseline"
+        f"{label}: empty visible-source set, or no current full remote baseline was "
+        "received and then applied at or ahead of its own tick"
     )
 
 
