@@ -55,7 +55,15 @@ namespace Tarsiege.Tests
             // RollbackDepthExceeded LEFT THIS LIST AT D-3 M3 — this note reserved it for "D-3
             // (rollback depth) … when they build those paths", D-3 built them, and its ladder
             // emits the code. A refusal a trace cannot name is a refusal nobody can count.
-            SimDiagnosticCode.LateJoinNotReady,
+            //
+            // LateJoinNotReady LEFT THIS LIST AT D-7, on that same precedent and for the same
+            // reason: this note reserved it for "D-7 (late join) … when they build those paths",
+            // D-7 built fixed-capacity tick-deadlined admission, and its ladder emits the code at
+            // four sites (LateJoinAdmission ×3, NetworkSessionController ×1). The severity and
+            // owning emitter it was waiting on are decided and recorded — reason-codes.tsv carries
+            // `late_join_not_ready` as an emitted session failure owned by D-7 and bound to the
+            // `late_join_rejected` trace event. DespawnOrderingViolation stays: D-8's production
+            // lifecycle wiring is still open, so nothing emits it yet.
             SimDiagnosticCode.DespawnOrderingViolation
         };
 
@@ -174,8 +182,8 @@ namespace Tarsiege.Tests
                 }
             }
 
-            Assert.That(mapped, Is.EqualTo(26), "the mapped set is 26 of 31 members today");
-            Assert.That(DeclaredUnmapped.Length, Is.EqualTo(5));
+            Assert.That(mapped, Is.EqualTo(27), "the mapped set is 27 of 31 members today");
+            Assert.That(DeclaredUnmapped.Length, Is.EqualTo(4));
         }
 
         [Test]
@@ -204,7 +212,7 @@ namespace Tarsiege.Tests
                 }
             }
 
-            Assert.That(checkedCodes, Is.EqualTo(26), "a filter matching nothing is a false green");
+            Assert.That(checkedCodes, Is.EqualTo(27), "a filter matching nothing is a false green");
         }
 
         [Test]

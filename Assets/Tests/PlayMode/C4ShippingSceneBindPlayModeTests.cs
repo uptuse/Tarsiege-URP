@@ -144,11 +144,21 @@ namespace Tarsiege.Tests
             // that tick's state is final. It is registered in the SERVER composition only
             // (SandboxSimulationSessionInstaller.Install); the shipping scene composes Server,
             // which is why it appears here and would not on a predicting client.
-            Assert.That(bootstrap.Host.SystemCount, Is.EqualTo(12),
+            // 11 → 12 AT D-6, and 12 → 13 AT D-8; both are named rather than absorbed.
+            // D-6 registers BaselineSnapshotSendSystem (SystemId 34), also server-only.
+            // D-8 registers LifecycleCommittedEffectsSystem (SystemId 35) at
+            // SimStage.CommitConfirmedEffects with OrderWithinStage 1 — after
+            // CommitAdapterSystem at order 0, whose success it requires, and before
+            // DespawnExecutionSystem (SystemId 31). That order is the §C-D3-8 policy itself:
+            // committed effects advance through the CommittedEffects ordinal first, and
+            // removal only afterwards. Both guard on Server-and-not-replay, so neither
+            // appears on a predicting client.
+            Assert.That(bootstrap.Host.SystemCount, Is.EqualTo(13),
                 "C1 ingest + two movement substeps + C3 gameplay + the C5 projectile " +
                 "system, the C5 M4 window and death-state systems, then the C4 cue pump " +
                 "and commit adapter, then D-3 M4's DespawnExecutionSystem, then D-3b M4's " +
-                "OwnerCorrectionSendSystem at stage 10");
+                "OwnerCorrectionSendSystem at stage 10, D-6's BaselineSnapshotSendSystem, " +
+                "and D-8's LifecycleCommittedEffectsSystem at stage 11 order 1");
             Assert.That(bootstrap.Host.IsSealed, Is.True);
 
             yield return null;

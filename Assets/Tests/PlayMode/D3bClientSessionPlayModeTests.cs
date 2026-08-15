@@ -75,6 +75,17 @@ namespace Tarsiege.Tests
         /// <c>CommitConfirmedEffects</c> (11). M2's assertion that it must not perturb the
         /// server composition stands for M2; M4's perturbation is pre-declared in
         /// FINGERPRINT_LEDGER row 4 rather than discovered here.</para>
+        ///
+        /// <para><b>MOVED AGAIN BY D-8, deliberately.</b> The authoritative composition gains
+        /// exactly one more row: <c>LifecycleCommittedEffectsSystem</c> (SystemId 35) at stage 11
+        /// (<c>CommitConfirmedEffects</c>), <c>OrderWithinStage</c> 1. The position is again the
+        /// claim, and it is D-8's ordering policy expressed as a schedule: it sits AFTER
+        /// <c>CommitAdapterSystem</c> (order 0), whose successful completion it requires before it
+        /// will advance a committed death through the CommittedEffects ordinal, and BEFORE
+        /// <c>DespawnExecutionSystem</c> (order <c>short.MaxValue</c>), because removal is the last
+        /// act. It guards on Server-and-not-replay like the rest of the block, so the client
+        /// schedule below is unmoved — which is once more a claim worth asserting rather than an
+        /// obvious one.</para>
         /// </summary>
         static readonly uint[] ExpectedServerSchedule =
         {
@@ -89,6 +100,7 @@ namespace Tarsiege.Tests
             BaselineSnapshotSendSystem.SystemId,        // stage 10, order 1 (D6)
             LocalCuePumpSystem.SystemId,                // stage 11, order -1
             CommitAdapterSystem.SystemId,               // stage 11, order 0
+            LifecycleCommittedEffectsSystem.SystemId,   // stage 11, order 1 (D8)
             DespawnExecutionSystem.SystemId             // stage 11, order short.MaxValue
         };
 

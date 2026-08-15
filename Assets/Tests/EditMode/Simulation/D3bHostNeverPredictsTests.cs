@@ -188,11 +188,32 @@ namespace Tarsiege.Tests.Simulation
         /// second place a window could be decided and disagree with the role that justifies
         /// it.</para>
         /// </summary>
+        /// <para><b>MOVED BY E8, deliberately and under review.</b> Two rows were added, both
+        /// belonging to the terminal overrun ladder, and both reviewed against §C11 before this
+        /// pin moved:</para>
+        /// <list type="bullet">
+        /// <item><description><c>ServerOverrunRuntime.OnAuthoritativeCompletedTick</c> accepts an
+        /// authority only in order to REFUSE every value but one: it throws unless
+        /// <c>authority == Server</c> and <c>executionMode == Live</c> ("Only a live server may
+        /// drive the terminal overrun policy"). It widens no role — it is a fail-closed
+        /// restatement of §C11's SimAuthority column at the shed → refuse → abort boundary.</description></item>
+        /// <item><description><c>NetworkSessionController.OnAuthoritativeCompletedTick</c> is the
+        /// forwarding site: it records the completed tick, pumps D-7 late-join admissions, and
+        /// hands the authority through unchanged to the runtime above. It supplies no literal, so
+        /// <see cref="ExpectedAuthorityLiterals"/> is untouched — which is the correct signature
+        /// for a pass-through and is worth stating, because a milestone that quietly introduced a
+        /// literal here would be widening §C11's surface rather than plumbing it.</description></item>
+        /// </list>
+        /// <para>Neither predicts, and neither grants authority: §C11's Predicts column stays ✅
+        /// for exactly <c>PredictingOwner</c>, which clause (c) of the test asserts over the whole
+        /// enum.</para>
         static readonly string[] ExpectedAuthorityMembers =
         {
+            "Tarsiege.Networking|Tarsiege.Networking.NetworkSessionController.OnAuthoritativeCompletedTick",
             "Tarsiege.Networking|Tarsiege.Networking.PooledEntityLifecycleBackend.IsAuthorized",
             "Tarsiege.Networking|Tarsiege.Networking.PooledEntityLifecycleBackend.Tarsiege.SimulationUnity.IEntityLifecycleBackend.IsAuthorized",
             "Tarsiege.Networking|Tarsiege.Networking.SandboxSimulationSessionInstaller.Install",
+            "Tarsiege.Networking|Tarsiege.Networking.ServerOverrunRuntime.OnAuthoritativeCompletedTick",
             "Tarsiege.Networking|Tarsiege.Networking.SessionCapabilitiesInstaller.Build",
             "Tarsiege.Networking|Tarsiege.Networking.SessionCapabilitiesInstaller.BuildFromNetworkPrefabs",
             "Tarsiege.Runtime|Tarsiege.HealthTombstones.BindSessionAuthority",
@@ -281,8 +302,28 @@ namespace Tarsiege.Tests.Simulation
         /// asserting: a milestone that quietly added a literal there would be widening §C11's
         /// surface.</para>
         /// </summary>
+        /// <para><b>MOVED BY D-6/E8, deliberately and under review.</b> Four rows changed, and
+        /// every one is the same shape: a site that GATES WORK OFF authority, never one that
+        /// grants it. No row supplies a new role, and none lets a non-server predict or commit,
+        /// so §C11's Predicts column is untouched.</para>
+        /// <list type="bullet">
+        /// <item><description><c>ServerOverrunRuntime.cs|Server|1</c> — NEW (E8). The literal is
+        /// the fail-closed comparison in the terminal overrun ladder: anything but a live Server
+        /// throws.</description></item>
+        /// <item><description><c>SimulationHost.cs|Server|1</c> — NEW. The publish seam that feeds
+        /// the two E8 members added to <see cref="ExpectedAuthorityMembers"/>: "Only a live server
+        /// host may publish authoritative completed ticks." A refusal, not a grant.</description></item>
+        /// <item><description><c>BaselineSnapshotSendSystem.cs|Server|1</c> — NEW (D-6). The
+        /// baseline sender returns unless it is the authority and not replaying; a client that
+        /// sent baselines would be inventing state.</description></item>
+        /// <item><description><c>DamageEgressSystems.cs|Server|3 → 4</c> — one more instance of
+        /// the guard that file already carries in three places and already documents
+        /// ("removal is the authority's act … C-D3-8 pins that this stays load-bearing").</description></item>
+        /// </list>
         static readonly string[] ExpectedAuthorityLiterals =
         {
+            "Assets/Scripts/Networking/Bootstrap/ServerOverrunRuntime.cs|Server|1",
+            "Assets/Scripts/Networking/Simulation/BaselineSnapshotSendSystem.cs|Server|1",
             "Assets/Scripts/Networking/Simulation/OwnerCorrectionSendSystem.cs|Server|1",
             "Assets/Scripts/Networking/Simulation/PooledEntityLifecycleBackend.cs|PredictingOwner|1",
             "Assets/Scripts/Networking/Simulation/PooledEntityLifecycleBackend.cs|Server|1",
@@ -290,11 +331,12 @@ namespace Tarsiege.Tests.Simulation
             "Assets/Scripts/Networking/Simulation/SandboxSimulationSessionInstaller.cs|Server|1",
             "Assets/Scripts/Runtime/Core/HealthTombstones.cs|PredictingOwner|1",
             "Assets/Scripts/Runtime/Presentation/CommitAdapterSystem.cs|Server|2",
-            "Assets/Scripts/Runtime/Simulation/DamageEgressSystems.cs|Server|3",
+            "Assets/Scripts/Runtime/Simulation/DamageEgressSystems.cs|Server|4",
             "Assets/Scripts/Runtime/Simulation/OwnerPredictionPathGuard.cs|PredictingOwner|2",
             "Assets/Scripts/Runtime/Simulation/OwnerPredictionPathGuard.cs|Server|1",
             "Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs|PredictingOwner|4",
-            "Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs|Server|1"
+            "Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs|Server|1",
+            "Assets/Scripts/SimulationUnity/SimulationHost.cs|Server|1"
         };
 
         [Test]
