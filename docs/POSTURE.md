@@ -8,17 +8,22 @@ it answers what is active, what is forbidden today, and what comes next. It stat
 no rationale, and nothing already in `MULTIPLAYER_DESIGN.md`, `MULTIPLAYER_PLAN.md`, or `docs/adr/`.
 If it starts growing sections, it has become a second handoff doc — cut it back.
 
-## READ THIS FIRST — the tree is far ahead of the git history
+## READ THIS FIRST — the v12 body is COMMITTED as of `453ea06c`
 
-**Everything below `37a0c880` is UNCOMMITTED.** `git log` ends at protocol v10 and "D-6 next";
-the working tree is at **protocol v12** with D-5…G8 present as unstaged and untracked files.
-`git log` and `docs/STATUS.generated.md` are therefore both LAGGING indicators — to judge state,
-read the tree: `SimulationProtocol.Version`, the row count in `protocol-history.tsv`, untracked
-files under `Assets/Scripts/Networking/**` and `Tools/{scale,wire,release,session}`.
+The tree had run ~5 hours ahead of git. That is closed: `453ea06c` (591 files) records protocol
+**v12**, all 12 `protocol-history.tsv` rows, and the whole D-5…G8 body. `git log` is a current
+indicator again for code, tools, docs and tests.
 
-A rescue copy of the uncommitted work sits outside the repo at
-`~/Tarsiege-snapshots/2026-08-14-2015-codex-uncommitted/` (642 files, checksummed, README inside).
-It does **not** cover `Artifacts/` (3.9 GB), which holds the non-regenerable D-3 R2–R9 matrices.
+Still uncommitted and NOT this lane's to commit: the user's art/terrain WIP under
+`Assets/{Materials,Meshes,Prefabs,Textures,Animations,Audio,Settings,Screenshots,Content,Resources}`
+and `URP/`, plus `Tools/blender/**` (weapon lane). `Assets/Settings/TerrainSliceTiling.asset` is
+staged by the user and was deliberately left staged.
+
+Rescue copies outside the repo, both checksummed:
+`~/Tarsiege-snapshots/2026-08-14-2015-codex-uncommitted/` (pre-crash) and
+`…/2026-08-14-2100-codex-post-crash/` (+ `RESUME_BRIEF.md`, the 391 MB family-A server build, the
+crash dump, and the pre-restore ProjectSettings). The D-3 R2–R9 matrices are archived compressed at
+`~/Tarsiege-snapshots/artifacts-d3-matrices/`. The rest of `Artifacts/` is still unbacked.
 
 ## Active lane
 
@@ -52,8 +57,13 @@ or matrix result; its 110 non-fatal presentation serialization warnings are pres
 The matrix/prep tooling now models the same lane-little-endian payload and refuses raw display-hash
 concatenation; its focused suite is green 25/25. **Still open:** independently build server+client
 families A and B per `V12_NATIVE_MATRIX.md` (Heavy `mass: 130` → A, `131` → B, restore `130`
-through Unity), produce both client reports/manifests, and run AA/AB/BA/BB on linux/amd64. No A/B
-build or native matrix has started. Quiet has no native capture; traversal has neither a native
+through Unity), produce both client reports/manifests, and run AA/AB/BA/BB on linux/amd64.
+**One of the four builds exists**: run `v12-dd180cfd-20260815t004052z`, family A SERVER sealed
+20:47 (content hash `5f172291…09f0`, build GUID `85906a6c…5218`, tar + report + SHAs recorded at
+`~/Tarsiege-v12-inputs/`). The A-CLIENT build **crashed the editor** at 20:52:47
+(`mono_crash.b0c892376.0.json`, 6.5 GB resident, during shader stripping); B is untouched and the
+matrix has not run. Heavy.asset is verified back at the family-A preimage, so a successor resumes
+without undoing anything. Quiet has no native capture; traversal has neither a native
 capture nor the required live NGO framing/message-type map. Candidate/fleet rows are still examples,
 so G8 staging and the native scale/chaos/capture gates must continue to refuse.
 
