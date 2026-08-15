@@ -65,7 +65,10 @@ Heavy cycle closed on all three equalities (`verify-cycle: pass`), and container
   `ResolveLaunchExecutable` now uses `argv[0]` → `"<exe>_Data"` sibling → `/proc/self/exe`,
   fail-closed, pinned by a regression test. A probe server from the fixed tree emits `candidate_bind`
   with family A's exact hash and payload, then `server_started`, 1163 ticks, exit 0.
-- **Blocker 2 — OPEN.** The Linux client segfaults during scene load **with no `-role` at all**, so
+- **Blocker 2 — CLOSED, it was the emulator.** On a real x86-64 GitHub runner the Linux client loads,
+  connects and runs; there is no `SIGSEGV`. The crash exists only under Docker's QEMU TCG on Apple
+  Silicon. **Do not chase a headless-client crash — it does not exist off TCG.** Superseded text
+  follows for provenance: the client segfaults during scene load **with no `-role` at all**, so
   it is neither networking nor this change. A macOS player from the same tree, same headless
   invocation, is identical in the log up to the Netcode prefab lines and then runs a full frame loop
   and shuts down clean — so this reads as a `QEMU TCG` emulation artifact, not a client regression,
@@ -82,8 +85,15 @@ Heavy cycle closed on all three equalities (`verify-cycle: pass`), and container
   performed the mutation anyway. One command: `Tools/session/v12-matrix-ci.sh full --run-id ID`.
   Runbook: `Tools/session/V12_NATIVE_MATRIX.md`.
 
-  **Only one step now stands between here and the D-9 matrix:** rebuild all four targets from a
-  tree carrying the `Process.MainModule` fix (the sealed run is void), then ship them.
+  **Rebuilt and shipped.** Run `v12-5f172291-20260815t103247z` — four unique build GUIDs, cycle
+  `130→131→130` pass — is uploaded to release `matrix-v12-5f172291-20260815t103247z`. On the runner
+  it now clears download, expand, dependency audit and **preflight `matrix-ready`**, reaches
+  `content_hash_mismatch` (the AB/BA rejection cases working) and refuses at
+  **`timed out waiting for late_join_activated count 1`** — D-7's admission event. A retry at
+  `seconds=30` was in flight at handoff; if that also times out the cause is D-7 rather than the
+  window, because the server chain `connection_approval_accepted → baseline_full_sent →
+  player_spawned → late_join_activated` has never been observed complete natively.
+  Full handoff: `HANDOFF_2026-08-15_LINUX_EVIDENCE.md`.
 
 Run `v12-dd180cfd-20260815t004052z` is **VOID as matrix input** — all four targets predate the fix,
 so their servers abort by construction. A successor must `init` a fresh run id and rebuild all four.
