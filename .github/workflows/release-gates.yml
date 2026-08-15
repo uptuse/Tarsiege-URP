@@ -1,9 +1,20 @@
 name: Multiplayer release gates
 
+# Path-filtered and main-only, matching boundary.yml and multiplayer.yml. This job used
+# to carry a bare `push:` and a bare `pull_request:`, so it ran on every commit to every
+# branch — the only workflow here that did. On a private repo with a finite monthly
+# minute budget that is a standing cost for a gate whose inputs most commits never touch.
 on:
-  push:
-  pull_request:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - "Tools/release/**"
+      - "Tools/evidence/**"
+      - "Tools/scale/**"
+      - "Tools/boundary/a2/**"
+      - ".github/workflows/release-gates.yml"
+  push:
+    branches: [main]
 
 permissions:
   contents: read

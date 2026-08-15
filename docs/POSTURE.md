@@ -71,7 +71,11 @@ Heavy cycle closed on all three equalities (`verify-cycle: pass`), and container
   and shuts down clean — so this reads as a `QEMU TCG` emulation artifact, not a client regression,
   but the render backends differ and that is not proof. **Needs real linux/amd64 hardware.**
   Until then **every native lane needing a Linux client is blocked here**: the matrix, the E1/E2
-  bandwidth receipt, quiet/traversal captures, and E7's relevance run.
+  bandwidth receipt, quiet/traversal captures, and E7's relevance run. **That blocker now has a
+  home:** `.github/workflows/native-evidence.yml`, a dispatch-only `ubuntu-24.04` job on genuine
+  x86-64 that executes the matrix from a sealed bundle. It needs no self-hosted runner and no
+  Unity — MCP keeps sole ownership of every build, import and Heavy mutation, and the runner never
+  performed the mutation anyway. Runbook: `Tools/session/V12_NATIVE_MATRIX.md`.
 
 Run `v12-dd180cfd-20260815t004052z` is **VOID as matrix input** — all four targets predate the fix,
 so their servers abort by construction. A successor must `init` a fresh run id and rebuild all four.

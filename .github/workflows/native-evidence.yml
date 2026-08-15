@@ -1,0 +1,167 @@
+name: Native Linux evidence (D-9 matrix)
+
+# The one thing a developer Mac cannot supply: a REAL linux/amd64 CPU.
+#
+# Docker on Apple Silicon runs x86-64 under QEMU TCG — pure software interpretation —
+# and the Linux client segfaults there during scene load with no -role argument at all,
+# while a macOS player from the same tree runs a full frame loop and exits clean. That
+# comparison is recorded in docs/MULTIPLAYER_D9_NATIVE_MATRIX_RESULT.md. It reads as an
+# emulation artifact, but it cannot be PROVEN one from that machine. This workflow is
+# where it gets settled, on hardware that is actually x86-64.
+#
+# WHAT THIS JOB DELIBERATELY DOES NOT DO: build the players, capture a content identity,
+# or touch Heavy.asset. Tools/session/V12_BUILD_ORCHESTRATION.md gives Unity MCP sole
+# ownership of every Unity inspection, build, import and Heavy mutation, and a CI runner
+# has no MCP. The sealed input bundle is produced on the Mac under that contract and
+# uploaded; this job only EXECUTES the matrix, which is exactly the half the runner is
+# specified to own ("the runner never performs or reverses the mutation itself").
+#
+# COST: manual dispatch only. Nothing here runs on push or pull_request, because a job
+# that downloads a multi-gigabyte bundle is not something to fire on every commit.
+# One run is a few minutes of ubuntu time, billed at 1x.
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag holding the sealed input bundle"
+        required: true
+      asset:
+        description: "Bundle asset name (.tar or .tar.zst) on that release"
+        required: true
+        default: "v12-matrix-inputs.tar"
+      run_id:
+        description: "Run id — must match the sealed bundle's directory name"
+        required: true
+      port_base:
+        description: "First of four consecutive free ports"
+        required: false
+        default: "18420"
+      seconds:
+        description: "Per-case client lifetime"
+        required: false
+        default: "12"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-evidence-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  d9-matrix:
+    name: v12 content-approval matrix (AA/AB/BA/BB)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # The matrix runner derives the live A2 fingerprint by executing
+      # Tools/check-simulation-boundary.sh, which is rg-based BY DESIGN and refuses to
+      # fall back to grep. Without ripgrep it exits 2 and the whole run refuses with
+      # "live v12 fingerprint derivation failed: A2=2 E1=0" — which is a could-not-run,
+      # not a failure of the thing being measured. Install it before anything else.
+      - name: Ensure ripgrep
+        run: command -v rg || (sudo apt-get update && sudo apt-get install -y ripgrep)
+
+      # Unity's build reports carry macOS absolute paths, and V12_BUILD_ORCHESTRATION.md
+      # is explicit: "Preserve them in Linux rather than rewriting Unity evidence." The
+      # sanctioned docker invocation mounts the checkout and the sealed run read-only AT
+      # THEIR ORIGINAL ABSOLUTE PATHS for exactly that reason. A GitHub runner has no
+      # such mount, so reproduce the same effect with symlinks: no manifest is rewritten,
+      # no digest changes, and every absolute path in the sealed evidence still resolves.
+      - name: Reconstruct the sealed absolute paths
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /Users/koshy
+          sudo ln -sfn "$GITHUB_WORKSPACE" /Users/koshy/Tarsiege-URP
+          sudo mkdir -p /Users/koshy/Tarsiege-v12-inputs /Users/koshy/Tarsiege-v12-results
+          sudo chown -R "$(id -u):$(id -g)" /Users/koshy/Tarsiege-v12-inputs /Users/koshy/Tarsiege-v12-results
+          ls -la /Users/koshy
+
+      - name: Download the sealed input bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download "${{ inputs.release_tag }}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "${{ inputs.asset }}" \
+            --dir /tmp/bundle
+          ls -la /tmp/bundle
+
+      # The bundle must expand to the SAME directory name it was sealed under, because
+      # every path inside matrix-builds.json is absolute and names that run id.
+      - name: Expand into the sealed run root
+        run: |
+          set -euo pipefail
+          bundle="/tmp/bundle/${{ inputs.asset }}"
+          case "$bundle" in
+            *.zst) sudo apt-get install -y zstd && zstd -d -c "$bundle" | tar -x -C /Users/koshy/Tarsiege-v12-inputs ;;
+            *)     tar -xf "$bundle" -C /Users/koshy/Tarsiege-v12-inputs ;;
+          esac
+          root="/Users/koshy/Tarsiege-v12-inputs/${{ inputs.run_id }}"
+          test -f "$root/matrix-builds.json" || { echo "::error::bundle did not expand to $root"; exit 1; }
+          chmod +x "$root"/families/*/server/TarsiegeServer "$root"/families/*/client/TarsiegeClient
+          df -h /
+
+      # The players are dynamically linked against a desktop-ish set. The smoke job in
+      # multiplayer.yml audits this the same way; a missing .so here would otherwise
+      # surface as an unexplained non-zero exit inside a matrix case.
+      - name: Dependency audit
+        run: |
+          set -euo pipefail
+          root="/Users/koshy/Tarsiege-v12-inputs/${{ inputs.run_id }}"
+          file "$root/families/A/server/TarsiegeServer" "$root/families/A/client/TarsiegeClient"
+          ldd "$root/families/A/server/TarsiegeServer" || true
+          ldd "$root/families/A/client/TarsiegeClient" || true
+
+      # --check validates live v12, the restored asset, every digest, both tars and the
+      # exact four-case plan WITHOUT starting a process or creating output. If this
+      # refuses, --execute would refuse for the same reason and cost ten more minutes.
+      - name: Matrix preflight
+        run: |
+          set -euo pipefail
+          python3 Tools/session/v12-native-matrix.py \
+            --manifest "/Users/koshy/Tarsiege-v12-inputs/${{ inputs.run_id }}/matrix-builds.json" \
+            --out "/Users/koshy/Tarsiege-v12-results/${{ inputs.run_id }}" \
+            --port-base "${{ inputs.port_base }}" --seconds "${{ inputs.seconds }}" --check \
+            | tee /tmp/preflight.json
+          python3 -c "import json,sys; d=json.load(open('/tmp/preflight.json')); sys.exit(0 if d.get('verdict')=='matrix-ready' else 1)"
+
+      # --execute refuses Darwin, Windows and ARM64 even when the ELF files are present.
+      # On this runner it finally gets the CPU it has been asking for.
+      - name: Execute AA/AB/BA/BB
+        run: |
+          set -euo pipefail
+          python3 Tools/session/v12-native-matrix.py \
+            --manifest "/Users/koshy/Tarsiege-v12-inputs/${{ inputs.run_id }}/matrix-builds.json" \
+            --out "/Users/koshy/Tarsiege-v12-results/${{ inputs.run_id }}" \
+            --port-base "${{ inputs.port_base }}" --seconds "${{ inputs.seconds }}" --execute
+
+      # Raw traces and logs are the evidence; keep them short-lived because a private
+      # repo on the Free plan has only 500 MB of Actions storage and this is a means to
+      # an end, not an archive. Download and file anything worth keeping.
+      - name: Upload matrix evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d9-native-matrix-${{ inputs.run_id }}
+          path: /Users/koshy/Tarsiege-v12-results/${{ inputs.run_id }}
+          retention-days: 7
+          if-no-files-found: warn
+
+      # A refused run is still a measurement, and the exact refusal is the whole content
+      # of it — "process exited before server_started count 1: -6" is what named the
+      # Process.MainModule bug. Surface it without having to open the log.
+      - name: Report
+        if: always()
+        run: |
+          {
+            echo "## D-9 native matrix — ${{ inputs.run_id }}"
+            echo '```json'
+            cat "/Users/koshy/Tarsiege-v12-results/${{ inputs.run_id }}/summary.json" 2>/dev/null \
+              || echo '{"verdict":"no summary.json — the run refused before all four cases passed"}'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

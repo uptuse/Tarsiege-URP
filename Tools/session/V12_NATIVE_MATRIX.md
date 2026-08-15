@@ -127,6 +127,40 @@ Review the printed commands and ensure ports 18420 through 18423 are available. 
 only into a path that does not exist, on a Linux x86-64 (`linux/amd64`) host. `--execute`
 refuses Darwin, Windows, ARM64, and other architectures even if the ELF files exist:
 
+### Where `--execute` can actually run
+
+`linux/amd64` is a real constraint, not a formality. On an Apple Silicon Mac, Docker's
+`linux/amd64` is QEMU TCG — every instruction interpreted — and the Linux client
+segfaults there during scene load **with no `-role` argument at all**, while a macOS
+player from the same tree runs a full frame loop and exits clean. That comparison is in
+`docs/MULTIPLAYER_D9_NATIVE_MATRIX_RESULT.md`. It reads as an emulation artifact and is
+not proven to be one.
+
+`.github/workflows/native-evidence.yml` is the settled answer: a manually dispatched
+`ubuntu-24.04` job on genuine x86-64. It executes the matrix and nothing else — Unity MCP
+keeps sole ownership of every build, import and Heavy mutation per
+`V12_BUILD_ORCHESTRATION.md`, and the runner never performs or reverses the mutation
+anyway. Seal the inputs on the Mac exactly as this document already requires, then:
+
+~~~sh
+run_id=v12-<content-hash>-<stamp>
+tar -cf /tmp/v12-matrix-inputs.tar -C "$HOME/Tarsiege-v12-inputs" "$run_id"
+gh release create "matrix-$run_id" --repo uptuse/Tarsiege-URP --notes "sealed D-9 matrix inputs"
+gh release upload "matrix-$run_id" /tmp/v12-matrix-inputs.tar --repo uptuse/Tarsiege-URP
+gh workflow run native-evidence.yml --ref <branch>   -f release_tag="matrix-$run_id" -f asset=v12-matrix-inputs.tar -f run_id="$run_id"
+~~~
+
+The job reconstructs `/Users/koshy/Tarsiege-URP` and
+`/Users/koshy/Tarsiege-v12-inputs/<run_id>` as symlinks before running, because Unity's
+reports carry macOS absolute paths and this document's own rule is to preserve them
+rather than rewrite Unity evidence — the same reason the sanctioned docker invocation
+mounts both roots at their original absolute paths. It also installs `ripgrep`, without
+which the live A2 fingerprint derivation exits 2 and the run refuses as could-not-run.
+
+Delete the release once the evidence is filed. A private repo on the Free plan has 500 MB
+of Actions storage, and these bundles are gigabytes.
+
+
 ```sh
 python3 Tools/session/v12-native-matrix.py \
   --manifest /absolute/evidence-input/v12-builds.json \
