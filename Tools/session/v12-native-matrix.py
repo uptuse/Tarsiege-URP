@@ -739,6 +739,56 @@ def wait_for_exit(
         ) from exc
 
 
+def wait_for_server_quiet(
+    path: Path, process: subprocess.Popen[Any], quiet_ticks: int, timeout: int
+) -> dict[str, int]:
+    """Let the server reach steady state before any client is launched.
+
+    E8's ladder is a ZERO-TOLERANCE gate and that is deliberate: shed at 1 overrun tick,
+    refuse admissions at 2, abort at 3, with healthy ticks never decaying the count
+    (`ProductionBudgetIsShortestNonCollapsedZeroToleranceLadder`,
+    `HealthyTicksDoNotSpendBudget_AndDegradationLatches`). Nothing here may soften it.
+
+    What this fixes is WHEN the budget starts being spent. `server_started` is emitted while
+    the scene is still loading, and the load hitch lands a tick or two later — so the match's
+    overrun budget was being spent before any match existed. In run 31896113150 the server
+    overran twice 1 ms apart at t≈2.45s, latched into AdmissionsRefused, and refused the
+    incumbent 5.8s later, long after the transient. A real deployment comes up, settles, and
+    then takes players; the matrix now does the same.
+
+    This does NOT weaken the gate. Overruns during the case still escalate and still refuse —
+    the case simply stops charging scene-load hitches to the match, which is what E8's own
+    "an overloaded server enters a death spiral" (§C) is about.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise Refusal(
+                f"server exited before reaching steady state: "
+                f"{describe_exit(process.returncode)}"
+            )
+        # Counted by POSITION in the trace, not by change between polls: a single read that
+        # happens to see an overrun and the ticks after it must reach the same answer as two
+        # reads that saw them separately, or the result depends on poll timing.
+        overruns = 0
+        since = 0
+        if path.is_file():
+            for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                compact = line.replace(" ", "")
+                if '"ev":"tick_overrun"' in compact:
+                    overruns += 1
+                    since = 0
+                elif '"ev":"tick"' in compact:
+                    since += 1
+        if since >= quiet_ticks:
+            return {"quiet_ticks": since, "startup_overruns": overruns}
+        time.sleep(0.2)
+    raise Refusal(
+        f"server never produced {quiet_ticks} consecutive ticks without an overrun; "
+        "this host cannot sustain the authoritative tick rate"
+    )
+
+
 def stop(process: subprocess.Popen[Any] | None) -> int | None:
     if process is None:
         return None
@@ -1050,6 +1100,7 @@ def execute_case(plan: dict[str, Any], seconds: int) -> dict[str, Any]:
     try:
         server = subprocess.Popen(plan["server"])
         wait_for_event_count(out / "server.ndjson", "server_started", 1, server, seconds + 15)
+        settle = wait_for_server_quiet(out / "server.ndjson", server, 120, seconds + 30)
         incumbent = subprocess.Popen(plan["incumbent"], env=client_environment())
         wait_for_event_count(
             out / "server.ndjson",
@@ -1114,6 +1165,9 @@ def execute_case(plan: dict[str, Any], seconds: int) -> dict[str, Any]:
             True,
             True,
         )
+        # Recorded, not hidden: how many overruns the host spent before the match began is
+        # a property of the host, and a reader should see it next to the result.
+        verdict["server_settle"] = settle
         verdict["evidence"] = evidence_inventory(out, plan["recovery"] is not None)
         return verdict
     except subprocess.TimeoutExpired as exc:

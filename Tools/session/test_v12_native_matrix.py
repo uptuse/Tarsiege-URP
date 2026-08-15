@@ -540,6 +540,49 @@ class NativeMatrixTests(unittest.TestCase):
         quick = self._spawn("raise SystemExit(3)")
         self.assertEqual(matrix.wait_for_exit(quick, "AA: first client", 30, "quits"), 3)
 
+    def _server_trace(self, events: list[dict[str, Any]]) -> Path:
+        path = self.root / "server.ndjson"
+        path.write_text(
+            "".join(
+                json.dumps({"t": round(0.016 * (i + 1), 4), **e}) + "\n"
+                for i, e in enumerate(events)
+            ),
+            encoding="utf-8",
+        )
+        return path
+
+    def test_startup_overruns_are_waited_out_not_charged_to_the_match(self) -> None:
+        """The scene-load hitch must not spend a zero-tolerance match budget.
+
+        E8 refuses admissions at the SECOND overrun ever and never decays the count. In run
+        31896113150 both overruns landed 1 ms apart during scene load, so the server refused
+        a client that arrived 5.8s later. Settling first is what a real deployment does.
+        """
+        alive = self._spawn("import time; time.sleep(60)")
+        events = [{"ev": "server_started"}]
+        events += [{"ev": "tick", "n": i} for i in range(5)]
+        events += [{"ev": "tick_overrun", "backlog_ticks": 10}]
+        events += [{"ev": "tick", "n": 5 + i} for i in range(130)]
+        settle = matrix.wait_for_server_quiet(self._server_trace(events), alive, 120, 20)
+        self.assertEqual(settle["startup_overruns"], 1)
+        self.assertGreaterEqual(settle["quiet_ticks"], 120)
+
+    def test_a_host_that_cannot_hold_the_tick_rate_refuses(self) -> None:
+        """Settling must not become an infinite grace period for a bad host."""
+        alive = self._spawn("import time; time.sleep(60)")
+        events: list[dict[str, Any]] = [{"ev": "server_started"}]
+        for i in range(40):  # an overrun every 10 ticks, forever — never quiet
+            events += [{"ev": "tick", "n": i * 10 + j} for j in range(10)]
+            events += [{"ev": "tick_overrun", "backlog_ticks": 4}]
+        with self.assertRaisesRegex(matrix.Refusal, "cannot sustain the authoritative tick rate"):
+            matrix.wait_for_server_quiet(self._server_trace(events), alive, 120, 2)
+
+    def test_settling_refuses_at_once_if_the_server_dies(self) -> None:
+        dead = self._spawn("raise SystemExit(4)")
+        self.assertIsNotNone(dead.wait(timeout=30))
+        with self.assertRaisesRegex(matrix.Refusal, "server exited before reaching steady state"):
+            matrix.wait_for_server_quiet(self._server_trace([{"ev": "server_started"}]), dead, 120, 20)
+
     def test_tick_distance_wraps_like_tickmath(self) -> None:
         self.assertEqual(matrix.tick_distance(1598, 1582), 16)
         self.assertEqual(matrix.tick_distance(1582, 1598), -16)
