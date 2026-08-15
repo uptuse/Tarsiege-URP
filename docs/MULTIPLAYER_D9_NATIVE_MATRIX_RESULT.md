@@ -95,13 +95,28 @@ change:
 - the log stops at the same point every time — after `NullGfxDevice` selection, `AsyncResourceUpload
   failed` ×3, six `HDR Render Texture not supported` lines, and Netcode prefab registration.
 
-The container CPU is `QEMU TCG`, so every x86-64 instruction is interpreted. A native fault inside
-the headless renderer under full software emulation cannot be distinguished, from this machine, from
-a genuine headless-client regression. Note that the D-10 soak ran Linux clients in a comparable
-environment at protocol v10, so this is either new since v10 or environment-specific.
+The container CPU is `QEMU TCG`, so every x86-64 instruction is interpreted.
 
-**This needs real `linux/amd64` hardware (or a hardware-virtualised VM) to decide.** Do not claim the
-matrix, a receipt, or a scale result until a client survives scene load there.
+**Controlled comparison — the same client code is healthy on native hardware.** A macOS standalone
+player was built from the same tree and run with the same headless invocation
+(`-batchmode -nographics -autoQuitSeconds=15`, no `-role`):
+
+| | Linux client, `linux/amd64` under QEMU TCG | macOS client, arm64 native |
+|---|---|---|
+| `NullGfxDevice` selected | yes | yes |
+| 6 × `HDR Render Texture not supported` | yes | yes |
+| Netcode prefab registration | yes | yes |
+| **next** | **`SIGSEGV`, exit 139, 5 native frames in `PlayerMain`** | ran a full Metal frame loop (~5 s of `[FrameBudget]` samples, `dropped=0`), then a clean Physics/Input shutdown, exit 64 |
+
+Both logs are identical up to the Netcode prefab lines; one then faults and the other proceeds. This
+is strong evidence that the crash is emulation-specific rather than a headless-client regression, but
+the platforms and render backends differ (Vulkan/GL null path vs Metal), so it is not proof. Note the
+D-10 soak ran Linux clients in a comparable container at protocol v10.
+
+**This needs real `linux/amd64` hardware (or a hardware-virtualised VM) to settle.** Do not claim the
+matrix, a receipt, or a scale result until a Linux client survives scene load there. Until then
+**every native two-process lane that needs a Linux client is blocked on this machine** — the matrix,
+the E1/E2 bandwidth receipt, the quiet/traversal captures, and E7's relevance run.
 
 ## Status of the sealed run
 

@@ -65,10 +65,13 @@ Heavy cycle closed on all three equalities (`verify-cycle: pass`), and container
   `ResolveLaunchExecutable` now uses `argv[0]` → `"<exe>_Data"` sibling → `/proc/self/exe`,
   fail-closed, pinned by a regression test. A probe server from the fixed tree emits `candidate_bind`
   with family A's exact hash and payload, then `server_started`, 1163 ticks, exit 0.
-- **Blocker 2 — OPEN, unattributed.** The Linux client segfaults during scene load **with no `-role`
-  at all**, so it is neither networking nor this change. The container CPU is `QEMU TCG`, so a
-  headless-renderer fault is indistinguishable from a real regression here. **Needs real
-  linux/amd64 hardware to decide.**
+- **Blocker 2 — OPEN.** The Linux client segfaults during scene load **with no `-role` at all**, so
+  it is neither networking nor this change. A macOS player from the same tree, same headless
+  invocation, is identical in the log up to the Netcode prefab lines and then runs a full frame loop
+  and shuts down clean — so this reads as a `QEMU TCG` emulation artifact, not a client regression,
+  but the render backends differ and that is not proof. **Needs real linux/amd64 hardware.**
+  Until then **every native lane needing a Linux client is blocked here**: the matrix, the E1/E2
+  bandwidth receipt, quiet/traversal captures, and E7's relevance run.
 
 Run `v12-dd180cfd-20260815t004052z` is **VOID as matrix input** — all four targets predate the fix,
 so their servers abort by construction. A successor must `init` a fresh run id and rebuild all four.
