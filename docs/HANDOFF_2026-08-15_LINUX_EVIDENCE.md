@@ -21,13 +21,20 @@
 > server, so a dead client read as a missing server event. It now watches the clients and names the
 > signal.
 >
-> **Where the lane actually stands: the refusal is three causes deeper.** AA now refuses on
-> `empty visible-source set or no same-tick received/applied current full remote baseline`. A full
-> baseline received at join applies ~10–26 ticks after its stamp; one received after clock
-> convergence applies same-tick. The truth client only ever receives a remote full at join.
-> **Do not raise `--seconds` and do not loosen the predicate** — full baselines are sent on
-> visibility events, and that predicate is a posture-protected integrity check. It is an
-> experiment-interpretation call for a reviewer. Detail and the tick table are in
+> **Where the lane actually stands: CASE AA PASSES.** The same-tick baseline refusal was the
+> harness comparing two different quantities — `baseline_received.tick` is the message
+> `AuthoritativeTick`, `baseline_applied.tick` is the snapshot `LastStateTick`, which every delta
+> merged before the apply advances. Eight deltas landed in 7 ms, so a full received at 1582 applied
+> at 1598, carrying *more* current state. Fixed by identifying the apply by window, plus two new
+> refusals the check never had.
+>
+> **The open blocker is one branch of production code.** AB's rejection works — the real
+> `content_hash_mismatch` fires natively — but the refused client then never exits.
+> `NetworkTraceRecorder.End("session_shutdown")` sets `_ended`, and `Update()`'s `if (_ended) return;`
+> sits above the `AutoQuitSeconds` branch, so auto-quit can never fire. `validate_case` requires a
+> refused client to exit zero, so it is a product defect. **Fixing it changes the players, so it
+> needs a rebuild and reseal of all four Linux targets with the editor lease — a deliberate
+> operation, and the next agent's first job.** Detail in
 > `MULTIPLAYER_D9_NATIVE_MATRIX_RESULT.md`; current state is `docs/POSTURE.md`. The findings below
 > are kept unedited for provenance.
 

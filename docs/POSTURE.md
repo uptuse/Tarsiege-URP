@@ -1,7 +1,7 @@
 # Posture — what is live right now
 
-Last-Reviewed: 2026-08-15 (the Linux-client crash is the NULL GRAPHICS DEVICE, not the emulator and
-not D-7 — matrix clients now run under Xvfb; D-7 was never exercised because no client connected)
+Last-Reviewed: 2026-08-15 (CASE AA PASSES natively and AB's content_hash_mismatch rejection fires;
+the crash was the Null graphics device, and the open blocker is a refused client that never exits)
 
 Hand-written and deliberately short. This is the ONLY hand-maintained volatile file in the repo:
 it answers what is active, what is forbidden today, and what comes next. It states no background,
@@ -102,13 +102,22 @@ Heavy cycle closed on all three equalities (`verify-cycle: pass`), and container
   `connection_approval_accepted → client_connected → player_spawned → late_join_activated →
   baseline_full_sent` appears **twice**, natively, for the first time.
 
-  **The live refusal is now `AA: empty visible-source set or no same-tick received/applied current
-  full remote baseline`** — three causes deeper than where the day started. Characterised in the
-  result doc: a full baseline received at join applies ~10–26 ticks after its stamp, while one
-  received after clock convergence applies same-tick. The truth client only ever gets a remote full
-  at join, so it never satisfies the predicate. **Do not raise `--seconds` (fulls are sent on
-  visibility events, not periodically) and do not loosen the predicate** — this is an
-  experiment-interpretation question for a reviewer against §C.
+  **CASE AA PASSES** (run `31883724866`) — the first of the four cells to pass natively. The
+  same-tick baseline refusal was the harness comparing two different quantities:
+  `baseline_received.tick` is the message `AuthoritativeTick`, `baseline_applied.tick` is the
+  snapshot `LastStateTick`, which every delta merged before the apply advances. Eight deltas landed
+  in 7 ms, so the apply reported 1598 for a full received at 1582 — carrying *more* current state,
+  correctly. The predicate now identifies the apply by window, and gained two refusals it never had
+  (an apply behind its own baseline; a later full's apply credited to an earlier one).
+
+  **AB's rejection also works: `connection_approval_rejected` with `content_hash_mismatch` fired
+  natively for the first time.** The live refusal is now what happens AFTER a rejection — the
+  refused client never exits. `NetworkTraceRecorder.End("session_shutdown")` sets `_ended`, and
+  `Update()`'s `if (_ended) return;` sits *above* the `AutoQuitSeconds` branch, so the auto-quit can
+  never fire. `validate_case` requires a refused client to exit zero, so this is a product defect,
+  not a harness expectation. **Fix is one branch in
+  `Assets/Scripts/Networking/Bootstrap/NetworkTraceRecorder.cs`; it needs a player rebuild and
+  reseal of all four targets, so it is the next agent's first job, not a drive-by.**
   Two further corrections to the same reading: `content_hash_mismatch` was **never observed** — it
   appears in the run log only as the `expect_first` field of the echoed case plan, and the run
   refused at case AA, so AB/BA never executed. And the refusal named D-7's event only because
@@ -145,7 +154,7 @@ and it must not be "fixed" by relaxing that gate's cleanliness check. Detail:
 | D-4 | **SKIPPED, slot unspent** — C4/C5 already shipped its machinery (`MULTIPLAYER_D4_SCOPE_RESULT.md`) |
 | D-5 | exact source-census/scope record exists; production merge/cancel wiring remains open |
 | D-6 | v11 baseline/state-channel transaction is live: bounded full/delta/recovery/ack machinery and production transport are landed |
-| D-9 | v12 content approval and canonical manifest are live. Four targets built + A/B/A cycle closed; matrix ran and REFUSED at case AA. Server attestation blocker fixed and proven native; native AA/AB/BA/BB evidence remains OPEN behind the Linux-client segfault, which is **native, not emulation** |
+| D-9 | v12 content approval and canonical manifest are live. **Case AA PASSES natively**; AB's `content_hash_mismatch` rejection fires correctly and the case then refuses because a refused client never exits (`NetworkTraceRecorder`). BA/BB unreached. The client segfault was the Null graphics device — matrix clients now run under Xvfb |
 | D-7 | **its chain is now PROVEN NATIVE.** Run `31882877373` case AA records `connection_approval_accepted → client_connected → player_spawned → late_join_activated → baseline_full_sent` twice on a dedicated Linux server, `completed_tick 1167`. The earlier suspicion of D-7 was an artifact of a crashed client and is withdrawn |
 | D-8 | generation-aware final-state → committed-effects → despawn ordering policy + tests. **Production wiring is further along than this table said:** `LifecycleCommittedEffectsSystem` (id 35) is live in the authoritative schedule at stage 11 order 1, between `CommitAdapterSystem` and `DespawnExecutionSystem`, and is now pinned. `DespawnOrderingViolation` still has no emitter, so the rest of the wiring is OPEN |
 | D-10 | landed on native CI evidence |
@@ -200,7 +209,7 @@ update did not take or call Unity.
 | Finalized-v12 server | BuildReport `760927c4d80a490ebd2d129153981703` succeeded; managed/payload-root/ELF/launch receipts green |
 | `gate_ledger.py` | every rule ran and passed; 70 gates, 21 blocked; ship audit remains non-pass with 23 local + 7 external gaps |
 | EditMode / PlayMode full | 1007 (967/**39**/1) and 118 (111/**7**/0); both reddiff **SAME** after **IMPROVED**. Six of the seven reds inherited from `453ea06c` are retired by making the decisions their pins were waiting for (D-7 `LateJoinNotReady` leaves `DeclaredUnmapped`; E8/D-6 authority members + literals reviewed against §C11; D-8's `LifecycleCommittedEffectsSystem` pinned at stage 11 order 1). Only production code was read, none changed |
-| Native D-9 / scale evidence | **RUN, REFUSED AT CASE AA — but three refusal causes deep now.** No A/B matrix pass, no recorded fleet, no quiet/traversal receipt; traversal type map absent. Proven native so far: `candidate_bind`, a full two-client session (2915 server ticks, 2126 `command_accepted`), and D-7's complete admission chain. Open refusal is the same-tick full-remote-baseline predicate (`31882877373`) |
+| Native D-9 / scale evidence | **CASE AA PASSES; AB REFUSES.** Still no four-case matrix pass, no recorded fleet, no quiet/traversal receipt; traversal type map absent. Proven native: `candidate_bind`, a full two-client session (2915 server ticks, 2126 `command_accepted`), D-7's complete admission chain, and `content_hash_mismatch` rejection. Open refusal: a refused client never exits (`31883724866`) |
 
 Local host-mode editor evidence is developer convenience, never evidence for server-authority,
 latency or scale claims.

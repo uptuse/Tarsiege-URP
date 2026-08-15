@@ -292,10 +292,72 @@ inside the convergence window, so it never produces a same-tick remote apply.
 on visibility events, not periodically, so a longer-lived truth client simply idles. The truth
 client's remote full arrives at join by construction.
 
-**This is left OPEN for a reviewer, deliberately not "fixed".** Whether a join-time baseline applying
-16 ticks after its stamp is correct convergence behaviour or an authority defect is an
-experiment-interpretation question against §C, and the predicate is exactly the kind of integrity
-check the posture forbids loosening. Do not relax `require_full_baseline_truth` to make AA pass.
+### SOLVED: the client was right and the check was wrong
+
+Reading the emitting code settles it. The two events do not carry the same quantity:
+
+| trace field | is | emitted by |
+|---|---|---|
+| `baseline_received.tick` | `message.Baseline.AuthoritativeTick` | `NetworkPlayerOwnership.BaselineFullRpc` |
+| `baseline_applied.tick` | `snapshot.LastStateTick` | `BaselineApplySystem.Apply` |
+
+`EntityBaselineStore.TryStageFull` stages a full with `LastStateTick = AuthoritativeTick`; every
+`TryStageDelta` merged before the apply system next runs advances `LastStateTick` and leaves
+`FullBaselineTick` alone. The trace shows the mechanism directly — between the truth client's full
+and its apply sit **eight deltas inside 7 ms**:
+
+```
+t=1.8386  baseline_received  full=True   tick=1582
+t=1.8429  baseline_received  full=False  tick=1584     <- eight deltas merge into the
+   … 1586, 1588, 1590, 1592, 1594, 1596 …                 same staged snapshot, advancing
+t=1.8453  baseline_received  full=False  tick=1598        LastStateTick to 1598
+t=1.8945  baseline_applied   full=True   tick=1598
+```
+
+So the apply carried **more** current state than the full alone, correctly flagged `full`. Equality
+held for the incumbent's 1608 only because no delta beat that apply. **Equality was never a property
+of a healthy session, so demanding it measured the wrong quantity.**
+
+The corrected predicate identifies the apply by *window* rather than equality: the first full apply
+after the receive, at a tick at or ahead of it, bounded by the next full receive. This is **not a
+loosening** — it adds two refusals the check never had: an apply *behind* its own baseline is now a
+hard refusal, and a later full's apply can no longer be credited to an earlier unapplied full. Every
+prior condition is unchanged. The verdict now records `applied_tick` and `merged_delta_ticks` so the
+skew is visible evidence instead of a fatal mystery.
+
+**Case AA then PASSED** — the first of the four cells to pass natively (run `31883724866`).
+
+### The next blocker, precisely located: a refused client never exits
+
+AB then refused, and its rejection worked perfectly. The server recorded
+`connection_approval_rejected {"cid":2,"reason":"content_hash_mismatch"}` and the family-B client
+recorded `client_disconnected {"reason":"content_hash_mismatch"}` — **the real
+`content_hash_mismatch`, natively, for the first time.** The mismatched-content cell does its job.
+
+What refused is what happens *after* the rejection. Compare the two clients' `session_end`:
+
+| client | `session_end` reason | process |
+|---|---|---|
+| incumbent (approved) | `application_quit` | exits |
+| first (refused) | `session_shutdown` | **never exits** |
+
+`NetworkTraceRecorder.OnStateChanged` calls `End("session_shutdown")` when a refused session goes
+Offline, which sets `_ended`. `Update()` opens with `if (_ended) return;` — **before** the
+`AutoQuitSeconds` branch. So once the trace has ended, the auto-quit timer can never fire, and a
+batch client whose session was refused idles until something kills it. The clean shutdown lines at
+the end of its log are the harness's own `SIGTERM`, not a self-quit.
+
+This is a genuine product defect, not a harness expectation: `validate_case` requires
+`first_status == 0`, i.e. a refused client is *supposed* to exit zero.
+
+**The fix is one branch** in `Assets/Scripts/Networking/Bootstrap/NetworkTraceRecorder.cs` — an
+ended session must still honour `AutoQuitSeconds` (or quit directly on a refused shutdown). It is
+deliberately NOT applied here, because it changes the players, and changing the players means
+rebuilding and resealing all four Linux targets under `V12_BUILD_ORCHESTRATION.md` with the editor
+lease held — a deliberate operation, not a drive-by. **This is the top of the next agent's list.**
+
+The harness no longer hides it: `wait_for_exit` refuses with which player failed to exit and what
+was expected of it, instead of the previous `AB: process timed out`, which named neither.
 
 Also noticed and not fixed (unrelated, reported per contract): the `[FrameBudget]` line prints
 `gpu=n/a(Metal)` on Linux, so that backend string is hardcoded; and the client logs two invalid

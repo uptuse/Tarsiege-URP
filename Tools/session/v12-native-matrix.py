@@ -716,6 +716,25 @@ def wait_for_event_count(
     raise Refusal(f"timed out waiting for {name} count {count}")
 
 
+def wait_for_exit(
+    process: subprocess.Popen[Any], label: str, timeout: int, expectation: str
+) -> int:
+    """Wait for a player to exit, refusing by WHICH player and what it owed.
+
+    `subprocess.TimeoutExpired` caught at the top of a case says only "process timed out",
+    which names neither the process nor what it was supposed to do. Run 31883724866 spent
+    its AB case that way: the refused client had already recorded its rejection and torn
+    down its session, then idled forever because NetworkTraceRecorder.Update returns early
+    once `_ended` is set and never reaches the auto-quit branch. The refusal should say so.
+    """
+    try:
+        return process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise Refusal(
+            f"{label} did not exit within {timeout}s; {expectation}"
+        ) from exc
+
+
 def stop(process: subprocess.Popen[Any] | None) -> int | None:
     if process is None:
         return None
@@ -1039,13 +1058,29 @@ def execute_case(plan: dict[str, Any], seconds: int) -> dict[str, Any]:
         if incumbent.poll() is not None:
             raise Refusal(f"{plan['case']['case_id']}: incumbent exited after activation")
         first = subprocess.Popen(plan["first"])
-        first_status = first.wait(timeout=seconds + 20)
+        expectation = (
+            "an approved client must run its lifetime and quit"
+            if plan["case"]["expect_first"] == "approved"
+            else "a client refused at content approval must still exit zero, not idle "
+            "after tearing down its session"
+        )
+        first_status = wait_for_exit(
+            first,
+            f"{plan['case']['case_id']}: first client",
+            seconds + 20,
+            expectation,
+        )
         if incumbent.poll() is not None:
             raise Refusal(f"{plan['case']['case_id']}: incumbent exited during first client")
         recovery_status = None
         if plan["recovery"] is not None:
             recovery = subprocess.Popen(plan["recovery"])
-            recovery_status = recovery.wait(timeout=seconds + 20)
+            recovery_status = wait_for_exit(
+                recovery,
+                f"{plan['case']['case_id']}: recovery client",
+                seconds + 20,
+                "the matching recovery client must reconnect and quit",
+            )
         wait_for_event_count(
             out / "server.ndjson",
             "late_join_activated",
@@ -1060,7 +1095,12 @@ def execute_case(plan: dict[str, Any], seconds: int) -> dict[str, Any]:
         incumbent = None
         if incumbent_status is None:
             raise Refusal(f"{plan['case']['case_id']}: incumbent exit was not observed")
-        server_status = server.wait(timeout=seconds + 35)
+        server_status = wait_for_exit(
+            server,
+            f"{plan['case']['case_id']}: server",
+            seconds + 35,
+            "the server quits once its expected clients have completed",
+        )
         verdict = validate_case(
             plan,
             first_status,

@@ -518,6 +518,28 @@ class NativeMatrixTests(unittest.TestCase):
             "owner": owner, "remote_writer": not owner, "tick": tick,
         }
 
+    def test_a_player_that_never_exits_refuses_by_name_and_expectation(self) -> None:
+        """"AB: process timed out" named neither the process nor what it owed.
+
+        The real case: a client refused at content approval records its rejection, tears
+        down its session, and then idles forever. The refusal has to say which player and
+        what was expected of it, or the next reader re-derives it from the traces.
+        """
+        idle = self._spawn("import time; time.sleep(60)")
+        with self.assertRaises(matrix.Refusal) as caught:
+            matrix.wait_for_exit(
+                idle, "AB: first client", 1, "a client refused at content approval must "
+                "still exit zero, not idle after tearing down its session"
+            )
+        message = str(caught.exception)
+        self.assertIn("AB: first client", message)
+        self.assertIn("refused at content approval", message)
+        self.assertNotIn("process timed out", message)
+
+    def test_wait_for_exit_returns_the_status_of_a_player_that_does_quit(self) -> None:
+        quick = self._spawn("raise SystemExit(3)")
+        self.assertEqual(matrix.wait_for_exit(quick, "AA: first client", 30, "quits"), 3)
+
     def test_tick_distance_wraps_like_tickmath(self) -> None:
         self.assertEqual(matrix.tick_distance(1598, 1582), 16)
         self.assertEqual(matrix.tick_distance(1582, 1598), -16)
