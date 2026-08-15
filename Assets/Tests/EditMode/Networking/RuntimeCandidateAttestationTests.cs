@@ -82,6 +82,36 @@ namespace Tarsiege.Tests.Networking
         }
 
         [Test]
+        public void LaunchExecutableResolvesWithoutTheMonoModuleTable()
+        {
+            // Process.MainModule kills both Linux players before their first trace line:
+            // the stripped server aborts on the w32process.c:48 assertion and the client
+            // faults in the same icall. The resolver must answer from argv[0], the
+            // "<executable>_Data" sibling, or /proc/self/exe instead.
+            string resolved = RuntimeCandidateAttestation.ResolveLaunchExecutable();
+
+            Assert.That(resolved, Is.Not.Null.And.Not.Empty);
+            Assert.That(Path.IsPathRooted(resolved), Is.True,
+                "attestation requires an absolute launch executable");
+            Assert.That(File.Exists(resolved), Is.True,
+                "resolved launch executable must exist so it can be hashed");
+
+            // The prose above names the trap deliberately, so only executable lines count.
+            string[] lines = File.ReadAllLines(Path.Combine(
+                Path.GetDirectoryName(Application.dataPath),
+                "Assets/Scripts/Networking/Bootstrap/RuntimeCandidateAttestation.cs"));
+            foreach (string line in lines)
+            {
+                string code = line.TrimStart();
+                if (code.StartsWith("//", StringComparison.Ordinal)) continue;
+                Assert.That(code, Does.Not.Contain("MainModule"),
+                    "the Mono module table must not return to this attestation path");
+                Assert.That(code, Does.Not.Contain("using System.Diagnostics"),
+                    "attestation must not depend on the System.Diagnostics process API");
+            }
+        }
+
+        [Test]
         public void RuntimeSitesAndClientBuildReportContractArePresent()
         {
             string root = Path.GetDirectoryName(Application.dataPath);

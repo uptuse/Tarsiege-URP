@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -92,12 +91,45 @@ namespace Tarsiege.Networking
             LaunchRole role,
             string buildGuid)
         {
-            using (Process process = Process.GetCurrentProcess())
+            return Capture(
+                manifest, payload, role, buildGuid, ResolveLaunchExecutable());
+        }
+
+        /// <summary>
+        /// Resolves the launch executable without <c>Process.MainModule</c>. Mono's module
+        /// table is unusable inside a Linux player: the dedicated server aborts on the
+        /// <c>w32process.c:48</c> assertion — managed stripping removes the fields that
+        /// <c>GetModules_icall</c> binds to — and the standalone client faults in the same
+        /// call. Both deaths land before the first trace line, so the portable-looking API
+        /// is the one path this attestation cannot take. Every fallback here answers the
+        /// same question the module table did: which file did the kernel actually launch.
+        /// </summary>
+        internal static string ResolveLaunchExecutable()
+        {
+            string[] arguments = Environment.GetCommandLineArgs();
+            string launched = arguments != null && arguments.Length > 0 ? arguments[0] : null;
+            if (IsExistingFile(launched)) return Path.GetFullPath(launched);
+
+            // Unity always writes the payload directory as "<executable>_Data" beside
+            // the launcher, so the sibling is authoritative when argv[0] was rewritten.
+            const string dataSuffix = "_Data";
+            string data = UnityEngine.Application.dataPath;
+            if (!string.IsNullOrEmpty(data) && data.EndsWith(dataSuffix, StringComparison.Ordinal))
             {
-                ProcessModule module = process.MainModule;
-                string path = module != null ? module.FileName : null;
-                return Capture(manifest, payload, role, buildGuid, path);
+                string sibling = data.Substring(0, data.Length - dataSuffix.Length);
+                if (IsExistingFile(sibling)) return Path.GetFullPath(sibling);
             }
+
+            const string procSelfExe = "/proc/self/exe";
+            if (IsExistingFile(procSelfExe)) return procSelfExe;
+
+            throw new InvalidOperationException(
+                "Runtime candidate attestation could not resolve the launch executable.");
+        }
+
+        static bool IsExistingFile(string path)
+        {
+            return !string.IsNullOrWhiteSpace(path) && File.Exists(path);
         }
 
         static bool BytesEqual(byte[] left, byte[] right)

@@ -1,7 +1,7 @@
 # Posture — what is live right now
 
-Last-Reviewed: 2026-08-14 (v12 finalized; finalized-v12 server build green; native A/B matrix
-and release captures remain unrun)
+Last-Reviewed: 2026-08-14 (v12 finalized; all four A/B targets built and the A/B/A cycle closed;
+the matrix RAN and correctly REFUSED — one blocker fixed, one open on the Linux client)
 
 Hand-written and deliberately short. This is the ONLY hand-maintained volatile file in the repo:
 it answers what is active, what is forbidden today, and what comes next. It states no background,
@@ -54,18 +54,32 @@ One finalized-v12 **server** build is green: BuildReport `760927c4d80a490ebd2d12
 roots, and a green Ubuntu linux/amd64 ELF/launch receipt. It is strip evidence, not an A/B family
 or matrix result; its 110 non-fatal presentation serialization warnings are preserved.
 
-The matrix/prep tooling now models the same lane-little-endian payload and refuses raw display-hash
-concatenation; its focused suite is green 25/25. **Still open:** independently build server+client
-families A and B per `V12_NATIVE_MATRIX.md` (Heavy `mass: 130` → A, `131` → B, restore `130`
-through Unity), produce both client reports/manifests, and run AA/AB/BA/BB on linux/amd64.
-**One of the four builds exists**: run `v12-dd180cfd-20260815t004052z`, family A SERVER sealed
-20:47 (content hash `5f172291…09f0`, build GUID `85906a6c…5218`, tar + report + SHAs recorded at
-`~/Tarsiege-v12-inputs/`). The A-CLIENT build **crashed the editor** at 20:52:47
-(`mono_crash.b0c892376.0.json`, 6.5 GB resident, during shader stripping); B is untouched and the
-matrix has not run. Heavy.asset is verified back at the family-A preimage, so a successor resumes
-without undoing anything. Quiet has no native capture; traversal has neither a native
-capture nor the required live NGO framing/message-type map. Candidate/fleet rows are still examples,
-so G8 staging and the native scale/chaos/capture gates must continue to refuse.
+**The matrix has now been run once and correctly REFUSED.** Full record:
+`MULTIPLAYER_D9_NATIVE_MATRIX_RESULT.md`. All four Linux targets were built and sealed, the A/B/A
+Heavy cycle closed on all three equalities (`verify-cycle: pass`), and container preflight reached
+`matrix-ready`. Case AA then refused: the dedicated server aborted before `server_started`.
+
+- **Blocker 1 — FIXED here.** `RuntimeCandidateAttestation` used `Process.MainModule`; Mono's module
+  table is unusable in a Linux player (stripped server aborts on `w32process.c:48`, client faults in
+  the same icall), so **no native `candidate_bind` had ever been emitted** — green only editor-side.
+  `ResolveLaunchExecutable` now uses `argv[0]` → `"<exe>_Data"` sibling → `/proc/self/exe`,
+  fail-closed, pinned by a regression test. A probe server from the fixed tree emits `candidate_bind`
+  with family A's exact hash and payload, then `server_started`, 1163 ticks, exit 0.
+- **Blocker 2 — OPEN, unattributed.** The Linux client segfaults during scene load **with no `-role`
+  at all**, so it is neither networking nor this change. The container CPU is `QEMU TCG`, so a
+  headless-renderer fault is indistinguishable from a real regression here. **Needs real
+  linux/amd64 hardware to decide.**
+
+Run `v12-dd180cfd-20260815t004052z` is **VOID as matrix input** — all four targets predate the fix,
+so their servers abort by construction. A successor must `init` a fresh run id and rebuild all four.
+Two build-path corrections are recorded in the result doc: the server target must be built through
+`PlayerBuilder.Build` (MCP `manage_build` skips `ManagedStrippingLevel.High` and the prune, and
+strands the editor in Server subtarget behind an unclickable Safe Mode modal), and the matrix runner
+needs `rg` present on both host and container.
+
+Quiet has no native capture; traversal has neither a native capture nor the required live NGO
+framing/message-type map. Candidate/fleet rows are still examples, so G8 staging and the native
+scale/chaos/capture gates must continue to refuse.
 
 ## Where each phase actually stands
 
@@ -77,7 +91,7 @@ so G8 staging and the native scale/chaos/capture gates must continue to refuse.
 | D-4 | **SKIPPED, slot unspent** — C4/C5 already shipped its machinery (`MULTIPLAYER_D4_SCOPE_RESULT.md`) |
 | D-5 | exact source-census/scope record exists; production merge/cancel wiring remains open |
 | D-6 | v11 baseline/state-channel transaction is live: bounded full/delta/recovery/ack machinery and production transport are landed |
-| D-9 | v12 content approval and canonical manifest are live; native AA/AB/BA/BB evidence remains open |
+| D-9 | v12 content approval and canonical manifest are live. Four targets built + A/B/A cycle closed; matrix ran and REFUSED. Server attestation blocker fixed; native AA/AB/BA/BB evidence remains OPEN behind the Linux-client segfault |
 | D-7 | fixed-capacity tick-deadlined late-join admission is wired; its native release proof remains blocked on D-9's matrix |
 | D-8 | generation-aware final-state → committed-effects → despawn ordering policy + tests. Production lifecycle wiring OPEN |
 | D-10 | landed on native CI evidence |
@@ -131,7 +145,8 @@ update did not take or call Unity.
 | D-9 matrix/prep tooling | lane-little-endian approval-payload contract and raw-display-hash refusal green 25/25; no builds/runs |
 | Finalized-v12 server | BuildReport `760927c4d80a490ebd2d129153981703` succeeded; managed/payload-root/ELF/launch receipts green |
 | `gate_ledger.py` | every rule ran and passed; 70 gates, 21 blocked; ship audit remains non-pass with 23 local + 7 external gaps |
-| Native D-9 / scale evidence | **NOT RUN:** no A/B matrix, no recorded fleet, no quiet/traversal receipt; traversal type map absent |
+| EditMode / PlayMode full | 1007 (963/43/1) and 118 (109/9/0); both reddiff **SAME**. Seven reds inherited from `453ea06c` were blessed to owner `multiplayer-v12-body` — composition pins 14→16 and 12→13, `LateJoinNotReady` double-declared, D-10 stale-session guard — **none from this lane, none fixed drive-by** |
+| Native D-9 / scale evidence | **RUN ONCE, REFUSED:** no A/B matrix pass, no recorded fleet, no quiet/traversal receipt; traversal type map absent. Server `candidate_bind` now proven native; client blocked |
 
 Local host-mode editor evidence is developer convenience, never evidence for server-authority,
 latency or scale claims.
