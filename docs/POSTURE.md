@@ -96,7 +96,7 @@ scale/chaos/capture gates must continue to refuse.
 | D-6 | v11 baseline/state-channel transaction is live: bounded full/delta/recovery/ack machinery and production transport are landed |
 | D-9 | v12 content approval and canonical manifest are live. Four targets built + A/B/A cycle closed; matrix ran and REFUSED. Server attestation blocker fixed; native AA/AB/BA/BB evidence remains OPEN behind the Linux-client segfault |
 | D-7 | fixed-capacity tick-deadlined late-join admission is wired; its native release proof remains blocked on D-9's matrix |
-| D-8 | generation-aware final-state → committed-effects → despawn ordering policy + tests. Production lifecycle wiring OPEN |
+| D-8 | generation-aware final-state → committed-effects → despawn ordering policy + tests. **Production wiring is further along than this table said:** `LifecycleCommittedEffectsSystem` (id 35) is live in the authoritative schedule at stage 11 order 1, between `CommitAdapterSystem` and `DespawnExecutionSystem`, and is now pinned. `DespawnOrderingViolation` still has no emitter, so the rest of the wiring is OPEN |
 | D-10 | landed on native CI evidence |
 | E1/E2 | v12 registry/goldens are finalized; decoder/capture tooling plus quiet/traversal runtime selectors are landed. No native bandwidth receipt exists; traversal still lacks the live NGO framing/type map |
 | E4 | deterministic integer-quantized command-agent core, one command per contiguous tick. Target-build binding + frozen-B1 equivalence run OPEN |
@@ -148,7 +148,7 @@ update did not take or call Unity.
 | D-9 matrix/prep tooling | lane-little-endian approval-payload contract and raw-display-hash refusal green 25/25; no builds/runs |
 | Finalized-v12 server | BuildReport `760927c4d80a490ebd2d129153981703` succeeded; managed/payload-root/ELF/launch receipts green |
 | `gate_ledger.py` | every rule ran and passed; 70 gates, 21 blocked; ship audit remains non-pass with 23 local + 7 external gaps |
-| EditMode / PlayMode full | 1007 (963/43/1) and 118 (109/9/0); both reddiff **SAME**. Seven reds inherited from `453ea06c` were blessed to owner `multiplayer-v12-body` — composition pins 14→16 and 12→13, `LateJoinNotReady` double-declared, D-10 stale-session guard — **none from this lane, none fixed drive-by** |
+| EditMode / PlayMode full | 1007 (967/**39**/1) and 118 (111/**7**/0); both reddiff **SAME** after **IMPROVED**. Six of the seven reds inherited from `453ea06c` are retired by making the decisions their pins were waiting for (D-7 `LateJoinNotReady` leaves `DeclaredUnmapped`; E8/D-6 authority members + literals reviewed against §C11; D-8's `LifecycleCommittedEffectsSystem` pinned at stage 11 order 1). Only production code was read, none changed |
 | Native D-9 / scale evidence | **RUN ONCE, REFUSED:** no A/B matrix pass, no recorded fleet, no quiet/traversal receipt; traversal type map absent. Server `candidate_bind` now proven native; client blocked |
 
 Local host-mode editor evidence is developer convenience, never evidence for server-authority,
