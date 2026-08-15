@@ -72,10 +72,18 @@ Heavy cycle closed on all three equalities (`verify-cycle: pass`), and container
   but the render backends differ and that is not proof. **Needs real linux/amd64 hardware.**
   Until then **every native lane needing a Linux client is blocked here**: the matrix, the E1/E2
   bandwidth receipt, quiet/traversal captures, and E7's relevance run. **That blocker now has a
-  home:** `.github/workflows/native-evidence.yml`, a dispatch-only `ubuntu-24.04` job on genuine
-  x86-64 that executes the matrix from a sealed bundle. It needs no self-hosted runner and no
-  Unity — MCP keeps sole ownership of every build, import and Heavy mutation, and the runner never
-  performed the mutation anyway. Runbook: `Tools/session/V12_NATIVE_MATRIX.md`.
+  home, and it is VERIFIED:** `.github/workflows/native-evidence.yml`, a dispatch-only
+  `ubuntu-24.04` job on genuine x86-64. Registered on `master` (the default branch is what raises
+  `workflow_dispatch`); real runs dispatch with `--ref` so they execute against this branch's
+  tooling. Plumbing run `31879527619` passed in 62 s: `uname -m` = **x86_64**, runner suite 18/18,
+  and the live A2 fingerprint derived on the runner to `1520346cb6c3708c` with golden
+  `a7e27bdf…27fd98` — the frozen candidate exactly. It needs no self-hosted runner and no Unity:
+  MCP keeps sole ownership of every build, import and Heavy mutation, and the runner never
+  performed the mutation anyway. One command: `Tools/session/v12-matrix-ci.sh full --run-id ID`.
+  Runbook: `Tools/session/V12_NATIVE_MATRIX.md`.
+
+  **Only one step now stands between here and the D-9 matrix:** rebuild all four targets from a
+  tree carrying the `Process.MainModule` fix (the sealed run is void), then ship them.
 
 Run `v12-dd180cfd-20260815t004052z` is **VOID as matrix input** — all four targets predate the fix,
 so their servers abort by construction. A successor must `init` a fresh run id and rebuild all four.
