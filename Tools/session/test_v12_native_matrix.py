@@ -8,10 +8,14 @@ import importlib.util
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from typing import Any
 
 
 TOOLS = Path(__file__).resolve().parent
@@ -491,6 +495,56 @@ class NativeMatrixTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(matrix.Refusal, "exact A/A"):
             matrix.load_cases(cases)
+
+    def test_describe_exit_names_the_signal_that_killed_a_player(self) -> None:
+        self.assertEqual(matrix.describe_exit(0), "0")
+        self.assertEqual(matrix.describe_exit(2), "2")
+        self.assertIn("SIGSEGV", matrix.describe_exit(-11))
+        self.assertIn("SIGABRT", matrix.describe_exit(-6))
+        self.assertIn("-11", matrix.describe_exit(-11))
+
+    def _spawn(self, source: str) -> subprocess.Popen[Any]:
+        process = subprocess.Popen([sys.executable, "-c", source])
+        self.addCleanup(matrix.stop, process)
+        return process
+
+    def test_dead_client_refuses_by_cause_not_by_a_missing_event(self) -> None:
+        """The regression that cost a session: a crashed client read as a D-7 bug.
+
+        Run 31881381094 waited its whole budget and refused with "timed out waiting for
+        late_join_activated count 1" while the incumbent client had already died on
+        SIGSEGV. Without the watch argument this test is the planted failure: the wait
+        burns the full timeout and refuses naming the event instead of the corpse.
+        """
+        trace = self.root / "server.ndjson"
+        server = self._spawn("import time; time.sleep(60)")
+        client = self._spawn("import os, signal; os.kill(os.getpid(), signal.SIGSEGV)")
+        self.assertIsNotNone(client.wait(timeout=30))
+
+        started = time.monotonic()
+        with self.assertRaises(matrix.Refusal) as caught:
+            matrix.wait_for_event_count(
+                trace, "late_join_activated", 1, server, 30, {"AA: incumbent client": client}
+            )
+        elapsed = time.monotonic() - started
+
+        message = str(caught.exception)
+        self.assertIn("AA: incumbent client", message)
+        self.assertIn("SIGSEGV", message)
+        self.assertNotIn("timed out", message)
+        self.assertLess(elapsed, 10, "a dead client must refuse at once, not at the deadline")
+
+    def test_watch_does_not_mask_an_event_that_does_arrive(self) -> None:
+        trace = self.root / "server.ndjson"
+        trace.write_text(
+            json.dumps({"t": 0.5, "ev": "late_join_activated", "cid": 1}) + "\n",
+            encoding="utf-8",
+        )
+        server = self._spawn("import time; time.sleep(60)")
+        client = self._spawn("import time; time.sleep(60)")
+        matrix.wait_for_event_count(
+            trace, "late_join_activated", 1, server, 5, {"AA: incumbent client": client}
+        )
 
     def test_checked_in_template_cannot_be_mistaken_for_evidence(self) -> None:
         template = TOOLS / "v12/matrix-builds.template.json"

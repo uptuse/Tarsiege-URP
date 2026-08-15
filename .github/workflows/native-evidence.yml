@@ -24,11 +24,11 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "plumbing = prove the environment in ~1 minute, no bundle. full = run the matrix."
+        description: "plumbing = prove the environment in ~1 minute, no bundle. full = run the matrix. client-probe = localise the client SIGSEGV."
         required: true
         type: choice
         default: plumbing
-        options: [plumbing, full]
+        options: [plumbing, full, client-probe]
       release_tag:
         description: "Release tag holding the sealed input bundle (full mode only)"
         required: false
@@ -76,7 +76,7 @@ jobs:
       # signature of the disk filling. The payload needs the sealed tars AND the trees they
       # expand to, ~9 GB, on top of the checkout. Reclaim first, measure, and say so.
       - name: Reclaim disk
-        if: inputs.mode == 'full'
+        if: inputs.mode != 'plumbing'
         run: |
           set -euo pipefail
           echo "before:"; df -h / | tail -1
@@ -118,15 +118,15 @@ jobs:
             Tools/check-simulation-boundary.sh --root /Users/koshy/Tarsiege-URP --print-fingerprint
           echo "PLUMBING OK — this runner can host a real matrix execution."
 
-      - name: Require a bundle for full mode
-        if: inputs.mode == 'full'
+      - name: Require a bundle
+        if: inputs.mode != 'plumbing'
         run: |
           set -euo pipefail
-          test -n "${{ inputs.release_tag }}" || { echo "::error::release_tag required in full mode"; exit 1; }
-          test -n "${{ inputs.run_id }}" || { echo "::error::run_id required in full mode"; exit 1; }
+          test -n "${{ inputs.release_tag }}" || { echo "::error::release_tag required in ${{ inputs.mode }} mode"; exit 1; }
+          test -n "${{ inputs.run_id }}" || { echo "::error::run_id required in ${{ inputs.mode }} mode"; exit 1; }
 
       - name: Download the sealed input bundle
-        if: inputs.mode == 'full'
+        if: inputs.mode != 'plumbing'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -152,11 +152,21 @@ jobs:
       # The bundle must expand to the SAME directory name it was sealed under, because
       # every path inside matrix-builds.json is absolute and names that run id.
       - name: Expand into the sealed run root
-        if: inputs.mode == 'full'
+        if: inputs.mode != 'plumbing'
         run: |
           set -euo pipefail
           root="/Users/koshy/Tarsiege-v12-inputs/${{ inputs.run_id }}"
           test -f "$root/matrix-builds.json" || { echo "::error::bundle did not expand to $root"; exit 1; }
+
+          # client-probe only ever launches family A's client, so expanding the other
+          # three targets is pure disk and time for a question they cannot answer.
+          if [ "${{ inputs.mode }}" = "client-probe" ]; then
+            mkdir -p "$root/families/A/client"
+            tar -xf "$root/families/A/client.tar" -C "$root/families/A/client"
+            chmod +x "$root/families/A/client/TarsiegeClient"
+            df -h /
+            exit 0
+          fi
 
           # The bundle carries the SEALED TARS, not the expanded trees — shipping both
           # would double the payload for no added proof. capture-target wrote each tar with
@@ -179,13 +189,104 @@ jobs:
       # multiplayer.yml audits this the same way; a missing .so here would otherwise
       # surface as an unexplained non-zero exit inside a matrix case.
       - name: Dependency audit
-        if: inputs.mode == 'full'
+        if: inputs.mode != 'plumbing'
         run: |
           set -euo pipefail
           root="/Users/koshy/Tarsiege-v12-inputs/${{ inputs.run_id }}"
-          file "$root/families/A/server/TarsiegeServer" "$root/families/A/client/TarsiegeClient"
-          ldd "$root/families/A/server/TarsiegeServer" || true
+          file "$root/families/A/client/TarsiegeClient"
           ldd "$root/families/A/client/TarsiegeClient" || true
+          if [ "${{ inputs.mode }}" = "full" ]; then
+            file "$root/families/A/server/TarsiegeServer"
+            ldd "$root/families/A/server/TarsiegeServer" || true
+          fi
+
+      # CLIENT-PROBE MODE. The matrix refused because the incumbent client died, and the
+      # client's own crash handler prints five unresolved frames — enough to know it fell
+      # over, not enough to know where. This step is the follow-up experiment, and it is
+      # deliberately four cheap variants rather than one, because each rules something out:
+      #
+      #   bare      no -role at all      — is this networking, or startup?
+      #   gdb       under a debugger     — a real backtrace with resolved shared objects
+      #   xvfb      real GL, no -nographics — is the Null graphics device the trigger?
+      #   role      -role=client, no server — the matrix's own invocation, isolated
+      #
+      # Every variant is capped by `timeout` and none may fail the step: a crash IS the
+      # measurement here, so a nonzero exit is data, not an error. The step records exit
+      # codes and lets the reader compare.
+      - name: Probe the client
+        if: inputs.mode == 'client-probe'
+        run: |
+          set -uo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq gdb xvfb >/dev/null
+          root="/Users/koshy/Tarsiege-v12-inputs/${{ inputs.run_id }}"
+          out="/Users/koshy/Tarsiege-v12-results/${{ inputs.run_id }}/client-probe"
+          exe="$root/families/A/client/TarsiegeClient"
+          mkdir -p "$out"
+          secs="${{ inputs.seconds }}"
+
+          note() { echo; echo "===== $1 ====="; }
+
+          note "bare — no -role, batchmode + nographics"
+          timeout 60 "$exe" -batchmode -nographics -logFile "$out/bare.log" \
+            -autoQuitSeconds "$secs"
+          echo "bare exit: $?" | tee "$out/bare.exit"
+
+          note "role — the matrix's own client invocation, no server listening"
+          timeout 60 "$exe" -batchmode -nographics -role=client \
+            -address=127.0.0.1 -port=18499 \
+            -tracePath "$out/role.ndjson" -autoQuitSeconds "$secs" \
+            -logFile "$out/role.log"
+          echo "role exit: $?" | tee "$out/role.exit"
+
+          note "xvfb — a real GL context instead of the Null device"
+          timeout 90 xvfb-run -a "$exe" -batchmode -logFile "$out/xvfb.log" \
+            -autoQuitSeconds "$secs"
+          echo "xvfb exit: $?" | tee "$out/xvfb.exit"
+
+          note "gdb — the backtrace the player's own handler cannot produce"
+          timeout 180 gdb -batch -nx \
+            -ex "handle SIGSEGV stop nopass" \
+            -ex run \
+            -ex "echo \n===== BACKTRACE =====\n" \
+            -ex "bt full" \
+            -ex "echo \n===== THREADS =====\n" \
+            -ex "thread apply all bt" \
+            -ex "echo \n===== SHARED LIBRARIES =====\n" \
+            -ex "info sharedlibrary" \
+            -ex "info registers" \
+            --args "$exe" -batchmode -nographics -logFile "$out/gdb-player.log" \
+            -autoQuitSeconds "$secs" 2>&1 | tee "$out/gdb.txt"
+
+          # Read these carefully: 0 means the player ran and quit cleanly, 139 means
+          # SIGSEGV (128+11), and 124 means it was still alive when `timeout` fired —
+          # which for a variant with no -role is SURVIVAL, not failure. The question this
+          # probe answers is which variants reach 139 and which do not.
+          note "exit codes — 0 clean · 139 SIGSEGV · 124 still running when capped"
+          cat "$out"/*.exit
+
+          note "last lines of each player log"
+          for log in "$out"/*.log; do
+            echo "--- $log"; tail -20 "$log" 2>/dev/null || echo "(no log)"
+          done
+
+      - name: Report the probe
+        if: always() && inputs.mode == 'client-probe'
+        run: |
+          out="/Users/koshy/Tarsiege-v12-results/${{ inputs.run_id }}/client-probe"
+          {
+            echo "## Linux client probe — ${{ inputs.run_id }}"
+            echo
+            echo "| variant | exit |"
+            echo "|---|---|"
+            for f in "$out"/*.exit; do
+              [ -f "$f" ] && echo "| $(basename "$f" .exit) | $(cat "$f") |"
+            done
+            echo
+            echo '### Backtrace'
+            echo '```'
+            sed -n '/===== BACKTRACE =====/,/===== SHARED LIBRARIES =====/p' "$out/gdb.txt" 2>/dev/null | head -60
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # --check validates live v12, the restored asset, every digest, both tars and the
       # exact four-case plan WITHOUT starting a process or creating output. If this
@@ -216,10 +317,10 @@ jobs:
       # repo on the Free plan has only 500 MB of Actions storage and this is a means to
       # an end, not an archive. Download and file anything worth keeping.
       - name: Upload matrix evidence
-        if: always() && inputs.mode == 'full'
+        if: always() && inputs.mode != 'plumbing'
         uses: actions/upload-artifact@v4
         with:
-          name: d9-native-matrix-${{ inputs.run_id }}
+          name: d9-native-${{ inputs.mode }}-${{ inputs.run_id }}
           path: /Users/koshy/Tarsiege-v12-results/${{ inputs.run_id }}
           retention-days: 7
           if-no-files-found: warn

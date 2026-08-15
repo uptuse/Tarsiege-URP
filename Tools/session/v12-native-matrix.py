@@ -16,6 +16,7 @@ import os
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -633,9 +634,40 @@ def read_events(path: Path) -> list[dict[str, Any]]:
     return events
 
 
+def describe_exit(status: int) -> str:
+    """Render a Popen returncode, naming the signal when one killed the process.
+
+    A native player that dies on SIGSEGV reports -11, and "-11" alone reads like an
+    ordinary nonzero exit. Naming it is the difference between "the client crashed"
+    and a refusal that points at whatever event failed to arrive because of it.
+    """
+    if status < 0:
+        number = -status
+        try:
+            name = signal.Signals(number).name
+        except ValueError:
+            name = "unknown signal"
+        return f"{status} ({name})"
+    return str(status)
+
+
 def wait_for_event_count(
-    path: Path, name: str, count: int, process: subprocess.Popen[Any], timeout: int
+    path: Path,
+    name: str,
+    count: int,
+    process: subprocess.Popen[Any],
+    timeout: int,
+    watch: dict[str, subprocess.Popen[Any] | None] | None = None,
 ) -> None:
+    """Block until `path` holds `count` occurrences of event `name`.
+
+    `watch` names the other processes whose death makes the wait pointless — a client
+    that segfaults during scene load never connects, so no server event it was supposed
+    to trigger can ever arrive. Refusing by the true cause matters more than it sounds:
+    run 31881381094 waited out its full budget and refused with "timed out waiting for
+    late_join_activated count 1" while the incumbent client had been dead for 47 seconds,
+    which read as a D-7 admission bug and was a client crash.
+    """
     deadline = time.monotonic() + timeout
     needle = f'"ev":"{name}"'
     while time.monotonic() < deadline:
@@ -644,7 +676,16 @@ def wait_for_event_count(
             if text.count(needle) >= count:
                 return
         if process.poll() is not None:
-            raise Refusal(f"process exited before {name} count {count}: {process.returncode}")
+            raise Refusal(
+                f"process exited before {name} count {count}: "
+                f"{describe_exit(process.returncode)}"
+            )
+        for label, watched in (watch or {}).items():
+            if watched is not None and watched.poll() is not None:
+                raise Refusal(
+                    f"{label} exited before {name} count {count}: "
+                    f"{describe_exit(watched.returncode)}"
+                )
         time.sleep(0.2)
     raise Refusal(f"timed out waiting for {name} count {count}")
 
@@ -907,7 +948,14 @@ def execute_case(plan: dict[str, Any], seconds: int) -> dict[str, Any]:
         server = subprocess.Popen(plan["server"])
         wait_for_event_count(out / "server.ndjson", "server_started", 1, server, seconds + 15)
         incumbent = subprocess.Popen(plan["incumbent"])
-        wait_for_event_count(out / "server.ndjson", "late_join_activated", 1, server, seconds + 20)
+        wait_for_event_count(
+            out / "server.ndjson",
+            "late_join_activated",
+            1,
+            server,
+            seconds + 20,
+            {f"{plan['case']['case_id']}: incumbent client": incumbent},
+        )
         if incumbent.poll() is not None:
             raise Refusal(f"{plan['case']['case_id']}: incumbent exited after activation")
         first = subprocess.Popen(plan["first"])
@@ -918,7 +966,14 @@ def execute_case(plan: dict[str, Any], seconds: int) -> dict[str, Any]:
         if plan["recovery"] is not None:
             recovery = subprocess.Popen(plan["recovery"])
             recovery_status = recovery.wait(timeout=seconds + 20)
-        wait_for_event_count(out / "server.ndjson", "late_join_activated", 2, server, seconds + 20)
+        wait_for_event_count(
+            out / "server.ndjson",
+            "late_join_activated",
+            2,
+            server,
+            seconds + 20,
+            {f"{plan['case']['case_id']}: incumbent client": incumbent},
+        )
         if incumbent.poll() is not None:
             raise Refusal(f"{plan['case']['case_id']}: incumbent exited before truth activation")
         incumbent_status = stop(incumbent)
