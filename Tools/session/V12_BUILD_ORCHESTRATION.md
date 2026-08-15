@@ -77,6 +77,27 @@ Every receipt is create-once.
 
 ## Build and seal one target
 
+> ⚠ **CORRECTED 2026-08-15 — do NOT build the dedicated server with MCP `manage_build`.**
+> It skips `ManagedStrippingLevel.High` and the fail-closed prune (179 managed assemblies
+> against 86), and it does not restore the subtarget — leaving the editor stranded in Server
+> mode, where ~40 Presentation types fail to compile and the *next* launch blocks on an
+> unclickable Safe Mode modal. Recorded in `docs/MULTIPLAYER_D9_NATIVE_MATRIX_RESULT.md` and
+> `docs/HANDOFF_2026-08-15_LINUX_EVIDENCE.md`.
+>
+> Use the editor-safe entry points instead, via MCP `execute_menu_item`:
+> `Tarsiege/Build/Linux Dedicated Server (MCP)` and `Tarsiege/Build/Linux Client (MCP)`.
+> Both run the full `PlayerBuilder.Build` path with `exitEditor: false`, and both queue
+> through `EditorApplication.delayCall` because the MCP transport times out before a clean
+> player build finishes — so the call acknowledges immediately and the build continues.
+> Poll `tarsiege_compile_settle` / the build log rather than the MCP job.
+>
+> They build to `DefaultLinuxServerPath` / `DefaultLinuxClientPath`, not to the per-family
+> paths below, so `capture-target` must be pointed at the default output and its
+> `--archive-out` / `--record-out` at the family directory. Also expect `execute_code` to
+> break after any server build until a successful recompile — `refresh_unity` fixes it.
+>
+> The MCP `manage_build` arguments below are retained for the CLIENT only, and for provenance.
+
 Use Unity MCP manage_build, not a shell Unity process. Family A server arguments:
 
 ~~~json
