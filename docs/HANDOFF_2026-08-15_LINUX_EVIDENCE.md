@@ -27,13 +27,21 @@ doing their job. **The general lesson is worth more than the fix: editor-side Ed
 green says nothing about a stripped player.**
 
 **3. The remaining refusal is `timed out waiting for late_join_activated count 1`.** This is D-7's
-admission event not arriving inside the case window. Unknown as of this writing whether it is
-(a) the 12-second client lifetime being too tight on a shared runner, or (b) a real D-7 issue. A
-retry at `seconds=30` was dispatched — **check that run before assuming anything**
-(`gh run list --workflow native-evidence.yml`). If 30 s also times out, it is (b) and D-7's
-production path deserves a look, because the server chain
+admission event not arriving inside the case window. **RESOLVED: it is not the window.** Two runs
+refused with the identical message — `31881145475` at `seconds=12` and `31881381094` at
+`seconds=30`. Tripling the budget changed nothing, so the event is not late, it is **absent**.
+
+**This is the top of the next agent's list.** D-7's server chain
 `connection_approval_accepted → baseline_full_sent → player_spawned → late_join_activated`
-has never been observed complete natively.
+has never once been observed complete on a native server; the earlier "D-7 is wired" evidence is
+editor-side only, which finding 2 above establishes proves nothing about a stripped player. Start
+by pulling the run's evidence artifact (7-day retention) and reading the server `.ndjson` to see
+**how far the chain actually gets** — whether `player_spawned` lands and activation never follows,
+or the chain stops earlier. That single answer localises it.
+
+Note the matrix is doing exactly what it was built to do: it accepted the candidate, exercised the
+approval path, emitted `content_hash_mismatch` for the mismatched families, and then refused on a
+missing D-7 activation. **This is the gate working, not the gate failing.**
 
 ## How to run it (one command)
 

@@ -89,9 +89,9 @@ Heavy cycle closed on all three equalities (`verify-cycle: pass`), and container
   `130→131→130` pass — is uploaded to release `matrix-v12-5f172291-20260815t103247z`. On the runner
   it now clears download, expand, dependency audit and **preflight `matrix-ready`**, reaches
   `content_hash_mismatch` (the AB/BA rejection cases working) and refuses at
-  **`timed out waiting for late_join_activated count 1`** — D-7's admission event. A retry at
-  `seconds=30` was in flight at handoff; if that also times out the cause is D-7 rather than the
-  window, because the server chain `connection_approval_accepted → baseline_full_sent →
+  **`timed out waiting for late_join_activated count 1`** — D-7's admission event. **The window is ruled out:** runs `31881145475`
+  (12 s) and `31881381094` (30 s) refused with the identical message, so the event is absent rather
+  than late, and the cause is **D-7**. Its server chain `connection_approval_accepted → baseline_full_sent →
   player_spawned → late_join_activated` has never been observed complete natively.
   Full handoff: `HANDOFF_2026-08-15_LINUX_EVIDENCE.md`.
 
