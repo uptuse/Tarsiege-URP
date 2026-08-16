@@ -159,7 +159,7 @@ classified now, so the advice table is a header and nothing else.
 `SimState` by hand all along — the rule now agrees with the judgement its author had
 already made, which is the check that the container list is reading the right signal.
 
-### A2-003 — network prefabs declare a stable ID and a full entity policy
+### A2-003 — network prefabs carry a NetworkObject, a stable ID and a full entity policy
 
 §C9: *"a network-relevant prefab has no entity policy (§C11) or stable ID"*. §C11:
 *"'Local-only' is an explicit classification, not the absence of networking."*
@@ -187,6 +187,23 @@ A2-003  Assets/Resources/Prefabs/Player/Player.prefab
         declares ServerOnly — the asset is the authority §C11 validates, so either the
         prefab or the row is wrong
 ```
+
+**And the listing itself is checked.** Everything above assumes the entry points at a
+prefab Netcode can actually spawn. Netcode's own test is one component: `NetworkObject`.
+`NetworkPrefabs.Initialize()` discards any entry whose prefab has none, logging *"invalid
+network prefab"* once at startup, after which the prefab never spawns for anybody — no
+error, no retry, and nothing in the tree to look at. `Vehicle_R35` and `Vehicle_Sparrow`
+lived in that state: listed, policy-stamped, DoD-recorded, and componentless, because
+only the player's forge path ever added a `NetworkObject`. The gate now sweeps each
+listed prefab for the script GUID named by `network_object_script_guid` in `config.tsv`
+(Netcode ships `NetworkObject` inside the package, so there is no `.meta` in this tree to
+resolve it from) and reports the absence against the prefab. A value that is not 32
+lowercase hex digits is a rule that **could not run**, not a silent pass — a sweep for an
+impossible string finds nothing and would report every prefab as clean.
+
+The forge-side counterpart is `Assets/Scripts/Editor/Build/NetworkIdentityForge.cs`:
+identity and registration in one place, both gated on a row in `network-prefabs.tsv`, so
+a prefab cannot be listed without the component or given the component without a row.
 
 Also reported: a listed prefab that serializes **no** policy component, one that
 serializes more than one (ambiguous identity), an integer no enum member has, an integer
@@ -424,7 +441,7 @@ neither perturbs the protocol surface and trips A2-006 by accident.
 
 | Change | What to do |
 |---|---|
-| New network prefab | register it in `DefaultNetworkPrefabs.asset`, then add a row to `network-prefabs.tsv` with the next free ID in the 7000 block and all seven §C11 fields |
+| New network prefab | add a row to `network-prefabs.tsv` first (next free ID in the 7000 block, all seven §C11 fields), then let the forge do the rest: `NetworkIdentityForge.EnsureDeclared` gives it the `NetworkObject` and the `DefaultNetworkPrefabs.asset` entry off that row. Never hand-add either — a prefab is forge output |
 | New weapon / armour / pack asset | add a row to `content-manifest.tsv` with the next free ID in its block |
 | New definition **type** | classify it in `content-sources.tsv` first — the gate fails until it is |
 | New RPC or `NetworkVariable` | add a row to `protocol-messages.tsv` with the next free message ID, its delivery policy, and a size covering its parameters |

@@ -23,6 +23,13 @@
 #          every cell named a real enum member, and nothing ever opened the prefab. It
 #          now resolves the authoring script's GUID and reads the eight values the asset
 #          actually serializes.
+#   A2-003 still took the LISTING itself on trust: three tables agreed that Vehicle_R35
+#          and Vehicle_Sparrow were network prefabs while neither prefab carried a
+#          NetworkObject at all, because ForgeVehicles never added one and only the
+#          player's forge path did. Netcode answers that by dropping the entry as an
+#          "invalid network prefab" at startup, so the vehicles were unspawnable in
+#          every session and the only trace was a soak log. A2-003 now also asserts the
+#          component Netcode looks for is in the asset the list points at.
 #   A2-002 exempted the eight unclassified fields that existed when it was written, in
 #          an assembly where everything existed when it was written, and treated a
 #          `readonly List<T>` as immutable because of a keyword that describes the
@@ -43,7 +50,8 @@
 #
 #   A2-001  forbidden APIs and dependencies inside the simulation boundary
 #   A2-002  every mutable simulation field carries a §C6 [SimField] classification
-#   A2-003  every network-relevant prefab SERIALIZES a stable ID and a full §C11 policy
+#   A2-003  every network-relevant prefab SERIALIZES a NetworkObject, a stable ID and a
+#           full §C11 policy
 #   A2-004  no duplicated stable ID, message ID or protocol-visible enum value
 #   A2-005  every simulation-sensitive definition appears in the content inventory
 #   A2-006  the protocol surface — constants, enums, movement layout, the §C8
@@ -124,7 +132,7 @@ rule_title() {
     case "$1" in
         A2-001) echo "Forbidden API or dependency in simulation code" ;;
         A2-002) echo "Unclassified mutable simulation field" ;;
-        A2-003) echo "Network prefab without stable ID or full entity policy" ;;
+        A2-003) echo "Network prefab without NetworkObject, stable ID or full entity policy" ;;
         A2-004) echo "Duplicated stable ID, message ID or enum value" ;;
         A2-005) echo "Simulation-sensitive content missing from the manifest" ;;
         A2-006) echo "Protocol surface changed without version and goldens" ;;
@@ -278,6 +286,11 @@ SIM_ASMDEF="$ROOT/$(cfg sim_asmdef)"
 NET_PREFAB_LIST="$ROOT/$(cfg network_prefab_list)"
 ENTITY_POLICY_SCRIPT="$(cfg entity_policy_authoring_script)"
 ENTITY_POLICY_ID_FIELD="$(cfg entity_policy_id_field)"
+# The script GUID Netcode's own NetworkObject.cs ships with. It lives in the package,
+# not in Assets/, so there is no .meta in this tree to resolve it from — but it is a
+# fixed, package-stamped GUID, and a wrong value here is fail-closed: every listed
+# prefab would be reported as missing its NetworkObject rather than none of them.
+NETWORK_OBJECT_SCRIPT_GUID="$(cfg_opt network_object_script_guid d5a57f767e5e46a458fc5d3c628d0cbb)"
 CONTENT_SCRIPT_ROOT="$ROOT/$(cfg content_script_root)"
 CONTENT_ASSET_ROOT="$ROOT/$(cfg content_asset_root)"
 NET_CODE_ROOT="$ROOT/$(cfg net_code_root)"
@@ -603,6 +616,25 @@ check_network_prefabs() {
 
     tsv_data "$_tsv" > "$WORK/netprefabs.tsv"
 
+    # A listing is a claim about an ASSET, and this rule used to check the claim against
+    # two other text files only. The component Netcode itself looks for is NetworkObject:
+    # NetworkPrefabs.Initialize() drops any entry whose prefab has none, logging "invalid
+    # network prefab" once at startup, and the prefab then never spawns for anybody. A
+    # forge that registers a prefab it forgot to give an identity therefore produces a
+    # green tree, a green gate and a vehicle that does not exist in multiplayer.
+    _netobj_ok=1
+    case "$NETWORK_OBJECT_SCRIPT_GUID" in
+        ????????????????????????????????)
+            case "$NETWORK_OBJECT_SCRIPT_GUID" in
+                *[!0-9a-f]*) _netobj_ok=0 ;;
+            esac ;;
+        *) _netobj_ok=0 ;;
+    esac
+    if [ "$_netobj_ok" = "0" ]; then
+        unable A2-003 "$(rel "$CFG")" \
+            "network_object_script_guid '$NETWORK_OBJECT_SCRIPT_GUID' is not 32 lowercase hex digits, so no listed prefab's NetworkObject can be found"
+    fi
+
     "$RG" -o -N -r '$1' '^[ \t]*(?:Prefab|OverridingTargetPrefab): \{fileID: [0-9]+, guid: ([0-9a-f]{32})' \
         "$NET_PREFAB_LIST" 2>/dev/null | LC_ALL=C sort -u > "$WORK/netprefab-guids.txt" || true
 
@@ -617,6 +649,17 @@ check_network_prefabs() {
         if ! awk -F'\t' -v p="$_p" '$1 == p { h = 1 } END { exit h ? 0 : 1 }' "$WORK/netprefabs.tsv"; then
             emit A2-003 "$_p" 0 \
                 "is in $(rel "$NET_PREFAB_LIST") but declares no stable ID and no entity policy (§C11) — add a row to $(rel "$_tsv")"
+        fi
+        if [ "$_netobj_ok" = "1" ] && [ -f "$ROOT/$_p" ]; then
+            _norc=0
+            "$RG" -q -F "$NETWORK_OBJECT_SCRIPT_GUID" "$ROOT/$_p" >/dev/null 2>&1 || _norc=$?
+            if [ "$_norc" -eq 1 ]; then
+                emit A2-003 "$_p" 0 \
+                    "is in $(rel "$NET_PREFAB_LIST") but serializes no NetworkObject (script GUID $NETWORK_OBJECT_SCRIPT_GUID) — Netcode discards the entry as an invalid network prefab at startup, so this prefab cannot spawn in any session. The forge that registers it must give it its identity too (Assets/Scripts/Editor/Build/NetworkIdentityForge.cs)"
+            elif [ "$_norc" -gt 1 ]; then
+                unable A2-003 "$_p" \
+                    "the NetworkObject sweep could not read this prefab (rg exit $_norc)"
+            fi
         fi
     done < "$WORK/netprefab-guids.txt"
 

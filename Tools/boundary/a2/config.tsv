@@ -28,6 +28,14 @@ network_prefab_list	Assets/DefaultNetworkPrefabs.asset
 entity_policy_authoring_script	Assets/Scripts/Networking/Players/NetworkEntityPolicyAuthoring.cs
 entity_policy_id_field	stableContentId
 
+# The script GUID of Netcode's own NetworkObject, the component that decides whether an
+# entry in network_prefab_list is a prefab Netcode can spawn or one it silently discards
+# at startup. It lives inside the package rather than under Assets/, so there is no .meta
+# in this tree to resolve it from and the value is stated here instead. Added after
+# Vehicle_R35 and Vehicle_Sparrow spent weeks listed, policy-stamped, DoD-recorded — and
+# NetworkObject-less, because only the player's forge path ever added one.
+network_object_script_guid	d5a57f767e5e46a458fc5d3c628d0cbb
+
 # --- A2-005: where content definitions and their instances live.
 content_script_root	Assets/Scripts/Runtime
 content_asset_root	Assets

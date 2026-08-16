@@ -27,6 +27,10 @@ network_prefab_list	Assets/DefaultNetworkPrefabs.asset
 entity_policy_authoring_script	Assets/Scripts/Networking/Policy/NetworkEntityPolicyAuthoring.cs
 entity_policy_id_field	stableContentId
 
+# Deliberately NOT the real Netcode GUID: the fixture proves the rule reads this key
+# rather than a value baked into the script.
+network_object_script_guid	2222222222222222222222222222bbbb
+
 # --- A2-005: where content definitions and their instances live.
 content_script_root	Assets/Scripts/Runtime
 content_asset_root	Assets

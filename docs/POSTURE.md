@@ -147,6 +147,12 @@ Heavy cycle closed on all three equalities (`verify-cycle: pass`), and container
   **Design call for the owner, not a lane fix — do not retune the thresholds to make AA pass.**
   Full record in the result doc.
 
+  **DECIDED 2026-08-15 by the owner: `docs/adr/0010-windowed-decay-overrun-ladder.md`.** The ladder
+  now escalates on overruns inside a 600-tick (10 s) sliding window that decays, admissions reopen
+  on recovery, and shed/abort still latch; live config 600/6/150/30/300. Code, tests and the fourth
+  §C13 code (`server_overrun_admissions_reopened`) landed from an author-only lane and are
+  **NOT YET GATED** — no editor ran. Compile, EditMode/PlayMode + reddiff, and the ratchet are owed.
+
   **FIXED IN SOURCE, NOT YET IN A PLAYER.** The refused-session branch now calls
   `Application.Quit(0)` when `ShouldQuitAfterSessionShutdown(AutoQuitSeconds)` — an evidence run,
   and only an evidence run, so an interactive session is never quit out from under a player. Pinned

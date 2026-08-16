@@ -37,6 +37,7 @@ fingerprint (A2-007) and the surface it belongs to (A2-006).
 | `rule-3b-prefab-policy-mismatch` | the prefab serializes `relevance: 2`, the inventory says `Always` | A2-003 |
 | `rule-3c-prefab-policy-absent` | a listed prefab with no policy component at all | A2-003 |
 | `rule-3d-prefab-policy-untracked` | a prefab carrying a policy no inventory tracks | A2-003 |
+| `rule-3e-listed-prefab-no-networkobject` | a listed prefab with a perfect §C11 policy and no `NetworkObject` | A2-003 |
 | `rule-4-duplicate-message-id` | two messages sharing `message_id` 1 | A2-004, A2-006 |
 | `rule-5-content-not-in-manifest` | a weapon asset absent from the manifest | A2-005 |
 | `rule-6-protocol-surface-drift` | `CommandHistoryTicks` changed, version not bumped | A2-006 |
@@ -58,6 +59,15 @@ fingerprint (A2-007) and the surface it belongs to (A2-006).
 | `rule-6q-state-struct-golden-missing` | a governed struct whose golden vector row is deleted | A2-006 |
 | `rule-6r-state-struct-field-reordered` | two fields swapped in a governed struct, size identical | A2-006 |
 | `rule-8-dirty-evidence-log` | a console log with an unallowlisted error | A2-008 |
+
+`rule-3e` is the one that answers "is the LISTING true?". Its prefab passes every other
+A2-003 clause — ledger row, DoD row, eight correct policy cells, matching stable ID — and
+is missing only the component Netcode actually looks for. That is not a hypothetical
+shape: `Vehicle_R35` and `Vehicle_Sparrow` shipped in exactly that state, listed and
+unspawnable, because only the player's forge path ever added a `NetworkObject`. The
+fixture's GUID is deliberately **not** Netcode's real one — it comes from the
+`network_object_script_guid` config key, so a rule that hard-coded the GUID instead of
+reading the key would go green here and prove nothing about the tree it runs on.
 
 `rule-6p/6q/6r` plant their violations in **`DemoHealthState`**, a second governed state
 struct added to `valid/` for exactly this purpose (R19 / C5 milestone 0). With only
@@ -111,6 +121,7 @@ asserts the marker and the exit status together.
 | `unable-10-simconfig-partial` | the config is split across partial declarations | A2-006 |
 | `unable-11-simconfig-preprocessor` | a config field is conditional | A2-006 |
 | `unable-12-simconfig-fixed-buffer` | the config contains a fixed buffer | A2-006 |
+| `unable-15-networkobject-guid-malformed` | `network_object_script_guid` is not a GUID | A2-003 |
 
 An overlay containing a `SURFACE_REFUSED` marker additionally asserts that
 `--print-surface` exits 2. A surface computed without its message section is not a

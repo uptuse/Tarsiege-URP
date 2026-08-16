@@ -28,3 +28,4 @@ status is generated into `../STATUS.generated.md` and is never hand-written.
 | [0007](0007-dynamic-collider-and-scene-entity-identity.md) | Dynamic collider and scene-entity identity | Decided |
 | [0008](0008-network-avatar-entity-id-namespace.md) | The low entity-id band is the network-avatar namespace | Decided |
 | [0009](0009-hybrid-relevancy-and-community-anticheat.md) | Hybrid relevancy and community-server anti-cheat posture | Decided |
+| [0010](0010-windowed-decay-overrun-ladder.md) | The server-overrun ladder escalates on a decaying window, not a lifetime count | Decided |

@@ -72,6 +72,9 @@ namespace Tarsiege.Networking
     /// <summary>
     /// Production coordinator for §C2's ordered terminal ladder. It consumes only the typed
     /// serial-host callback; legacy PlayerMotor overrun diagnostics have no route into this type.
+    /// The ladder's thresholds are windowed overrun counts (ADR-0010), so this type also owns the
+    /// one asymmetry the window introduces: admissions come back on recovery, the shed receipt
+    /// and the abort receipt do not.
     /// </summary>
     public sealed class ServerOverrunRuntime : IAuthoritativeCompletedTickObserver
     {
@@ -87,8 +90,11 @@ namespace Tarsiege.Networking
 
         public ServerOverrunRuntime(
             ulong sessionGeneration,
-            ulong refuseAdmissionAtOverrunTick,
-            ulong abortAtOverrunTick,
+            ulong overrunWindowTicks,
+            ulong shedAtWindowedOverruns,
+            ulong refuseAdmissionAtWindowedOverruns,
+            ulong reopenAdmissionAtWindowedOverruns,
+            ulong abortAtWindowedOverruns,
             IServerNonessentialWorkControl nonessentialWork,
             IAuthoritativeMatchTermination matchTermination,
             IServerOverrunActionSink sink)
@@ -97,8 +103,11 @@ namespace Tarsiege.Networking
                 throw new ArgumentOutOfRangeException(nameof(sessionGeneration));
             _sessionGeneration = sessionGeneration;
             _policy = new ServerOverrunTerminalPolicy(
-                refuseAdmissionAtOverrunTick,
-                abortAtOverrunTick);
+                overrunWindowTicks,
+                shedAtWindowedOverruns,
+                refuseAdmissionAtWindowedOverruns,
+                reopenAdmissionAtWindowedOverruns,
+                abortAtWindowedOverruns);
             _nonessentialWork = nonessentialWork ??
                 throw new ArgumentNullException(nameof(nonessentialWork));
             _matchTermination = matchTermination ??
@@ -112,9 +121,14 @@ namespace Tarsiege.Networking
             _policy.State == ServerOverrunState.Healthy;
         public bool ShutdownRequested => _abortReceiptConfirmed;
         public MatchAbortReceipt AbortReceipt => _abortReceipt;
-        public ulong RefuseAdmissionAtOverrunTick =>
-            _policy.RefuseAdmissionAtOverrunTick;
-        public ulong AbortAtOverrunTick => _policy.AbortAtOverrunTick;
+        public ulong OverrunWindowTicks => _policy.WindowTicks;
+        public ulong ShedAtWindowedOverruns => _policy.ShedAtWindowedOverruns;
+        public ulong RefuseAdmissionAtWindowedOverruns =>
+            _policy.RefuseAdmissionAtWindowedOverruns;
+        public ulong ReopenAdmissionAtWindowedOverruns =>
+            _policy.ReopenAdmissionAtWindowedOverruns;
+        public ulong AbortAtWindowedOverruns => _policy.AbortAtWindowedOverruns;
+        public ulong WindowedOverrunTicks => _policy.WindowedOverrunTicks;
 
         public void OnAuthoritativeCompletedTick(
             SimTick completedTick,
@@ -156,6 +170,18 @@ namespace Tarsiege.Networking
                     if (!_shedReceiptConfirmed)
                         throw new InvalidOperationException(
                             "Admissions may not close before nonessential work is shed.");
+                    break;
+
+                // ADR-0010: the window drained, so a recovered server admits again. Nonessential
+                // work stays shed — reopening admissions is reversible, restarting a replay
+                // recording mid-match is not.
+                case ServerOverrunAction.ReopenAdmissions:
+                    if (!_shedReceiptConfirmed)
+                        throw new InvalidOperationException(
+                            "Admissions cannot reopen on a server that never shed or refused.");
+                    if (_abortReceiptConfirmed)
+                        throw new InvalidOperationException(
+                            "An aborted match may not reopen admissions.");
                     break;
 
                 case ServerOverrunAction.AbortMatch:

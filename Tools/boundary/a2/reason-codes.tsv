@@ -107,10 +107,15 @@ relevance_hysteresis_held	relevance	Relevancy solver (E7)	info	planned	relevance
 #
 # The ORDER is the gate: shed, then refuse, then abort. Three codes on one event, so a
 # trace shows the sequence rather than a single "the server was busy".
+#
+# ADR-0010 adds the fourth, and it is the only one that walks BACK down: the ladder now
+# escalates on overruns inside a sliding tick window instead of a lifetime count, so a
+# recovered server reopens admissions and says so.
 
 server_overrun_shed_nonessential	overrun	Networking/Bootstrap/ServerOverrunRuntime.cs (E8)	warning	emitted	server_overrun_action	Step 1: telemetry batching and replay recording are stopped or explicitly absent. §C2 shed order, and it never sheds a logical tick.
 server_overrun_refused_admission	overrun	Networking/Bootstrap/NetworkSessionController.cs (E8)	warning	emitted	server_overrun_action	Step 2: connection approval stops admitting players after the shed receipt.
 server_overrun_match_aborted	overrun	Networking/Bootstrap/NetworkSessionController.cs (E8)	failure	emitted	server_overrun_action	Step 3: after the bounded budget, the authoritative match returns a reason-bearing abort receipt before transport shutdown.
+server_overrun_admissions_reopened	overrun	Networking/Bootstrap/ServerOverrunRuntime.cs (E8, ADR-0010)	info	emitted	server_overrun_action	Step 2 REVERSED: the sliding overrun window drained below the reopen threshold, so a recovered server admits players again. Registered because "the server reopened" must be as countable as "the server refused" — ADR-0010 replaced the lifetime latch, and a reopen that left no trace would be indistinguishable from a refusal that never happened. Nonessential work stays shed; only admissions come back.
 
 # --- bandwidth (§C13) — bytes and serialization time by message and entity type.
 

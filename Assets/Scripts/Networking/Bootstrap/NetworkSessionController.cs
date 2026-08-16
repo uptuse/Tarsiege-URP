@@ -103,11 +103,26 @@ bool _serverOverrunShutdownPending;
         public ServerOverrunState ServerOverrunState =>
             _serverOverrun != null ? _serverOverrun.State : ServerOverrunState.Healthy;
 
-        // §C2 is zero-tolerance. These values make the shortest possible non-collapsed
-        // ladder: observation 1 sheds, 2 refuses, 3 aborts. They are operational policy,
-        // not Simulation protocol constants, and are emitted with every action.
-        public static ulong RefuseAdmissionAtOverrunObservation => 2UL;
-        public static ulong AbortAtOverrunObservation => 3UL;
+        // §C2 is zero-tolerance about *reporting* overruns; ADR-0010 makes the ladder's
+        // trigger a sliding window instead of a lifetime count, because a lifetime count
+        // means one transient startup hiccup closes a community server to late joiners for
+        // the rest of its life (D-9 native matrix: RefuseAdmissions at overrun_count 2, on a
+        // 2-tick backlog, 2.4 s after start). All five values are windowed-overrun counts
+        // over the last OverrunWindowTicks completed logical ticks. They are operational
+        // policy, not Simulation protocol constants, and are emitted with every action.
+        //
+        //   window  600 ticks = 10 s at 60 Hz — "is the server unhealthy *now*"
+        //   shed      6 (1% of the window)  — more than a blip; drop telemetry/replay
+        //   refuse  150 (25% of the window) — a quarter of the last 10 s ran late: add no load
+        //   reopen   30 (5% of the window)  — hysteresis; guaranteed reachable within one
+        //                                     clean window, so recovery is bounded at 10 s
+        //   abort   300 (50% of the window) — half of the last 10 s ran late while already
+        //                                     refusing: the match cannot be served
+        public static ulong OverrunWindowTicks => 600UL;
+        public static ulong ShedAtWindowedOverruns => 6UL;
+        public static ulong RefuseAdmissionAtWindowedOverruns => 150UL;
+        public static ulong ReopenAdmissionAtWindowedOverruns => 30UL;
+        public static ulong AbortAtWindowedOverruns => 300UL;
 
         public NetworkManager Manager => _manager;
         public LaunchConfig LaunchConfiguration => _launchConfig;
@@ -293,8 +308,11 @@ void ArmServerOverrun()
                 return;
             _serverOverrun = new ServerOverrunRuntime(
                 _serverOverrunSource.SessionGeneration,
-                RefuseAdmissionAtOverrunObservation,
-                AbortAtOverrunObservation,
+                OverrunWindowTicks,
+                ShedAtWindowedOverruns,
+                RefuseAdmissionAtWindowedOverruns,
+                ReopenAdmissionAtWindowedOverruns,
+                AbortAtWindowedOverruns,
                 _serverNonessentialWork,
                 _serverMatchTermination,
                 this);

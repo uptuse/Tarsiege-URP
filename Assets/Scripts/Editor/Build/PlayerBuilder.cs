@@ -27,6 +27,7 @@ namespace Tarsiege.EditorBuild
             !string.IsNullOrEmpty(System.Environment.GetEnvironmentVariable("TARSIEGE_DEV_BUILD"))
             || System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-development") >= 0;
         const string DefaultMacClientPath = "Builds/Mac/Tarsiege.app";
+        const string DefaultWindowsClientPath = "Builds/Windows64/Tarsiege.exe";
         const string DefaultLinuxClientPath = "Builds/Linux64Client/TarsiegeClient";
         const string DefaultLinuxServerPath = "Builds/Linux64/TarsiegeServer";
 
@@ -47,6 +48,12 @@ namespace Tarsiege.EditorBuild
             StandaloneBuildSubtarget.Player,
             DefaultLinuxClientPath,
             "Linux development client");
+
+        public static void BuildWindowsClient() => Build(
+            BuildTarget.StandaloneWindows64,
+            StandaloneBuildSubtarget.Player,
+            DefaultWindowsClientPath,
+            "Windows client");
 
         public static void BuildLinuxServer() => Build(
             BuildTarget.StandaloneLinux64,
@@ -76,6 +83,17 @@ namespace Tarsiege.EditorBuild
                 StandaloneBuildSubtarget.Player,
                 DefaultLinuxClientPath,
                 "Linux client",
+                exitEditor: false);
+        }
+
+        [MenuItem("Tarsiege/Build/Windows Client (MCP)")]
+        public static void BuildWindowsClientFromEditor()
+        {
+            EditorApplication.delayCall += () => Build(
+                BuildTarget.StandaloneWindows64,
+                StandaloneBuildSubtarget.Player,
+                DefaultWindowsClientPath,
+                "Windows client",
                 exitEditor: false);
         }
 

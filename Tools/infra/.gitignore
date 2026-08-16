@@ -1,0 +1,5 @@
+# Real GCP config carries a project id and machine choices for one operator's
+# account. Ship gcp.env.example instead; each operator copies it to gcp.env.
+gcp.env
+__pycache__/
+*.pyc

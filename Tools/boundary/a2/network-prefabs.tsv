@@ -9,6 +9,14 @@
 # .meta files and fails if a listed prefab has no row here, if a row points at a
 # prefab that no longer exists, or if any policy cell is empty.
 #
+# A row here is also what makes a prefab get its NetworkObject: the forges call
+# NetworkIdentityForge.EnsureDeclared, which adds the component and the
+# DefaultNetworkPrefabs entry only for prefabs listed below. That is why adding a vehicle
+# to the fleet is a row here plus a re-forge, never a hand-edit — and why Vehicle_Shrike
+# and Vehicle_Havoc, which have no rows, stay out of both. A2-003 holds the other end: a
+# listed prefab with no NetworkObject is one Netcode discards at startup as an "invalid
+# network prefab", which is how 7002 and 7003 were unspawnable while every table agreed.
+#
 # Every policy value is validated against the enums in
 # Assets/Scripts/Simulation/EntityPolicy.cs, so this table cannot drift away from the
 # code that has to honour it. stable_id is a StableContentId: a positive integer, and

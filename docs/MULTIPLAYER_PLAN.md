@@ -1,6 +1,8 @@
-# Tarsiege — Multiplayer Plan (rev 5)
+# Tarsiege — Multiplayer Plan (rev 6)
 
-**Revised:** 2026-08-01 after [`MULTIPLAYER_PLAN_REV4_DURABILITY_REVIEW.md`](MULTIPLAYER_PLAN_REV4_DURABILITY_REVIEW.md).
+**Revised:** 2026-08-15 — launch re-sequencing decided by the owner: a minimal-to-64 community
+launch precedes full Phase F breadth and the full evidence bar; full completion remains the 1.0
+destination.
 **This document holds sequence, gates, and budgets only.**
 
 - Invariants, boundaries, and contracts → [`MULTIPLAYER_DESIGN.md`](MULTIPLAYER_DESIGN.md), cited by
@@ -118,6 +120,32 @@ server-confirmed transitions with a local grace window.
 **Gate adds:** golden serialization vectors · component-level divergence diagnostics (§C13) ·
 content-hash rejection (§C8) · repeated-session and domain-reload-disabled tests.
 
+### Launch track (minimal-to-64)
+
+A parallel sequence the owner inserted ahead of full Phase F/G breadth: a minimal, community-hosted
+64-player launch.
+
+a. **Preconditions.** Admission-ladder windowed decay (ADR-0010) and network-identity forge/validator
+   closure ([`IDENTITY_BOUNDARY.md`](IDENTITY_BOUNDARY.md)) precede any launch content — neither is
+   optional, and nothing below starts before both close.
+
+b. **No new protocol surface.** Launch content replicates via the engine's server-spawned
+   network-object path; the v12 freeze is untouched. Unpredicted projectiles are an explicit
+   interim — the same labelling Phase F gives vehicles (*known-unplayable interim state*, there;
+   here a **known-degraded-feel interim** — RTT is eaten, not lost) — retired by Phase D-5
+   predicted projectiles post-launch, not before.
+
+c. **Engineering gate, not a release gate.** A 64-process load test plus an overnight soak gate the
+   launch. This is engineering evidence, **never** release-gate evidence — it must not be laundered
+   into the Phase E scale/relevancy gates or the R-series release gates. The two evidence classes
+   stay separate.
+
+d. **Launch gate.** One community server and its join flow; a 64-player community playtest is the
+   launch gate itself.
+
+**This track defers Phase E/G certification. It never deletes it.** The gate ledger remains the 1.0
+bar regardless of what launches first.
+
 ### Phase E — Synthetic scale and relevancy
 
 **Scripted command agents, not shipping bots.** A deterministic load driver emits `PlayerCommand`,
@@ -128,11 +156,31 @@ Scale 8 → 16 → 32 → 64 in **target builds**. Derive bandwidth from wire ca
 Track bandwidth and correction metrics **by type**, so later content cannot consume an unattributed
 shared budget.
 
+**Ordering rule.** The recorded candidate/fleet tuple pins the content hash: **content freeze
+precedes the attested build, which precedes all native captures.** Content landing after
+fleet-recording voids the receipts — a captured matrix is only as good as the freeze underneath it.
+
 ### Phase F — Gameplay breadth and shipping bots
 
 Remaining weapons and systems one at a time, each passing the §C14 Definition of Done and the entity
-policy validator. **Vehicles:** server-authoritative and interpolated is a *known-unplayable interim
-state* — the driver eats full RTT — so label it and follow immediately with driver prediction.
+policy validator, in **exemplar → repeat** order by mechanical class: hitscan, then beam, then
+projectile (non-homing before homing), then the deployable-weapon class. Each exemplar proves the
+class's adapter and protocol shape before the rest of that class repeats it.
+
+Deployables, turrets, and base objects are a lifecycle-heavy wave of their own — spawn/despawn,
+ownership, and destruction churn dense enough that it needs the team's single source of truth for
+the roster before it starts: [`BOT_PLAN.md`](BOT_PLAN.md)'s T1 roster work lands first, this wave
+follows it, not the reverse.
+
+**Vehicles come last**, their own sub-sequence: registration, then the seat schema and its SimTick
+migration, then driver prediction. Server-authoritative and interpolated is a *known-unplayable
+interim state* — the driver eats full RTT — so label it at registration and do not let the interim
+outlive the sub-sequence.
+
+**Protocol atoms ride one bump.** Every Phase F protocol atom — type-id tables, seat schema,
+`PlayerCommand` vehicle bits, reason codes, bandwidth rows — rides a single protocol bump together
+with D-5's messages. Enumerate the full atom set before opening that bump; a second Phase F bump is
+a process failure, not a schedule slip.
 
 Shipping bots are a product workstream here, gated on stable gameplay, navigation quality, CPU cost,
 labelling, and backfill policy. Ski navigation uses a hand-authored route network, not NavMesh.
@@ -148,6 +196,15 @@ gates for the infrastructure bots depend on live in [`BOT_PLAN.md`](BOT_PLAN.md)
 Integrate the already-decided discovery/hosting/identity/anti-cheat model. Reconnect; server browser
 or matchmaking; observability backend; replay and spectating UX; multi-hour soak; load and cost
 validation; staged deployment.
+
+**Launch posture, decided:** community servers and direct download first; Steam later, behind a
+pluggable identity boundary — a Steam ticket or the standalone token are two adapters resolving to
+the same one opaque-slot boundary the validator already enforces
+([`IDENTITY_BOUNDARY.md`](IDENTITY_BOUNDARY.md)). Adding Steam is an adapter, not a boundary change.
+
+**External gates close in this order:** hosting-dependent gates on the project's cloud host, then the
+identity provider, then signing, then the public soak. Each depends on the one before it; do not
+open a later one to compensate for an earlier one still being closed.
 
 ---
 

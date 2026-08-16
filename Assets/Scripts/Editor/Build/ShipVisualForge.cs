@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
-using Unity.Netcode;
 
 namespace Tarsiege.EditorBuild
 {
@@ -26,7 +25,6 @@ namespace Tarsiege.EditorBuild
     {
         const string VehicleDir = "Assets/Resources/Prefabs/Vehicles/";
         const string DefDir = "Assets/Resources/Data/Vehicles/";
-        const string NetListPath = "Assets/DefaultNetworkPrefabs.asset";
 
         class Job
         {
@@ -85,7 +83,13 @@ namespace Tarsiege.EditorBuild
                     if (pf != null) newPrefabs.Add(pf);
                 }
             }
-            RegisterNetworkPrefabs(newPrefabs);
+            // Identity BEFORE registration, and both only for prefabs the §C11 ledger
+            // declares. Registering without a NetworkObject is what produced the
+            // "invalid network prefab" drops for Vehicle_R35 / Vehicle_Sparrow: the
+            // clone source (Vehicle_Shrike) has no NetworkObject to inherit, and
+            // AssetDatabase.CopyAsset above only runs the first time, so a clone never
+            // picks up components added to the donor afterwards either.
+            foreach (var pf in newPrefabs) NetworkIdentityForge.EnsureDeclared(pf);
             AssetDatabase.SaveAssets();
             Forge.Ok("ShipVisualForge: " + Jobs.Length + " vehicles wired");
         }
@@ -200,29 +204,6 @@ namespace Tarsiege.EditorBuild
                 PrefabUtility.SaveAsPrefabAsset(root, prefabPath, out _);
             }
             finally { PrefabUtility.UnloadPrefabContents(root); }
-        }
-
-        /// <summary>New vehicles join the netcode prefab list (idempotent).</summary>
-        static void RegisterNetworkPrefabs(List<GameObject> prefabs)
-        {
-            var list = AssetDatabase.LoadAssetAtPath<NetworkPrefabsList>(NetListPath);
-            if (list == null)
-            {
-                Debug.LogWarning("[ShipVisualForge] no NetworkPrefabsList at " + NetListPath);
-                return;
-            }
-            foreach (var go in prefabs)
-            {
-                bool present = false;
-                foreach (var np in list.PrefabList)
-                    if (np != null && np.Prefab == go) { present = true; break; }
-                if (!present)
-                {
-                    list.Add(new NetworkPrefab { Prefab = go });
-                    Forge.Ok("net-registered " + go.name);
-                }
-            }
-            EditorUtility.SetDirty(list);
         }
     }
 }

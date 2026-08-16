@@ -12,8 +12,8 @@ namespace Tarsiege
             new[]
             {
                 new NetworkPrefabRevisionEntry(7001U, new ContentHash256(0x77427e39d9072c97UL, 0xe2336752bceb38eeUL, 0x284ecc55fa27863aUL, 0xd2613a2441a5c577UL)), // Assets/Resources/Prefabs/Player/Player.prefab
-                new NetworkPrefabRevisionEntry(7002U, new ContentHash256(0x34278680f1592870UL, 0xab0fce92808b77ecUL, 0xa99a55a5f5555a95UL, 0x1314a287be67e853UL)), // Assets/Resources/Prefabs/Vehicles/Vehicle_R35.prefab
-                new NetworkPrefabRevisionEntry(7003U, new ContentHash256(0xf72c88acc69b90c9UL, 0x66e9e2a80ade2cf1UL, 0xa95d4d1c91dc3111UL, 0xda6c906d36041a31UL)), // Assets/Resources/Prefabs/Vehicles/Vehicle_Sparrow.prefab
+                new NetworkPrefabRevisionEntry(7002U, new ContentHash256(0xb1ec1c1485b046acUL, 0xa078a0c2085d0ba5UL, 0x992641fdda9dd06aUL, 0xd809bf4efc0b2985UL)), // Assets/Resources/Prefabs/Vehicles/Vehicle_R35.prefab
+                new NetworkPrefabRevisionEntry(7003U, new ContentHash256(0xa94988d80ba77f94UL, 0xe0e559849e66f804UL, 0xa7153a3d0c8e38afUL, 0xf2ba01fc3c0139c8UL)), // Assets/Resources/Prefabs/Vehicles/Vehicle_Sparrow.prefab
             };
     }
 }

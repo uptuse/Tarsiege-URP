@@ -272,6 +272,12 @@ namespace Tarsiege.Networking
                     adapters.Adapters[component].Restore(previous[component]);
                 throw;
             }
+
+            // Deliberately OUTSIDE the try: this is a cosmetic fire cue derived from the weapon
+            // component that was just committed, and it must be unable to trip the rollback above.
+            // It also only runs on an apply that fully succeeded, so a cue can never announce a
+            // shot from a baseline the client went on to reject.
+            slot.Target.PublishWeaponFireCue(weaponState);
         }
 
         EntityBaselineStageResult Reject(SimDiagnosticCode code)

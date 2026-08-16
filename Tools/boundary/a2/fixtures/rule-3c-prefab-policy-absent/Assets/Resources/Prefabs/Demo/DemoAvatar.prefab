@@ -3,3 +3,12 @@
 --- !u!1 &4400000001
 GameObject:
   m_Name: DemoAvatar
+  m_Component:
+  - component: {fileID: 4400000003}
+--- !u!114 &4400000003
+MonoBehaviour:
+  m_GameObject: {fileID: 4400000001}
+  m_Script: {fileID: 11500000, guid: 2222222222222222222222222222bbbb, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Unity.Netcode.Runtime::Unity.Netcode.NetworkObject
+  GlobalObjectIdHash: 3212121212

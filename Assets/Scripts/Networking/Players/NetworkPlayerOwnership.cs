@@ -59,6 +59,7 @@ namespace Tarsiege.Networking
             new ulong[BaselineSnapshotSendSystem.SourceCapacity];
         AvatarStateAdapterSet _baselineAdapters;
         RemoteSnapshotPresenter _remoteSnapshotPresenter;
+        ReplicatedWeaponFireCue _weaponFireCue;
         uint _baselineGeneration;
 
 
@@ -1650,6 +1651,36 @@ public static bool IsCurrentBaselineAcknowledgement(
             if (!result.Accepted)
                 throw new System.InvalidOperationException(
                     "A validated remote baseline sample was refused by its buffer.");
+        }
+
+        /// <summary>
+        /// Client-side fire cue for a weapon this peer does not step. Only the server registers
+        /// <c>AvatarGameplaySystem</c>, so <c>PostFire</c>'s flash and audio never run here; the cue
+        /// is rebuilt from the weapon component of the baseline that was just applied.
+        ///
+        /// <para>Unlike <see cref="PublishRemoteBaselineSample"/> this runs for the predicting OWNER
+        /// too. Firing is deliberately unpredicted (a client that stepped its own weapon would spawn
+        /// a shot on top of the server's), so without this the shooter's own gun is silent. The cue
+        /// therefore lands one round trip late for the owner — that is the honest consequence of an
+        /// unpredicted weapon, not a defect to paper over with a local guess.</para>
+        ///
+        /// <para>Fail-soft on purpose. <c>BaselineApplySystem.Apply</c> rolls the whole avatar back
+        /// to its previous component payloads if anything inside its <c>try</c> faults, so this is
+        /// called deliberately AFTER that block: a cosmetic cue is structurally incapable of
+        /// reverting committed state, whatever it does. Every dereference on the cue path is
+        /// guarded besides, so the ordinary case is silent rather than merely harmless.</para>
+        /// </summary>
+        internal void PublishWeaponFireCue(in WeaponControllerState weaponState)
+        {
+            if (IsServer) return;
+            if (_weaponFireCue == null)
+            {
+                _weaponFireCue =
+                    GetComponent<ReplicatedWeaponFireCue>() ??
+                    gameObject.AddComponent<ReplicatedWeaponFireCue>();
+            }
+
+            _weaponFireCue.Observe(weaponState);
         }
 
 internal void RecordBaselineApplied(uint tick, bool full)

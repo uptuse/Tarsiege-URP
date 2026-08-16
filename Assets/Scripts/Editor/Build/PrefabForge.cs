@@ -1050,7 +1050,10 @@ namespace Tarsiege.EditorBuild
             AddNetworkComponents(go);
 
             var saved = Save(go, TarsiegePaths.PlayerPrefabDir, "Player");
-            RegisterNetworkPrefab(saved);
+            // Registered unconditionally rather than through EnsureDeclared: the player
+            // is the one prefab whose absence from the list makes a session pointless,
+            // so it must not depend on a tool-side ledger file being readable.
+            NetworkIdentityForge.Register(saved);
         }
 
         /// <summary>
@@ -1074,50 +1077,17 @@ namespace Tarsiege.EditorBuild
         /// NetworkManager (NetworkPlayerOwnership.Awake already pre-gates for this), so a
         /// separate network variant would only double the GlobalObjectIdHash surface and
         /// give SmokeRunner/ArmorTierTests a second prefab to disagree about.
+        ///
+        /// The NetworkObject half lives in NetworkIdentityForge, shared with the vehicles;
+        /// only the two player-specific behaviours are added here. NetworkPlayerOwnership
+        /// carries [RequireComponent(typeof(NetworkObject))], so identity must come first.
         /// </summary>
         static void AddNetworkComponents(GameObject go)
         {
-            var netObject = go.AddComponent<Unity.Netcode.NetworkObject>();
-
-            // NetworkObject.OnValidate -> CheckForInScenePlaced() flips this PUBLIC
-            // serialized field when the temp GameObject is built inside a scene that is in
-            // the build list — and TarsiegeSandbox is. SaveAsPrefabAsset would then bake
-            // the contaminated value into the asset. Reset it explicitly.
-            netObject.SceneMigrationSynchronization = true;
+            NetworkIdentityForge.EnsureIdentity(go);
 
             go.AddComponent<Tarsiege.Networking.NetworkPlayerOwnership>();
             go.AddComponent<Tarsiege.Networking.Presentation.NetworkOwnerPresentationGate>();
-        }
-
-        /// <summary>
-        /// Register the player in DefaultNetworkPrefabs. NGO's NetworkPrefabProcessor will
-        /// probably do this on its own, but it is an AssetPostprocessor with a static cache,
-        /// it is ordering-sensitive, and it silently no-ops if GenerateDefaultNetworkPrefabs
-        /// is ever turned off. "Probably" is not good enough for the thing that decides
-        /// whether a client can spawn at all.
-        /// </summary>
-        static void RegisterNetworkPrefab(GameObject prefab)
-        {
-            const string ListPath = "Assets/DefaultNetworkPrefabs.asset";
-
-            if (prefab == null) return;
-            var list = AssetDatabase.LoadAssetAtPath<Unity.Netcode.NetworkPrefabsList>(ListPath);
-            if (list == null)
-            {
-                Debug.LogWarning("[PrefabForge] " + ListPath + " missing — the player will not "
-                                 + "be spawnable in a session until NGO regenerates it.");
-                return;
-            }
-
-            if (list.Contains(prefab))
-            {
-                Forge.Ok(ListPath + " (player already registered)");
-                return;
-            }
-
-            list.Add(new Unity.Netcode.NetworkPrefab { Prefab = prefab });
-            EditorUtility.SetDirty(list);
-            Forge.Ok(ListPath + " (+Player)");
         }
 
         sealed class JetpackRigBuild
@@ -3230,6 +3200,18 @@ namespace Tarsiege.EditorBuild
 
         // =================================================================== vehicles
 
+        /// <summary>
+        /// Builds the two hand-forged vehicle rigs. Vehicle_Sparrow and Vehicle_R35 are
+        /// NOT built here — ShipVisualForge clones them off the Shrike later in
+        /// PrefabForge.Run, which is also where their network identity is applied.
+        ///
+        /// Both rigs finish with NetworkIdentityForge.EnsureDeclared. Today that is a
+        /// deliberate no-op for Shrike and Havoc: neither has a row in
+        /// Tools/boundary/a2/network-prefabs.tsv, so neither gets a NetworkObject nor a
+        /// DefaultNetworkPrefabs entry, and NGO's auto-registering AssetPostprocessor
+        /// has nothing to latch onto. The day they earn ledger rows + §C14 DoD records,
+        /// that one line starts doing the work with no forge change.
+        /// </summary>
         static void ForgeVehicles()
         {
             var blasterDef = AssetDatabase.LoadAssetAtPath<WeaponDefinition>(
@@ -3302,7 +3284,8 @@ namespace Tarsiege.EditorBuild
             sSeat.fireInterval = 0.125f;
             sSeat.bombBay = null;
             sSeat.bombDef = null;
-            Save(shrike, TarsiegePaths.VehiclePrefabDir, "Vehicle_Shrike");
+            NetworkIdentityForge.EnsureDeclared(
+                Save(shrike, TarsiegePaths.VehiclePrefabDir, "Vehicle_Shrike"));
 
             // -------------------------------------------------------------- Havoc
             var havoc = new GameObject("Vehicle_Havoc") { layer = GameLayers.Vehicle };
@@ -3385,7 +3368,8 @@ namespace Tarsiege.EditorBuild
                 pax.bombBay = null;
                 pax.bombDef = null;
             }
-            Save(havoc, TarsiegePaths.VehiclePrefabDir, "Vehicle_Havoc");
+            NetworkIdentityForge.EnsureDeclared(
+                Save(havoc, TarsiegePaths.VehiclePrefabDir, "Vehicle_Havoc"));
         }
 
         static void Box(GameObject go, Vector3 center, Vector3 size)
@@ -3682,6 +3666,9 @@ namespace Tarsiege.EditorBuild
             "CameraModeController.chaseCam",
             "ViewmodelController.viewmodelSocket",
             "ViewmodelController.weaponSocket3P",
+            // Optional 1P pose override: LockedGunForge only assigns it on VM_ (first-
+            // person) nodes and ApplyTo is null-guarded; W3P rack nodes never carry one.
+            "WeaponPresentation.firstPersonRecipe",
         };
 
         static void Validate()

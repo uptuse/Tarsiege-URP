@@ -140,8 +140,12 @@ receipt = new MatchAbortReceipt(
                 RegisterRequiredSystems(host, queue);
 
                 var sink = new Sink();
+                // ADR-0010: E8's tight ladder expressed as a window. Overruns on adjacent ticks
+                // count the same way they always did, so the serial host's ordering contract is
+                // still tested at three ticks rather than three hundred.
+                // window 16 · shed 1 · refuse 2 · reopen 0 · abort 3
                 var runtime = new ServerOverrunRuntime(
-                    host.SessionGeneration, 2, 3,
+                    host.SessionGeneration, 16, 1, 2, 0, 3,
                     new NoNonessentialServerWork(),
                     new Termination(),
                     sink);
@@ -176,7 +180,7 @@ receipt = new MatchAbortReceipt(
         public IEnumerator PlayerMotorLegacyOverrunSignalCannotDriveE8()
         {
             var runtime = new ServerOverrunRuntime(
-                55, 2, 3,
+                55, 16, 1, 2, 0, 3,
                 new NoNonessentialServerWork(),
                 new Termination(),
                 new Sink());
@@ -231,16 +235,28 @@ receipt = new MatchAbortReceipt(
                 Assert.That(session.State,
                     Is.EqualTo(NetworkSessionController.SessionState.Connected));
 
-                host.Advance(SimulationHost.TickSeconds * 4.1);
-                Assert.That(session.TryGetServerOverrunAdmissionRefusal(out _), Is.False);
+                // ADR-0010: the controller arms the LIVE windowed ladder, so this test walks the
+                // production thresholds rather than a three-tick stand-in. Seeding the
+                // accumulator past the abort threshold makes every catch-up tick an overrun,
+                // which is what sustained overload looks like to the policy.
+                ulong refuseAt = NetworkSessionController.RefuseAdmissionAtWindowedOverruns;
+                ulong abortAt = NetworkSessionController.AbortAtWindowedOverruns;
+                host.Advance(SimulationHost.TickSeconds * (abortAt + 2.1));
+                Assert.That(session.TryGetServerOverrunAdmissionRefusal(out _), Is.False,
+                    "one overrunning tick may not close admissions");
+
+                while (host.CurrentTick.Value < refuseAt - 1UL) host.Advance(0);
+                Assert.That(session.TryGetServerOverrunAdmissionRefusal(out _), Is.False,
+                    "admissions stay open until the window actually reaches the threshold");
 
                 host.Advance(0);
+                Assert.That(host.CurrentTick.Value, Is.EqualTo(refuseAt));
                 Assert.That(session.TryGetServerOverrunAdmissionRefusal(
                     out string refusal), Is.True);
                 Assert.That(refusal, Is.EqualTo(
                     ServerOverrunTerminalPolicy.RefusedAdmissionReasonCode));
 
-                host.Advance(0);
+                while (host.CurrentTick.Value < abortAt) host.Advance(0);
                 Assert.That(termination.Calls, Is.EqualTo(1));
                 Assert.That(session.ServerOverrunState,
                     Is.EqualTo(ServerOverrunState.MatchAborted));

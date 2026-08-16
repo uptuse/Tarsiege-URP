@@ -25,6 +25,11 @@ namespace Tarsiege.EditorBuild
     ///
     /// Runs as a post-pass at the very end of PrefabForge.Run, after ShipVisualForge
     /// has cloned Vehicle_R35 / Vehicle_Sparrow off the Shrike.
+    ///
+    /// Because it runs last over exactly the ledgered set, it also carries the network
+    /// IDENTITY backstop (NetworkIdentityForge): a §C11 policy row and a NetworkObject
+    /// describe the same claim, and the vehicles shipped for weeks with the row and
+    /// without the component, which NGO answers by dropping the prefab entirely.
     /// </summary>
     internal static class NetworkPolicyForge
     {
@@ -112,6 +117,16 @@ namespace Tarsiege.EditorBuild
             try
             {
                 root = PrefabUtility.LoadPrefabContents(row.PrefabPath);
+
+                // Backstop for the network identity itself. Every forge that produces a
+                // ledgered prefab is supposed to call NetworkIdentityForge.EnsureDeclared
+                // at its own save site, but this pass runs LAST over exactly the ledgered
+                // set and is already rewriting these assets — so a forge that forgets
+                // costs nothing here instead of shipping an entry Netcode drops. It is
+                // idempotent, and it is the reason a §C11 row cannot describe a prefab
+                // that has no NetworkObject to describe.
+                NetworkIdentityForge.EnsureIdentity(root);
+
                 var policy = root.GetComponent<NetworkEntityPolicyAuthoring>();
                 if (policy == null) policy = root.AddComponent<NetworkEntityPolicyAuthoring>();
 
@@ -134,6 +149,11 @@ namespace Tarsiege.EditorBuild
                                      row.PrefabPath + " — A2-003 will report it.");
                 }
                 PrefabUtility.SaveAsPrefabAsset(root, row.PrefabPath);
+
+                // A ledger row means "Netcode spawns this", so the list entry belongs to
+                // the same declaration. Idempotent; refuses if the identity above failed.
+                NetworkIdentityForge.Register(
+                    AssetDatabase.LoadAssetAtPath<GameObject>(row.PrefabPath));
                 return ok;
             }
             catch (Exception e)
