@@ -15,6 +15,11 @@ namespace Tarsiege
                 new NetworkPrefabRevisionEntry(7002U, new ContentHash256(0xb1ec1c1485b046acUL, 0xa078a0c2085d0ba5UL, 0x992641fdda9dd06aUL, 0xd809bf4efc0b2985UL)), // Assets/Resources/Prefabs/Vehicles/Vehicle_R35.prefab
                 new NetworkPrefabRevisionEntry(7003U, new ContentHash256(0xa94988d80ba77f94UL, 0xe0e559849e66f804UL, 0xa7153a3d0c8e38afUL, 0xf2ba01fc3c0139c8UL)), // Assets/Resources/Prefabs/Vehicles/Vehicle_Sparrow.prefab
                 new NetworkPrefabRevisionEntry(7004U, new ContentHash256(0x6050a044163ee590UL, 0x147a872dd7a083e3UL, 0xbd170567bcc867cbUL, 0xbe6adc0218988c6dUL)), // Assets/Resources/Prefabs/Projectiles/Proj_Disc.prefab
+                new NetworkPrefabRevisionEntry(7005U, new ContentHash256(0xef4cef43b2f69d21UL, 0x9a20db496a1fbd4bUL, 0xd3923d8b0b8b8253UL, 0x7ec34d1172c3ecfeUL)), // Assets/Resources/Prefabs/Projectiles/Proj_Blaster.prefab
+                new NetworkPrefabRevisionEntry(7006U, new ContentHash256(0xe720376b289e85e4UL, 0x5f515cbc293496f2UL, 0x2394d1143e238c8dUL, 0xefc8722a7b1314e6UL)), // Assets/Resources/Prefabs/Projectiles/Proj_Plasma.prefab
+                new NetworkPrefabRevisionEntry(7007U, new ContentHash256(0x33710e4fbbc51d10UL, 0x770749447cda9332UL, 0xe492395a264e4380UL, 0x7c33093b85bae7afUL)), // Assets/Resources/Prefabs/Projectiles/Proj_Mortar.prefab
+                new NetworkPrefabRevisionEntry(7008U, new ContentHash256(0x6dce837e567a188cUL, 0x5b29cc5b3c0f1f48UL, 0xf19f818d5ee2d18bUL, 0x955c8c840d4d5fdaUL)), // Assets/Resources/Prefabs/Projectiles/Proj_Grenade.prefab
+                new NetworkPrefabRevisionEntry(7009U, new ContentHash256(0x430e128d9a24a157UL, 0xf17412bd698608e0UL, 0x807f2db8e711bff5UL, 0xf9da79855abb29fdUL)), // Assets/Resources/Prefabs/Projectiles/Proj_Bomb.prefab
             };
     }
 }

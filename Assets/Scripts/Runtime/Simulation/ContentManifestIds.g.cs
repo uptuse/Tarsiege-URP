@@ -88,7 +88,12 @@ namespace Tarsiege
             new Dictionary<string, uint>
             {
                 { "Assets/Resources/Prefabs/Player/Player.prefab", 7001U },
+                { "Assets/Resources/Prefabs/Projectiles/Proj_Blaster.prefab", 7005U },
+                { "Assets/Resources/Prefabs/Projectiles/Proj_Bomb.prefab", 7009U },
                 { "Assets/Resources/Prefabs/Projectiles/Proj_Disc.prefab", 7004U },
+                { "Assets/Resources/Prefabs/Projectiles/Proj_Grenade.prefab", 7008U },
+                { "Assets/Resources/Prefabs/Projectiles/Proj_Mortar.prefab", 7007U },
+                { "Assets/Resources/Prefabs/Projectiles/Proj_Plasma.prefab", 7006U },
                 { "Assets/Resources/Prefabs/Vehicles/Vehicle_R35.prefab", 7002U },
                 { "Assets/Resources/Prefabs/Vehicles/Vehicle_Sparrow.prefab", 7003U },
             };

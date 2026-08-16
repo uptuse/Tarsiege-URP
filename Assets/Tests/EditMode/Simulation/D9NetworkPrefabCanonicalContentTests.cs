@@ -28,14 +28,19 @@ namespace Tarsiege.Tests.Lifecycle
         public void GeneratedRowsExactlyCoverRegisteredPrefabInventory()
         {
             NetworkPrefabRevisionEntry[] rows = NetworkPrefabRevision.Entries();
-            // 7001 Player, 7002 Vehicle_R35, 7003 Vehicle_Sparrow, 7004 Proj_Disc.
+            // 7001 Player, 7002 Vehicle_R35, 7003 Vehicle_Sparrow, 7004 Proj_Disc,
+            // 7005 Proj_Blaster, 7006 Proj_Plasma, 7007 Proj_Mortar, 7008 Proj_Grenade,
+            // 7009 Proj_Bomb — the projectile-repeats wave took 7004's exemplar and
+            // applied it to the five remaining PLAIN projectiles. The three turret
+            // projectiles, Proj_DiscBE and Proj_Missile stay OUT by design, so this
+            // literal is 9 and not 12.
             // This literal is the pin that makes a SILENT registration loud: NGO's
             // NetworkPrefabProcessor auto-registers any imported prefab carrying a
             // NetworkObject, so "the inventory grew and every table agreed" is exactly
             // the failure mode. Bump it only alongside a network-prefabs.tsv row, a
             // feature-dod.tsv record, and a regenerated NetworkPrefabRevision.g.cs
             // (Tarsiege/Build/Forge Network Prefab Content).
-            Assert.That(rows.Length, Is.EqualTo(4));
+            Assert.That(rows.Length, Is.EqualTo(9));
             Assert.That(rows.Length, Is.EqualTo(ContentManifestIds.NetworkPrefab.Count));
             uint previous = 0U;
             for (int i = 0; i < rows.Length; i++)

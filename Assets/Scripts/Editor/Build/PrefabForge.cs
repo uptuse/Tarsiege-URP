@@ -991,6 +991,7 @@ namespace Tarsiege.EditorBuild
             {
                 NetworkIdentityForge.EnsureIdentity(go);
                 AddProjectileTransformSync(go);
+                AddRemoteImpactCue(go);
             }
 
             GameObject asset = Save(go, TarsiegePaths.ProjectilePrefabDir, prefabName);
@@ -1043,6 +1044,40 @@ namespace Tarsiege.EditorBuild
             sync.SyncScaleX = false;
             sync.SyncScaleY = false;
             sync.SyncScaleZ = false;
+        }
+
+        /// <summary>
+        /// The PRESENTATION half of a networked projectile: the explosion a peer that did
+        /// not detonate it gets to see.
+        ///
+        /// <para><b>Why it is needed at all.</b> <c>Projectile.DetonateBound</c> calls
+        /// <c>SpawnImpactCue</c> inline, on the peer running the authoritative tick. On a
+        /// listen host that peer also renders, which is why the hole never showed in
+        /// host-mode play; on a DEDICATED server it renders nothing, so in a real match
+        /// the blast happened where nobody could see it. <c>ReplicatedImpactCue</c> reads
+        /// the despawn NGO already sends and draws the projectile's own
+        /// <c>explosionFxName</c> at its last replicated position — no NetworkVariable, no
+        /// RPC, no new byte of Tarsiege protocol.</para>
+        ///
+        /// <para><b>Ledger-gated for the same reason the identity is.</b> This sits inside
+        /// <see cref="SaveProjectile"/>'s declared branch, so it lands on exactly the
+        /// projectiles that have a §C11 row and are actually spawned through NGO. An
+        /// unledgered projectile never despawns over the network, so the component would
+        /// be dead weight on it — and it would also drag a NetworkBehaviour onto a prefab
+        /// with no NetworkObject, which NGO logs about at runtime.</para>
+        ///
+        /// <para><b>Classified PRESENTATION, not composition.</b>
+        /// <c>NetworkPrefabCanonicalizer</c> lists it in <c>PresentationComponentTypes</c>
+        /// rather than beside <c>NetworkTransform</c> in the composition-only set,
+        /// deliberately: NetworkTransform's PRESENCE is a fact peers must agree about
+        /// ("this prefab replicates its transform"), while an explosion cue decides
+        /// nothing a peer could disagree with. It therefore does not move the D-9 canonical
+        /// digest, and adding it does not reopen content approval.</para>
+        /// </summary>
+        static void AddRemoteImpactCue(GameObject go)
+        {
+            if (go.GetComponent<Tarsiege.Networking.ReplicatedImpactCue>() == null)
+                go.AddComponent<Tarsiege.Networking.ReplicatedImpactCue>();
         }
 
         static void AddTrail(GameObject go, Color color, float time, float width)

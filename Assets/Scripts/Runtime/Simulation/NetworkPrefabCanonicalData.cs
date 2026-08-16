@@ -85,6 +85,16 @@ namespace Tarsiege
                 "Tarsiege.JetpackThrowAction",
                 "Tarsiege.JetpackVisualController",
                 "Tarsiege.Networking.Presentation.NetworkOwnerPresentationGate",
+                // ReplicatedImpactCue is a NetworkBehaviour, and it still belongs HERE
+                // rather than beside NetworkTransform in CompositionOnlyComponentTypes.
+                // NetworkTransform's presence is a fact two peers must agree about — "this
+                // prefab replicates its transform" changes what arrives on the wire. An
+                // explosion cue changes nothing a peer could disagree with: it draws the
+                // projectile's own authored FX on the despawn NGO already sends, holds no
+                // NetworkVariable, declares no RPC, and a build without it takes the same
+                // damage at the same tick as a build with it. So it is presentation in the
+                // same sense ArmorVisualController is, and it does not move the digest.
+                "Tarsiege.Networking.ReplicatedImpactCue",
                 "Tarsiege.PlayerAnimationDriver",
                 "Tarsiege.RibbonTrail",
                 "Tarsiege.SfxSourceTag",

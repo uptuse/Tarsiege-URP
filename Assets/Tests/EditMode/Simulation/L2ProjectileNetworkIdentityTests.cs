@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using NUnit.Framework;
@@ -32,6 +33,16 @@ namespace Tarsiege.Tests.Lifecycle
     /// Without this the disc is replicated as a teleport in from (0,0,0).</description></item>
     /// </list>
     ///
+    /// <para><b>The exemplar was repeated, not replaced.</b> The disc-named tests below are
+    /// kept verbatim as the worked example; the projectile-repeats wave added the
+    /// <see cref="Ledgered"/> table and three tests that apply the same three claims to all
+    /// six ledgered projectiles (7004-7009) plus a pin on the five that stay OUT. The
+    /// per-projectile tests go further than the disc's in one place: they compare the
+    /// forged prefab's whole §C11 policy against the ledger CELLS, because
+    /// NetworkEntityPolicyAuthoring's own defaults (OwnerPredicted, DistanceTiered) are a
+    /// plausible-looking classification, so an unstamped component does not read as an
+    /// empty one.</para>
+    ///
     /// <para><b>These tests are red until the forge runs.</b> The asset assertions read
     /// the prefab on disk, which is forge output: after a ledger edit the sequence is
     /// ForgePrefabs → <c>Tarsiege/Build/Forge Network Prefab Content</c> → tests. A red
@@ -41,10 +52,74 @@ namespace Tarsiege.Tests.Lifecycle
     [TestFixture]
     public sealed class L2ProjectileNetworkIdentityTests
     {
-        const string DiscPath = "Assets/Resources/Prefabs/Projectiles/Proj_Disc.prefab";
+        const string ProjectileDir = "Assets/Resources/Prefabs/Projectiles/";
+        const string DiscPath = ProjectileDir + "Proj_Disc.prefab";
         const uint DiscStableId = 7004U;
         const string LedgerPath = "Tools/boundary/a2/network-prefabs.tsv";
         const string PrefabListPath = "Assets/DefaultNetworkPrefabs.asset";
+
+        /// <summary>
+        /// Every projectile the §C11 ledger declares, and the weapon(s) that fire it.
+        /// 7004 is the exemplar this fixture was written for; 7005-7009 are the
+        /// mechanical repeat that took the exemplar to the remaining PLAIN projectiles.
+        ///
+        /// <para>Two entries name TWO weapons, and that is the shape, not an accident:
+        /// one prefab is fired by two weapon defs (Blaster + VehicleBlaster;
+        /// GrenadeLauncher + HandGrenade). The PREFAB gets one ledger row and one §C8
+        /// identity, while the LIFECYCLE catalog is keyed per firing weapon — which is
+        /// why the two ids can never be merged into one number.</para>
+        /// </summary>
+        static readonly LedgeredProjectile[] Ledgered =
+        {
+            new LedgeredProjectile("Proj_Disc", 7004U, "Spinfusor"),
+            new LedgeredProjectile("Proj_Blaster", 7005U, "Blaster", "VehicleBlaster"),
+            new LedgeredProjectile("Proj_Plasma", 7006U, "Plasma"),
+            new LedgeredProjectile("Proj_Mortar", 7007U, "Mortar"),
+            new LedgeredProjectile("Proj_Grenade", 7008U, "GrenadeLauncher", "HandGrenade"),
+            new LedgeredProjectile("Proj_Bomb", 7009U, "HavocBomb")
+        };
+
+        /// <summary>
+        /// The projectiles that stay OUT of the ledger ON PURPOSE. Each is excluded for a
+        /// reason that would have to be retired before it could be ledgered, so an entry
+        /// appearing in network-prefabs.tsv is a claim that the reason no longer holds:
+        ///
+        /// <list type="bullet">
+        /// <item><description><c>Proj_TurretAA</c>, <c>Proj_TurretMortar</c>,
+        /// <c>Proj_TurretPlasma</c> — turret shots have no PackController owner and still
+        /// run the legacy fire path, so nothing routes them through
+        /// PrefabForge.SaveProjectile or the bound lifecycle (F3).</description></item>
+        /// <item><description><c>Proj_DiscBE</c> — emitted by BloodEagleForge, which does
+        /// not call SaveProjectile, so a row here would promise a NetworkObject no forge
+        /// stamps.</description></item>
+        /// <item><description><c>Proj_Missile</c> — MissileLauncher is <c>homing:1</c>, and
+        /// ProjectileCatalog.IsMigrated excludes homing weapons by the same predicate the
+        /// fire path uses, so it has no bound spawn to replicate (F2c).</description></item>
+        /// </list>
+        /// </summary>
+        static readonly string[] DeliberatelyUnledgered =
+        {
+            "Proj_DiscBE", "Proj_Missile",
+            "Proj_TurretAA", "Proj_TurretMortar", "Proj_TurretPlasma"
+        };
+
+        sealed class LedgeredProjectile
+        {
+            public readonly string Name;
+            public readonly uint StableId;
+            public readonly string[] Weapons;
+
+            public LedgeredProjectile(string name, uint stableId, params string[] weapons)
+            {
+                Name = name;
+                StableId = stableId;
+                Weapons = weapons;
+            }
+
+            public string Path => ProjectileDir + Name + ".prefab";
+
+            public override string ToString() => Name + " (" + StableId + ")";
+        }
 
         readonly List<GameObject> _cleanup = new List<GameObject>();
 
@@ -77,6 +152,26 @@ namespace Tarsiege.Tests.Lifecycle
                 declared[cells[0].Trim()] = id;
             }
             return declared;
+        }
+
+        /// <summary>prefab_path → the whole row, so the POLICY cells can be compared
+        /// against what the forge actually stamped on the prefab.</summary>
+        static Dictionary<string, string[]> DeclaredRows()
+        {
+            string path = Path.Combine(RepositoryRoot(), LedgerPath);
+            Assert.That(File.Exists(path), Is.True, LedgerPath + " is missing");
+
+            var rows = new Dictionary<string, string[]>();
+            foreach (string raw in File.ReadAllLines(path))
+            {
+                string line = raw.TrimEnd();
+                if (line.Length == 0 || line.StartsWith("#")) continue;
+                string[] cells = line.Split('\t');
+                if (cells.Length < 9 || cells[0] == "prefab_path") continue;
+                if (!uint.TryParse(cells[1], out uint _)) continue;
+                rows[cells[0].Trim()] = cells;
+            }
+            return rows;
         }
 
         // ----------------------------------------------------------- the ledger half
@@ -180,6 +275,158 @@ namespace Tarsiege.Tests.Lifecycle
                 "7004 is the prefab id and must not also key the lifecycle catalog: " +
                 "PooledEntityLifecycleBackend.FromNetworkPrefabs merges the network-prefab " +
                 "ids with this dictionary and throws on a duplicate");
+        }
+
+        // ------------------------------------------- the ledger half, all six projectiles
+
+        [Test]
+        public void TheLedgerDeclaresExactlyTheSixPlainProjectiles()
+        {
+            Dictionary<string, uint> declared = DeclaredPrefabs();
+
+            foreach (LedgeredProjectile projectile in Ledgered)
+            {
+                Assert.That(declared.ContainsKey(projectile.Path), Is.True,
+                    projectile + " has no §C11 row; without one NetworkIdentityForge " +
+                    "leaves it alone and it stays server-only — lethal on every peer, " +
+                    "visible on none");
+                Assert.That(declared[projectile.Path], Is.EqualTo(projectile.StableId),
+                    projectile.Path + " changed its stable id; §C8 identity is append-only");
+            }
+
+            foreach (string name in DeliberatelyUnledgered)
+            {
+                string path = ProjectileDir + name + ".prefab";
+                Assert.That(AssetDatabase.LoadAssetAtPath<GameObject>(path), Is.Not.Null,
+                    path + " — this fixture pins an EXCLUSION, so the prefab vanishing " +
+                    "silently turns the pin into a tautology");
+                Assert.That(declared.ContainsKey(path), Is.False,
+                    path + " gained a §C11 row. Read the DeliberatelyUnledgered doc " +
+                    "before deleting this line: turret shots have no PackController " +
+                    "owner, Proj_DiscBE is not routed through SaveProjectile, and " +
+                    "Proj_Missile is homing and therefore outside ProjectileCatalog. A " +
+                    "row for any of them promises a bound, forged, catalogued spawn that " +
+                    "does not exist.");
+            }
+
+            int projectileRows = 0;
+            foreach (KeyValuePair<string, uint> pair in declared)
+                if (pair.Key.StartsWith(ProjectileDir, StringComparison.Ordinal))
+                    projectileRows++;
+            Assert.That(projectileRows, Is.EqualTo(Ledgered.Length),
+                "the ledger holds a projectile row this fixture does not know about — " +
+                "add it to Ledgered (with its firing weapons) or to " +
+                "DeliberatelyUnledgered, because an unpinned row is exactly the silent " +
+                "registration D9's inventory pin exists to catch");
+        }
+
+        [Test]
+        public void EveryLedgeredProjectileCarriesWhatItsRowPromises()
+        {
+            Dictionary<string, string[]> rows = DeclaredRows();
+            var list = AssetDatabase.LoadAssetAtPath<NetworkPrefabsList>(PrefabListPath);
+            Assert.That(list, Is.Not.Null, PrefabListPath);
+
+            foreach (LedgeredProjectile projectile in Ledgered)
+            {
+                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(projectile.Path);
+                Assert.That(prefab, Is.Not.Null, projectile.Path);
+
+                Assert.That(prefab.GetComponent<NetworkObject>(), Is.Not.Null,
+                    projectile + ": no NetworkObject. Netcode discards the " +
+                    "DefaultNetworkPrefabs entry as an invalid network prefab at startup " +
+                    "and it spawns for nobody. Re-run ForgePrefabs.");
+
+                var policy = prefab.GetComponent<NetworkEntityPolicyAuthoring>();
+                Assert.That(policy, Is.Not.Null,
+                    projectile + ": no serialized §C11 policy — a row in a text file is " +
+                    "not a classification the runtime can read");
+                Assert.That(policy.StableContentId, Is.EqualTo(projectile.StableId),
+                    projectile.Path);
+
+                // The stamped policy must be the ROW's policy. Both defaults on
+                // NetworkEntityPolicyAuthoring (OwnerPredicted, DistanceTiered) are wrong
+                // for a projectile, so an unstamped component reads as a plausible
+                // classification rather than as an empty one — which is why this compares
+                // against the ledger cells instead of against literals.
+                string[] cells = rows[projectile.Path];
+                EntityPolicy built = policy.BuildPolicy();
+                AssertCell(projectile, "authority", built.Authority.ToString(), cells[2]);
+                AssertCell(projectile, "simulation", built.Simulation.ToString(), cells[3]);
+                AssertCell(projectile, "replication", built.Replication.ToString(), cells[4]);
+                AssertCell(projectile, "persistence", built.Persistence.ToString(), cells[5]);
+                AssertCell(projectile, "visibility", built.Visibility.ToString(), cells[6]);
+                AssertCell(projectile, "lifecycle", built.Lifecycle.ToString(), cells[7]);
+                AssertCell(projectile, "relevance", built.Relevance.ToString(), cells[8]);
+
+                var sync = prefab.GetComponent<NetworkTransform>();
+                Assert.That(sync, Is.Not.Null,
+                    projectile + ": no NetworkTransform — it would spawn on every client " +
+                    "and then never move, because Tarsiege's own v12 channel replicates " +
+                    "avatars only");
+                Assert.That(sync.Interpolate, Is.True, projectile.Path);
+                Assert.That(sync.InLocalSpace, Is.False, projectile.Path);
+                Assert.That(sync.SyncScaleX || sync.SyncScaleY || sync.SyncScaleZ, Is.False,
+                    projectile + ": a projectile never rescales; shipping scale is " +
+                    "bandwidth paid per projectile IN FLIGHT");
+
+                Assert.That(list.Contains(prefab), Is.True,
+                    projectile + " is not in " + PrefabListPath + " — a client has no " +
+                    "entry to instantiate from, so the server's spawn message names a " +
+                    "prefab the client cannot build. Re-run ForgePrefabs.");
+            }
+        }
+
+        static void AssertCell(
+            LedgeredProjectile projectile, string column, string stamped, string declared)
+        {
+            Assert.That(stamped, Is.EqualTo(declared.Trim()),
+                projectile + ": the forged prefab's " + column + " is '" + stamped +
+                "' but network-prefabs.tsv declares '" + declared.Trim() + "'. The row " +
+                "is the source; re-run ForgePrefabs so NetworkPolicyForge restamps it.");
+        }
+
+        [Test]
+        public void EveryFiringWeaponIdIsDistinctFromItsPrefabIdAndIsCatalogued()
+        {
+            // The 7004 exemplar's trap, applied to all six: a projectile answers to TWO
+            // ids on purpose. 700x is the PREFAB's §C8 identity (DefaultNetworkPrefabs,
+            // the content manifest, the D-9 canonical digest); the LIFECYCLE spawn is
+            // keyed by the firing weapon's 40xx instead (ProjectileCatalog, R12), which is
+            // the number PackController hands the backend. PooledEntityLifecycleBackend
+            // .FromNetworkPrefabs merges both into one dictionary and throws on a
+            // duplicate, so the two id spaces must never meet.
+            var catalog = new Dictionary<uint, GameObject>();
+            ProjectileCatalog.AddTo(catalog);
+
+            foreach (LedgeredProjectile projectile in Ledgered)
+            {
+                Assert.That(
+                    ContentManifestIds.NetworkPrefab.TryGetValue(
+                        projectile.Path, out uint prefabId),
+                    Is.True, projectile + ": ContentManifestIds is stale — re-run " +
+                    "gen_manifest_ids.py");
+                Assert.That(prefabId, Is.EqualTo(projectile.StableId));
+                Assert.That(catalog.ContainsKey(projectile.StableId), Is.False,
+                    projectile + ": the prefab id must not also key the lifecycle catalog");
+
+                Assert.That(projectile.Weapons.Length, Is.GreaterThan(0), projectile.Path);
+                foreach (string weaponId in projectile.Weapons)
+                {
+                    Assert.That(
+                        WeaponTypeIds.TryFromLegacyWeaponId(
+                            weaponId, out StableContentId weapon),
+                        Is.True, weaponId + " has no registered protocol id");
+                    Assert.That(weapon.Value, Is.Not.EqualTo(prefabId), weaponId);
+                    Assert.That(catalog.ContainsKey(weapon.Value), Is.True,
+                        weaponId + "'s projectile is absent from the catalog — its spawn " +
+                        "would be refused mid-match as lifecycle.unknown_content");
+                    Assert.That(catalog[weapon.Value].name, Is.EqualTo(projectile.Name),
+                        weaponId + " resolves to a different projectile prefab than the " +
+                        "one its ledger row covers; two weapons sharing one prefab share " +
+                        "one row, and this is the assertion that keeps that true");
+                }
+            }
         }
 
         // -------------------------------------------------------- the placement half

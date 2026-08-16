@@ -42,7 +42,15 @@
     "Deliberately NOT reclassified: BotAim.cs and BotWorldView.cs. Brains are simulation and",
     "stay simulation — their SIM005/SIM001 findings were fixed in the code instead (the LOS",
     "cast now goes through IBotWorldView.World; the perception clock is the value the director",
-    "pushes in, not a fresh Time.time read)."
+    "pushes in, not a fresh Time.time read).",
+    "",
+    "ADDED 2026-08-16 — Assets/Scripts/Networking/Presentation/** → presentation, the mirror of",
+    "Assets/Scripts/Runtime/Presentation/**. It exists because a remote FX cue driven by an NGO",
+    "despawn has to be a NetworkBehaviour, so it cannot live in Tarsiege.Runtime (no",
+    "Unity.Netcode reference) and must not live in Tarsiege.Presentation.Networking (constrained",
+    "!UNITY_SERVER — a class stripped from the server leaves a missing script on a prefab the",
+    "server spawns). It lands in Tarsiege.Networking by assembly necessity and is presentation by",
+    "behaviour: it reads replicated state and draws it, owns nothing, decides no outcome."
   ],
   "roots": [
     "Assets/Scripts/Runtime",
@@ -63,6 +71,7 @@
         "Assets/Scripts/Runtime/Movement/WeaponPresentation.cs",
         "Assets/Scripts/Runtime/World/SkyDirector.cs",
         "Assets/Scripts/Runtime/Presentation/**",
+        "Assets/Scripts/Networking/Presentation/**",
         "Assets/Scripts/Runtime/UI/**",
         "Assets/Scripts/Runtime/Core/FxAutoReturn.cs"
       ]
