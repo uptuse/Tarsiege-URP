@@ -72,7 +72,7 @@ NEW_GOLD="Artifacts/v13/golden/protocol-vectors.tsv"
 VER_SRC="Assets/Scripts/Simulation/SimulationPrimitives.cs"
 
 # ─── constants baked in at review time ────────────────────────────────────────────────────────
-EXPECT_PRE_HEAD="4d1448f34ccd29e14e216e8a8627a1971f0a6a55"
+EXPECT_PRE_HEAD="3beaa7324c4f218f64c3b3f67fee907876cf24ab" # the commit whose tree the review covers; re-baked via --print-pins after the audio-fix commit
 EXPECT_PRE_VERSION=12
 EXPECT_PRE_FP="1520346cb6c3708c"
 EXPECT_PRE_LINES=451

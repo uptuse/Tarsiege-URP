@@ -104,7 +104,7 @@ GameObject:
   - component: {fileID: 5100572615012709696}
   - component: {fileID: 1403385899502166782}
   - component: {fileID: 8117300335935623062}
-  - component: {fileID: 4242456714618591638}
+  - component: {fileID: 6933085081465751255}
   m_Layer: 8
   m_Name: Proj_Disc
   m_TagString: Untagged
@@ -344,7 +344,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Tarsiege.Networking::Tarsiege.Networking.ReplicatedImpactCue
   ShowTopMostFoldoutHeaderGroup: 1
---- !u!114 &4242456714618591638
+--- !u!114 &6933085081465751255
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}

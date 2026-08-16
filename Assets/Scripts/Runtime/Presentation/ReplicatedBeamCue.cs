@@ -1,3 +1,9 @@
+// Excluded from dedicated-server builds wholesale: the class is runtime-installed
+// (never serialized on a prefab, so no missing-script risk), its only installer sits
+// inside WeaponController's own !UNITY_SERVER block, and its AudioSource/AudioClip
+// members are the one thing that made Tarsiege.Runtime retain UnityEngine.AudioModule —
+// which the server managed-closure prune correctly refuses (PlayerBuilder fail-closed).
+#if !UNITY_SERVER
 using UnityEngine;
 using Tarsiege.Simulation;
 
@@ -292,3 +298,4 @@ namespace Tarsiege
         }
     }
 }
+#endif

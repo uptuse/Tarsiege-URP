@@ -329,13 +329,21 @@ namespace Tarsiege.Tests.Simulation
             "Assets/Scripts/Networking/Simulation/PooledEntityLifecycleBackend.cs|Server|1",
             "Assets/Scripts/Networking/Simulation/SandboxSimulationSessionInstaller.cs|PredictingOwner|3",
             "Assets/Scripts/Networking/Simulation/SandboxSimulationSessionInstaller.cs|Server|1",
+            // NEW (base-defense launch milestone): TurretBrain.IsFiringAuthority — a
+            // REFUSAL like OwnerCorrectionSendSystem's: bound turrets fire only where
+            // SessionAuthority == Server; unbound (offline) stays fail-open. Aiming is
+            // local everywhere; only Fire is gated.
+            "Assets/Scripts/Runtime/AI/TurretBrain.cs|Server|1",
             "Assets/Scripts/Runtime/Core/HealthTombstones.cs|PredictingOwner|1",
             "Assets/Scripts/Runtime/Presentation/CommitAdapterSystem.cs|Server|2",
             "Assets/Scripts/Runtime/Simulation/DamageEgressSystems.cs|Server|4",
             "Assets/Scripts/Runtime/Simulation/OwnerPredictionPathGuard.cs|PredictingOwner|2",
             "Assets/Scripts/Runtime/Simulation/OwnerPredictionPathGuard.cs|Server|1",
             "Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs|PredictingOwner|4",
-            "Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs|Server|1",
+            // 1 -> 2 (base-defense launch milestone): BindSceneAuthoredTurrets is
+            // server-authority-gated for the same reason RegisterAvatar's actor set is —
+            // scene turrets bind their lifecycle seam only where the sim is stepped.
+            "Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs|Server|2",
             "Assets/Scripts/SimulationUnity/SimulationHost.cs|Server|1"
         };
 

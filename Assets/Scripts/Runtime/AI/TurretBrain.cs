@@ -1,3 +1,4 @@
+using Tarsiege.Simulation;
 using UnityEngine;
 
 namespace Tarsiege
@@ -8,6 +9,25 @@ namespace Tarsiege
     /// continuous lock for homing barrels, and keeps aiming at the last-seen position
     /// for 3 s after losing a target. RepairableSwitch disables this component while
     /// the turret is destroyed.
+    ///
+    /// <para><b>Multiplayer split, added by the base-defense wave.</b> This component runs
+    /// on EVERY peer, because a turret is scene-authored (base turrets) or a replicated
+    /// deployable (Dep_Turret) and nothing ever disabled it on a client. The two halves
+    /// are now separated explicitly:</para>
+    /// <list type="bullet">
+    /// <item><b>Aiming is presentation and stays local everywhere.</b> Neither the base
+    /// turret (no NetworkObject at all) nor Dep_Turret (a NetworkObject whose placement
+    /// rides the spawn message, with no NetworkTransform) replicates its yaw and pitch
+    /// pivots, so a client that stopped aiming would render frozen turrets. A client's aim
+    /// is therefore a local guess that may differ from the server's by whatever their
+    /// target choices differ by — §C5 layer-1 cosmetic, and the honest cost of not
+    /// replicating the traverse.</item>
+    /// <item><b>FIRING is gameplay and is now authority-only.</b> Before this wave every
+    /// client ran the whole FSM including <c>BaseTurret.Fire</c>, spawning its own pooled
+    /// round and running its own damage — server-authoritative in name only, and the exact
+    /// thing that would have doubled every turret shot the moment the server started
+    /// replicating one.</item>
+    /// </list>
     /// </summary>
     [RequireComponent(typeof(BaseTurret))]
     public class TurretBrain : MonoBehaviour
@@ -19,12 +39,12 @@ namespace Tarsiege
         const float BallisticGravity = 20f;     // matches Physics.gravity magnitude
 
         [Tooltip("Idle scan sweep speed, deg/s.")]
-        public float idleScanSpeed = 25f;
+        [SimField(SimFieldClass.SimConfig)] public float idleScanSpeed = 25f;
 
         [Tooltip("Runtime buff on barrel range (BaseAlarm sets 1.25 for 60 s).")]
-        public float rangeMultiplier = 1f;
+        [SimField(SimFieldClass.SimState)] public float rangeMultiplier = 1f;
         [Tooltip("Runtime multiplier on barrel fire interval (BaseAlarm sets 0.75 for 60 s).")]
-        public float refireMultiplier = 1f;
+        [SimField(SimFieldClass.SimState)] public float refireMultiplier = 1f;
 
         /// <summary>
         /// Global bait: when set (companion drone Decoy mode), turrets strongly prefer
@@ -35,16 +55,16 @@ namespace Tarsiege
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics() => PreferredTarget = null;
 
-        BaseTurret _turret;
-        TargetableEntity _target;
-        Vector3 _aimPoint;
-        Vector3 _lastSeenPos;
-        float _thinkTimer;
-        float _nextFireTime;
-        float _reacquireBlockedUntil;
-        float _memoryUntil;
-        float _lockTimer;
-        float _idleAngle;
+        [SimField(SimFieldClass.DerivedCache)] BaseTurret _turret;
+        [SimField(SimFieldClass.SimState)] TargetableEntity _target;
+        [SimField(SimFieldClass.DerivedCache)] Vector3 _aimPoint;
+        [SimField(SimFieldClass.SimState)] Vector3 _lastSeenPos;
+        [SimField(SimFieldClass.SimState)] float _thinkTimer;
+        [SimField(SimFieldClass.SimState)] float _nextFireTime;
+        [SimField(SimFieldClass.SimState)] float _reacquireBlockedUntil;
+        [SimField(SimFieldClass.SimState)] float _memoryUntil;
+        [SimField(SimFieldClass.SimState)] float _lockTimer;
+        [SimField(SimFieldClass.Presentation)] float _idleAngle;
 
         public TargetableEntity CurrentTarget => _target;
 
@@ -105,7 +125,12 @@ namespace Tarsiege
                     _turret.CanFire &&
                     !FriendlyFireRisk(barrel))
                 {
-                    _turret.Fire(_target);
+                    // THE AUTHORITY GATE. Aiming above is presentation and runs
+                    // everywhere; pulling the trigger is gameplay and belongs to the
+                    // authority alone. The refire clock advances on BOTH sides so a
+                    // client's local FSM keeps the same cadence and does not thrash the
+                    // aim between shots — it just never spawns anything.
+                    if (IsFiringAuthority) _turret.Fire(_target);
                     _nextFireTime = Time.time + barrel.fireInterval * Mathf.Max(0.1f, refireMultiplier);
                     if (homing) _lockTimer = 0f; // fresh lock before each missile
                 }
@@ -170,8 +195,24 @@ namespace Tarsiege
                     return;
                 }
 
+                // THE CANONICAL ACQUIRE SCAN (§C6). The walk order is still
+                // RegistryOf<TargetableEntity>.Items, which is ENABLE order and is not
+                // deterministic — but the CHOICE no longer depends on it. Selection is an
+                // argmax over the strict total order in TurretTargetOrdering (quantized
+                // score, then quantized distance, then stable collider-derived key), and a
+                // total order has a unique maximum, so any permutation of the same
+                // candidate set yields the same target. That is the launch bar: same world
+                // state, same target. What it is NOT is a full determinism claim for
+                // turret targeting — the eligibility inputs still read wall-clock
+                // (TargetableEntity.Velocity is Time.deltaTime-derived, and
+                // TargetFilter.HasLineOfSight is a raw Physics.Raycast rather than an
+                // ISimWorldQuery). Those are F3's, and this comment is here so the next
+                // reader does not mistake an ordered choice for a deterministic one.
                 TargetableEntity best = null;
-                float bestScore = 0f;
+                uint bestScore = 0u;
+                uint bestDistance = 0u;
+                ulong bestKey = 0UL;
+                ushort quantum = TurretTargetOrdering.SessionQuantum();
                 var items = RegistryOf<TargetableEntity>.Items;
                 for (int i = 0; i < items.Count; i++)
                 {
@@ -193,11 +234,21 @@ namespace Tarsiege
                             break;
                     }
 
-                    if (w > bestScore)
-                    {
-                        bestScore = w;
-                        best = t;
-                    }
+                    // A zero bucket is "not a candidate", preserving the pre-existing
+                    // `w > 0` gate: a target at exactly maximum range is not engaged.
+                    uint score = TurretTargetOrdering.QuantizeScore(w);
+                    if (score == 0u) continue;
+
+                    uint quantized = TurretTargetOrdering.QuantizeDistance(dist, quantum);
+                    ulong key = TurretTargetOrdering.StableKey(t);
+                    if (best != null && !TurretTargetOrdering.Beats(
+                            score, quantized, key, bestScore, bestDistance, bestKey))
+                        continue;
+
+                    best = t;
+                    bestScore = score;
+                    bestDistance = quantized;
+                    bestKey = key;
                 }
 
                 if (best != null && best != _target)
@@ -206,6 +257,29 @@ namespace Tarsiege
                     _lockTimer = 0f;
                     _lastSeenPos = best.AimPoint;
                 }
+            }
+        }
+
+        /// <summary>
+        /// May THIS peer pull the trigger?
+        ///
+        /// <para>Fail-open on an unbound composition and fail-closed on a bound one, which
+        /// is the same shape every other bound/legacy branch in the codebase takes. No
+        /// session means the offline sandbox, the bot soak, the gun-feel harness and every
+        /// EditMode fixture — all of which must keep firing exactly as they did. A bound
+        /// session means a real match, and there exactly one peer may fire.</para>
+        ///
+        /// <para><c>Observer</c> is treated as non-firing for the same reason
+        /// <c>PooledEntityLifecycleBackend.IsAuthorized</c> refuses it outright: an
+        /// observer has no authority to create anything.</para>
+        /// </summary>
+        public static bool IsFiringAuthority
+        {
+            get
+            {
+                SimulationHostBootstrap host = SimulationHostBootstrap.Instance;
+                if (host == null || !host.IsSessionBound) return true;
+                return host.SessionAuthority == SimulationAuthority.Server;
             }
         }
 

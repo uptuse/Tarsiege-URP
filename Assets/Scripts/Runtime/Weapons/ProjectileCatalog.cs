@@ -39,13 +39,29 @@ namespace Tarsiege
         /// <summary>
         /// Merges every migrated projectile weapon's prefab into <paramref name="catalog"/>,
         /// keyed by the weapon's protocol id. Returns how many were added.
+        ///
+        /// <para><b>TWO directories, and the second one was the gap.</b>
+        /// <c>Data/Weapons/</c> holds what a player carries; <c>Data/Turrets/</c> holds the
+        /// barrel definitions AND the projectile-weapon assets those barrels fire
+        /// (TurretAAShot 4018, TurretMissile 4019, TurretMortarShot 4020, TurretPlasmaShot
+        /// 4021, ClampShot 4003 — all already in <see cref="WeaponTypeIds"/>, none of them
+        /// in the catalog). Scanning only the first directory was invisible for as long as
+        /// turrets took the legacy pooled path, and becomes a mid-match
+        /// <c>lifecycle.unknown_content</c> the moment a turret asks the backend to spawn
+        /// one — which is exactly what <c>BaseTurret.TryFireBound</c> now does. Both
+        /// directories, one merge, one duplicate guard.</para>
         /// </summary>
         public static int AddTo(Dictionary<uint, GameObject> catalog)
         {
             if (catalog == null) throw new ArgumentNullException(nameof(catalog));
+            return AddFrom(catalog, TarsiegePaths.WeaponDir) +
+                   AddFrom(catalog, TarsiegePaths.TurretDir);
+        }
 
+        static int AddFrom(Dictionary<uint, GameObject> catalog, string resourceDir)
+        {
             WeaponDefinition[] definitions =
-                Resources.LoadAll<WeaponDefinition>(TarsiegePaths.WeaponDir);
+                Resources.LoadAll<WeaponDefinition>(resourceDir);
             int added = 0;
             for (int i = 0; i < definitions.Length; i++)
             {

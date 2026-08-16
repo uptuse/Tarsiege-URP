@@ -454,9 +454,15 @@ namespace Tarsiege
                 // They are registered only for an event-carrying session: without a router
                 // there is nothing to emit into, and a window with no egress would be a
                 // mechanism that looks live and drops kills.
+                // D-8. The session's own diagnostics sink is handed in HERE, where the
+                // ordering guard is, so a lifecycle-ordering refusal is counted on the same
+                // instrument the tick overruns and command drops already use. It is the
+                // very sink already handed to the context factory above — one per session,
+                // not a second one opened for this seam.
                 _damageEgress = new SimulationDamageEgress(
                     capabilities.Router,
-                    capabilities.LifecycleOrdering);
+                    capabilities.LifecycleOrdering,
+                    _diagnostics);
                 RegisterGuarded(new DamageEgressWindowSystem(_damageEgress));
                 _deathState = new DeathStateCommitSystem(_damageEgress, capabilities.Frontier);
                 RegisterGuarded(_deathState);
@@ -485,8 +491,75 @@ namespace Tarsiege
 
             _sessionCapabilities = capabilities;
             _sessionBound = true;
+            BindSceneAuthoredTurrets();
             enabled = true;
         }
+
+        /// <summary>
+        /// Hands every SCENE-AUTHORED turret its durable identity and the session's
+        /// lifecycle, so its shots become lifecycle entities that NGO can replicate.
+        ///
+        /// <para><b>Why the turrets need a sweep of their own when the avatars do not.</b>
+        /// An avatar arrives through <see cref="RegisterAvatar"/> because NGO spawns it and
+        /// the ownership layer calls in. A base turret arrives with the SCENE: it exists
+        /// before any spawn request, on both peers, and nothing was ever going to call in
+        /// on its behalf. Before this sweep the six forged base turrets had no entity id at
+        /// all as far as their weapon path was concerned, so every round they fired went
+        /// through <c>ObjectPool.Rent</c> and existed on the server alone.</para>
+        ///
+        /// <para><b>The id is derived, never allocated.</b> It is
+        /// <c>SceneAuthoredEntityIds.Derive</c> over the SAME stable scene key the collider
+        /// forge and <see cref="AdoptSceneAuthoredColliders"/> use, so a turret's id is a
+        /// pure function of where it sits in the scene graph, identical on every peer
+        /// without a byte exchanged, and unchanged by inserting an unrelated object
+        /// elsewhere. That is ADR-0007's rule applied one component over.</para>
+        ///
+        /// <para><b>Order-independent by construction.</b> The enumeration is
+        /// <c>MapColliderIdentity.EnumerateColliderObjects</c>, a deterministic depth-first
+        /// walk of the active scene — deliberately NOT
+        /// <c>RegistryOf&lt;BaseTurret&gt;.Items</c>, which is enable order. Nothing here
+        /// depends on the order anyway (each turret's id comes from its own key), and using
+        /// the ordered walk keeps it that way if a future edit ever adds something that
+        /// does.</para>
+        ///
+        /// <para><b>Authority-scoped.</b> A predicting client binds NOTHING: a bound turret
+        /// on a client would mint identity and ask a lifecycle whose capability is the
+        /// C1Unavailable placeholder — the same stand-down <see cref="RegisterAvatar"/>
+        /// makes for weapons, and for the same reason. A client's turrets stay on the
+        /// legacy path and, since <c>TurretBrain</c> now gates the trigger on authority,
+        /// never fire at all.</para>
+        ///
+        /// <para>Degrades, never throws: a composition with no lifecycle capability (every
+        /// EditMode fixture) binds nothing and every turret keeps the legacy path.</para>
+        /// </summary>
+        void BindSceneAuthoredTurrets()
+        {
+            if (_sessionAuthority != SimulationAuthority.Server) return;
+            if (_sessionCapabilities == null ||
+                _sessionCapabilities.Lifecycle == null ||
+                _sessionCapabilities.InstanceResolver == null)
+                return;
+
+            foreach ((string key, GameObject go) in
+                     MapColliderIdentity.EnumerateColliderObjects(
+                         UnityEngine.SceneManagement.SceneManager.GetActiveScene()))
+            {
+                if (go == null) continue;
+                var turret = go.GetComponent<BaseTurret>();
+                if (turret == null) continue;
+                turret.BindEntityLifecycle(
+                    _sessionCapabilities.Lifecycle,
+                    _sessionCapabilities.InstanceResolver,
+                    SceneAuthoredEntityIds.Derive(key));
+                _boundSceneTurretCount++;
+            }
+        }
+
+        /// <summary>Scene-authored turrets bound at session bind. Diagnostic, read by tests.</summary>
+        public int BoundSceneTurretCount => _boundSceneTurretCount;
+
+        [SimField(SimFieldClass.Presentation)]
+        int _boundSceneTurretCount;
 
         /// <summary>
         /// D-3b M1 — the session's ONE public registration seam, and the only route by
@@ -826,6 +899,21 @@ namespace Tarsiege
         /// </summary>
         public uint CurrentSimTickLow32 =>
             _sessionBound && _host != null ? unchecked((uint)_host.CurrentTick.Value) : 0u;
+
+        /// <summary>
+        /// The host's last COMMITTED tick, full width. Zero before a session is bound.
+        ///
+        /// <para><b>Read this only from outside the pipeline.</b> A system inside the tick
+        /// must read <c>context.Time.Tick</c> — the EXECUTING tick — because
+        /// <c>SimulationHost.Advance</c> commits its own tick only after the whole pipeline
+        /// succeeds, so this value is one behind for the entire pipeline. The one caller
+        /// today is <c>BaseTurret</c>, which is honestly outside the pipeline: turret fire
+        /// is <c>Update</c>-driven and has no executing tick of its own, and it uses this
+        /// value only as a freshness salt inside a lifecycle request sequence whose
+        /// uniqueness comes from the turret's own monotonic shot counter.</para>
+        /// </summary>
+        public ulong CurrentSimTick =>
+            _sessionBound && _host != null ? _host.CurrentTick.Value : 0UL;
 
         public SimCommandEnqueueResult EnqueueCommand(
             in SimPlayerCommand command)
@@ -1326,6 +1414,19 @@ namespace Tarsiege
                     if (motor != null) motor.enabled = false;
                     probes[i].UnbindWorldQuery(_world);
                 }
+            }
+
+            // The turret half of the same rule the probe block above states: a scene
+            // outlives its serial session, and a base turret holding a dead lifecycle
+            // would spawn a round into a torn-down backend during the handoff frame and
+            // would make the NEXT session's bind throw. Release only what THIS host
+            // installed — UnbindEntityLifecycle no-ops on anyone else's binding.
+            if (_sessionCapabilities != null && _sessionCapabilities.Lifecycle != null)
+            {
+                BaseTurret[] turrets = UnityEngine.Object.FindObjectsByType<BaseTurret>(
+                    FindObjectsInactive.Include);
+                for (int i = 0; i < turrets.Length; i++)
+                    turrets[i].UnbindEntityLifecycle(_sessionCapabilities.Lifecycle);
             }
 
             if (s_Instance == this) s_Instance = null;

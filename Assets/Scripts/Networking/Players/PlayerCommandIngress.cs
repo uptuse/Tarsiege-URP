@@ -408,6 +408,15 @@ namespace Tarsiege.Networking
                 command.IsHeld(CommandButton.Jet),
                 command.IsHeld(CommandButton.Ski),
                 command.IsHeld(CommandButton.Fire),
+                // v13 action levels. No extra validation lives here on purpose: the ONLY legal
+                // values of Buttons are the ones PlayerCommand.ValidateFields already admitted
+                // (anything outside DefinedMask is CommandRangeInvalid and never reaches this
+                // adapter), so a per-bit check here would be a second, drifting copy of a rule
+                // the codec already enforces on the bytes.
+                command.IsHeld(CommandButton.Pack),
+                command.IsHeld(CommandButton.Grenade),
+                command.IsHeld(CommandButton.Mine),
+                command.IsHeld(CommandButton.Interact),
                 command.WeaponSlot);
     }
 }

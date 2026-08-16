@@ -42,10 +42,10 @@ namespace Tarsiege.Tests.Networking
 
             Assert.That(identity.Role, Is.EqualTo("server"));
             Assert.That(identity.FamilyId,
-                Is.EqualTo("v12-" + manifest.Hash));
+                Is.EqualTo("v13-" + manifest.Hash));
             Assert.That(identity.BuildGuid,
                 Is.EqualTo("0123456789abcdef0123456789abcdef"));
-            Assert.That(identity.ProtocolVersion, Is.EqualTo(12));
+            Assert.That(identity.ProtocolVersion, Is.EqualTo(13));
             Assert.That(identity.ManifestFormatVersion, Is.EqualTo(manifest.FormatVersion));
             Assert.That(identity.ManifestEntryCount, Is.EqualTo(manifest.Entries.Count));
             Assert.That(identity.ContentHash, Is.EqualTo(manifest.Hash.ToString()));

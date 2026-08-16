@@ -31,16 +31,32 @@ namespace Tarsiege.Tests.Lifecycle
             // 7001 Player, 7002 Vehicle_R35, 7003 Vehicle_Sparrow, 7004 Proj_Disc,
             // 7005 Proj_Blaster, 7006 Proj_Plasma, 7007 Proj_Mortar, 7008 Proj_Grenade,
             // 7009 Proj_Bomb — the projectile-repeats wave took 7004's exemplar and
-            // applied it to the five remaining PLAIN projectiles. The three turret
-            // projectiles, Proj_DiscBE and Proj_Missile stay OUT by design, so this
-            // literal is 9 and not 12.
+            // applied it to the five remaining PLAIN projectiles.
+            //
+            // 7010 Proj_TurretAA, 7011 Proj_TurretPlasma, 7012 Proj_TurretMortar,
+            // 7013 Dep_Turret, 7014 Dep_Mine — the base-defense wave. The three turret
+            // projectiles took the same one-call-site recipe (PrefabForge.SaveProjectile
+            // asks the ledger), and the two deployables are the FIRST non-projectile,
+            // non-vehicle content in this table: PrefabForge.SaveDeployable now asks the
+            // ledger the same way.
+            //
+            // STILL OUT BY DESIGN, and each for its own reason: Proj_Missile and
+            // Proj_DiscBE (Missile is homing, so ProjectileCatalog excludes it and F7 owns
+            // it; DiscBE is a feel-test variant nothing in the shipping loadout fires),
+            // Dep_InvStation / Dep_PulseSensor / Dep_MotionSensor / Dep_Satchel (no DoD
+            // record and no authority stand-down yet — each would replicate an object
+            // whose gameplay still runs on every peer), and BaseTurret.prefab, which is
+            // SCENE-AUTHORED: an in-scene-placed NetworkObject is a different NGO
+            // mechanism and admitting one here would be a second lifecycle wearing this
+            // one's costume. So this literal is 14 and not 21.
+            //
             // This literal is the pin that makes a SILENT registration loud: NGO's
             // NetworkPrefabProcessor auto-registers any imported prefab carrying a
             // NetworkObject, so "the inventory grew and every table agreed" is exactly
             // the failure mode. Bump it only alongside a network-prefabs.tsv row, a
             // feature-dod.tsv record, and a regenerated NetworkPrefabRevision.g.cs
             // (Tarsiege/Build/Forge Network Prefab Content).
-            Assert.That(rows.Length, Is.EqualTo(9));
+            Assert.That(rows.Length, Is.EqualTo(14));
             Assert.That(rows.Length, Is.EqualTo(ContentManifestIds.NetworkPrefab.Count));
             uint previous = 0U;
             for (int i = 0; i < rows.Length; i++)

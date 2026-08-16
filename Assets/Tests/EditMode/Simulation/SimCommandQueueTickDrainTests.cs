@@ -94,7 +94,8 @@ namespace Tarsiege.Tests.Simulation
 
         static SimPlayerCommand Cmd(ulong entity, uint tick, ushort sequence, bool fire = false) =>
             new SimPlayerCommand(new EntityId(entity), tick, sequence,
-                                 0f, 0f, 0f, 0f, false, false, fire, 0);
+                                 0f, 0f, 0f, 0f, false, false, fire,
+                                 false, false, false, false, 0);
 
         [Test]
         public void AtMostOneCommandPerEntityIsAppliedPerDrain()
@@ -256,7 +257,9 @@ namespace Tarsiege.Tests.Simulation
             // would reach the queue. That is the case this guard is for.
             var queue = new SimCommandQueue(4);
             SimCommandEnqueueResult result = queue.TryEnqueue(
-                new SimPlayerCommand(default, 1, 1, 0f, 0f, 0f, 0f, false, false, false, 0));
+                new SimPlayerCommand(default, 1, 1, 0f, 0f, 0f, 0f,
+                                     false, false, false,
+                                     false, false, false, false, 0));
             Assert.That(result.Accepted, Is.False);
             Assert.That(result.Code, Is.EqualTo(SimDiagnosticCode.CommandSenderMismatch),
                 "an entity id of 0 is a command claiming an owner that cannot be its sender");

@@ -59,6 +59,26 @@ namespace Tarsiege.Simulation
         public readonly bool FireHeld;
 
         /// <summary>
+        /// Pack ability LEVEL. NEW AT v13, and it is a level for the reason
+        /// <see cref="CommandButton.Pack"/> gives: the consumer is a toggle, and a bit that meant
+        /// "pressed" would flip it once per redundant copy and once per held fill.
+        /// </summary>
+        [SimField(SimFieldClass.SimState)]
+        public readonly bool PackHeld;
+
+        /// <summary>Grenade LEVEL. NEW AT v13.</summary>
+        [SimField(SimFieldClass.SimState)]
+        public readonly bool GrenadeHeld;
+
+        /// <summary>Mine LEVEL. NEW AT v13.</summary>
+        [SimField(SimFieldClass.SimState)]
+        public readonly bool MineHeld;
+
+        /// <summary>Interact LEVEL. NEW AT v13.</summary>
+        [SimField(SimFieldClass.SimState)]
+        public readonly bool InteractHeld;
+
+        /// <summary>
         /// Weapon-switch intent as an ABSOLUTE slot, carried through from
         /// <see cref="PlayerCommand.WeaponSlot"/>. 0 means "no intent expressed";
         /// 1..<see cref="PlayerCommand.MaxWeaponSlot"/> name the slot the owner wants active.
@@ -79,6 +99,10 @@ namespace Tarsiege.Simulation
             bool spaceHeld,
             bool skiHeld,
             bool fireHeld,
+            bool packHeld,
+            bool grenadeHeld,
+            bool mineHeld,
+            bool interactHeld,
             byte weaponSlot)
         {
             Entity = entity;
@@ -91,6 +115,10 @@ namespace Tarsiege.Simulation
             SpaceHeld = spaceHeld;
             SkiHeld = skiHeld;
             FireHeld = fireHeld;
+            PackHeld = packHeld;
+            GrenadeHeld = grenadeHeld;
+            MineHeld = mineHeld;
+            InteractHeld = interactHeld;
             WeaponSlot = weaponSlot;
         }
 
@@ -103,7 +131,11 @@ namespace Tarsiege.Simulation
         public CommandButton Buttons =>
             (SpaceHeld ? CommandButton.Jet : CommandButton.None) |
             (SkiHeld ? CommandButton.Ski : CommandButton.None) |
-            (FireHeld ? CommandButton.Fire : CommandButton.None);
+            (FireHeld ? CommandButton.Fire : CommandButton.None) |
+            (PackHeld ? CommandButton.Pack : CommandButton.None) |
+            (GrenadeHeld ? CommandButton.Grenade : CommandButton.None) |
+            (MineHeld ? CommandButton.Mine : CommandButton.None) |
+            (InteractHeld ? CommandButton.Interact : CommandButton.None);
     }
 
     public readonly struct SimCommandEnqueueResult

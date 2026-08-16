@@ -26,8 +26,9 @@ namespace Tarsiege.Tests.Simulation
     /// <para>TWO MAPPINGS ARE DELIBERATELY NOT 1:1 AND ARE NAMED, so an exemption is a line a
     /// reviewer reads rather than a silent gap:</para>
     /// <list type="bullet">
-    /// <item><c>PlayerCommand.Buttons</c> FANS OUT to three bools
-    /// (SpaceHeld / SkiHeld / FireHeld) — one wire field, three sim fields.</item>
+    /// <item><c>PlayerCommand.Buttons</c> FANS OUT to seven bools (SpaceHeld / SkiHeld /
+    /// FireHeld and, since v13, PackHeld / GrenadeHeld / MineHeld / InteractHeld) — one wire
+    /// field, seven sim fields.</item>
     /// <item><c>SimPlayerCommand.Entity</c> is supplied by the ingress facade, not by the wire,
     /// because the sender's identity is the server's to decide (§C15.7). A client that could
     /// name its own entity could name someone else's.</item>
@@ -46,7 +47,8 @@ namespace Tarsiege.Tests.Simulation
                 moveY: -50,
                 yaw: 30000,
                 pitch: -4096,
-                buttons: CommandButton.Jet | CommandButton.Fire,
+                buttons: CommandButton.Jet | CommandButton.Fire | CommandButton.Pack |
+                         CommandButton.Mine,
                 weaponSlot: 3);
 
         static SimPlayerCommand Convert(in PlayerCommand command, uint simTick)
@@ -82,6 +84,13 @@ namespace Tarsiege.Tests.Simulation
                         Assert.That(converted.SpaceHeld, Is.True);
                         Assert.That(converted.SkiHeld, Is.False);
                         Assert.That(converted.FireHeld, Is.True);
+                        // v13: the fan-out is now SEVEN bools, and the vector deliberately
+                        // sets two of the four new bits and clears two, so a mapping that
+                        // wired Pack to Grenade cannot pass.
+                        Assert.That(converted.PackHeld, Is.True);
+                        Assert.That(converted.GrenadeHeld, Is.False);
+                        Assert.That(converted.MineHeld, Is.True);
+                        Assert.That(converted.InteractHeld, Is.False);
                         Assert.That(converted.Buttons, Is.EqualTo(baseline.Buttons),
                             "re-assembling the levels must be the inverse of the fan-out");
                     }
@@ -127,6 +136,10 @@ namespace Tarsiege.Tests.Simulation
                 { "SpaceHeld", true },
                 { "SkiHeld", false },
                 { "FireHeld", true },
+                { "PackHeld", true },
+                { "GrenadeHeld", false },
+                { "MineHeld", true },
+                { "InteractHeld", false },
                 { "WeaponSlot", wire.WeaponSlot }
             };
 

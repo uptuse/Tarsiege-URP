@@ -20,6 +20,11 @@ namespace Tarsiege
                 new NetworkPrefabRevisionEntry(7007U, new ContentHash256(0x33710e4fbbc51d10UL, 0x770749447cda9332UL, 0xe492395a264e4380UL, 0x7c33093b85bae7afUL)), // Assets/Resources/Prefabs/Projectiles/Proj_Mortar.prefab
                 new NetworkPrefabRevisionEntry(7008U, new ContentHash256(0x6dce837e567a188cUL, 0x5b29cc5b3c0f1f48UL, 0xf19f818d5ee2d18bUL, 0x955c8c840d4d5fdaUL)), // Assets/Resources/Prefabs/Projectiles/Proj_Grenade.prefab
                 new NetworkPrefabRevisionEntry(7009U, new ContentHash256(0x430e128d9a24a157UL, 0xf17412bd698608e0UL, 0x807f2db8e711bff5UL, 0xf9da79855abb29fdUL)), // Assets/Resources/Prefabs/Projectiles/Proj_Bomb.prefab
+                new NetworkPrefabRevisionEntry(7010U, new ContentHash256(0x901404483880fde9UL, 0xeeb3a08a3cfd54b8UL, 0xba2c30e669e7c477UL, 0x1b256e0b3817a11aUL)), // Assets/Resources/Prefabs/Projectiles/Proj_TurretAA.prefab
+                new NetworkPrefabRevisionEntry(7011U, new ContentHash256(0x0bd4b9f58575dd76UL, 0x9c0cd9f131ab9d45UL, 0x1321b37f44f7ca65UL, 0xc0039c20b2ab1845UL)), // Assets/Resources/Prefabs/Projectiles/Proj_TurretPlasma.prefab
+                new NetworkPrefabRevisionEntry(7012U, new ContentHash256(0x2792b5d43a50f90eUL, 0x2e27c39b76fc71d2UL, 0x1cb611670593a204UL, 0xbc2957d4331698baUL)), // Assets/Resources/Prefabs/Projectiles/Proj_TurretMortar.prefab
+                new NetworkPrefabRevisionEntry(7013U, new ContentHash256(0x4c14e2338c307399UL, 0xb82b1e0516c6ec08UL, 0x4938149c7454383eUL, 0x84c81d28ba692ad4UL)), // Assets/Resources/Prefabs/Deployables/Dep_Turret.prefab
+                new NetworkPrefabRevisionEntry(7014U, new ContentHash256(0x2257a835c0d3406cUL, 0x190dca4ca71cadfbUL, 0x6b4bce2aa4d666daUL, 0x2ae9612a3aef041aUL)), // Assets/Resources/Prefabs/Deployables/Dep_Mine.prefab
             };
     }
 }

@@ -57,7 +57,8 @@ namespace Tarsiege.Tests
                 sum += AvatarBaselineComponentLayout.SizeAt(i);
             Assert.That(sum, Is.EqualTo(615));
             Assert.That(AvatarBaselineFullCodec.ByteSize,
-                Is.EqualTo(2 + 8 + 4 + 4 + 8 + 4 + 1 + 16 + 4 + 1 + sum));
+                // v13 adds 2 bytes of quantized aim pitch between heading and the mask.
+                Is.EqualTo(2 + 8 + 4 + 4 + 8 + 4 + 1 + 16 + 4 + 2 + 1 + sum));
         }
 
         [Test]
@@ -136,7 +137,8 @@ namespace Tarsiege.Tests
                 ComponentPayloads = movement
             };
             byte[] bytes = AvatarStateDeltaCodec.Serialize(delta);
-            Assert.That(bytes.Length, Is.EqualTo(37 + movement.Length));
+            // 39 = the v13 fixed part (37 before the aim-pitch field).
+            Assert.That(bytes.Length, Is.EqualTo(39 + movement.Length));
             Assert.That(AvatarStateDeltaCodec.TryDeserialize(
                 bytes, out AvatarStateDelta actual, out SimDiagnosticCode code), Is.True);
             Assert.That(code, Is.EqualTo(SimDiagnosticCode.None));

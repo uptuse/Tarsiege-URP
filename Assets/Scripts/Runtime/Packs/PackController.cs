@@ -13,7 +13,7 @@ namespace Tarsiege
     /// runs active toggles (repair / jammer / cloak) on the shared energy pool with
     /// auto-off at empty, and handles deployable packs including the two-press satchel.
     /// </summary>
-    public class PackController : MonoBehaviour
+    public class PackController : MonoBehaviour, IBoundProjectileOwner
     {
         [field: SimField(SimFieldClass.DerivedCache)]
         public PackDefinition Current { get; private set; }
@@ -695,6 +695,18 @@ public void RestoreSimulationState(in PackControllerState state)
 
             go = component.gameObject;
             go.transform.SetPositionAndRotation(pos, rotation);
+
+            // A DEPLOYED TURRET IS A SHOOTER, and it needs the same seam a scene-authored
+            // one gets from SimulationHostBootstrap.BindSceneAuthoredTurrets. It cannot get
+            // it there: it did not exist at scene load and it has no scene key. Its owner
+            // id is the bit-50 entity this deploy just derived — the deployable's own
+            // identity, which is exactly what it is. Without this line a placed clamp
+            // turret would replicate as an object and still fire ghost rounds.
+            var deployedTurret = go.GetComponent<BaseTurret>();
+            if (deployedTurret != null)
+                deployedTurret.BindEntityLifecycle(
+                    _entityLifecycle, _instanceResolver, entity);
+
             entityValue = entity.Value;
             return true;
         }

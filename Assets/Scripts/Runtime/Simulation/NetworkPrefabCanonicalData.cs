@@ -50,6 +50,17 @@ namespace Tarsiege
             new HashSet<string>(StringComparer.Ordinal)
             {
                 "Tarsiege.AmmoInventory",
+                // The base-defense wave's three, all on Dep_Turret (7013) or Dep_Mine
+                // (7014). Each of them decides damage, so each is gameplay in the plainest
+                // sense: BaseTurret owns the mount, the barrel reference and the trigger;
+                // TurretBrain owns which target that trigger points at; DeployableMine owns
+                // when a blast happens and how big it is. They are listed explicitly even
+                // though each would now be admitted anyway by HasSimConfigField — the
+                // allowlist is what a reader consults to answer "is this gameplay", and an
+                // implicit answer that depends on whether someone remembered a [SimField]
+                // is the drift this set exists to prevent.
+                "Tarsiege.BaseTurret",
+                "Tarsiege.DeployableMine",
                 "Tarsiege.EnergyPool",
                 "Tarsiege.FlareDispenser",
                 "Tarsiege.FlyerMotor",
@@ -63,7 +74,8 @@ namespace Tarsiege
                 "Tarsiege.PlayerInputRelay",
                 "Tarsiege.PlayerMotor",
                 "Tarsiege.Projectile",
-                "Tarsiege.TargetableEntity","Tarsiege.VehicleRoot",
+                "Tarsiege.TargetableEntity",
+                "Tarsiege.TurretBrain","Tarsiege.VehicleRoot",
                 "Tarsiege.VehicleSeat",
                 "Tarsiege.WeaponController",
                 "Unity.Netcode.Components.NetworkTransform",
@@ -153,6 +165,10 @@ namespace Tarsiege
                 // authored string decides only which explosion is drawn, and a peer that
                 // drew a different one would still take the same damage at the same tick.
                 "Tarsiege.Projectile.explosionFxName",
+
+                // Same argument, same one field, different component. A mine that drew a
+                // different fireball still dealt the same damage at the same tick.
+                "Tarsiege.DeployableMine.explosionFxName",
 
                 "Tarsiege.VehicleRoot.IncomingLock",
                 "Tarsiege.Networking.NetworkPlayerOwnership.ShowTopMostFoldoutHeaderGroup",

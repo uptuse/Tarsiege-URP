@@ -13,7 +13,7 @@ GameObject:
   - component: {fileID: 5861088379346732444}
   - component: {fileID: 8230580890221369306}
   - component: {fileID: 4022964946319400718}
-  - component: {fileID: 546102321943055861}
+  - component: {fileID: 2895460983908205709}
   m_Layer: 8
   m_Name: Proj_Grenade
   m_TagString: Untagged
@@ -134,7 +134,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Tarsiege.Networking::Tarsiege.Networking.ReplicatedImpactCue
   ShowTopMostFoldoutHeaderGroup: 1
---- !u!114 &546102321943055861
+--- !u!114 &2895460983908205709
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}

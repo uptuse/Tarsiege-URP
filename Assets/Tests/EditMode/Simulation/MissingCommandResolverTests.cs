@@ -20,10 +20,14 @@ namespace Tarsiege.Tests.Simulation
 
         static SimPlayerCommand Held(uint tick, ushort sequence) =>
             new SimPlayerCommand(Owner, tick, sequence, 0.5f, -0.25f, 90f, 10f,
-                spaceHeld: true, skiHeld: true, fireHeld: true, weaponSlot: 2);
+                spaceHeld: true, skiHeld: true, fireHeld: true,
+                // v13: pack HELD and the other three released, so the hold arm has a
+                // level to preserve and the zero arm has one to release.
+                packHeld: true, grenadeHeld: false, mineHeld: false, interactHeld: false,
+                weaponSlot: 2);
 
         /// <summary>
-        /// The mask a <see cref="SimPlayerCommand"/>'s three level bools correspond to. Built in
+        /// The mask a <see cref="SimPlayerCommand"/>'s seven level bools correspond to. Built in
         /// the TEST rather than in production, because the resolver's job is to preserve levels
         /// and <see cref="ButtonEdges"/> is the assembly's statement of what levels imply — the
         /// two are deliberately separate, which is why the property cannot be faked by a helper
@@ -32,7 +36,11 @@ namespace Tarsiege.Tests.Simulation
         static CommandButton Mask(in SimPlayerCommand command) =>
             (command.SpaceHeld ? CommandButton.Jet : CommandButton.None) |
             (command.SkiHeld ? CommandButton.Ski : CommandButton.None) |
-            (command.FireHeld ? CommandButton.Fire : CommandButton.None);
+            (command.FireHeld ? CommandButton.Fire : CommandButton.None) |
+            (command.PackHeld ? CommandButton.Pack : CommandButton.None) |
+            (command.GrenadeHeld ? CommandButton.Grenade : CommandButton.None) |
+            (command.MineHeld ? CommandButton.Mine : CommandButton.None) |
+            (command.InteractHeld ? CommandButton.Interact : CommandButton.None);
 
         [Test]
         public void AnUndefinedPolicyIsRefused() =>
@@ -183,7 +191,8 @@ namespace Tarsiege.Tests.Simulation
             var real = new PlayerCommand(100, 55, 0, 0, 0, 0, CommandButton.Jet, 1);
             Assert.That(validator.Accept(real, 100).Accepted, Is.True);
             resolver.Observe(new SimPlayerCommand(
-                Owner, 100, 55, 0f, 0f, 0f, 0f, true, false, false, 1));
+                Owner, 100, 55, 0f, 0f, 0f, 0f, true, false, false,
+                false, false, false, false, 1));
 
             SimPlayerCommand fill = resolver.ResolveMissing(Owner, 101, out _, out _);
 
@@ -212,7 +221,8 @@ namespace Tarsiege.Tests.Simulation
             var queue = new SimCommandQueue(16);
             var resolver = new MissingCommandResolver(MissingCommandPolicy.HoldLastInput, 6);
             resolver.Observe(new SimPlayerCommand(
-                Owner, 100, 55, 0f, 0f, 0f, 0f, true, false, false, 1));
+                Owner, 100, 55, 0f, 0f, 0f, 0f, true, false, false,
+                false, false, false, false, 1));
 
             int before = queue.Count;
             long appliedBefore = queue.AppliedCount;

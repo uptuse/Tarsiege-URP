@@ -35,8 +35,9 @@ namespace Tarsiege.Tests.Lifecycle
     ///
     /// <para><b>The exemplar was repeated, not replaced.</b> The disc-named tests below are
     /// kept verbatim as the worked example; the projectile-repeats wave added the
-    /// <see cref="Ledgered"/> table and three tests that apply the same three claims to all
-    /// six ledgered projectiles (7004-7009) plus a pin on the five that stay OUT. The
+    /// <see cref="Ledgered"/> table and three tests that apply the same three claims to
+    /// every ledgered projectile — 7004-7009 then, 7004-7012 since the base-defense wave
+    /// added the three TURRET rounds — plus a pin on the ones that stay OUT. The
     /// per-projectile tests go further than the disc's in one place: they compare the
     /// forged prefab's whole §C11 policy against the ledger CELLS, because
     /// NetworkEntityPolicyAuthoring's own defaults (OwnerPredicted, DistanceTiered) are a
@@ -76,7 +77,17 @@ namespace Tarsiege.Tests.Lifecycle
             new LedgeredProjectile("Proj_Plasma", 7006U, "Plasma"),
             new LedgeredProjectile("Proj_Mortar", 7007U, "Mortar"),
             new LedgeredProjectile("Proj_Grenade", 7008U, "GrenadeLauncher", "HandGrenade"),
-            new LedgeredProjectile("Proj_Bomb", 7009U, "HavocBomb")
+            new LedgeredProjectile("Proj_Bomb", 7009U, "HavocBomb"),
+            // The base-defense wave. These three differ from the six above in exactly one
+            // way that matters to this fixture: their firing weapon assets live in
+            // Resources/Data/Turrets/, not Resources/Data/Weapons/. That is not a
+            // cosmetic difference — ProjectileCatalog scanned only the second directory,
+            // so a turret shot had a protocol id, a prefab and a ledger row and STILL
+            // resolved to lifecycle.unknown_content at spawn time. The catalog now scans
+            // both, and CatalogMapsEveryLedgeredProjectile is what would have caught it.
+            new LedgeredProjectile("Proj_TurretAA", 7010U, "TurretAAShot"),
+            new LedgeredProjectile("Proj_TurretPlasma", 7011U, "TurretPlasmaShot"),
+            new LedgeredProjectile("Proj_TurretMortar", 7012U, "TurretMortarShot")
         };
 
         /// <summary>
@@ -85,22 +96,31 @@ namespace Tarsiege.Tests.Lifecycle
         /// appearing in network-prefabs.tsv is a claim that the reason no longer holds:
         ///
         /// <list type="bullet">
-        /// <item><description><c>Proj_TurretAA</c>, <c>Proj_TurretMortar</c>,
-        /// <c>Proj_TurretPlasma</c> — turret shots have no PackController owner and still
-        /// run the legacy fire path, so nothing routes them through
-        /// PrefabForge.SaveProjectile or the bound lifecycle (F3).</description></item>
         /// <item><description><c>Proj_DiscBE</c> — emitted by BloodEagleForge, which does
         /// not call SaveProjectile, so a row here would promise a NetworkObject no forge
         /// stamps.</description></item>
         /// <item><description><c>Proj_Missile</c> — MissileLauncher is <c>homing:1</c>, and
         /// ProjectileCatalog.IsMigrated excludes homing weapons by the same predicate the
-        /// fire path uses, so it has no bound spawn to replicate (F2c).</description></item>
+        /// fire path uses, so it has no bound spawn to replicate (F2c). The Missile SENTRY
+        /// barrel fires this same prefab and is excluded by the same predicate in
+        /// BaseTurret.TryFireBound, so the two halves cannot drift apart.</description></item>
         /// </list>
+        ///
+        /// <para><b>The three turret projectiles left this list in the base-defense
+        /// wave</b>, and the reason they were here is worth keeping: they were excluded
+        /// because "turret shots have no PackController owner and still run the legacy fire
+        /// path". Half of that is still true — a turret still has no PackController, and
+        /// its round is still stepped by <c>Projectile.Update</c> rather than by
+        /// <c>ProjectileSystem</c>. What changed is that owning the INSTANCE and stepping
+        /// the FLIGHT turned out to be separable: <c>BaseTurret</c> spawns through the
+        /// lifecycle (identity, placement, NGO) and releases through
+        /// <c>IBoundProjectileOwner</c>, while the flight stays legacy. Ledgering them is
+        /// therefore a claim about visibility, not a claim that turret fire is
+        /// tick-driven.</para>
         /// </summary>
         static readonly string[] DeliberatelyUnledgered =
         {
-            "Proj_DiscBE", "Proj_Missile",
-            "Proj_TurretAA", "Proj_TurretMortar", "Proj_TurretPlasma"
+            "Proj_DiscBE", "Proj_Missile"
         };
 
         sealed class LedgeredProjectile
@@ -277,10 +297,10 @@ namespace Tarsiege.Tests.Lifecycle
                 "ids with this dictionary and throws on a duplicate");
         }
 
-        // ------------------------------------------- the ledger half, all six projectiles
+        // ---------------------------------------- the ledger half, all nine projectiles
 
         [Test]
-        public void TheLedgerDeclaresExactlyTheSixPlainProjectiles()
+        public void TheLedgerDeclaresExactlyTheNineLedgeredProjectiles()
         {
             Dictionary<string, uint> declared = DeclaredPrefabs();
 
@@ -302,11 +322,11 @@ namespace Tarsiege.Tests.Lifecycle
                     "silently turns the pin into a tautology");
                 Assert.That(declared.ContainsKey(path), Is.False,
                     path + " gained a §C11 row. Read the DeliberatelyUnledgered doc " +
-                    "before deleting this line: turret shots have no PackController " +
-                    "owner, Proj_DiscBE is not routed through SaveProjectile, and " +
-                    "Proj_Missile is homing and therefore outside ProjectileCatalog. A " +
-                    "row for any of them promises a bound, forged, catalogued spawn that " +
-                    "does not exist.");
+                    "before deleting this line: Proj_DiscBE is not routed through " +
+                    "SaveProjectile, and Proj_Missile is homing and therefore outside " +
+                    "ProjectileCatalog — and outside BaseTurret.TryFireBound, which " +
+                    "declines on the same predicate. A row for either promises a forged, " +
+                    "catalogued spawn that does not exist.");
             }
 
             int projectileRows = 0;

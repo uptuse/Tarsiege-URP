@@ -60,12 +60,12 @@
 
 message_id	name	kind	packing	sendto	delivery	max_size_bytes	declared_size_bytes	version_added	note
 
-1	NetworkPlayerOwnership.SubmitInputRpc	rpc	rpc_param	Server	Unreliable	128	-	8	D-1 command ingress: one 61-byte PlayerCommandPacketMessage plus RpcParams. Four fixed command slots carry current + previous 3 with canonical zero-fill; transport delivery remains Unreliable.
+1	NetworkPlayerOwnership.SubmitInputRpc	rpc	rpc_param	Server	Unreliable	128	-	8	D-1 command ingress: one 61-byte PlayerCommandPacketMessage plus RpcParams, unchanged in size by v13's four action bits. Four fixed command slots carry current + previous 3 with canonical zero-fill; transport delivery remains Unreliable.
 2	NetworkPlayerOwnership.HitConfirmedRpc	rpc	rpc_param	Owner	Reliable	64	-	1	server confirmation: command sequence and damage = 8 bytes. Reliable because it is a §C5 layer 3 committed effect and must arrive exactly once.
 3	NetworkPlayerOwnership._scenarioStartServerTime	netvar	rpc_param	-	ReliableSequenced	64	-	1	replicated scenario epoch, one double. Server-write, everyone-read; the B1 harness aligns its measurement window on it.
 5	NetworkPlayerOwnership.OwnerCorrectionRpc	rpc	rpc_param	Owner	Reliable	192	-	10	D-3 server-to-owner correction: one 85-byte OwnerCorrectionMessage; Reliable is the frozen v10 policy
-6	NetworkPlayerOwnership.BaselineFullRpc	rpc	rpc_param	SpecifiedInParams	Reliable	768	-	11	D-6 fixed 667-byte full baseline; destination is selected by RpcTarget in parameters.
-7	NetworkPlayerOwnership.StateDeltaRpc	rpc	rpc_param	SpecifiedInParams	Unreliable	768	-	11	D-6 sparse replaceable state delta, modeled here at its reviewed 652-byte maximum.
+6	NetworkPlayerOwnership.BaselineFullRpc	rpc	rpc_param	SpecifiedInParams	Reliable	768	-	11	D-6 full baseline, fixed 669 bytes at v13 (667 before the aim-pitch field); destination is selected by RpcTarget in parameters.
+7	NetworkPlayerOwnership.StateDeltaRpc	rpc	rpc_param	SpecifiedInParams	Unreliable	768	-	11	D-6 sparse replaceable state delta, modeled here at its reviewed 654-byte v13 maximum (652 before the aim-pitch field).
 8	NetworkPlayerOwnership.BaselineControlRpc	rpc	rpc_param	Server	Reliable	96	-	11	D-6 fixed 19-byte bounded recovery request or applied acknowledgement.
 -	PlayerMovementState	state_codec	struct_packed	-	-	-	77	1	the §C6 movement state. 613 declared bits round to 77 bytes = PlayerMovementStateCodec.ByteSize, and golden/protocol-vectors.tsv is reproduced from this layout by E1-007. OwnerCorrection embeds the same canonical 77 bytes.
 -	HealthState	state_codec	struct_packed	-	-	-	27	6	C5 health/death state codec, including the two-byte schema header and death/commit ticks
@@ -74,9 +74,9 @@ message_id	name	kind	packing	sendto	delivery	max_size_bytes	declared_size_bytes	
 -	PlayerCommand	state_codec	struct_packed	-	-	-	14	8	D-1 integer-only command codec; nested in PlayerCommandPacket without a per-command header
 -	PlayerCommandPacket	state_codec	struct_packed	-	-	-	61	8	D-1 fixed four-slot command packet codec with one two-byte schema header
 -	OwnerCorrection	state_codec	struct_packed	-	-	-	85	10	D-3 correction codec: header, authoritative tick, acknowledged sequence, and one nested movement state
--	AvatarBaselineFull	state_codec	struct_packed	-	-	-	667	11	D-6 fixed full-baseline envelope with the canonical 615-byte seven-component payload.
--	AvatarStateDelta	state_codec	struct_packed	-	-	-	652	11	D-6 maximum sparse-delta layout: 37-byte header plus at most 615 component bytes.
--	AvatarStateDeltaSparse	state_codec	struct_packed	-	-	-	114	11	D-6 movement-only sparse-delta layout: the same 37-byte header plus the canonical 77-byte movement payload.
+-	AvatarBaselineFull	state_codec	struct_packed	-	-	-	669	11	D-6 fixed full-baseline envelope with the canonical 615-byte seven-component payload; 669 bytes since v13's two-byte aim pitch.
+-	AvatarStateDelta	state_codec	struct_packed	-	-	-	654	11	D-6 maximum sparse-delta layout: 39-byte v13 header plus at most 615 component bytes.
+-	AvatarStateDeltaSparse	state_codec	struct_packed	-	-	-	116	11	D-6 movement-only sparse-delta layout: the same 39-byte v13 header plus the canonical 77-byte movement payload.
 -	BaselineControl	state_codec	struct_packed	-	-	-	19	11	D-6 fixed recovery request/applied-ack control codec.
 -	SimulationConfig	config_layout	struct_packed	-	-	-	-	2	the §C8 match-start freeze. It has a canonical SIGNATURE and no byte layout: connection approval compares a hash, nothing serializes the struct, and declaring a byte order for it would invent a format to make a table look complete. Its golden is a SimulationConfigLayout fingerprint row.
 -	TarsiegeFrameHeader	frame_header	struct_packed	-	-	-	12	1	twelve bytes at offset 0 of a Tarsiege UDP payload. DECLARED BY THIS LANE, not emitted by any build today.

@@ -110,7 +110,8 @@ namespace Tarsiege.EditorBuild
                 "Every field at a boundary a wrap-blind or sign-blind encoder loses: tick one " +
                 "below the uint wrap, sequence one below the ushort wrap, full deflection with " +
                 "OPPOSITE signs on the two axes, the largest yaw, the most NEGATIVE legal " +
-                "pitch, all three defined button bits, and the highest legal weapon slot.");
+                "pitch, ALL SEVEN defined button bits (v13: Jet|Ski|Fire|Pack|Grenade|Mine|" +
+                "Interact = 127), and the highest legal weapon slot.");
 
             Row(sb, "commandpacket-single", "PlayerCommandPacket",
                 PlayerCommandPacketCodec.Serialize(new PlayerCommandPacket(
@@ -360,6 +361,9 @@ static AvatarStateDelta BaselineDelta(byte mask)
                 BaselineTick = uint.MaxValue - 2U,
                 LayoutFingerprint = ulong.MaxValue,
                 HeadingDegrees = 359f,
+                // v13: the most NEGATIVE legal pitch, so a sign-blind or width-blind encoder of
+                // the new field is visible in the vector rather than merely in its length.
+                PitchUnits = (short)(-PlayerCommand.MaxPitchUnits),
                 ComponentMask = mask,
                 PayloadLength = checked((ushort)sparse.Length),
                 ComponentPayloads = sparse
@@ -382,6 +386,11 @@ static AvatarBaselineFull BaselineFull(bool extremes)
                 Weapon2 = extremes ? uint.MaxValue - 1U : 0U,
                 Weapon3 = extremes ? uint.MaxValue : 0U,
                 HeadingDegrees = extremes ? 359f : 0f,
+                // v13. The minimum row pins the zero pitch (level aim, and the value a
+                // width-blind decoder would also produce); the extremes row pins the largest
+                // POSITIVE legal pitch, opposite in sign to the delta vectors' extreme, so a
+                // swapped or sign-blind field cannot pass both.
+                PitchUnits = extremes ? PlayerCommand.MaxPitchUnits : (short)0,
                 ComponentMask = 0x7f,
                 ComponentPayloads = BaselineComponents()
             };

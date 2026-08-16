@@ -36,9 +36,9 @@ NetworkPlayerOwnership.HitConfirmedRpc	1	commandSequence	uint	32	raw_u32	-	1	the
 NetworkPlayerOwnership.HitConfirmedRpc	2	damage	float	32	raw_f32	-	1	raw float32.
 NetworkPlayerOwnership._scenarioStartServerTime	1	value	double	64	raw_f64	-	1	the replicated value. NetworkVariable deltas are reliable and ordered.
 NetworkPlayerOwnership.OwnerCorrectionRpc	1	message	OwnerCorrectionMessage	680	raw_bytes680	-	1	INetworkSerializable adapter delegates to the canonical 85-byte OwnerCorrectionCodec.
-NetworkPlayerOwnership.BaselineFullRpc	1	message	BaselineFullMessage	5336	raw_bytes5336	-	1	INetworkSerializable adapter delegates to the canonical fixed 667-byte AvatarBaselineFullCodec.
+NetworkPlayerOwnership.BaselineFullRpc	1	message	BaselineFullMessage	5352	raw_bytes5352	-	1	INetworkSerializable adapter delegates to the canonical fixed 669-byte AvatarBaselineFullCodec (667 before v13's aim pitch).
 NetworkPlayerOwnership.BaselineFullRpc	2	rpcParams	RpcParams	0	unserialized	-	0	destination target metadata is in the signature and never serialized in the payload.
-NetworkPlayerOwnership.StateDeltaRpc	1	message	StateDeltaMessage	5216	raw_bytes5216	-	1	INetworkSerializable adapter delegates to AvatarStateDeltaCodec; this declares its maximum 652-byte payload.
+NetworkPlayerOwnership.StateDeltaRpc	1	message	StateDeltaMessage	5232	raw_bytes5232	-	1	INetworkSerializable adapter delegates to AvatarStateDeltaCodec; this declares its maximum 654-byte payload (652 before v13's aim pitch).
 NetworkPlayerOwnership.StateDeltaRpc	2	rpcParams	RpcParams	0	unserialized	-	0	destination target metadata is in the signature and never serialized in the payload.
 NetworkPlayerOwnership.BaselineControlRpc	1	message	BaselineControlMessage	152	raw_bytes152	-	1	INetworkSerializable adapter delegates to the canonical fixed 19-byte BaselineControlCodec.
 NetworkPlayerOwnership.BaselineControlRpc	2	rpcParams	RpcParams	0	unserialized	-	0	sender metadata is supplied by NGO and never serialized in the payload.
@@ -92,7 +92,7 @@ PlayerCommand	3	MoveX	sbyte	8	raw_i8	-	1	quantized stick X.
 PlayerCommand	4	MoveY	sbyte	8	raw_i8	-	1	quantized stick Y.
 PlayerCommand	5	Yaw	ushort	16	raw_u16	-	1	full-turn yaw units.
 PlayerCommand	6	Pitch	short	16	raw_i16	-	1	1/256 degree pitch units.
-PlayerCommand	7	Buttons	CommandButton	8	raw_u8	-	1	Jet/Ski/Fire level bits.
+PlayerCommand	7	Buttons	CommandButton	8	raw_u8	-	1	Jet/Ski/Fire/Pack/Grenade/Mine/Interact level bits (v13 widened DefinedMask to 127).
 PlayerCommand	8	WeaponSlot	byte	8	raw_u8	-	1	absolute desired weapon slot.
 
 PlayerCommandPacket	1	SchemaVersion	ushort	16	raw_u16	-	1	one packet-level schema header, PlayerCommand.CurrentSchemaVersion = 1.
@@ -215,8 +215,9 @@ AvatarBaselineFull	9	Weapon1	uint	32	raw_u32	-	1	canonical weapon slot 1 or zero
 AvatarBaselineFull	10	Weapon2	uint	32	raw_u32	-	1	canonical weapon slot 2 or zero padding.
 AvatarBaselineFull	11	Weapon3	uint	32	raw_u32	-	1	canonical weapon slot 3 or zero padding.
 AvatarBaselineFull	12	HeadingDegrees	float	32	raw_f32	-	1	finite heading in [0,360).
-AvatarBaselineFull	13	ComponentMask	byte	8	raw_u8	-	1	fixed full mask 0x7f.
-AvatarBaselineFull	14	ComponentPayloads	AvatarComponentPayloads	4920	raw_bytes4920	-	1	all seven canonical component bodies in fixed layout order.
+AvatarBaselineFull	13	PitchUnits	short	16	raw_i16	-	1	v13 quantized aim pitch in 1/256 degree units, bounded by PlayerCommand.MaxPitchUnits.
+AvatarBaselineFull	14	ComponentMask	byte	8	raw_u8	-	1	fixed full mask 0x7f.
+AvatarBaselineFull	15	ComponentPayloads	AvatarComponentPayloads	4920	raw_bytes4920	-	1	all seven canonical component bodies in fixed layout order.
 
 AvatarStateDelta	1	SchemaVersion	ushort	16	raw_u16	-	1	SimStateBytes two-byte header, schema 1.
 AvatarStateDelta	2	EntityId	ulong	64	raw_u64	-	1	stable entity identity.
@@ -225,9 +226,10 @@ AvatarStateDelta	4	Generation	uint	32	raw_u32	-	1	spawn generation.
 AvatarStateDelta	5	BaselineTick	uint	32	raw_u32	-	1	full baseline this sparse delta depends on.
 AvatarStateDelta	6	LayoutFingerprint	ulong	64	raw_u64	-	1	canonical component-layout identity.
 AvatarStateDelta	7	HeadingDegrees	float	32	raw_f32	-	1	finite heading in [0,360).
-AvatarStateDelta	8	ComponentMask	byte	8	raw_u8	-	1	nonzero seven-bit sparse component mask.
-AvatarStateDelta	9	PayloadLength	ushort	16	raw_u16	-	1	actual sparse payload bytes; 615 in this declared maximum layout.
-AvatarStateDelta	10	ComponentPayloads	AvatarComponentPayloads	4920	raw_bytes4920	-	1	maximum seven-component payload; shorter masks serialize a strict prefix selected by layout.
+AvatarStateDelta	8	PitchUnits	short	16	raw_i16	-	1	v13 quantized aim pitch in 1/256 degree units, bounded by PlayerCommand.MaxPitchUnits.
+AvatarStateDelta	9	ComponentMask	byte	8	raw_u8	-	1	nonzero seven-bit sparse component mask.
+AvatarStateDelta	10	PayloadLength	ushort	16	raw_u16	-	1	actual sparse payload bytes; 615 in this declared maximum layout.
+AvatarStateDelta	11	ComponentPayloads	AvatarComponentPayloads	4920	raw_bytes4920	-	1	maximum seven-component payload; shorter masks serialize a strict prefix selected by layout.
 
 AvatarStateDeltaSparse	1	SchemaVersion	ushort	16	raw_u16	-	1	SimStateBytes two-byte header, schema 1.
 AvatarStateDeltaSparse	2	EntityId	ulong	64	raw_u64	-	1	stable entity identity.
@@ -236,9 +238,10 @@ AvatarStateDeltaSparse	4	Generation	uint	32	raw_u32	-	1	spawn generation.
 AvatarStateDeltaSparse	5	BaselineTick	uint	32	raw_u32	-	1	full baseline this sparse delta depends on.
 AvatarStateDeltaSparse	6	LayoutFingerprint	ulong	64	raw_u64	-	1	canonical component-layout identity.
 AvatarStateDeltaSparse	7	HeadingDegrees	float	32	raw_f32	-	1	finite heading in [0,360).
-AvatarStateDeltaSparse	8	ComponentMask	byte	8	raw_u8	-	1	movement-only mask 0x01 for this declared variant.
-AvatarStateDeltaSparse	9	PayloadLength	ushort	16	raw_u16	-	1	movement payload length 77.
-AvatarStateDeltaSparse	10	ComponentPayloads	AvatarMovementPayload	616	raw_bytes616	-	1	canonical movement component body only.
+AvatarStateDeltaSparse	8	PitchUnits	short	16	raw_i16	-	1	v13 quantized aim pitch in 1/256 degree units, bounded by PlayerCommand.MaxPitchUnits.
+AvatarStateDeltaSparse	9	ComponentMask	byte	8	raw_u8	-	1	movement-only mask 0x01 for this declared variant.
+AvatarStateDeltaSparse	10	PayloadLength	ushort	16	raw_u16	-	1	movement payload length 77.
+AvatarStateDeltaSparse	11	ComponentPayloads	AvatarMovementPayload	616	raw_bytes616	-	1	canonical movement component body only.
 
 BaselineControl	1	SchemaVersion	ushort	16	raw_u16	-	1	SimStateBytes two-byte header, schema 1.
 BaselineControl	2	Operation	BaselineControlOperation	8	raw_u8	-	1	RequestFull=1 or AppliedAck=2.

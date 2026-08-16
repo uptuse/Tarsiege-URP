@@ -245,6 +245,23 @@ namespace Tarsiege
         readonly List<ushort> _lastAppliedSequence = new List<ushort>(16);
         [SimField(SimFieldClass.SimState)]
         readonly List<bool> _hasAppliedSequence = new List<bool>(16);
+
+        // ── v13: THE ACTION-EDGE LATCH. One previous LEVEL sample per registered entity,
+        //    index-parallel with _entities, so the press edge is `current & ~previous` — the same
+        //    arithmetic ButtonEdges states and WeaponController.SetFireHeld already performs for
+        //    fire. It lives here rather than on the avatar because this is the only object that
+        //    sees CONSECUTIVE authoritative levels: the drain applies at most one command per
+        //    entity per tick, and EndApplyTick supplies a fill for every tick it did not.
+        //
+        //    IT IS UPDATED ON BOTH PATHS — applied command and missing-command fill — and that
+        //    is what makes the toggle safe rather than merely usually-safe. Both fill arms are
+        //    monotone with respect to the previous level (HoldLastInput repeats it exactly;
+        //    ZeroInput releases every action bit), so a fill can only ever produce a RELEASE
+        //    edge, never a press. Edges are therefore derived only on the applied path, and the
+        //    fill path records the level so the NEXT real command's edge is computed against
+        //    what the simulation actually ran, not against a level six ticks stale.
+        [SimField(SimFieldClass.SimState)]
+        readonly List<CommandButton> _lastActionLevels = new List<CommandButton>(16);
         [SimField(SimFieldClass.TickScratch)]
         readonly List<bool> _appliedThisTick = new List<bool>(16);
         [SimField(SimFieldClass.Presentation)]
@@ -285,6 +302,14 @@ namespace Tarsiege
         long _appliedWeaponSlotCount;
         [SimField(SimFieldClass.Presentation)]
         long _refusedWeaponSlotCount;
+        [SimField(SimFieldClass.Presentation)]
+        long _packEdgeCount;
+        [SimField(SimFieldClass.Presentation)]
+        long _grenadeEdgeCount;
+        [SimField(SimFieldClass.Presentation)]
+        long _mineEdgeCount;
+        [SimField(SimFieldClass.Presentation)]
+        long _interactEdgeCount;
 
         /// <summary>
         /// How many retirements are remembered. A command already in the queue when its
@@ -318,6 +343,24 @@ namespace Tarsiege
         /// kit. Counted rather than thrown: the wire field is bounded by MaxWeaponSlot and the
         /// kit is bounded by the loadout, and the two are different bounds on purpose.</summary>
         public long RefusedWeaponSlotCount => _refusedWeaponSlotCount;
+
+        /// <summary>
+        /// v13 action PRESS EDGES the authority honoured, one counter per action. These are the
+        /// live half of the action-pulse claim: a client asked, and the server acted exactly
+        /// once. A held button that produced more edges than presses would show up here as a
+        /// count that outruns the player's fingers, which is why they are counted separately
+        /// rather than rolled into AppliedCommandCount.
+        /// </summary>
+        public long PackEdgeCount => _packEdgeCount;
+
+        /// <summary>Grenade press edges honoured. See <see cref="PackEdgeCount"/>.</summary>
+        public long GrenadeEdgeCount => _grenadeEdgeCount;
+
+        /// <summary>Mine press edges honoured. See <see cref="PackEdgeCount"/>.</summary>
+        public long MineEdgeCount => _mineEdgeCount;
+
+        /// <summary>Interact press edges honoured. See <see cref="PackEdgeCount"/>.</summary>
+        public long InteractEdgeCount => _interactEdgeCount;
 
         /// <summary>Ticks on which some registered entity received no command. §C16.</summary>
         public long MissingCommandCount => _missingCommandCount;
@@ -405,6 +448,10 @@ namespace Tarsiege
             _resolvers.Add(new MissingCommandResolver(_policy, _maxHeldRepeatTicks));
             _lastAppliedSequence.Add(0);
             _hasAppliedSequence.Add(false);
+            // A fresh registration starts with every action level RELEASED, so the owner's first
+            // command carrying a held action reads as a genuine press. Starting from "unknown"
+            // and suppressing the first edge would eat a legitimate press on every respawn.
+            _lastActionLevels.Add(CommandButton.None);
             _appliedThisTick.Add(false);
             _pendingReport.Add(false);
             _pendingArm.Add(MissingCommandPolicy.ZeroInput);
@@ -424,6 +471,7 @@ namespace Tarsiege
                 _resolvers.RemoveAt(i);
                 _lastAppliedSequence.RemoveAt(i);
                 _hasAppliedSequence.RemoveAt(i);
+                _lastActionLevels.RemoveAt(i);
                 _appliedThisTick.RemoveAt(i);
                 _pendingReport.RemoveAt(i);
                 _pendingArm.RemoveAt(i);
@@ -501,6 +549,13 @@ namespace Tarsiege
                     fill.YawDegrees,
                     fill.PitchDegrees);
 
+                // v13. NO ACTION EDGE IS DISPATCHED FROM A FILL, and the level is still recorded.
+                // Neither arm can produce a press — HoldLastInput repeats the previous level and
+                // ZeroInput releases it — so dispatching would be dead code that looked live.
+                // Recording is not optional: without it a held pack would be re-pressed the
+                // moment a real command resumed after a zero-arm fill.
+                if (i < _lastActionLevels.Count) _lastActionLevels[i] = fill.Buttons;
+
                 // The code is CommandMissing every time, by contract. Referenced so a reader can
                 // see the resolver's diagnosis is not discarded, and so the compiler proves the
                 // out parameter is consumed.
@@ -559,6 +614,31 @@ namespace Tarsiege
                     command.FireHeld,
                     command.YawDegrees,
                     command.PitchDegrees);
+
+                // v13 ACTION EDGES, derived from CONSECUTIVE authoritative levels and dispatched
+                // AFTER the input so a pack toggled in the same command as a look already has the
+                // avatar facing where the owner asked. `current & ~previous` is the whole
+                // machinery: four redundant copies of one command are collapsed to one
+                // application by the tick-keyed drain, and a held level therefore yields exactly
+                // one press no matter how many times it is re-sent or re-held.
+                if (i < _lastActionLevels.Count)
+                {
+                    CommandButton levels = command.Buttons;
+                    CommandButton pressed = ButtonEdges.Pressed(levels, _lastActionLevels[i]);
+                    _lastActionLevels[i] = levels;
+
+                    bool pack = (pressed & CommandButton.Pack) != 0;
+                    bool grenade = (pressed & CommandButton.Grenade) != 0;
+                    bool mine = (pressed & CommandButton.Mine) != 0;
+                    bool interact = (pressed & CommandButton.Interact) != 0;
+                    if (pack) _packEdgeCount++;
+                    if (grenade) _grenadeEdgeCount++;
+                    if (mine) _mineEdgeCount++;
+                    if (interact) _interactEdgeCount++;
+                    if (pack || grenade || mine || interact)
+                        avatar.ApplyExternalActionEdges(pack, grenade, mine, interact);
+                }
+
                 _appliedCommandCount++;
                 return;
             }
@@ -591,6 +671,7 @@ namespace Tarsiege
             _resolvers.Clear();
             _lastAppliedSequence.Clear();
             _hasAppliedSequence.Clear();
+            _lastActionLevels.Clear();
             _appliedThisTick.Clear();
             _pendingReport.Clear();
             _pendingArm.Clear();

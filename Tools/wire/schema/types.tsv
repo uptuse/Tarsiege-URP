@@ -47,7 +47,7 @@ StableContentId	u32	32	32	one uint
 ComponentTypeId	u32	32	32	one uint
 ContentHash256	u64x4	256	256	four ulongs, the §C8 SimulationContentHash. Carried by the v12 ConnectionApprovalPayload and referenced by SimulationConfig.
 RpcParams	none	0	0	Netcode fills this from the transport; it is never serialized
-CommandButton	u8	8	8	one byte; the append-only [Flags] enum used by PlayerCommand.Buttons
+CommandButton	u8	8	8	one byte; the append-only [Flags] enum used by PlayerCommand.Buttons (v13 bits 0-6, DefinedMask 127)
 PlayerCommand	PlayerCommand	112	112	14-byte canonical PlayerCommandCodec payload; nested only inside PlayerCommandPacket
 PlayerCommandPacketMessage	PlayerCommandPacket	488	488	61-byte INetworkSerializable wrapper around the canonical PlayerCommandPacket codec
 PlayerMovementState	PlayerMovementState	616	616	77-byte canonical PlayerMovementStateCodec payload; nested inside OwnerCorrection
@@ -55,6 +55,6 @@ OwnerCorrectionMessage	OwnerCorrection	680	680	85-byte INetworkSerializable wrap
 BaselineControlOperation	u8	8	8	closed D-6 recovery control enum: RequestFull or AppliedAck
 AvatarComponentPayloads	bytes615	4920	4920	maximum seven-component avatar payload, 615 canonical bytes
 AvatarMovementPayload	bytes77	616	616	movement-only sparse avatar payload, the canonical 77-byte PlayerMovementState body
-BaselineFullMessage	AvatarBaselineFull	5336	5336	667-byte INetworkSerializable wrapper around AvatarBaselineFullCodec
-StateDeltaMessage	AvatarStateDelta	5216	5216	maximum 652-byte INetworkSerializable wrapper around AvatarStateDeltaCodec
+BaselineFullMessage	AvatarBaselineFull	5352	5352	669-byte INetworkSerializable wrapper around AvatarBaselineFullCodec (v13)
+StateDeltaMessage	AvatarStateDelta	5232	5232	maximum 654-byte INetworkSerializable wrapper around AvatarStateDeltaCodec (v13)
 BaselineControlMessage	BaselineControl	152	152	19-byte INetworkSerializable wrapper around BaselineControlCodec

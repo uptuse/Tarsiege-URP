@@ -185,6 +185,13 @@ namespace Tarsiege.Simulation
                     false,
                     false,
                     false,
+                    // v13 action levels are RELEASED by the zero arm, exactly like fire. A
+                    // released level can only ever produce a RELEASE edge on the consumer side,
+                    // never a press, so the neutral arm cannot toggle a pack or throw a grenade.
+                    false,
+                    false,
+                    false,
+                    false,
                     _hasLastAccepted ? _lastAccepted.WeaponSlot : (byte)0);
             }
 
@@ -208,6 +215,14 @@ namespace Tarsiege.Simulation
                 _lastAccepted.SpaceHeld,
                 _lastAccepted.SkiHeld,
                 _lastAccepted.FireHeld,
+                // v13: the four action levels are REPEATED, not zeroed, for the same reason the
+                // fire level is. Repeating them yields a pressed edge of exactly zero; ZEROING
+                // one and then seeing the real level return high would manufacture a SECOND
+                // press, which is the toggle-spam failure §C16 forbids.
+                _lastAccepted.PackHeld,
+                _lastAccepted.GrenadeHeld,
+                _lastAccepted.MineHeld,
+                _lastAccepted.InteractHeld,
                 _lastAccepted.WeaponSlot);
         }
     }

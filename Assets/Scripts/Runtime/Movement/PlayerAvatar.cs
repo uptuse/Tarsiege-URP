@@ -215,6 +215,35 @@ public void SetExternalInput(
             if (weapons != null) weapons.SetFireHeld(_externalFire);
         }
 
+        /// <summary>
+        /// Applies the four v13 ACTION EDGES the authoritative command applier derived. NEW AT
+        /// v13, and it is deliberately the only new seam this bump opens on the avatar.
+        ///
+        /// <para>EDGES, NOT LEVELS, AND THAT ASYMMETRY WITH <see cref="SetExternalInput"/> IS THE
+        /// POINT. Move/jet/ski/fire are continuous states the motor and the weapon re-read every
+        /// tick, so the wire carries a level and the consumer holds it. Pack, grenade, mine and
+        /// interact are one-shot ACTIONS whose consumers (<c>PackController.ToggleActive</c>,
+        /// <c>WeaponController.ThrowGrenade</c> / <c>DropMine</c>,
+        /// <c>InteractionProbe.TryInteract</c>) have no level to hold — calling them once per tick
+        /// while a button is down would toggle a cloak sixty times a second. The wire still
+        /// carries LEVELS (§C16); the edge is derived from consecutive applied levels by
+        /// <c>ButtonEdges.Pressed</c> in <c>PlayerAvatarCommandApplier</c>, which is the one place
+        /// that holds the previous level, and only the resulting press edges arrive here.</para>
+        ///
+        /// <para>It routes into the SAME four private handlers the local input path uses, so the
+        /// in-vehicle guard and the null checks are shared rather than duplicated: a rule that
+        /// held for a local player and not for a networked one is exactly the divergence
+        /// server-authority exists to prevent.</para>
+        /// </summary>
+        public void ApplyExternalActionEdges(
+            bool packPressed, bool grenadePressed, bool minePressed, bool interactPressed)
+        {
+            if (packPressed) OnPack();
+            if (grenadePressed) OnGrenade();
+            if (minePressed) OnMine();
+            if (interactPressed) OnInteract();
+        }
+
         public void ClearExternalInput()
         {
             _externalInput = false;

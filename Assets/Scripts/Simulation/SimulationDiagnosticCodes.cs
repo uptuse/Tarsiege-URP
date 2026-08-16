@@ -164,11 +164,16 @@ namespace Tarsiege.Simulation
         /// registered codes each (promoted/demoted/evicted/hysteresis_held; shed/refused/
         /// aborted). A function cannot pick, and folding four relevance outcomes into one
         /// string would destroy exactly the distinction E7's gate measures.</description></item>
-        /// <item><description>The despawn-ordering member has no registered code yet.
-        /// D-6 has now built the baseline path and D-7 has built the late-join deadline,
-        /// registered their codes, and owns their emitters. D-8 makes the same decision
-        /// only when it builds its rejection path. <b>The rollback members are likewise no longer among them:</b>
-        /// D-3 built that path and registered them, exactly as this note required.</description></item>
+        /// <item><description><b>Nothing remains reserved here.</b> This bullet used to hold
+        /// the despawn-ordering member, against the rule that a code is registered only by
+        /// the bundle that builds its rejection path and can therefore choose a severity and
+        /// an owning emitter. D-6 discharged it for the baselines, D-7 for the late-join
+        /// deadline, D-3 for the rollback members — and D-8 has now discharged it for
+        /// <see cref="SimDiagnosticCode.DespawnOrderingViolation"/>: the authoritative egress
+        /// reports the code through <c>ISimDiagnostics</c> before it throws, so the refusal
+        /// is countable instead of being visible only as a stack trace. The throw is
+        /// unchanged; what changed is that the condition now has a name a trace can carry.
+        /// Every future member arrives here with the same obligation.</description></item>
         /// </list>
         /// </summary>
         public static bool TryGetRegisteredCode(SimDiagnosticCode code, out string registered)
@@ -213,6 +218,14 @@ namespace Tarsiege.Simulation
                 // --- admission. D-7 emits this only at the authoritative tick deadline,
                 //     before any player object exists for the joining client.
                 case SimDiagnosticCode.LateJoinNotReady: registered = "late_join_not_ready"; return true;
+
+                // --- entity lifecycle ordering. D-8 owns this emitter, and the spelling is
+                // the one the tree already writes: Networking/Simulation/
+                // PooledEntityLifecycleBackend.cs has composed `despawn_ordering_violation:`
+                // into its rejection strings since the guard landed. The registered code is
+                // that prefix, not a new synonym — a second spelling for one condition is
+                // the drift this map exists to prevent.
+                case SimDiagnosticCode.DespawnOrderingViolation: registered = "despawn_ordering_violation"; return true;
 case SimDiagnosticCode.EventDuplicateSuppressed: registered = "event_duplicate_suppressed"; return true;
 
                 // --- owner prediction. D-3 M3 registers these, and it registers

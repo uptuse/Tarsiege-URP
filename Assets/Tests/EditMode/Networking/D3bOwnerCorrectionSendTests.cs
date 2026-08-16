@@ -454,7 +454,8 @@ namespace Tarsiege.Tests.Networking
 
                 applier.BeginApplyTick(10u);
                 applier.ApplyCommand(new SimPlayerCommand(
-                    entity, 10u, 501, 0f, 0f, 0f, 0f, false, false, false, 0));
+                    entity, 10u, 501, 0f, 0f, 0f, 0f, false, false, false,
+                    false, false, false, false, 0));
                 applier.EndApplyTick(10u);
 
                 Assert.That(applier.TryGetLastAppliedSequence(entity, out ushort applied),
@@ -475,7 +476,8 @@ namespace Tarsiege.Tests.Networking
 
                 applier.BeginApplyTick(12u);
                 applier.ApplyCommand(new SimPlayerCommand(
-                    entity, 12u, 502, 0f, 0f, 0f, 0f, false, false, false, 0));
+                    entity, 12u, 502, 0f, 0f, 0f, 0f, false, false, false,
+                    false, false, false, false, 0));
                 applier.EndApplyTick(12u);
 
                 Assert.That(applier.TryGetLastAppliedSequence(entity, out ushort next), Is.True);

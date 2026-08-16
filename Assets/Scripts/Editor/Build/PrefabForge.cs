@@ -3005,7 +3005,7 @@ namespace Tarsiege.EditorBuild
             invTrig.size = new Vector3(2f, 1.8f, 2f);
             invStation.padTrigger = invTrig;
             _ = invHealth;
-            Save(inv, TarsiegePaths.DeployablePrefabDir, "Dep_InvStation");
+            SaveDeployable(inv, "Dep_InvStation");
 
             // --- Clamp turret: standalone BaseTurret+TurretBrain, no PoweredObject
             // (BaseTurret null-guards power/switch, so it runs on its own EnergyPool).
@@ -3034,7 +3034,7 @@ namespace Tarsiege.EditorBuild
             baseTurret.yawPivot = tYaw.transform;
             baseTurret.pitchPivot = tPitch.transform;
             baseTurret.muzzle = tMuzzle.transform;
-            Save(turret, TarsiegePaths.DeployablePrefabDir, "Dep_Turret");
+            SaveDeployable(turret, "Dep_Turret");
 
             // --- Pulse sensor.
             var pulse = new GameObject("Dep_PulseSensor") { layer = GameLayers.Deployable };
@@ -3052,7 +3052,7 @@ namespace Tarsiege.EditorBuild
             var pDish = PrimChild(pulse, "Dish", PrimitiveType.Cube, "M_HullAlpha",
                 new Vector3(0f, 2.4f, 0f), new Vector3(0.6f, 0.05f, 0.6f));
             pulseSensor.dish = pDish.transform;
-            Save(pulse, TarsiegePaths.DeployablePrefabDir, "Dep_PulseSensor");
+            SaveDeployable(pulse, "Dep_PulseSensor");
 
             // --- Motion sensor: sees fast movers, even cloaked.
             var motion = new GameObject("Dep_MotionSensor") { layer = GameLayers.Deployable };
@@ -3070,7 +3070,7 @@ namespace Tarsiege.EditorBuild
             var mCol = motion.AddComponent<BoxCollider>();
             mCol.center = new Vector3(0f, 0.3f, 0f);
             mCol.size = new Vector3(0.45f, 0.65f, 0.45f);
-            Save(motion, TarsiegePaths.DeployablePrefabDir, "Dep_MotionSensor");
+            SaveDeployable(motion, "Dep_MotionSensor");
 
             // --- Satchel charge: PackController tracks the instance and detonates it.
             var satchel = new GameObject("Dep_Satchel") { layer = GameLayers.Deployable };
@@ -3083,7 +3083,7 @@ namespace Tarsiege.EditorBuild
             var sCol = satchel.AddComponent<BoxCollider>();
             sCol.center = new Vector3(0f, 0.18f, 0f);
             sCol.size = new Vector3(0.55f, 0.36f, 0.55f);
-            Save(satchel, TarsiegePaths.DeployablePrefabDir, "Dep_Satchel");
+            SaveDeployable(satchel, "Dep_Satchel");
 
             // --- Proximity mine.
             var mine = new GameObject("Dep_Mine") { layer = GameLayers.Deployable };
@@ -3100,7 +3100,44 @@ namespace Tarsiege.EditorBuild
             var mnCol = mine.AddComponent<BoxCollider>();
             mnCol.center = new Vector3(0f, 0.06f, 0f);
             mnCol.size = new Vector3(0.32f, 0.12f, 0.32f);
-            Save(mine, TarsiegePaths.DeployablePrefabDir, "Dep_Mine");
+            SaveDeployable(mine, "Dep_Mine");
+        }
+
+        /// <summary>
+        /// THE ONE SAVE SITE FOR DEPLOYABLES, and the same recipe
+        /// <see cref="SaveProjectile"/> is for projectiles: a deployable becomes
+        /// multiplayer-visible by gaining a row in
+        /// <c>Tools/boundary/a2/network-prefabs.tsv</c> and nothing else. Dep_Turret (7013)
+        /// and Dep_Mine (7014) have rows; the other four do not and are left completely
+        /// alone — no component, no list entry — because both would fail A2-003 the moment
+        /// they existed and NGO's <c>NetworkPrefabProcessor</c> would auto-register them
+        /// behind our back on the next import.
+        ///
+        /// <para><b>Why there is no NetworkTransform here when a projectile gets one.</b> A
+        /// deployable's ROOT does not move: it is placed once, on a ground probe, and stays
+        /// there until it dies. <c>NetworkObject.SynchronizeTransform</c> already puts the
+        /// placement in the spawn message, so a NetworkTransform would add a per-tick
+        /// stream that carries nothing — and 7013's own bandwidth row says so out loud.
+        /// The visible cost is stated rather than hidden: a deployed turret's YAW and PITCH
+        /// pivots do move, and nothing replicates them, so a remote client sees the turret
+        /// where it is with a barrel that never turns. Replicating the traverse is a
+        /// deliberate later piece with a measured cost, not a free component.</para>
+        ///
+        /// <para>The <c>NetworkPolicyForge</c> post-pass would stamp the identity anyway —
+        /// it runs last over exactly the ledgered set — but a forge that produces a
+        /// ledgered prefab is supposed to declare it at its own save site, so a reader of
+        /// this method can see which deployables are network-relevant without cross
+        /// referencing a later pass.</para>
+        /// </summary>
+        static GameObject SaveDeployable(GameObject go, string prefabName)
+        {
+            string path = Res + TarsiegePaths.DeployablePrefabDir + prefabName + ".prefab";
+            if (NetworkIdentityForge.IsDeclared(path))
+                NetworkIdentityForge.EnsureIdentity(go);
+
+            GameObject asset = Save(go, TarsiegePaths.DeployablePrefabDir, prefabName);
+            NetworkIdentityForge.EnsureDeclared(asset);
+            return asset;
         }
 
         static Health AddHealth(GameObject go, float hp, HealthCategory category, Team team,

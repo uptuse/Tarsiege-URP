@@ -47,24 +47,37 @@ namespace Tarsiege.Tests
             SimDiagnosticCode.RelevanceTransition,
             SimDiagnosticCode.ServerTickOverrun,
 
-            // No registered code yet. Registering one means choosing a severity and an owning
-            // emitter, which D-6 (baselines, recovery), D-7 (late join) and D-8 (despawn
-            // ordering) decide when they build those paths. A guess here would be permanent:
-            // the registry is append-only and a code is never reused.
+            // WHAT USED TO BE HERE, and why the list is now three rather than four.
             //
-            // RollbackDepthExceeded LEFT THIS LIST AT D-3 M3 — this note reserved it for "D-3
-            // (rollback depth) … when they build those paths", D-3 built them, and its ladder
-            // emits the code. A refusal a trace cannot name is a refusal nobody can count.
+            // Registering a code means choosing a severity and an owning emitter, which only
+            // the bundle that BUILDS the rejection path can do; a guess would be permanent,
+            // because the registry is append-only and a code is never reused. So D-6
+            // (baselines, recovery), D-7 (late join), D-3 (rollback depth) and D-8 (despawn
+            // ordering) each held a member here until they built their path, and each has now
+            // left on the same precedent:
             //
-            // LateJoinNotReady LEFT THIS LIST AT D-7, on that same precedent and for the same
-            // reason: this note reserved it for "D-7 (late join) … when they build those paths",
-            // D-7 built fixed-capacity tick-deadlined admission, and its ladder emits the code at
-            // four sites (LateJoinAdmission ×3, NetworkSessionController ×1). The severity and
-            // owning emitter it was waiting on are decided and recorded — reason-codes.tsv carries
-            // `late_join_not_ready` as an emitted session failure owned by D-7 and bound to the
-            // `late_join_rejected` trace event. DespawnOrderingViolation stays: D-8's production
-            // lifecycle wiring is still open, so nothing emits it yet.
-            SimDiagnosticCode.DespawnOrderingViolation
+            //   RollbackDepthExceeded    — D-3 M3, once its correction ladder emitted it.
+            //   LateJoinNotReady         — D-7, once fixed-capacity tick-deadlined admission
+            //                              emitted it at four sites (LateJoinAdmission ×3,
+            //                              NetworkSessionController ×1).
+            //   DespawnOrderingViolation — D-8, HERE. SimulationDamageEgress reports the code
+            //                              through ISimDiagnostics at all three Require* seams
+            //                              and then throws, so the refusal is countable instead
+            //                              of living only in an exception message.
+            //                              reason-codes.tsv carries `despawn_ordering_violation`
+            //                              as a session-category failure owned by D-8 and bound
+            //                              to the `lifecycle_ordering_violation` trace event.
+            //                              The row is `planned` because nothing writes that LINE
+            //                              into a trace yet — the same shape rollback_depth_exceeded
+            //                              has carried since D-3 — and `planned` is a statement
+            //                              about the trace writer, never about the mapping this
+            //                              fixture guards.
+            //
+            // A refusal a trace cannot name is a refusal nobody can count. NOTHING IS RESERVED
+            // HERE ANY MORE: the three entries above are structurally unmappable — one is not
+            // a rejection, two are one member against several registered codes — and no bundle
+            // is going to arrive and map them. A member appended in future joins this list only
+            // with a reason of that kind, or with a registry row.
         };
 
         static string RepoRoot => Path.GetDirectoryName(Application.dataPath) ?? ".";
@@ -182,8 +195,14 @@ namespace Tarsiege.Tests
                 }
             }
 
-            Assert.That(mapped, Is.EqualTo(27), "the mapped set is 27 of 31 members today");
-            Assert.That(DeclaredUnmapped.Length, Is.EqualTo(4));
+            // 27 -> 28 at D-8: DespawnOrderingViolation gained `despawn_ordering_violation`,
+            // and the declared-unmapped set shrank by exactly the same one member. The two
+            // numbers move together or the map has grown a member from somewhere else.
+            Assert.That(mapped, Is.EqualTo(28), "the mapped set is 28 of 31 members today");
+            Assert.That(DeclaredUnmapped.Length, Is.EqualTo(3));
+            Assert.That(mapped + DeclaredUnmapped.Length,
+                Is.EqualTo(Enum.GetNames(typeof(SimDiagnosticCode)).Length),
+                "every member is on exactly one side, and the two counts must add to the enum");
         }
 
         [Test]
@@ -212,7 +231,7 @@ namespace Tarsiege.Tests
                 }
             }
 
-            Assert.That(checkedCodes, Is.EqualTo(27), "a filter matching nothing is a false green");
+            Assert.That(checkedCodes, Is.EqualTo(28), "a filter matching nothing is a false green");
         }
 
         [Test]
@@ -271,6 +290,42 @@ namespace Tarsiege.Tests
                 Is.EqualTo("non_finite"));
             Assert.That(SimDiagnosticCodes.ToRegisteredCode(SimDiagnosticCode.CommandRangeInvalid),
                 Is.EqualTo("range"));
+        }
+
+        /// <summary>
+        /// D-8's mapping, pinned by spelling and by registry row rather than by "it is in the
+        /// switch". THE REGISTERED STRING WINS: the member is <c>DespawnOrderingViolation</c>
+        /// and the code is <c>despawn_ordering_violation</c>, which is the prefix
+        /// <c>PooledEntityLifecycleBackend</c> has composed into its lifecycle rejection
+        /// strings since the guard landed — this bundle registered the spelling the tree
+        /// already wrote instead of minting a synonym, and a synonym is what would split one
+        /// condition across two counters forever.
+        ///
+        /// <para>The row's `status` is deliberately NOT asserted here. Status is a claim about
+        /// the NDJSON writer and it will flip to `emitted` the day one exists; pinning it in
+        /// this fixture would make that change look like a mapping regression.</para>
+        /// </summary>
+        [Test]
+        public void TheDespawnOrderingCodeIsMappedAndRegistered()
+        {
+            Assert.That(
+                SimDiagnosticCodes.TryGetRegisteredCode(
+                    SimDiagnosticCode.DespawnOrderingViolation, out string registered),
+                Is.True,
+                "D-8 built the rejection path, so the member may no longer be unmapped");
+            Assert.That(registered, Is.EqualTo("despawn_ordering_violation"));
+            Assert.That(
+                SimDiagnosticCodes.ToRegisteredCode(SimDiagnosticCode.DespawnOrderingViolation),
+                Is.EqualTo("despawn_ordering_violation"));
+            Assert.That((int)SimDiagnosticCode.DespawnOrderingViolation, Is.EqualTo(26),
+                "member 26 since v7 — this bundle registers a string, it appends no atom");
+            Assert.That(SimDiagnosticCodes.IsCommandCategory(
+                SimDiagnosticCode.DespawnOrderingViolation), Is.False);
+
+            Dictionary<string, string> categoryByCode = LoadRegistry();
+            Assert.That(categoryByCode.ContainsKey("despawn_ordering_violation"), Is.True,
+                "the map may not name a code " + ReasonCodesPath + " never declared");
+            Assert.That(categoryByCode["despawn_ordering_violation"], Is.EqualTo("session"));
         }
 
         [Test]

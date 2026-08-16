@@ -23,8 +23,34 @@ namespace Tarsiege.Simulation
         [SimField(SimFieldClass.SimConfig)] public uint Weapon2;
         [SimField(SimFieldClass.SimConfig)] public uint Weapon3;
         [SimField(SimFieldClass.SimState)] public float HeadingDegrees;
+
+        /// <summary>
+        /// AIM PITCH IN 1/256°, quantized exactly as <see cref="PlayerCommand.Pitch"/> is. NEW AT
+        /// v13.
+        ///
+        /// <para>THE BASELINE CARRIED YAW ONLY, so every remote proxy aimed at the horizon: a
+        /// tracer, beam or muzzle drawn from another player's rig used
+        /// <c>Euler(0, HeadingDegrees, 0)</c> and had nowhere to read elevation from
+        /// (<c>ReplicatedBeamCue</c> and <c>ReplicatedWeaponFireCue</c> both record the gap in
+        /// their own headers). Two bytes here is the whole fix on the wire.</para>
+        ///
+        /// <para>SHORT, NOT A SECOND FLOAT, and it re-uses the command's units rather than
+        /// inventing its own: the server writes the value it already validated, so there is no
+        /// re-quantization step and no second convention to keep in sync. 2 bytes against
+        /// heading's 4, and the resolution — 0.0039° over a 178° band — is two orders of
+        /// magnitude below aim precision.</para>
+        ///
+        /// <para>Bounded by <see cref="PlayerCommand.MaxPitchUnits"/> on the same symmetric band
+        /// the command uses. A snapshot outside it is <c>baseline.pitch_range</c>, which is a
+        /// rejection rather than a clamp for the reason <see cref="Validate"/> rejects everything
+        /// else: a clamped snapshot is a silently different state.</para>
+        /// </summary>
+        [SimField(SimFieldClass.SimState)] public short PitchUnits;
         [SimField(SimFieldClass.SimState)] public byte ComponentMask;
         [SimField(SimFieldClass.SimState)] public byte[] ComponentPayloads;
+
+        /// <summary>Aim pitch in degrees, dequantized. Precondition: <see cref="Validate"/> passed.</summary>
+        public float PitchDegrees => PitchUnits * PlayerCommand.PitchDegreesPerUnit;
 
         public StateValidationResult Validate()
         {
@@ -46,6 +72,9 @@ namespace Tarsiege.Simulation
             if (!SimStateBytes.IsFinite(HeadingDegrees) ||
                 HeadingDegrees < 0f || HeadingDegrees >= 360f)
                 return StateValidationResult.Invalid("baseline.heading_range");
+            if (PitchUnits > PlayerCommand.MaxPitchUnits ||
+                PitchUnits < -PlayerCommand.MaxPitchUnits)
+                return StateValidationResult.Invalid("baseline.pitch_range");
             if (ComponentMask != 0x7f)
                 return StateValidationResult.Invalid("baseline.full_mask");
             if (!AvatarBaselineComponentLayout.ValidateFull(ComponentPayloads))
@@ -64,9 +93,15 @@ namespace Tarsiege.Simulation
         [SimField(SimFieldClass.SimState)] public uint BaselineTick;
         [SimField(SimFieldClass.SimState)] public ulong LayoutFingerprint;
         [SimField(SimFieldClass.SimState)] public float HeadingDegrees;
+
+        /// <summary>Aim pitch in 1/256°. NEW AT v13 — see <see cref="AvatarBaselineFull.PitchUnits"/>.</summary>
+        [SimField(SimFieldClass.SimState)] public short PitchUnits;
         [SimField(SimFieldClass.SimState)] public byte ComponentMask;
         [SimField(SimFieldClass.SimState)] public ushort PayloadLength;
         [SimField(SimFieldClass.SimState)] public byte[] ComponentPayloads;
+
+        /// <summary>Aim pitch in degrees, dequantized. Precondition: <see cref="Validate"/> passed.</summary>
+        public float PitchDegrees => PitchUnits * PlayerCommand.PitchDegreesPerUnit;
 
         public StateValidationResult Validate()
         {
@@ -77,6 +112,9 @@ namespace Tarsiege.Simulation
             if (!SimStateBytes.IsFinite(HeadingDegrees) ||
                 HeadingDegrees < 0f || HeadingDegrees >= 360f)
                 return StateValidationResult.Invalid("baseline.heading_range");
+            if (PitchUnits > PlayerCommand.MaxPitchUnits ||
+                PitchUnits < -PlayerCommand.MaxPitchUnits)
+                return StateValidationResult.Invalid("baseline.pitch_range");
             if (ComponentMask == 0 || (ComponentMask & 0x80) != 0)
                 return StateValidationResult.Invalid("baseline.delta_mask");
             if (ComponentPayloads == null || ComponentPayloads.Length != PayloadLength)
@@ -112,7 +150,17 @@ namespace Tarsiege.Simulation
 
     public static class AvatarBaselineFullCodec
     {
-        public const int ByteSize = 667;
+        /// <summary>
+        /// 669 = 2 (schema header) + 8 (EntityId) + 4 (AuthoritativeTick) + 4 (Generation)
+        ///       + 8 (LayoutFingerprint) + 4 (ArmourManifestContentId) + 1 (WeaponCount)
+        ///       + 4 × 4 (Weapon0..3) + 4 (HeadingDegrees) + <b>2 (PitchUnits, v13)</b>
+        ///       + 1 (ComponentMask) + 615 (seven canonical component payloads).
+        ///
+        /// <para>667 -&gt; 669 AT v13. A LITERAL, per this file's landed shape: the arithmetic
+        /// belongs in this comment where a reviewer checks it and it cannot disable the gate
+        /// that checks it.</para>
+        /// </summary>
+        public const int ByteSize = 669;
 
         public static byte[] Serialize(in AvatarBaselineFull state)
         {
@@ -135,6 +183,7 @@ namespace Tarsiege.Simulation
             SimStateBytes.WriteUInt32(bytes, ref offset, state.Weapon2);
             SimStateBytes.WriteUInt32(bytes, ref offset, state.Weapon3);
             SimStateBytes.WriteSingle(bytes, ref offset, state.HeadingDegrees);
+            SimStateBytes.WriteUInt16(bytes, ref offset, unchecked((ushort)state.PitchUnits));
             SimStateBytes.WriteByte(bytes, ref offset, state.ComponentMask);
             Buffer.BlockCopy(
                 state.ComponentPayloads, 0, bytes, offset, state.ComponentPayloads.Length);
@@ -168,6 +217,8 @@ namespace Tarsiege.Simulation
                 state.Weapon2 = SimStateBytes.ReadUInt32(bytes, ref offset);
                 state.Weapon3 = SimStateBytes.ReadUInt32(bytes, ref offset);
                 state.HeadingDegrees = SimStateBytes.ReadSingle(bytes, ref offset);
+                state.PitchUnits =
+                    unchecked((short)SimStateBytes.ReadUInt16(bytes, ref offset));
                 state.ComponentMask = SimStateBytes.ReadByte(bytes, ref offset);
                 state.ComponentPayloads = bytes.Slice(
                     offset, AvatarBaselineComponentLayout.FullPayloadSize).ToArray();
@@ -190,7 +241,13 @@ namespace Tarsiege.Simulation
 
     public static class AvatarStateDeltaCodec
     {
-        public const int MaxByteSize = 652;
+        /// <summary>
+        /// 654 = 39 (header: 2 schema + 8 EntityId + 4 AuthoritativeTick + 4 Generation
+        ///       + 4 BaselineTick + 8 LayoutFingerprint + 4 HeadingDegrees
+        ///       + <b>2 PitchUnits, v13</b> + 1 ComponentMask + 2 PayloadLength)
+        ///       + at most 615 component bytes. 652 -&gt; 654 at v13.
+        /// </summary>
+        public const int MaxByteSize = 654;
 
         public static byte[] Serialize(in AvatarStateDelta state)
         {
@@ -209,6 +266,7 @@ namespace Tarsiege.Simulation
             SimStateBytes.WriteUInt32(bytes, ref offset, state.BaselineTick);
             SimStateBytes.WriteUInt64(bytes, ref offset, state.LayoutFingerprint);
             SimStateBytes.WriteSingle(bytes, ref offset, state.HeadingDegrees);
+            SimStateBytes.WriteUInt16(bytes, ref offset, unchecked((ushort)state.PitchUnits));
             SimStateBytes.WriteByte(bytes, ref offset, state.ComponentMask);
             SimStateBytes.WriteUInt16(bytes, ref offset, state.PayloadLength);
             Buffer.BlockCopy(
@@ -225,7 +283,9 @@ namespace Tarsiege.Simulation
         {
             state = default;
             code = SimDiagnosticCode.BaselineInvalid;
-            if (bytes.Length < 37 || bytes.Length > MaxByteSize) return false;
+            // 39 is the v13 fixed part (37 pre-v13, plus PitchUnits); MaxByteSize is that plus
+            // the largest sparse payload the mask can describe.
+            if (bytes.Length < 39 || bytes.Length > MaxByteSize) return false;
             try
             {
                 int offset = 0;
@@ -238,6 +298,8 @@ namespace Tarsiege.Simulation
                 state.BaselineTick = SimStateBytes.ReadUInt32(bytes, ref offset);
                 state.LayoutFingerprint = SimStateBytes.ReadUInt64(bytes, ref offset);
                 state.HeadingDegrees = SimStateBytes.ReadSingle(bytes, ref offset);
+                state.PitchUnits =
+                    unchecked((short)SimStateBytes.ReadUInt16(bytes, ref offset));
                 state.ComponentMask = SimStateBytes.ReadByte(bytes, ref offset);
                 state.PayloadLength = SimStateBytes.ReadUInt16(bytes, ref offset);
                 if (state.PayloadLength != bytes.Length - offset) return false;

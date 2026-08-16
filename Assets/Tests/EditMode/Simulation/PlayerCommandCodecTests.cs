@@ -73,7 +73,7 @@ namespace Tarsiege.Tests.Simulation
         {
             var command = new PlayerCommand(
                 0xDEAD_BEEFu, 0xBEEF, -12, 34, 0xC0DE, -1234,
-                CommandButton.Jet | CommandButton.Fire, 5);
+                CommandButton.Jet | CommandButton.Fire | CommandButton.Interact, 5);
 
             PlayerCommand back = PlayerCommandCodec.Deserialize(PlayerCommandCodec.Serialize(command));
 
@@ -84,7 +84,9 @@ namespace Tarsiege.Tests.Simulation
             Assert.That(back.MoveY, Is.EqualTo((sbyte)34));
             Assert.That(back.Yaw, Is.EqualTo((ushort)0xC0DE));
             Assert.That(back.Pitch, Is.EqualTo((short)-1234));
-            Assert.That(back.Buttons, Is.EqualTo(CommandButton.Jet | CommandButton.Fire));
+            Assert.That(back.Buttons,
+                        Is.EqualTo(CommandButton.Jet | CommandButton.Fire |
+                                   CommandButton.Interact));
             Assert.That(back.WeaponSlot, Is.EqualTo((byte)5));
         }
 
@@ -154,7 +156,10 @@ namespace Tarsiege.Tests.Simulation
         [Test]
         public void AnUndefinedButtonBitIsRejectedNotMasked()
         {
-            var command = new PlayerCommand(0, 0, 0, 0, 0, 0, (CommandButton)0x08, 0);
+            // 0x80 is the ONE bit v13 leaves undefined; 0x08 became CommandButton.Pack, so
+            // this test would otherwise have started asserting that a legal command is
+            // rejected — the pin follows the mask, not the bit.
+            var command = new PlayerCommand(0, 0, 0, 0, 0, 0, (CommandButton)0x80, 0);
             Assert.That(command.ValidateFields(), Is.EqualTo(SimDiagnosticCode.CommandRangeInvalid));
         }
 

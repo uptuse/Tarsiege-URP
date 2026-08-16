@@ -127,8 +127,12 @@ namespace Tarsiege
         bool _bound;
         [SimField(SimFieldClass.SimConfig)]
         ulong _entity;
+        // Widened from a concrete PackController to the one-method seam so a TURRET can
+        // own a lifecycle-spawned round too (see IBoundProjectileOwner). PackController
+        // satisfies it with the ReleaseProjectile it already had; nothing about the
+        // avatar path changed.
         [SimField(SimFieldClass.SimConfig)]
-        PackController _projectileOwner;
+        IBoundProjectileOwner _projectileOwner;
 
         public Vector3 Velocity => _velocity;
 
@@ -172,6 +176,36 @@ namespace Tarsiege
         }
 
         /// <summary>
+        /// Declares that this LEGACY-driven projectile is nevertheless a lifecycle
+        /// instance, so <see cref="Detonate"/> returns it through the entity lifecycle
+        /// rather than straight to the pool.
+        ///
+        /// <para><b>Why a legacy-driven projectile can be a lifecycle instance at all.</b>
+        /// The two halves are independent and were only ever bundled by accident:
+        /// <c>_bound</c> decides WHO STEPS the flight (the authoritative tick, or
+        /// <see cref="Update"/>), while the lifecycle decides WHO OWNS THE INSTANCE (the
+        /// backend, or the raw pool). A turret's round is spawned by the backend — which
+        /// is what gives it a <c>NetworkObject</c> and therefore a client that can see it
+        /// — but it is fired from <c>TurretBrain.Update</c>, not from a pipeline stage, so
+        /// nothing steps it inside the tick and claiming <c>_bound</c> would freeze it in
+        /// the air. Splitting the two is what makes the turret visible this wave without
+        /// pretending turret fire is tick-driven; making it tick-driven is F3's.</para>
+        ///
+        /// <para>Call AFTER <see cref="Launch"/>, which clears the owner.</para>
+        /// </summary>
+        public void BindLifecycleRelease(IBoundProjectileOwner owner, ulong entity)
+        {
+            if (owner == null) throw new System.ArgumentNullException(nameof(owner));
+            if (entity == 0UL) throw new System.ArgumentOutOfRangeException(nameof(entity));
+            if (_bound)
+                throw new System.InvalidOperationException(
+                    "A tick-stepped projectile already releases through its owner; " +
+                    "BindLifecycleRelease is the LEGACY-driven instance's seam.");
+            _projectileOwner = owner;
+            _entity = entity;
+        }
+
+        /// <summary>
         /// The bound launch. Everything wall-clock becomes a tick here and is never
         /// recomputed: <see cref="ProjectileState.FromLaunch"/> does the seconds-to-ticks
         /// conversion once, and the result is captured state.
@@ -190,7 +224,7 @@ namespace Tarsiege
             ulong launchSequence,
             ushort pelletIndex,
             uint weaponContentId,
-            PackController projectileOwner)
+            IBoundProjectileOwner projectileOwner)
         {
             if (def == null) throw new System.ArgumentNullException(nameof(def));
             if (ctx.shooterEntity == 0UL)
@@ -429,7 +463,19 @@ namespace Tarsiege
 
             ApplyDetonationDamage(point, hitCollider, normal);
             SpawnImpactCue(point, normal, hitCollider);
-            ObjectPool.Return(gameObject);
+
+            // The tail is the ONE thing that differs when a legacy-driven round is
+            // nevertheless a lifecycle instance (BindLifecycleRelease): returning a
+            // backend-owned instance straight to the pool would leak the backend slot and
+            // leave its NetworkObject spawned — a turret round frozen in mid-air on every
+            // client, forever. Damage and cue happen first on both branches, exactly as
+            // DetonateBound orders them and for the same reason.
+            IBoundProjectileOwner owner = _projectileOwner;
+            ulong entity = _entity;
+            _projectileOwner = null;
+            _entity = 0UL;
+            if (owner != null && entity != 0UL) owner.ReleaseProjectile(entity);
+            else ObjectPool.Return(gameObject);
         }
 
         /// <summary>
@@ -454,7 +500,7 @@ namespace Tarsiege
             ApplyDetonationDamage(point, hitCollider, normal);
             SpawnImpactCue(point, normal, hitCollider);
 
-            PackController owner = _projectileOwner;
+            IBoundProjectileOwner owner = _projectileOwner;
             ulong entity = _entity;
             _bound = false;
             _entity = 0UL;

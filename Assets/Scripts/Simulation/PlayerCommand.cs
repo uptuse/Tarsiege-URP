@@ -42,8 +42,45 @@ namespace Tarsiege.Simulation
         Fire = 4,
 
         /// <summary>
-        /// Every bit this protocol version defines — Jet | Ski | Fire. A packet with a bit
-        /// outside this mask is REJECTED, not masked-and-accepted.
+        /// Pack ability is held. 1 &lt;&lt; 3. NEW AT v13.
+        ///
+        /// <para>A LEVEL, exactly like <see cref="Fire"/>, and the discipline matters more here
+        /// than anywhere else in this enum because the consumer is a TOGGLE:
+        /// <c>PackController.ToggleActive</c> flips cloak/jammer on and off and detonates a
+        /// satchel. A bit meaning "pack was pressed" would toggle four times per press under
+        /// §C2's current + previous 3 redundancy, and again on every held-fill tick §C16's
+        /// missing-command policy serves — a cloak that strobes at 60 Hz. As a level, the edge is
+        /// <c>current &amp; ~previous</c>, a repeat yields <c>x &amp; ~x == 0</c>, and a held
+        /// button cannot machine-gun the toggle by arithmetic rather than by a guard.</para>
+        /// </summary>
+        Pack = 8,
+
+        /// <summary>Grenade throw is held. 1 &lt;&lt; 4. NEW AT v13; see <see cref="Pack"/>.</summary>
+        Grenade = 16,
+
+        /// <summary>Mine drop is held. 1 &lt;&lt; 5. NEW AT v13; see <see cref="Pack"/>.</summary>
+        Mine = 32,
+
+        /// <summary>
+        /// Interact (station, vehicle seat, deployable) is held. 1 &lt;&lt; 6. NEW AT v13.
+        ///
+        /// <para>The bit carries the INTENT only. What the server does with it is
+        /// <c>InteractionProbe.TryInteract</c> — the same seam the local input path uses — and
+        /// which loadout a station refits to has no wire representation in v13 and is named in
+        /// the preregistration as deliberately out of scope.</para>
+        /// </summary>
+        Interact = 64,
+
+        /// <summary>
+        /// Every bit this protocol version defines — Jet | Ski | Fire | Pack | Grenade | Mine |
+        /// Interact, i.e. bits 0..6. A packet with a bit outside this mask is REJECTED, not
+        /// masked-and-accepted.
+        ///
+        /// <para>WIDENED 7 -&gt; 127 AT v13, and bit 7 (128) stays undefined on purpose: it is the
+        /// one remaining bit of this byte, and leaving it outside the mask keeps
+        /// <c>ValidateFields</c>'s undefined-bit branch REACHABLE, which is what the codec fuzz
+        /// gate asserts against. A mask of 255 would make that branch dead and the gate
+        /// vacuous.</para>
         ///
         /// <para>Rejecting is the right call and it is worth being explicit about why, because
         /// "ignore unknown bits" is the usual forward-compatibility instinct. §C8 already
@@ -54,7 +91,7 @@ namespace Tarsiege.Simulation
         /// Masking would convert a detectable protocol violation into a silently different
         /// input, which is the class of bug §C13 exists to make diagnosable.</para>
         /// </summary>
-        DefinedMask = 7
+        DefinedMask = 127
     }
 
     /// <summary>

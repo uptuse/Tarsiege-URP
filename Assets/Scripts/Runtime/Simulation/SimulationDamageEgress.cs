@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Tarsiege.Simulation;
+using Tarsiege.SimulationUnity;
 using UnityEngine;
 using EntityId = Tarsiege.Simulation.EntityId;
 
@@ -105,6 +106,8 @@ namespace Tarsiege
         [SimField(SimFieldClass.Presentation)]
         readonly IAuthoritativeLifecycleOrdering _lifecycleOrdering;
         [SimField(SimFieldClass.Presentation)]
+        readonly ISimDiagnostics _diagnostics;
+        [SimField(SimFieldClass.Presentation)]
         readonly Dictionary<ulong, Health> _bound = new Dictionary<ulong, Health>();
         [SimField(SimFieldClass.Presentation)]
         readonly List<ulong> _boundOrder = new List<ulong>();
@@ -129,12 +132,20 @@ namespace Tarsiege
         /// <see cref="CanEmit"/> is false and every <c>Health</c> keeps the legacy raise —
         /// fail-closed by saying so, not by absorbing the work.
         /// </param>
+        /// <param name="diagnostics">
+        /// D-8. Where a lifecycle-ordering refusal is REPORTED before it is thrown. Null in
+        /// every composition that carries no diagnostics sink, and null is not a downgrade:
+        /// the refusal still throws, so a session without a sink loses the COUNT and never
+        /// the fail-closed behaviour.
+        /// </param>
         public SimulationDamageEgress(
             SimulationEventRouter router,
-            IAuthoritativeLifecycleOrdering lifecycleOrdering = null)
+            IAuthoritativeLifecycleOrdering lifecycleOrdering = null,
+            ISimDiagnostics diagnostics = null)
         {
             _router = router;
             _lifecycleOrdering = lifecycleOrdering;
+            _diagnostics = diagnostics;
         }
 
         public bool IsOpen => _open;
@@ -252,12 +263,49 @@ namespace Tarsiege
                 throw OrderingFailure(entity, "despawn", code);
         }
 
-        static InvalidOperationException OrderingFailure(
+        /// <summary>
+        /// D-8's ONE refusal site. It REPORTS AND THEN THROWS, and the order is the whole
+        /// design: the report runs while the exception object is being built, so it cannot
+        /// be skipped by a caller and cannot be reached by a catch.
+        ///
+        /// <para><b>The throw is unchanged and stays unchanged.</b>
+        /// <c>LifecycleOrderingPolicy</c> is fail-closed by construction — it
+        /// validates emission order and never silently buffers or reorders — and a
+        /// diagnostic that softened it into a counted tolerance would be the
+        /// "fix the latched fatal by catching it" move the contract forbids. What was
+        /// missing was not leniency; it was a NUMBER. Before this, the only trace of an
+        /// ordering violation was a stack trace, so a run could not say how many it took or
+        /// on which entity, and <see cref="SimDiagnosticCode.DespawnOrderingViolation"/> —
+        /// member 26 since v7 — named a condition nothing ever reported.</para>
+        ///
+        /// <para><b>Two channels, one id, deliberately.</b> <see cref="ISimDiagnostics"/>
+        /// separates <c>Counter</c> (how many) from <c>Trace</c> (which entity, what value),
+        /// and both are the same FACT here, so the same
+        /// <see cref="SimMetrics.LifecycleOrderingViolations"/> number names it in both.
+        /// Opening a second id space for one member would be a registry invented for a
+        /// single row — the counter says the session hit ordering violations, the trace says
+        /// which identity and which code, and neither is derivable from the other.</para>
+        ///
+        /// <para>The registered §C13 spelling is NOT retyped here. It is
+        /// <c>despawn_ordering_violation</c> in <c>Tools/boundary/a2/reason-codes.tsv</c>,
+        /// reached through <see cref="SimDiagnosticCodes.ToRegisteredCode"/> by whatever
+        /// writes the trace; this site reports the CODE, which is the D-0 discipline
+        /// ("name the diagnostic, derive the spelling").</para>
+        /// </summary>
+        InvalidOperationException OrderingFailure(
             EntityId entity,
             string stage,
-            SimDiagnosticCode code) =>
-            new InvalidOperationException(
+            SimDiagnosticCode code)
+        {
+            if (_diagnostics != null)
+            {
+                _diagnostics.Counter(SimMetrics.LifecycleOrderingViolations, 1L);
+                _diagnostics.Trace(SimMetrics.LifecycleOrderingViolations, entity, (long)code);
+            }
+
+            return new InvalidOperationException(
                 $"D-8 lifecycle ordering refused {stage} for entity {entity.Value}: {code}.");
+        }
 
         /// <summary>
         /// Bound Healths in ASCENDING ENTITY ORDER. The death-state system iterates this,

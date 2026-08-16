@@ -56,7 +56,7 @@ namespace Tarsiege.Tests.Simulation
             Assert.That(Vector("baseline-full-four-weapon-extremes").Length,
                 Is.EqualTo(AvatarBaselineFullCodec.ByteSize));
             Assert.That(Vector("baseline-delta-movement").Length,
-                Is.EqualTo(37 + PlayerMovementStateCodec.ByteSize));
+                Is.EqualTo(39 + PlayerMovementStateCodec.ByteSize));
             Assert.That(Vector("baseline-delta-all").Length,
                 Is.EqualTo(AvatarStateDeltaCodec.MaxByteSize));
             Assert.That(Vector("baseline-control-request").Length,
@@ -79,6 +79,10 @@ namespace Tarsiege.Tests.Simulation
             Assert.That(value.Weapon0 | value.Weapon1 | value.Weapon2 | value.Weapon3,
                 Is.Zero);
             Assert.That(value.HeadingDegrees, Is.Zero);
+            // v13: the blessed minimum pins LEVEL aim, which is also the value a decoder
+            // blind to the new two-byte field would produce — so this assertion is carried
+            // by its neighbours (the extremes vector pins a non-zero one).
+            Assert.That(value.PitchUnits, Is.Zero);
             Assert.That(value.ComponentMask, Is.EqualTo((byte)0x7f));
         }
 
@@ -98,6 +102,9 @@ namespace Tarsiege.Tests.Simulation
             Assert.That(value.Weapon2, Is.EqualTo(uint.MaxValue - 1U));
             Assert.That(value.Weapon3, Is.EqualTo(uint.MaxValue));
             Assert.That(value.HeadingDegrees, Is.EqualTo(359f));
+            // v13: the largest POSITIVE legal aim pitch, opposite in sign to the delta
+            // vectors' extreme, so a sign-blind or swapped field cannot pass both.
+            Assert.That(value.PitchUnits, Is.EqualTo(PlayerCommand.MaxPitchUnits));
         }
 
         [Test]
@@ -108,6 +115,9 @@ namespace Tarsiege.Tests.Simulation
                 out AvatarStateDelta movement,
                 out _), Is.True);
             Assert.That(movement.ComponentMask, Is.EqualTo((byte)0x01));
+            Assert.That(movement.PitchUnits,
+                Is.EqualTo((short)(-PlayerCommand.MaxPitchUnits)),
+                "v13: the most NEGATIVE legal aim pitch rides outside the component mask");
             Assert.That(movement.PayloadLength,
                 Is.EqualTo((ushort)PlayerMovementStateCodec.ByteSize));
 

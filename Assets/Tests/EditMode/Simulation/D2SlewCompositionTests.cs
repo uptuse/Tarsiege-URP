@@ -121,7 +121,8 @@ namespace Tarsiege.Tests.Simulation
         }
 
         static SimPlayerCommand Cmd(uint tick, ushort sequence, bool fire) =>
-            new SimPlayerCommand(Owner, tick, sequence, 0f, 0f, 0f, 0f, false, false, fire, 1);
+            new SimPlayerCommand(Owner, tick, sequence, 0f, 0f, 0f, 0f, false, false, fire,
+                                 false, false, false, false, 1);
 
         /// <summary>
         /// The estimator really does emit the same tick twice when it slews down, and really does

@@ -48,8 +48,8 @@ bool_byte	identity	8	-	-	-	One whole byte per Netcode RPC parameter: 0 or 1.
 raw_u64x4	identity	256	-	-	-	Four raw_u64. The ContentHash256 layout serialized by v12 ConnectionApprovalPayload and referenced by SimulationConfig.
 raw_bytes488	identity	488	-	-	-	Opaque 61-byte payload whose canonical internal layout is declared separately as PlayerCommandPacket.
 raw_bytes680	identity	680	-	-	-	Opaque 85-byte payload whose canonical internal layout is declared separately as OwnerCorrection.
-raw_bytes5336	identity	5336	-	-	-	Opaque 667-byte payload whose canonical internal layout is declared separately as AvatarBaselineFull.
-raw_bytes5216	identity	5216	-	-	-	Opaque maximum 652-byte payload whose canonical internal layout is declared separately as AvatarStateDelta.
+raw_bytes5352	identity	5352	-	-	-	Opaque 669-byte payload whose canonical internal layout is declared separately as AvatarBaselineFull (v13).
+raw_bytes5232	identity	5232	-	-	-	Opaque maximum 654-byte payload whose canonical internal layout is declared separately as AvatarStateDelta (v13).
 raw_bytes152	identity	152	-	-	-	Opaque 19-byte payload whose canonical internal layout is declared separately as BaselineControl.
 raw_bytes4920	identity	4920	-	-	-	Maximum 615-byte canonical avatar component payload.
 raw_bytes616	identity	616	-	-	-	Movement-only 77-byte canonical avatar component payload.

@@ -35,6 +35,8 @@ namespace Tarsiege.Networking
             public bool HasAcknowledgedBaseline;
             public ulong ConfigSignature;
             public float LastHeading;
+            /// <summary>v13 aim pitch last sent to this observer, in command pitch units.</summary>
+            public short LastPitchUnits;
             public bool ForceFull;
             public byte[][] LastComponents;
 
@@ -48,6 +50,7 @@ namespace Tarsiege.Networking
                 HasAcknowledgedBaseline = false;
                 ConfigSignature = 0UL;
                 LastHeading = 0f;
+                LastPitchUnits = 0;
                 ForceFull = false;
                 LastComponents = null;
             }
@@ -263,7 +266,16 @@ void Awake()
 bool simulatesMovement = simulatesGameplay || predictsOwnMovement;
 
             if (_input != null) _input.enabled = ownsPresentation;
-            if (_interaction != null) _interaction.enabled = ownsPresentation;
+
+            // v13: THE SERVER PROBES TOO. The owner's client keeps its probe for the HUD prompt,
+            // but the authority now needs one as well — the Interact command bit arrives as a
+            // press edge with no target attached (§C15.7: the peer names its intent, never its
+            // result), and InteractionProbe.Update is what resolves "what is this player looking
+            // at" from the avatar's own authoritative transform and camera rig. Disabled, its
+            // Current is permanently null and every networked Interact would resolve to nothing
+            // while looking correct in a host-mode editor, where the client probe happens to be
+            // in the same process. One spherecast per player per frame is the cost.
+            if (_interaction != null) _interaction.enabled = ownsPresentation || IsServer;
 
             // The server retains simulation components. A pure observing client does
             // not advance another player's motor, weapons, or pack state locally.
@@ -273,6 +285,9 @@ if (_motor != null) _motor.enabled = simulatesMovement;
 
             ConfigureLoadDriver();
             SubscribeSendCadence();
+
+            // v13. The owner's device pulses become command levels; nobody else has a device.
+            if (ownsPresentation) SubscribeActionPulses();
 
             if (IsServer && _weapons != null) _weapons.Fired += OnAuthoritativeWeaponFired;
 
@@ -489,7 +504,12 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
                     QuantizePitch(pitch),
                     (space ? CommandButton.Jet : CommandButton.None) |
                     (ski ? CommandButton.Ski : CommandButton.None) |
-                    (fire ? CommandButton.Fire : CommandButton.None),
+                    (fire ? CommandButton.Fire : CommandButton.None) |
+                    // v13: the four action levels, taken once per built command. A synthetic
+                    // (harness-driven) command carries none — the harness drives the fields it
+                    // declares, and inventing action pulses for it would put presses on the wire
+                    // no test asked for.
+                    (_syntheticCommand ? CommandButton.None : TakeActionLevels()),
                     LocalWeaponSlotIntent());
                 command = ClampMoveMagnitude(command);
             }
@@ -627,6 +647,81 @@ if (_weapons != null) _weapons.enabled = simulatesGameplay;
         long _mintSlewTotal;
         bool _mintSeeded;
         long _phaseSampleIndex;
+
+        // ── v13 ACTION-PULSE LATCH (owner client only) ──────────────────────────────────────
+        //
+        // THE DEVICE GIVES AN EDGE AND THE WIRE TAKES A LEVEL, so something has to convert, and
+        // this is the only place that can: PlayerInputRelay raises GrenadeThrown / MineDropped /
+        // PackActivated / Interacted as one-frame PULSES, while CommandButton is defined as a
+        // held level (§C16). A pulse sets a small countdown; every command built while the
+        // countdown is positive carries the bit and decrements it.
+        //
+        // TWO COMMANDS, NOT ONE, AND NOT "UNTIL RELEASED". Holding the bit for exactly one
+        // command would lose the press if that command's four redundant copies were all lost;
+        // holding it while the physical key is down would be an unbounded level whose release
+        // the server must wait for. Two consecutive commands is the smallest window that
+        // survives losing the newest one, and it still yields EXACTLY ONE server-side press
+        // edge, because the edge is current & ~previous and the second command repeats a level
+        // the first already asserted.
+        //
+        // A TUNING VALUE IN THE NETWORKING ASSEMBLY, DELIBERATELY: the same literal under
+        // Assets/Scripts/Simulation would be an A2-006 surface atom, so re-tuning the client's
+        // pulse width would cost a protocol version. This is the same reasoning that keeps
+        // DefaultMaxHeldRepeatTicks out of the Simulation assembly (Q4).
+        const int ActionPulseHoldCommands = 2;
+
+        int _packPulseHold;
+        int _grenadePulseHold;
+        int _minePulseHold;
+        int _interactPulseHold;
+        bool _actionPulsesSubscribed;
+
+        void SubscribeActionPulses()
+        {
+            if (_actionPulsesSubscribed || _input == null) return;
+            _input.PackActivated += OnPackPulse;
+            _input.GrenadeThrown += OnGrenadePulse;
+            _input.MineDropped += OnMinePulse;
+            _input.Interacted += OnInteractPulse;
+            _actionPulsesSubscribed = true;
+        }
+
+        void UnsubscribeActionPulses()
+        {
+            if (!_actionPulsesSubscribed) return;
+            if (_input != null)
+            {
+                _input.PackActivated -= OnPackPulse;
+                _input.GrenadeThrown -= OnGrenadePulse;
+                _input.MineDropped -= OnMinePulse;
+                _input.Interacted -= OnInteractPulse;
+            }
+            _actionPulsesSubscribed = false;
+            _packPulseHold = 0;
+            _grenadePulseHold = 0;
+            _minePulseHold = 0;
+            _interactPulseHold = 0;
+        }
+
+        void OnPackPulse() => _packPulseHold = ActionPulseHoldCommands;
+        void OnGrenadePulse() => _grenadePulseHold = ActionPulseHoldCommands;
+        void OnMinePulse() => _minePulseHold = ActionPulseHoldCommands;
+        void OnInteractPulse() => _interactPulseHold = ActionPulseHoldCommands;
+
+        /// <summary>
+        /// The v13 action LEVELS for the command being built, consuming one tick of each
+        /// countdown. Called exactly once per command, from the single build site, so a command
+        /// that is never sent cannot silently eat a press.
+        /// </summary>
+        CommandButton TakeActionLevels()
+        {
+            CommandButton levels = CommandButton.None;
+            if (_packPulseHold > 0) { _packPulseHold--; levels |= CommandButton.Pack; }
+            if (_grenadePulseHold > 0) { _grenadePulseHold--; levels |= CommandButton.Grenade; }
+            if (_minePulseHold > 0) { _minePulseHold--; levels |= CommandButton.Mine; }
+            if (_interactPulseHold > 0) { _interactPulseHold--; levels |= CommandButton.Interact; }
+            return levels;
+        }
 
         void SubscribeSendCadence()
         {
@@ -1750,6 +1845,12 @@ internal void RecordBaselineApplied(uint tick, bool full)
                     "The authoritative avatar has no canonical baseline configuration.");
 
             float heading = Mathf.Repeat(_avatar.YawDegrees, 360f);
+
+            // v13. The SAME quantizer the owner's command used, applied to the value the server
+            // wrote from that command (PlayerAvatar.PitchDegrees returns the external pitch while
+            // external input is bound), so the pitch that leaves the server is the pitch that
+            // arrived — re-quantized through one function, not converted through two.
+            short pitchUnits = QuantizePitch(_avatar.PitchDegrees);
             for (int i = 0; i < observerCount; i++)
             {
                 ulong clientId = _baselineObserverScratch[i];
@@ -1759,7 +1860,7 @@ internal void RecordBaselineApplied(uint tick, bool full)
                 if (full)
                 {
                     AvatarBaselineFull baseline = BuildFullBaseline(
-                        authoritativeTick, armourId, weaponIds, components, heading);
+                        authoritativeTick, armourId, weaponIds, components, heading, pitchUnits);
                     slot.HasAcknowledgedBaseline = false;
                     BaselineFullRpc(
                         new BaselineFullMessage { Baseline = baseline },
@@ -1775,11 +1876,19 @@ internal void RecordBaselineApplied(uint tick, bool full)
                     slot.ForceFull = false;
                     slot.LastComponents = components;
                     slot.LastHeading = heading;
+                    slot.LastPitchUnits = pitchUnits;
                     continue;
                 }
 
                 byte mask = ChangedComponentMask(slot.LastComponents, components);
                 if (!Mathf.Approximately(slot.LastHeading, heading)) mask |= 1;
+                // v13. Pitch rides OUTSIDE the component mask, exactly as heading does, so a
+                // pitch-only change would otherwise produce mask == 0 and never be sent: a
+                // player looking up while standing still would stay frozen at the last elevation
+                // every remote peer saw. Integer comparison, not Approximately — the value is
+                // already quantized, so "changed" is exact and a re-send is never a rounding
+                // artifact.
+                if (slot.LastPitchUnits != pitchUnits) mask |= 1;
                 if (mask == 0) continue;
 
                 AvatarStateDelta delta = BuildDelta(
@@ -1787,12 +1896,14 @@ internal void RecordBaselineApplied(uint tick, bool full)
                     slot.BaselineTick,
                     components,
                     mask,
-                    heading);
+                    heading,
+                    pitchUnits);
                 StateDeltaRpc(
                     new StateDeltaMessage { Delta = delta },
                     RpcTarget.Single(clientId, RpcTargetUse.Temp));
                 slot.LastComponents = components;
                 slot.LastHeading = heading;
+                slot.LastPitchUnits = pitchUnits;
             }
         }
 
@@ -1841,7 +1952,8 @@ internal void RecordBaselineApplied(uint tick, bool full)
             uint armourId,
             uint[] weapons,
             byte[][] components,
-            float heading)
+            float heading,
+            short pitchUnits)
         {
             return new AvatarBaselineFull
             {
@@ -1856,6 +1968,7 @@ internal void RecordBaselineApplied(uint tick, bool full)
                 Weapon2 = weapons.Length > 2 ? weapons[2] : 0U,
                 Weapon3 = weapons.Length > 3 ? weapons[3] : 0U,
                 HeadingDegrees = heading,
+                PitchUnits = pitchUnits,
                 ComponentMask = 0x7f,
                 ComponentPayloads = Flatten(components, 0x7f)
             };
@@ -1866,7 +1979,8 @@ internal void RecordBaselineApplied(uint tick, bool full)
             uint baselineTick,
             byte[][] components,
             byte mask,
-            float heading)
+            float heading,
+            short pitchUnits)
         {
             byte[] payload = Flatten(components, mask);
             return new AvatarStateDelta
@@ -1877,6 +1991,7 @@ internal void RecordBaselineApplied(uint tick, bool full)
                 BaselineTick = baselineTick,
                 LayoutFingerprint = _baselineAdapters.LayoutFingerprint,
                 HeadingDegrees = heading,
+                PitchUnits = pitchUnits,
                 ComponentMask = mask,
                 PayloadLength = (ushort)payload.Length,
                 ComponentPayloads = payload
@@ -1976,6 +2091,7 @@ internal void RecordBaselineApplied(uint tick, bool full)
         public override void OnNetworkDespawn()
         {
             UnsubscribeSendCadence();
+            UnsubscribeActionPulses();
             if (IsServer && _weapons != null) _weapons.Fired -= OnAuthoritativeWeaponFired;
             if (IsServer && _avatar != null && _avatar.health != null)
                 _avatar.health.Died -= OnServerAvatarDied;
