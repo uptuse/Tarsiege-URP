@@ -157,6 +157,88 @@ namespace Tarsiege.Tests
         }
 
         [Test]
+        public void RestoreOnAPeerThatNeverToggledCreatesTheCloakPresentationComponent()
+        {
+            // D-9 packs sweep: SetActiveState is the only place this component used to be
+            // created, and only the process that directly toggled the pack ever called it.
+            // A remote peer restoring another avatar's baseline through the adapter alone
+            // must still gain the fade component — otherwise TargetableEntity.IsCloaked is
+            // correctly replicated with nothing anywhere subscribed to render it.
+            PackDefinition cloak = Load("CloakPack");
+            _packs.Equip(cloak);
+            _packs.ToggleActive();
+            Assert.That(_packs.IsActive, Is.True);
+
+            byte[] captured = new PackControllerStateAdapter(_packs).Capture();
+
+            var remoteOwner = new GameObject("RemotePeerCopy_Cloak");
+            try
+            {
+                remoteOwner.AddComponent<EnergyPool>();
+                remoteOwner.AddComponent<Health>();
+                remoteOwner.AddComponent<AmmoInventory>();
+                TargetableEntity remoteTargetable = remoteOwner.AddComponent<TargetableEntity>();
+                PackController remotePacks = remoteOwner.AddComponent<PackController>();
+                InvokeAwake(remotePacks);
+
+                Assert.That(remotePacks.GetComponent<CloakState>(), Is.Null,
+                    "precondition: a freshly-spawned remote copy carries no cloak component yet");
+
+                new PackControllerStateAdapter(remotePacks).Restore(captured);
+
+                CloakState cloakComponent = remotePacks.GetComponent<CloakState>();
+                Assert.That(cloakComponent, Is.Not.Null,
+                    "a remote peer restoring a cloaked baseline must gain the fade component");
+                Assert.That(cloakComponent.enabled, Is.True);
+                Assert.That(remoteTargetable.IsCloaked, Is.True);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(remoteOwner);
+            }
+        }
+
+        [Test]
+        public void RestoreOnAPeerThatNeverToggledCreatesTheJammerPresentationComponent()
+        {
+            // Same replicated-baseline gap as the cloak test above, for the jammer field
+            // SensorNetwork queries against.
+            PackDefinition jammer = Load("JammerPack");
+            _packs.Equip(jammer);
+            _packs.ToggleActive();
+            Assert.That(_packs.IsActive, Is.True);
+
+            byte[] captured = new PackControllerStateAdapter(_packs).Capture();
+
+            var remoteOwner = new GameObject("RemotePeerCopy_Jammer");
+            try
+            {
+                remoteOwner.AddComponent<EnergyPool>();
+                remoteOwner.AddComponent<Health>();
+                remoteOwner.AddComponent<AmmoInventory>();
+                remoteOwner.AddComponent<TargetableEntity>();
+                PackController remotePacks = remoteOwner.AddComponent<PackController>();
+                InvokeAwake(remotePacks);
+
+                Assert.That(remotePacks.GetComponentInChildren<JammerField>(true), Is.Null,
+                    "precondition: a freshly-spawned remote copy carries no jammer field yet");
+
+                new PackControllerStateAdapter(remotePacks).Restore(captured);
+
+                JammerField field = remotePacks.GetComponentInChildren<JammerField>(true);
+                Assert.That(field, Is.Not.Null,
+                    "a remote peer restoring a jammed baseline must gain the JammerField");
+                Assert.That(field.gameObject.activeSelf, Is.True);
+                Assert.That(field.radius,
+                    Is.EqualTo(jammer.param1 > 0f ? jammer.param1 : 40f));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(remoteOwner);
+            }
+        }
+
+        [Test]
         public void IdentityLessLiveDeployablesStillFailClosed()
         {
             // C4 item 6 narrowed this gate: BOUND deployables carry durable ids and

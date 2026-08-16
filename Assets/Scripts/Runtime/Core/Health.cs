@@ -417,6 +417,23 @@ namespace Tarsiege
             Changed?.Invoke(Current, maxHealth);
             if (wasDead && Fraction >= reviveThreshold)
             {
+                // A COMMITTED DESPAWN IS NOT REVIVABLE, and saying so here is the point.
+                //
+                // `DeathCommitment.ClearDeath` already refuses once `_despawnCommitTick` is set
+                // — "revive the despawned is a lifecycle spawn, not a health change" — but it
+                // refuses SILENTLY, returning the state unchanged through an `out` code this
+                // caller discarded. So the latch correctly stayed set and `Revived` fired anyway,
+                // announcing a revive that did not happen to every subscriber: generators,
+                // switches, turrets and the HUD. A repair beam held on a body between its commit
+                // and `DespawnExecutionSystem`'s removal one stage later is exactly the window
+                // that produces it, at 60 raises per second.
+                //
+                // Asking the predicate rather than the field would be tidier; it is deliberately
+                // NOT done, because `CanCommitDespawn`/`ClearDeath` take a HealthState and
+                // capturing one per repair tick to ask a question about a single ulong is a cost
+                // this path pays every tick a beam is held.
+                if (_despawnCommitTick != 0UL) return;
+
                 // C5 milestone 4: the revive clears the latch BEFORE the notification, so
                 // no subscriber can observe a revived object that still reports IsDead.
                 // Both respawn paths reach this line — the offline RespawnManager through a

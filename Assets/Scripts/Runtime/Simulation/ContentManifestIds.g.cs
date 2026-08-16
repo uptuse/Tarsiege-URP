@@ -88,6 +88,7 @@ namespace Tarsiege
             new Dictionary<string, uint>
             {
                 { "Assets/Resources/Prefabs/Player/Player.prefab", 7001U },
+                { "Assets/Resources/Prefabs/Projectiles/Proj_Disc.prefab", 7004U },
                 { "Assets/Resources/Prefabs/Vehicles/Vehicle_R35.prefab", 7002U },
                 { "Assets/Resources/Prefabs/Vehicles/Vehicle_Sparrow.prefab", 7003U },
             };

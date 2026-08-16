@@ -292,35 +292,62 @@ static uint StablePackId(PackDefinition def)
             IsActive = on;
 
             if (HasBehaviour(Current, PackBehaviour.Cloak))
-            {
-                if (_cloak == null)
-                {
-                    _cloak = GetComponent<CloakState>();
-                    if (_cloak == null) _cloak = gameObject.AddComponent<CloakState>();
-                }
-                _cloak.enabled = on;
-            }
+                EnsureCloakComponent().enabled = on;
 
             if (HasBehaviour(Current, PackBehaviour.Jammer))
             {
-                if (_jammer == null)
-                {
-                    _jammer = GetComponentInChildren<JammerField>(true);
-                    if (_jammer == null)
-                    {
-                        var go = new GameObject("JammerField");
-                        go.transform.SetParent(transform, false);
-                        _jammer = go.AddComponent<JammerField>();
-                    }
-                    _jammer.radius = Current.param1 > 0f ? Current.param1 : 40f;
-                    _jammer.team = MyTeam;
-                }
-                _jammer.gameObject.SetActive(on);
+                float radius = Current.param1 > 0f ? Current.param1 : 40f;
+                EnsureJammerComponent(radius, MyTeam).gameObject.SetActive(on);
             }
 
             ApplySimulationTargetability();
 
             PackChanged?.Invoke(Current, IsActive);
+        }
+
+        /// <summary>
+        /// Lazily creates (once) and returns the presentation-only cloak fade component.
+        /// Shared by <see cref="SetActiveState"/> (the local toggle path) and
+        /// <see cref="RestoreSimulationState"/> (the replicated-baseline path) so a REMOTE
+        /// observer — who never calls <see cref="SetActiveState"/> for someone else's
+        /// avatar — still gets the component instantiated the first time a restored
+        /// baseline says this avatar is cloaking. Before this seam existed, only the
+        /// process that had locally toggled the pack ever saw the fade; every other peer's
+        /// copy of that avatar carried a correctly-set <see cref="TargetableEntity.IsCloaked"/>
+        /// with nothing subscribed to render it.
+        /// </summary>
+        CloakState EnsureCloakComponent()
+        {
+            if (_cloak == null)
+            {
+                _cloak = GetComponent<CloakState>();
+                if (_cloak == null) _cloak = gameObject.AddComponent<CloakState>();
+            }
+            return _cloak;
+        }
+
+        /// <summary>
+        /// Lazily creates (once) and returns the sensor-jamming field, keyed to the pack's
+        /// authored radius and this avatar's team. Same replicated-baseline gap as
+        /// <see cref="EnsureCloakComponent"/>: without this shared seam a jammer only ever
+        /// existed as a GameObject on whichever single process had directly toggled it,
+        /// so <c>SensorNetwork</c> queries evaluated on any other peer never saw the field.
+        /// </summary>
+        JammerField EnsureJammerComponent(float radius, Team team)
+        {
+            if (_jammer == null)
+            {
+                _jammer = GetComponentInChildren<JammerField>(true);
+                if (_jammer == null)
+                {
+                    var go = new GameObject("JammerField");
+                    go.transform.SetParent(transform, false);
+                    _jammer = go.AddComponent<JammerField>();
+                }
+                _jammer.radius = radius;
+                _jammer.team = team;
+            }
+            return _jammer;
         }
 
         public void StepPack(in SimTime time)
@@ -476,21 +503,33 @@ public void RestoreSimulationState(in PackControllerState state)
                 : PackTypeIds.BehaviourOf(
                     new StableContentId(state.EquippedPack));
 
-            if (_cloak == null)
-                _cloak = GetComponent<CloakState>();
-            if (_cloak != null)
-                _cloak.enabled =
-                    IsActive &&
-                    (behaviour & PackBehaviour.Cloak) != 0;
+            // Create the presentation companions on demand rather than only reading an
+            // existing instance: a REMOTE peer restoring someone else's avatar never runs
+            // SetActiveState locally, so if creation stayed exclusive to that path a
+            // cloaked/jammed remote avatar would carry correct simulation targetability
+            // (below) with no component anywhere to render or register it.
+            if (IsActive && (behaviour & PackBehaviour.Cloak) != 0)
+            {
+                EnsureCloakComponent().enabled = true;
+            }
+            else
+            {
+                if (_cloak == null) _cloak = GetComponent<CloakState>();
+                if (_cloak != null) _cloak.enabled = false;
+            }
 
             ApplySimulationTargetability();
 
-            if (_jammer == null)
-                _jammer = GetComponentInChildren<JammerField>(true);
-            if (_jammer != null)
-                _jammer.gameObject.SetActive(
-                    IsActive &&
-                    (behaviour & PackBehaviour.Jammer) != 0);
+            if (IsActive && (behaviour & PackBehaviour.Jammer) != 0)
+            {
+                float radius = Current != null && Current.param1 > 0f ? Current.param1 : 40f;
+                EnsureJammerComponent(radius, MyTeam).gameObject.SetActive(true);
+            }
+            else
+            {
+                if (_jammer == null) _jammer = GetComponentInChildren<JammerField>(true);
+                if (_jammer != null) _jammer.gameObject.SetActive(false);
+            }
         }
 
 
@@ -576,6 +615,33 @@ public void RestoreSimulationState(in PackControllerState state)
         }
 
         /// <summary>
+        /// Declares where the spawn this controller is about to request will land, when
+        /// the bound backend supports it (<see cref="IAuthoritativeSpawnPlacement"/>).
+        ///
+        /// <para>The cast is the whole mechanism and it is deliberately soft: a
+        /// composition whose resolver does not implement the seam — every EditMode
+        /// fixture with a hand-built resolver, and any future backend that has no notion
+        /// of a spawn position — keeps the pre-existing behaviour of spawning at the
+        /// origin and being moved a statement later. Nothing here can fail a spawn.</para>
+        /// </summary>
+        void PlaceNextSpawn(Vector3 position, Quaternion rotation)
+        {
+            var placement = _instanceResolver as IAuthoritativeSpawnPlacement;
+            if (placement != null) placement.SetNextSpawnPlacement(position, rotation);
+        }
+
+        /// <summary>
+        /// Drops an unconsumed placement. Always called from a <c>finally</c>: a request
+        /// the service refuses, swallows as a duplicate, or throws on must not leave a
+        /// stale position for whatever spawns next.
+        /// </summary>
+        void ClearNextSpawnPlacement()
+        {
+            var placement = _instanceResolver as IAuthoritativeSpawnPlacement;
+            if (placement != null) placement.ClearNextSpawnPlacement();
+        }
+
+        /// <summary>
         /// The one bound spawn: consumes the next number in THIS owner's deploy
         /// sequence, derives the entity and the request sequence from it, and asks the
         /// lifecycle service. Both callers — the pack path and the weapon seam below —
@@ -595,15 +661,24 @@ public void RestoreSimulationState(in PackControllerState state)
             _deploySequence++;
             EntityId entity = SimulationSpawnedEntityIds.DeriveDeployable(
                 _ownerEntity, _deploySequence);
-            EntityLifecycleResult applied = _entityLifecycle.Apply(
-                new EntityLifecycleRequest(
-                    EntityLifecycleKind.Spawn,
-                    entity,
-                    null,
-                    new StableContentId(contentValue),
-                    new SimTick(_lastSimTick),
-                    SimulationSpawnedEntityIds.DeriveRequestSequence(
-                        _ownerEntity, _deploySequence, _lastSimTick)));
+            EntityLifecycleResult applied;
+            PlaceNextSpawn(pos, rotation);
+            try
+            {
+                applied = _entityLifecycle.Apply(
+                    new EntityLifecycleRequest(
+                        EntityLifecycleKind.Spawn,
+                        entity,
+                        null,
+                        new StableContentId(contentValue),
+                        new SimTick(_lastSimTick),
+                        SimulationSpawnedEntityIds.DeriveRequestSequence(
+                            _ownerEntity, _deploySequence, _lastSimTick)));
+            }
+            finally
+            {
+                ClearNextSpawnPlacement();
+            }
             if (!applied.Applied && !applied.WasDuplicate)
             {
                 Debug.LogWarning(
@@ -880,15 +955,28 @@ public void RestoreSimulationState(in PackControllerState state)
             _projectileSequence++;
             EntityId derived = ProjectileEventIdentity.DeriveProjectile(
                 _ownerEntity, _projectileSequence, pelletIndex);
-            EntityLifecycleResult applied = _entityLifecycle.Apply(
-                new EntityLifecycleRequest(
-                    EntityLifecycleKind.Spawn,
-                    derived,
-                    null,
-                    new StableContentId(contentValue),
-                    new SimTick(tick),
-                    ProjectileEventIdentity.DeriveRequestSequence(
-                        _ownerEntity, _projectileSequence, pelletIndex, tick)));
+            EntityLifecycleResult applied;
+            // The muzzle, declared BEFORE the spawn. A networked projectile's NGO spawn
+            // message carries whatever transform the instance has at NetworkObject.Spawn(),
+            // and that call happens inside Apply — so a placement made afterwards is a
+            // replicated teleport from the world origin on every remote client.
+            PlaceNextSpawn(position, rotation);
+            try
+            {
+                applied = _entityLifecycle.Apply(
+                    new EntityLifecycleRequest(
+                        EntityLifecycleKind.Spawn,
+                        derived,
+                        null,
+                        new StableContentId(contentValue),
+                        new SimTick(tick),
+                        ProjectileEventIdentity.DeriveRequestSequence(
+                            _ownerEntity, _projectileSequence, pelletIndex, tick)));
+            }
+            finally
+            {
+                ClearNextSpawnPlacement();
+            }
             if (!applied.Applied && !applied.WasDuplicate)
             {
                 Debug.LogWarning(

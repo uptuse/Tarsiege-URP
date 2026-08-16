@@ -26,7 +26,8 @@ namespace Tarsiege.Networking
     /// never a plausible success.</para>
     /// </summary>
     public sealed class PooledEntityLifecycleBackend
-        : IEntityLifecycleBackend, IEntityInstanceResolver, IDynamicColliderRegistrar
+        : IEntityLifecycleBackend, IEntityInstanceResolver, IDynamicColliderRegistrar,
+          IAuthoritativeSpawnPlacement
     {
         struct Slot
         {
@@ -49,6 +50,16 @@ namespace Tarsiege.Networking
         SimColliderRegistrationToken _colliderToken;
         [SimField(SimFieldClass.Presentation)]
         IAuthoritativeLifecycleOrdering _lifecycleOrdering;
+        // TickScratch, not SimState: a placement is consumed by the very next spawn and
+        // is cleared whether that spawn happened or not, so it never survives the call
+        // that set it. Nothing captures it, and a restore that carried one would be
+        // restoring a shot that had not been fired yet.
+        [SimField(SimFieldClass.TickScratch)]
+        bool _hasPendingPlacement;
+        [SimField(SimFieldClass.TickScratch)]
+        Vector3 _pendingPlacementPosition;
+        [SimField(SimFieldClass.TickScratch)]
+        Quaternion _pendingPlacementRotation;
 
         public PooledEntityLifecycleBackend(
             IReadOnlyDictionary<uint, GameObject> prefabsByContent,
@@ -177,6 +188,24 @@ namespace Tarsiege.Networking
                 default:
                     return Fail("lifecycle.role_forbidden", out rejectionCode);
             }
+        }
+
+        // ------------------------------------------------------- IAuthoritativeSpawnPlacement
+
+        /// <inheritdoc />
+        public void SetNextSpawnPlacement(Vector3 position, Quaternion rotation)
+        {
+            _hasPendingPlacement = true;
+            _pendingPlacementPosition = position;
+            _pendingPlacementRotation = rotation;
+        }
+
+        /// <inheritdoc />
+        public void ClearNextSpawnPlacement()
+        {
+            _hasPendingPlacement = false;
+            _pendingPlacementPosition = Vector3.zero;
+            _pendingPlacementRotation = Quaternion.identity;
         }
 
         public bool TrySpawnAuthoritative(
@@ -472,7 +501,24 @@ namespace Tarsiege.Networking
             if (slot < 0)
                 return Fail("lifecycle.backend_capacity", out rejectionCode);
 
-            GameObject rented = ObjectPool.Rent(prefab, Vector3.zero, Quaternion.identity);
+            // The instance is rented WHERE IT BELONGS, not at the origin, whenever the
+            // caller declared a placement — see IAuthoritativeSpawnPlacement. This is the
+            // last moment before TrySpawnAuthoritative's NGO leg, and NetworkObject.Spawn
+            // serialises the transform it finds at that call: a disc rented at the origin
+            // is a disc every remote client watches fly in from the map origin. A
+            // PREDICTED rent never consumes a placement — a predicted artifact is
+            // local-only and never reaches NGO — so the flag survives for the
+            // authoritative spawn that merges it.
+            Vector3 position = Vector3.zero;
+            Quaternion rotation = Quaternion.identity;
+            if (!predicted && _hasPendingPlacement)
+            {
+                position = _pendingPlacementPosition;
+                rotation = _pendingPlacementRotation;
+                ClearNextSpawnPlacement();
+            }
+
+            GameObject rented = ObjectPool.Rent(prefab, position, rotation);
             if (rented == null)
                 return Fail("lifecycle.rent_failed", out rejectionCode);
 

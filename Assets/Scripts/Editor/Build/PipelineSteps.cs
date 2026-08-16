@@ -106,6 +106,12 @@ namespace Tarsiege.EditorBuild
             { "ForgeGeneratedWeapons", WeaponVisualForge.Forge },
             // Procedural app icon + application identity; orphaned previously.
             { "ForgeIcons", IconForge.Run },
+            // D-9 canonical network-prefab digests (NetworkPrefabRevision.g.cs). Menu-only
+            // previously, which made the ONE step that must follow every ledger change the
+            // one step no chain could run: adding a network prefab left the generated file
+            // short a row, and CanonicalManifestSource.Build() throws outright when its
+            // count disagrees with ContentManifestIds — a whole session that cannot compose.
+            { "ForgeNetworkPrefabContent", Tarsiege.Editor.NetworkPrefabContentForge.Run },
             // Arg-taking audits, parameterized via env (batch has no argv per step).
             { "AuditAnimOrientation", () => AnimOrientationAudit.Run(
                 EnvOr("TARSIEGE_OUT_DIR", "Artifacts/audits"),

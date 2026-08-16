@@ -62,9 +62,11 @@ namespace Tarsiege
                 "Tarsiege.PlayerAvatar",
                 "Tarsiege.PlayerInputRelay",
                 "Tarsiege.PlayerMotor",
+                "Tarsiege.Projectile",
                 "Tarsiege.TargetableEntity","Tarsiege.VehicleRoot",
                 "Tarsiege.VehicleSeat",
                 "Tarsiege.WeaponController",
+                "Unity.Netcode.Components.NetworkTransform",
                 "Unity.Netcode.NetworkObject",
             };
 
@@ -136,16 +138,34 @@ namespace Tarsiege
 
                 "Tarsiege.VehicleSeat.seatCamera",
 
+                // The name of an FX prefab spawned on detonation. Projectile itself is
+                // gameplay — it integrates flight and applies the damage — but this one
+                // authored string decides only which explosion is drawn, and a peer that
+                // drew a different one would still take the same damage at the same tick.
+                "Tarsiege.Projectile.explosionFxName",
+
                 "Tarsiege.VehicleRoot.IncomingLock",
                 "Tarsiege.Networking.NetworkPlayerOwnership.ShowTopMostFoldoutHeaderGroup",
             };
 
         // NGO's NetworkObject is canonical by component presence. Its public fields
         // mix runtime callbacks/state with transport settings; NGO's registered prefab
-        // identity is the stable 7001..7003 id, not GlobalObjectIdHash.
+        // identity is the stable 7001..7004 id, not GlobalObjectIdHash.
+        //
+        // NetworkTransform joins it on the same terms and for the same reason: it is a
+        // third-party NetworkBehaviour whose ~15 public fields carry no [SimField] and
+        // never could, and it inherits NetworkBehaviour's editor-only foldout flag on top.
+        // Its PRESENCE is the composition fact worth hashing — "this prefab replicates its
+        // transform" — and that is what a peer must agree with us about. THE KNOWN GAP,
+        // stated rather than hidden: two builds whose discs differ only in a
+        // NetworkTransform SETTING (one syncs scale, the other does not) hash identically
+        // and would approve each other. That is the identical gap NetworkObject has
+        // carried since C4; both are closed by the same future work, not by pretending a
+        // package type can be annotated.
         static readonly HashSet<string> CompositionOnlyComponentTypes =
             new HashSet<string>(StringComparer.Ordinal)
             {
+                "Unity.Netcode.Components.NetworkTransform",
                 "Unity.Netcode.NetworkObject",
             };
 

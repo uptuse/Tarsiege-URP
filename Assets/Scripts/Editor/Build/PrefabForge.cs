@@ -897,26 +897,29 @@ namespace Tarsiege.EditorBuild
         static void ForgeProjectiles()
         {
             // Spinfusor disc: emissive ring spinning normal to flight. Red to match
-            // the launcher that threw it.
+            // the launcher that threw it. THE PROJECTILE EXEMPLAR — the first projectile
+            // with a §C11 ledger row, so SaveProjectile gives it network identity,
+            // NGO registration and a NetworkTransform; every other projectile below takes
+            // the identical call and stays local-only until it gets a row of its own.
             var disc = NewProjectile("Proj_Disc", "FX_Explosion_M");
             var discVis = Child(disc, "Visual", Vector3.zero, new Vector3(90f, 0f, 0f));
             AddMesh(discVis, LoadMesh("disc_projectile"), LoadMat("M_ProjDisc_BE"));
             AddTrail(disc, new Color(1f, 0.16f, 0.08f), 0.25f, 0.08f);
-            Save(disc, TarsiegePaths.ProjectilePrefabDir, "Proj_Disc");
+            SaveProjectile(disc, "Proj_Disc");
 
             var plasma = NewProjectile("Proj_Plasma", "FX_Explosion_S");
             PrimChild(plasma, "Visual", PrimitiveType.Sphere, "M_ProjPlasma",
                 Vector3.zero, Vector3.one * 0.4f);
-            Save(plasma, TarsiegePaths.ProjectilePrefabDir, "Proj_Plasma");
+            SaveProjectile(plasma, "Proj_Plasma");
 
             var grenade = NewProjectile("Proj_Grenade", "FX_Explosion_M");
             PrimChild(grenade, "Visual", PrimitiveType.Sphere, "M_Dark",
                 Vector3.zero, Vector3.one * 0.25f);
-            Save(grenade, TarsiegePaths.ProjectilePrefabDir, "Proj_Grenade");
+            SaveProjectile(grenade, "Proj_Grenade");
 
             var mortar = NewProjectile("Proj_Mortar", "FX_Explosion_L");
             MeshChild(mortar, "Visual", "mortar_shell", "M_Dark", Vector3.zero);
-            Save(mortar, TarsiegePaths.ProjectilePrefabDir, "Proj_Mortar");
+            SaveProjectile(mortar, "Proj_Mortar");
 
             // Homing missile: HomingMissile instead of Projectile.
             var missileGo = new GameObject("Proj_Missile") { layer = GameLayers.Projectile };
@@ -924,32 +927,32 @@ namespace Tarsiege.EditorBuild
             homing.explosionFxName = "FX_Explosion_M";
             MeshChild(missileGo, "Visual", "missile", "M_Dark", Vector3.zero);
             AddTrail(missileGo, new Color(0.75f, 0.73f, 0.7f, 0.7f), 1.2f, 0.16f);
-            Save(missileGo, TarsiegePaths.ProjectilePrefabDir, "Proj_Missile");
+            SaveProjectile(missileGo, "Proj_Missile");
 
             var bolt = NewProjectile("Proj_Blaster", "FX_Impact");
             PrimChild(bolt, "Visual", PrimitiveType.Sphere, "M_ProjDisc",
                 Vector3.zero, Vector3.one * 0.15f);
-            Save(bolt, TarsiegePaths.ProjectilePrefabDir, "Proj_Blaster");
+            SaveProjectile(bolt, "Proj_Blaster");
 
             var aa = NewProjectile("Proj_TurretAA", "FX_Explosion_S");
             PrimChild(aa, "Visual", PrimitiveType.Sphere, "M_ProjDisc",
                 Vector3.zero, Vector3.one * 0.2f);
             AddTrail(aa, new Color(0.4f, 0.9f, 1f), 0.15f, 0.06f);
-            Save(aa, TarsiegePaths.ProjectilePrefabDir, "Proj_TurretAA");
+            SaveProjectile(aa, "Proj_TurretAA");
 
             var tp = NewProjectile("Proj_TurretPlasma", "FX_Explosion_S");
             PrimChild(tp, "Visual", PrimitiveType.Sphere, "M_ProjPlasma",
                 Vector3.zero, Vector3.one * 0.4f);
-            Save(tp, TarsiegePaths.ProjectilePrefabDir, "Proj_TurretPlasma");
+            SaveProjectile(tp, "Proj_TurretPlasma");
 
             var tm = NewProjectile("Proj_TurretMortar", "FX_Explosion_L");
             MeshChild(tm, "Visual", "mortar_shell", "M_Dark", Vector3.zero);
-            Save(tm, TarsiegePaths.ProjectilePrefabDir, "Proj_TurretMortar");
+            SaveProjectile(tm, "Proj_TurretMortar");
 
             var bomb = NewProjectile("Proj_Bomb", "FX_Explosion_L");
             MeshChild(bomb, "Visual", "mortar_shell", "M_Dark", Vector3.zero,
                 localScale: Vector3.one * 1.5f);
-            Save(bomb, TarsiegePaths.ProjectilePrefabDir, "Proj_Bomb");
+            SaveProjectile(bomb, "Proj_Bomb");
         }
 
         static GameObject NewProjectile(string projName, string explosionFx)
@@ -957,6 +960,89 @@ namespace Tarsiege.EditorBuild
             var go = new GameObject(projName) { layer = GameLayers.Projectile };
             go.AddComponent<Projectile>().explosionFxName = explosionFx;
             return go;
+        }
+
+        /// <summary>
+        /// THE ONE SAVE SITE FOR PROJECTILES, and the whole repeat recipe for the
+        /// remaining seven: a projectile becomes multiplayer-visible by gaining a row in
+        /// <c>Tools/boundary/a2/network-prefabs.tsv</c> and nothing else. No forge edit,
+        /// no second code path — this method already asks the ledger.
+        ///
+        /// <para><b>Why the identity is added BEFORE the save rather than after.</b>
+        /// <see cref="NetworkIdentityForge.EnsureDeclared"/> alone would work (it reopens
+        /// the saved asset), but <c>NetworkTransform</c> is a <c>NetworkBehaviour</c> and
+        /// belongs on the same document as the <c>NetworkObject</c> that owns it; adding
+        /// both to the in-memory root writes one coherent prefab instead of three
+        /// rewrites. <c>EnsureDeclared</c> still runs afterwards for the registration half
+        /// and is idempotent about the identity.</para>
+        ///
+        /// <para><b>The ledger gate is load-bearing, not defensive.</b> NGO's
+        /// <c>NetworkPrefabProcessor</c> auto-appends ANY imported prefab carrying a
+        /// NetworkObject to <c>DefaultNetworkPrefabs</c> while
+        /// <c>GenerateDefaultNetworkPrefabs</c> is on — which it is. Giving the other nine
+        /// projectiles a "harmless" NetworkObject would register all nine behind our back
+        /// and turn A2-003 red on the next import, because none of them has a §C11 row or
+        /// a §C14 DoD record yet.</para>
+        /// </summary>
+        static GameObject SaveProjectile(GameObject go, string prefabName)
+        {
+            string path = Res + TarsiegePaths.ProjectilePrefabDir + prefabName + ".prefab";
+            if (NetworkIdentityForge.IsDeclared(path))
+            {
+                NetworkIdentityForge.EnsureIdentity(go);
+                AddProjectileTransformSync(go);
+            }
+
+            GameObject asset = Save(go, TarsiegePaths.ProjectilePrefabDir, prefabName);
+            NetworkIdentityForge.EnsureDeclared(asset);
+            return asset;
+        }
+
+        /// <summary>
+        /// The replication half of a networked projectile: a server-authoritative
+        /// <c>NetworkTransform</c>, interpolating.
+        ///
+        /// <para><b>Why NetworkTransform here when the PLAYER does not use one.</b> The
+        /// avatar's position rides Tarsiege's own v12 baseline/delta channel because it
+        /// has to survive rollback, correction and late join. A projectile has none of
+        /// those needs and — per the launch plan — must add ZERO protocol surface: v12 is
+        /// frozen. NetworkTransform is engine traffic outside our message table, so the
+        /// disc replicates without one new byte of Tarsiege protocol. When D-5 predicts
+        /// projectiles, this component is what it replaces.</para>
+        ///
+        /// <para><b>The settings are all budget, not taste.</b> Scale never changes on a
+        /// projectile, so its three axes are off — a disc that shipped scale would pay for
+        /// it 200 times over. Rotation IS synchronised: <c>Projectile</c> aims the
+        /// transform down the velocity vector every tick, and for the mortar and grenade
+        /// repeats that arc is the read. Half-float precision and quaternion
+        /// synchronisation stay off deliberately: the disc travels hundreds of metres from
+        /// the origin at speed and half-float position error grows with distance, which is
+        /// the one artefact a fast small object cannot hide.</para>
+        ///
+        /// <para>Inert offline: with no listening NetworkManager the NetworkObject never
+        /// spawns, so this NetworkBehaviour is never initialised and
+        /// <c>OfflineBotDirector</c>'s pooled projectiles behave exactly as before.</para>
+        /// </summary>
+        static void AddProjectileTransformSync(GameObject go)
+        {
+            var sync = go.GetComponent<Unity.Netcode.Components.NetworkTransform>();
+            if (sync == null)
+                sync = go.AddComponent<Unity.Netcode.Components.NetworkTransform>();
+
+            sync.InLocalSpace = false;
+            sync.Interpolate = true;
+            sync.SlerpPosition = false;
+            sync.UseQuaternionSynchronization = false;
+            sync.UseHalfFloatPrecision = false;
+            sync.SyncPositionX = true;
+            sync.SyncPositionY = true;
+            sync.SyncPositionZ = true;
+            sync.SyncRotAngleX = true;
+            sync.SyncRotAngleY = true;
+            sync.SyncRotAngleZ = true;
+            sync.SyncScaleX = false;
+            sync.SyncScaleY = false;
+            sync.SyncScaleZ = false;
         }
 
         static void AddTrail(GameObject go, Color color, float time, float width)

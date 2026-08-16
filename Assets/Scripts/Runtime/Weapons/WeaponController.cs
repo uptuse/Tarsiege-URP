@@ -76,6 +76,32 @@ namespace Tarsiege
 
         public WeaponDefinition Current => _slot >= 0 && _slot < _slots.Count ? _slots[_slot] : null;
         public int CurrentSlot => _slot;
+
+        /// <summary>
+        /// The held-trigger LEVEL, read-only.
+        ///
+        /// <para>It is already on the wire: <c>FireHeld</c> is bit 0 of
+        /// <c>WeaponControllerState</c>'s flag byte, component 4 of the D-6 avatar baseline, and
+        /// <c>BaselineApplySystem</c> restores it onto every client-side avatar — owner and remote
+        /// proxy alike. That makes it the one replicated atom that describes a CONTINUOUS weapon:
+        /// a beam advances no <c>NextFireTick</c>, so the shot-derived
+        /// <c>ReplicatedWeaponFireCue</c> is structurally blind to it and this level is not.
+        /// <see cref="ReplicatedBeamCue"/> is the reader.</para>
+        ///
+        /// <para>Two different peers write it and both are correct: on a client that owns this
+        /// avatar the local input relay sets it the instant the trigger moves, and the baseline
+        /// apply confirms the server's copy a round trip later; on a remote proxy the relay is
+        /// disabled and the baseline is the only writer. One field, zero-latency where the input
+        /// is, replicated where it is not.</para>
+        /// </summary>
+        public bool FireHeld => _fireHeld;
+
+        /// <summary>
+        /// True while THIS peer's own weapon step is drawing the beam — offline, or a listen host
+        /// stepping its own avatar. <see cref="ReplicatedBeamCue"/> reads it to stand down rather
+        /// than draw a second line on top of this one.
+        /// </summary>
+        public bool BeamLineActive => _beamLine != null && _beamLine.enabled;
         public IReadOnlyList<WeaponDefinition> Slots => _slots;
         [field: SimField(SimFieldClass.Presentation)]
         public event Action<WeaponDefinition> WeaponChanged;
@@ -137,6 +163,19 @@ namespace Tarsiege
 
 #if !UNITY_SERVER
             CreateBeamLine();
+
+            // The beam cue installs itself where the beam line does, and for the same reason: a
+            // dedicated server renders and hears nothing, and every other composition — offline,
+            // listen host, owning client, remote proxy — needs the cue with no wiring of its own.
+            // Installing it here rather than from the networking layer is deliberate: the network
+            // path only runs on a peer that receives baselines, and beams are silent OFFLINE too
+            // (the beam branch of StepWeaponsAndActions has never reached PostFire, so no beam
+            // weapon in this game has ever played the fireSound its asset authors).
+            //
+            // Inert on a controller that holds no BeamWeaponDef, which is why a turret or a
+            // vehicle gun carrying one costs nothing.
+            if (GetComponent<ReplicatedBeamCue>() == null)
+                gameObject.AddComponent<ReplicatedBeamCue>();
 #endif
 
         }

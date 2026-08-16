@@ -14,6 +14,7 @@ namespace Tarsiege
                 new NetworkPrefabRevisionEntry(7001U, new ContentHash256(0x77427e39d9072c97UL, 0xe2336752bceb38eeUL, 0x284ecc55fa27863aUL, 0xd2613a2441a5c577UL)), // Assets/Resources/Prefabs/Player/Player.prefab
                 new NetworkPrefabRevisionEntry(7002U, new ContentHash256(0xb1ec1c1485b046acUL, 0xa078a0c2085d0ba5UL, 0x992641fdda9dd06aUL, 0xd809bf4efc0b2985UL)), // Assets/Resources/Prefabs/Vehicles/Vehicle_R35.prefab
                 new NetworkPrefabRevisionEntry(7003U, new ContentHash256(0xa94988d80ba77f94UL, 0xe0e559849e66f804UL, 0xa7153a3d0c8e38afUL, 0xf2ba01fc3c0139c8UL)), // Assets/Resources/Prefabs/Vehicles/Vehicle_Sparrow.prefab
+                new NetworkPrefabRevisionEntry(7004U, new ContentHash256(0x6050a044163ee590UL, 0x147a872dd7a083e3UL, 0xbd170567bcc867cbUL, 0xbe6adc0218988c6dUL)), // Assets/Resources/Prefabs/Projectiles/Proj_Disc.prefab
             };
     }
 }
