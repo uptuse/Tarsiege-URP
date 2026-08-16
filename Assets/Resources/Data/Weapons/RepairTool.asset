@@ -28,7 +28,7 @@ MonoBehaviour:
   range: 15
   energyDrainPerSecond: 8
   beamRadius: 0.4
-  beamColor: {r: 0.25, g: 0.85, b: 1, a: 1}
+  beamColor: {r: 1, g: 0.22, b: 0.18, a: 1}
   healPerSecond: 25
   selfHealPerSecond: 10
   targetEnergyDrainPerSecond: 0

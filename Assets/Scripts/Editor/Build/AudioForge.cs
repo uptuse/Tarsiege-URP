@@ -34,6 +34,7 @@ namespace Tarsiege.EditorBuild
             Save("ui_confirm", UiConfirm());
             Save("repair_loop", RepairLoop());
             Save("elf_loop", ElfLoop());
+            Save("targeting_loop", TargetingLoop());
             Save("turret_fire", TurretFire());
             Save("generator_hum_loop", GeneratorHum());
             Save("vehicle_engine_loop", VehicleEngine());
@@ -350,6 +351,32 @@ namespace Tarsiege.EditorBuild
                           0.30f * Mathf.Sin(2f * Mathf.PI * 660f * t)) * trem;
             }
             buf = CrossfadeLoop(buf, 0.2f);
+            Normalize(buf, 0.4f);
+            return buf;
+        }
+
+        static float[] TargetingLoop()
+        {
+            // Designation laser: a thin, steady high tone with a slow 4 Hz tick —
+            // quiet and precise, unlike the ELF's crackle or the drones' hum. Loud
+            // enough for the ReplicatedBeamCue's remote leg to matter (a painted
+            // target's teammates should be able to hear the paint nearby).
+            int n = 1 * SR;
+            var buf = new float[n];
+            float phase = 0f, tickPhase = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                phase += 2400f / SR;
+                if (phase >= 1f) phase -= 1f;
+                tickPhase += 4f / SR;
+                if (tickPhase >= 1f) tickPhase -= 1f;
+                float tone = Mathf.Sin(phase * 2f * Mathf.PI) * 0.18f;
+                float tick = tickPhase < 0.05f
+                    ? Mathf.Sin(tickPhase / 0.05f * Mathf.PI) * 0.3f
+                    : 0f;
+                buf[i] = tone + tone * tick;
+            }
+            buf = CrossfadeLoop(buf, 0.1f);
             Normalize(buf, 0.4f);
             return buf;
         }

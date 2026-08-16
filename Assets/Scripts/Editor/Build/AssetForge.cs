@@ -547,7 +547,10 @@ namespace Tarsiege.EditorBuild
             tl.maxAmmo = 0;
             tl.ammoPerShot = 1;
             tl.inheritFactor = 0f;
-            tl.fireSound = null;
+            // Was null — which made a remotely-held targeting laser entirely
+            // imperceptible (no line without aim pitch, and no sound at all).
+            // The loop is the beam cue's only remote leg until the spot atom lands.
+            tl.fireSound = Clip("targeting_loop");
             tl.mode = BeamMode.TargetingLaser;
             tl.range = 300f;
             // Nonzero so firing has an observable cost signature (F0047 read the free

@@ -23,12 +23,12 @@ MonoBehaviour:
   viewmodelId: gun_targeting
   inheritFactor: 0
   muzzleFlashPrefab: {fileID: 0}
-  fireSound: {fileID: 0}
+  fireSound: {fileID: 8300000, guid: 875e2b18390564c73b4310bb185da388, type: 3}
   mode: 2
   range: 300
   energyDrainPerSecond: 10
   beamRadius: 0.2
-  beamColor: {r: 1, g: 0.25, b: 0.2, a: 1}
+  beamColor: {r: 0.24, g: 1, b: 0.42, a: 1}
   healPerSecond: 0
   selfHealPerSecond: 0
   targetEnergyDrainPerSecond: 0

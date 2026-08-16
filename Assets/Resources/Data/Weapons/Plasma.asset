@@ -27,7 +27,7 @@ MonoBehaviour:
   damage: 60
   splashRadius: 3
   impulseNs: 600
-  muzzleSpeed: 45
+  muzzleSpeed: 35
   projectileGravity: 0
   lifetime: 4
   bounces: 0
