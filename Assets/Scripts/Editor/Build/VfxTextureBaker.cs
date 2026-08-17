@@ -25,7 +25,8 @@ namespace Tarsiege.EditorBuild
             Bake("star_burst", 512, StarBurst);
             Bake("filament_ball", 512, Single(FilamentBallVariant));
             Bake("scorch_glow", 256, ScorchGlow);
-            Bake("shard", 256, Single(ShardVariant));
+            Bake("billow", 512, Single(BillowVariant));
+            Bake("boom_ring", 256, BoomRing);
         }
 
         static void Bake(string name, int size, Func<float, float, int, Color> shade)
@@ -284,6 +285,74 @@ namespace Tarsiege.EditorBuild
             float a = Mathf.Clamp01(n * fall * 2.0f);
             float g = 0.85f + 0.15f * n;
             return new Color(g, g, g, a);
+        }
+
+        /// <summary>
+        /// Pseudo-3D billow (owner: "smoke and color layers need to look more
+        /// 3D... highlight and shade"): a cluster of overlapping sphere lobes,
+        /// Lambert-shaded from upper-left, shading baked into RGB (1.0 lit ->
+        /// ~0.45 crevice) so a runtime tint yields highlight/shadow variations
+        /// of the SAME palette. Alpha is the feathered lobed coverage.
+        /// </summary>
+        static Color BillowVariant(float u, float v, int quadrant)
+        {
+            float x = (u - 0.5f) * 2f;
+            float y = (v - 0.5f) * 2f;
+            Vector3 light = new Vector3(-0.42f, 0.78f, 0.46f).normalized;
+
+            // Iter 2: more, smaller, tighter lobes with noise-broken radii —
+            // the first bake's 8 clean spheres read as a balloon cluster.
+            const int Lobes = 14;
+            float coverage = 0f;
+            float shade = 0f;
+            for (int i = 0; i < Lobes; i++)
+            {
+                float px = (Hash01(quadrant * 311 + i * 47) - 0.5f) * 0.95f;
+                float py = (Hash01(quadrant * 733 + i * 91) - 0.5f) * 0.95f;
+                float r = Mathf.Lerp(0.16f, 0.34f, Hash01(quadrant * 577 + i * 13));
+                float dx = x - px, dy = y - py;
+                // Break the circular rim with angular noise per lobe.
+                float ang = Mathf.Atan2(dy, dx);
+                float wobble = 1f + 0.28f * (Mathf.PerlinNoise(
+                    Mathf.Cos(ang) * 1.8f + i * 3.1f, Mathf.Sin(ang) * 1.8f + i * 7.7f) - 0.5f);
+                float re = r * wobble;
+                float d2 = dx * dx + dy * dy;
+                if (d2 >= re * re) continue;
+                float dz = Mathf.Sqrt(Mathf.Max(0.0001f, re * re - d2));
+                var n = new Vector3(dx / re, dy / re, dz / re);
+                float lam = 0.42f + 0.58f * Mathf.Max(0f, Vector3.Dot(n, light));
+                float a = 1f - Mathf.Sqrt(d2) / re;
+                a = Mathf.Pow(a * a * (3f - 2f * a), 1.35f);   // stronger feather
+                if (a > coverage) { coverage = a; shade = lam; }
+                else shade = Mathf.Max(shade, lam * a * 0.9f);
+            }
+            // Interior turbulence carries more of the depth read now.
+            float turb = 0f, amp = 0.55f, freq = 5.5f;
+            for (int o = 0; o < 3; o++)
+            {
+                turb += amp * Mathf.PerlinNoise(u * freq + quadrant * 11.3f, v * freq + 3.7f);
+                amp *= 0.5f;
+                freq *= 2.1f;
+            }
+            shade *= 0.68f + 0.42f * turb;
+
+            float alpha = Mathf.Clamp01(coverage * 1.2f);
+            float lum = Mathf.Clamp01(shade);
+            return new Color(lum, lum, lum, alpha);
+        }
+
+        /// <summary>
+        /// Soft wide boom ring (owner: dimmer, blurred, radiating): a fat
+        /// gaussian band with a feathered inner fill so the expansion reads as
+        /// a pressure front, not a hard white circle.
+        /// </summary>
+        static Color BoomRing(float u, float v, int size)
+        {
+            float2ToPolar(u, v, out float d, out _);
+            float band = Mathf.Exp(-Mathf.Pow((d - 0.68f) / 0.16f, 2f));
+            float fill = Mathf.Clamp01(1f - d / 0.68f) * 0.18f;
+            float a = Mathf.Clamp01(band * 0.85f + fill);
+            return new Color(1f, 1f, 1f, a);
         }
 
         /// <summary>Center-relative polar helper shared by the explosion bakes.</summary>

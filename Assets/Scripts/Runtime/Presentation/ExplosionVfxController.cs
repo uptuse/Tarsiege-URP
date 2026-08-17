@@ -265,8 +265,6 @@ namespace Tarsiege
                     ConfigureTendrils(ps, scale, style);
                 else if (layer == "Sparks")
                     ConfigureEmbers(ps, scale, style);
-                else if (layer == "Chunks")
-                    ConfigureChunks(ps, scale, style);
                 else if (layer == "SmokeWash")
                     ConfigureSmokeWash(ps, scale, style);
                 else if (layer == "Smoke")
@@ -348,45 +346,47 @@ namespace Tarsiege
         void ConfigureFilaments(ParticleSystem ps, float scale, in ExplosionStyle style)
         {
             var main = ps.main;
-            main.duration = 0.5f;
+            main.duration = 0.6f;
             main.loop = false;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(0.16f, 0.26f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(2.5f * scale, 6f * scale);
-            main.startSize = new ParticleSystem.MinMaxCurve(3.2f * scale, 5.2f * scale);
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.35f, 0.65f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(1.8f * scale, 4.5f * scale);
+            main.startSize = new ParticleSystem.MinMaxCurve(3.0f * scale, 5.4f * scale);
             main.startRotation = new ParticleSystem.MinMaxCurve(-Mathf.PI, Mathf.PI);
-            main.startColor = new ParticleSystem.MinMaxGradient(style.filamentHot, style.filamentCool);
+            // Highlight and shade tones of the SAME family (owner: use palette
+            // variations for the 3D read; the billow texture multiplies these
+            // with its baked top-light shading).
+            Color highlight = Color.Lerp(style.filamentHot, Color.white, 0.5f);
+            highlight.a = 0.95f;
+            Color shadow = style.filamentCool * 0.5f;
+            shadow.a = 0.9f;
+            main.startColor = new ParticleSystem.MinMaxGradient(highlight, shadow);
 
             var emission = ps.emission;
             emission.enabled = true;
             emission.rateOverTime = 0f;
             emission.SetBursts(new[]
             {
-                // One big central ball...
-                new ParticleSystem.Burst(0f, (short)1),
-                // ...plus a shell of overlapping sprites.
+                new ParticleSystem.Burst(0f, (short)2),
                 new ParticleSystem.Burst(0.008f,
-                    (short)Mathf.RoundToInt(7f * scale * style.filamentCountMul),
-                    (short)Mathf.RoundToInt(11f * scale * style.filamentCountMul))
+                    (short)Mathf.RoundToInt(8f * scale * style.filamentCountMul),
+                    (short)Mathf.RoundToInt(12f * scale * style.filamentCountMul))
             });
 
             var shape = ps.shape;
             shape.enabled = true;
             shape.shapeType = ParticleSystemShapeType.Sphere;
             shape.radius = 0.9f * scale;
-            shape.radiusThickness = 0.25f;
+            shape.radiusThickness = 0.35f;
 
-            // Swell fast then hang: the shell expands in the first third.
+            // Billow swell: fast out, keeps growing gently, never snaps away.
             var size = ps.sizeOverLifetime;
             size.enabled = true;
             size.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(
-                new Keyframe(0f, 0.45f),
-                new Keyframe(0.3f, 1f),
-                new Keyframe(1f, 1.15f)));
+                new Keyframe(0f, 0.4f),
+                new Keyframe(0.35f, 1f),
+                new Keyframe(1f, 1.25f)));
 
-            // THE erosion clock: alpha 1 -> 0. The shader maps (1 - alpha) to its
-            // rim-biased luminance threshold. RGB holds so the surviving core
-            // stays hot to the end.
             var color = ps.colorOverLifetime;
             color.enabled = true;
             var g = new Gradient();
@@ -394,23 +394,33 @@ namespace Tarsiege
                 new[]
                 {
                     new GradientColorKey(Color.white, 0f),
-                    new GradientColorKey(Color.white, 1f)
+                    new GradientColorKey(new Color(0.8f, 0.8f, 0.8f), 0.6f),
+                    new GradientColorKey(new Color(0.6f, 0.6f, 0.6f), 1f)
                 },
                 new[]
                 {
                     new GradientAlphaKey(1f, 0f),
-                    new GradientAlphaKey(0.55f, 0.45f),
+                    new GradientAlphaKey(0.85f, 0.5f),
                     new GradientAlphaKey(0f, 1f)
                 });
             color.color = new ParticleSystem.MinMaxGradient(g);
 
+            var limit = ps.limitVelocityOverLifetime;
+            limit.enabled = true;
+            limit.limit = 1.5f * scale;
+            limit.dampen = 0.4f;
+
             var noise = ps.noise;
             noise.enabled = true;
             noise.quality = ParticleSystemNoiseQuality.Medium;
-            noise.strength = new ParticleSystem.MinMaxCurve(0.25f * scale, 0.6f * scale);
-            noise.frequency = 0.6f;
-            noise.scrollSpeed = 1.2f;
+            noise.strength = new ParticleSystem.MinMaxCurve(0.5f * scale, 1.1f * scale);
+            noise.frequency = 0.4f;
+            noise.scrollSpeed = 0.8f;
             noise.damping = true;
+
+            var rot = ps.rotationOverLifetime;
+            rot.enabled = true;
+            rot.z = new ParticleSystem.MinMaxCurve(-1.2f, 1.2f);
 
             ParticleSystemRenderer renderer = ps.GetComponent<ParticleSystemRenderer>();
             renderer.renderMode = ParticleSystemRenderMode.Billboard;
@@ -497,69 +507,6 @@ namespace Tarsiege
         }
 
         /// <summary>
-        /// ④c Chunks: translucent glowing polygonal shards on ballistic arcs
-        /// with spin (reference 8052 — mortar-class debris). Family-tinted a
-        /// step dimmer than the filaments so they read as cooling matter.
-        /// </summary>
-        void ConfigureChunks(ParticleSystem ps, float scale, in ExplosionStyle style)
-        {
-            var main = ps.main;
-            main.duration = 0.5f;
-            main.loop = false;
-            main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(0.3f, 0.55f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(6f * scale, 14f * scale);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.35f * scale, 1.1f * scale);
-            main.startRotation = new ParticleSystem.MinMaxCurve(-Mathf.PI, Mathf.PI);
-            Color hot = Color.Lerp(style.filamentHot, Color.white, 0.2f);
-            Color cool = style.filamentCool;
-            main.startColor = new ParticleSystem.MinMaxGradient(hot, cool);
-            main.gravityModifier = 0.55f;
-
-            var emission = ps.emission;
-            emission.enabled = true;
-            emission.rateOverTime = 0f;
-            emission.SetBursts(new[]
-            {
-                new ParticleSystem.Burst(0.005f,
-                    (short)Mathf.RoundToInt(7f * scale * style.chunkCountMul),
-                    (short)Mathf.RoundToInt(12f * scale * style.chunkCountMul))
-            });
-
-            var shape = ps.shape;
-            shape.enabled = true;
-            shape.shapeType = ParticleSystemShapeType.Sphere;
-            shape.radius = 0.3f * scale;
-
-            var rot = ps.rotationOverLifetime;
-            rot.enabled = true;
-            rot.z = new ParticleSystem.MinMaxCurve(-8f, 8f);
-
-            var color = ps.colorOverLifetime;
-            color.enabled = true;
-            var g = new Gradient();
-            g.SetKeys(
-                new[]
-                {
-                    new GradientColorKey(Color.white, 0f),
-                    new GradientColorKey(new Color(0.75f, 0.75f, 0.8f), 1f)
-                },
-                new[]
-                {
-                    new GradientAlphaKey(1f, 0f),
-                    new GradientAlphaKey(0.7f, 0.55f),
-                    new GradientAlphaKey(0f, 1f)
-                });
-            color.color = new ParticleSystem.MinMaxGradient(g);
-
-            ParticleSystemRenderer renderer = ps.GetComponent<ParticleSystemRenderer>();
-            renderer.renderMode = ParticleSystemRenderMode.Billboard;
-            renderer.sortMode = ParticleSystemSortMode.YoungestInFront;
-            renderer.sortingFudge = -0.02f;
-            renderer.enableGPUInstancing = false;
-        }
-
-        /// <summary>
         /// ④b The clear sonic boom: one camera-facing crisp ring that expands
         /// hard and dies — reads as the pressure wave from every angle. Pale
         /// desaturated take on the style ring color so it stays in-family.
@@ -573,8 +520,9 @@ namespace Tarsiege
             main.startLifetime = 0.35f;
             main.startSpeed = 0f;
             main.startSize = 1f; // sized purely by the growth curve below
-            Color pale = Color.Lerp(style.ring, Color.white, 0.55f);
-            pale.a = 0.85f;
+            // Owner notes: half the opacity, grayer, family-tinted, softer.
+            Color pale = Color.Lerp(style.ring, new Color(0.72f, 0.72f, 0.74f), 0.5f);
+            pale.a = 0.42f;
             main.startColor = pale;
 
             var emission = ps.emission;
@@ -587,11 +535,12 @@ namespace Tarsiege
 
             var size = ps.sizeOverLifetime;
             size.enabled = true;
-            // 0 -> full span in 0.35 s with a fast-out ease: the boom.
+            // Born TINY at the core and radiating out (owner note) — starts
+            // at 1% span with a smooth accelerating front.
             size.size = new ParticleSystem.MinMaxCurve(14f * scale, new AnimationCurve(
-                new Keyframe(0f, 0.05f, 0f, 6f),
-                new Keyframe(0.45f, 0.75f),
-                new Keyframe(1f, 1f, 0.6f, 0f)));
+                new Keyframe(0f, 0.01f, 0f, 2.2f),
+                new Keyframe(0.35f, 0.6f),
+                new Keyframe(1f, 1f, 0.5f, 0f)));
 
             var color = ps.colorOverLifetime;
             color.enabled = true;
@@ -604,8 +553,8 @@ namespace Tarsiege
                 },
                 new[]
                 {
-                    new GradientAlphaKey(0.9f, 0f),
-                    new GradientAlphaKey(0.5f, 0.4f),
+                    new GradientAlphaKey(0.45f, 0f),
+                    new GradientAlphaKey(0.28f, 0.4f),
                     new GradientAlphaKey(0f, 1f)
                 });
             color.color = new ParticleSystem.MinMaxGradient(g);
@@ -729,7 +678,7 @@ namespace Tarsiege
             main.duration = 1.1f;
             main.loop = false;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(1.1f, 2.0f);
+            main.startLifetime = new ParticleSystem.MinMaxCurve(1.3f, 2.4f);
             // Fast initial expansion that the damp below arrests: the cloud
             // BILLOWS out of the blast rather than drifting in late.
             main.startSpeed = new ParticleSystem.MinMaxCurve(4f * scale, 9f * scale);
@@ -746,11 +695,11 @@ namespace Tarsiege
                 // WITH the blast, not after it (reference: smoke is fully
                 // present 8 frames past detonation).
                 new ParticleSystem.Burst(0.02f,
-                    (short)Mathf.RoundToInt(14f * scale * style.smokeCountMul),
-                    (short)Mathf.RoundToInt(20f * scale * style.smokeCountMul)),
+                    (short)Mathf.RoundToInt(22f * scale * style.smokeCountMul),
+                    (short)Mathf.RoundToInt(32f * scale * style.smokeCountMul)),
                 new ParticleSystem.Burst(0.15f,
-                    (short)Mathf.RoundToInt(5f * scale * style.smokeCountMul),
-                    (short)Mathf.RoundToInt(8f * scale * style.smokeCountMul))
+                    (short)Mathf.RoundToInt(8f * scale * style.smokeCountMul),
+                    (short)Mathf.RoundToInt(12f * scale * style.smokeCountMul))
             });
 
             var shape = ps.shape;
@@ -773,10 +722,12 @@ namespace Tarsiege
 
             var size = ps.sizeOverLifetime;
             size.enabled = true;
+            // Grow out of the blast, then SHRINK as each puff climbs (owner:
+            // radiate up and become smaller) — the plume tapers upward.
             size.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(
                 new Keyframe(0f, 0.45f),
-                new Keyframe(0.3f, 1.1f),
-                new Keyframe(1f, 1.9f)));
+                new Keyframe(0.35f, 1.35f),
+                new Keyframe(1f, 0.55f)));
 
             var noise = ps.noise;
             noise.enabled = true;
@@ -789,7 +740,7 @@ namespace Tarsiege
             var velocity = ps.velocityOverLifetime;
             velocity.enabled = true;
             velocity.space = ParticleSystemSimulationSpace.World;
-            velocity.y = new ParticleSystem.MinMaxCurve(0.35f * scale, 1.15f * scale);
+            velocity.y = new ParticleSystem.MinMaxCurve(1.2f * scale, 2.6f * scale);
 
             ParticleSystemRenderer renderer = ps.GetComponent<ParticleSystemRenderer>();
             renderer.renderMode = ParticleSystemRenderMode.Billboard;

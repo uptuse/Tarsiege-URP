@@ -69,8 +69,10 @@ namespace Tarsiege.EditorBuild
             Material flashMat = ParticleMat("M_ExplosionFlash", "star_burst", null, additive: true);
             Material filamentMat = FilamentMat();
             Material tendrilMat = ParticleMat("M_ExplosionTendril", "spark", null, additive: true);
-            Material ringMat = ParticleMat("M_ExplosionRing", "ring", null, additive: true);
-            Material chunkMat = ParticleMat("M_ExplosionChunk", "shard", null, additive: true);
+            Material ringMat = ParticleMat("M_ExplosionRing", "boom_ring", null, additive: true);
+            // Alpha-blended shaded billow — the colored shell AND the grey smoke
+            // (owner: colored parts are smoke billows, not energy).
+            Material billowMat = ParticleMat("M_ExplosionBillow", "billow", null, additive: false);
             Material sparkMat = ParticleMat("M_ExplosionSpark", "spark",
                 "WFX_T_Sparks Metal A8", additive: true);
             Material smokeMat = SmokeLitMat();
@@ -78,7 +80,7 @@ namespace Tarsiege.EditorBuild
 
             int done = 0;
             foreach (SizeClass size in Sizes)
-                if (Build(size, flashMat, filamentMat, tendrilMat, ringMat, chunkMat, sparkMat, smokeMat, decalMat))
+                if (Build(size, flashMat, billowMat, tendrilMat, ringMat, sparkMat, smokeMat, decalMat))
                     done++;
 
             // Style variants off the same template (M size), one prefab per
@@ -87,8 +89,8 @@ namespace Tarsiege.EditorBuild
             SizeClass medium = Sizes[1];
             for (int i = 1; i < Tarsiege.ExplosionVfxController.Styles.Length; i++)
                 if (BuildVariant(i, Tarsiege.ExplosionVfxController.Styles[i].name,
-                        medium, flashMat, filamentMat, tendrilMat, ringMat,
-                        chunkMat, sparkMat, smokeMat, decalMat))
+                        medium, flashMat, billowMat, tendrilMat, ringMat,
+                        sparkMat, smokeMat, decalMat))
                     variants++;
 
             AssetDatabase.SaveAssets();
@@ -96,9 +98,9 @@ namespace Tarsiege.EditorBuild
                      variants + " style variants");
         }
 
-        static bool Build(SizeClass size, Material flashMat, Material filamentMat,
-            Material tendrilMat, Material ringMat, Material chunkMat,
-            Material sparkMat, Material smokeMat, Material decalMat)
+        static bool Build(SizeClass size, Material flashMat, Material billowMat,
+            Material tendrilMat, Material ringMat, Material sparkMat,
+            Material smokeMat, Material decalMat)
         {
             string fxPath = FxDir + size.fx + ".prefab";
             if (AssetDatabase.LoadAssetAtPath<GameObject>(fxPath) == null)
@@ -120,8 +122,8 @@ namespace Tarsiege.EditorBuild
                 foreach (var ps in root.GetComponents<ParticleSystem>())
                     UnityEngine.Object.DestroyImmediate(ps);
 
-                AddLayers(root, size, flashMat, filamentMat, tendrilMat,
-                    ringMat, chunkMat, sparkMat, smokeMat, decalMat);
+                AddLayers(root, size, flashMat, billowMat, tendrilMat,
+                    ringMat, sparkMat, smokeMat, decalMat);
                 SeedDeterministically(root);
 
                 PrefabUtility.SaveAsPrefabAsset(root, fxPath, out bool ok);
@@ -134,8 +136,8 @@ namespace Tarsiege.EditorBuild
         /// <summary>The template body: the seven layers, shared by the S/M/L
         /// rebuilds and the style-variant prefabs.</summary>
         static void AddLayers(GameObject root, SizeClass size, Material flashMat,
-            Material filamentMat, Material tendrilMat, Material ringMat,
-            Material chunkMat, Material sparkMat, Material smokeMat, Material decalMat)
+            Material billowMat, Material tendrilMat, Material ringMat,
+            Material sparkMat, Material smokeMat, Material decalMat)
         {
             float s = size.scale;
 
@@ -144,9 +146,9 @@ namespace Tarsiege.EditorBuild
                 burst: 3, life: 0.07f, speed: 0f, particleSize: 3.5f * s,
                 render: ParticleSystemRenderMode.Billboard);
 
-            // ② Filament shell: central ball + shell sprites; the erosion clock
-            // is colorOverLifetime alpha 1->0 (controller-owned).
-            var filaments = Layer(root, "Filaments", filamentMat,
+            // ② Colored billow shell (owner: smoke billows, NOT energy) — the
+            // shaded billow texture tinted by the style family at runtime.
+            var filaments = Layer(root, "Filaments", billowMat,
                 burst: 16, life: 0.22f, speed: 2.5f * s, particleSize: 2.2f * s,
                 render: ParticleSystemRenderMode.Billboard);
             var fShape = filaments.shape;
@@ -174,12 +176,6 @@ namespace Tarsiege.EditorBuild
             // ④b The clear camera-facing sonic ring (controller sizes it).
             Layer(root, "SonicRing", ringMat,
                 burst: 1, life: 0.35f, speed: 0f, particleSize: 1f,
-                render: ParticleSystemRenderMode.Billboard);
-
-            // ④c Chunks: translucent glowing polygonal shards (reference 8052 —
-            // the mortar-class shell debris). Controller weights per style.
-            var chunks = Layer(root, "Chunks", chunkMat,
-                burst: 10, life: 0.45f, speed: 10f * s, particleSize: 0.8f * s,
                 render: ParticleSystemRenderMode.Billboard);
 
             // ⑤ Sparks: warm ballistic embers (controller retunes).
@@ -223,9 +219,8 @@ namespace Tarsiege.EditorBuild
         /// referencing its name — the FxUtil name contract already covers it.
         /// </summary>
         static bool BuildVariant(int styleIndex, string styleName, SizeClass size,
-            Material flashMat, Material filamentMat, Material tendrilMat,
-            Material ringMat, Material chunkMat, Material sparkMat,
-            Material smokeMat, Material decalMat)
+            Material flashMat, Material billowMat, Material tendrilMat,
+            Material ringMat, Material sparkMat, Material smokeMat, Material decalMat)
         {
             string fxName = size.fx + "_" + styleName;
             var root = new GameObject(fxName);
@@ -244,8 +239,8 @@ namespace Tarsiege.EditorBuild
                 l.range = 12f;
                 l.shadows = LightShadows.None;
 
-                AddLayers(root, size, flashMat, filamentMat, tendrilMat,
-                    ringMat, chunkMat, sparkMat, smokeMat, decalMat);
+                AddLayers(root, size, flashMat, billowMat, tendrilMat,
+                    ringMat, sparkMat, smokeMat, decalMat);
                 SeedDeterministically(root);
 
                 PrefabUtility.SaveAsPrefabAsset(root, FxDir + fxName + ".prefab",
@@ -433,7 +428,9 @@ namespace Tarsiege.EditorBuild
             if (mat.HasProperty("_EmissionColor"))
                 mat.SetColor("_EmissionColor", new Color(0.32f, 0.32f, 0.34f));
 
-            Texture2D tex = FindWarFxTexture("WFX_T_SmokeLoopAlpha");
+            // Shaded billow bake (not the flat WarFX loop): the 3D read comes
+            // from the baked highlight/shade, which runtime tints preserve.
+            Texture2D tex = AssetDatabase.LoadAssetAtPath<Texture2D>(BakedTexDir + "billow.png");
             if (tex == null)
                 tex = AssetDatabase.LoadAssetAtPath<Texture2D>(BakedTexDir + "smoke_puff.png");
             if (tex != null && mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
