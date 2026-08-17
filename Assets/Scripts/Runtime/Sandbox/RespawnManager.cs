@@ -115,7 +115,16 @@ namespace Tarsiege
                 }
                 // Team before loadout: the weapon controller caches its team, and the
                 // loadout pass is what re-arms it.
-                _avatar.SetTeam(playerTeam);
+                //
+                // Through the roster (T1.4) rather than straight to SetTeam, so the offline
+                // human occupies a seat like everyone else — that is what makes
+                // TeamRoster.HasHuman and CountOf agree with the world offline as well as in
+                // a session. AdmitAs, not Admit: the offline human's side is authored on this
+                // component, not balanced, and admission is idempotent so a respawn cannot
+                // move the player across the map.
+                TeamRoster.AdmitAndApplyAs(
+                    TeamRoster.LocalHumanParticipantId, ParticipantKind.Human,
+                    playerTeam, _avatar);
                 _avatar.ApplyLoadout(LoadoutStore.Load());
                 if (_avatar.motor != null) _avatar.motor.Teleport(placement.Position, Vector3.zero);
                 if (_avatar.health != null) _avatar.health.Died += OnPlayerDied;

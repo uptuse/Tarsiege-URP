@@ -67,6 +67,20 @@ namespace Tarsiege
                 "Tarsiege.GroundProbe",
                 "Tarsiege.Health",
                 "Tarsiege.InteractionProbe",
+                // The deployables-breadth wave's two, on Dep_InvStation (7015) and on both
+                // Dep_PulseSensor (7016) and Dep_MotionSensor (7017) — one component, two
+                // prefabs, distinguished only by their SimConfig numbers, which is exactly
+                // what the digest has to capture.
+                //
+                // InventoryStation is gameplay because it MUTATES a player: it repairs
+                // health, restores energy and restocks ammo, and its rates are the tuning
+                // two peers must agree about. PulseSensor is the harder call and is listed
+                // deliberately rather than by accident: it mutates nothing, but its radius,
+                // team and motion threshold decide WHO CAN BE SEEN, and a build whose motion
+                // sensor reached 30 m playing against one whose reached 60 m is a content
+                // disagreement in the plainest sense. Detection range is gameplay even
+                // though detection itself is a read.
+                "Tarsiege.InventoryStation",
                 "Tarsiege.Networking.NetworkEntityPolicyAuthoring",
                 "Tarsiege.Networking.NetworkPlayerOwnership",
                 "Tarsiege.PackController",
@@ -74,6 +88,7 @@ namespace Tarsiege
                 "Tarsiege.PlayerInputRelay",
                 "Tarsiege.PlayerMotor",
                 "Tarsiege.Projectile",
+                "Tarsiege.PulseSensor",
                 "Tarsiege.TargetableEntity",
                 "Tarsiege.TurretBrain","Tarsiege.VehicleRoot",
                 "Tarsiege.VehicleSeat",

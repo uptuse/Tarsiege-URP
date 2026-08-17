@@ -1,0 +1,13 @@
+[Unit]
+Description=Run the Tarsiege liveness check every ${WATCHDOG_INTERVAL_SEC}s
+
+[Timer]
+# One check shortly after boot, so a box that came up without the game says so
+# before anybody is told to join.
+OnBootSec=60
+OnUnitActiveSec=${WATCHDOG_INTERVAL_SEC}
+AccuracySec=10s
+Unit=tarsiege-watchdog.service
+
+[Install]
+WantedBy=timers.target

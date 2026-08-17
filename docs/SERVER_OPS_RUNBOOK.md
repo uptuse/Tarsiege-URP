@@ -137,7 +137,20 @@ Tools/infra/deploy-live.sh status                      # systemd, registry healt
 The units and the nginx block it installs are rendered from
 `Tools/infra/templates/`, and it **refuses** (exit 2) to render a unit carrying any of
 the forbidden flags below — including one smuggled in through a value in `live.env`.
-`Tools/infra/host-downloads.sh` publishes the client zips on the same box.
+`Tools/infra/host-downloads.sh` publishes the client zips — to a Cloud Storage bucket by
+default, deliberately *not* on the game box (see *Updating*).
+
+`install` also puts a **watchdog** on the box: a systemd timer that every two minutes
+checks that the unit is active and that UDP 7979 is actually bound, and writes the answer
+where nginx serves it at `/health`.
+
+```
+Tools/infra/deploy-live.sh health          # 0 = up, 1 = down (or stale), and it says why
+```
+
+Anyone can open `http://YOUR.SERVER.IP:8080/health` in a phone browser: **200 with the
+check's JSON** when the server is up, **503 with the reason** when it is not. It does not
+restart anything — see *Is it actually up?* below.
 
 Read this document anyway. The script automates the steps; it does not replace knowing
 what they are, and every step below is the thing it is doing.
@@ -150,6 +163,25 @@ what they are, and every step below is the thing it is doing.
 
 Ubuntu 24.04 LTS, 2 vCPU, 2–4 GB RAM is plenty for a friends-scale server. On GCP that is
 an `e2-small` or `e2-medium`; account setup is `Tools/infra/GCP_SETUP_RUNBOOK.md`.
+
+**Turn off unattended upgrades on it.** Stock Ubuntu images ship with a timer that wakes
+in the small hours, takes the CPU for an `apt` run and is entitled to restart services and
+the network stack underneath whatever is running. On a 2 vCPU box hosting a live match
+that is missed ticks and an unexplained mid-session disconnect; in a long soak it is a
+hole in the result that nothing in the log explains.
+
+```
+sudo tee /etc/apt/apt.conf.d/99tarsiege-no-unattended-upgrades >/dev/null <<'EOF'
+APT::Periodic::Update-Package-Lists "0";
+APT::Periodic::Unattended-Upgrade "0";
+Unattended-Upgrade::Enabled "false";
+EOF
+sudo systemctl disable --now unattended-upgrades.service apt-daily.timer apt-daily-upgrade.timer
+```
+
+`deploy-live.sh provision` does this for you. Security updates are still your job — run
+`sudo apt-get update && sudo apt-get upgrade` **between** sessions, with a restart you
+chose. A game server should not change underneath itself.
 
 > `Tools/infra/gcp-vm.sh` is **not** this. That script provisions a throwaway 32-vCPU
 > load-test VM and deletes it afterwards; its defaults (`c2d-standard-32`) would cost
@@ -339,6 +371,48 @@ service is the only lever, and it ends the match for everyone.
 `copytruncate` matters — the server holds the file open and will keep writing to a
 renamed inode otherwise.
 
+### Is it actually up?
+
+The failure that costs you an evening is not a crash — it is a crash **nobody noticed**.
+`Restart=on-failure` with `StartLimitBurst=5/300s` means five crashes in five minutes puts
+the unit in `failed` and it stays there, correctly and silently, until a human looks.
+
+So `deploy-live.sh install` also installs a watchdog: `tarsiege-watchdog.timer` fires
+every two minutes and asks two questions.
+
+1. Does systemd say `tarsiege` is `active`?
+2. Is anything actually listening on UDP 7979 (`ss -lun`)?
+
+The second is the one that earns its keep. A unit can be `active` while the game has
+wedged without ever binding, and "systemctl says it's running" is exactly the reassurance
+that wastes an hour.
+
+It writes the answer to `/var/www/health`, which nginx serves at `/health`:
+
+```
+Tools/infra/deploy-live.sh health
+curl -i http://YOUR.SERVER.IP:8080/health
+```
+
+- **200** and a small JSON blob — the unit is active and the port is bound, as of
+  `checked_at`.
+- **503** and a reason — it is not, and the body says which of the two checks failed.
+- **stale** — `deploy-live.sh health` also fails if the page is more than ten minutes old,
+  because a green page nobody has refreshed since the timer died is the one way a health
+  check lies.
+
+Send that URL to whoever asks "is the server up?". It needs no SSH, no `gcloud` and no
+laptop, which is the entire point: it answers from a phone.
+
+**It never restarts anything, and that is deliberate.** A watchdog that restarted the
+service would erase the `failed` latch — turning a loud, diagnosable "it crashed five
+times, come and look" into a machine that flaps forever and never says why. The watchdog's
+job is to make the failure visible; deciding what to do about it is yours. Read
+`journalctl -u tarsiege` before you restart anything.
+
+`journalctl -u tarsiege-watchdog` is the watchdog's own log; every failed check is written
+there at error level.
+
 ---
 
 ## Updating
@@ -373,9 +447,19 @@ server.
    with a `BUILD_INFO.txt` naming the commit and protocol version. It **refuses** (exit 2)
    if either build is missing or if `Assets/Scripts` has uncommitted changes — that
    refusal is the same content-hash honesty the approval gate enforces, moved earlier.
-4. Upload both zips somewhere players can reach them —
-   `Tools/infra/serve-downloads.md`, or `Tools/infra/host-downloads.sh push`, which puts
-   them on the box you already have and prints the two URLs.
+4. Publish both zips where players can reach them:
+   ```
+   Tools/infra/host-downloads.sh push
+   ```
+   It uploads both to a Cloud Storage bucket (`DOWNLOADS_BUCKET` in `live.env`, or one
+   derived from your project id), proves the URLs answer, and prints a message you can
+   paste to your players.
+
+   **Not on the game box.** Each zip is about a gigabyte. Sixty-four people pulling one
+   each in the window before a match, over the same network card the UDP game traffic
+   uses, is the loudest thing on that link at the worst possible moment. The old
+   behaviour is still there as `--on-server`, and it warns you every time. Details and
+   the by-hand commands: `Tools/infra/serve-downloads.md`.
 5. Tell people to re-download **before** you restart the server. The window between
    restarting and everyone updating is a window of refusals.
 6. Ship and restart:
@@ -446,6 +530,9 @@ provider prices; use it when you care about a fleet rather than a friend group.
 | Server exits immediately on first run | missing execute bit — `chmod +x /opt/tarsiege/TarsiegeServer` |
 | Server vanished after a while, no crash in the log | `-autoQuitSeconds` in the `ExecStart` line |
 | Server was fine, now restarts constantly | `journalctl -u tarsiege` — read the last run before the loop, not the loop |
+| Nobody noticed the server was down for an hour | nothing was watching. `deploy-live.sh health`, and hand that URL out |
+| `/health` says 200 but nobody can join | check `checked_at` in the body — if it is old, `tarsiege-watchdog.timer` has stopped and you are reading a green light from the past |
+| Server disappeared overnight, nothing in the log | unattended-upgrades restarted it or the box. See *One-time setup* step 1 |
 | A specific player is refused, others fine | that player has an old download; check the reason in the log against the *Updating* table |
 | Everyone is refused after an update | you restarted the server before redistributing clients |
 | Server doesn't appear in the browser | missing `-registryUrl`/`-serverId`/`-publicAddress`, or TCP 8080 closed. Check `curl http://YOUR.SERVER.IP:8080/v1/health` from your own machine |
@@ -468,6 +555,6 @@ If that fails, the problem is the build, not your network.
 - `docs/DISCOVERY_PROTOCOL.md` — what the registry promises and does not
 - `Tools/infra/GCP_SETUP_RUNBOOK.md` — one-time cloud account setup
 - `Tools/infra/deploy-live.sh` — this document, automated against GCP
-- `Tools/infra/host-downloads.sh` — publishes the client zips on the same box
-- `Tools/infra/serve-downloads.md` — where to put the client zips
+- `Tools/infra/host-downloads.sh` — publishes the client zips (bucket by default)
+- `Tools/infra/serve-downloads.md` — where to put the client zips, and why not on the box
 - `Tools/release/package-clients.sh` — makes the zips, refuses to make dishonest ones

@@ -60,8 +60,7 @@ namespace Tarsiege
         {
             // The relay lives on the avatar, which respawns; rebind whenever it changes
             // rather than assuming a subscription taken at Start is still live.
-            var avatar = RegistryOf<PlayerAvatar>.Items.Count > 0
-                ? RegistryOf<PlayerAvatar>.Items[0] : null;
+            var avatar = LocalPlayerContext.Avatar;
             // The relay field is populated after the avatar registers, so a first bind can
             // legitimately miss and must be retried rather than latched.
             if (!ReferenceEquals(avatar, _boundAvatar) || (avatar != null && _boundRelay == null))

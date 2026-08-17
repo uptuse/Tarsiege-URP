@@ -25,6 +25,10 @@ namespace Tarsiege
                 new NetworkPrefabRevisionEntry(7012U, new ContentHash256(0x2792b5d43a50f90eUL, 0x2e27c39b76fc71d2UL, 0x1cb611670593a204UL, 0xbc2957d4331698baUL)), // Assets/Resources/Prefabs/Projectiles/Proj_TurretMortar.prefab
                 new NetworkPrefabRevisionEntry(7013U, new ContentHash256(0x4c14e2338c307399UL, 0xb82b1e0516c6ec08UL, 0x4938149c7454383eUL, 0x84c81d28ba692ad4UL)), // Assets/Resources/Prefabs/Deployables/Dep_Turret.prefab
                 new NetworkPrefabRevisionEntry(7014U, new ContentHash256(0x2257a835c0d3406cUL, 0x190dca4ca71cadfbUL, 0x6b4bce2aa4d666daUL, 0x2ae9612a3aef041aUL)), // Assets/Resources/Prefabs/Deployables/Dep_Mine.prefab
+                new NetworkPrefabRevisionEntry(7015U, new ContentHash256(0xc731fd8093e9ece5UL, 0xfb9da6e79f6f85daUL, 0xdad97e3d40ff1badUL, 0x410a08b34d6a73ecUL)), // Assets/Resources/Prefabs/Deployables/Dep_InvStation.prefab
+                new NetworkPrefabRevisionEntry(7016U, new ContentHash256(0xa82756256ae34d3bUL, 0xfe6c6f7997831592UL, 0x2a0047d6d8f33b75UL, 0xbc30d9bdf35f421bUL)), // Assets/Resources/Prefabs/Deployables/Dep_PulseSensor.prefab
+                new NetworkPrefabRevisionEntry(7017U, new ContentHash256(0xd2e1afc59fbc21aaUL, 0xcef6e04a6087c105UL, 0x8967f5c178dda075UL, 0x4301b87ddcce49bdUL)), // Assets/Resources/Prefabs/Deployables/Dep_MotionSensor.prefab
+                new NetworkPrefabRevisionEntry(7018U, new ContentHash256(0x590d3ca805a44e75UL, 0xc83fa8b5916b1a0fUL, 0xe19d4293a264e8ffUL, 0x6d50b3e541e39f54UL)), // Assets/Resources/Prefabs/Deployables/Dep_Satchel.prefab
             };
     }
 }

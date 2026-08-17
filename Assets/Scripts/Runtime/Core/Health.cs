@@ -181,6 +181,34 @@ namespace Tarsiege
         [field: SimField(SimFieldClass.Presentation)]
         public event Action<float, float> Changed; // (current, max)
 
+        /// <summary>
+        /// The replicated team changed — raised ONLY by <see cref="RestoreSimulationState"/>,
+        /// i.e. only on a peer receiving the authority's answer.
+        ///
+        /// <para>WHY THIS EXISTS. <c>Health.team</c> is the only team any peer is ever told:
+        /// it is a <c>SimState</c> byte inside baseline component 3, and
+        /// <c>BaselineApplySystem</c> restores that component on every full and every masked
+        /// delta for owners and remote proxies alike. The other four copies —
+        /// <c>PlayerAvatar.team</c>, <c>TargetableEntity.team</c>, <c>WeaponController._team</c>
+        /// and <c>MissileLock.team</c> — are <c>SimConfig</c>, are not replicated, and on a
+        /// client were only ever set by a local guess. The moment the authority assigns team by
+        /// any rule a client cannot re-derive (a roster, a balancer, a team switch), that guess
+        /// is wrong and <c>TeamMarkers</c> paints enemies as friends. This is the notification
+        /// that lets the arriving authoritative value fan out to them, with no new protocol
+        /// atom: the byte was already on the wire, nobody was listening to it.</para>
+        ///
+        /// <para>Classified Presentation like every other event here, and the classification is
+        /// honest: the delegate carries no authority and decides nothing. It announces that an
+        /// authoritative value has ALREADY been written. Nothing in the simulation may treat it
+        /// as an input.</para>
+        ///
+        /// <para>Raised after every field of the restore has landed, so a handler never observes
+        /// a half-applied state. Later components in the same apply pass (weapons, ammo, packs)
+        /// carry no team, so a handler that writes team cannot be overwritten by them.</para>
+        /// </summary>
+        [field: SimField(SimFieldClass.Presentation)]
+        public event Action<Team> TeamChanged;
+
         void Awake()
         {
             Current = maxHealth;
@@ -496,10 +524,17 @@ public void RestoreSimulationState(in HealthState state)
                     $"Health config mismatch: live max {maxHealth} differs from " +
                     $"capture max {state.MaxHealthAtCapture}.");
 
+            Team previousTeam = team;
+
             Current = state.Current;
             team = (Team)state.Team;
             _deathTick = state.DeathTick;
             _despawnCommitTick = state.DespawnCommitTick;
+
+            // Last, and only on an actual change: every field above has landed, and a restore
+            // that repeats the current team must not re-run a fan-out that would then write
+            // this same field back and recurse.
+            if (team != previousTeam) TeamChanged?.Invoke(team);
         }
 }
 }

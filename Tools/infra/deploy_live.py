@@ -15,17 +15,19 @@ a RESERVED external IP, because the address is the thing your players typed in.
     create      small VM + static IP + firewall rules scoped to the VM's tag
     provision   python3, nginx, the service user, the directories
     push        ship Builds/Linux64 up as a tarball and extract it
-    install     render + install the systemd units, nginx conf and logrotate rule
-    status      systemd state, registry health, a UDP probe of the game port
-    update      push a new build, restart, print the redistribution warning
-    logs        journalctl (did systemd start it) + server.log (what it printed)
-    delete      destroy the VM, its rules and its reserved address
-    render      render the templates to a directory or stdout, no network
-    udp-probe   probe one UDP port and say what came back, no network config
+    install      render + install the units, nginx conf, logrotate rule and watchdog
+    status       systemd state, registry health, a UDP probe of the game port
+    health       ask the box's public /health page: is the server actually up?
+    update       push a new build, restart, print the redistribution warning
+    logs         journalctl (did systemd start it) + server.log (what it printed)
+    delete       destroy the VM, its rules and its reserved address
+    render       render the templates to a directory or stdout, no network
+    udp-probe    probe one UDP port and say what came back, no network config
+    health-probe fetch one /health URL and judge it (200 / 503 / stale), no config
 
 Every subcommand accepts --dry-run, which prints the exact gcloud/tar/curl
-commands as JSON ("verdict": "dry-run") and executes nothing. `render` and
-`udp-probe` never touch gcloud either way.
+commands as JSON ("verdict": "dry-run") and executes nothing. `render`,
+`udp-probe` and `health-probe` never touch gcloud either way.
 
 Config is Tools/infra/live.env (see live.env.example). The six flags in the
 runbook's FORBIDDEN IN PRODUCTION table may not appear in ANY value in it, and
@@ -114,6 +116,18 @@ DEFAULTS: dict[str, str] = {
     "SERVICES_DIR": "/opt/tarsiege-services",
     "LOG_DIR": "/var/log/tarsiege",
     "DOWNLOADS_DIR": "/var/www/downloads",
+    # Where the watchdog writes the file nginx serves at /health. Two files live
+    # here: health-up.json when the last check passed, health-down.json when it
+    # did not, and nginx picks the status code by which one exists.
+    "HEALTH_DIR": "/var/www/health",
+    "WATCHDOG_BIN": "/usr/local/bin/tarsiege-watchdog",
+    # Every this-many seconds the timer fires. Two minutes is short enough that a
+    # dead server is noticed inside a coffee break and long enough that the check
+    # is free.
+    "WATCHDOG_INTERVAL_SEC": "120",
+    # Cloud Storage bucket for the client zips (Tools/infra/host-downloads.sh).
+    # Blank derives one from PROJECT_ID, because bucket names are globally unique.
+    "DOWNLOADS_BUCKET": "",
     "STAGE_DIR": "tarsiege-stage",
     "ENABLE_REGISTRY": "1",
     "SERVER_ID": "",
@@ -269,11 +283,24 @@ def validate_config(cfg: dict[str, str]) -> None:
         if not 1 <= port <= 65535:
             raise ConfigError(f"{key}={port} is outside 1-65535")
 
-    for key in ("INSTALL_DIR", "SERVICES_DIR", "LOG_DIR", "DOWNLOADS_DIR"):
+    for key in ("INSTALL_DIR", "SERVICES_DIR", "LOG_DIR", "DOWNLOADS_DIR",
+                "HEALTH_DIR", "WATCHDOG_BIN"):
         if not cfg[key].startswith("/"):
             raise ConfigError(
                 f"{key}={cfg[key]!r} must be an absolute path -- systemd's "
                 f"WorkingDirectory and ReadWritePaths take nothing else")
+
+    try:
+        interval = int(cfg["WATCHDOG_INTERVAL_SEC"])
+    except ValueError:
+        raise ConfigError(
+            f"WATCHDOG_INTERVAL_SEC={cfg['WATCHDOG_INTERVAL_SEC']!r} is not a number"
+        ) from None
+    if not 30 <= interval <= 3600:
+        raise ConfigError(
+            f"WATCHDOG_INTERVAL_SEC={interval} is outside 30-3600. Under 30s the check "
+            f"costs more than it tells you; over an hour a dead server is a dead evening "
+            f"before anybody notices.")
 
     if cfg["STAGE_DIR"].startswith("/") or cfg["STAGE_DIR"].startswith("~"):
         raise ConfigError(
@@ -366,6 +393,9 @@ TEMPLATES = {
     "registry-unit": "tarsiege-registry.service",
     "nginx": "nginx-registry.conf",
     "logrotate": "logrotate-tarsiege.conf",
+    "watchdog-script": "tarsiege-watchdog.sh",
+    "watchdog-unit": "tarsiege-watchdog.service",
+    "watchdog-timer": "tarsiege-watchdog.timer",
 }
 
 
@@ -442,12 +472,20 @@ def render_template(key: str, cfg: dict[str, str], *, header: bool = True) -> st
             + " (FORBIDDEN IN PRODUCTION, docs/SERVER_OPS_RUNBOOK.md)")
 
     if header:
-        rendered = RENDER_HEADER.format(name=TEMPLATES[key]) + rendered
+        note = RENDER_HEADER.format(name=TEMPLATES[key])
+        if rendered.startswith("#!"):
+            # A shebang has to stay on line 1 or the kernel does not see it, and the
+            # file becomes "cannot execute binary file" at 2 a.m.
+            shebang, _, rest = rendered.partition("\n")
+            rendered = shebang + "\n" + note + rest
+        else:
+            rendered = note + rendered
     return rendered
 
 
 def render_all(cfg: dict[str, str]) -> dict[str, str]:
-    wanted = ["server-unit", "logrotate"]
+    wanted = ["server-unit", "logrotate",
+              "watchdog-script", "watchdog-unit", "watchdog-timer"]
     if cfg.get("ENABLE_REGISTRY", "1") == "1":
         wanted += ["registry-unit", "nginx"]
     return {key: render_template(key, cfg) for key in wanted}
@@ -495,6 +533,14 @@ UNIT_REQUIRED = {
     "registry-unit": {"Unit": ("Description",),
                       "Service": ("ExecStart", "Restart", "User", "WorkingDirectory"),
                       "Install": ("WantedBy",)},
+    # A oneshot has no Restart= and no WorkingDirectory, and must not grow one: a
+    # restarting health check is a health check that hides the thing it checks.
+    "watchdog-unit": {"Unit": ("Description",),
+                      "Service": ("Type", "ExecStart", "ReadWritePaths"),
+                      "Install": ("WantedBy",)},
+    "watchdog-timer": {"Unit": ("Description",),
+                       "Timer": ("OnUnitActiveSec", "Unit"),
+                       "Install": ("WantedBy",)},
 }
 UNIT_SECTION_ORDER = ("Unit", "Service", "Install")
 # systemd.unit(5) documents these in [Unit]. In [Service] they are, at best, a
@@ -592,6 +638,35 @@ def lint_nginx(text: str, *, name: str = "nginx") -> list[str]:
         stripped = raw.strip()
         if stripped.startswith("listen ") and not stripped.endswith(";"):
             problems.append(f"{name}:{number}: listen directive is missing its ';'")
+    if "location = /health" not in text:
+        problems.append(
+            f"{name}: no `location = /health` block. Without it a dead server is silent "
+            f"and the only way to find out is a player saying nothing happens (F7)")
+    if "=503" not in text:
+        problems.append(
+            f"{name}: /health has no `error_page 404 =503` rewrite, so a DOWN server "
+            f"would answer 200 and every checker would call it fine")
+    return problems
+
+
+def lint_script(text: str, *, name: str = "script") -> list[str]:
+    """The watchdog script. Two rules, both about not making things worse."""
+    problems: list[str] = []
+    lines = text.splitlines()
+    if not lines or not lines[0].startswith("#!"):
+        problems.append(
+            f"{name}: no shebang on line 1 -- systemd execs this directly and would get "
+            f"'Exec format error'")
+    # F7's whole argument: tarsiege.service latches into `failed` after 5 crashes in
+    # 300s ON PURPOSE. A watchdog that restarts it converts a loud, diagnosable
+    # failure into a silent permanent flap.
+    for number, raw in enumerate(lines, 1):
+        line = raw.split("#", 1)[0]
+        if "systemctl restart" in line or "systemctl start" in line:
+            problems.append(
+                f"{name}:{number}: the watchdog must not restart the server. The "
+                f"StartLimitBurst latch in tarsiege.service is a deliberate decision "
+                f"(F7); erasing it hides the crash instead of reporting it")
     return problems
 
 
@@ -777,16 +852,39 @@ def provision_script(cfg: dict[str, str]) -> str:
     services = cfg["SERVICES_DIR"]
     logs = cfg["LOG_DIR"]
     downloads = cfg["DOWNLOADS_DIR"]
+    health = cfg["HEALTH_DIR"]
     packages = "python3" if cfg["ENABLE_REGISTRY"] != "1" else "python3 nginx"
     return (
         "set -eu; "
+        # THE SOAK-KILLER, TURNED OFF FIRST. Stock Ubuntu images ship
+        # unattended-upgrades enabled: a timer that wakes in the small hours, takes
+        # the CPU for an apt run, and is entitled to restart services and the network
+        # stack under whatever is running. On a 2-vCPU box hosting a live match that
+        # is a tick-budget event and an unexplained mid-session disconnect, and in a
+        # long unattended soak it is a result nobody can interpret afterwards -- the
+        # run has a hole in it and the log says nothing about why.
+        #
+        # A game server is not a machine that should silently change underneath
+        # itself. Patch it deliberately, between sessions, with `apt-get upgrade` and
+        # a restart you chose. Security updates still matter; SURPRISE security
+        # updates during a 64-player evening matter more.
+        "sudo mkdir -p /etc/apt/apt.conf.d; "
+        "printf '%s\\n' "
+        "'// Written by Tools/infra/deploy_live.py -- a live game server does not"
+        " patch itself mid-match.' "
+        "'APT::Periodic::Update-Package-Lists \"0\";' "
+        "'APT::Periodic::Unattended-Upgrade \"0\";' "
+        "'Unattended-Upgrade::Enabled \"false\";' "
+        "| sudo tee /etc/apt/apt.conf.d/99tarsiege-no-unattended-upgrades >/dev/null; "
+        "sudo systemctl disable --now unattended-upgrades.service "
+        "apt-daily.timer apt-daily-upgrade.timer 2>/dev/null || true; "
         "sudo apt-get update -y; "
         f"sudo DEBIAN_FRONTEND=noninteractive apt-get install -y {packages}; "
         # --system, no shell, home inside the install dir: this account exists to
         # own a process, not to be logged into.
         f"id -u {user} >/dev/null 2>&1 || "
         f"sudo useradd --system --home {install} --shell /usr/sbin/nologin {user}; "
-        f"sudo mkdir -p {install} {services} {logs} {downloads}; "
+        f"sudo mkdir -p {install} {services} {logs} {downloads} {health}; "
         f"sudo chown {user} {logs}; "
         # The runbook chowns the install dir to the service user, which then makes
         # the update rsync fail as the SSH user. Owner = you (so push works),
@@ -807,11 +905,14 @@ def provision_script(cfg: dict[str, str]) -> str:
 
 def build_provision_steps(cfg: dict[str, str]) -> list[Step]:
     return [Step(
-        "install python3"
+        "turn OFF unattended-upgrades (a live server must not patch and restart "
+        "itself mid-match), install python3"
         + (" and nginx" if cfg["ENABLE_REGISTRY"] == "1" else "")
         + f", create the {cfg['SERVICE_USER']} service account and the directories, "
         "open the machine-level firewall if one is running",
         gcloud_ssh_argv(cfg, provision_script(cfg)),
+        notes=["Security updates are still your job -- do them between sessions, with "
+               "`sudo apt-get update && sudo apt-get upgrade` and a restart you chose."],
     )]
 
 
@@ -902,6 +1003,18 @@ def build_install_steps(cfg: dict[str, str], *, rendered_dir: Path,
                   "/etc/systemd/system/tarsiege.service")
     script.append(f"sudo install -m 0644 {remote_etc}/logrotate-tarsiege "
                   "/etc/logrotate.d/tarsiege")
+
+    # The watchdog: an executable script, a oneshot unit, and the timer that fires
+    # it. Installed on every deploy, registry or not -- the journal half works
+    # without nginx; only the /health page needs it.
+    script.append(f"sudo install -m 0755 {remote_etc}/tarsiege-watchdog "
+                  f"{cfg['WATCHDOG_BIN']}")
+    script.append(f"sudo install -m 0644 {remote_etc}/tarsiege-watchdog.service "
+                  "/etc/systemd/system/tarsiege-watchdog.service")
+    script.append(f"sudo install -m 0644 {remote_etc}/tarsiege-watchdog.timer "
+                  "/etc/systemd/system/tarsiege-watchdog.timer")
+    script.append(f"sudo mkdir -p {cfg['HEALTH_DIR']}")
+
     if registry_on:
         script.append(f"sudo mkdir -p {cfg['SERVICES_DIR']}")
         script.append(f"sudo cp -a {stage}/services/. {cfg['SERVICES_DIR']}/")
@@ -920,11 +1033,18 @@ def build_install_steps(cfg: dict[str, str], *, rendered_dir: Path,
     if registry_on:
         script.append("sudo systemctl enable --now tarsiege-registry")
     script.append("sudo systemctl enable --now tarsiege")
+    script.append("sudo systemctl enable --now tarsiege-watchdog.timer")
+    # Fire the check once, now: it proves the script actually executes on this box
+    # and it seeds ${HEALTH_DIR}, so /health answers something true immediately
+    # instead of 404-ing until the timer's first tick.
+    script.append("sudo systemctl start tarsiege-watchdog.service || true")
+    script.append(f"sudo chmod -R a+rX {cfg['HEALTH_DIR']}")
     script.append("sudo systemctl --no-pager --lines=0 status tarsiege")
 
     steps.append(Step(
         "install the units and configs, reload systemd, enable and start"
-        + (" both services" if registry_on else " the server"),
+        + (" both services" if registry_on else " the server")
+        + ", then run the watchdog once so /health has an answer",
         gcloud_ssh_argv(cfg, "; ".join(script)),
     ))
     return steps
@@ -935,6 +1055,9 @@ RENDER_FILENAMES = {
     "registry-unit": "tarsiege-registry.service",
     "nginx": "nginx-tarsiege.conf",
     "logrotate": "logrotate-tarsiege",
+    "watchdog-script": "tarsiege-watchdog",
+    "watchdog-unit": "tarsiege-watchdog.service",
+    "watchdog-timer": "tarsiege-watchdog.timer",
 }
 
 
@@ -993,6 +1116,13 @@ def build_status_steps(cfg: dict[str, str]) -> list[Step]:
             f"{cfg['REGISTRY_PUBLIC_PORT']} is open on both firewalls",
             ["curl", "-sS", "-m", "10",
              f"http://{address}:{cfg['REGISTRY_PUBLIC_PORT']}/v1/health"],
+            allow_failure=True,
+        ))
+        steps.append(Step(
+            "the watchdog's own verdict, from OUT HERE (`deploy-live.sh health` is "
+            "this step on its own)",
+            [sys.executable, str(HERE / "deploy_live.py"), "health-probe",
+             "--url", f"http://{address}:{cfg['REGISTRY_PUBLIC_PORT']}/health"],
             allow_failure=True,
         ))
     steps.append(Step(
@@ -1140,6 +1270,114 @@ def udp_probe(host: str, port: int, *, timeout: float = 3.0) -> dict[str, Any]:
     return result
 
 
+# --------------------------------------------------------------------------
+# health
+# --------------------------------------------------------------------------
+
+HEALTH_MAX_AGE_S = 600
+
+
+def health_url(cfg: dict[str, str]) -> str:
+    address = cfg.get("PUBLIC_ADDRESS", "").strip()
+    if not address:
+        raise ConfigError(
+            "PUBLIC_ADDRESS is empty in live.env, so there is no address to ask. "
+            "Run `deploy-live.sh create`, then paste the printed IP in.")
+    if cfg.get("ENABLE_REGISTRY", "1") != "1":
+        raise ConfigError(
+            "ENABLE_REGISTRY=0, so there is no nginx on the box to serve /health. The "
+            "watchdog still runs and still writes the journal -- read it with "
+            "`deploy-live.sh logs` or `journalctl -u tarsiege-watchdog`.")
+    return f"http://{address}:{cfg['REGISTRY_PUBLIC_PORT']}/health"
+
+
+def health_probe(url: str, *, max_age_s: int = HEALTH_MAX_AGE_S,
+                 timeout: float = 10.0) -> tuple[dict[str, Any], int]:
+    """Ask /health and say, honestly, what the answer proves.
+
+    Three failures are distinguished on purpose, because they send you to three
+    different places:
+
+      down       the page answered 503. The watchdog checked and the server is not
+                 up; `reason` in the body says which half failed.
+      stale      the page answered 200, but its `checked_at` is old. The timer has
+                 stopped, so a green page is a green page from the past -- which is
+                 the one way a health check lies.
+      no-answer  nothing answered at all. The whole box, or nginx, or the network.
+    """
+    import json as _json
+    import urllib.error
+    import urllib.request
+    from datetime import datetime as _dt
+
+    payload: dict[str, Any] = {"url": url}
+    body = ""
+    status = 0
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as response:
+            status = response.getcode()
+            body = response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        status = exc.code
+        body = exc.read().decode("utf-8", "replace")
+    except Exception as exc:  # URLError, socket.timeout, OSError
+        payload.update({"verdict": "fail", "state": "no-answer", "detail": str(exc),
+                        "meaning": "nothing answered on /health. The box may be off, "
+                                   "nginx may be down, or the port may be closed. "
+                                   "`deploy-live.sh status` looks at the box itself."})
+        return payload, 1
+
+    payload["http_status"] = status
+    payload["body"] = body.strip()[:800]
+    try:
+        parsed = _json.loads(body) if body.strip() else {}
+    except ValueError:
+        parsed = {}
+    payload["reason"] = parsed.get("reason", "")
+
+    if status != 200:
+        payload.update({"verdict": "fail", "state": "down",
+                        "meaning": "the watchdog checked and the server is NOT up: "
+                                   + (parsed.get("reason") or "see the body above")})
+        return payload, 1
+
+    checked_at = parsed.get("checked_at", "")
+    payload["checked_at"] = checked_at
+    if checked_at:
+        try:
+            when = _dt.strptime(checked_at, "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=timezone.utc)
+            age = int((datetime.now(timezone.utc) - when).total_seconds())
+            payload["age_s"] = age
+            if age > max_age_s:
+                payload.update({
+                    "verdict": "fail", "state": "stale",
+                    "meaning": f"/health says OK but it was last checked {age}s ago "
+                               f"(limit {max_age_s}). The watchdog timer has stopped, "
+                               f"so this page is a green light from the past. Check "
+                               f"`systemctl status tarsiege-watchdog.timer`."})
+                return payload, 1
+        except ValueError:
+            payload["age_s"] = None
+
+    payload.update({"verdict": "pass", "state": "up",
+                    "meaning": "the unit is active and the game port is bound, as of "
+                               + (checked_at or "the last check")})
+    return payload, 0
+
+
+def build_health_steps(cfg: dict[str, str]) -> list[Step]:
+    url = health_url(cfg)
+    return [Step(
+        "ask the box's own /health page -- this is the one check that needs no SSH, no "
+        "gcloud and no laptop, so it works from a phone at the pub",
+        [sys.executable, str(HERE / "deploy_live.py"), "health-probe", "--url", url],
+        notes=["503 means the watchdog checked and the server is down; the body says "
+               "which half failed. If this fails, `deploy-live.sh logs` is the next "
+               "command."],
+    )]
+
+
 PROBE_VERDICT = {
     "responded": ("pass", "something answered on that port"),
     "open-or-filtered": (
@@ -1217,10 +1455,19 @@ def build_parser() -> argparse.ArgumentParser:
     render.add_argument("--print", dest="print_key", default=None,
                         choices=sorted(TEMPLATES), help="print one template to stdout")
 
+    health = sub.add_parser("health", help="curl the box's /health page (works from a phone)")
+    add_common_args(health)
+
     probe = sub.add_parser("udp-probe", help="probe one UDP port, no config needed")
     probe.add_argument("--host", required=True)
     probe.add_argument("--port", type=int, required=True)
     probe.add_argument("--timeout", type=float, default=3.0)
+
+    health_probe_cmd = sub.add_parser(
+        "health-probe", help="fetch one /health URL and judge it, no config needed")
+    health_probe_cmd.add_argument("--url", required=True)
+    health_probe_cmd.add_argument("--max-age-s", type=int, default=HEALTH_MAX_AGE_S)
+    health_probe_cmd.add_argument("--timeout", type=float, default=10.0)
 
     return parser
 
@@ -1256,6 +1503,9 @@ def dispatch(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
         payload = {"verdict": verdict, "probe": result, "meaning": meaning}
         code = {"pass": 0, "inconclusive": 0, "fail": 1, "could-not-run": 2}[verdict]
         return payload, code
+
+    if args.subcommand == "health-probe":
+        return health_probe(args.url, max_age_s=args.max_age_s, timeout=args.timeout)
 
     cfg = load_config(args.env_file)
 
@@ -1305,6 +1555,12 @@ def dispatch(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     if args.subcommand == "status":
         return execute_steps(build_status_steps(cfg), dry_run=args.dry_run)
 
+    if args.subcommand == "health":
+        return execute_steps(build_health_steps(cfg), dry_run=args.dry_run, extra={
+            "health_url": health_url(cfg),
+            "note": "share this URL. It is the whole of F7's answer: anybody, on any "
+                    "device, can find out whether the server is up without asking you."})
+
     if args.subcommand == "update":
         tarball, pack_from = resolve_tarball(args)
         payload, code = execute_steps(
@@ -1332,6 +1588,8 @@ def lint_rendered(rendered: dict[str, str]) -> list[str]:
                                   required=UNIT_REQUIRED[key])
         elif key == "nginx":
             problems += lint_nginx(text, name=RENDER_FILENAMES[key])
+        elif key == "watchdog-script":
+            problems += lint_script(text, name=RENDER_FILENAMES[key])
     return problems
 
 
@@ -1516,6 +1774,59 @@ def self_test() -> int:
         record("lint catches a public proxy_pass target",
                bool(lint_nginx("server {\n listen 8080;\n proxy_pass http://0.0.0.0:8477;\n}\n")), "")
 
+        # PLANTED: an nginx conf that forgot /health, and one that would answer 200
+        # for a DOWN server -- the exact way a health check lies.
+        no_health = ("server {\n listen 8080;\n proxy_pass http://127.0.0.1:8477;\n}\n")
+        record("lint catches an nginx conf with no /health block",
+               any("location = /health" in p for p in lint_nginx(no_health)),
+               json.dumps(lint_nginx(no_health)))
+        lying_health = (
+            "server {\n listen 8080;\n proxy_pass http://127.0.0.1:8477;\n"
+            " location = /health {\n  root /var/www/health;\n"
+            "  error_page 404 /health-down.json;\n  try_files /health-up.json =404;\n }\n}\n")
+        record("lint catches a /health that would answer 200 while the server is DOWN",
+               any("=503" in p for p in lint_nginx(lying_health)),
+               json.dumps(lint_nginx(lying_health)))
+
+        # PLANTED: a watchdog that "helpfully" restarts the server, erasing the
+        # deliberate StartLimitBurst latch (F7).
+        restarting = ("#!/bin/sh\nsystemctl is-active tarsiege || "
+                      "systemctl restart tarsiege\n")
+        record("lint REFUSES a watchdog that restarts the server",
+               any("must not restart" in p for p in lint_script(restarting)),
+               json.dumps(lint_script(restarting)))
+        record("lint catches a watchdog script with no shebang",
+               any("shebang" in p for p in lint_script("echo hi\n")), "")
+
+        # PLANTED: a shebang script whose GENERATED header would land above line 1.
+        shebang_fixture = tmp / "shebang.sh"
+        shebang_fixture.write_text("#!/bin/sh\necho ${INSTALL_DIR}\n", encoding="utf-8")
+        TEMPLATES["_fixture_shebang"] = shebang_fixture.name
+        original_dir = globals()["TEMPLATE_DIR"]
+        globals()["TEMPLATE_DIR"] = tmp
+        try:
+            shebanged = render_template("_fixture_shebang", cfg)
+            record("the GENERATED header never displaces a shebang",
+                   shebanged.splitlines()[0] == "#!/bin/sh"
+                   and "GENERATED by" in shebanged, shebanged.splitlines()[0])
+        finally:
+            globals()["TEMPLATE_DIR"] = original_dir
+            TEMPLATES.pop("_fixture_shebang", None)
+
+        # PLANTED: a watchdog interval nobody could defend.
+        for bad in ("5", "86400", "soon"):
+            try:
+                load_config(write_env(tmp, GOOD_ENV + f"\nWATCHDOG_INTERVAL_SEC={bad}\n"))
+                record(f"WATCHDOG_INTERVAL_SEC={bad} refused", False, "accepted")
+            except ConfigError:
+                record(f"WATCHDOG_INTERVAL_SEC={bad} refused", True)
+
+        try:
+            load_config(write_env(tmp, GOOD_ENV + "\nHEALTH_DIR=var/www/health\n"))
+            record("relative HEALTH_DIR refused", False, "accepted")
+        except ConfigError:
+            record("relative HEALTH_DIR refused", True)
+
     # -------------------------------------------------------------- GREEN LAST
     with tempfile.TemporaryDirectory() as tmp_str:
         tmp = Path(tmp_str)
@@ -1529,8 +1840,9 @@ def self_test() -> int:
                json.dumps(monthly_estimate(cfg["MACHINE_TYPE"])))
 
         rendered = render_all(cfg)
-        record("render produces all four files", sorted(rendered) ==
-               ["logrotate", "nginx", "registry-unit", "server-unit"],
+        record("render produces all seven files", sorted(rendered) ==
+               ["logrotate", "nginx", "registry-unit", "server-unit",
+                "watchdog-script", "watchdog-timer", "watchdog-unit"],
                json.dumps(sorted(rendered)))
 
         problems = lint_rendered(rendered)
@@ -1569,8 +1881,11 @@ def self_test() -> int:
                "-registryUrl" not in private_exec and "-serverName" not in private_exec,
                private_exec)
         no_registry_cfg = load_config(write_env(tmp, GOOD_ENV + "\nENABLE_REGISTRY=0\n"))
-        record("ENABLE_REGISTRY=0 renders no nginx conf and no registry unit",
-               sorted(render_all(no_registry_cfg)) == ["logrotate", "server-unit"],
+        record("ENABLE_REGISTRY=0 renders no nginx conf and no registry unit, but "
+               "KEEPS the watchdog -- the journal half of it needs no web server",
+               sorted(render_all(no_registry_cfg)) ==
+               ["logrotate", "server-unit", "watchdog-script", "watchdog-timer",
+                "watchdog-unit"],
                json.dumps(sorted(render_all(no_registry_cfg))))
         record("ENABLE_REGISTRY=0 opens no TCP 8080 rule",
                f"--allow=tcp:{cfg['REGISTRY_PUBLIC_PORT']}" not in
@@ -1583,8 +1898,52 @@ def self_test() -> int:
         record("nginx proxies 8080 -> loopback 8477, per DEPLOY.md",
                "listen 8080;" in rendered["nginx"]
                and "proxy_pass http://127.0.0.1:8477;" in rendered["nginx"], "")
-        record("nginx also serves /downloads/, per serve-downloads.md",
+        record("nginx still serves /downloads/ for the --on-server fallback",
                "location /downloads/" in rendered["nginx"], "")
+
+        # ------------------------------------------------------------- the watchdog
+        record("nginx serves /health, and a DOWN server answers 503 rather than 200",
+               "location = /health" in rendered["nginx"]
+               and "error_page 404 =503 /health-down.json;" in rendered["nginx"]
+               and "try_files /health-up.json =404;" in rendered["nginx"], "")
+        record("the /health answer is never cached -- a cached health page is a "
+               "health page from the past",
+               'add_header Cache-Control "no-store" always;' in rendered["nginx"], "")
+
+        watchdog = rendered["watchdog-script"]
+        record("the watchdog checks BOTH the unit and the bound UDP port -- a unit can "
+               "be active while the game never bound",
+               "systemctl is-active" in watchdog and "ss -lun" in watchdog
+               and ':$PORT ' in watchdog, "")
+        record("the watchdog RESPECTS THE LATCH: it never restarts anything",
+               not lint_script(watchdog, name="tarsiege-watchdog"),
+               json.dumps(lint_script(watchdog, name="tarsiege-watchdog")))
+        record("the watchdog is loud: journal at error level, and stderr",
+               "logger -t tarsiege-watchdog -p daemon.err" in watchdog, "")
+        record("the watchdog writes the status file atomically (mv, not a partial "
+               "write a stranger could read mid-flight)",
+               "mv -f" in watchdog, "")
+        record("the watchdog names the game port from config, not a literal",
+               f'PORT="{cfg["GAME_PORT"]}"' in watchdog, "")
+
+        watchdog_unit = rendered["watchdog-unit"]
+        record("the watchdog unit is a oneshot with no Restart= at all",
+               "Type=oneshot" in watchdog_unit
+               and section_of_key(watchdog_unit, "Restart") == "", watchdog_unit)
+        record("a FAILING check does not put the watchdog itself into a crash loop",
+               "SuccessExitStatus=0 1" in watchdog_unit, "")
+        record("the watchdog can write the health dir and nothing else",
+               f"ReadWritePaths={cfg['HEALTH_DIR']}" in watchdog_unit
+               and "ProtectSystem=strict" in watchdog_unit, "")
+
+        timer = rendered["watchdog-timer"]
+        record("the timer fires on the configured interval and after boot",
+               f"OnUnitActiveSec={cfg['WATCHDOG_INTERVAL_SEC']}" in timer
+               and "OnBootSec=" in timer
+               and "Unit=tarsiege-watchdog.service" in timer, timer)
+        record("the timer is installed into timers.target, not multi-user.target "
+               "(a timer wanted by the wrong target never fires)",
+               "WantedBy=timers.target" in timer, timer)
 
         # --------------------------------------------------- command synthesis
         create = build_create_steps(cfg)
@@ -1638,6 +1997,61 @@ def self_test() -> int:
                install_blob.index("daemon-reload") < install_blob.index("enable --now tarsiege"), "")
         record("install copies Tools/services up for the registry",
                "Tools/services" in install_blob, "")
+        record("install puts the watchdog script, unit and timer on the box",
+               "install -m 0755" in install_blob
+               and cfg["WATCHDOG_BIN"] in install_blob
+               and "tarsiege-watchdog.service" in install_blob
+               and "tarsiege-watchdog.timer" in install_blob, "")
+        record("install ENABLES the timer -- a timer that is installed and not "
+               "enabled is a health check that never runs",
+               "enable --now tarsiege-watchdog.timer" in install_blob, "")
+        record("install runs the check once, so /health answers something true "
+               "immediately instead of 404-ing until the first tick",
+               "systemctl start tarsiege-watchdog.service" in install_blob, "")
+        record("install makes the health dir world-readable for nginx",
+               f"chmod -R a+rX {cfg['HEALTH_DIR']}" in install_blob, "")
+
+        # ------------------------------------------------------- provision hardening
+        provision_blob = "\n".join(
+            shlex.join(s.argv) for s in build_provision_steps(cfg))
+        record("provision DISABLES unattended-upgrades -- the soak-killer: an apt run "
+               "that wakes at 3am, takes the CPU and may restart services under a "
+               "live match",
+               "Unattended-Upgrade::Enabled" in provision_blob
+               and "99tarsiege-no-unattended-upgrades" in provision_blob, "")
+        record("provision also stops the apt-daily timers, not just the config flag "
+               "(the config alone leaves the timers waking the box)",
+               "apt-daily.timer" in provision_blob
+               and "apt-daily-upgrade.timer" in provision_blob, "")
+        record("disabling unattended-upgrades cannot itself fail the provision on a "
+               "box that never had it",
+               "|| true" in provision_blob, "")
+        record("provision creates the health directory the watchdog writes into",
+               cfg["HEALTH_DIR"] in provision_blob, "")
+        record("provision still says security updates are the operator's job",
+               any("apt-get upgrade" in note
+                   for step in build_provision_steps(cfg) for note in step.notes), "")
+
+        # -------------------------------------------------------------- health / F7
+        health_steps = build_health_steps(cfg)
+        health_blob = "\n".join(shlex.join(s.argv) for s in health_steps)
+        record("`health` asks the public /health page and needs no SSH or gcloud",
+               "health-probe" in health_blob
+               and f"http://{cfg['PUBLIC_ADDRESS']}:8080/health" in health_blob
+               and "gcloud" not in health_blob, health_blob)
+        record("status also reports the watchdog's verdict",
+               "/health" in "\n".join(
+                   shlex.join(s.argv) for s in build_status_steps(cfg)), "")
+
+        no_addr_cfg = load_config(write_env(
+            tmp, GOOD_ENV.replace("REGISTRY_URL=http://203.0.113.10:8080", "")
+                         .replace("PUBLIC_ADDRESS=203.0.113.10", "")))
+        try:
+            health_url(no_addr_cfg)
+            record("health refuses to invent an address", False, "accepted")
+        except ConfigError as exc:
+            record("health refuses to invent an address",
+                   "PUBLIC_ADDRESS" in str(exc), str(exc)[:120])
 
         status_steps = build_status_steps(cfg)
         status_blob = "\n".join(shlex.join(s.argv) for s in status_steps)
@@ -1689,6 +2103,68 @@ def self_test() -> int:
                PROBE_VERDICT["closed"][0] == "fail", "")
         record("an inconclusive probe does not claim a pass",
                PROBE_VERDICT["open-or-filtered"][0] == "inconclusive", "")
+
+        # ------------------------------------------------- /health, against a local
+        # stub. Offline: it binds 127.0.0.1 and nothing leaves the machine.
+        import http.server
+        import threading
+
+        fresh = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        stale = "2020-01-01T00:00:00Z"
+        bodies = {
+            "/up": (200, '{"ok": true, "checked_at": "' + fresh + '", "reason": ""}'),
+            "/stale": (200, '{"ok": true, "checked_at": "' + stale + '", "reason": ""}'),
+            "/down": (503, '{"ok": false, "checked_at": "' + fresh +
+                           '", "reason": "the tarsiege service is failed"}'),
+        }
+
+        class Stub(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                code, body = bodies.get(self.path, (404, "{}"))
+                raw = body.encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, *args):
+                pass
+
+        httpd = http.server.HTTPServer(("127.0.0.1", 0), Stub)
+        stub_port = httpd.server_address[1]
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{stub_port}"
+            up_payload, up_code = health_probe(base + "/up", timeout=5.0)
+            record("a fresh 200 /health is a pass",
+                   up_code == 0 and up_payload["state"] == "up", json.dumps(up_payload))
+
+            # PLANTED: the one way a health check lies -- a green page nobody has
+            # refreshed since the timer died.
+            stale_payload, stale_code = health_probe(base + "/stale", timeout=5.0)
+            record("a STALE 200 /health is a FAILURE, not a pass",
+                   stale_code == 1 and stale_payload["state"] == "stale",
+                   json.dumps(stale_payload))
+
+            down_payload, down_code = health_probe(base + "/down", timeout=5.0)
+            record("a 503 /health fails and carries the reason through",
+                   down_code == 1 and down_payload["state"] == "down"
+                   and "failed" in down_payload["meaning"], json.dumps(down_payload))
+
+            missing_payload, missing_code = health_probe(base + "/nope", timeout=5.0)
+            record("a 404 /health is a failure too (nginx up, watchdog never ran)",
+                   missing_code == 1, json.dumps(missing_payload))
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+        dead_payload, dead_code = health_probe(
+            f"http://127.0.0.1:{stub_port}/up", timeout=2.0)
+        record("nothing answering at all is a failure named 'no-answer', never a pass",
+               dead_code == 1 and dead_payload["state"] == "no-answer",
+               json.dumps(dead_payload))
 
     print(json.dumps({"verdict": "pass" if passed else "fail",
                       "checks": checks,

@@ -21,19 +21,52 @@ namespace Tarsiege.Networking
         /// </summary>
         public readonly float PitchDegrees;
 
+        /// <summary>
+        /// The authority's velocity at <see cref="Tick"/>, and the three locomotion flags the
+        /// same <c>PlayerMovementState</c> carries. PRESENTATION ONLY: nothing integrates them,
+        /// nothing corrects from them, and no proxy's transform is derived from them — the
+        /// transform comes from <see cref="Position"/>, as it always did.
+        ///
+        /// <para>They ride in this struct for the reason <see cref="PitchDegrees"/> does: they are
+        /// produced by the same tick, arrive in the same message, and are consumed by the same
+        /// interpolator. An animation fed from the newest sample while the body renders six ticks
+        /// behind would lead its own legs by 100 ms — two buffers would be two clocks.</para>
+        ///
+        /// <para>Costs no protocol: component 0 of the D-6 baseline already carries all four, and
+        /// <c>BaselineApplySystem</c> already decodes it to read the position.</para>
+        /// </summary>
+        public readonly SimVec3 Velocity;
+        public readonly bool Grounded;
+        public readonly bool Skiing;
+        public readonly bool Jetting;
+
         public RemoteTransformSample(
-            uint tick, SimVec3 position, float headingDegrees, float pitchDegrees = 0f)
+            uint tick,
+            SimVec3 position,
+            float headingDegrees,
+            float pitchDegrees = 0f,
+            SimVec3 velocity = default,
+            bool grounded = false,
+            bool skiing = false,
+            bool jetting = false)
         {
             Tick = tick;
             Position = position;
             HeadingDegrees = headingDegrees;
             PitchDegrees = pitchDegrees;
+            Velocity = velocity;
+            Grounded = grounded;
+            Skiing = skiing;
+            Jetting = jetting;
         }
 
         public bool Equals(RemoteTransformSample other) =>
             Tick == other.Tick && Position.Equals(other.Position) &&
             HeadingDegrees.Equals(other.HeadingDegrees) &&
-            PitchDegrees.Equals(other.PitchDegrees);
+            PitchDegrees.Equals(other.PitchDegrees) &&
+            Velocity.Equals(other.Velocity) &&
+            Grounded == other.Grounded && Skiing == other.Skiing &&
+            Jetting == other.Jetting;
 
         public override bool Equals(object obj) =>
             obj is RemoteTransformSample other && Equals(other);
@@ -45,7 +78,10 @@ namespace Tarsiege.Networking
                 int hash = (int)Tick;
                 hash = hash * 397 ^ Position.GetHashCode();
                 hash = hash * 397 ^ HeadingDegrees.GetHashCode();
-                return hash * 397 ^ PitchDegrees.GetHashCode();
+                hash = hash * 397 ^ PitchDegrees.GetHashCode();
+                hash = hash * 397 ^ Velocity.GetHashCode();
+                byte flags = (byte)((Grounded ? 1 : 0) | (Skiing ? 2 : 0) | (Jetting ? 4 : 0));
+                return hash * 397 ^ flags;
             }
         }
     }
@@ -85,6 +121,18 @@ namespace Tarsiege.Networking
 
         /// <summary>Interpolated aim pitch in degrees. NEW AT v13.</summary>
         public readonly float PitchDegrees;
+
+        /// <summary>
+        /// Interpolated velocity, and the locomotion flags in force over the sampled interval.
+        /// The velocity is lerped like the position — it is a continuous quantity produced by the
+        /// same two ticks. The FLAGS ARE NOT: a boolean has no midpoint, and half of "skiing"
+        /// would be a state the authority never occupied. They are taken from the sample that
+        /// OPENS the interval, which is the state that held from it until the next one arrived.
+        /// </summary>
+        public readonly SimVec3 Velocity;
+        public readonly bool Grounded;
+        public readonly bool Skiing;
+        public readonly bool Jetting;
         public readonly bool ClampedToOldest;
         public readonly bool ClampedToNewest;
 
@@ -93,6 +141,10 @@ namespace Tarsiege.Networking
             SimVec3 position,
             float headingDegrees,
             float pitchDegrees,
+            SimVec3 velocity,
+            bool grounded,
+            bool skiing,
+            bool jetting,
             bool clampedToOldest,
             bool clampedToNewest)
         {
@@ -100,6 +152,10 @@ namespace Tarsiege.Networking
             Position = position;
             HeadingDegrees = headingDegrees;
             PitchDegrees = pitchDegrees;
+            Velocity = velocity;
+            Grounded = grounded;
+            Skiing = skiing;
+            Jetting = jetting;
             ClampedToOldest = clampedToOldest;
             ClampedToNewest = clampedToNewest;
         }
@@ -131,7 +187,8 @@ namespace Tarsiege.Networking
         {
             if (!IsFinite(sample.Position.X) || !IsFinite(sample.Position.Y) ||
                 !IsFinite(sample.Position.Z) || !IsFinite(sample.HeadingDegrees) ||
-                !IsFinite(sample.PitchDegrees))
+                !IsFinite(sample.PitchDegrees) || !IsFinite(sample.Velocity.X) ||
+                !IsFinite(sample.Velocity.Y) || !IsFinite(sample.Velocity.Z))
                 return RemoteSnapshotInsertResult.Reject();
 
             if (_count > 0)
@@ -215,6 +272,10 @@ namespace Tarsiege.Networking
                     // logic here would be dead code at best and would invent a wrap through
                     // straight-up at worst.
                     before.PitchDegrees + (after.PitchDegrees - before.PitchDegrees) * t,
+                    Lerp(before.Velocity, after.Velocity, t),
+                    before.Grounded,
+                    before.Skiing,
+                    before.Jetting,
                     clampedToOldest: false,
                     clampedToNewest: false);
                 return true;
@@ -236,6 +297,7 @@ namespace Tarsiege.Networking
             bool clampedNewest) =>
             new RemoteSnapshotSampleResult(
                 targetTick, sample.Position, sample.HeadingDegrees, sample.PitchDegrees,
+                sample.Velocity, sample.Grounded, sample.Skiing, sample.Jetting,
                 clampedOldest, clampedNewest);
 
         static SimVec3 Lerp(in SimVec3 a, in SimVec3 b, float t) =>

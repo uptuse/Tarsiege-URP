@@ -68,10 +68,28 @@ namespace Tarsiege
         void OnDamaged(DamageInfo info)
         {
             _flashUntil = Time.time + FlashSeconds;
-            var players = RegistryOf<PlayerAvatar>.Items;
-            if (players.Count > 0 && players[0] != null && players[0].motor != null)
-                MaxHitSpeed = Mathf.Max(MaxHitSpeed, players[0].motor.Speed);
+
+            // T1.7 — attribute the hit to WHOEVER LANDED IT, not to whichever avatar
+            // registered first. This read `RegistryOf<PlayerAvatar>.Items[0].motor.Speed`, so
+            // the moment a second avatar existed — a bot, a remote player — the dummy's ski
+            // gauge reported a stranger's speed for the local player's shot, which is a
+            // readout that is silently wrong rather than absent.
+            //
+            // Still gated on the local avatar: this is a sandbox training gauge for the person
+            // at the keyboard, and a bot's spinfusor hit is not their personal best.
+            PlayerAvatar shooter = ShooterOf(info);
+            if (shooter != null && shooter == LocalPlayerContext.Avatar && shooter.motor != null)
+                MaxHitSpeed = Mathf.Max(MaxHitSpeed, shooter.motor.Speed);
         }
+
+        /// <summary>
+        /// The avatar behind a hit, or null when the damage came from a turret, an explosion
+        /// with no owner, or anything else that is not a player. Mirrors
+        /// <c>ProgressionHooks.IsPlayerKill</c>'s resolution: the source object may be the
+        /// projectile, so the avatar is looked up through the parent chain.
+        /// </summary>
+        static PlayerAvatar ShooterOf(in DamageInfo info) =>
+            info.source == null ? null : info.source.GetComponentInParent<PlayerAvatar>();
 
         void OnDied(Health victim, DamageInfo info)
         {

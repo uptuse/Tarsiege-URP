@@ -2,11 +2,34 @@ using UnityEngine;
 
 namespace Tarsiege
 {
+    /// <summary>Where a frame's locomotion facts come from. See
+    /// <see cref="PlayerAnimationDriver.ResolveLocomotionSource"/>.</summary>
+    public enum LocomotionSource : byte
+    {
+        /// <summary>No motor and nothing replicated: there is nothing to animate from.</summary>
+        None = 0,
+
+        /// <summary>This peer's own <c>PlayerMotor</c> — the only source that ever existed.</summary>
+        LocalMotor = 1,
+
+        /// <summary>
+        /// The authoritative snapshot stream, via <c>PlayerAvatar.SetReplicatedBodyMotion</c>.
+        /// A remote proxy, whose motor this peer deliberately does not step.
+        /// </summary>
+        ReplicatedBody = 2
+    }
+
     /// <summary>
-    /// Feeds the 1P arms and 3P body Animators (built by CharacterForge) from
-    /// PlayerMotor state, and layers a procedural ski/jet lean onto the 3P spine in
-    /// LateUpdate (after the Animator writes the pose). Degrades gracefully: with no
-    /// character rigs present (fetch failed -> capsule body) every path no-ops.
+    /// Feeds the 1P arms and 3P body Animators (built by CharacterForge) from locomotion
+    /// state, and layers a procedural ski/jet lean onto the 3P spine in LateUpdate (after
+    /// the Animator writes the pose). Degrades gracefully: with no character rigs present
+    /// (fetch failed -> capsule body) every path no-ops.
+    ///
+    /// <para>TWO SOURCES, ONE DRIVER (see <see cref="ResolveLocomotionSource"/>). A peer that
+    /// steps this avatar's <c>PlayerMotor</c> reads the motor. A REMOTE PROXY has no stepped
+    /// motor — the networking layer disables it — and reads the authoritative snapshot instead,
+    /// through <c>PlayerAvatar.SetReplicatedBodyMotion</c>. Reading the disabled motor anyway is
+    /// what made every other player on the server animate from spawn-time state.</para>
     ///
     /// 3P params: VelX, VelZ, Grounded, Jetting, Skiing, SkiSpeed01,
     /// AimPitch01, Shoot, Reload, Die.
@@ -60,6 +83,7 @@ namespace Tarsiege
         float _leanPitch;
         float _leanRoll;
         Vector3 _prevHorizontalVel;
+        bool _jetting;
         int _pendingWeaponTrigger;
         int _pendingFirstPersonTrigger;
         bool _resolved;
@@ -168,23 +192,77 @@ namespace Tarsiege
             }
         }
 
+        /// <summary>
+        /// WHICH SET OF LOCOMOTION FACTS THIS FRAME USES. Pure, so the rule is provable without a
+        /// session — and it is the whole of the remote-animation defect.
+        ///
+        /// <para><b>A peer that STEPS the motor holds the truth</b> and outranks the wire, exactly
+        /// as <c>ReplicatedWeaponFireCue.ResolveAimSource</c> lets a locally authored aim outrank
+        /// a replicated one. The two can never both be live in a correct composition —
+        /// <c>PlayerAvatar.SetReplicatedBodyMotion</c> refuses the authority and
+        /// <c>NetworkPlayerOwnership.PublishRemoteBaselineSample</c> refuses the predicting owner —
+        /// so this arm is a stated precedence, not a routine choice.</para>
+        ///
+        /// <para><b>The proxy arm is the fix.</b> A remote proxy has a <c>PlayerMotor</c> component
+        /// that is switched OFF (<c>_motor.enabled = simulatesMovement</c>), and a disabled motor
+        /// still answers every property — with its spawn-time values, forever. That is what shipped:
+        /// remote players animated at zero velocity, never grounded, never skiing, never jetting,
+        /// while their interpolated bodies slid past at 60 m/s.</para>
+        ///
+        /// <para><b>The last arm preserves the pre-change behaviour deliberately.</b> A motor that
+        /// is present but not being stepped, with no replicated body either — a seated avatar, a
+        /// proxy that has not yet received a baseline — still reads from that motor. It is stale,
+        /// and it is exactly as stale as it was before this seam existed; inventing a different
+        /// degradation for it here would be an unrelated change hiding inside a fix.</para>
+        /// </summary>
+        public static LocomotionSource ResolveLocomotionSource(
+            bool hasMotor, bool motorIsSteppedLocally, bool bodyMotionIsReplicated)
+        {
+            if (hasMotor && motorIsSteppedLocally) return LocomotionSource.LocalMotor;
+            if (bodyMotionIsReplicated) return LocomotionSource.ReplicatedBody;
+            return hasMotor ? LocomotionSource.LocalMotor : LocomotionSource.None;
+        }
+
+        LocomotionSource CurrentLocomotionSource() =>
+            ResolveLocomotionSource(
+                _motor != null,
+                _motor != null && _motor.isActiveAndEnabled,
+                _avatar != null && _avatar.HasReplicatedBodyMotion);
+
         void Update()
         {
             if (!_resolved) ResolveAnimators();
-            if (_motor == null) return;
-            if (_avatar != null && _avatar.InVehicle) return;
+            LocomotionSource source = CurrentLocomotionSource();
+            if (source == LocomotionSource.None || (_avatar != null && _avatar.InVehicle))
+            {
+                // Nothing is driving this body: drop the flying pose rather than leaving the last
+                // one latched into LateUpdate.
+                _jetting = false;
+                return;
+            }
 
-            Vector3 v = _motor.Velocity;
+            bool replicated = source == LocomotionSource.ReplicatedBody;
+            Vector3 v = replicated ? _avatar.ReplicatedVelocity : _motor.Velocity;
             Vector3 horizontal = new Vector3(v.x, 0f, v.z);
-            bool skiing = _motor.Skiing;
-            bool jetting = _motor.Jetting;
+            bool grounded = replicated ? _avatar.ReplicatedGrounded : _motor.Grounded;
+            bool skiing = replicated ? _avatar.ReplicatedSkiing : _motor.Skiing;
+            bool jetting = replicated ? _avatar.ReplicatedJetting : _motor.Jetting;
+
+            // Latched for LateUpdate, which poses the flying legs and the spine sway AFTER the
+            // Animator has written the frame. It used to re-read _motor.Jetting there, which on a
+            // proxy is the same dead component this method just stopped trusting.
+            _jetting = jetting;
 
             if (thirdPersonAnimator != null && thirdPersonAnimator.isActiveAndEnabled)
             {
+                // Body-relative, and it only became body-relative for a proxy in this same
+                // change: PlayerAvatar.Update used to re-pin the root to its frozen spawn yaw
+                // every Update, so this InverseTransformDirection ran against a heading the
+                // player had left minutes ago and the strafe blend was nonsense.
                 Vector3 local = transform.InverseTransformDirection(horizontal);
                 thirdPersonAnimator.SetFloat(HashVelX, Mathf.Clamp(local.x, -10f, 10f));
                 thirdPersonAnimator.SetFloat(HashVelZ, Mathf.Clamp(local.z, -10f, 10f));
-                thirdPersonAnimator.SetBool(HashGrounded, _motor.Grounded);
+                thirdPersonAnimator.SetBool(HashGrounded, grounded);
                 thirdPersonAnimator.SetBool(HashJetting, jetting);
                 thirdPersonAnimator.SetBool(HashSkiing, skiing);
                 thirdPersonAnimator.SetFloat(
@@ -195,7 +273,7 @@ namespace Tarsiege
             if (firstPersonAnimator != null && firstPersonAnimator.isActiveAndEnabled)
             {
                 firstPersonAnimator.SetFloat(HashSpeed, horizontal.magnitude);
-                firstPersonAnimator.SetBool(HashGrounded, _motor.Grounded);
+                firstPersonAnimator.SetBool(HashGrounded, grounded);
                 if (_pendingFirstPersonTrigger != 0 &&
                     HasParameter(firstPersonAnimator, _pendingFirstPersonTrigger))
                 {
@@ -203,7 +281,7 @@ namespace Tarsiege
                     _pendingFirstPersonTrigger = 0;
                 }
             }
-            DriveWeaponAnimators(horizontal.magnitude, _motor.Grounded);
+            DriveWeaponAnimators(horizontal.magnitude, grounded);
             if (_pendingWeaponTrigger != 0 && TriggerWeaponAnimators(_pendingWeaponTrigger))
                 _pendingWeaponTrigger = 0;
 
@@ -216,7 +294,7 @@ namespace Tarsiege
                 SetTriggerBoth(HashShoot);
             }
 
-            UpdateLeanTargets(horizontal, skiing, jetting, Time.deltaTime);
+            UpdateLeanTargets(v, skiing, jetting, replicated, Time.deltaTime);
         }
 
         void LateUpdate()
@@ -224,7 +302,7 @@ namespace Tarsiege
             // Additive spine lean AFTER the Animator has written the pose.
             if (_spine != null)
             {
-                float flySway = _motor != null && _motor.Jetting
+                float flySway = _jetting
                     ? Mathf.Sin(Time.time * Mathf.PI * 2f * flySwayFrequency) * flySwayDegrees
                     : 0f;
                 if (Mathf.Abs(_leanPitch) >= 0.01f || Mathf.Abs(_leanRoll) >= 0.01f ||
@@ -242,7 +320,7 @@ namespace Tarsiege
 
         void ApplyFlyingLegPose()
         {
-            if (_motor == null || !_motor.Jetting) return;
+            if (!_jetting) return;
 
             // The imported fly clip tucks both knees symmetrically. Extending the
             // lower legs after Mecanim keeps the original pose while making the
@@ -294,8 +372,37 @@ namespace Tarsiege
             return Mathf.Clamp01((90f - pitch) / 180f);
         }
 
-        void UpdateLeanTargets(Vector3 horizontalVel, bool skiing, bool jetting, float dt)
+        /// <summary>
+        /// The downhill term for a body whose GROUND is not knowable here.
+        ///
+        /// <para><b>Why a proxy needs its own answer.</b> <c>GroundProbe.Probe</c> is called by
+        /// <c>PlayerMotor.Tick</c> and by nothing else, so on a remote proxy — whose motor this
+        /// peer never steps — the probe's <c>Grounded</c> and smoothed normal keep their spawn
+        /// values for the life of the avatar. The local branch's slope reading is therefore not
+        /// merely stale for a proxy; it never existed. Nothing replicates a ground normal, and
+        /// nothing should: it is a per-frame geometric query, not state.</para>
+        ///
+        /// <para><b>What is derived, and from what.</b> Vertical speed over horizontal speed is
+        /// the tangent of the path's descent angle, and it comes straight out of the replicated
+        /// velocity — a measured quantity, not a guess. Descending gives a forward lean that grows
+        /// with the slope, a flat run-out gives none, and climbing leans back, which is the same
+        /// three-way behaviour the local dot produces. It UNDERSTATES the local reading (a
+        /// straight 30° descent yields 0.58 where the ground-normal dot yields ~1.0), and
+        /// understating is the right direction to be wrong in: the alternative — assuming a proxy
+        /// travelling fast is descending — would slam every remote skier into a full downhill lean
+        /// on flat ground.</para>
+        /// </summary>
+        public static float ReplicatedDownhillTerm(Vector3 velocity)
         {
+            float horizontalSpeed = new Vector3(velocity.x, 0f, velocity.z).magnitude;
+            if (horizontalSpeed < 0.01f) return 0f;
+            return Mathf.Clamp(-velocity.y / horizontalSpeed, -1f, 1f);
+        }
+
+        void UpdateLeanTargets(
+            Vector3 velocity, bool skiing, bool jetting, bool replicated, float dt)
+        {
+            Vector3 horizontalVel = new Vector3(velocity.x, 0f, velocity.z);
             float targetPitch = 0f;
             float targetRoll = 0f;
 
@@ -303,7 +410,11 @@ namespace Tarsiege
             {
                 // Lean downhill: how much of our motion runs down the slope.
                 float downhillDot = 0f;
-                if (_probe != null && _probe.Grounded)
+                if (replicated)
+                {
+                    downhillDot = ReplicatedDownhillTerm(velocity);
+                }
+                else if (_probe != null && _probe.Grounded)
                 {
                     // Lean is presentation, so it takes the temporally smoothed normal —
                     // physics reads GroundProbe.Normal, which is spatial and unlagged.

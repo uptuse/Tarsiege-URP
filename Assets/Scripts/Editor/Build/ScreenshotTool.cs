@@ -72,6 +72,23 @@ namespace Tarsiege.EditorBuild
 
             // --- v2 state ---
             public float fixedEV = 13.0f;      // pinned Fixed exposure for this shot
+            /// <summary>Vertical FOV. 60 is the gameplay lens and the default every
+            /// pre-hero bookmark was framed against; a hero still wants a longer one
+            /// (45-55) because it compresses the ridge planes into layers.</summary>
+            public float fov = 60f;
+            /// <summary>
+            /// Pinned <c>ArtDirectionProfile.clearMeanFreePath</c> — metres of clear air
+            /// before the fog reaches 1/e. NaN leaves the forged value (650 m) alone.
+            ///
+            /// This is the single strongest lever on how a landscape reads. At 650 m the
+            /// down-valley bookmarks lose the whole midground to white: SiteA to SiteB is
+            /// ~2.9 km, i.e. 4.5 mean free paths, so the far ridge arrives at ~1% contrast.
+            /// Raising it thins the haze without removing it, which keeps the aerial
+            /// perspective that separates the ridge planes. The gameplay value is a
+            /// READABILITY decision (silhouettes at range) and is not touched — this is
+            /// captured and restored per bookmark exactly like exposure.
+            /// </summary>
+            public float meanFreePathM = float.NaN;
             public float timeOfDay01 = float.NaN;   // SkyDirector clock (0=midnight, 0.5=noon)
             public float stormWeight01 = float.NaN; // SkyDirector storm blend
             public Vector3? sunEuler;          // legacy manual sun override (dusk)
@@ -396,7 +413,7 @@ namespace Tarsiege.EditorBuild
             {
                 go = new GameObject("TarsiegeScreenshotCam");
                 var cam = go.AddComponent<Camera>();
-                cam.fieldOfView = 60f;
+                cam.fieldOfView = bm.fov;
                 cam.nearClipPlane = 0.1f;
                 cam.farClipPlane = 8000f;
 
@@ -1023,6 +1040,13 @@ namespace Tarsiege.EditorBuild
             bool _postOverride;
             float _post;
 
+            // Haze pin. SkyDirector recomputes fog density from the art-direction profile
+            // on every ApplyImmediate, so the override has to live on the ASSET for the
+            // duration of the shot rather than on the uniforms it writes.
+            ArtDirectionProfile _art;
+            float _artMeanFreePath;
+            bool _artTouched;
+
             // SkyDirector (Wave-2 parallel class; null-tolerant).
             SkyDirector _sky;
             float _skyTime;
@@ -1043,6 +1067,8 @@ namespace Tarsiege.EditorBuild
             {
                 var state = new BookmarkState();
                 state.PinExposure(bm.fixedEV);
+                // Before the sky runs: ApplyImmediate reads the profile to build the fog.
+                state.PinHaze(bm.meanFreePathM);
 
                 // Always drive SkyDirector, even for bookmarks that name no time of day. It owns
                 // the skybox, the sun pose, ambient intensity and the interior ambient zones, so a
@@ -1084,6 +1110,28 @@ namespace Tarsiege.EditorBuild
                 _post = color.postExposure.value;
 
                 UrpExposure.Pin(profile, ev);
+            }
+
+            /// <summary>
+            /// Thin the atmosphere for this capture only. The profile is a forged asset and
+            /// the gameplay value is a readability ruling, so this mutates it in memory and
+            /// Restore puts it back; nothing here saves assets, and the capture run never
+            /// writes the scene either.
+            /// </summary>
+            void PinHaze(float meanFreePathM)
+            {
+                if (float.IsNaN(meanFreePathM)) return;
+                var art = Resources.Load<ArtDirectionProfile>("Data/Presentation/ArtDirection");
+                if (art == null)
+                {
+                    Debug.LogWarning("[Forge] bookmark: ArtDirection profile not found; " +
+                                     "capturing at the scene's own haze.");
+                    return;
+                }
+                _art = art;
+                _artMeanFreePath = art.clearMeanFreePath;
+                art.clearMeanFreePath = Mathf.Max(100f, meanFreePathM);
+                _artTouched = true;
             }
 
             /// <summary>

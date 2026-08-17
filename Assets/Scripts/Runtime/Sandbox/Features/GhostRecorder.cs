@@ -147,8 +147,7 @@ namespace Tarsiege
 
         void RecordTick()
         {
-            var avatar = RegistryOf<PlayerAvatar>.Items.Count > 0
-                ? RegistryOf<PlayerAvatar>.Items[0] : null;
+            var avatar = LocalPlayerContext.Avatar;
             if (avatar == null || _recording == null) return;
 
             _recordClock += Time.deltaTime;

@@ -44,8 +44,7 @@ namespace Tarsiege
 
         void Update()
         {
-            var avatar = RegistryOf<PlayerAvatar>.Items.Count > 0
-                ? RegistryOf<PlayerAvatar>.Items[0] : null;
+            var avatar = LocalPlayerContext.Avatar;
             BindRelay(avatar != null ? avatar.relay : null);
 
             if (IsOpen) UpdateIcons();
@@ -165,8 +164,7 @@ namespace Tarsiege
             int used = 0;
 
             // Player wedge.
-            var avatar = RegistryOf<PlayerAvatar>.Items.Count > 0
-                ? RegistryOf<PlayerAvatar>.Items[0] : null;
+            var avatar = LocalPlayerContext.Avatar;
             if (avatar != null)
                 PlaceIcon(ref used, avatar.transform.position, Styles.Accent, 10f);
 

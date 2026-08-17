@@ -220,26 +220,35 @@ void Awake()
             }
             _trace = FindAnyObjectByType<NetworkTraceRecorder>();
 
-            // STOPGAP TEAM ASSIGNMENT — deliberately the smallest thing that works.
+            // TEAM ASSIGNMENT — the authority decides, the state channel carries it (T1.4).
             //
-            // Nothing anywhere assigned a team to a networked player: PlayerAvatar.team stayed
-            // at its Alpha default for everyone, so TeamMarkers computed `friendly = t.team ==
-            // avatar.team` as always-true and painted every ENEMY with a green friendly
-            // chevron. The offline path has no sorting either — RespawnManager.playerTeam is a
-            // serialized field pinned to Alpha, and bots fill both sides from authored counts.
+            // THIS REPLACES the OwnerClientId-parity stopgap, and the shape of the replacement
+            // is the whole point. The stopgap ran on EVERY peer and had each of them re-derive
+            // the same guess, because that cost nothing on the wire. It also could not be
+            // wrong in any way a client could detect, could not rebalance after a disconnect,
+            // and made "team" something no authority owned.
             //
-            // OwnerClientId parity is chosen because it costs NOTHING on the wire: NGO already
-            // replicates ownership, so server and every client derive the same team for the
-            // same avatar with no message, no schema change, and no A2-006 version bump. That
-            // matters — the protocol surface is frozen and D-3b is mid-flight.
+            //   SERVER: TeamRoster is the single source of truth. It picks the smaller side,
+            //   records the seat, and applies through PlayerAvatar.SetTeam — which is the
+            //   existing fan-out to health, targetable, weapon controller and missile lock.
+            //   Applied HERE, before ApplyLoadout and before the spawn placement below reads
+            //   _avatar.team, which is BOT_PLAN T1.4's "applied before activation".
             //
-            // What this is NOT: balancing. Sequential joins alternate, the host is always
-            // Alpha, and a disconnect leaves the sides uneven with no rebalance. Team choice,
-            // switching and party grouping all need a real roster service and an authority
-            // decision about who owns it. Replace this the moment that exists.
+            //   CLIENT: does not guess at all. Team arrives on the carrier that already
+            //   exists — HealthState.Team, baseline component 3, restored on every full and
+            //   every masked delta — and Health.TeamChanged fans it out to the four SimConfig
+            //   copies that are not replicated. Zero new protocol atoms: the byte was on the
+            //   wire before this change, nothing was listening to it.
+            //
+            // The window between spawn and the first baseline leaves a proxy on the prefab's
+            // authored default. That is a visibly wrong colour for a few frames; a guess that
+            // disagrees with the authority is a wrong colour that never corrects itself, which
+            // is why there is no guess here any more.
             if (_avatar == null) _avatar = GetComponent<PlayerAvatar>();
-            if (_avatar != null)
-                _avatar.SetTeam((OwnerClientId & 1UL) == 0UL ? Team.Alpha : Team.Beta);
+            if (IsServer)
+                TeamRoster.AdmitAndApply(OwnerClientId, ParticipantKind.Human, _avatar);
+            else
+                SubscribeReplicatedTeam();
 
             bool ownsPresentation = IsOwner && IsClient;
             bool simulatesGameplay = IsServer;
@@ -1739,11 +1748,22 @@ public static bool IsCurrentBaselineAcknowledgement(
         /// into its avatar would close a loop between the command it sends and the command it
         /// builds next. Remote proxies only.</para>
         /// </summary>
+        /// <param name="velocity">
+        /// The authority's velocity and locomotion flags from the SAME
+        /// <c>PlayerMovementState</c> the position came from — see
+        /// <c>PlayerAvatar.SetReplicatedBodyMotion</c> for why presentation needs them and why
+        /// they cost no protocol. Defaulted, so every pre-existing caller keeps the old
+        /// (animation-blind) behaviour.
+        /// </param>
         internal void PublishRemoteBaselineSample(
             uint tick,
             SimVec3 position,
             float headingDegrees,
-            short pitchUnits = 0)
+            short pitchUnits = 0,
+            SimVec3 velocity = default,
+            bool grounded = false,
+            bool skiing = false,
+            bool jetting = false)
         {
             if (BaselineIsPredictingOwner || IsServer) return;
             if (_remoteSnapshotPresenter == null)
@@ -1755,7 +1775,8 @@ public static bool IsCurrentBaselineAcknowledgement(
 
             RemoteSnapshotInsertResult result = _remoteSnapshotPresenter.Publish(
                 tick, position, headingDegrees,
-                pitchUnits * PlayerCommand.PitchDegreesPerUnit);
+                pitchUnits * PlayerCommand.PitchDegreesPerUnit,
+                velocity, grounded, skiing, jetting);
             if (!result.Accepted)
                 throw new System.InvalidOperationException(
                     "A validated remote baseline sample was refused by its buffer.");
@@ -2105,6 +2126,13 @@ internal void RecordBaselineApplied(uint tick, bool full)
         {
             UnsubscribeSendCadence();
             UnsubscribeActionPulses();
+            UnsubscribeReplicatedTeam();
+
+            // T1.4 — the seat is freed on the authority so the balance rule sees the departure.
+            // Without it a disconnect leaves the sides permanently uneven, which is exactly the
+            // defect the OwnerClientId-parity stopgap had and could not fix.
+            if (IsServer) TeamRoster.Release(OwnerClientId);
+
             if (IsServer && _weapons != null) _weapons.Fired -= OnAuthoritativeWeaponFired;
             if (IsServer && _avatar != null && _avatar.health != null)
                 _avatar.health.Died -= OnServerAvatarDied;
@@ -2140,6 +2168,37 @@ internal void RecordBaselineApplied(uint tick, bool full)
             base.OnNetworkDespawn();
         }
 
+
+        /// <summary>
+        /// A non-authority peer adopts the team the authority sent, instead of guessing one.
+        ///
+        /// <para><c>Health.team</c> is the only team that crosses the wire (HealthState.Team,
+        /// baseline component 3). The avatar's, the targetable's, the weapon controller's and
+        /// the missile lock's copies are SimConfig and are not replicated, so without this they
+        /// keep whatever the prefab authored — and <c>TeamMarkers</c>, which reads
+        /// <c>TargetableEntity.team</c> against <c>PlayerAvatar.team</c>, paints every enemy as
+        /// a friend. <c>SetTeam</c> is the existing fan-out and writes the same value back into
+        /// <c>Health.team</c>, which is a no-op that cannot re-raise the event.</para>
+        ///
+        /// <para>Idempotent by construction: the event fires only on an actual change.</para>
+        /// </summary>
+        void SubscribeReplicatedTeam()
+        {
+            if (_avatar == null || _avatar.health == null) return;
+            _avatar.health.TeamChanged -= OnReplicatedTeamChanged;
+            _avatar.health.TeamChanged += OnReplicatedTeamChanged;
+        }
+
+        void UnsubscribeReplicatedTeam()
+        {
+            if (_avatar == null || _avatar.health == null) return;
+            _avatar.health.TeamChanged -= OnReplicatedTeamChanged;
+        }
+
+        void OnReplicatedTeamChanged(Team team)
+        {
+            if (_avatar != null) _avatar.SetTeam(team);
+        }
 
         void SetOwnerPresentation(bool enabled)
         {

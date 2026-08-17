@@ -1,0 +1,24 @@
+[Unit]
+Description=Tarsiege liveness check (writes the file nginx serves at /health)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Runs as root, and only for the second it takes. It needs to write into
+# ${HEALTH_DIR}, which nginx reads, and nothing else -- ProtectSystem=strict below
+# makes the whole filesystem read-only except that one directory. A dedicated user
+# would need a sudoers rule or a chowned directory to buy exactly the same thing.
+ExecStart=${WATCHDOG_BIN}
+# The check FAILING is the normal, expected, useful outcome of a down server. It
+# must not put this unit into a crash loop or trip a rate limit -- the failure is
+# data, recorded in ${HEALTH_DIR} and shouted into the journal by the script.
+SuccessExitStatus=0 1
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=${HEALTH_DIR}
+
+[Install]
+WantedBy=multi-user.target

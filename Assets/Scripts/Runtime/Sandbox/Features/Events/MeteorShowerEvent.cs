@@ -76,8 +76,7 @@ namespace Tarsiege
 
         void SpawnMeteor()
         {
-            var avatar = RegistryOf<PlayerAvatar>.Items.Count > 0
-                ? RegistryOf<PlayerAvatar>.Items[0] : null;
+            var avatar = LocalPlayerContext.Avatar;
             Vector3 center = avatar != null ? avatar.transform.position : Vector3.zero;
 
             float ang = (float)(_rng.NextDouble() * Mathf.PI * 2.0);

@@ -499,6 +499,7 @@ namespace Tarsiege
             _sessionCapabilities = capabilities;
             _sessionBound = true;
             BindSceneAuthoredTurrets();
+            BindSceneAuthoredBaseObjects();
             enabled = true;
         }
 
@@ -567,6 +568,88 @@ namespace Tarsiege
 
         [SimField(SimFieldClass.Presentation)]
         int _boundSceneTurretCount;
+
+        /// <summary>
+        /// The turret sweep's sibling, for the OTHER scene-authored gameplay objects: the
+        /// generators, force fields, inventory and vehicle stations and sensor masts under
+        /// <c>Resources/Prefabs/BaseObjects</c>. It hands each one's <see cref="Health"/> the
+        /// same derived scene identity, so damage and death leave through the COMMITTED
+        /// channel and are ordered by D-8 instead of raising a static directly.
+        ///
+        /// <para><b>Why this is needed when <see cref="BindUnattributedHealths"/> exists and
+        /// its own summary already names "scene-authored generators, switches, turrets".</b>
+        /// That sweep binds a Health from what the COLLIDER REGISTRY attributed, and for a
+        /// base object the registry attributes nothing: <c>ColliderIdentityForge</c>
+        /// classifies the <c>BaseObject</c> layer as a STATIC MAP layer, so every generator,
+        /// station, mast and base turret is stamped with a <c>SimColliderAuthoring</c>
+        /// carrying entity <c>0</c> and class <c>StaticLevel</c>, and the sweep's
+        /// <c>binding.EntityId.Value == 0UL</c> guard skips it forever. The intent was
+        /// written down and the layer table quietly defeated it. The FORCE FIELDS are the
+        /// accidental control that proves it: they sit on the <c>ForceField</c> layer, which
+        /// is a DYNAMIC sim layer, so they were never stamped, were adopted as scene
+        /// entities, and are the only base object whose deaths already commit.
+        ///
+        /// Re-classifying the layer would have been the other fix and is deliberately NOT
+        /// taken here: <c>StaticMapLayers</c> feeds the map collider digest, so moving a
+        /// layer between the two sets moves manifest 6101 and forces every peer to re-approve
+        /// content — a large, content-hash-moving change to fix a binding, when a sweep that
+        /// derives the SAME id costs nothing on the wire.</para>
+        ///
+        /// <para><b>This does not despawn anything, by policy rather than by luck.</b> Every
+        /// one of these prefabs is authored <c>destroyOnDeath=false</c> (the
+        /// disabled-repairable pattern — a dead generator stays in the world so it can be
+        /// repaired), and <see cref="Health.TryCommitDespawn"/> answers
+        /// <c>death.policy_keeps_entity</c> for exactly that case. So a bound generator's
+        /// death emits an <c>ObjectDestroyed</c> commit and asks the lifecycle backend for
+        /// NOTHING — which matters, because these objects were never spawned through the
+        /// backend and a despawn request naming one would be the ordering violation D-8
+        /// fails closed on. <c>DeadUncommittedCount</c> is where they show up, and its own
+        /// docs call that "the ordinary shape, not a stall".</para>
+        ///
+        /// <para><b>What this deliberately does NOT buy, so the row can be read honestly.</b>
+        /// A CLIENT still learns nothing. There is no event-send system in the session — the
+        /// only server→client channels are the baseline/delta snapshot and owner corrections
+        /// — so a committed <c>ObjectDestroyed</c> for a generator never leaves the server.
+        /// The client keeps computing <c>PowerNetwork.IsPowered</c> from its own local copy,
+        /// which means its force fields stay solid after the server has dropped them. That is
+        /// scene-entity state replication, it is a protocol atom, and it is recorded as a v14
+        /// prerequisite rather than faked with a one-shot marker that would flash an
+        /// explosion and leave the collider standing.</para>
+        ///
+        /// <para>Authority-scoped and degrading exactly as the turret sweep is: a predicting
+        /// client binds nothing, and a composition with no damage egress (every EditMode
+        /// fixture) binds nothing and every object keeps the legacy static raise.</para>
+        /// </summary>
+        void BindSceneAuthoredBaseObjects()
+        {
+            if (_sessionAuthority != SimulationAuthority.Server) return;
+            if (_damageEgress == null) return;
+
+            foreach ((string key, GameObject go) in
+                     MapColliderIdentity.EnumerateColliderObjects(
+                         UnityEngine.SceneManagement.SceneManager.GetActiveScene()))
+            {
+                if (go == null) continue;
+                var health = go.GetComponent<Health>();
+                // Already-bound is the normal case for a force field (the collider
+                // registry got there first with the SAME derived id) and BindHealthIdentity
+                // refuses a rebind anyway; skipping early keeps the count honest.
+                if (health == null || health.BoundEntity != 0UL) continue;
+                BindHealthIdentity(SceneAuthoredEntityIds.Derive(key), health);
+                if (health.BoundEntity != 0UL) _boundSceneBaseObjectCount++;
+            }
+        }
+
+        /// <summary>
+        /// Scene-authored base objects whose Health this sweep bound. Diagnostic, read by
+        /// tests and by the live runs: a ZERO here on a server means every generator and
+        /// station is back on the legacy static-raise path, which is the silent regression
+        /// this counter exists to make loud.
+        /// </summary>
+        public int BoundSceneBaseObjectCount => _boundSceneBaseObjectCount;
+
+        [SimField(SimFieldClass.Presentation)]
+        int _boundSceneBaseObjectCount;
 
         /// <summary>
         /// D-3b M1 — the session's ONE public registration seam, and the only route by

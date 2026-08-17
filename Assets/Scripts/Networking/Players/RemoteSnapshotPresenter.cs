@@ -6,7 +6,10 @@ namespace Tarsiege.Networking
 {
     /// <summary>
     /// Presentation-only remote writer. The first authoritative sample seeds the bounded
-    /// buffer; this component is the sole transform writer for a remote proxy.
+    /// buffer; this component is the sole transform writer for a remote proxy — a claim that
+    /// only became TRUE when <see cref="ApplyBodyMotion"/> landed, because until then
+    /// <c>PlayerAvatar.Update</c> was re-pinning the same proxy's yaw to its spawn value every
+    /// frame and this component was merely the LAST writer.
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class RemoteSnapshotPresenter : MonoBehaviour
@@ -28,14 +31,28 @@ namespace Tarsiege.Networking
         /// <summary>True once this presenter has posed a remote aim from a v13 pitch.</summary>
         public bool HasAppliedPitch { get; private set; }
 
+        /// <summary>True once this presenter has handed a body motion to its avatar.</summary>
+        public bool HasAppliedBodyMotion { get; private set; }
+
+        /// <summary>
+        /// The most recently APPLIED velocity, in metres per second. Telemetry and test surface;
+        /// the copy the animation reads lives on the avatar.
+        /// </summary>
+        public Vector3 AppliedVelocity { get; private set; }
+
         public RemoteSnapshotInsertResult Publish(
             uint tick,
             SimVec3 position,
             float headingDegrees,
-            float pitchDegrees = 0f)
+            float pitchDegrees = 0f,
+            SimVec3 velocity = default,
+            bool grounded = false,
+            bool skiing = false,
+            bool jetting = false)
         {
-            var sample =
-                new RemoteTransformSample(tick, position, headingDegrees, pitchDegrees);
+            var sample = new RemoteTransformSample(
+                tick, position, headingDegrees, pitchDegrees,
+                velocity, grounded, skiing, jetting);
             RemoteSnapshotInsertResult result = _buffer.TryInsert(sample);
             if (result.Published && !_seeded)
                 _seeded = true;
@@ -58,6 +75,38 @@ void LateUpdate()
                 Quaternion.Euler(0f, sample.HeadingDegrees, 0f));
 
             ApplyAimPitch(sample.PitchDegrees);
+            ApplyBodyMotion(sample);
+        }
+
+        /// <summary>
+        /// Hands the interpolated BODY state to the avatar, which is where presentation code is
+        /// allowed to read it from. Same seam, same reasoning and same single-writer discipline as
+        /// <see cref="ApplyAimPitch"/> — <c>Tarsiege.Runtime</c> sits below this assembly on the
+        /// asmdef ladder, so <c>PlayerAnimationDriver</c> cannot ask this component anything.
+        ///
+        /// <para>THE HEADING GOES WITH IT, and that is the second half of the fix. The transform
+        /// write above sets the proxy's yaw in LateUpdate, and <c>PlayerAvatar.Update</c> used to
+        /// set it back to a spawn-time value on the next frame; telling the avatar its body is
+        /// replicated is what stands that writer down. Passing the heading rather than merely a
+        /// flag also gives the avatar a truthful <c>HeadingDegrees</c> without it having to read
+        /// its own transform back out of a quaternion.</para>
+        ///
+        /// <para>The values are the SAME sample that positioned the body this frame, so the
+        /// animation and the transform can never describe different moments. Degrades to a no-op
+        /// with no avatar, exactly as the pitch path does.</para>
+        /// </summary>
+        void ApplyBodyMotion(in RemoteSnapshotSampleResult sample)
+        {
+            if (_avatar == null) _avatar = GetComponent<PlayerAvatar>();
+            if (_avatar == null) return;
+
+            var velocity = new Vector3(
+                sample.Velocity.X, sample.Velocity.Y, sample.Velocity.Z);
+            AppliedVelocity = velocity;
+            HasAppliedBodyMotion = true;
+            _avatar.SetReplicatedBodyMotion(
+                sample.HeadingDegrees, velocity,
+                sample.Grounded, sample.Skiing, sample.Jetting);
         }
 
         /// <summary>
@@ -109,7 +158,13 @@ void Awake()
         void OnDisable()
         {
             HasAppliedPitch = false;
-            if (_avatar != null) _avatar.ClearReplicatedAimPitch();
+            HasAppliedBodyMotion = false;
+            AppliedVelocity = Vector3.zero;
+            if (_avatar != null)
+            {
+                _avatar.ClearReplicatedAimPitch();
+                _avatar.ClearReplicatedBodyMotion();
+            }
         }
 }
 }

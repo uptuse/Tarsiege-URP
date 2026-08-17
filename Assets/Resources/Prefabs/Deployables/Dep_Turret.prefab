@@ -106,7 +106,7 @@ GameObject:
   - component: {fileID: 6253958891356224246}
   - component: {fileID: 8105295167831338628}
   - component: {fileID: 2040316656536324157}
-  - component: {fileID: 8561601699960481483}
+  - component: {fileID: 6297803638679124404}
   m_Layer: 10
   m_Name: Dep_Turret
   m_TagString: Untagged
@@ -258,7 +258,7 @@ MonoBehaviour:
   AutoObjectParentSync: 1
   SyncOwnerTransformWhenParented: 1
   AllowOwnerToParent: 0
---- !u!114 &8561601699960481483
+--- !u!114 &6297803638679124404
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}

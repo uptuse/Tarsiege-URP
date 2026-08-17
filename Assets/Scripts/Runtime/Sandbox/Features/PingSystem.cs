@@ -53,8 +53,7 @@ namespace Tarsiege
 
         void TryPingFromView()
         {
-            var avatar = RegistryOf<PlayerAvatar>.Items.Count > 0
-                ? RegistryOf<PlayerAvatar>.Items[0] : null;
+            var avatar = LocalPlayerContext.Avatar;
             if (avatar == null || avatar.cameraRig == null) return;
 
             Vector3 origin = avatar.cameraRig.position;

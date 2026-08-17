@@ -340,10 +340,11 @@ namespace Tarsiege.Tests.Simulation
             "Assets/Scripts/Runtime/Simulation/OwnerPredictionPathGuard.cs|PredictingOwner|2",
             "Assets/Scripts/Runtime/Simulation/OwnerPredictionPathGuard.cs|Server|1",
             "Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs|PredictingOwner|4",
-            // 1 -> 2 (base-defense launch milestone): BindSceneAuthoredTurrets is
-            // server-authority-gated for the same reason RegisterAvatar's actor set is —
-            // scene turrets bind their lifecycle seam only where the sim is stepped.
-            "Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs|Server|2",
+            // 2 -> 3 (Track-2 breadth milestone): BindSceneAuthoredBaseObjects joins
+            // BindSceneAuthoredTurrets — base-object Health binds to the damage egress
+            // only where the sim is stepped, closing the five-of-seven never-bound
+            // generators/stations the breadth audit found.
+            "Assets/Scripts/Runtime/Simulation/SimulationHostBootstrap.cs|Server|3",
             "Assets/Scripts/SimulationUnity/SimulationHost.cs|Server|1"
         };
 

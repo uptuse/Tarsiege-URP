@@ -59,7 +59,7 @@ namespace Tarsiege
         bool CanEnter()
         {
             if (MenuLayer.AnyOpen) return false;
-            var avatar = FirstAvatar();
+            var avatar = LocalAvatar();
             if (avatar != null && avatar.InVehicle) return false;
             return ResolveCamera() != null;
         }
@@ -70,8 +70,7 @@ namespace Tarsiege
             return _camera;
         }
 
-        static PlayerAvatar FirstAvatar() =>
-            RegistryOf<PlayerAvatar>.Items.Count > 0 ? RegistryOf<PlayerAvatar>.Items[0] : null;
+        static PlayerAvatar LocalAvatar() => LocalPlayerContext.Avatar;
 
         void Enter()
         {
@@ -99,7 +98,7 @@ namespace Tarsiege
             _roll = 0f;
             _fov = cam.fieldOfView;
 
-            var avatar = FirstAvatar();
+            var avatar = LocalAvatar();
             if (avatar != null && avatar.relay != null) avatar.relay.SetGameplayEnabled(false);
             if (UIRouter.Instance != null) UIRouter.Instance.SetHudVisible(false);
             Cursor.lockState = CursorLockMode.Locked;
@@ -120,7 +119,7 @@ namespace Tarsiege
             }
             if (_brain != null) _brain.enabled = true;
 
-            var avatar = FirstAvatar();
+            var avatar = LocalAvatar();
             bool anyModal = UIRouter.Instance != null && UIRouter.Instance.AnyModalOpen;
             if (avatar != null && avatar.relay != null && !anyModal)
                 avatar.relay.SetGameplayEnabled(true);

@@ -79,6 +79,9 @@ namespace Tarsiege
             public DirectAvatarActuator Actuator;
             public BotRole Role;
             public Team Team;
+
+            /// <summary>This bot's seat key in <see cref="TeamRoster"/> (T1.4).</summary>
+            public ulong ParticipantId;
             public float RespawnAt = -1f;
             public int Deaths;
             /// <summary>Surplus against the current target: removed at the next
@@ -159,9 +162,21 @@ namespace Tarsiege
             }
             if (matchOver) return;
 
-            // Bots enter only after the human is placed: keeps the human as
-            // RegistryOf<PlayerAvatar>.Items[0] for the unmigrated local-player
-            // inference sites, and lets match auto-start key off the human spawn.
+            // Bots enter only after the human is placed.
+            //
+            // The ORIGINAL reason is retired: this used to be load-bearing because a dozen
+            // local-player inference sites read RegistryOf<PlayerAvatar>.Items[0], so a bot
+            // registering first would have become "the local player" for the HUD, the minimap,
+            // the ping and the ski FX. Those sites are migrated to LocalPlayerContext (T1.7),
+            // and match auto-start no longer keys off the human either — TeamRoster admission
+            // triggers it, for humans and bots alike (T1.6).
+            //
+            // The ordering is KEPT anyway, on a narrower and still-true reason: this is the
+            // OFFLINE sandbox, where there is always exactly one human and the director's
+            // probe binding, void rescue and respawn paths all assume the human's avatar is
+            // already in the world. Removing the gate here would be a change to the offline
+            // lane's behaviour with no offline benefit; the unattended case is the dedicated
+            // server's, and that path does not run this director at all.
             if (now >= _nextRosterTick && LocalPlayerContext.Avatar != null)
             {
                 _nextRosterTick = now + RosterTickSeconds;
@@ -176,6 +191,7 @@ namespace Tarsiege
                 // lifecycle service). Free the slot; reconcile refills it.
                 if (bot.Avatar == null)
                 {
+                    TeamRoster.Release(bot.ParticipantId);
                     _bots.RemoveAt(i);
                     continue;
                 }
@@ -372,6 +388,7 @@ namespace Tarsiege
         void RemoveBot(int index)
         {
             BotEntry bot = _bots[index];
+            TeamRoster.Release(bot.ParticipantId);
             if (bot.Avatar != null) Destroy(bot.Avatar.gameObject);
             _bots.RemoveAt(index);
         }
@@ -525,7 +542,14 @@ namespace Tarsiege
             if (go.GetComponent<AiControlled>() == null) go.AddComponent<AiControlled>();
 
             var avatar = go.GetComponent<PlayerAvatar>();
-            avatar.SetTeam(team);
+
+            // T1.4 — the offline path joins the same roster the network path uses, with the
+            // team it already decided (authored alphaBots/betaBots counts, not the balance
+            // rule). Going through the roster rather than around it is what makes
+            // TeamRoster.CountOf and TeamRoster.HasHuman agree with the world, and is what
+            // lets the zero-human match start (T1.6) see a bot arrive.
+            ulong participantId = TeamRoster.BotParticipantId + _nextSeed;
+            TeamRoster.AdmitAndApplyAs(participantId, ParticipantKind.Bot, team, avatar);
             if (avatar.health != null) avatar.health.displayName = callsign;
 
             // The SECOND binding site, and it needs the same stand-down as
@@ -559,6 +583,7 @@ namespace Tarsiege
                 Actuator = new DirectAvatarActuator(avatar),
                 Role = role,
                 Team = team,
+                ParticipantId = participantId,
             };
             _nextSeed++;
             _bots.Add(entry);

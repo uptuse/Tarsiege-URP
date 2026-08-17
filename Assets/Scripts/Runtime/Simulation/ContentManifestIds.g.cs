@@ -87,7 +87,11 @@ namespace Tarsiege
         public static readonly IReadOnlyDictionary<string, uint> NetworkPrefab =
             new Dictionary<string, uint>
             {
+                { "Assets/Resources/Prefabs/Deployables/Dep_InvStation.prefab", 7015U },
                 { "Assets/Resources/Prefabs/Deployables/Dep_Mine.prefab", 7014U },
+                { "Assets/Resources/Prefabs/Deployables/Dep_MotionSensor.prefab", 7017U },
+                { "Assets/Resources/Prefabs/Deployables/Dep_PulseSensor.prefab", 7016U },
+                { "Assets/Resources/Prefabs/Deployables/Dep_Satchel.prefab", 7018U },
                 { "Assets/Resources/Prefabs/Deployables/Dep_Turret.prefab", 7013U },
                 { "Assets/Resources/Prefabs/Player/Player.prefab", 7001U },
                 { "Assets/Resources/Prefabs/Projectiles/Proj_Blaster.prefab", 7005U },

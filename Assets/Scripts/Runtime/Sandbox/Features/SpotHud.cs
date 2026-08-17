@@ -26,14 +26,44 @@ namespace Tarsiege
 
         readonly List<HudScreen.SpotCueInfo> _frame = new List<HudScreen.SpotCueInfo>(8);
 
+        /// <summary>
+        /// THE VIEWER. <c>LocalPlayerContext</c>, never <c>RegistryOf&lt;PlayerAvatar&gt;</c> —
+        /// that registry holds EVERY avatar this process knows about, and in a session that means
+        /// remote proxies and offline bots as well as the player at the keyboard, in registration
+        /// order. <c>Items[0]</c> was therefore "whichever avatar spawned first", which on a
+        /// client is routinely somebody else: the team filter below then hid this player's own
+        /// spots and showed the enemy's, and every mortar solution was computed from a stranger's
+        /// muzzle and inherited velocity.
+        ///
+        /// <para>The binding is the ownership-aware one — <c>NetworkPlayerOwnership</c> sets it
+        /// only for <c>IsOwner &amp;&amp; IsClient</c>, <c>RespawnManager</c> sets it offline —
+        /// and <c>LocalPlayerContext</c>'s own contract states the rule this file was breaking:
+        /// "Runtime systems must not infer the local player from a registry."
+        /// <c>TeamMarkers</c>, <c>ProgressionHooks</c>, <c>AccoladeTracker</c> and
+        /// <c>SettingsScreen</c> all already ask this way. It is NOT the last unmigrated reader:
+        /// <c>PingSystem</c>, <c>SkiTrailController</c>, <c>GhostRecorder</c>,
+        /// <c>SupplyDropEvent</c> and <c>MeteorShowerEvent</c> still take <c>Items[0]</c>, and
+        /// each is the same defect wearing a different cue. They are reported, not fixed here —
+        /// this lane owns the HUD's spot read.</para>
+        /// </summary>
+        public static PlayerAvatar ResolveViewerAvatar() => LocalPlayerContext.Avatar;
+
+        /// <summary>
+        /// Whether one spot belongs on the viewer's HUD. Pure, so the two rules that matter —
+        /// team-only, and a draw distance that never affects the spot's LIFETIME — are provable
+        /// without a HUD, a camera or a session.
+        /// </summary>
+        public static bool SpotIsVisibleTo(
+            Team spotTeam, Team viewerTeam, float distance, float maxDrawDistance) =>
+            spotTeam == viewerTeam && distance <= maxDrawDistance;
+
         void LateUpdate()
         {
             var hud = UIRouter.Instance != null ? UIRouter.Instance.Hud : null;
             if (hud == null) return;
 
             _frame.Clear();
-            var avatar = RegistryOf<PlayerAvatar>.Items.Count > 0
-                ? RegistryOf<PlayerAvatar>.Items[0] : null;
+            PlayerAvatar avatar = ResolveViewerAvatar();
             if (avatar == null)
             {
                 hud.SetSpotCues(_frame);
@@ -52,10 +82,10 @@ namespace Tarsiege
             {
                 var spot = spots[i];
                 if (spot == null) continue;
-                if (spot.team != avatar.team) continue;   // team-only, never shown to the enemy
 
                 float dist = Vector3.Distance(eye, spot.transform.position);
-                if (dist > maxDrawDistance) continue;
+                // Team-only, never shown to the enemy; distant spots stay live for others.
+                if (!SpotIsVisibleTo(spot.team, avatar.team, dist, maxDrawDistance)) continue;
 
                 _frame.Add(new HudScreen.SpotCueInfo
                 {

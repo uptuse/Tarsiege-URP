@@ -40,15 +40,24 @@ namespace Tarsiege.Tests.Lifecycle
             // non-vehicle content in this table: PrefabForge.SaveDeployable now asks the
             // ledger the same way.
             //
+            // 7015 Dep_InvStation, 7016 Dep_PulseSensor, 7017 Dep_MotionSensor,
+            // 7018 Dep_Satchel — the deployables-breadth wave, which finished the set. The
+            // two the base-defense wave took were the two that already had an authority
+            // stand-down; this wave supplied the missing one (InventoryStation's pad gate)
+            // and recorded, for the sensors and the satchel, WHY none was needed. Every
+            // deployable in Resources/Prefabs/Deployables is now registered.
+            //
             // STILL OUT BY DESIGN, and each for its own reason: Proj_Missile and
             // Proj_DiscBE (Missile is homing, so ProjectileCatalog excludes it and F7 owns
-            // it; DiscBE is a feel-test variant nothing in the shipping loadout fires),
-            // Dep_InvStation / Dep_PulseSensor / Dep_MotionSensor / Dep_Satchel (no DoD
-            // record and no authority stand-down yet — each would replicate an object
-            // whose gameplay still runs on every peer), and BaseTurret.prefab, which is
-            // SCENE-AUTHORED: an in-scene-placed NetworkObject is a different NGO
-            // mechanism and admitting one here would be a second lifecycle wearing this
-            // one's costume. So this literal is 14 and not 21.
+            // it; DiscBE is a feel-test variant nothing in the shipping loadout fires), and
+            // the seven BaseObjects prefabs — Generator, ForceField, ForceField_Large,
+            // InventoryStation, PulseSensorMast, VehicleStation and BaseTurret — every one
+            // of which is SCENE-AUTHORED: both peers load them from the scene, so an
+            // in-scene-placed NetworkObject would be a different NGO mechanism (scene
+            // migration plus GlobalObjectIdHash matching) and admitting one here would be a
+            // second lifecycle wearing this one's costume. What those seven need is state
+            // replication, which is a protocol atom and NOT a row in this table. So this
+            // literal is 18 and not 27.
             //
             // This literal is the pin that makes a SILENT registration loud: NGO's
             // NetworkPrefabProcessor auto-registers any imported prefab carrying a
@@ -56,7 +65,7 @@ namespace Tarsiege.Tests.Lifecycle
             // the failure mode. Bump it only alongside a network-prefabs.tsv row, a
             // feature-dod.tsv record, and a regenerated NetworkPrefabRevision.g.cs
             // (Tarsiege/Build/Forge Network Prefab Content).
-            Assert.That(rows.Length, Is.EqualTo(14));
+            Assert.That(rows.Length, Is.EqualTo(18));
             Assert.That(rows.Length, Is.EqualTo(ContentManifestIds.NetworkPrefab.Count));
             uint previous = 0U;
             for (int i = 0; i < rows.Length; i++)

@@ -264,9 +264,19 @@ namespace Tarsiege.Networking
                 {
                     PlayerMovementState movement =
                         PlayerMovementStateCodec.Deserialize(payloads[0]);
+
+                    // The SAME decode now yields the presentation half as well. Velocity and the
+                    // three locomotion flags were already in these bytes and were already being
+                    // discarded here — the client held everything a remote animation needs and
+                    // fed the animator a disabled motor instead. Publishing them alongside the
+                    // position adds no message, no field and no version: this component is not
+                    // restored onto a proxy's motor (see firstComponent above) precisely because
+                    // a proxy does not simulate, and that decision is unchanged.
                     slot.Target.PublishRemoteBaselineSample(
                         snapshot.LastStateTick, movement.Position,
-                        slot.PendingHeadingDegrees, slot.PendingPitchUnits);
+                        slot.PendingHeadingDegrees, slot.PendingPitchUnits,
+                        movement.Velocity, movement.WasGrounded,
+                        movement.Skiing, movement.Jetting);
                 }
 
                 StateValidationResult validation = adapters.Registry.ValidateAll();

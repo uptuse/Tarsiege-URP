@@ -60,6 +60,64 @@ namespace Tarsiege
         /// </summary>
         public bool HasReplicatedAimPitch => _hasReplicatedPitch;
 
+        /// <summary>
+        /// WHERE THIS AVATAR'S BODY IS FACING, from whichever source actually knows — the
+        /// authority's applied command, the replicated snapshot on a remote proxy, or local look.
+        /// The exact counterpart of <see cref="AimPitchDegrees"/>, and separate from
+        /// <see cref="YawDegrees"/> for the same reason: <c>YawDegrees</c> is what this peer
+        /// AUTHORS and quantizes into its outgoing command, so a value that arrived over the wire
+        /// must never reach it.
+        /// </summary>
+        public float HeadingDegrees =>
+            _externalInput ? _externalYaw
+            : _hasReplicatedBodyMotion ? _replicatedHeading
+            : _yaw;
+
+        /// <summary>
+        /// True when this avatar's BODY state — heading, velocity and locomotion mode — arrives
+        /// from the authoritative snapshot stream rather than from a motor this peer steps. It is
+        /// the movement counterpart of <see cref="HasReplicatedAimPitch"/>, and the single answer
+        /// to "is this a remote proxy?" that <c>Tarsiege.Runtime</c> is allowed to ask (the
+        /// asmdef ladder puts <c>Tarsiege.Networking</c> above this assembly, so nothing here may
+        /// consult ownership directly).
+        /// </summary>
+        public bool HasReplicatedBodyMotion => _hasReplicatedBodyMotion;
+
+        /// <summary>World-space velocity from the last applied snapshot. Presentation only.</summary>
+        public Vector3 ReplicatedVelocity => _replicatedVelocity;
+
+        /// <summary>
+        /// Grounded as of the last applied snapshot. This is the authority's
+        /// <c>PlayerMovementState.WasGrounded</c> — the motor's own <c>effectiveGrounded</c>,
+        /// which already accounts for the ground-exempt and ski-detach lockouts — and NOT the raw
+        /// <c>GroundProbe</c> hit the local arm reads. The two differ for the few frames after a
+        /// ski detach, where the replicated answer (airborne) is the one that matches what the
+        /// player being watched is actually doing.
+        /// </summary>
+        public bool ReplicatedGrounded => _replicatedGrounded;
+
+        /// <summary>Skiing as of the last applied snapshot. Presentation only.</summary>
+        public bool ReplicatedSkiing => _replicatedSkiing;
+
+        /// <summary>Jetting as of the last applied snapshot. Presentation only.</summary>
+        public bool ReplicatedJetting => _replicatedJetting;
+
+        /// <summary>
+        /// WHO WRITES THIS AVATAR'S BODY YAW THIS FRAME. Pure, so the rule is provable without a
+        /// session — and it is a rule worth proving, because getting it wrong produced two
+        /// writers racing inside one frame.
+        ///
+        /// <para>The authority writes yaw from the command it applied; a remote proxy's yaw is
+        /// written by <c>RemoteSnapshotPresenter</c> in LateUpdate, interpolated six ticks behind.
+        /// Everyone else authors their own look. A proxy that ALSO re-pinned yaw from its own
+        /// frozen <c>_yaw</c> in <see cref="Update"/> would leave every Update-phase reader —
+        /// notably <c>PlayerAnimationDriver</c>, which resolves body-relative VelX/VelZ through
+        /// <c>transform</c> — looking at the spawn heading for the whole session.</para>
+        /// </summary>
+        public static bool BodyYawIsLocallyAuthored(
+            bool externalInput, bool bodyMotionIsReplicated) =>
+            !externalInput && !bodyMotionIsReplicated;
+
 public object CurrentSeat { get; set; }
 
 
@@ -74,6 +132,12 @@ public object CurrentSeat { get; set; }
 float _pitch;
         bool _hasReplicatedPitch;
         float _replicatedPitch;
+        bool _hasReplicatedBodyMotion;
+        float _replicatedHeading;
+        Vector3 _replicatedVelocity;
+        bool _replicatedGrounded;
+        bool _replicatedSkiing;
+        bool _replicatedJetting;
 
         // Tribes 2 PlayerData: maxFreelookAngle = 3.0 rad. Deliberately just short of
         // a full 180° — you can check your six, but never quite see straight back.
@@ -193,7 +257,15 @@ void Update()
                 if (Mathf.Abs(_freeLookYaw) < 0.01f) _freeLookYaw = 0f;
             }
 
-            transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
+            // THE SECOND WRITER IS GONE. On a REMOTE PROXY this line used to re-pin the root to
+            // `_yaw` — frozen at spawn, because the relay is disabled and `look` is always zero —
+            // every Update, and RemoteSnapshotPresenter then overwrote it in LateUpdate. The
+            // rendered result looked right, so the defect hid: everything reading `transform`
+            // during the UPDATE phase (PlayerAnimationDriver's body-relative VelX/VelZ, most of
+            // all) saw the spawn heading instead. Suppressing the write leaves exactly one yaw
+            // writer per composition, which is the property that makes script order irrelevant.
+            if (BodyYawIsLocallyAuthored(_externalInput, _hasReplicatedBodyMotion))
+                transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
             _pitch = Mathf.Clamp(_pitch - look.y, -89f, 89f);
             // v13. On a REMOTE PROXY there is no look device — the relay is disabled, so `look`
             // is zero and `_pitch` would sit at 0 forever, pinning every other player's aim flat
@@ -271,6 +343,80 @@ void Update()
         }
 
         /// <summary>
+        /// THE BODY HALF OF THE SAME SEAM — what a player this peer does not drive is DOING, as
+        /// opposed to where they are looking.
+        ///
+        /// <para><b>The defect it closes.</b> <c>NetworkPlayerOwnership</c> disables the motor on
+        /// a remote proxy, and <c>PlayerAnimationDriver</c> read that dead motor anyway. Every
+        /// other player therefore animated from spawn-time state forever: velocity zero, never
+        /// grounded, never skiing, never jetting — a whole server's worth of players sliding
+        /// around the terrain in an idle pose. The interpolated transform was correct the entire
+        /// time; nothing had ever handed the ANIMATION the same facts.</para>
+        ///
+        /// <para><b>Every value here is already on the wire — no new protocol.</b> Velocity,
+        /// <c>WasGrounded</c>, <c>Skiing</c> and <c>Jetting</c> are fields of
+        /// <c>PlayerMovementState</c>, component 0 of the D-6 avatar baseline, which
+        /// <c>BaselineApplySystem</c> already decodes on every apply to read the position it
+        /// publishes. This is a presentation seam for state the client HAS and was throwing away,
+        /// not a request for more bytes: v13 is untouched and no atom is spent.</para>
+        ///
+        /// <para><b>Why the avatar and not the driver directly.</b> The publisher lives in
+        /// <c>Tarsiege.Networking</c>, which sits ABOVE this assembly on the asmdef ladder — the
+        /// animation driver cannot legally see it. <c>SetReplicatedAimPitch</c> solved the same
+        /// problem the same way, and reusing its shape means one place answers "is this avatar
+        /// driven from the wire?" rather than two that can disagree.</para>
+        ///
+        /// <para><b>Refused for the authority</b>, exactly as the pitch path is: a server applying
+        /// its own validated command holds the truth, and feeding a snapshot built from that
+        /// command back into the avatar that produced it would close a loop. Non-finite samples
+        /// are dropped rather than clamped — a NaN velocity would poison the animator's blend
+        /// parameters for the rest of the session.</para>
+        ///
+        /// <para><b>One frame of presentation lag, stated plainly.</b> The publisher runs in
+        /// LateUpdate and the driver reads in Update, so the animation follows the transform by a
+        /// frame. On a proxy already rendered six ticks behind
+        /// (<c>RemoteSnapshotBuffer.InterpolationDelayTicks</c>) that is not a quantity anyone can
+        /// see, and it buys single-writer ordering, which is.</para>
+        /// </summary>
+        public void SetReplicatedBodyMotion(
+            float headingDegrees,
+            Vector3 velocity,
+            bool grounded,
+            bool skiing,
+            bool jetting)
+        {
+            if (_externalInput) return;
+            if (!IsFinite(headingDegrees) || !IsFinite(velocity.x) ||
+                !IsFinite(velocity.y) || !IsFinite(velocity.z)) return;
+
+            _hasReplicatedBodyMotion = true;
+            _replicatedHeading = Mathf.Repeat(headingDegrees, 360f);
+            _replicatedVelocity = velocity;
+            _replicatedGrounded = grounded;
+            _replicatedSkiing = skiing;
+            _replicatedJetting = jetting;
+        }
+
+        /// <summary>
+        /// Hands the body back to the local look path. Called when the presenter stops — despawn,
+        /// teardown, or a proxy promoted to a locally driven avatar — for the same reason
+        /// <see cref="ClearReplicatedAimPitch"/> exists: left latched, this avatar would refuse
+        /// its own yaw input forever and animate from a dead player's last velocity.
+        /// </summary>
+        public void ClearReplicatedBodyMotion()
+        {
+            _hasReplicatedBodyMotion = false;
+            _replicatedHeading = 0f;
+            _replicatedVelocity = Vector3.zero;
+            _replicatedGrounded = false;
+            _replicatedSkiing = false;
+            _replicatedJetting = false;
+        }
+
+        static bool IsFinite(float value) =>
+            !float.IsNaN(value) && !float.IsInfinity(value);
+
+        /// <summary>
         /// Applies validated input intent supplied by the authoritative networking adapter.
         /// No displacement, velocity, damage, or hit result crosses this boundary.
         /// </summary>
@@ -284,8 +430,19 @@ public void SetExternalInput(
         {
             _externalInput = true;
             // The authority's own command outranks any replicated echo. Clearing rather than
-            // merely out-prioritising it keeps exactly one pitch source live at a time.
+            // merely out-prioritising it keeps exactly one pitch source live at a time — and the
+            // same for the body: an avatar the server is stepping from a validated command is not
+            // a proxy, whatever a snapshot handed it a moment earlier.
+            //
+            // THE BODY DROPS ITS VALUES, NOT JUST ITS FLAG, and the asymmetry with the pitch line
+            // above is deliberate. `AimPitchDegrees` tests `_externalInput` FIRST, so a latched
+            // `_replicatedPitch` is unreachable. The body's accessors are raw
+            // (`ReplicatedSkiing` and friends are the values themselves), so leaving them set
+            // would let this avatar answer "skiing" while `HasReplicatedBodyMotion` — the gate
+            // every consumer checks — says it is not wire-driven at all. Two properties
+            // disagreeing about the same avatar is the trap this whole seam exists to remove.
             _hasReplicatedPitch = false;
+            ClearReplicatedBodyMotion();
             _externalMove = Vector2.ClampMagnitude(move, 1f);
             _externalSpace = space;
             _externalSki = ski;

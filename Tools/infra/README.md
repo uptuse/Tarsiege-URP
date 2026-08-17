@@ -24,12 +24,26 @@ Tools/infra/deploy-live.sh create                      # VM + reserved IP + fire
 # paste the printed IP into live.env: PUBLIC_ADDRESS, and inside REGISTRY_URL
 Tools/infra/deploy-live.sh provision                   # python3, nginx, service user
 Tools/infra/deploy-live.sh push                        # Builds/Linux64 -> /opt/tarsiege
-Tools/infra/deploy-live.sh install                     # units, nginx, logrotate, start
+Tools/infra/deploy-live.sh install                     # units, nginx, logrotate, watchdog
 Tools/infra/deploy-live.sh status                      # systemd + health + UDP probe
+Tools/infra/deploy-live.sh health                      # is it up? 0 = yes, 1 = no + why
 
 Tools/release/package-clients.sh                       # makes the two zips
-Tools/infra/host-downloads.sh push                     # publishes them, prints the URLs
+Tools/infra/host-downloads.sh push                     # -> a bucket, prints the URLs
 ```
+
+`install` also installs `tarsiege-watchdog.timer`: every two minutes it checks that the
+unit is active **and** that UDP 7979 is actually bound, and writes the answer where nginx
+serves it at `http://YOUR.IP:8080/health` — 200 when up, 503 with a reason when not.
+Hand that URL to anyone who asks whether the server is up; it needs no SSH and works from
+a phone. It deliberately **never restarts anything**: `tarsiege.service` latches into
+`failed` after five crashes in five minutes on purpose, and a watchdog that undid that
+would hide the crash instead of reporting it.
+
+`host-downloads.sh push` publishes the ~1 GB client zips to a Cloud Storage bucket
+(`DOWNLOADS_BUCKET`, or derived from `PROJECT_ID`). `--on-server` puts them back on the
+game VM and warns you: 64 people × 1 GB over the same network card the match runs on is
+the loudest thing on that link at the worst possible moment.
 
 Then `update` (new build + restart), `logs`, `delete`. Everything takes `--dry-run`;
 `deploy-live.sh --self-test` and `host-downloads.sh --self-test` run offline fixtures
@@ -67,6 +81,13 @@ public address, and the server refuses to guess for exactly the same reason.
 - Claim a UDP port is open. Nothing came back is not the same as it worked; the probe
   says so, and `status` pairs it with an `ss -ulnp` line from the box, which is the half
   that is conclusive.
+- Call a stale `/health` page a pass. A green light nobody has refreshed since the timer
+  died is the one way a health check lies, so `health` fails on age as well as on status.
+- Restart the game server from the watchdog. The `failed` latch is a decision; erasing it
+  is not this tool's call, and the lint refuses a watchdog script containing
+  `systemctl restart`.
+- Leave unattended-upgrades enabled. `provision` turns it off — a live server must not
+  patch and restart itself mid-match. Patching between sessions stays your job.
 
 ---
 

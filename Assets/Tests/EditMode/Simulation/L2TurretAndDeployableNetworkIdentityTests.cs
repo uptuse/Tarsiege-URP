@@ -36,21 +36,83 @@ namespace Tarsiege.Tests.Lifecycle
         const string DeployableDir = "Assets/Resources/Prefabs/Deployables/";
         const string TurretPath = DeployableDir + "Dep_Turret.prefab";
         const string MinePath = DeployableDir + "Dep_Mine.prefab";
+        const string SatchelPath = DeployableDir + "Dep_Satchel.prefab";
         const uint TurretStableId = 7013U;
         const uint MineStableId = 7014U;
         const string LedgerPath = "Tools/boundary/a2/network-prefabs.tsv";
         const string PrefabListPath = "Assets/DefaultNetworkPrefabs.asset";
 
         /// <summary>
-        /// The deployables that stay OUT of the ledger on purpose. Each still runs its
-        /// whole behaviour on every peer — <c>InventoryStation</c>, <c>PulseSensor</c> and
-        /// the satchel have no authority stand-down — so registering one would replicate
-        /// an object whose gameplay is still simulated four times over.
+        /// Every deployable and the id its row must carry. The base-defense wave registered
+        /// the first two; the deployables-breadth wave registered the rest, so the set is
+        /// now closed — <b>this dictionary and the folder must agree exactly</b>, which is
+        /// what <c>TheLedgerDeclaresEveryDeployableAndNothingElse</c> asserts.
         /// </summary>
-        static readonly string[] DeliberatelyUnledgeredDeployables =
+        static readonly Dictionary<string, uint> LedgeredDeployables =
+            new Dictionary<string, uint>(StringComparer.Ordinal)
+            {
+                { DeployableDir + "Dep_Turret.prefab", 7013U },
+                { DeployableDir + "Dep_Mine.prefab", 7014U },
+                { DeployableDir + "Dep_InvStation.prefab", 7015U },
+                { DeployableDir + "Dep_PulseSensor.prefab", 7016U },
+                { DeployableDir + "Dep_MotionSensor.prefab", 7017U },
+                { DeployableDir + "Dep_Satchel.prefab", 7018U },
+            };
+
+        /// <summary>
+        /// THE OBJECTS THAT STAY OUT, and the exclusion this fixture now pins instead of
+        /// the old four-deployable one. Everything under <c>Prefabs/BaseObjects</c> is
+        /// SCENE-AUTHORED: both peers load it from the scene, so it needs no NGO
+        /// registration and would be a different mechanism if it had one. What those
+        /// objects DO need — health, power and functional state a client can see — is a
+        /// protocol atom and cannot be bought with a row here, so a row appearing on one of
+        /// them is a sign someone reached for the wrong lever.
+        /// </summary>
+        const string BaseObjectDir = "Assets/Resources/Prefabs/BaseObjects/";
+
+        static readonly string[] DeliberatelyUnledgeredSceneAuthored =
         {
-            "Dep_InvStation", "Dep_PulseSensor", "Dep_MotionSensor", "Dep_Satchel"
+            "Generator", "ForceField", "ForceField_Large", "InventoryStation",
+            "PulseSensorMast", "VehicleStation", "BaseTurret"
         };
+
+        /// <summary>
+        /// Every gameplay behaviour that rides a LEDGERED deployable, and the one-word
+        /// answer to "what stops this running four times on four peers".
+        ///
+        /// <para><c>gated</c> means the type stands down on <c>TurretBrain.IsFiringAuthority</c>
+        /// and the source is checked for it below — a claim in a comment is not a gate.
+        /// <c>reads-only</c> means the type mutates NOTHING, so replicating it duplicates no
+        /// simulation; that is the sensors' answer and it is a different answer, not a
+        /// weaker one. <c>inert</c> means the component holds authored data and behaviour
+        /// that is already server-scoped elsewhere.</para>
+        /// </summary>
+        static readonly Dictionary<string, string> DeployableBehaviourStandDown =
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                { "Tarsiege.BaseTurret", "gated" },
+                { "Tarsiege.TurretBrain", "gated" },
+                { "Tarsiege.DeployableMine", "gated" },
+                { "Tarsiege.InventoryStation", "gated" },
+                { "Tarsiege.PulseSensor", "reads-only" },
+                { "Tarsiege.Health", "inert" },
+                { "Tarsiege.TargetableEntity", "inert" },
+                { "Tarsiege.EnergyPool", "inert" },
+                { "Tarsiege.Networking.NetworkEntityPolicyAuthoring", "inert" },
+                // Post-forge the ledgered prefabs carry the NGO identity itself; it holds
+                // no gameplay behaviour to stand down — spawning is the server's act.
+                { "Unity.Netcode.NetworkObject", "inert" },
+            };
+
+        /// <summary>Source files backing the <c>gated</c> verdicts above.</summary>
+        static readonly Dictionary<string, string> GatedBehaviourSources =
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                { "Tarsiege.BaseTurret", "Assets/Scripts/Runtime/AI/TurretBrain.cs" },
+                { "Tarsiege.TurretBrain", "Assets/Scripts/Runtime/AI/TurretBrain.cs" },
+                { "Tarsiege.DeployableMine", "Assets/Scripts/Runtime/Weapons/DeployableMine.cs" },
+                { "Tarsiege.InventoryStation", "Assets/Scripts/Runtime/Base/InventoryStation.cs" },
+            };
 
         readonly List<GameObject> _cleanup = new List<GameObject>();
 
@@ -252,38 +314,140 @@ namespace Tarsiege.Tests.Lifecycle
         // -------------------------------------------------- the deployable ledger half
 
         [Test]
-        public void TheLedgerDeclaresExactlyTheTwoNetworkedDeployables()
+        public void TheLedgerDeclaresEveryDeployableAndNothingElse()
         {
             Dictionary<string, string[]> rows = DeclaredRows();
 
-            Assert.That(rows.ContainsKey(TurretPath), Is.True,
-                "Dep_Turret has no §C11 row; without one NetworkIdentityForge leaves it " +
-                "alone and a placed turret is server-only — shooting everyone, visible to " +
-                "nobody");
-            Assert.That(uint.Parse(rows[TurretPath][1]), Is.EqualTo(TurretStableId));
-            Assert.That(rows.ContainsKey(MinePath), Is.True);
-            Assert.That(uint.Parse(rows[MinePath][1]), Is.EqualTo(MineStableId));
-
-            foreach (string name in DeliberatelyUnledgeredDeployables)
+            foreach (KeyValuePair<string, uint> expected in LedgeredDeployables)
             {
-                string path = DeployableDir + name + ".prefab";
-                Assert.That(AssetDatabase.LoadAssetAtPath<GameObject>(path), Is.Not.Null,
-                    path + " — this fixture pins an EXCLUSION, so the prefab vanishing " +
-                    "silently turns the pin into a tautology");
-                Assert.That(rows.ContainsKey(path), Is.False,
-                    path + " gained a §C11 row. Its behaviour still runs on every peer " +
-                    "with no authority stand-down, so replicating it would simulate the " +
-                    "same deployable once per client.");
+                Assert.That(rows.ContainsKey(expected.Key), Is.True,
+                    expected.Key + " has no §C11 row; without one NetworkIdentityForge " +
+                    "leaves it alone and a placed deployable is server-only — solid, " +
+                    "damaging and lethal there, invisible to every client");
+                Assert.That(uint.Parse(rows[expected.Key][1]), Is.EqualTo(expected.Value));
             }
+
+            // THE FOLDER IS THE OTHER HALF. A new deployable prefab that nobody ledgered is
+            // exactly as bad as a ledger row nobody forged, and only this direction catches
+            // it: the assertions above would pass forever while a seventh deployable sat
+            // server-only.
+            string[] onDisk = Directory.GetFiles(
+                Path.Combine(RepositoryRoot(), DeployableDir), "*.prefab");
+            Assert.That(onDisk.Length, Is.EqualTo(LedgeredDeployables.Count),
+                "Resources/Prefabs/Deployables holds a prefab this fixture does not know " +
+                "about. Every deployable is network-relevant — give it a row and an entry " +
+                "here in the same change, or state why it is the first exception. Found:\n  " +
+                string.Join("\n  ", onDisk));
 
             int deployableRows = 0;
             foreach (KeyValuePair<string, string[]> pair in rows)
                 if (pair.Key.StartsWith(DeployableDir, StringComparison.Ordinal))
                     deployableRows++;
-            Assert.That(deployableRows, Is.EqualTo(2),
+            Assert.That(deployableRows, Is.EqualTo(LedgeredDeployables.Count),
                 "the ledger holds a deployable row this fixture does not know about — an " +
                 "unpinned row is exactly the silent registration D9's inventory pin exists " +
                 "to catch");
+        }
+
+        [Test]
+        public void TheSceneAuthoredBaseObjectsStayOutOfTheLedger()
+        {
+            Dictionary<string, string[]> rows = DeclaredRows();
+
+            foreach (string name in DeliberatelyUnledgeredSceneAuthored)
+            {
+                string path = BaseObjectDir + name + ".prefab";
+                Assert.That(AssetDatabase.LoadAssetAtPath<GameObject>(path), Is.Not.Null,
+                    path + " — this fixture pins an EXCLUSION, so the prefab vanishing " +
+                    "silently turns the pin into a tautology");
+                Assert.That(rows.ContainsKey(path), Is.False,
+                    path + " gained a §C11 row. It is SCENE-AUTHORED: both peers already " +
+                    "load it, so a row buys nothing and an in-scene-placed NetworkObject " +
+                    "is a different NGO mechanism. What it actually needs — health, power " +
+                    "and functional state a client can see — is a protocol atom.");
+            }
+        }
+
+        /// <summary>
+        /// The claim the ledger rows rest on, checked rather than trusted: every gameplay
+        /// behaviour riding a registered deployable has a NAMED reason it does not run four
+        /// times on four peers, and where that reason is "it stands down", the source
+        /// actually contains the stand-down.
+        /// </summary>
+        [Test]
+        public void EveryLedgeredDeployablesBehaviourIsClassifiedAndAnyGateIsReal()
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+
+            foreach (string path in LedgeredDeployables.Keys)
+            {
+                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                Assert.That(prefab, Is.Not.Null, path + " is missing");
+
+                foreach (MonoBehaviour behaviour in
+                         prefab.GetComponentsInChildren<MonoBehaviour>(true))
+                {
+                    if (behaviour == null) continue;
+                    string typeName = behaviour.GetType().FullName;
+                    seen.Add(typeName);
+                    Assert.That(DeployableBehaviourStandDown.ContainsKey(typeName), Is.True,
+                        path + " carries " + typeName + ", which has no recorded answer to " +
+                        "\"what stops this running once per client\". Classify it gated / " +
+                        "reads-only / inert in the same change that puts it on a registered " +
+                        "prefab — an unclassified behaviour on a replicated object is the " +
+                        "defect DeployableMine had before 7014.");
+                }
+            }
+
+            foreach (string typeName in seen)
+            {
+                if (DeployableBehaviourStandDown[typeName] != "gated") continue;
+                string source = Path.Combine(
+                    RepositoryRoot(), GatedBehaviourSources[typeName]);
+                Assert.That(File.Exists(source), Is.True, source + " is missing");
+                Assert.That(
+                    File.ReadAllText(source).Contains("IsFiringAuthority"), Is.True,
+                    typeName + " is recorded as gated and " + GatedBehaviourSources[typeName] +
+                    " no longer mentions the session-authority predicate. A stand-down that " +
+                    "was deleted is worse than one that never existed: the ledger row still " +
+                    "says simulation=ServerOnly.");
+            }
+        }
+
+        /// <summary>
+        /// THE SATCHEL'S OPEN QUESTION, closed as a fixture. The wave asked whether a
+        /// client-initiated satchel deploy reaches the server bound, or falls into
+        /// <c>PackController.Deploy</c>'s unbound local-only <c>Instantiate</c>. The answer
+        /// is structural and this test pins the structure rather than restating it: the
+        /// satchel is spawned by the PACK's protocol id through the same catalog every
+        /// other deployable uses, its prefab id is not a catalog key, and the prefab itself
+        /// carries no behaviour at all — everything a satchel DOES (arming, tracking,
+        /// detonating) lives in <c>PackController</c>, which is only ever bound on the
+        /// server, so there was never anything to stand down.
+        /// </summary>
+        [Test]
+        public void TheSatchelHasNothingToStandDownBecausePackControllerOwnsAllOfIt()
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(SatchelPath);
+            Assert.That(prefab, Is.Not.Null, SatchelPath + " is missing");
+
+            foreach (MonoBehaviour behaviour in
+                     prefab.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (behaviour == null) continue;
+                Assert.That(
+                    DeployableBehaviourStandDown[behaviour.GetType().FullName],
+                    Is.EqualTo("inert"),
+                    SatchelPath + " gained the behaviour " + behaviour.GetType().FullName +
+                    ". The satchel is registered on the strength of having NONE — if it now " +
+                    "runs something per-peer, that thing needs an authority gate before " +
+                    "row 7018 is honest again.");
+            }
+
+            Dictionary<uint, GameObject> catalog = PackDeployableCatalog.Build();
+            Assert.That(catalog.ContainsKey(7018U), Is.False,
+                "7018 is the PREFAB's §C8 identity and must not also key the lifecycle " +
+                "catalog; the satchel is spawned by the pack's protocol id");
         }
 
         [Test]
@@ -291,7 +455,7 @@ namespace Tarsiege.Tests.Lifecycle
         {
             Dictionary<string, string[]> rows = DeclaredRows();
 
-            foreach (string path in new[] { TurretPath, MinePath })
+            foreach (string path in LedgeredDeployables.Keys)
             {
                 var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
                 Assert.That(prefab, Is.Not.Null, path + " is missing");
@@ -327,8 +491,10 @@ namespace Tarsiege.Tests.Lifecycle
             // THE COST, stated rather than hidden: Dep_Turret's yaw and pitch pivots DO
             // move and nothing replicates them, so a remote client sees a turret whose
             // barrel never turns. Adding the traverse is a measured piece with a bandwidth
-            // row, not a free component — bandwidth-budget.tsv 7013 says so too.
-            foreach (string path in new[] { TurretPath, MinePath })
+            // row, not a free component — bandwidth-budget.tsv 7013 says so too. The
+            // breadth wave's four are genuinely static after placement — a pad, two masts
+            // and a charge — so for them the claim holds with no asterisk at all.
+            foreach (string path in LedgeredDeployables.Keys)
             {
                 var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
                 Assert.That(prefab, Is.Not.Null);
@@ -347,7 +513,7 @@ namespace Tarsiege.Tests.Lifecycle
             var list = AssetDatabase.LoadAssetAtPath<NetworkPrefabsList>(PrefabListPath);
             Assert.That(list, Is.Not.Null, PrefabListPath + " is missing");
 
-            foreach (string path in new[] { TurretPath, MinePath })
+            foreach (string path in LedgeredDeployables.Keys)
             {
                 var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
                 Assert.That(list.Contains(prefab), Is.True,

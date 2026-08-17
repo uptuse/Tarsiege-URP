@@ -115,6 +115,12 @@ namespace Tarsiege
         void OnPowerChanged(Team team, bool powered)
         {
             if (team != Team.Beta || powered || _raidAwardedThisSession) return;
+            // T1.7, same rule as IsPlayerKill and for the same reason: this is the one
+            // event-driven award that names no actor, so an unattended bot match — or a
+            // dedicated server, where every generator falls to somebody — would have banked
+            // 150 XP into the profile of whoever owns the machine. A raid nobody was present
+            // for is not a raid this profile did.
+            if (LocalPlayerContext.Avatar == null) return;
             _raidAwardedThisSession = true;
             AwardXp(150, "Beta base raided");
         }

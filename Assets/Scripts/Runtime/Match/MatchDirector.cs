@@ -27,6 +27,13 @@ namespace Tarsiege
         [Tooltip("XP for winning the match.")]
         public int winXp = 500;
 
+        [Tooltip("Play matches back-to-back when nobody in this process is watching " +
+                 "(dedicated server, soak, unattended bot run).")]
+        public bool loopUnattendedMatches = true;
+
+        [Tooltip("Seconds between an unattended match ending and the next one starting.")]
+        public float intermissionSeconds = 15f;
+
         /// <summary>
         /// Root of every per-match deterministic stream (§C7). §C8 wants this frozen into
         /// an immutable per-match <c>SimulationConfig</c> alongside the rest of the
@@ -42,6 +49,15 @@ namespace Tarsiege
         bool _started;
         ulong _seedBase = DefaultSeedBase;
         int _matchOrdinal;
+
+        /// <summary>
+        /// Seconds left in the unattended intermission, or a negative value when none is
+        /// running. Counted down from the SAME <c>deltaTime</c> that advances the match clock,
+        /// deliberately: a second clock read here would be a second §C9 SIM001 finding in a
+        /// simulation-classified file, and the intermission has no business running on a
+        /// different timebase from the match it sits between.
+        /// </summary>
+        float _intermissionRemaining = -1f;
 
         /// <summary>
         /// The seed the current match's deterministic streams hang off. Derived from the
@@ -64,6 +80,23 @@ namespace Tarsiege
         /// <summary>The team the local UI is reporting for.</summary>
         public Team ViewTeam =>
             LocalPlayerContext.Avatar != null ? LocalPlayerContext.Avatar.team : Team.Alpha;
+
+        /// <summary>
+        /// THE NON-HUMAN RUN POLICY (BOT_PLAN.md T1.7).
+        ///
+        /// <para><see cref="ViewTeam"/> falls back to Alpha when nothing is bound, because a
+        /// HUD needs an answer. Progression does not: an unattended bot match, a load-driver
+        /// fleet or a soak would otherwise credit Alpha's captures and Alpha's win to whichever
+        /// human last played on this machine, and <c>ProfileStore.Save</c> would write it to
+        /// disk. So every profile-writing path asks this first, and "there is no local human"
+        /// is answered by the binding, never by the fallback.</para>
+        ///
+        /// <para>Deliberately <c>LocalPlayerContext</c> rather than <c>TeamRoster.HasHuman</c>:
+        /// the question is not "is a human in this match" but "is a human at THIS process's
+        /// keyboard, so that this process's profile is theirs". A dedicated server hosting
+        /// sixteen humans still has no profile to write.</para>
+        /// </summary>
+        public static bool HasLocalHuman => LocalPlayerContext.Avatar != null;
 
         public RaidStage ViewStage => _core.StageFor(ViewTeam);
 
@@ -108,15 +141,30 @@ namespace Tarsiege
 
         void Update()
         {
-            if (MatchAuthority.IsAuthority)
-            {
-                MatchState before = _core.State;
-                _core.Tick(Time.deltaTime);
-                if (before == MatchState.Active && _core.State == MatchState.Ended)
-                    OnMatchEnded();
-            }
-
+            TickAuthority(Time.deltaTime);
             PublishStageChanges();
+        }
+
+        /// <summary>
+        /// The authoritative half of a frame, taking <paramref name="deltaTime"/> as an
+        /// argument rather than reading the clock.
+        ///
+        /// <para>Split out of <c>Update</c> for two reasons, both real. It is the only clock
+        /// read in this file, so keeping it to one call site keeps the §C9 SIM001 count where
+        /// the ratchet recorded it. And a match lifecycle that only advances when Unity calls
+        /// <c>Update</c> is a lifecycle no EditMode test can drive — which is exactly why "a
+        /// dedicated server plays one match and then idles forever" was never caught.</para>
+        /// </summary>
+        internal void TickAuthority(float deltaTime)
+        {
+            if (!MatchAuthority.IsAuthority) return;
+
+            MatchState before = _core.State;
+            _core.Tick(deltaTime);
+            if (before == MatchState.Active && _core.State == MatchState.Ended)
+                OnMatchEnded();
+
+            TickIntermission(deltaTime);
         }
 
         // ------------------------------------------------------------------ control
@@ -125,6 +173,12 @@ namespace Tarsiege
         public void StartMatch(MatchRules rules)
         {
             if (!MatchAuthority.IsAuthority) return;
+
+            // Whoever started this match owns it now — a pending intermission is stale the
+            // moment anything else starts one, and leaving it armed would restart the match a
+            // few seconds after a human pressed Restart.
+            _intermissionRemaining = -1f;
+
             ClearBait();
             AccoladeSession.Clear();
             _core.Restart(rules);
@@ -179,6 +233,11 @@ namespace Tarsiege
             ClearBait();
             ReturnAllFlags();
             BaseAlarmSystem.Instance?.SetLatched(false);
+
+            // Abandon is terminal by intent — the front-door exit, and the path E8's overrun
+            // ladder aborts through (TryAbort). Neither wants a new match fifteen seconds
+            // later; a server that aborted itself for overruns must stay down, not loop.
+            _intermissionRemaining = -1f;
         }
 
 public bool TryAbort(
@@ -196,6 +255,11 @@ public bool TryAbort(
 
             if (wasActive)
                 AbandonMatch();
+
+            // Unconditional, because an abort can arrive while a match is already over and an
+            // intermission is counting down — E8's ladder aborts a server that is failing, and
+            // a failing server must not schedule itself another match.
+            _intermissionRemaining = -1f;
 
             bool ended = _core == null || _core.State != MatchState.Active;
             receipt = new MatchAbortReceipt(
@@ -276,7 +340,10 @@ public bool TryAbort(
 
             GameEvents.RaiseFlagStateChanged(flag.team, FlagCarryState.AtStand);
             GameEvents.Notify(scorer + " captured the " + flag.team + " flag");
-            if (scorer == ViewTeam) ProgressionHooks.Award(captureXp, "Flag captured");
+            // HasLocalHuman first: with nothing bound, ViewTeam falls back to Alpha, so an
+            // unattended bot match would award every Alpha capture to the human profile.
+            if (HasLocalHuman && scorer == ViewTeam)
+                ProgressionHooks.Award(captureXp, "Flag captured");
 
             if (_core.State == MatchState.Ended) OnMatchEnded();
             return true;
@@ -335,9 +402,105 @@ public bool TryAbort(
         // GameEvents subscription in a simulation-classified file (SIM004: "raise it on the
         // world instead").
 
-        void OnPlayerSpawned(GameObject player)
+        /// <summary>
+        /// The LOCAL player's avatar appeared. Kept because it is the offline path's trigger,
+        /// but it is no longer the only one — see <see cref="NotifyParticipantAdmitted"/>.
+        /// </summary>
+        void OnPlayerSpawned(GameObject player) => TryAutoStart();
+
+        /// <summary>
+        /// A participant — human or bot — was admitted to <see cref="TeamRoster"/>.
+        ///
+        /// <para>THIS IS THE ZERO-HUMAN MATCH START (BOT_PLAN.md T1.6). Auto-start used to hang
+        /// off <c>GameEvents.PlayerSpawned</c> alone, which is raised only by the avatar's own
+        /// owner (<c>NetworkPlayerOwnership</c> raises it inside <c>if (ownsPresentation)</c>,
+        /// and <c>RespawnManager</c> raises it for the offline local player). A dedicated server
+        /// owns no presentation and has no local player, so nothing raised it, so a server whose
+        /// clients are all bots or load drivers sat in Briefing forever with a full lobby — the
+        /// clock never started, the flag stands never armed, and the run produced no match.</para>
+        ///
+        /// <para>Roster admission is the correct trigger because it is the one event every
+        /// participant path passes through, and it happens on the authority before activation.
+        /// Gating is unchanged: authority only, once only, and only when <c>autoStart</c> is
+        /// set — a match started by the rules editor or by a lobby is still the caller's.</para>
+        /// </summary>
+        public void NotifyParticipantAdmitted() => TryAutoStart();
+
+        void TryAutoStart()
         {
-            if (!MatchAuthority.IsAuthority || _started || !autoStart) return;
+            if (!MatchAuthority.IsAuthority || !autoStart) return;
+
+            // The intermission owns the next start. A player arriving eight seconds into a
+            // fifteen-second break must not cut it short — that would restart the world under
+            // the feet of everyone already waiting.
+            if (IntermissionPending) return;
+
+            // ONCE PER MATCH, NOT ONCE PER SESSION. `_started` used to latch for the life of
+            // the process, which was invisible while the only trigger was the local player's
+            // first spawn. It is not invisible on a server that finishes a match, empties out,
+            // and then has to greet the next arrival with a match rather than a lobby that
+            // never ends.
+            if (_started && _core.State != MatchState.Ended) return;
+
+            StartMatch(SettingsStore.Current.ToMatchRules());
+        }
+
+        /// <summary>True while the unattended loop is counting down to the next match.</summary>
+        public bool IntermissionPending => _intermissionRemaining >= 0f;
+
+        /// <summary>Seconds until the next unattended match, or −1 when none is scheduled.</summary>
+        public float IntermissionRemaining => _intermissionRemaining;
+
+        /// <summary>
+        /// THE UNATTENDED MATCH LOOP (adversarial review F4).
+        ///
+        /// <para>Nothing authoritative ever started a second match. Every
+        /// <c>StartMatch</c>/<c>RestartMatch</c> caller was a human surface — <c>MenuScreen</c>,
+        /// <c>PauseScreen</c>, the playtest bridge — and none of them exists in a headless
+        /// server build. So a dedicated server played exactly one match, reached its cap
+        /// target, and then idled forever with a full lobby and a dead clock: a soak, a scale
+        /// capture or a fleet run measured whatever happened in the first few minutes and then
+        /// measured nothing at all.</para>
+        ///
+        /// <para><b>Why it is gated on there being no local human, not on being networked.</b>
+        /// When somebody is watching, the results screen is theirs and the decision to play
+        /// again is theirs — auto-restarting the world under an open results screen would be a
+        /// regression, and a listen host is a human's session. "No local binding" is exactly
+        /// the population that has nobody to ask.</para>
+        ///
+        /// <para><b>Why an empty roster schedules nothing.</b> A server with no participants
+        /// looping matches forever burns a machine to simulate nobody. It waits instead, and
+        /// the next admission starts a match through <see cref="TryAutoStart"/> — which is why
+        /// that latch had to become per-match.</para>
+        /// </summary>
+        void ScheduleNextMatch()
+        {
+            _intermissionRemaining = -1f;
+
+            if (!MatchAuthority.IsAuthority || !loopUnattendedMatches) return;
+            if (HasLocalHuman) return;
+            if (TeamRoster.Count == 0) return;
+
+            // Never zero: a same-frame restart would re-enter StartMatch from inside
+            // OnMatchEnded's own call stack.
+            _intermissionRemaining = Mathf.Max(0.01f, intermissionSeconds);
+        }
+
+        void TickIntermission(float deltaTime)
+        {
+            if (_intermissionRemaining < 0f) return;
+
+            _intermissionRemaining -= deltaTime;
+            if (_intermissionRemaining > 0f) return;
+
+            _intermissionRemaining = -1f;
+
+            // Re-checked at the moment of firing rather than trusted from when it was
+            // scheduled: fifteen seconds is long enough for every participant to leave, or for
+            // a human to bind, and starting a match for nobody is the thing this loop exists
+            // to avoid doing forever.
+            if (HasLocalHuman || TeamRoster.Count == 0) return;
+
             StartMatch(SettingsStore.Current.ToMatchRules());
         }
 
@@ -349,11 +512,16 @@ public bool TryAbort(
             BaseAlarmSystem.Instance?.SetLatched(false);
             RecordPersonalBest();
 
-            bool won = (_core.Outcome == MatchOutcome.AlphaWin && ViewTeam == Team.Alpha) ||
-                       (_core.Outcome == MatchOutcome.BetaWin && ViewTeam == Team.Beta);
+            bool won = HasLocalHuman &&
+                       ((_core.Outcome == MatchOutcome.AlphaWin && ViewTeam == Team.Alpha) ||
+                        (_core.Outcome == MatchOutcome.BetaWin && ViewTeam == Team.Beta));
             if (won) ProgressionHooks.Award(winXp, "Match won");
 
             GameEvents.RaiseMatchEnded(_core.Outcome);
+
+            // Last, so the results beat, the XP and the event have all happened against the
+            // match that just finished before anything schedules the next one.
+            ScheduleNextMatch();
 
             // Offline, the results screen gives the moment a beat (brief slow motion
             // under the sting and HUD banner) before opening. Presentation owns that
@@ -372,6 +540,10 @@ public bool TryAbort(
         /// </summary>
         void RecordPersonalBest()
         {
+            // T1.7: an unattended run has no human whose best this could be. Without this an
+            // offline bot-only soak would write raidsCompleted and bestRaidSeconds into the
+            // profile of whoever owns the machine.
+            if (!HasLocalHuman) return;
             if (MatchAuthority.IsNetworked) return;
             if (_core.Outcome == MatchOutcome.Draw) return;
 

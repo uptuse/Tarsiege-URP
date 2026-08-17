@@ -39,7 +39,10 @@ namespace Tarsiege
         TextField _addressField;
         TextField _portField;
         Label _statusLabel;
-        Label _errorLabel;
+        VisualElement _errorBox;
+        Label _errorHeadline;
+        Label _errorRemedy;
+        Label _errorToken;
         Button _hostButton;
         Button _joinButton;
         Button _leaveButton;
@@ -193,12 +196,46 @@ namespace Tarsiege
 
             string error = SessionControl.LastError;
             bool showError = !supported || (IsFailure(status) && !string.IsNullOrEmpty(error));
-            _errorLabel.text = showError ? error : "";
-            _errorLabel.style.display = showError ? DisplayStyle.Flex : DisplayStyle.None;
+            ShowError(showError, error);
 
             _hostButton?.SetEnabled(supported && !busy && !live);
             _joinButton?.SetEnabled(supported && !busy && !live);
             _leaveButton?.SetEnabled(supported && (live || status == SessionStatus.Failed));
+        }
+
+        /// <summary>
+        /// The refusal, in three lines: what happened, what to do about it, and the
+        /// raw reason code in small print so a host can be shown it.
+        ///
+        /// <para>The raw token is kept on screen deliberately. It is what the server
+        /// wrote, what the trace recorded and what the runbook's troubleshooting table
+        /// is indexed by, so hiding it would cost the operator the one string that
+        /// makes a support conversation short.</para>
+        /// </summary>
+        void ShowError(bool show, string rawError)
+        {
+            if (_errorBox == null) return;
+
+            _errorBox.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!show)
+            {
+                _errorHeadline.text = "";
+                _errorRemedy.text = "";
+                _errorToken.text = "";
+                return;
+            }
+
+            SessionRefusalText.Refusal refusal = SessionRefusalText.Describe(rawError);
+
+            _errorHeadline.text = refusal.Headline;
+
+            _errorRemedy.text = refusal.Remedy;
+            _errorRemedy.style.display =
+                refusal.Remedy.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+
+            _errorToken.text = refusal.HasToken ? "reason code: " + refusal.Token : "";
+            _errorToken.style.display =
+                refusal.HasToken ? DisplayStyle.Flex : DisplayStyle.None;
         }
 
         void BuildUi()
@@ -229,10 +266,33 @@ namespace Tarsiege
             _statusLabel.style.marginBottom = 4f;
             panel.Add(_statusLabel);
 
-            _errorLabel = Styles.Label("", 11, Styles.Danger);
-            _errorLabel.style.whiteSpace = WhiteSpace.Normal;
-            _errorLabel.style.marginBottom = 8f;
-            panel.Add(_errorLabel);
+            // A refusal is the one thing on this screen a player has to READ, so it is
+            // the one thing that gets panel chrome and body-copy sizes. It used to be
+            // an 11px line of raw machine token (PLAN_PRESSURE_TEST F9).
+            _errorBox = Styles.Column();
+            Styles.Border(_errorBox, 1f, Styles.Danger, 3f);
+            Styles.Pad(_errorBox, 8f);
+            _errorBox.style.backgroundColor = new Color(0f, 0f, 0f, 0.35f);
+            _errorBox.style.marginBottom = 8f;
+            _errorBox.style.display = DisplayStyle.None;
+
+            _errorHeadline = Styles.Label("", 14, Styles.Danger, true);
+            _errorHeadline.style.whiteSpace = WhiteSpace.Normal;
+            _errorBox.Add(_errorHeadline);
+
+            _errorRemedy = Styles.Label("", 13, Styles.Text);
+            _errorRemedy.style.whiteSpace = WhiteSpace.Normal;
+            _errorRemedy.style.marginTop = 4f;
+            _errorBox.Add(_errorRemedy);
+
+            // Small print, and deliberately still present: this is the string the
+            // server wrote, the trace recorded, and the ops runbook is indexed by.
+            _errorToken = Styles.Label("", 10, Styles.TextDim);
+            _errorToken.style.whiteSpace = WhiteSpace.Normal;
+            _errorToken.style.marginTop = 6f;
+            _errorBox.Add(_errorToken);
+
+            panel.Add(_errorBox);
 
             BuildEndpointRow(panel);
             BuildActionRow(panel);

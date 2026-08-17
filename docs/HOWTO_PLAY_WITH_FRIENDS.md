@@ -14,6 +14,9 @@ Whoever is running the server will send you a link to one of two files:
 - **Tarsiege-Mac.zip** — for a Mac
 - **Tarsiege-Windows.zip** — for a Windows PC
 
+They're about a gigabyte each, so start the download before you need it — not five
+minutes before everyone's meant to be playing.
+
 Get the one for your computer. Unzip it wherever you like — Desktop is fine. Inside
 you'll find the game and a small text file called `BUILD_INFO.txt`; ignore that for now,
 it's only useful if something goes wrong later.
@@ -79,12 +82,19 @@ That's it. You're in.
 
 Work down this list in order. The first three cover almost everything.
 
+**The game tells you why it was refused — read the red box.** When a JOIN is turned away,
+the multiplayer screen shows what happened in plain English and what to do about it. Under
+that, in small grey text, is a *reason code* like `content_hash_mismatch`. You don't need
+to understand it; if the plain English didn't help, send that code to whoever runs the
+server and they will know exactly what happened.
+
 **"It just sits there" / nothing happens when you press JOIN.**
-Nine times out of ten the server isn't running yet. Ask the person hosting to check.
+Nine times out of ten the server isn't running yet. Ask the person hosting to check —
+they may have a status link (something ending in `/health`) that answers in one tap.
 The game doesn't find servers by itself and there's no matchmaking — if the address is
 wrong or the server is off, JOIN has nothing to talk to.
 
-**You get refused and it mentions a version or a mismatch.**
+**"Your game doesn't match this server" / anything mentioning a version or a mismatch.**
 Your copy of the game and theirs are different builds. This is deliberate: the server
 turns away anyone whose game doesn't exactly match, because letting you in would break
 the match for everybody in a way nobody could work out afterwards.
@@ -95,11 +105,17 @@ the old copy so you don't open it by mistake.
 To check what you have, open `BUILD_INFO.txt` from your unzipped folder and compare the
 `commit` line with your friend's. If they don't match, that's your answer.
 
-Three ways this gets worded, all meaning the same thing to you:
+Three reason codes mean this, all with the same fix:
 
-- *protocol version mismatch* — the two games disagree about the rules
-- *content hash mismatch* — same rules, different game content
-- *approval payload malformed* — your game sent something the server couldn't read
+- `protocol_version_mismatch` — the two games disagree about the rules
+- `content_hash_mismatch` — same rules, different game content
+- `approval_payload_malformed` — your game sent something the server couldn't read
+  (usually a half-unzipped copy — delete the folder and unzip it again)
+
+**"The server is busy admitting players" / "isn't taking new players right now".**
+Nothing is wrong with your download. The server is either letting a crowd in at once or
+briefly overloaded. Wait a few seconds and press JOIN again; the second try usually works.
+The codes for these are `late_join_not_ready` and `server_overrun_refused_admission`.
 
 **It worked yesterday and today it doesn't.**
 Either the server moved (home internet addresses change every few days — ask for the

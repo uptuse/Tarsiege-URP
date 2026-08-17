@@ -189,5 +189,80 @@ namespace Tarsiege.Tests.Networking
             Assert.That(buffer.TryInsert(looking).Code,
                 Is.EqualTo(SimDiagnosticCode.BaselineInvalid));
         }
+
+        /// <summary>
+        /// THE LOCOMOTION RIDE-ALONG. Velocity and the three movement flags travel in this buffer
+        /// rather than beside it, for the reason pitch does: they are produced by the same tick and
+        /// consumed by the same interpolator, and an animation fed from the newest sample while the
+        /// body renders six ticks behind would lead its own legs by 100 ms.
+        ///
+        /// <para>Velocity is a continuous quantity and LERPS. The flags do not: a boolean has no
+        /// midpoint, and half of "skiing" is a state the authority never occupied — so they are
+        /// taken from the sample that OPENS the interval, which is the state that held until the
+        /// next one arrived.</para>
+        /// </summary>
+        [Test]
+        public void VelocityInterpolatesAndLocomotionFlagsStepFromTheOpeningSample()
+        {
+            var buffer = new RemoteSnapshotBuffer(4);
+            buffer.TryInsert(new RemoteTransformSample(
+                94, new SimVec3(0, 0, 0), 0f, 0f,
+                new SimVec3(10f, 0f, 0f), grounded: true, skiing: true, jetting: false));
+            buffer.TryInsert(new RemoteTransformSample(
+                96, new SimVec3(10, 0, 0), 0f, 0f,
+                new SimVec3(30f, -8f, 0f), grounded: false, skiing: false, jetting: true));
+
+            // target = 101 - 6 = 95, the midpoint of the pair.
+            Assert.That(buffer.TrySample(101, out RemoteSnapshotSampleResult mid), Is.True);
+            Assert.That(mid.Velocity.X, Is.EqualTo(20f).Within(0.0001f));
+            Assert.That(mid.Velocity.Y, Is.EqualTo(-4f).Within(0.0001f));
+            Assert.That(mid.Grounded, Is.True, "the interval opened grounded");
+            Assert.That(mid.Skiing, Is.True);
+            Assert.That(mid.Jetting, Is.False);
+
+            Assert.That(buffer.TrySample(120, out RemoteSnapshotSampleResult past), Is.True);
+            Assert.That(past.ClampedToNewest, Is.True);
+            Assert.That(past.Velocity.X, Is.EqualTo(30f).Within(0.0001f),
+                "past the newest sample the buffer holds, it never extrapolates");
+            Assert.That(past.Jetting, Is.True);
+        }
+
+        /// <summary>
+        /// A non-finite VELOCITY is refused at the same door as a non-finite position: it reaches
+        /// an Animator blend parameter, and a NaN there corrupts the pose for the session.
+        /// </summary>
+        [Test]
+        public void ANonFiniteVelocityIsRejected()
+        {
+            var buffer = new RemoteSnapshotBuffer(4);
+            RemoteSnapshotInsertResult result = buffer.TryInsert(new RemoteTransformSample(
+                1, new SimVec3(0, 0, 0), 0f, 0f,
+                new SimVec3(float.NaN, 0f, 0f)));
+
+            Assert.That(result.Accepted, Is.False);
+            Assert.That(result.Code, Is.EqualTo(SimDiagnosticCode.BaselineInvalid));
+            Assert.That(buffer.Count, Is.EqualTo(0));
+        }
+
+        /// <summary>
+        /// Same-tick samples that differ only in locomotion are a CONFLICT, not a duplicate — the
+        /// twin of <see cref="PitchParticipatesInSampleIdentity"/>. Leaving them out of equality
+        /// would let a stale animation state be swallowed as "already have it".
+        /// </summary>
+        [Test]
+        public void LocomotionParticipatesInSampleIdentity()
+        {
+            var buffer = new RemoteSnapshotBuffer(4);
+            var running = new RemoteTransformSample(
+                50, new SimVec3(1, 2, 3), 90f, 0f, new SimVec3(5f, 0f, 0f), grounded: true);
+            Assert.That(buffer.TryInsert(running).Published, Is.True);
+            Assert.That(buffer.TryInsert(running).Idempotent, Is.True);
+
+            var skiing = new RemoteTransformSample(
+                50, new SimVec3(1, 2, 3), 90f, 0f, new SimVec3(5f, 0f, 0f),
+                grounded: true, skiing: true);
+            Assert.That(buffer.TryInsert(skiing).Code,
+                Is.EqualTo(SimDiagnosticCode.BaselineInvalid));
+        }
     }
 }

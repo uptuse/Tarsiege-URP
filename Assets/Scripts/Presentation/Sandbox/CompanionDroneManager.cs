@@ -47,8 +47,7 @@ namespace Tarsiege
             // Rebind after a player respawn so the drone follows the new avatar.
             if (_drone != null && _drone.Owner == null)
             {
-                var current = RegistryOf<PlayerAvatar>.Items.Count > 0
-                    ? RegistryOf<PlayerAvatar>.Items[0] : null;
+                var current = LocalPlayerContext.Avatar;
                 if (current != null)
                     _drone.Initialize(current, FindAnyObjectByType<PingSystem>());
             }
@@ -85,8 +84,7 @@ namespace Tarsiege
                 return;
             }
 
-            var avatar = RegistryOf<PlayerAvatar>.Items.Count > 0
-                ? RegistryOf<PlayerAvatar>.Items[0] : null;
+            var avatar = LocalPlayerContext.Avatar;
             if (avatar == null || avatar.InVehicle) return;
 
             Vector3 spawn = avatar.transform.position +

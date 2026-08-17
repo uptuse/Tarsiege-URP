@@ -207,6 +207,44 @@ def ensure_preregistration(explicit: Path | None, out_dir: Path) -> Path:
     return placeholder
 
 
+
+
+# --------------------------------------------------------------------------
+# Play-level predicates (pressure-test F1/F2): a rung where clients CONNECT
+# but never SPAWN, or where the command stream collapses, must not pass.
+# The 29/64-spawned "PASS" of 2026-08-17 is why these exist.
+# --------------------------------------------------------------------------
+
+def summarize_play_level(run_dir: Path, client_count: int) -> dict[str, Any]:
+    server_trace = run_dir / "server.ndjson"
+    spawned = 0
+    accepted = 0
+    rejected = 0
+    if server_trace.is_file():
+        with server_trace.open(encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if '"ev":"player_spawned"' in line:
+                    spawned += 1
+                elif '"ev":"command_accepted"' in line:
+                    accepted += 1
+                elif '"ev":"command_rejected"' in line or '"ev":"command_future"' in line                         or '"ev":"command_stale"' in line:
+                    rejected += 1
+    total = accepted + rejected
+    acceptance = (accepted / total) if total else None
+    all_spawned = spawned >= client_count
+    # Acceptance below half is unambiguous collapse; None (no commands seen in the
+    # server trace at all) is treated as unknown, reported but not failed, because
+    # older builds may not emit per-command accept events.
+    acceptance_ok = acceptance is None or acceptance >= 0.5
+    return {
+        "players_spawned": spawned,
+        "all_players_spawned": all_spawned,
+        "command_acceptance": round(acceptance, 4) if acceptance is not None else None,
+        "command_acceptance_ok": acceptance_ok,
+        "play_level_ok": all_spawned and acceptance_ok,
+    }
+
+
 # --------------------------------------------------------------------------
 # native-evidence.json summarization (pure; the exact shape self-test checks)
 # --------------------------------------------------------------------------
@@ -265,6 +303,14 @@ def real_executor(argv: list[str], run_dir: Path) -> dict[str, Any]:
         evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
         result["native_evidence_path"] = str(evidence_path)
         result.update(summarize_native_evidence(evidence))
+        client_count = max(0, len(evidence.get("processes", [])) - 1)
+        result.update(summarize_play_level(run_dir, client_count))
+        if result.get("verdict") == "pass" and not result.get("play_level_ok", True):
+            result["verdict"] = "fail"
+            result["reason"] = (
+                "play-level predicates failed: "
+                f"spawned {result.get('players_spawned')}/{client_count}, "
+                f"command acceptance {result.get('command_acceptance')}")
     else:
         result["verdict"] = "fail"
         result["reason"] = "native-evidence.json was not produced"

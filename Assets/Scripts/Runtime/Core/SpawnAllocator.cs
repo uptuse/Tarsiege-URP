@@ -19,7 +19,41 @@ namespace Tarsiege
         /// <summary>Nothing was empty. Accepted anyway — a body overlap beats not spawning.</summary>
         Occupied,
         /// <summary>The team has no spawn markers at all. Position is the documented default.</summary>
-        Fallback
+        Fallback,
+        /// <summary>
+        /// The team HAS markers and every one of them is blocked by a body, and the caller
+        /// asked to be refused rather than interpenetrated
+        /// (<see cref="SpawnExhaustionPolicy.Refuse"/>).
+        ///
+        /// <para>Distinct from <see cref="Occupied"/> on purpose: Occupied is "we spawned you
+        /// into someone", Exhausted is "we did not spawn you". Distinct from
+        /// <see cref="Fallback"/> too — Fallback is a content bug (a team with no markers),
+        /// Exhausted is a capacity fact about a base that is currently full.</para>
+        /// </summary>
+        Exhausted
+    }
+
+    /// <summary>
+    /// What the allocator does when a team's markers are all blocked.
+    ///
+    /// <para>The shipped behaviour is <see cref="PlaceAnyway"/> and it stays the default,
+    /// because for a living player refusing to spawn is worse than a body overlap: an overlap
+    /// resolves itself in a frame, a refusal is a player who is simply not in the match. What
+    /// was missing was the *choice* — the ceiling audit's finding was that exhaustion had no
+    /// name and no caller could ever see it, so a base authored with four markers and filling
+    /// with sixteen bodies degraded silently.</para>
+    ///
+    /// <para><see cref="Refuse"/> exists for the callers for whom the trade runs the other way:
+    /// a bot director that can simply try again next tick, a scenario fixture that must not
+    /// silently under-provision, and any capacity gate that wants "this base is full" to be a
+    /// fact rather than a guess.</para>
+    /// </summary>
+    public enum SpawnExhaustionPolicy
+    {
+        /// <summary>Serve the request anyway, reporting <see cref="SpawnQuality.Occupied"/>.</summary>
+        PlaceAnyway,
+        /// <summary>Refuse, reporting <see cref="SpawnQuality.Exhausted"/>.</summary>
+        Refuse
     }
 
     /// <summary>Where a spawn actually put the body, and how happy the allocator was about it.</summary>
@@ -142,6 +176,14 @@ namespace Tarsiege
             set => _probe = value;
         }
 
+        /// <summary>
+        /// What <see cref="TryAllocate"/> does when every marker a team owns is blocked.
+        /// SimConfig (§C6) — frozen for the match, never varied per request, so two peers
+        /// replaying the same match make the same refusals.
+        /// </summary>
+        public static SpawnExhaustionPolicy ExhaustionPolicy { get; set; } =
+            SpawnExhaustionPolicy.PlaceAnyway;
+
         // --- SimState (§C6): advances the RNG key, so replay must restore it.
         static readonly int[] RequestCount = new int[TeamSlots];
 
@@ -162,6 +204,7 @@ namespace Tarsiege
         {
             _probe = null;
             MatchSeed = 0UL;
+            ExhaustionPolicy = SpawnExhaustionPolicy.PlaceAnyway;
             System.Array.Clear(RequestCount, 0, RequestCount.Length);
             Reservations.Clear();
             Candidates.Clear();
@@ -227,8 +270,26 @@ namespace Tarsiege
             }
             if (chosen == null)
             {
-                // Everything is occupied. Spawning into a body is recoverable; refusing to
-                // spawn is not.
+                // EXHAUSTION — every marker this team owns is blocked by a body.
+                //
+                // Named rather than absorbed. The default is still "spawn anyway": for a
+                // living player, an overlap resolves itself in a frame and a refusal does not.
+                // But a caller that can retry, or that needs capacity to be a fact, can ask to
+                // be refused instead — and then it is told so, rather than handed an
+                // interpenetrating placement it cannot distinguish from a good one.
+                if (ExhaustionPolicy == SpawnExhaustionPolicy.Refuse)
+                {
+                    // No reservation and NO ordinal consumed, for the same reason the
+                    // no-markers path consumes none: the counter keys the RNG, so a refusal
+                    // that advanced it would make two machines with different occupancy
+                    // diverge for the rest of the match. The marker is still reported so the
+                    // caller can say WHERE it would have gone.
+                    placement = new SpawnPlacement(
+                        Candidates[0].StandPosition, Candidates[0].StandRotation,
+                        Candidates[0], SpawnQuality.Exhausted);
+                    return false;
+                }
+
                 chosen = Candidates[0];
                 quality = SpawnQuality.Occupied;
             }
@@ -238,6 +299,30 @@ namespace Tarsiege
 
             placement = new SpawnPlacement(
                 chosen.StandPosition, chosen.StandRotation, chosen, quality);
+            return true;
+        }
+
+        /// <summary>
+        /// Would a request for this team right now find every marker blocked?
+        ///
+        /// <para>A pure query: it draws no randomness, consumes no request ordinal, takes no
+        /// reservation and needs no clock, so a capacity gate can ask it every tick without
+        /// perturbing the replayable sequence. That is exactly why it ignores reservations —
+        /// the allocator's third rung ignores them too, so "no candidate is body-clear" is the
+        /// precise condition under which selection falls through to the exhaustion rung.</para>
+        ///
+        /// <para>False for a team with no markers at all: that is
+        /// <see cref="SpawnQuality.Fallback"/>, a content bug, and conflating the two would
+        /// report a missing base as a full one.</para>
+        /// </summary>
+        public static bool IsExhausted(Team team)
+        {
+            GatherCandidates(team);
+            if (Candidates.Count == 0) return false;
+
+            var probe = Probe;
+            for (int i = 0; i < Candidates.Count; i++)
+                if (probe.IsBodyClear(Candidates[i].StandPosition)) return false;
             return true;
         }
 

@@ -42,6 +42,7 @@ namespace Tarsiege.Tests
             RegistryOf<SpawnPoint>.Items.Clear();
             _probe = new FakeProbe();
             SpawnAllocator.Probe = _probe;
+            SpawnAllocator.ExhaustionPolicy = SpawnExhaustionPolicy.PlaceAnyway;
             SpawnAllocator.Reset(0UL);
         }
 
@@ -53,6 +54,7 @@ namespace Tarsiege.Tests
             _created.Clear();
             RegistryOf<SpawnPoint>.Items.Clear();
             SpawnAllocator.Probe = null; // back to the PhysX-backed default
+            SpawnAllocator.ExhaustionPolicy = SpawnExhaustionPolicy.PlaceAnyway;
             SpawnAllocator.Reset(0UL);
         }
 
@@ -66,6 +68,19 @@ namespace Tarsiege.Tests
             var sp = go.AddComponent<SpawnPoint>();
             sp.team = team;
             sp.ordinal = (int)team * 100 + index;
+
+            // REGISTER BY HAND. `SpawnPoint` puts itself in the registry from `OnEnable`, and
+            // EditMode never calls it: MonoBehaviour lifecycle callbacks do not run outside
+            // play mode unless the type is [ExecuteAlways], which this one is not.
+            //
+            // So every marker this helper built was invisible to the allocator, every case
+            // below took the no-markers branch, and the suite reported `Fallback` for
+            // everything — which is how fourteen of these came to be blessed in
+            // expected-failures.tsv as "team spawn allocation fallback rework pending". There
+            // was no allocator defect to rework: the fixture never handed it a marker. The
+            // four that passed are the two that expect the fallback and the two that compared
+            // one fallback sequence against an identical one — false greens, not evidence.
+            RegistryOf<SpawnPoint>.Register(sp);
             return sp;
         }
 
@@ -369,6 +384,200 @@ namespace Tarsiege.Tests
 
             Assert.That(p.Position.y - marker.transform.position.y,
                 Is.EqualTo(SpawnAllocator.GroundLift).Within(0.0001f));
+        }
+
+        // ------------------------------------------------------------------ two teams at once
+        //
+        // BOT_PLAN.md T1.4–6's gate is literally "two teams spawn to their own bases,
+        // simultaneously, with no duplicate allocation". The cases above prove each half for
+        // one team; these prove the conjunction, which is the thing an actual match start does.
+
+        /// <summary>
+        /// Alpha's markers are keys 0–3, Beta's are keys 4–7. A whole roster spawns at one
+        /// instant — a constant clock, so no reservation has had time to release — and every
+        /// body must land on its OWN base's marker, with no marker serving twice.
+        /// </summary>
+        [Test]
+        public void BothTeamsSpawnToTheirOwnBaseSimultaneously()
+        {
+            for (int i = 0; i < 4; i++) Marker(Team.Alpha, i);
+            for (int i = 4; i < 8; i++) Marker(Team.Beta, i);
+
+            var used = new HashSet<int>();
+            for (int round = 0; round < 4; round++)
+            {
+                Assert.That(SpawnAllocator.TryAllocate(Team.Alpha, 0f, out SpawnPlacement a), Is.True);
+                Assert.That(SpawnAllocator.TryAllocate(Team.Beta, 0f, out SpawnPlacement b), Is.True);
+
+                Assert.That(a.Point.team, Is.EqualTo(Team.Alpha));
+                Assert.That(b.Point.team, Is.EqualTo(Team.Beta));
+                Assert.That(IndexOf(a), Is.InRange(0, 3), "Alpha must not spawn in Beta's base.");
+                Assert.That(IndexOf(b), Is.InRange(4, 7), "Beta must not spawn in Alpha's base.");
+
+                Assert.That(used.Add(IndexOf(a)), Is.True, "A marker served twice.");
+                Assert.That(used.Add(IndexOf(b)), Is.True, "A marker served twice.");
+            }
+
+            Assert.That(used.Count, Is.EqualTo(8), "Every marker on both bases was used once.");
+        }
+
+        /// <summary>
+        /// Each team draws from its own <c>RngStream.Spawn</c> sub-stream, keyed by team
+        /// index and that team's own request ordinal. So the order the two teams' requests
+        /// arrive in cannot change either team's sequence — which is what makes a replay that
+        /// interleaves differently (different arrival order, same joins) still reproduce the
+        /// same placements.
+        /// </summary>
+        [Test]
+        public void TeamStreamsAreIndependentOfInterleaving()
+        {
+            for (int i = 0; i < 4; i++) Marker(Team.Alpha, i);
+            for (int i = 4; i < 8; i++) Marker(Team.Beta, i);
+
+            // Interleaved.
+            var alphaInterleaved = new List<int>();
+            var betaInterleaved = new List<int>();
+            SpawnAllocator.Reset(4242UL);
+            for (int i = 0; i < 4; i++)
+            {
+                SpawnAllocator.TryAllocate(Team.Alpha, 0f, out SpawnPlacement a);
+                SpawnAllocator.TryAllocate(Team.Beta, 0f, out SpawnPlacement b);
+                alphaInterleaved.Add(IndexOf(a));
+                betaInterleaved.Add(IndexOf(b));
+            }
+
+            // Sequential: all of Alpha, then all of Beta.
+            var alphaSequential = new List<int>();
+            var betaSequential = new List<int>();
+            SpawnAllocator.Reset(4242UL);
+            for (int i = 0; i < 4; i++)
+            {
+                SpawnAllocator.TryAllocate(Team.Alpha, 0f, out SpawnPlacement a);
+                alphaSequential.Add(IndexOf(a));
+            }
+            for (int i = 0; i < 4; i++)
+            {
+                SpawnAllocator.TryAllocate(Team.Beta, 0f, out SpawnPlacement b);
+                betaSequential.Add(IndexOf(b));
+            }
+
+            Assert.That(alphaSequential, Is.EqualTo(alphaInterleaved));
+            Assert.That(betaSequential, Is.EqualTo(betaInterleaved));
+        }
+
+        // ------------------------------------------------------------------ exhaustion
+        //
+        // The ceiling audit's finding: a base whose markers are all occupied never REFUSED —
+        // it fell through to SpawnQuality.Occupied and interpenetrated bodies, and no caller
+        // could tell that from a good placement. Exhaustion is now a named state with a
+        // policy, and the default is unchanged because for a living player an overlap beats
+        // not being in the match.
+
+        [Test]
+        public void ExhaustionIsRefusableAndNamesItself()
+        {
+            Markers(Team.Alpha, 3);
+            for (int i = 0; i < 3; i++) _probe.Blocked.Add(i);
+            SpawnAllocator.ExhaustionPolicy = SpawnExhaustionPolicy.Refuse;
+
+            bool served = SpawnAllocator.TryAllocate(Team.Alpha, 0f, out SpawnPlacement p);
+
+            Assert.That(served, Is.False);
+            Assert.That(p.Quality, Is.EqualTo(SpawnQuality.Exhausted));
+            Assert.That(p.Point, Is.Not.Null,
+                "A refusal still says WHERE it would have gone — that is what makes it diagnosable.");
+        }
+
+        /// <summary>
+        /// The other half of the gate: the default must not have moved. Refusing to spawn a
+        /// live player is a worse bug than an overlap, so the shipped behaviour stays, and
+        /// what changed is only that a caller can now choose.
+        /// </summary>
+        [Test]
+        public void TheDefaultPolicyStillPlacesRatherThanRefusing()
+        {
+            Markers(Team.Alpha, 3);
+            for (int i = 0; i < 3; i++) _probe.Blocked.Add(i);
+
+            Assert.That(SpawnAllocator.ExhaustionPolicy,
+                Is.EqualTo(SpawnExhaustionPolicy.PlaceAnyway));
+            Assert.That(SpawnAllocator.TryAllocate(Team.Alpha, 0f, out SpawnPlacement p), Is.True);
+            Assert.That(p.Quality, Is.EqualTo(SpawnQuality.Occupied));
+        }
+
+        /// <summary>
+        /// Same reason <c>FailedAllocationDoesNotConsumeARequestOrdinal</c> exists: the counter
+        /// keys the RNG, so a refusal that advanced it would make two machines whose occupancy
+        /// momentarily differed diverge for the rest of the match.
+        /// </summary>
+        [Test]
+        public void ARefusedExhaustionConsumesNoRequestOrdinal()
+        {
+            Markers(Team.Alpha, 2);
+            _probe.Blocked.Add(0);
+            _probe.Blocked.Add(1);
+            SpawnAllocator.ExhaustionPolicy = SpawnExhaustionPolicy.Refuse;
+
+            SpawnAllocator.TryAllocate(Team.Alpha, 0f, out _);
+            SpawnAllocator.TryAllocate(Team.Alpha, 0f, out _);
+
+            Assert.That(SpawnAllocator.RequestsServed(Team.Alpha), Is.Zero);
+
+            // …and the sequence resumes exactly where it would have without the refusals.
+            _probe.Blocked.Clear();
+            SpawnAllocator.TryAllocate(Team.Alpha, 0f, out SpawnPlacement afterRefusals);
+
+            SpawnAllocator.Reset(0UL);
+            SpawnAllocator.TryAllocate(Team.Alpha, 0f, out SpawnPlacement withoutRefusals);
+
+            Assert.That(IndexOf(afterRefusals), Is.EqualTo(IndexOf(withoutRefusals)),
+                "A refusal must be invisible to the deterministic stream.");
+        }
+
+        [Test]
+        public void ExhaustionIsNotTheSameThingAsHavingNoMarkers()
+        {
+            // No markers at all is a content bug (Fallback), not a full base.
+            Assert.That(SpawnAllocator.IsExhausted(Team.Beta), Is.False);
+
+            Markers(Team.Beta, 2);
+            Assert.That(SpawnAllocator.IsExhausted(Team.Beta), Is.False);
+
+            _probe.Blocked.Add(0);
+            Assert.That(SpawnAllocator.IsExhausted(Team.Beta), Is.False, "One marker is still free.");
+
+            _probe.Blocked.Add(1);
+            Assert.That(SpawnAllocator.IsExhausted(Team.Beta), Is.True);
+        }
+
+        /// <summary>
+        /// A capacity gate has to be able to ask every tick, so the query must not draw
+        /// randomness, take a reservation or consume an ordinal.
+        /// </summary>
+        [Test]
+        public void AskingWhetherABaseIsFullDoesNotPerturbTheSequence()
+        {
+            Markers(Team.Alpha, 4);
+
+            SpawnAllocator.Reset(99UL);
+            var withoutAsking = new List<int>();
+            for (int i = 0; i < 4; i++)
+            {
+                SpawnAllocator.TryAllocate(Team.Alpha, 0f, out SpawnPlacement p);
+                withoutAsking.Add(IndexOf(p));
+            }
+
+            SpawnAllocator.Reset(99UL);
+            var withAsking = new List<int>();
+            for (int i = 0; i < 4; i++)
+            {
+                Assert.That(SpawnAllocator.IsExhausted(Team.Alpha), Is.False);
+                SpawnAllocator.TryAllocate(Team.Alpha, 0f, out SpawnPlacement p);
+                withAsking.Add(IndexOf(p));
+            }
+
+            Assert.That(withAsking, Is.EqualTo(withoutAsking));
+            Assert.That(SpawnAllocator.RequestsServed(Team.Alpha), Is.EqualTo(4));
         }
 
         [Test]

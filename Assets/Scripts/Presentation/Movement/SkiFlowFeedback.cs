@@ -45,8 +45,7 @@ namespace Tarsiege
 
         void Update()
         {
-            var avatar = RegistryOf<PlayerAvatar>.Items.Count > 0
-                ? RegistryOf<PlayerAvatar>.Items[0] : null;
+            var avatar = LocalPlayerContext.Avatar;
             if (!ReferenceEquals(avatar, _boundAvatar))
                 Bind(avatar);
 

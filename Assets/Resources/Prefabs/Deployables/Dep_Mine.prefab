@@ -103,7 +103,7 @@ GameObject:
   - component: {fileID: 4199788530799040029}
   - component: {fileID: 7959086713455550267}
   - component: {fileID: 3269975125215441217}
-  - component: {fileID: 8285431393539413907}
+  - component: {fileID: 2206555341176656003}
   m_Layer: 10
   m_Name: Dep_Mine
   m_TagString: Untagged
@@ -208,7 +208,7 @@ MonoBehaviour:
   AutoObjectParentSync: 1
   SyncOwnerTransformWhenParented: 1
   AllowOwnerToParent: 0
---- !u!114 &8285431393539413907
+--- !u!114 &2206555341176656003
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}

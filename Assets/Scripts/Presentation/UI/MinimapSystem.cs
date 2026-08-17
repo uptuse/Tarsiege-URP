@@ -103,8 +103,7 @@ namespace Tarsiege
                 _pushedToHud = true;
             }
 
-            var avatar = RegistryOf<PlayerAvatar>.Items.Count > 0
-                ? RegistryOf<PlayerAvatar>.Items[0] : null;
+            var avatar = LocalPlayerContext.Avatar;
             if (avatar == null || _followCam == null) return;
 
             Transform anchor = avatar.transform;

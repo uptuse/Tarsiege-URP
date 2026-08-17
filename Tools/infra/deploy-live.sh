@@ -7,7 +7,9 @@
 #
 # usage:
 #   Tools/infra/deploy-live.sh create|provision|push|install|status|update|logs|delete [--dry-run]
-#   Tools/infra/deploy-live.sh render [--print server-unit|registry-unit|nginx|logrotate]
+#   Tools/infra/deploy-live.sh health                       # is the server up? (503 = no)
+#   Tools/infra/deploy-live.sh render [--print server-unit|registry-unit|nginx|logrotate|
+#                                              watchdog-script|watchdog-unit|watchdog-timer]
 #   Tools/infra/deploy-live.sh udp-probe --host H --port 7979
 #   Tools/infra/deploy-live.sh --self-test
 #
@@ -30,7 +32,7 @@ set -o pipefail
 script_dir="$(cd "$(dirname "$0")" && pwd -P)"
 
 if [ "$#" -eq 0 ]; then
-  sed -n '2,30p' "$0" >&2
+  sed -n '2,28p' "$0" >&2
   exit 64
 fi
 

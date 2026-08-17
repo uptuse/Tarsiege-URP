@@ -3107,11 +3107,25 @@ namespace Tarsiege.EditorBuild
         /// THE ONE SAVE SITE FOR DEPLOYABLES, and the same recipe
         /// <see cref="SaveProjectile"/> is for projectiles: a deployable becomes
         /// multiplayer-visible by gaining a row in
-        /// <c>Tools/boundary/a2/network-prefabs.tsv</c> and nothing else. Dep_Turret (7013)
-        /// and Dep_Mine (7014) have rows; the other four do not and are left completely
-        /// alone — no component, no list entry — because both would fail A2-003 the moment
-        /// they existed and NGO's <c>NetworkPrefabProcessor</c> would auto-register them
-        /// behind our back on the next import.
+        /// <c>Tools/boundary/a2/network-prefabs.tsv</c> and nothing else. As of the
+        /// deployables-breadth wave ALL SIX have rows — Dep_Turret 7013, Dep_Mine 7014,
+        /// Dep_InvStation 7015, Dep_PulseSensor 7016, Dep_MotionSensor 7017, Dep_Satchel
+        /// 7018 — so this method's fork is now uniform. It is deliberately left as a fork
+        /// rather than collapsed: an unledgered deployable must still get NO component and
+        /// NO list entry, because it would fail A2-003 the moment one existed and NGO's
+        /// <c>NetworkPrefabProcessor</c> would auto-register it behind our back on the next
+        /// import. The next deployable someone adds arrives unledgered, and this is the
+        /// branch that keeps it out until its row is written.
+        ///
+        /// <para><b>A row is necessary but was never sufficient.</b> Four of the six needed
+        /// something the ledger cannot express first: a replicated prefab whose behaviour
+        /// still runs on every peer simulates itself once per client. Dep_Mine got
+        /// <c>DeployableMine</c>'s authority gate, Dep_Turret got <c>TurretBrain</c>'s, and
+        /// Dep_InvStation got <c>InventoryStation</c>'s pad gate in the breadth wave. The
+        /// two sensors and the satchel needed none, for reasons stated in their ledger
+        /// notes rather than assumed here — a sensor mutates nothing, and every part of a
+        /// satchel that does anything lives in <c>PackController</c>, which only the server
+        /// runs.</para>
         ///
         /// <para><b>Why there is no NetworkTransform here when a projectile gets one.</b> A
         /// deployable's ROOT does not move: it is placed once, on a ground probe, and stays
@@ -3121,7 +3135,9 @@ namespace Tarsiege.EditorBuild
         /// The visible cost is stated rather than hidden: a deployed turret's YAW and PITCH
         /// pivots do move, and nothing replicates them, so a remote client sees the turret
         /// where it is with a barrel that never turns. Replicating the traverse is a
-        /// deliberate later piece with a measured cost, not a free component.</para>
+        /// deliberate later piece with a measured cost, not a free component. The breadth
+        /// wave's four are all genuinely static after placement — a pad, two masts and a
+        /// charge — so the argument holds for them without an asterisk.</para>
         ///
         /// <para>The <c>NetworkPolicyForge</c> post-pass would stamp the identity anyway —
         /// it runs last over exactly the ledgered set — but a forge that produces a
