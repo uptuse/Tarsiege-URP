@@ -442,6 +442,17 @@ public bool StartClient()
                 address,
                 port,
                 listenOnAllInterfaces ? serverListenAddress : null);
+
+            // UTP's default MaxPacketQueueSize (128) saturates at the 64-player design
+            // point: in the first native c64 run the server's baseline/spawn traffic
+            // filled the queue ~9s in, "send queue full" errors flooded (507+ on single
+            // connections), and the last 13 of 64 handshakes starved forever — c08/c16
+            // passed untouched. 4096 covers 64 clients x 30Hz snapshots with headroom
+            // for spawn bursts, at ~6MB of preallocated queue — nothing on a server.
+            // Send queue likewise, for the same burst profile. Transport config only:
+            // zero protocol bytes, zero behavior change below saturation.
+            _transport.MaxPacketQueueSize = 4096;
+            _transport.MaxSendQueueSize = 4096 * 1400;
         }
 
         /// <summary>

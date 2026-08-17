@@ -187,7 +187,8 @@ def server_command(args: argparse.Namespace, trace: Path, log: Path) -> list[str
         str(args.server), "-batchmode", "-nographics", "-role=server",
         "-listen=0.0.0.0", f"-port={args.port}",
         f"-tracePath={trace}", f"-autoQuitSeconds={args.seconds + 60}",
-        f"-logFile={log}",
+        # Players honor only the space-separated -logFile form; "=" is ignored.
+        "-logFile", str(log),
     ]
 
 
@@ -206,7 +207,7 @@ def client_command(args: argparse.Namespace, index: int,
         f"-simLossPercent={args.loss_percent}",
         f"-simLossInterval={args.loss_interval}",
         f"-tracePath={trace}", f"-autoQuitSeconds={args.seconds}",
-        f"-logFile={log}",
+        "-logFile", str(log),
     ]
 
 
