@@ -70,6 +70,7 @@ namespace Tarsiege.EditorBuild
             Material filamentMat = FilamentMat();
             Material tendrilMat = ParticleMat("M_ExplosionTendril", "spark", null, additive: true);
             Material ringMat = ParticleMat("M_ExplosionRing", "ring", null, additive: true);
+            Material chunkMat = ParticleMat("M_ExplosionChunk", "shard", null, additive: true);
             Material sparkMat = ParticleMat("M_ExplosionSpark", "spark",
                 "WFX_T_Sparks Metal A8", additive: true);
             Material smokeMat = SmokeLitMat();
@@ -77,7 +78,7 @@ namespace Tarsiege.EditorBuild
 
             int done = 0;
             foreach (SizeClass size in Sizes)
-                if (Build(size, flashMat, filamentMat, tendrilMat, ringMat, sparkMat, smokeMat, decalMat))
+                if (Build(size, flashMat, filamentMat, tendrilMat, ringMat, chunkMat, sparkMat, smokeMat, decalMat))
                     done++;
 
             // Style variants off the same template (M size), one prefab per
@@ -87,7 +88,7 @@ namespace Tarsiege.EditorBuild
             for (int i = 1; i < Tarsiege.ExplosionVfxController.Styles.Length; i++)
                 if (BuildVariant(i, Tarsiege.ExplosionVfxController.Styles[i].name,
                         medium, flashMat, filamentMat, tendrilMat, ringMat,
-                        sparkMat, smokeMat, decalMat))
+                        chunkMat, sparkMat, smokeMat, decalMat))
                     variants++;
 
             AssetDatabase.SaveAssets();
@@ -96,8 +97,8 @@ namespace Tarsiege.EditorBuild
         }
 
         static bool Build(SizeClass size, Material flashMat, Material filamentMat,
-            Material tendrilMat, Material ringMat, Material sparkMat,
-            Material smokeMat, Material decalMat)
+            Material tendrilMat, Material ringMat, Material chunkMat,
+            Material sparkMat, Material smokeMat, Material decalMat)
         {
             string fxPath = FxDir + size.fx + ".prefab";
             if (AssetDatabase.LoadAssetAtPath<GameObject>(fxPath) == null)
@@ -120,7 +121,7 @@ namespace Tarsiege.EditorBuild
                     UnityEngine.Object.DestroyImmediate(ps);
 
                 AddLayers(root, size, flashMat, filamentMat, tendrilMat,
-                    ringMat, sparkMat, smokeMat, decalMat);
+                    ringMat, chunkMat, sparkMat, smokeMat, decalMat);
                 SeedDeterministically(root);
 
                 PrefabUtility.SaveAsPrefabAsset(root, fxPath, out bool ok);
@@ -134,7 +135,7 @@ namespace Tarsiege.EditorBuild
         /// rebuilds and the style-variant prefabs.</summary>
         static void AddLayers(GameObject root, SizeClass size, Material flashMat,
             Material filamentMat, Material tendrilMat, Material ringMat,
-            Material sparkMat, Material smokeMat, Material decalMat)
+            Material chunkMat, Material sparkMat, Material smokeMat, Material decalMat)
         {
             float s = size.scale;
 
@@ -162,12 +163,11 @@ namespace Tarsiege.EditorBuild
             // ④ Shockwave disc on the hit plane. Prefab +Z is the outward hit
             // normal (ImpactPresentation passes LookRotation(normal)); the Vefects
             // ring lies in local XZ with its face along +Y, so X+90 lays it onto
-            // the surface. The mesh is single-sided — a mirrored twin keeps it
-            // visible from behind/midair.
+            // the surface. Single-sided by design: from behind, the camera-facing
+            // SonicRing carries the boom (a mirrored twin was tried and read as
+            // giant grey arcs from below).
             VefectsChild(root, "Shockwave", size.shockwave,
                 new Vector3(90f, 0f, 0f), size.shockScale);
-            VefectsChild(root, "ShockwaveBack", size.shockwave,
-                new Vector3(-90f, 0f, 0f), size.shockScale);
             VefectsChild(root, "ShockwaveDistortion", size.distortion,
                 new Vector3(90f, 0f, 0f), size.shockScale);
 
@@ -176,13 +176,25 @@ namespace Tarsiege.EditorBuild
                 burst: 1, life: 0.35f, speed: 0f, particleSize: 1f,
                 render: ParticleSystemRenderMode.Billboard);
 
+            // ④c Chunks: translucent glowing polygonal shards (reference 8052 —
+            // the mortar-class shell debris). Controller weights per style.
+            var chunks = Layer(root, "Chunks", chunkMat,
+                burst: 10, life: 0.45f, speed: 10f * s, particleSize: 0.8f * s,
+                render: ParticleSystemRenderMode.Billboard);
+
             // ⑤ Sparks: warm ballistic embers (controller retunes).
             Layer(root, "Sparks", sparkMat,
                 burst: 12, life: 0.8f, speed: 12f * s, particleSize: 0.08f * s,
                 render: ParticleSystemRenderMode.Stretch);
 
-            // ⑥ Smoke: scene-lit neutral puffs, late spawn (controller retunes).
-            Layer(root, "Smoke", smokeMat,
+            // ⑥a Colored wash: the instant family-tinted low-alpha mist that
+            // fills the space with the blast (reference 5518). Controller tints.
+            var wash = Layer(root, "SmokeWash", smokeMat,
+                burst: 3, life: 0.45f, speed: 2f * s, particleSize: 6f * s,
+                render: ParticleSystemRenderMode.Billboard);
+
+            // ⑥b Smoke: neutral multi-lobe billow (controller retunes).
+            var smoke = Layer(root, "Smoke", smokeMat,
                 burst: 10, life: 2.2f, speed: 1.5f * s, particleSize: 2f * s,
                 render: ParticleSystemRenderMode.Billboard);
 
@@ -212,7 +224,8 @@ namespace Tarsiege.EditorBuild
         /// </summary>
         static bool BuildVariant(int styleIndex, string styleName, SizeClass size,
             Material flashMat, Material filamentMat, Material tendrilMat,
-            Material ringMat, Material sparkMat, Material smokeMat, Material decalMat)
+            Material ringMat, Material chunkMat, Material sparkMat,
+            Material smokeMat, Material decalMat)
         {
             string fxName = size.fx + "_" + styleName;
             var root = new GameObject(fxName);
@@ -232,7 +245,7 @@ namespace Tarsiege.EditorBuild
                 l.shadows = LightShadows.None;
 
                 AddLayers(root, size, flashMat, filamentMat, tendrilMat,
-                    ringMat, sparkMat, smokeMat, decalMat);
+                    ringMat, chunkMat, sparkMat, smokeMat, decalMat);
                 SeedDeterministically(root);
 
                 PrefabUtility.SaveAsPrefabAsset(root, FxDir + fxName + ".prefab",

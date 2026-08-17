@@ -540,7 +540,7 @@ namespace Tarsiege.EditorBuild
             // Anamorphic streaks for the Broadside explosion core flash: only
             // pixels far above the bloom threshold streak, so the effect lives
             // and dies with the 0.07 s flash (and the brightest muzzle events).
-            flare.streaksIntensity.Override(0.3f);
+            flare.streaksIntensity.Override(0.38f);
             flare.streaksLength.Override(0.6f);
             flare.streaksOrientation.Override(0f);
             flare.streaksThreshold.Override(0.9f);

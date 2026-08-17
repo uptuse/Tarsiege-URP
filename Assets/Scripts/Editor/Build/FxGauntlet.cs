@@ -123,6 +123,9 @@ namespace Tarsiege.EditorBuild
 
                             var controller =
                                 inst.GetComponent<Tarsiege.ExplosionVfxController>();
+                            // Edit mode: the controller's play-time seed re-roll
+                            // is inert here (Application.isPlaying false), so
+                            // the forge-baked fixed seeds hold — determinism.
                             if (controller != null) controller.Configure(scale);
 
                             cam.transform.position =

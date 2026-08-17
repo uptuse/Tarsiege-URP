@@ -19,12 +19,13 @@ namespace Tarsiege.EditorBuild
         {
             Bake("soft_circle", 256, SoftCircle);
             Bake("spark", 128, Spark);
-            Bake("smoke_puff", 256, SmokePuff);
+            Bake("smoke_puff", 256, Single(SmokePuffVariant));
             Bake("ring", 256, Ring);
             Bake("noise_64", 64, TilingNoise);
             Bake("star_burst", 512, StarBurst);
-            Bake("filament_ball", 512, FilamentBall);
+            Bake("filament_ball", 512, Single(FilamentBallVariant));
             Bake("scorch_glow", 256, ScorchGlow);
+            Bake("shard", 256, Single(ShardVariant));
         }
 
         static void Bake(string name, int size, Func<float, float, int, Color> shade)
@@ -186,6 +187,103 @@ namespace Tarsiege.EditorBuild
                 : Color.Lerp(mid, rim, (dr - 0.35f) / 0.65f);
             c.a = a;
             return c;
+        }
+
+        /// <summary>
+        /// Single-tile adapter for the lobed variant shaders. A 2x2 atlas +
+        /// TextureSheetAnimation random-tile was tried first and REVERTED:
+        /// fractional startFrame sampling straddled tile boundaries and drew
+        /// square mush windows. Within-explosion silhouette variety now comes
+        /// from per-particle rotation + the runtime seed re-roll instead;
+        /// proper integer-frame TSA is a future follow-up.
+        /// </summary>
+        static Func<float, float, int, Color> Single(Func<float, float, int, Color> variant)
+        {
+            return (u, v, size) => variant(u, v, 0);
+        }
+
+        /// <summary>filament_ball variant: quadrant-offset domain warp.</summary>
+        static Color FilamentBallVariant(float u, float v, int quadrant)
+        {
+            float off = 37.7f * quadrant;
+            float wx = u + 0.14f * (Mathf.PerlinNoise(u * 3.1f + 41.7f + off, v * 3.1f + 12.9f) - 0.5f);
+            float wy = v + 0.14f * (Mathf.PerlinNoise(u * 3.1f + 77.2f, v * 3.1f + 55.4f + off) - 0.5f);
+
+            float ridge = 0f, amp = 0.55f, freq = 5f;
+            for (int o = 0; o < 4; o++)
+            {
+                float n = Mathf.PerlinNoise(wx * freq + 23.7f + off, wy * freq + 61.3f + off * 0.7f);
+                float r = 1f - Mathf.Abs(2f * n - 1f);
+                ridge += amp * r * r * r;
+                amp *= 0.55f;
+                freq *= 2.1f;
+            }
+
+            float2ToPolar(u, v, out float d, out float ang);
+            // Lobed silhouette: modulate the radius by low-frequency angular
+            // noise so each variant is asymmetric, not a disc.
+            // Cap: silhouette must die before the tile edge (d=1) or the
+            // sprite renders as a hard square (first bake shipped that bug).
+            float lobe = 0.62f + 0.26f * Mathf.PerlinNoise(
+                Mathf.Cos(ang) * 1.3f + 9.1f + off, Mathf.Sin(ang) * 1.3f + 4.7f + off);
+            float dn = Mathf.Clamp01(d / lobe);
+            float sil = Mathf.Clamp01(1f - dn);
+            sil = sil * sil * (3f - 2f * sil);
+            float core = Mathf.Exp(-dn * dn * 10f) * 0.55f;
+
+            float lum = Mathf.Clamp01(ridge * 1.9f * sil + core);
+            return new Color(lum, lum, lum, lum);
+        }
+
+        /// <summary>
+        /// shard variant: an angular translucent polygon chunk (the mortar-class
+        /// shell debris seen at reference frame 8052). Sharp convex silhouette
+        /// from 5-7 hash-placed half-plane cuts, bright rim, dimmer body.
+        /// </summary>
+        static Color ShardVariant(float u, float v, int quadrant)
+        {
+            float x = (u - 0.5f) * 2f;
+            float y = (v - 0.5f) * 2f;
+            int cuts = 5 + (quadrant & 1) + ((quadrant >> 1) & 1);
+            float inside = 1f;   // min signed distance to the cut planes
+            for (int i = 0; i < cuts; i++)
+            {
+                float a = (Mathf.PI * 2f * i) / cuts
+                          + Hash01(quadrant * 131 + i * 17) * 0.9f;
+                float r = Mathf.Lerp(0.45f, 0.9f, Hash01(quadrant * 977 + i * 313));
+                float d = r - (x * Mathf.Cos(a) + y * Mathf.Sin(a));
+                inside = Mathf.Min(inside, d);
+            }
+            if (inside <= 0f) return new Color(0f, 0f, 0f, 0f);
+            // Bright rim, dimmer glassy body.
+            float rim = Mathf.Exp(-inside * inside * 90f);
+            float body = 0.35f + 0.25f * Hash01(quadrant * 7 + 3);
+            float lum = Mathf.Clamp01(body + rim * 0.8f);
+            return new Color(lum, lum, lum, Mathf.Clamp01(0.55f + rim * 0.45f));
+        }
+
+        /// <summary>smoke_puff variant: quadrant-offset lobed billow.</summary>
+        static Color SmokePuffVariant(float u, float v, int quadrant)
+        {
+            float off = 53.3f * quadrant;
+            float n = 0f, amp = 0.5f, freq = 4f;
+            for (int o = 0; o < 4; o++)
+            {
+                n += amp * Mathf.PerlinNoise(u * freq + 17.3f + off, v * freq + 9.1f + off);
+                amp *= 0.5f;
+                freq *= 2f;
+            }
+            float2ToPolar(u, v, out float d, out float ang);
+            // Lobed outline + feathered edge: dense core, wispy rim.
+            // Same tile-edge cap as the filament variant.
+            float lobe = 0.58f + 0.28f * Mathf.PerlinNoise(
+                Mathf.Cos(ang) * 1.6f + 3.3f + off, Mathf.Sin(ang) * 1.6f + 8.8f + off);
+            float dn = Mathf.Clamp01(d / lobe);
+            float fall = Mathf.Clamp01(1f - dn);
+            fall = Mathf.Pow(fall, 1.6f);          // feather
+            float a = Mathf.Clamp01(n * fall * 2.0f);
+            float g = 0.85f + 0.15f * n;
+            return new Color(g, g, g, a);
         }
 
         /// <summary>Center-relative polar helper shared by the explosion bakes.</summary>
