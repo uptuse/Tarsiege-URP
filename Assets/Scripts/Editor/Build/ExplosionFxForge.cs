@@ -69,6 +69,7 @@ namespace Tarsiege.EditorBuild
             Material flashMat = ParticleMat("M_ExplosionFlash", "star_burst", null, additive: true);
             Material filamentMat = FilamentMat();
             Material tendrilMat = ParticleMat("M_ExplosionTendril", "spark", null, additive: true);
+            Material ringMat = ParticleMat("M_ExplosionRing", "ring", null, additive: true);
             Material sparkMat = ParticleMat("M_ExplosionSpark", "spark",
                 "WFX_T_Sparks Metal A8", additive: true);
             Material smokeMat = SmokeLitMat();
@@ -76,7 +77,7 @@ namespace Tarsiege.EditorBuild
 
             int done = 0;
             foreach (SizeClass size in Sizes)
-                if (Build(size, flashMat, filamentMat, tendrilMat, sparkMat, smokeMat, decalMat))
+                if (Build(size, flashMat, filamentMat, tendrilMat, ringMat, sparkMat, smokeMat, decalMat))
                     done++;
 
             // Style variants off the same template (M size), one prefab per
@@ -85,8 +86,8 @@ namespace Tarsiege.EditorBuild
             SizeClass medium = Sizes[1];
             for (int i = 1; i < Tarsiege.ExplosionVfxController.Styles.Length; i++)
                 if (BuildVariant(i, Tarsiege.ExplosionVfxController.Styles[i].name,
-                        medium, flashMat, filamentMat, tendrilMat, sparkMat,
-                        smokeMat, decalMat))
+                        medium, flashMat, filamentMat, tendrilMat, ringMat,
+                        sparkMat, smokeMat, decalMat))
                     variants++;
 
             AssetDatabase.SaveAssets();
@@ -95,7 +96,8 @@ namespace Tarsiege.EditorBuild
         }
 
         static bool Build(SizeClass size, Material flashMat, Material filamentMat,
-            Material tendrilMat, Material sparkMat, Material smokeMat, Material decalMat)
+            Material tendrilMat, Material ringMat, Material sparkMat,
+            Material smokeMat, Material decalMat)
         {
             string fxPath = FxDir + size.fx + ".prefab";
             if (AssetDatabase.LoadAssetAtPath<GameObject>(fxPath) == null)
@@ -118,7 +120,7 @@ namespace Tarsiege.EditorBuild
                     UnityEngine.Object.DestroyImmediate(ps);
 
                 AddLayers(root, size, flashMat, filamentMat, tendrilMat,
-                    sparkMat, smokeMat, decalMat);
+                    ringMat, sparkMat, smokeMat, decalMat);
                 SeedDeterministically(root);
 
                 PrefabUtility.SaveAsPrefabAsset(root, fxPath, out bool ok);
@@ -131,8 +133,8 @@ namespace Tarsiege.EditorBuild
         /// <summary>The template body: the seven layers, shared by the S/M/L
         /// rebuilds and the style-variant prefabs.</summary>
         static void AddLayers(GameObject root, SizeClass size, Material flashMat,
-            Material filamentMat, Material tendrilMat, Material sparkMat,
-            Material smokeMat, Material decalMat)
+            Material filamentMat, Material tendrilMat, Material ringMat,
+            Material sparkMat, Material smokeMat, Material decalMat)
         {
             float s = size.scale;
 
@@ -168,6 +170,11 @@ namespace Tarsiege.EditorBuild
                 new Vector3(-90f, 0f, 0f), size.shockScale);
             VefectsChild(root, "ShockwaveDistortion", size.distortion,
                 new Vector3(90f, 0f, 0f), size.shockScale);
+
+            // ④b The clear camera-facing sonic ring (controller sizes it).
+            Layer(root, "SonicRing", ringMat,
+                burst: 1, life: 0.35f, speed: 0f, particleSize: 1f,
+                render: ParticleSystemRenderMode.Billboard);
 
             // ⑤ Sparks: warm ballistic embers (controller retunes).
             Layer(root, "Sparks", sparkMat,
@@ -205,7 +212,7 @@ namespace Tarsiege.EditorBuild
         /// </summary>
         static bool BuildVariant(int styleIndex, string styleName, SizeClass size,
             Material flashMat, Material filamentMat, Material tendrilMat,
-            Material sparkMat, Material smokeMat, Material decalMat)
+            Material ringMat, Material sparkMat, Material smokeMat, Material decalMat)
         {
             string fxName = size.fx + "_" + styleName;
             var root = new GameObject(fxName);
@@ -225,7 +232,7 @@ namespace Tarsiege.EditorBuild
                 l.shadows = LightShadows.None;
 
                 AddLayers(root, size, flashMat, filamentMat, tendrilMat,
-                    sparkMat, smokeMat, decalMat);
+                    ringMat, sparkMat, smokeMat, decalMat);
                 SeedDeterministically(root);
 
                 PrefabUtility.SaveAsPrefabAsset(root, FxDir + fxName + ".prefab",
@@ -387,7 +394,13 @@ namespace Tarsiege.EditorBuild
         /// scene color instead of glowing on its own.</summary>
         static Material SmokeLitMat()
         {
-            Shader shader = Shader.Find("Universal Render Pipeline/Particles/Simple Lit");
+            // Self-lit (unlit) smoke. Two attempts at scene-lit smoke both
+            // rendered near-black backlit against sky (Lambert; then a 0.32
+            // emission floor lost under alpha fade). The reference cloud holds
+            // a consistent mid-grey from every angle — an unlit shader with the
+            // brightness baked into the controller's gradient IS that behavior.
+            // (Asset keeps the _Lit name to avoid GUID churn.)
+            Shader shader = Shader.Find("Tarsiege/TeamParticle");
             if (shader == null) shader = UrpShaders.Find(UrpShaders.ParticlesUnlit);
             if (shader == null)
                 throw new InvalidOperationException("[ExplosionFx] no smoke shader found.");
@@ -399,6 +412,13 @@ namespace Tarsiege.EditorBuild
             if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0f);
             mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
             mat.SetColor("_BaseColor", Color.white);
+            // Emission floor: the cloud is frequently backlit, and pure Lambert
+            // shading renders it near-black against sky. The reference smoke
+            // never goes black — Broadside wraps ambient into it. A low grey
+            // emission is the cheap equivalent.
+            mat.EnableKeyword("_EMISSION");
+            if (mat.HasProperty("_EmissionColor"))
+                mat.SetColor("_EmissionColor", new Color(0.32f, 0.32f, 0.34f));
 
             Texture2D tex = FindWarFxTexture("WFX_T_SmokeLoopAlpha");
             if (tex == null)

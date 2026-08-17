@@ -176,9 +176,11 @@ namespace Tarsiege.EditorBuild
             float a = fall * fall;
 
             // Heat ramp: white-hot -> yellow -> deep orange as radius grows.
-            Color hot = new Color(1f, 0.97f, 0.88f);
-            Color mid = new Color(1f, 0.62f, 0.18f);
-            Color rim = new Color(0.55f, 0.16f, 0.03f);
+            // Neutral heat mark (owner cohesion note): white-hot to grey, so
+            // the decal sits inside ANY style family instead of forcing orange.
+            Color hot = new Color(1f, 0.99f, 0.95f);
+            Color mid = new Color(0.85f, 0.82f, 0.78f);
+            Color rim = new Color(0.35f, 0.35f, 0.36f);
             Color c = dr < 0.35f
                 ? Color.Lerp(hot, mid, dr / 0.35f)
                 : Color.Lerp(mid, rim, (dr - 0.35f) / 0.65f);

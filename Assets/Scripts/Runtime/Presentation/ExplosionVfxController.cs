@@ -61,9 +61,9 @@ namespace Tarsiege
                 filamentHot = new Color(0.35f, 0.9f, 3.0f),
                 filamentCool = new Color(0.15f, 0.45f, 2.2f),
                 tendril = new Color(0.5f, 1.1f, 3.0f),
-                ring = new Color(2.4f, 0.72f, 0.10f),
-                sparkHot = new Color(1f, 0.91f, 0.55f),
-                sparkCool = new Color(1f, 0.31f, 0.04f),
+                ring = new Color(1.8f, 2.2f, 3.4f),
+                sparkHot = new Color(0.9f, 1.0f, 1.3f),
+                sparkCool = new Color(0.35f, 0.55f, 1.1f),
                 smokeLight = new Color(0.78f, 0.78f, 0.78f, 0.8f),
                 smokeDark = new Color(0.5f, 0.5f, 0.52f, 0.5f),
                 filamentCountMul = 1f, tendrilCountMul = 1f, tendrilSpeedMul = 1f,
@@ -242,6 +242,8 @@ namespace Tarsiege
                     ConfigureEmbers(ps, scale, style);
                 else if (layer == "Smoke")
                     ConfigureSmoke(ps, scale, style);
+                else if (layer == "SonicRing")
+                    ConfigureSonicRing(ps, scale, style);
                 else if (layer.StartsWith("Shockwave"))
                     TintShockwave(ps, style);
 
@@ -465,6 +467,64 @@ namespace Tarsiege
             main.startColor = c;
         }
 
+        /// <summary>
+        /// ④b The clear sonic boom: one camera-facing crisp ring that expands
+        /// hard and dies — reads as the pressure wave from every angle. Pale
+        /// desaturated take on the style ring color so it stays in-family.
+        /// </summary>
+        void ConfigureSonicRing(ParticleSystem ps, float scale, in ExplosionStyle style)
+        {
+            var main = ps.main;
+            main.duration = 0.5f;
+            main.loop = false;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.startLifetime = 0.35f;
+            main.startSpeed = 0f;
+            main.startSize = 1f; // sized purely by the growth curve below
+            Color pale = Color.Lerp(style.ring, Color.white, 0.55f);
+            pale.a = 0.85f;
+            main.startColor = pale;
+
+            var emission = ps.emission;
+            emission.enabled = true;
+            emission.rateOverTime = 0f;
+            emission.SetBursts(new[] { new ParticleSystem.Burst(0.01f, (short)1) });
+
+            var shape = ps.shape;
+            shape.enabled = false;
+
+            var size = ps.sizeOverLifetime;
+            size.enabled = true;
+            // 0 -> full span in 0.35 s with a fast-out ease: the boom.
+            size.size = new ParticleSystem.MinMaxCurve(14f * scale, new AnimationCurve(
+                new Keyframe(0f, 0.05f, 0f, 6f),
+                new Keyframe(0.45f, 0.75f),
+                new Keyframe(1f, 1f, 0.6f, 0f)));
+
+            var color = ps.colorOverLifetime;
+            color.enabled = true;
+            var g = new Gradient();
+            g.SetKeys(
+                new[]
+                {
+                    new GradientColorKey(Color.white, 0f),
+                    new GradientColorKey(Color.white, 1f)
+                },
+                new[]
+                {
+                    new GradientAlphaKey(0.9f, 0f),
+                    new GradientAlphaKey(0.5f, 0.4f),
+                    new GradientAlphaKey(0f, 1f)
+                });
+            color.color = new ParticleSystem.MinMaxGradient(g);
+
+            ParticleSystemRenderer renderer = ps.GetComponent<ParticleSystemRenderer>();
+            renderer.renderMode = ParticleSystemRenderMode.Billboard;
+            renderer.sortMode = ParticleSystemSortMode.YoungestInFront;
+            renderer.sortingFudge = -0.15f;
+            renderer.enableGPUInstancing = false;
+        }
+
         /// <summary>⑤ Sparks: warm ballistic embers (unchanged Broadside accent).</summary>
         void ConfigureEmbers(ParticleSystem ps, float scale, in ExplosionStyle style)
         {
@@ -472,7 +532,7 @@ namespace Tarsiege
             main.duration = 0.35f;
             main.loop = false;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(0.45f, 0.95f);
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.6f, 1.3f);
             main.startSpeed = new ParticleSystem.MinMaxCurve(7f * scale, 18f * scale);
             main.startSize = new ParticleSystem.MinMaxCurve(0.025f * scale, 0.085f * scale);
             main.startColor = new ParticleSystem.MinMaxGradient(style.sparkHot, style.sparkCool);
@@ -515,9 +575,11 @@ namespace Tarsiege
             main.duration = 1.1f;
             main.loop = false;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(1.4f, 2.6f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(0.7f * scale, 2.8f * scale);
-            main.startSize = new ParticleSystem.MinMaxCurve(1.6f * scale, 3f * scale);
+            main.startLifetime = new ParticleSystem.MinMaxCurve(1.1f, 2.0f);
+            // Fast initial expansion that the damp below arrests: the cloud
+            // BILLOWS out of the blast rather than drifting in late.
+            main.startSpeed = new ParticleSystem.MinMaxCurve(4f * scale, 9f * scale);
+            main.startSize = new ParticleSystem.MinMaxCurve(2.4f * scale, 4.4f * scale);
             main.startRotation = new ParticleSystem.MinMaxCurve(-Mathf.PI, Mathf.PI);
             main.startColor = new ParticleSystem.MinMaxGradient(style.smokeLight, style.smokeDark);
             main.gravityModifier = -0.045f;
@@ -527,18 +589,26 @@ namespace Tarsiege
             emission.rateOverTime = 0f;
             emission.SetBursts(new[]
             {
-                new ParticleSystem.Burst(0.08f,
-                    (short)Mathf.RoundToInt(8f * scale * style.smokeCountMul),
-                    (short)Mathf.RoundToInt(14f * scale * style.smokeCountMul)),
-                new ParticleSystem.Burst(0.28f,
-                    (short)Mathf.RoundToInt(3f * scale * style.smokeCountMul),
-                    (short)Mathf.RoundToInt(6f * scale * style.smokeCountMul))
+                // WITH the blast, not after it (reference: smoke is fully
+                // present 8 frames past detonation).
+                new ParticleSystem.Burst(0.02f,
+                    (short)Mathf.RoundToInt(14f * scale * style.smokeCountMul),
+                    (short)Mathf.RoundToInt(20f * scale * style.smokeCountMul)),
+                new ParticleSystem.Burst(0.15f,
+                    (short)Mathf.RoundToInt(5f * scale * style.smokeCountMul),
+                    (short)Mathf.RoundToInt(8f * scale * style.smokeCountMul))
             });
 
             var shape = ps.shape;
             shape.enabled = true;
             shape.shapeType = ParticleSystemShapeType.Sphere;
-            shape.radius = 0.35f * scale;
+            shape.radius = 0.6f * scale;
+
+            // Arrest the burst speed fast: shoot out, then hang and churn.
+            var limit = ps.limitVelocityOverLifetime;
+            limit.enabled = true;
+            limit.limit = 1.2f * scale;
+            limit.dampen = 0.35f;
 
             var color = ps.colorOverLifetime;
             color.enabled = true;
@@ -547,16 +617,16 @@ namespace Tarsiege
             var size = ps.sizeOverLifetime;
             size.enabled = true;
             size.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(
-                new Keyframe(0f, 0.28f),
-                new Keyframe(0.24f, 0.8f),
-                new Keyframe(1f, 1.45f)));
+                new Keyframe(0f, 0.45f),
+                new Keyframe(0.3f, 1.1f),
+                new Keyframe(1f, 1.9f)));
 
             var noise = ps.noise;
             noise.enabled = true;
             noise.quality = ParticleSystemNoiseQuality.High;
-            noise.strength = new ParticleSystem.MinMaxCurve(0.65f * scale, 1.5f * scale);
-            noise.frequency = 0.23f;
-            noise.scrollSpeed = 0.22f;
+            noise.strength = new ParticleSystem.MinMaxCurve(1.2f * scale, 2.4f * scale);
+            noise.frequency = 0.35f;
+            noise.scrollSpeed = 0.5f;
             noise.damping = true;
 
             var velocity = ps.velocityOverLifetime;
@@ -597,10 +667,11 @@ namespace Tarsiege
                 new[]
                 {
                     // Neutral ramp — the Simple Lit material picks up scene color,
-                    // so the gradient only darkens with age, never tints.
-                    new GradientColorKey(new Color(0.85f, 0.85f, 0.85f), 0f),
-                    new GradientColorKey(new Color(0.55f, 0.55f, 0.57f), 0.4f),
-                    new GradientColorKey(new Color(0.3f, 0.3f, 0.33f), 1f)
+                    // so the gradient only darkens with age, never tints. Floor
+                    // stays mid-grey: the reference cloud never goes near-black.
+                    new GradientColorKey(new Color(0.95f, 0.95f, 0.95f), 0f),
+                    new GradientColorKey(new Color(0.75f, 0.75f, 0.77f), 0.4f),
+                    new GradientColorKey(new Color(0.58f, 0.58f, 0.61f), 1f)
                 },
                 new[]
                 {
