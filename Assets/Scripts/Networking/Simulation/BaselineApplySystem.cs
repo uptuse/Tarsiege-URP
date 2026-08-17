@@ -242,6 +242,19 @@ namespace Tarsiege.Networking
 
             byte[][] previous = adapters.Registry.CaptureAll();
             Loadout previousLoadout = slot.Target.BaselineAvatar.CurrentLoadout.Clone();
+
+            // The health this apply is about to overwrite. Taken HERE — before anything below
+            // mutates it — because a transition is a comparison and the "before" side stops
+            // existing the moment the restore loop runs. Five field reads off the live
+            // component, not a decode of `previous[3]`: the health component's index is one
+            // more magic number this method does not need, and the component is right there.
+            //
+            // The announcement itself is at the very bottom of this method, outside the try,
+            // for the reason stated there.
+            Health replicatedHealth = slot.Target.BaselineAvatar.health;
+            HealthState healthBefore = replicatedHealth != null
+                ? replicatedHealth.CaptureSimulationState()
+                : default;
             // A complete owner baseline is stronger than message 5 and replaces movement
             // before prediction resets. Ordinary owner deltas retain message 5 as their
             // movement path. Remote movement is presentation-buffered and never restored.
@@ -298,6 +311,19 @@ namespace Tarsiege.Networking
             // It also only runs on an apply that fully succeeded, so a cue can never announce a
             // shot from a baseline the client went on to reject.
             slot.Target.PublishWeaponFireCue(weaponState);
+
+            // Deliberately OUTSIDE the try as well, and for a sharper version of the same
+            // reason. Wave 2 gated Health.ApplyDamage on the firing authority, so on a client
+            // this restore is now the ONLY thing that writes health — and it writes it
+            // silently, which left remote deaths and revives invisible on every peer but the
+            // server. This is the announcement of what the number that just landed MEANT.
+            //
+            // It must not be able to fire on a REJECTED apply: the catch above restores the
+            // previous component payloads, and a Died raised on the way in and undone on the
+            // way out is a kill the authority never sent. Reaching it only on the success path
+            // is what makes that impossible, rather than merely unlikely.
+            if (replicatedHealth != null)
+                slot.Target.PublishReplicatedHealthTransition(healthBefore);
         }
 
         EntityBaselineStageResult Reject(SimDiagnosticCode code)

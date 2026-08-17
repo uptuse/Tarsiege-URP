@@ -47,13 +47,15 @@ namespace Tarsiege
             public readonly bool PlayerRespawned;
 
             /// <summary>
-            /// Participants the reset actually put back on a spawn point. One offline (the
-            /// single local avatar); in a session, however many the authority repositioned
-            /// through <see cref="IAuthoritativeMatchRespawn"/>.
+            /// Participants the reset actually put back on a spawn point. Offline, the single
+            /// local avatar plus every LIVING offline bot; in a session, however many the
+            /// authority repositioned through <see cref="IAuthoritativeMatchRespawn"/>.
             ///
             /// <para>A count rather than a second bool, because in a session the interesting
             /// failure is a PARTIAL one — sixteen players in the roster and three moved says
-            /// something a "true" cannot.</para>
+            /// something a "true" cannot. Offline it says the same thing about the bot roster:
+            /// "1" where seven bots are on the field is the defect this count exists to make
+            /// visible, not a success.</para>
             /// </summary>
             public readonly int ParticipantsRepositioned;
 
@@ -86,6 +88,13 @@ namespace Tarsiege
         // Snapshot buffer. Iterating the live registry would be a mutation-during-iteration
         // bug the moment a deployable is destroyed: Health.OnDisable unregisters itself.
         static readonly List<Health> Buffer = new List<Health>(64);
+
+        /// <summary>
+        /// The same snapshot discipline, one type up, for the offline bot reposition. Cleared
+        /// on both sides of its walk and in <see cref="ResetStatics"/>, because a static
+        /// holding scene references across a session is what StaticResetTests forbids.
+        /// </summary>
+        static readonly List<PlayerAvatar> AvatarBuffer = new List<PlayerAvatar>(64);
 
         /// <summary>
         /// Scene-authored vehicles, snapshotted at scene load — BEFORE stations, patrol
@@ -181,6 +190,7 @@ namespace Tarsiege
         static void ResetStatics()
         {
             Buffer.Clear();
+            AvatarBuffer.Clear();
             SceneVehicles.Clear(); // repopulated by HookSceneCapture after scene load
             _despawn = null; // back to the default; a fixture's override must not survive
         }
@@ -388,6 +398,17 @@ namespace Tarsiege
         /// everyone else's — <c>RespawnManager</c> refuses outright
         /// (<c>RespawnLocalPlayer</c> returns on <c>IsNetworked</c>), so the seam is the only
         /// path that can run.</para>
+        ///
+        /// <para><b>THE OFFLINE ARM HAS A SECOND HALF, and it used to be missing.</b> The local
+        /// spawn handler owns exactly ONE avatar — the human's. Offline bots are owned by
+        /// <see cref="OfflineBotDirector"/>, which learns nothing about a match restart: a bot
+        /// that died before the horn comes back on its own respawn timer, but a bot still
+        /// STANDING when the horn blew simply keeps standing, mid-field, wherever match one
+        /// left it. So the offline defect was the exact one the networked seam was built to
+        /// fix, one assembly lower down and with nobody to ask. Nobody is asked here either:
+        /// offline there is no authority boundary to cross, both types live in
+        /// <c>Tarsiege.Runtime</c>, and inventing a seam that only one composition would ever
+        /// install would be ceremony rather than a boundary.</para>
         /// </summary>
         static bool RespawnParticipants(ulong matchSeed, out int repositioned)
         {
@@ -409,11 +430,101 @@ namespace Tarsiege
                 return receipt.Repositioned > 0;
             }
 
+            // The human FIRST, and the order is load-bearing: SpawnAllocator hands out
+            // markers without replacement and reserves what it hands out, so whoever asks
+            // first gets the better pick. The person at the keyboard is that whoever, and
+            // this is also the pre-existing behaviour — a bot must not be able to push the
+            // player onto a worse spawn than they had before this method grew a second half.
             var handler = GameBootstrap.Instance != null ? GameBootstrap.Instance.SpawnHandler : null;
-            if (handler == null) return false;
-            handler.RespawnLocalPlayer();
-            repositioned = 1;
-            return true;
+            if (handler != null)
+            {
+                handler.RespawnLocalPlayer();
+                repositioned = 1;
+            }
+
+            // …and NOT gated on that handler. A composition with no spawn handler at all (a
+            // tool, a fixture, a headless bot soak) still has bots on the field, and refusing
+            // to move them because nobody was there to move the human would be the same
+            // silent skip in a new place.
+            repositioned += RepositionLivingOfflineBots();
+
+            // Symmetric with the networked arm above, which reports "somebody was put back"
+            // rather than "the local player specifically was" — the field is read as a
+            // did-anything-happen flag by §C13 diagnostics, and the count carries the detail.
+            return repositioned > 0;
+        }
+
+        /// <summary>
+        /// Puts every LIVING offline bot back on a spawn point, drawing from the epoch
+        /// <see cref="Run"/> has just seeded.
+        ///
+        /// <para><b>Living only.</b> A dead bot is mid-timer inside
+        /// <see cref="OfflineBotDirector"/> — its motor and <c>CharacterController</c> are
+        /// switched off to freeze the corpse for the kill to read, and the director re-enables
+        /// them when the timer fires. Moving that corpse here would put a frozen body on a
+        /// spawn point and then let the director move it again seconds later; leaving it alone
+        /// costs nothing, because the timer's own respawn already draws from this same epoch.</para>
+        ///
+        /// <para><b>Identified by <see cref="AiControlled"/>, not by asking the director.</b>
+        /// That marker is added by the same pass that strips the human organs off a bot rig, it
+        /// is exactly the "this avatar is not a person" question being asked, and reading it off
+        /// the avatar keeps this free of the director's private roster — which does not exist in
+        /// every offline composition that has bots in it (the gun-feel harness, a fixture). The
+        /// local avatar is skipped explicitly as well as implicitly: the human's rig carries no
+        /// marker, and a belt-and-braces check is cheaper than the bug where it one day does.</para>
+        ///
+        /// <para><b>Deliberately NOT healed or re-armed.</b> A restart tops up every damaged
+        /// base object, vehicle and dummy in the sweep above, so a living bot arriving at match
+        /// two on five hit points is a real inconsistency — and fixing it HERE would be a second,
+        /// partial copy of <c>OfflineBotDirector.Respawn</c>, which re-applies the loadout for
+        /// the bot's ROLE and owns that contract. Two copies drift on the first tuning change.
+        /// Named here so the omission is a decision on the record rather than an oversight to
+        /// rediscover.</para>
+        /// </summary>
+        static int RepositionLivingOfflineBots()
+        {
+            // NO CLOCK, and that is a property rather than a convenience. §C4 keeps Time out
+            // of this layer (SIM001), and the allocator's `now` argument does exactly one job:
+            // expiring reservations. A constant therefore makes every reservation taken in
+            // this pass PERMANENT for the pass — which is precisely what a mass reposition
+            // wants, because it is the reservation that stops two bots landing on one marker.
+            // Zero specifically, so the reservation the local respawn above took against the
+            // real clock (`Time.time + 1.5`) does NOT prune here: the human's marker stays
+            // taken and the bots route around it, which is the whole reason they go second.
+            const float NoClock = 0f;
+            PlayerAvatar local = LocalPlayerContext.Avatar;
+
+            // Snapshot for the same reason the Health sweep takes one: nothing below
+            // unregisters an avatar today, and a placement path that one day does would
+            // otherwise mutate the list mid-walk.
+            AvatarBuffer.Clear();
+            AvatarBuffer.AddRange(RegistryOf<PlayerAvatar>.Items);
+
+            int moved = 0;
+            for (int i = 0; i < AvatarBuffer.Count; i++)
+            {
+                PlayerAvatar avatar = AvatarBuffer[i];
+                if (avatar == null || avatar == local) continue;
+                if (avatar.GetComponent<AiControlled>() == null) continue;
+                if (avatar.health != null && !avatar.health.IsAlive) continue;
+
+                SpawnAllocator.TryAllocate(avatar.team, NoClock, out SpawnPlacement placement);
+                avatar.transform.SetPositionAndRotation(
+                    placement.Position, placement.Rotation);
+
+                // Teleport rather than the transform write alone: the motor carries its own
+                // integration position and velocity, and a body moved behind its back arrives
+                // at match two still carrying match one's momentum — which, in a game whose
+                // whole subject is momentum, is a bot sliding off its spawn point at 90 m/s.
+                // Null only in a fixture; the shipped bot rig always has one.
+                if (avatar.motor != null)
+                    avatar.motor.Teleport(placement.Position, Vector3.zero);
+
+                moved++;
+            }
+
+            AvatarBuffer.Clear();
+            return moved;
         }
     }
 }

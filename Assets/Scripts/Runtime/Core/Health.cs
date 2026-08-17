@@ -535,25 +535,12 @@ namespace Tarsiege
         }
 
         /// <summary>
-        /// PRESENTATION-SIDE REPLICATION SEAM (§C6). Applies an authoritative health value
-        /// arriving from the server and raises the SAME events a local change would, so
-        /// every existing listener — HUD, corpse handling, damage FX, alarms — works
-        /// unmodified on a client that never computed the number itself.
-        ///
-        /// <para>It fires the TRANSITIONS, not just <see cref="Changed"/>: crossing to zero
-        /// raises <see cref="Died"/> and crossing back raises <see cref="Revived"/>, because
-        /// a listener that only ever hears "changed" cannot tell a scratch from a death.
-        /// The <see cref="DamageInfo"/> it passes is deliberately empty — a replicated value
-        /// carries no attacker, no direction and no damage type, and inventing them would be
-        /// worse than saying nothing.</para>
-        ///
-        /// <para>NOTHING IN THE SIMULATION MAY READ THIS. The asmdef ladder already
-        /// guarantees it (<c>Tarsiege.Simulation</c> cannot see this assembly) and no
-        /// sim-side reader may be added: this is a display of the server's answer, never an
-        /// input to anyone's authority.</para>
+        /// Writes a health value with no transition semantics at all — the number and
+        /// <see cref="Changed"/>, nothing else. Used by content setup
+        /// (<c>VehicleRoot</c> sizing a vehicle from its definition) rather than by play.
+        /// A death or a revive must go through <see cref="ApplyDamage"/> or
+        /// <see cref="Repair"/>, which own the latch.
         /// </summary>
-
-
         public void SetHealth(float value)
         {
             Current = Mathf.Clamp(value, 0f, maxHealth);
@@ -574,7 +561,19 @@ public HealthState CaptureSimulationState()
 
     
 
-public void RestoreSimulationState(in HealthState state)
+        /// <summary>
+        /// A SILENT STATE WRITE, and it must stay one. This is the rewind primitive: it is
+        /// reached from the wire apply, from that apply's ROLLBACK when it faults, and from
+        /// tick-0 divergence seeding, and it cannot tell those three apart. So it announces
+        /// nothing but <see cref="TeamChanged"/> (which is a re-file, not a transition), and
+        /// the caller that DOES know it is applying the authority's answer says so afterwards
+        /// through <see cref="AnnounceReplicatedTransition"/>.
+        ///
+        /// <para>Splitting the two is the whole point. A Died raised from here would also fire
+        /// on the rollback of a rejected baseline — a death the authority never sent, undone
+        /// one line later — which is exactly what <c>C5HealthDeathTests</c> pins against.</para>
+        /// </summary>
+        public void RestoreSimulationState(in HealthState state)
         {
             StateValidationResult validation = state.Validate();
             if (!validation.IsValid)
@@ -598,5 +597,92 @@ public void RestoreSimulationState(in HealthState state)
             // this same field back and recurse.
             if (team != previousTeam) TeamChanged?.Invoke(team);
         }
-}
+
+        /// <summary>
+        /// PRESENTATION-SIDE REPLICATION SEAM (§C6) — the authority's answer has landed, tell
+        /// the listeners what it MEANT.
+        ///
+        /// <para><b>The gap this closes.</b> Wave 2 put the damage ingress behind
+        /// <c>TurretBrain.IsFiringAuthority</c>, so on a client nothing local decides health any
+        /// more and <see cref="RestoreSimulationState"/> became the ONLY way a number reaches
+        /// this component. That restore raised nothing. The health bar survived because
+        /// <c>HudScreen</c> polls <see cref="Fraction"/>; everything driven by a transition did
+        /// not — a remote player's death animation never played and a revive never cleared it.
+        /// The doc block that described this seam had been sitting above
+        /// <see cref="SetHealth"/>, attached to the wrong member, describing behaviour no code
+        /// performed.</para>
+        ///
+        /// <para><b>Called by the ONE caller that knows this is an arrival</b> —
+        /// <c>BaselineApplySystem.Apply</c>, after a fully successful apply and outside its
+        /// rollback scope, via <c>NetworkPlayerOwnership.PublishReplicatedHealthTransition</c>.
+        /// It is not folded into the restore itself because the restore is also the rewind
+        /// (see there): a rejected baseline rolls back, and a Died/Revived pair straddling that
+        /// rollback would be a kill nobody sent.</para>
+        ///
+        /// <para><b>WHAT IT RAISES, AND WHAT IT REFUSES TO RAISE.</b>
+        /// <list type="bullet">
+        /// <item><see cref="Changed"/> on any change of the number — the same event a local
+        /// write raises, carrying the same pair.</item>
+        /// <item><see cref="Died"/> on a downward crossing and <see cref="Revived"/> on an
+        /// upward one, on the SAME predicate the local paths use
+        /// (<see cref="IsAlive"/>, i.e. <c>Current &gt; 0</c>) so a client and the authority
+        /// cannot disagree about what counts as a death. The revive deliberately does NOT
+        /// re-apply <see cref="Repair"/>'s 0.2 revive threshold: the authority already applied
+        /// its own revive policy before it sent this number, and a client re-deciding would be
+        /// a second opinion about the authority's answer.</item>
+        /// <item><b>NOT <see cref="Damaged"/>.</b> A replicated value carries no attacker, no
+        /// hit point and no damage type. <c>HudScreen.OnLocalDamaged</c> reads
+        /// <c>info.hitPoint</c> to point the directional hit indicator, so an empty
+        /// <see cref="DamageInfo"/> would not be "no information" — it would be an arrow
+        /// confidently pointing at the world origin. <see cref="ApplyDamage"/>'s own note
+        /// already rules that the honest fix for the damage cues is a replicated damage cue
+        /// beside the existing beam and tracer ones; this is that ruling being kept, not
+        /// rediscovered.</item>
+        /// <item><b>NOT the <c>GameEvents</c> statics.</b> <c>RaiseObjectDestroyed</c> is the
+        /// kill feed's publisher and it carries attribution this has none of; the committed
+        /// event channel owns that crossing.</item>
+        /// </list></para>
+        ///
+        /// <para><b>Why firing these on a non-authority peer is safe — the audit, so it is not
+        /// re-litigated.</b> <see cref="Died"/> has three gameplay subscribers and none of them
+        /// can act here. <c>NetworkPlayerOwnership.OnServerAvatarDied</c> is subscribed only
+        /// under <c>IsServer</c> AND re-checks <c>IsServer</c> on entry, so it cannot start a
+        /// server respawn on a client. <c>RespawnManager.OnPlayerDied</c> subscribes only to the
+        /// avatar it instantiated itself, and it retires that avatar the moment the session
+        /// starts. <c>VehicleRoot.OnDied</c> ejects and detonates — and is unreachable, because
+        /// <c>HealthStateAdapter</c> is only ever built into <c>AvatarStateAdapterSet</c>, so
+        /// the only bodies this path restores are player avatars. Everything else on these two
+        /// events is presentation: the 3P death/revive animation, the destroyed tint, the power
+        /// re-file. <b>A listen host reaches none of it</b> — only non-server player objects
+        /// register with the baseline applier, so the host raises Died once, from
+        /// <see cref="ApplyDamage"/>, exactly as it always did.</para>
+        ///
+        /// <para>NOTHING IN THE SIMULATION MAY READ THIS. The asmdef ladder already guarantees
+        /// it (<c>Tarsiege.Simulation</c> cannot see this assembly) and no sim-side reader may
+        /// be added: this is a display of the server's answer, never an input to anyone's
+        /// authority.</para>
+        /// </summary>
+        /// <param name="previous">
+        /// This component's state as captured immediately BEFORE the restore. The crossing is a
+        /// comparison, so the caller has to have kept it; passing the post-restore state would
+        /// make every announcement a no-op and the seam silently dead again.
+        /// </param>
+        public void AnnounceReplicatedTransition(in HealthState previous)
+        {
+            bool wasAlive = previous.Current > 0f;
+
+            // Bit comparison rather than float !=, the same idiom the config check above uses:
+            // it is NaN-safe, and a restore that repeats the current value must announce
+            // nothing at all — deltas repeat unchanged components constantly.
+            if (BitConverter.SingleToInt32Bits(previous.Current) !=
+                BitConverter.SingleToInt32Bits(Current))
+                Changed?.Invoke(Current, maxHealth);
+
+            // Exclusive by construction: a value cannot cross both ways in one apply, and an
+            // apply that crosses neither (a scratch, a repeat) announces no transition. That
+            // is what makes this idempotent under a repeated baseline.
+            if (wasAlive && !IsAlive) Died?.Invoke(this, default);
+            else if (!wasAlive && IsAlive) Revived?.Invoke(this);
+        }
+    }
 }

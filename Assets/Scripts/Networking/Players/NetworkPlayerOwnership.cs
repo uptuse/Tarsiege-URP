@@ -1878,6 +1878,33 @@ public static bool IsCurrentBaselineAcknowledgement(
             _weaponFireCue.Observe(weaponState);
         }
 
+        /// <summary>
+        /// Client-side death/revive announcement for a body this peer does not resolve damage
+        /// for. Wave 2 gated <c>Health.ApplyDamage</c> on the firing authority, so on a client
+        /// the replicated restore is the ONLY thing that writes health — and it writes it
+        /// silently, which left every remote death, revive and hit cue dead on this peer.
+        /// <c>Health.AnnounceReplicatedTransition</c> carries the full reasoning and the
+        /// subscriber audit.
+        ///
+        /// <para><c>IsServer</c> first, on the same belt-and-braces terms as
+        /// <see cref="PublishWeaponFireCue"/>: only non-server player objects register with
+        /// the baseline applier, so a host never reaches this — and if a future composition
+        /// ever did, the host's own <c>ApplyDamage</c> has already raised these events and a
+        /// second raise would double every death.</para>
+        ///
+        /// <para>Called from <c>BaselineApplySystem.Apply</c> AFTER its try block, for the
+        /// same reason the cue is: a rejected apply rolls the avatar back to its previous
+        /// component payloads, and a Died/Revived pair straddling that rollback would announce
+        /// a kill the authority never sent.</para>
+        /// </summary>
+        internal void PublishReplicatedHealthTransition(in HealthState previous)
+        {
+            if (IsServer) return;
+            if (_avatar == null || _avatar.health == null) return;
+
+            _avatar.health.AnnounceReplicatedTransition(previous);
+        }
+
 internal void RecordBaselineApplied(uint tick, bool full)
         {
             _trace?.RecordEvidence(
