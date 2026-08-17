@@ -40,6 +40,7 @@ from identity.authority import (
     server_scope,
 )
 from identity.clock import ManualClock
+from identity.keys import Keyring
 from identity.reason_codes import AUDIT_REASONS, IdentityError
 from identity.service import FakeAuthority, canonical_json, handle_request, serve
 from identity.tokens import (
@@ -80,18 +81,59 @@ def retag(claims: dict, tag: str | None = None) -> str:
 class AdapterLabellingTests(unittest.TestCase):
     """The labels are the safety feature, so they are asserted rather than trusted."""
 
-    def test_no_adapter_anywhere_claims_to_be_production_ready(self):
-        self.assertFalse(PRODUCTION_READY)
-        self.assertEqual(PRODUCTION_READY_ADAPTERS, frozenset())
+    # ---------------------------------------------------------------------------------
+    # EDITED ON PURPOSE. This block used to assert that nothing in the package was
+    # production-ready, and its own comment said that landing a real adapter is the thing
+    # that must edit it deliberately. `Ed25519SignatureAdapter` is that adapter; see
+    # `docs/proposed/ADR-0011-token-authority.md` for the decision and `keys.py` for the
+    # key management the old comment listed as missing.
+    #
+    # The safety property has not been dropped, only re-aimed: the table below is exhaustive
+    # over every adapter in the package, so a *new* adapter cannot claim production
+    # readiness without failing this test until somebody adds its row on purpose.
+    # ---------------------------------------------------------------------------------
+
+    EXPECTED_READINESS = {
+        # adapter type name: (production_ready == verification is trustworthy)
+        "UnsafeLocalTagAdapter": False,     # keyless SHA-256; still forgeable, still proved below
+        "Ed25519SignatureAdapter": True,    # real asymmetric signature, RFC 8032 vectors pinned
+        "FakeLocalProviderAdapter": False,  # invents accounts from local names
+        "SteamworksProviderAdapter": True,  # real code; each *instance* is False without a credential
+        "EpicOnlineServicesProviderAdapter": False,
+        "UnityGamingServicesProviderAdapter": False,
+    }
+
+    def test_every_adapter_declares_the_readiness_this_test_expects_of_it(self):
+        self.assertTrue(PRODUCTION_READY)
+        self.assertEqual(PRODUCTION_READY_ADAPTERS, frozenset({"ed25519", "steam"}))
+
+        declared = {t.__name__ for t in ALL_SIGNATURE_ADAPTERS + ALL_PROVIDER_ADAPTERS}
+        self.assertEqual(
+            declared, set(self.EXPECTED_READINESS),
+            "an adapter was added or removed without deciding its production readiness here",
+        )
         for adapter_type in ALL_SIGNATURE_ADAPTERS + ALL_PROVIDER_ADAPTERS:
             with self.subTest(adapter=adapter_type.__name__):
-                self.assertFalse(adapter_type.production_ready)
+                self.assertEqual(
+                    bool(adapter_type.production_ready),
+                    self.EXPECTED_READINESS[adapter_type.__name__],
+                )
 
-    def test_requiring_production_refuses_every_adapter_that_exists(self):
-        for adapter_type in (UnsafeLocalTagAdapter, Ed25519SignatureAdapter, FakeLocalProviderAdapter):
-            with self.subTest(adapter=adapter_type.__name__):
+    def test_requiring_production_still_refuses_every_scaffolding_adapter(self):
+        for adapter in (UnsafeLocalTagAdapter(), FakeLocalProviderAdapter()):
+            with self.subTest(adapter=type(adapter).__name__):
                 with self.assertRaises(UnsafeAdapterError):
-                    require_production(adapter_type())
+                    require_production(adapter)
+
+    def test_a_steam_adapter_without_a_credential_is_not_production_ready(self):
+        # The dangerous shape would be a Steam adapter that looks configured because the
+        # class is real. An instance reports readiness from whether it actually holds a
+        # publisher credential, so an unconfigured deployment is refused, not trusted.
+        adapter = SteamworksProviderAdapter()
+
+        self.assertFalse(adapter.production_ready)
+        with self.assertRaises(UnsafeAdapterError):
+            require_production(adapter)
 
     def test_the_local_tag_is_forgeable_by_anyone_and_this_test_proves_it(self):
         # Stated out loud rather than left implicit. The tag is a keyless SHA-256, so an
@@ -109,15 +151,29 @@ class AdapterLabellingTests(unittest.TestCase):
 
         self.assertEqual(validated.subject, "somebody-elses-account")
 
-    def test_the_unimplemented_signature_adapter_raises_on_both_operations(self):
-        adapter = Ed25519SignatureAdapter()
-        for call in (lambda: adapter.sign(b"x"), lambda: adapter.verify(b"x", "y")):
-            with self.assertRaises(AdapterNotImplementedError):
-                call()
+    def test_an_ed25519_adapter_with_no_keys_at_all_refuses_to_be_built(self):
+        # Previously this adapter raised on every call because it was a label. Now the
+        # failure moved to construction, which is strictly better: an adapter holding no
+        # keys accepts nothing, and discovering that at the first player's join rather than
+        # at startup is how a deployment goes down at the worst possible moment.
+        with self.assertRaises(ValueError):
+            Ed25519SignatureAdapter()
 
-    def test_every_provider_adapter_names_its_blocker(self):
+    def test_a_verify_only_adapter_cannot_mint_tokens(self):
+        # The shape a community server runs in. It is not merely that it should not sign —
+        # it holds no secret, so it cannot, and this is the whole reason the scheme is
+        # asymmetric rather than an HMAC every operator would have to be handed.
+        keyring = Keyring(ManualClock(T0))
+        key = keyring.generate()
+        server_side = Ed25519SignatureAdapter(
+            verification_keys={key.kid: keyring.verification_key(key.kid)}, now_ms=T0
+        )
+
+        with self.assertRaises(UnsafeAdapterError):
+            server_side.sign(b'{"claims":1}')
+
+    def test_every_unbuilt_provider_adapter_names_its_blocker(self):
         for adapter_type in (
-            SteamworksProviderAdapter,
             EpicOnlineServicesProviderAdapter,
             UnityGamingServicesProviderAdapter,
         ):
@@ -782,6 +838,99 @@ class DaemonRefusalTests(unittest.TestCase):
         # The failure mode here is not that it breaks. It is that it works perfectly and
         # authenticates nobody, so starting it has to be an act, not a default.
         self.assertEqual(service_module.main(["--port", "0"]), 2)
+
+
+class RealAuthorityServiceTests(unittest.TestCase):
+    """The endpoints that only exist once there are real keys to distribute and rotate."""
+
+    def setUp(self):
+        self.clock = ManualClock(T0)
+        keyring = Keyring(self.clock)
+        self.first_kid = keyring.generate().kid
+        self.authority = service_module.TokenAuthority(
+            keyring=keyring, audience=AUDIENCE, clock=self.clock,
+            require_production_signer=False,
+        )
+        self.authority.bans.register_principal(
+            Principal(principal_id="svc", role=ROLE_SERVICE_AUTHORITY)
+        )
+        self.authority.bans.register_principal(Principal(
+            principal_id="op.eu", role=ROLE_SERVER_OPERATOR,
+            owned_scopes=frozenset({server_scope("tarsiege-eu-01")}),
+        ))
+
+    def call(self, method, path, payload=None, principal="svc"):
+        body = canonical_json(payload or {}).encode() if payload is not None else b"{}"
+        return handle_request(self.authority, method, path, body, principal)
+
+    def test_health_reports_the_real_signing_backend(self):
+        payload = self.call("GET", "/v1/health").payload
+
+        self.assertTrue(payload["production_ready"])
+        self.assertEqual(payload["verification"], "ed25519")
+        self.assertIn("ed25519", payload["signing"])
+
+    def test_the_key_document_is_public_and_carries_no_secret(self):
+        # Unauthenticated on purpose: a server must not have to authenticate in order to
+        # learn how to authenticate.
+        response = self.call("GET", "/v1/keys", principal="unauthenticated")
+
+        self.assertEqual(response.status, 200)
+        kids = [key["kid"] for key in response.payload["document"]["keys"]]
+        self.assertEqual(kids, [self.first_kid])
+        self.assertNotIn("seed", response.body)
+        self.assertNotIn("secret", response.body)
+
+    def test_an_issued_token_verifies_and_then_dies_with_its_key(self):
+        token = self.call("POST", "/v1/token/issue", {"subject": "steam:76561190000000000"})
+        self.assertTrue(self.call("POST", "/v1/token/introspect",
+                                  {"token": token.payload["token"]}).payload["valid"])
+
+        self.call("POST", "/v1/keys/revoke", {"kid": self.first_kid})
+
+        introspected = self.call("POST", "/v1/token/introspect",
+                                 {"token": token.payload["token"]}).payload
+        self.assertFalse(introspected["valid"])
+        self.assertEqual(introspected["audit_reason"], "IDENTITY_TOKEN_ISSUER_UNKNOWN")
+
+    def test_rotation_promotes_a_new_key_and_keeps_the_old_one_verifying(self):
+        token = self.call("POST", "/v1/token/issue", {"subject": "steam:76561190000000000"})
+
+        rotated = self.call("POST", "/v1/keys/rotate").payload
+
+        self.assertNotEqual(rotated["active_kid"], self.first_kid)
+        self.assertEqual(rotated["keys"], 2)
+        self.assertTrue(self.call("POST", "/v1/token/introspect",
+                                  {"token": token.payload["token"]}).payload["valid"])
+
+    def test_a_server_operator_may_not_rotate_or_revoke_the_signing_key(self):
+        # Same argument that stops an operator issuing a global ban, applied to the sharper
+        # instrument: revoking this key disconnects every player on every server.
+        for path, payload in (("/v1/keys/rotate", {}), ("/v1/keys/revoke", {"kid": self.first_kid})):
+            with self.subTest(path=path):
+                response = self.call("POST", path, payload, principal="op.eu")
+
+                self.assertEqual(response.status, 403)
+                self.assertEqual(response.payload["reason_code"], "AUTHZ_ROLE_INSUFFICIENT")
+
+    def test_an_unregistered_principal_may_not_rotate(self):
+        response = self.call("POST", "/v1/keys/rotate", {}, principal="whoever")
+
+        self.assertEqual(response.status, 401)
+        self.assertEqual(response.payload["reason_code"], "AUTHZ_PRINCIPAL_UNKNOWN")
+
+    def test_too_short_an_overlap_is_refused_through_the_endpoint(self):
+        response = self.call("POST", "/v1/keys/rotate", {"overlap_ms": 1000})
+
+        self.assertFalse(response.payload["ok"])
+        self.assertIn("not expired", response.payload["detail"])
+
+    def test_the_fake_authority_has_no_keys_to_serve_and_says_so(self):
+        fake = FakeAuthority(audience=AUDIENCE, clock=self.clock)
+        response = handle_request(fake, "GET", "/v1/keys", b"{}", "svc")
+
+        self.assertEqual(response.status, 503)
+        self.assertEqual(response.payload["reason_code"], "IDENTITY_ADAPTER_NOT_PRODUCTION")
 
 
 if __name__ == "__main__":

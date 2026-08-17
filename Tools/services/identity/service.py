@@ -23,7 +23,9 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 
-from .adapters import UnsafeLocalTagAdapter
+from pathlib import Path
+
+from .adapters import Ed25519SignatureAdapter, UnsafeLocalTagAdapter
 from .authority import (
     GLOBAL_SCOPE,
     ROLE_SERVICE_AUTHORITY,
@@ -32,8 +34,10 @@ from .authority import (
     RevocationList,
 )
 from .clock import Clock, SystemClock
+from .keys import MIN_ROTATION_OVERLAP_MS, KeyManagementError, Keyring, KeyStore
+from .persistence import Journal, load_stores
 from .reason_codes import IdentityError
-from .tokens import MAX_CLOCK_SKEW_MS, FakeLocalIssuer, TokenValidator
+from .tokens import MAX_CLOCK_SKEW_MS, FakeLocalIssuer, TokenIssuer, TokenValidator
 
 
 MAX_REQUEST_BYTES = 4096
@@ -74,6 +78,11 @@ class Response:
 class FakeAuthority:
     """The three stores plus a validator, wired together. Local scaffolding only."""
 
+    keyring = None
+    """No keys at all. `/v1/keys` answers with a refusal rather than an empty document —
+    an empty key list and "this authority has no keys" look identical to a poller, and one
+    of them is a service worth retrying."""
+
     def __init__(self, audience: str = "tarsiege-match", clock: Clock | None = None) -> None:
         self.clock = clock or SystemClock()
         self.adapter = UnsafeLocalTagAdapter()
@@ -86,6 +95,69 @@ class FakeAuthority:
             clock=self.clock,
         )
         self.audience = audience
+
+    def readiness(self) -> dict[str, Any]:
+        return {
+            "authority": "fake-local",
+            "production_ready": False,
+            "signing": "none — keyless SHA-256 tag, forgeable by anyone",
+            "verification": "none",
+            "persistent": False,
+        }
+
+
+class TokenAuthority:
+    """The real one: an Ed25519 keyring, a real issuer, and stores that survive a restart.
+
+    Everything structural is shared with `FakeAuthority` — same stores, same validator,
+    same endpoints — because the boundary was never the fake part. What changes is that
+    the adapter holds keys, so a token it mints can be verified by a community server that
+    holds only public halves and can never mint one back.
+
+    **What is still missing, and is a deployment's job rather than this class's:** callers
+    are unauthenticated (the principal is a header), and there is no transport security.
+    Those are named in `docs/IDENTITY_BOUNDARY.md` §10 and the daemon still refuses to bind
+    anything but loopback because of them.
+    """
+
+    def __init__(
+        self,
+        keyring: Keyring,
+        audience: str = "tarsiege-match",
+        clock: Clock | None = None,
+        journal: Journal | None = None,
+        require_production_signer: bool = True,
+        issuer_id: str = "tarsiege-identity",
+    ) -> None:
+        self.clock = clock or SystemClock()
+        self.keyring = keyring
+        self.adapter = Ed25519SignatureAdapter(keyring=keyring)
+        self.issuer = TokenIssuer(
+            self.clock, self.adapter, issuer_id=issuer_id,
+            require_production_signer=require_production_signer,
+        )
+        if journal is not None:
+            self.revocations, self.bans = load_stores(journal, self.clock)
+        else:
+            self.revocations, self.bans = RevocationList(self.clock), BanStore(self.clock)
+        self.journal = journal
+        self.validator = TokenValidator(
+            trusted_issuers={self.issuer.issuer_id: self.adapter},
+            audience=audience,
+            clock=self.clock,
+        )
+        self.audience = audience
+
+    def readiness(self) -> dict[str, Any]:
+        return {
+            "authority": self.issuer.issuer_id,
+            "production_ready": self.adapter.production_ready,
+            "signing": self.adapter.backend.name,
+            "production_signing": self.adapter.production_ready_signing,
+            "verification": self.adapter.algorithm,
+            "persistent": self.journal is not None,
+            "rotation_overdue": self.keyring.is_rotation_overdue(),
+        }
 
 
 def handle_request(
@@ -100,10 +172,18 @@ def handle_request(
 
         route = (method.upper(), path)
         if route == ("GET", "/v1/health"):
-            return _ok({"ok": True, "authority": "fake-local", "production_ready": False})
+            return _ok(authority.readiness())
+        if route == ("GET", "/v1/keys"):
+            # Deliberately unauthenticated: this document is public by construction. It
+            # contains only public keys, and every game server needs it before it can
+            # verify anybody — gating it behind a credential would mean a server must
+            # authenticate to learn how to authenticate.
+            return _ok(_key_document(authority))
 
         handlers = {
             ("POST", "/v1/token/issue"): _issue,
+            ("POST", "/v1/keys/rotate"): _keys_rotate,
+            ("POST", "/v1/keys/revoke"): _keys_revoke,
             ("POST", "/v1/token/introspect"): _introspect,
             ("POST", "/v1/token/revoke"): _revoke,
             ("POST", "/v1/revocations"): _revocation_delta,
@@ -161,6 +241,71 @@ def _reject_unknown(payload: dict[str, Any], allowed: frozenset[str]) -> None:
         raise IdentityError(
             "AUTHZ_FIELD_OUT_OF_BOUNDS",
             f"undefined field(s): {', '.join(unknown)}")
+
+
+def _require_service_authority(authority: Any, principal_id: str) -> Principal:
+    """Key administration is a service-authority act, and only that.
+
+    A server operator may not rotate or revoke the signing key: those keys sign for every
+    server, and revoking one disconnects every player everywhere. It is the same argument
+    that stops an operator issuing a global ban (`authority.py`), applied to the sharper
+    instrument.
+    """
+    principal = authority.bans._principals.get(principal_id)  # noqa: SLF001 - same trust domain
+    if principal is None:
+        raise IdentityError("AUTHZ_PRINCIPAL_UNKNOWN", f"`{principal_id}` is not registered")
+    if principal.role != ROLE_SERVICE_AUTHORITY:
+        raise IdentityError(
+            "AUTHZ_ROLE_INSUFFICIENT",
+            "rotating or revoking a signing key affects every server and every live token; "
+            "only a service authority may do it",
+        )
+    return principal
+
+
+def _keyring_of(authority: Any) -> Any:
+    keyring = getattr(authority, "keyring", None)
+    if keyring is None:
+        raise IdentityError(
+            "IDENTITY_ADAPTER_NOT_PRODUCTION",
+            "this authority holds no signing keys — it is the fake local one, whose tag is a "
+            "keyless SHA-256. There is nothing to distribute or rotate.",
+        )
+    return keyring
+
+
+def _key_document(authority: Any) -> dict[str, Any]:
+    try:
+        return {"document": _keyring_of(authority).public_document()}
+    except KeyManagementError as exc:
+        raise IdentityError("IDENTITY_ADAPTER_NOT_PRODUCTION", str(exc)) from None
+
+
+def _keys_rotate(authority: Any, payload: dict[str, Any], principal_id: str) -> dict[str, Any]:
+    _reject_unknown(payload, frozenset({"overlap_ms"}))
+    _require_service_authority(authority, principal_id)
+    keyring = _keyring_of(authority)
+    try:
+        key = keyring.rotate(_integer(payload, "overlap_ms", MIN_ROTATION_OVERLAP_MS))
+    except KeyManagementError as exc:
+        raise IdentityError("AUTHZ_FIELD_OUT_OF_BOUNDS", str(exc)) from None
+    return {"active_kid": key.kid, "keys": len(keyring.keys())}
+
+
+def _keys_revoke(authority: Any, payload: dict[str, Any], principal_id: str) -> dict[str, Any]:
+    """Kill a signing key now. Every token it signed dies — that is the intended cost."""
+    _reject_unknown(payload, frozenset({"kid"}))
+    _require_service_authority(authority, principal_id)
+    keyring = _keyring_of(authority)
+    try:
+        revoked = keyring.revoke(_text(payload, "kid"))
+    except KeyManagementError as exc:
+        raise IdentityError("AUTHZ_FIELD_OUT_OF_BOUNDS", str(exc)) from None
+    return {
+        "kid": revoked.kid,
+        "revoked_at_ms": revoked.revoked_at_ms,
+        "warning": "every token signed by this key is now invalid; holders must re-authenticate",
+    }
 
 
 # ---------------------------------------------------------------------------------
@@ -333,6 +478,40 @@ def serve(authority: FakeAuthority, host: str, port: int) -> HTTPServer:
     return HTTPServer((host, port), handler)
 
 
+def _open_real_authority(args: Any, journal: Journal | None) -> TokenAuthority:
+    """Load or create the keyring, then build the authority around it.
+
+    Generating a key on first run rather than refusing is deliberate: the alternative is a
+    separate keygen command that everyone runs with the wrong umask once. `KeyStore` owns
+    the permissions, and it re-checks them on every load.
+    """
+    store = KeyStore(Path(args.key_dir))
+    clock = SystemClock()
+    try:
+        keyring = store.load(clock)
+    except KeyManagementError as exc:
+        if "no keyring at" not in str(exc):
+            raise  # a permissions failure or a corrupt file must not be papered over
+        keyring = Keyring(clock)
+        keyring.generate()
+        store.save(keyring)
+        sys.stderr.write(f"[identity] generated a new signing key in {args.key_dir}\n")
+
+    authority = TokenAuthority(
+        keyring=keyring,
+        audience=args.audience,
+        clock=clock,
+        journal=journal,
+        require_production_signer=not args.allow_unvetted_signer,
+    )
+    if keyring.is_rotation_overdue():
+        sys.stderr.write(
+            "[identity] WARNING: the active signing key is past its intended lifetime. "
+            "POST /v1/keys/rotate.\n"
+        )
+    return authority
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="identity",
@@ -347,34 +526,70 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--i-understand-this-is-a-fake-authority", action="store_true",
-        help="required: acknowledges that tokens from this service are forgeable by anyone",
+        help="required in fake mode: acknowledges that tokens are forgeable by anyone",
+    )
+    parser.add_argument(
+        "--key-dir", default=None, metavar="DIR",
+        help="run a REAL Ed25519 authority keyed from DIR (created on first run, mode 0700). "
+             "Without this the service runs the fake, forgeable local authority.",
+    )
+    parser.add_argument(
+        "--journal", default=None, metavar="FILE",
+        help="append-only journal so bans and revocations survive a restart. Without it they "
+             "are in memory, and a restart forgets every ban.",
+    )
+    parser.add_argument(
+        "--allow-unvetted-signer", action="store_true",
+        help="permit signing with the pure-Python Ed25519 fallback when OpenSSL is absent. It "
+             "cannot promise constant time, so this is a deliberate acceptance, not a default.",
     )
     args = parser.parse_args(argv)
 
-    if not args.i_understand_this_is_a_fake_authority:
+    real_mode = args.key_dir is not None
+    if not real_mode and not args.i_understand_this_is_a_fake_authority:
         sys.stderr.write(
             "[identity] refusing to start. This service issues forgeable tokens and authenticates\n"
-            "[identity] nobody. Pass --i-understand-this-is-a-fake-authority to run it locally.\n"
+            "[identity] nobody. Pass --i-understand-this-is-a-fake-authority to run it locally,\n"
+            "[identity] or --key-dir DIR to run a real Ed25519 authority.\n"
         )
         return 2
 
     try:
-        authority = FakeAuthority(audience=args.audience, clock=SystemClock())
+        journal = Journal(Path(args.journal)) if args.journal else None
+        if real_mode:
+            authority = _open_real_authority(args, journal)
+        else:
+            authority = FakeAuthority(audience=args.audience, clock=SystemClock())
         authority.bans.register_principal(
             Principal(principal_id=args.authority_principal, role=ROLE_SERVICE_AUTHORITY)
         )
         httpd = serve(authority, args.host, args.port)
-    except (ValueError, IdentityError) as exc:
+    except (ValueError, IdentityError, KeyManagementError, OSError) as exc:
         # Exit 2 for "could not run", matching Tools/check-simulation-boundary.sh.
         sys.stderr.write(f"[identity] {exc}\n")
         return 2
 
+    readiness = authority.readiness()
     sys.stderr.write(
         f"[identity] listening on http://{args.host}:{args.port} audience={args.audience}\n"
-        "[identity] FAKE AUTHORITY: signatures are forgeable, callers are unauthenticated,\n"
-        "[identity] and clock skew tolerance is "
-        f"{MAX_CLOCK_SKEW_MS} ms. NOT A DEPLOYMENT.\n"
+        f"[identity] authority={readiness['authority']} signing={readiness['signing']} "
+        f"persistent={readiness['persistent']}\n"
     )
+    if not readiness["production_ready"]:
+        sys.stderr.write(
+            "[identity] FAKE AUTHORITY: signatures are forgeable, callers are unauthenticated,\n"
+            f"[identity] and clock skew tolerance is {MAX_CLOCK_SKEW_MS} ms. NOT A DEPLOYMENT.\n"
+        )
+    else:
+        # Said even in real mode, because these two gaps are what still stand between this
+        # and a deployment, and a service that only warns when it is fake trains its
+        # operator to read a quiet startup as "all clear".
+        sys.stderr.write(
+            "[identity] REAL signing keys. Still missing before this faces the internet:\n"
+            "[identity]   * caller authentication — the principal is an X-Principal-Id header\n"
+            "[identity]   * transport security — put TLS termination in front of it\n"
+            "[identity] Loopback-only bind is what currently stands in for both.\n"
+        )
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

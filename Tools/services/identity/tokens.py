@@ -27,10 +27,17 @@ from __future__ import annotations
 import base64
 import json
 import re
+import secrets
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-from .adapters import SignatureAdapter, UnsafeLocalTagAdapter, require_production
+from .adapters import (
+    SignatureAdapter,
+    SignatureVerificationKeyUnknown,
+    UnsafeLocalTagAdapter,
+    require_production,
+    require_production_signing,
+)
 from .authority import RevocationSnapshot
 from .clock import Clock, SystemClock
 from .reason_codes import IdentityError
@@ -58,7 +65,12 @@ CLAIM_FIELDS = frozenset({"iss", "sub", "aud", "jti", "iat", "nbf", "exp", "prov
 
 _ID_RE = re.compile(r"\A[A-Za-z0-9._:-]+\Z")
 _SCOPE_RE = re.compile(r"\A[a-z0-9._-]+\Z")
-_TAG_RE = re.compile(r"\A[A-Za-z0-9_-]+\Z")
+# `~` is the key-id separator (`adapters.KID_TAG_SEPARATOR`). It is outside the base64url
+# alphabet, so `<kid>~<signature>` splits unambiguously and no signature can contain one.
+# The key id rides in the tag rather than in a claim because a key *hint* belongs outside
+# what it selects — the role `iss` already plays — and naming the wrong key simply fails
+# verification. It also keeps the token schema version, which the doc contract freezes.
+_TAG_RE = re.compile(r"\A[A-Za-z0-9_~-]+\Z")
 _B64URL_RE = re.compile(r"\A[A-Za-z0-9_-]+\Z")
 
 
@@ -240,35 +252,55 @@ def _claim_timestamp(payload: dict[str, Any], key: str) -> int:
 
 
 # ---------------------------------------------------------------------------------
-# The fake local issuer.
+# Issuers. The real one, and the fake one that most of the test suite runs on.
 # ---------------------------------------------------------------------------------
 
 
-class FakeLocalIssuer:
-    """Mints tokens with **no secret and no verification of who is asking**.
+class TokenIssuer:
+    """Mints tokens. How trustworthy that is depends entirely on the adapter it is given.
 
-    It exists so the boundary can be exercised end to end with no provider account, which
-    execution map §10 row 5 puts at weeks-to-months of lead time for Steamworks. It is not
-    an authority. It will issue a token for any subject anyone names.
+    Handed an `Ed25519SignatureAdapter` over a real `Keyring`, this is the authority: the
+    tokens it mints carry a real asymmetric signature and a key id, and every community
+    server can verify them holding only public keys.
 
-    `jti` is a counter rather than a random value. Uniqueness is all a token id owes, and a
-    deterministic issuer makes a whole test suite reproducible byte-for-byte. A real issuer
-    inherits whatever its provider's id scheme is.
+    What this class still does **not** do is authenticate the *caller*. Deciding that the
+    entity asking for a token is who it says it is belongs to a provider adapter
+    (`SteamworksProviderAdapter`) plus an authenticated admin path on the service. An
+    issuer that signs beautifully for anyone who asks is not an authority, so
+    `require_production_signer` is about the signature only, and says so.
+
+    `jti` is random here rather than a counter. A counter is reproducible, which is why
+    `FakeLocalIssuer` keeps one — but a counter that restarts at 1 when the service
+    restarts will re-mint an id that is already in the revocation list, and revoking one
+    player's token would silently revoke another's. Uniqueness has to survive a restart.
     """
 
-    issuer_id = "fake-local"
+    issuer_id = "tarsiege-identity"
+    default_provider = "tarsiege"
 
     def __init__(
         self,
         clock: Clock | None = None,
         adapter: SignatureAdapter | None = None,
         issuer_id: str | None = None,
+        require_production_signer: bool = False,
     ) -> None:
         self.clock = clock or SystemClock()
         self.adapter = adapter or UnsafeLocalTagAdapter()
         if issuer_id is not None:
             self.issuer_id = issuer_id
         self._next_token = 0
+        self.require_production_signer = require_production_signer
+        if require_production_signer:
+            # Checked at construction, not at first issue. An authority that only discovers
+            # it has no vetted signer when the first player signs in has already started.
+            require_production_signing(self.adapter)
+
+    def _mint_token_id(self) -> str:
+        return "jti." + secrets.token_urlsafe(16)
+
+    def _token_issued(self) -> None:
+        """Hook for an issuer that keeps sequence state. The real one keeps none."""
 
     def issue(
         self,
@@ -277,7 +309,7 @@ class FakeLocalIssuer:
         lifetime_ms: int = 3_600_000,
         scopes: tuple[str, ...] = (SCOPE_PLAY,),
         not_before_offset_ms: int = 0,
-        provider: str = "fake-local",
+        provider: str | None = None,
     ) -> str:
         if not isinstance(lifetime_ms, int) or isinstance(lifetime_ms, bool) or lifetime_ms <= 0:
             raise IdentityError("IDENTITY_TOKEN_CLAIM_OUT_OF_BOUNDS", "lifetime_ms must be a positive integer")
@@ -294,16 +326,15 @@ class FakeLocalIssuer:
                 "not_before_offset_ms must be a non-negative integer")
 
         now = self.clock.now_ms()
-        next_token = self._next_token + 1
         claims = TokenClaims(
             iss=self.issuer_id,
             sub=subject,
             aud=audience,
-            jti=f"jti.{next_token}",
+            jti=self._mint_token_id(),
             iat=now,
             nbf=now + not_before_offset_ms,
             exp=now + not_before_offset_ms + lifetime_ms,
-            provider=provider,
+            provider=provider or self.default_provider,
             scopes=tuple(sorted(scopes)),
         )
         # Re-parse through the public path so the issuer cannot mint something the
@@ -314,8 +345,31 @@ class FakeLocalIssuer:
             raise IdentityError(
                 "IDENTITY_TOKEN_CLAIM_OUT_OF_BOUNDS", "issuer produced an invalid window")
         token = encode_token(claims, self.adapter)
-        self._next_token = next_token
+        self._token_issued()
         return token
+
+
+class FakeLocalIssuer(TokenIssuer):
+    """Mints tokens with **no secret and no verification of who is asking**.
+
+    It exists so the boundary can be exercised end to end with no provider account, which
+    execution map §10 row 5 puts at weeks-to-months of lead time for Steamworks. It is not
+    an authority. It will issue a token for any subject anyone names.
+
+    `jti` is a counter rather than a random value. Uniqueness is all a token id owes, and a
+    deterministic issuer makes a whole test suite reproducible byte-for-byte. `TokenIssuer`
+    uses randomness instead, and its docstring says why a counter is wrong for a real one.
+    """
+
+    issuer_id = "fake-local"
+    default_provider = "fake-local"
+
+    def _mint_token_id(self) -> str:
+        return f"jti.{self._next_token + 1}"
+
+    def _token_issued(self) -> None:
+        # Advanced only after a successful mint, so a rejected issue does not burn an id.
+        self._next_token += 1
 
 
 # ---------------------------------------------------------------------------------
@@ -367,7 +421,17 @@ class TokenValidator:
             except Exception as exc:
                 raise IdentityError("IDENTITY_ADAPTER_NOT_PRODUCTION", str(exc)) from None
 
-        if not adapter.verify(canonical, tag):
+        try:
+            verified = adapter.verify(canonical, tag)
+        except SignatureVerificationKeyUnknown as exc:
+            # A key id this validator cannot resolve is *usually* a stale key document after
+            # the authority rotated, not a forgery — but from here the two are
+            # indistinguishable, so it is rejected identically and the difference lives in
+            # the audit detail, which is what an operator debugs from. Reusing the existing
+            # issuer code rather than minting a new one: §8's client-facing collapse is the
+            # same either way, and the reason vocabulary is locked by the doc contract.
+            raise IdentityError("IDENTITY_TOKEN_ISSUER_UNKNOWN", str(exc)) from None
+        if not verified:
             raise IdentityError("IDENTITY_TOKEN_TAG_INVALID", "tag did not verify")
 
         # Everything below reads a claim's *value*, so it runs after verification.
