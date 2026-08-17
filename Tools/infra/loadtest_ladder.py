@@ -216,21 +216,34 @@ def ensure_preregistration(explicit: Path | None, out_dir: Path) -> Path:
 # --------------------------------------------------------------------------
 
 def summarize_play_level(run_dir: Path, client_count: int) -> dict[str, Any]:
+    # Acceptance is scored over DISTINCT (cid, seq) commands, not raw events.
+    # The §C2 redundancy window deliberately delivers ~3 copies of every command;
+    # the surplus copies are rejected `command_duplicate` (severity `info` in
+    # reason-codes.tsv — "the expected case"). An event-level ratio therefore
+    # reads ~0.23 on a perfectly healthy run (two-VM rehearsal, 2026-08-17) and
+    # fails every real fleet for a non-defect. A distinct command counts as
+    # accepted if ANY copy of it was accepted.
     server_trace = run_dir / "server.ndjson"
     spawned = 0
-    accepted = 0
-    rejected = 0
+    seen: set[tuple[Any, Any]] = set()
+    accepted: set[tuple[Any, Any]] = set()
     if server_trace.is_file():
         with server_trace.open(encoding="utf-8", errors="replace") as handle:
             for line in handle:
                 if '"ev":"player_spawned"' in line:
                     spawned += 1
-                elif '"ev":"command_accepted"' in line:
-                    accepted += 1
-                elif '"ev":"command_rejected"' in line or '"ev":"command_future"' in line                         or '"ev":"command_stale"' in line:
-                    rejected += 1
-    total = accepted + rejected
-    acceptance = (accepted / total) if total else None
+                    continue
+                if '"ev":"command_accepted"' not in line and '"ev":"command_rejected"' not in line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                key = (event.get("cid"), event.get("seq"))
+                seen.add(key)
+                if event.get("ev") == "command_accepted":
+                    accepted.add(key)
+    acceptance = (len(accepted) / len(seen)) if seen else None
     all_spawned = spawned >= client_count
     # Acceptance below half is unambiguous collapse; None (no commands seen in the
     # server trace at all) is treated as unknown, reported but not failed, because
@@ -239,6 +252,7 @@ def summarize_play_level(run_dir: Path, client_count: int) -> dict[str, Any]:
     return {
         "players_spawned": spawned,
         "all_players_spawned": all_spawned,
+        "commands_distinct": len(seen),
         "command_acceptance": round(acceptance, 4) if acceptance is not None else None,
         "command_acceptance_ok": acceptance_ok,
         "play_level_ok": all_spawned and acceptance_ok,
@@ -753,6 +767,71 @@ def self_test() -> int:
                == [9500, 9501, 9502])
         record("green: client_count matches the rung",
                [cell["client_count"] for cell in green["cells"]] == [8, 16, 64])
+
+    # summarize_play_level: planted fixtures, both directions. The green one
+    # is the 2026-08-17 rehearsal in miniature: every distinct command lands,
+    # but the §C2 redundancy window floods the trace with duplicate-rejection
+    # events. The event-level metric this replaced read 0.33 here and failed.
+    def write_trace(run_dir: Path, lines: list[dict[str, Any]]) -> None:
+        run_dir.mkdir(parents=True, exist_ok=True)
+        with (run_dir / "server.ndjson").open("w", encoding="utf-8") as handle:
+            for entry in lines:
+                # compact separators: the real trace writer emits no spaces,
+                # and the summarizer's substring pre-filter relies on that.
+                handle.write(json.dumps(entry, separators=(",", ":")) + "\n")
+
+    with tempfile.TemporaryDirectory() as tmp_str:
+        tmp = Path(tmp_str)
+        dup = {"ev": "command_rejected", "reason": "command_duplicate"}
+        healthy_dir = tmp / "healthy"
+        write_trace(healthy_dir, [
+            {"ev": "player_spawned", "cid": 1}, {"ev": "player_spawned", "cid": 2},
+            {"ev": "command_accepted", "cid": 1, "seq": 1},
+            dict(dup, cid=1, seq=1), dict(dup, cid=1, seq=1),
+            {"ev": "command_accepted", "cid": 1, "seq": 2},
+            dict(dup, cid=1, seq=2), dict(dup, cid=1, seq=2),
+            {"ev": "command_accepted", "cid": 2, "seq": 1},
+            dict(dup, cid=2, seq=1), dict(dup, cid=2, seq=1),
+            # late duplicate of an already-accepted command, out of order:
+            dict(dup, cid=1, seq=1),
+        ])
+        healthy_play = summarize_play_level(healthy_dir, 2)
+        record("play-level: duplicate flood does not dent acceptance",
+               healthy_play["command_acceptance"] == 1.0
+               and healthy_play["commands_distinct"] == 3
+               and healthy_play["play_level_ok"] is True)
+
+        collapse_dir = tmp / "collapse"
+        write_trace(collapse_dir, [
+            {"ev": "player_spawned", "cid": 1}, {"ev": "player_spawned", "cid": 2},
+            {"ev": "command_accepted", "cid": 1, "seq": 1},
+            {"ev": "command_rejected", "reason": "command_stale", "cid": 1, "seq": 2},
+            {"ev": "command_rejected", "reason": "command_stale", "cid": 1, "seq": 3},
+            {"ev": "command_rejected", "reason": "command_future", "cid": 2, "seq": 1},
+        ])
+        collapse_play = summarize_play_level(collapse_dir, 2)
+        record("play-level: distinct-command collapse still fails",
+               collapse_play["command_acceptance"] == 0.25
+               and collapse_play["play_level_ok"] is False)
+
+        shortfall_dir = tmp / "shortfall"
+        write_trace(shortfall_dir, [
+            {"ev": "player_spawned", "cid": 1},
+            {"ev": "command_accepted", "cid": 1, "seq": 1},
+        ])
+        shortfall_play = summarize_play_level(shortfall_dir, 2)
+        record("play-level: spawn shortfall fails despite perfect acceptance",
+               shortfall_play["command_acceptance"] == 1.0
+               and shortfall_play["play_level_ok"] is False)
+
+        empty_dir = tmp / "empty"
+        write_trace(empty_dir, [{"ev": "player_spawned", "cid": 1},
+                                {"ev": "player_spawned", "cid": 2}])
+        empty_play = summarize_play_level(empty_dir, 2)
+        record("play-level: no commands at all is unknown, not a pass masquerade",
+               empty_play["command_acceptance"] is None
+               and empty_play["play_level_ok"] is True
+               and empty_play["commands_distinct"] == 0)
 
     print(json.dumps({"verdict": "pass" if passed else "fail", "checks": checks},
                      indent=1))

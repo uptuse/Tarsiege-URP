@@ -198,9 +198,15 @@ def client_command(args: argparse.Namespace, index: int,
                                getattr(args, "ceiling_probe", False))
     seed = deterministic_seed(
         args.condition, args.prereg_sha256, args.topology_sha256, index)
+    # The address the client dials. Defaults to loopback so every existing caller
+    # (loadtest.sh, orchestrate.py, the fixture tests) is byte-identical; a
+    # two-VM rehearsal sets it to the server VM's INTERNAL VPC address.  This is
+    # only the dial string — validate_local_hosts still governs which hosts THIS
+    # process is allowed to spawn work on.
+    server_address = getattr(args, "server_address", None) or "127.0.0.1"
     return [
         str(args.client), "-batchmode", "-nographics", "-role=client",
-        "-address=127.0.0.1", f"-port={args.port}",
+        f"-address={server_address}", f"-port={args.port}",
         f"-loadProfile={args.load_profile}", f"-loadSeed={seed}",
         f"-loadClientIndex={index}", f"-loadCondition={args.condition}",
         f"-simDelayMs={args.delay_ms}", f"-simJitterMs={args.jitter_ms}",
@@ -534,6 +540,11 @@ def parser() -> argparse.ArgumentParser:
     subject.add_argument("--loss-interval", type=int, required=True)
     subject.add_argument("--server-host", required=True)
     subject.add_argument("--client-hosts", required=True)
+    subject.add_argument(
+        "--server-address", default="127.0.0.1",
+        help="address the CLIENTS dial (default 127.0.0.1). Separate from "
+             "--server-host, which names the machine this driver spawns the "
+             "server process on and is still local-only.")
     subject.add_argument("--prereg-sha256", required=True)
     subject.add_argument("--topology-sha256", required=True)
     subject.add_argument("--condition", required=True)
