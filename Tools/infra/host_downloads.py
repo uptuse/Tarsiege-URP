@@ -211,10 +211,13 @@ def build_bucket_push_steps(cfg: dict[str, str], *, dist_dir: Path, sha: str,
         notes=["If this fails for any reason OTHER than the bucket already existing, "
                "the upload below fails too and you will see it there."],
     ), Step(
-        "make objects world-readable -- a download link nobody can open is not a "
-        "download link. This grants READ on objects only; nobody can write",
+        "make objects world-FETCHABLE but not LISTABLE -- a download link nobody "
+        "can open is not a download link, but objectViewer also grants "
+        "storage.objects.list, which let anyone enumerate every build ever "
+        "published (found on the 2026-08-17 deploy; the owner asked for "
+        "unlisted). legacyObjectReader grants get without list",
         ["gcloud", "storage", "buckets", "add-iam-policy-binding", f"gs://{bucket}",
-         "--member=allUsers", "--role=roles/storage.objectViewer",
+         "--member=allUsers", "--role=roles/storage.legacyObjectReader",
          f"--project={project}"],
         notes=["If your organisation enforces public-access-prevention this is where "
                "it stops, and the honest fallback is --on-server plus its F5 warning."],
@@ -568,8 +571,10 @@ def self_test() -> int:
                blob.index("buckets create") < blob.index("storage cp"), "")
         record("an already-existing bucket does not fail the publish",
                steps[0].allow_failure is True, "")
-        record("objects are made publicly readable, and only readable",
-               "--member=allUsers" in blob and "--role=roles/storage.objectViewer" in blob
+        record("objects are fetchable but the bucket is NOT listable (unlisted links)",
+               "--member=allUsers" in blob
+               and "--role=roles/storage.legacyObjectReader" in blob
+               and "objectViewer" not in blob
                and "objectAdmin" not in blob and "objectCreator" not in blob, "")
         record("both platforms are uploaded",
                all(f"gs://{bucket}/{sha}/{name}" in blob for name in ZIP_NAMES), "")

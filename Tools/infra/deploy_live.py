@@ -734,8 +734,16 @@ def remote_home(cfg: dict[str, str], *parts: str) -> str:
 
 
 def scp_remote(cfg: dict[str, str], path: str) -> str:
-    """A scp destination. The remote spec is handed to a shell on the far side,
-    so `"$HOME"` expands there exactly as it does in an ssh command."""
+    """A scp destination. Modern scp runs in SFTP mode: the remote spec is NOT
+    handed to a shell, so `"$HOME"` does not expand — the 2026-08-17 deploy
+    created a literal `"$HOME"` directory and errored. SFTP resolves RELATIVE
+    paths against the login home, so the fix is to strip the `"$HOME"/` prefix
+    here rather than carry it. ssh commands (which do get a remote shell) keep
+    using remote_home() unchanged."""
+    if path == '"$HOME"':
+        path = "."
+    elif path.startswith('"$HOME"/'):
+        path = path[len('"$HOME"/'):]
     return f"{cfg['VM_NAME']}:{path}"
 
 
@@ -1978,6 +1986,15 @@ def self_test() -> int:
         record('remote paths use double-quoted "$HOME", never a bare or quoted ~',
                '"$HOME"/tarsiege-stage' in push_blob
                and "'~/" not in push_blob and "~/" not in push_blob, push_blob[:300])
+        # SFTP-mode scp does not shell-expand the destination: a "$HOME" that
+        # reaches an scp argv creates a literal "$HOME" directory (2026-08-17
+        # deploy). ssh --command strings still carry it legitimately.
+        scp_argvs = [" ".join(s.argv) for s in push if "scp" in s.argv[2:3] or
+                     any(a == "scp" for a in s.argv)]
+        record("no scp DESTINATION carries $HOME (SFTP mode does not expand it)",
+               scp_argvs and all(
+                   "$HOME" not in a.split()[-1] for a in scp_argvs),
+               json.dumps(scp_argvs)[:300])
         record("push sets the execute bit", "chmod +x" in push_blob, "")
         record("push excludes the DoNotShip burst folder",
                "_BurstDebugInformation_DoNotShip" in push_shells[0], "")
