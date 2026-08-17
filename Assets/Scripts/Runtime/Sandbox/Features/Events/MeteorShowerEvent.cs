@@ -111,16 +111,35 @@ namespace Tarsiege
             go.transform.rotation = Quaternion.FromToRotation(Vector3.up, -dir);
             go.transform.localScale = new Vector3(1.6f, 14f, 1.6f);
             var renderer = go.GetComponent<Renderer>();
-            renderer.sharedMaterial = StreakMaterial();
-            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            if (renderer != null)
+            {
+                // Null material is legal and renders nothing; null SHADER is not (see
+                // StreakMaterial). The primitive itself is kept unconditionally because
+                // Update reads its transform to detect the impact — the streak is the
+                // meteor's position carrier, not only its visual.
+                Material streak = StreakMaterial();
+                if (streak != null) renderer.sharedMaterial = streak;
+                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
             return go;
         }
 
+        /// <summary>
+        /// Lazily builds the emissive streak material, or returns null when this process
+        /// has no shaders to build it from.
+        ///
+        /// <para>A dedicated-server build strips the shader payload, so both URP Unlit and
+        /// the built-in sprite fallback resolve to null and <c>new Material(null)</c> threw
+        /// <c>ArgumentNullException: Parameter name: shader</c> once per meteor shower on the
+        /// 2026-08-17 two-VM rehearsal server (R3). This component is serialized into
+        /// <c>TarsiegeSandbox.unity</c>, so the guard is INTERNAL — gating the whole type out
+        /// of the server build would trade a log line for a missing-script scene fatal.</para>
+        /// </summary>
         Material StreakMaterial()
         {
             if (_streakMaterial != null) return _streakMaterial;
-            Shader shader = UrpShaders.Find(UrpShaders.Unlit);
-            if (shader == null) shader = Shader.Find("Sprites/Default");
+            Shader shader = UrpShaders.FindUnlitOrNull();
+            if (shader == null) return null;
             _streakMaterial = new Material(shader) { name = "M_MeteorStreak" };
             var hot = new Color(1f, 0.55f, 0.2f) * 8f;
             if (_streakMaterial.HasProperty("_BaseColor"))

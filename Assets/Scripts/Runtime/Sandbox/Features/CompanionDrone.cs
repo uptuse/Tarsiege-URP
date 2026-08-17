@@ -234,8 +234,9 @@ namespace Tarsiege
             _beam.useWorldSpace = true;
             _beam.enabled = false;
 
-            Shader shader = UrpShaders.Find(UrpShaders.Unlit);
-            if (shader == null) shader = Shader.Find("Sprites/Default");
+            // Already null-safe; routed through FindUnlitOrNull so a headless process stops
+            // logging "[UrpShaders] shader not found" (rehearsal R3's prelude).
+            Shader shader = UrpShaders.FindUnlitOrNull();
             if (shader != null)
             {
                 var mat = new Material(shader);

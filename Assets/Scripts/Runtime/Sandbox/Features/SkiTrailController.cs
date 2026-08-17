@@ -64,8 +64,9 @@ namespace Tarsiege
             trail.endWidth = 0.05f;
             trail.emitting = false;
 
-            Shader shader = UrpShaders.Find(UrpShaders.Unlit);
-            if (shader == null) shader = Shader.Find("Sprites/Default");
+            // Already null-safe; routed through FindUnlitOrNull so a headless process stops
+            // logging "[UrpShaders] shader not found" once per trail (rehearsal R3's prelude).
+            Shader shader = UrpShaders.FindUnlitOrNull();
             if (shader != null) trail.material = new Material(shader);
             return trail;
         }

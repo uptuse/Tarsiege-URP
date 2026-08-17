@@ -212,10 +212,17 @@ namespace Tarsiege
             }
         }
 
+        /// <summary>
+        /// The procedural translucent-cyan ghost material, or null when this process has no
+        /// shaders to build it from (dedicated server / <c>-nographics</c>). Same defect
+        /// class as <c>MeteorShowerEvent.StreakMaterial</c> (rehearsal R3): both shader names
+        /// resolve to null in a server build and <c>new Material(null)</c> throws. A null
+        /// <c>sharedMaterial</c> at the call site is legal and renders nothing.
+        /// </summary>
         static Material FallbackMaterial()
         {
-            Shader shader = UrpShaders.Find(UrpShaders.Unlit);
-            if (shader == null) shader = Shader.Find("Sprites/Default");
+            Shader shader = UrpShaders.FindUnlitOrNull();
+            if (shader == null) return null;
             var mat = new Material(shader) { name = "M_Ghost_Fallback" };
             var cyan = new Color(0.3f, 0.9f, 1f, 0.35f);
             if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", cyan);

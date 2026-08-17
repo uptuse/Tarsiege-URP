@@ -117,5 +117,69 @@ namespace Tarsiege.Tests
             Assert.Contains(WorldEventScheduler.MeteorShowerName, new List<string>(seen));
             Assert.Contains(WorldEventScheduler.PatrolWaveName, new List<string>(seen));
         }
+
+        sealed class FakeNetworkedAuthority : IMatchAuthority
+        {
+            public bool IsAuthority => true;
+            public bool IsNetworked => true;
+        }
+
+        /// <summary>
+        /// Ambient events are offline-only until they replicate: on a dedicated server
+        /// MeteorShowerEvent.Impact would land Explosion.Apply at world origin
+        /// (LocalPlayerContext.Avatar is null there) as unattributed damage, and every
+        /// client would run its own desynced copy (rehearsal 2026-08-17, R2 umbrella).
+        /// EditMode never runs Awake on AddComponent, so it is invoked by reflection.
+        /// </summary>
+        [Test]
+        public void NetworkedSession_IdlesTheSchedulerEntirely()
+        {
+            var go = new UnityEngine.GameObject("scheduler-under-test");
+            try
+            {
+                var scheduler = go.AddComponent<WorldEventScheduler>();
+                scheduler.initialDelay = 0f;
+                scheduler.minInterval = 0.1f;
+                scheduler.intervalJitter = 0f;
+                typeof(WorldEventScheduler)
+                    .GetMethod("Awake", System.Reflection.BindingFlags.Instance
+                                        | System.Reflection.BindingFlags.NonPublic)
+                    .Invoke(scheduler, null);
+
+                MatchAuthority.Set(new FakeNetworkedAuthority());
+                for (int i = 0; i < 100; i++) scheduler.Tick(10f);
+
+                var active = typeof(WorldEventScheduler)
+                    .GetField("_active", System.Reflection.BindingFlags.Instance
+                                         | System.Reflection.BindingFlags.NonPublic)
+                    .GetValue(scheduler);
+                Assert.IsNull(active, "an ambient event began inside a networked session");
+                foreach (var ev in go.GetComponents<IWorldEvent>())
+                    Assert.IsFalse(ev.Running, ev.DisplayName + " is running in a networked session");
+            }
+            finally
+            {
+                MatchAuthority.Reset();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        /// <summary>
+        /// The guard must be the FIRST statement of Tick, before core time advances:
+        /// a guard placed after _core.Tick would silently burn the schedule down and
+        /// fire a backlog of events the moment a session ends.
+        /// </summary>
+        [Test]
+        public void NetworkedGuard_SitsAheadOfAnySchedulingWork()
+        {
+            string path = UnityEngine.Application.dataPath
+                + "/Scripts/Runtime/Sandbox/Features/Events/WorldEventScheduler.cs";
+            string source = System.IO.File.ReadAllText(path);
+            int guard = source.IndexOf("if (MatchAuthority.IsNetworked) return;",
+                System.StringComparison.Ordinal);
+            int coreTick = source.IndexOf("_core.Tick(dt)", System.StringComparison.Ordinal);
+            Assert.Greater(guard, 0, "the networked guard is gone from WorldEventScheduler.Tick");
+            Assert.Less(guard, coreTick, "the guard must run before SchedulerCore advances");
+        }
     }
 }

@@ -135,6 +135,16 @@ namespace Tarsiege
         /// <summary>Runtime tick (also drivable by tests with a scene).</summary>
         public void Tick(float dt)
         {
+            // Ambient events are offline-only until they replicate. In a networked
+            // session the server would run them headless — a meteor Impact calls
+            // Explosion.Apply centred on LocalPlayerContext.Avatar, which is null
+            // there, so the strike lands at world origin as unattributed damage
+            // (rehearsal 2026-08-17, R2 umbrella). Clients would each run their
+            // own desynced copy whose damage the authority gate refuses anyway.
+            // Idling BOTH sides keeps offline sandbox flavour untouched and makes
+            // "replicated world events" a deliberate future feature, not a drift.
+            if (MatchAuthority.IsNetworked) return;
+
             if (_active != null)
             {
                 if (_active.Running) return;

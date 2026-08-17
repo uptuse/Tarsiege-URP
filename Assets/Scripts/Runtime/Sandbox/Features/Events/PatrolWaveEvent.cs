@@ -24,12 +24,40 @@ namespace Tarsiege
         readonly List<GameObject> _shrikes = new List<GameObject>();
         float _elapsed;
 
+        /// <summary>
+        /// Spawns the patrol, or stands down on a dedicated server.
+        ///
+        /// <para><b>Why the server stands down.</b> The patrol is instantiated from the
+        /// forge-baked <c>Vehicle_Shrike</c> Resources prefab, and <c>PrefabForge</c> attaches
+        /// <c>SfxSourceTag</c> beside every AudioSource it bakes. <c>SfxSourceTag</c> lives in
+        /// <c>Tarsiege.Presentation</c>, whose asmdef carries a <c>!UNITY_SERVER</c> define
+        /// constraint, so the type does not exist in a server build and every instantiation
+        /// logs "The referenced script (Tarsiege.SfxSourceTag) on this Behaviour is missing!"
+        /// — the 2026-08-17 two-VM rehearsal's R4. <c>DedicatedServerSceneStripper</c> removes
+        /// the component from SCENE content, but it is an <c>IProcessSceneWithReport</c> and
+        /// never sees a Resources prefab, so this is the one server-side instantiation of one.</para>
+        ///
+        /// <para>Standing down loses nothing a client could observe: these Shrikes carry no
+        /// NetworkObject, are never NGO-spawned, and hunt <c>LocalPlayerContext.Avatar</c>,
+        /// which a dedicated server does not have. The scheduler already treats a Begin that
+        /// leaves <see cref="Running"/> false as "finished" — the same path a missing prefab
+        /// takes today — so no new state machine is introduced.</para>
+        ///
+        /// <para>Gated INTERNALLY, not whole-file: this component is serialized into
+        /// <c>TarsiegeSandbox.unity</c>, and a type absent from the server build would turn a
+        /// warning into a missing-script scene fatal.</para>
+        /// </summary>
         public void Begin(System.Random rng)
         {
+            _shrikes.Clear();
+            Running = false;
+            PlayerParticipated = false;
+            _elapsed = 0f;
+
+#if !UNITY_SERVER
             Vector3[] route = ResolveRoute();
             Vector3 spawnBase = route.Length > 0 ? route[0] : Vector3.zero;
 
-            _shrikes.Clear();
             for (int i = 0; i < 2; i++)
             {
                 var shrike = SpawnShrike(
@@ -38,9 +66,8 @@ namespace Tarsiege
             }
 
             Running = _shrikes.Count > 0;
-            PlayerParticipated = false;
-            _elapsed = 0f;
             if (Running) GameEvents.Notify("Hostile patrol inbound");
+#endif
         }
 
         void OnEnable() => GameEvents.ObjectDestroyed += OnObjectDestroyed;
