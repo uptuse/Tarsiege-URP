@@ -31,7 +31,35 @@ namespace Tarsiege
 
 
         public float YawDegrees => _externalInput ? _externalYaw : _yaw;
+
+        /// <summary>
+        /// The pitch this peer AUTHORS. Deliberately blind to
+        /// <see cref="SetReplicatedAimPitch"/>: this is the value
+        /// <c>NetworkPlayerOwnership</c> quantizes into the outgoing command and the value the
+        /// server re-quantizes onto the wire, so letting a received pitch reach it would let a
+        /// peer echo the server's copy back as if it were fresh input. Read
+        /// <see cref="AimPitchDegrees"/> to ask "where is this avatar looking", whoever drives it.
+        /// </summary>
         public float PitchDegrees => _externalInput ? _externalPitch : _pitch;
+
+        /// <summary>
+        /// WHERE THIS AVATAR IS LOOKING, from whichever source actually knows — external input on
+        /// the authority, the v13 replicated pitch on a remote proxy, local look otherwise.
+        /// Presentation surface: cues and rig posing read this, command building does not.
+        /// </summary>
+        public float AimPitchDegrees =>
+            _externalInput ? _externalPitch
+            : _hasReplicatedPitch ? _replicatedPitch
+            : _pitch;
+
+        /// <summary>
+        /// True when this avatar's aim pitch arrived over the wire — i.e. it is a REMOTE PROXY
+        /// whose elevation is known rather than assumed. The three v13 consumption sites
+        /// (<c>ReplicatedBeamCue</c>, <c>ReplicatedWeaponFireCue</c>, the 3P aim posture) all gate
+        /// on this, and all degrade to their pre-v13 refusal when it is false.
+        /// </summary>
+        public bool HasReplicatedAimPitch => _hasReplicatedPitch;
+
 public object CurrentSeat { get; set; }
 
 
@@ -44,6 +72,8 @@ public object CurrentSeat { get; set; }
         float _externalYaw;
         float _externalPitch;
 float _pitch;
+        bool _hasReplicatedPitch;
+        float _replicatedPitch;
 
         // Tribes 2 PlayerData: maxFreelookAngle = 3.0 rad. Deliberately just short of
         // a full 180° — you can check your six, but never quite see straight back.
@@ -165,8 +195,14 @@ void Update()
 
             transform.rotation = Quaternion.Euler(0f, _yaw, 0f);
             _pitch = Mathf.Clamp(_pitch - look.y, -89f, 89f);
+            // v13. On a REMOTE PROXY there is no look device — the relay is disabled, so `look`
+            // is zero and `_pitch` would sit at 0 forever, pinning every other player's aim flat
+            // no matter where they were actually looking. The replicated value takes precedence
+            // when it exists, and only then; on a peer that authors its own look nothing here
+            // changes at all.
             if (cameraRig != null)
-                cameraRig.localRotation = Quaternion.Euler(_pitch, 0f, 0f);
+                cameraRig.localRotation = Quaternion.Euler(
+                    _hasReplicatedPitch ? _replicatedPitch : _pitch, 0f, 0f);
             if (_cameraMode != null) _cameraMode.FreeLookYaw = _freeLookYaw;
 
             // Movement is BODY-relative in every camera mode — the motor's yaw
@@ -180,6 +216,61 @@ void Update()
         }
 
 /// <summary>
+        /// v13 CONSUMPTION — poses this avatar's aim from the REPLICATED pitch of a player some
+        /// other peer is driving. Presentation only: it moves the camera rig and nothing else,
+        /// writes no gameplay state, and decides no outcome.
+        ///
+        /// <para><b>Why the camera rig is the right thing to move.</b> The rig is this game's aim
+        /// frame — <c>PrefabForge</c> parents both the FPS camera and the weapon <c>Muzzle</c>
+        /// under it, and <c>PlayerAnimationDriver</c> derives the 3P upper-body posture
+        /// (<c>AimPitch01</c>) and the 3P weapon's rotation (<c>AimWeaponSocket</c>) from
+        /// <c>rig.localEulerAngles.x</c> and <c>rig.forward</c>. Posing one transform therefore
+        /// fixes the whole read: the chest tilts, the gun points where the shooter is pointing it,
+        /// and every direction-consuming cue gets a true ray for free. The alternative — each cue
+        /// rebuilding a direction from heading and a pitch of its own — is three approximations
+        /// that can disagree.</para>
+        ///
+        /// <para><b>Why not the root transform.</b> Yaw is the body's and lives on the root;
+        /// pitch is the view's and does not. Pitching the root would tip the capsule collider, the
+        /// ground probe and the movement frame, which is a simulation change wearing a cue's
+        /// clothes.</para>
+        ///
+        /// <para><b>Not for the owner, and refused for the authority.</b> The pitch a peer authors
+        /// is the pitch it SENDS; feeding a received copy back would close a loop between the
+        /// command stream and its own consumer. <c>NetworkPlayerOwnership</c> guards the owner
+        /// case upstream and this method refuses the external-input (server) case outright, so the
+        /// only avatars posed here are proxies for players this peer does not drive.</para>
+        ///
+        /// <para>Clamped to the same ±89° band as every other pitch in the game, so a corrupt or
+        /// out-of-band value cannot fold the rig through vertical.</para>
+        /// </summary>
+        public void SetReplicatedAimPitch(float pitchDegrees)
+        {
+            if (_externalInput) return;
+            if (float.IsNaN(pitchDegrees) || float.IsInfinity(pitchDegrees)) return;
+
+            _hasReplicatedPitch = true;
+            _replicatedPitch = Mathf.Clamp(pitchDegrees, -89f, 89f);
+
+            // Applied HERE as well as in Update, for the same reason SetExternalInput applies
+            // immediately: the publisher runs in LateUpdate, and waiting for the next Update
+            // would leave the rig — and therefore this frame's beam line and tracer — one frame
+            // behind the sample that produced them.
+            if (cameraRig != null)
+                cameraRig.localRotation = Quaternion.Euler(_replicatedPitch, 0f, 0f);
+        }
+
+        /// <summary>
+        /// Returns the avatar to authoring its own pitch. Called when a proxy is promoted, or a
+        /// pooled avatar is reused, so a stale elevation cannot outlive the player it came from.
+        /// </summary>
+        public void ClearReplicatedAimPitch()
+        {
+            _hasReplicatedPitch = false;
+            _replicatedPitch = 0f;
+        }
+
+        /// <summary>
         /// Applies validated input intent supplied by the authoritative networking adapter.
         /// No displacement, velocity, damage, or hit result crosses this boundary.
         /// </summary>
@@ -192,6 +283,9 @@ public void SetExternalInput(
             float pitchDegrees)
         {
             _externalInput = true;
+            // The authority's own command outranks any replicated echo. Clearing rather than
+            // merely out-prioritising it keeps exactly one pitch source live at a time.
+            _hasReplicatedPitch = false;
             _externalMove = Vector2.ClampMagnitude(move, 1f);
             _externalSpace = space;
             _externalSki = ski;

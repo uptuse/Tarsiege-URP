@@ -1,0 +1,26 @@
+[Unit]
+Description=Tarsiege server registry
+After=network-online.target
+Wants=network-online.target
+StartLimitBurst=5
+StartLimitIntervalSec=300
+
+[Service]
+Type=simple
+User=${SERVICE_USER}
+WorkingDirectory=${SERVICES_DIR}
+# Loopback-only by design, and the daemon's own default host is 127.0.0.1. nginx on
+# :${REGISTRY_PUBLIC_PORT} is the public face; this process must never bind a public
+# interface, because it has no authentication and no TLS (DISCOVERY_PROTOCOL.md S11).
+# --require-dedicated refuses to list a bind address; --reject-loopback refuses rows
+# nobody else could dial.
+ExecStart=/usr/bin/python3 -m registry --port ${REGISTRY_LOOPBACK_PORT} --require-dedicated --reject-loopback
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

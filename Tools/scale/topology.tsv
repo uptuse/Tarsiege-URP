@@ -13,3 +13,11 @@ scale	rtt-100-c64	64	local	local*64	50	0	0	0	3	600	false	false
 capture	quiet-c01	1	local	local	0	0	0	0	3	600	false	false
 traversal	traversal-c64	64	local	local*64	0	0	0	0	3	600	false	false
 soak	soak-64-wrap	64	local	local*64	25	0	0	0	1	14400	true	false
+# ENGINEERING ONLY -- the >64 ceiling probe (Tools/infra/CEILING_PROBE.md).
+# ADR-0004 designs for 64; these rows exist to find where the build breaks
+# ABOVE its design point and are NEVER release evidence. They carry mode
+# `ceiling` so validate_matrix_coverage() and every orchestrate.py release
+# entry point (which filter on mode == "scale") cannot see them. Reaching them
+# additionally requires native_load_driver.py --ceiling-probe.
+ceiling	rtt-50-c96	96	local	local*96	25	0	0	0	1	300	false	false
+ceiling	rtt-50-c128	128	local	local*128	25	0	0	0	1	300	false	false

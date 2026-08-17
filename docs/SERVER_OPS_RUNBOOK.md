@@ -118,6 +118,32 @@ direct-IP joins keep succeeding.
 
 ---
 
+## One command, or seven steps
+
+Everything in *One-time setup* and *Updating* below is also automated, against Google
+Cloud, by `Tools/infra/deploy-live.sh`:
+
+```
+cp Tools/infra/live.env.example Tools/infra/live.env   # fill in four owner decisions
+Tools/infra/deploy-live.sh create --dry-run            # read it before you run it
+Tools/infra/deploy-live.sh create                      # small VM, reserved IP, firewall
+# paste the printed IP into live.env (PUBLIC_ADDRESS, REGISTRY_URL)
+Tools/infra/deploy-live.sh provision                   # python3, nginx, service user
+Tools/infra/deploy-live.sh push                        # Builds/Linux64 -> /opt/tarsiege
+Tools/infra/deploy-live.sh install                     # units + nginx + logrotate
+Tools/infra/deploy-live.sh status                      # systemd, registry health, UDP probe
+```
+
+The units and the nginx block it installs are rendered from
+`Tools/infra/templates/`, and it **refuses** (exit 2) to render a unit carrying any of
+the forbidden flags below — including one smuggled in through a value in `live.env`.
+`Tools/infra/host-downloads.sh` publishes the client zips on the same box.
+
+Read this document anyway. The script automates the steps; it does not replace knowing
+what they are, and every step below is the thing it is doing.
+
+---
+
 ## One-time setup
 
 ### 1. Get a Linux box
@@ -162,8 +188,15 @@ Run it under systemd so it survives your SSH session, a crash and a reboot.
 
 ```
 sudo useradd --system --home /opt/tarsiege --shell /usr/sbin/nologin tarsiege
-sudo mkdir -p /var/log/tarsiege && sudo chown tarsiege /var/log/tarsiege /opt/tarsiege
+sudo mkdir -p /var/log/tarsiege && sudo chown tarsiege /var/log/tarsiege
+sudo chown -R $USER:tarsiege /opt/tarsiege && sudo chmod -R g+rwX /opt/tarsiege
 ```
+
+Note who owns `/opt/tarsiege`: **you**, with the service account as the group. Not the
+service account outright. If the directory belongs to `tarsiege`, the `rsync` in
+*Updating* runs as your login user and fails with a permission error that reads like an
+SSH problem. The group write bit is what the server itself needs — Unity puts
+`persistentDataPath` under the service account's home, which is this directory.
 
 `/etc/systemd/system/tarsiege.service`:
 
@@ -172,6 +205,13 @@ sudo mkdir -p /var/log/tarsiege && sudo chown tarsiege /var/log/tarsiege /opt/ta
 Description=Tarsiege dedicated server
 After=network-online.target
 Wants=network-online.target
+# A crash loop should be loud, not invisible: give up after 5 restarts in 5 minutes so
+# `systemctl status` shows "failed" instead of a server that is permanently half-alive.
+# These two live in [Unit]. systemd documents them nowhere else; in [Service] they are
+# at best a deprecated compatibility spelling, and a rate limit that was quietly ignored
+# looks exactly like one that was never asked for.
+StartLimitBurst=5
+StartLimitIntervalSec=300
 
 [Service]
 Type=simple
@@ -180,12 +220,10 @@ WorkingDirectory=/opt/tarsiege
 # READ THIS LINE BEFORE ENABLING. No -autoQuitSeconds, no -tracePath, no -sim* flags.
 ExecStart=/opt/tarsiege/TarsiegeServer -role=server -listen=0.0.0.0 -port=7979 \
           -logFile /var/log/tarsiege/server.log
-Restart=always
+# on-failure, not always: a clean exit(0) is a decision somebody made, and restarting it
+# hides the decision. A crash is a nonzero exit and is what you want brought back.
+Restart=on-failure
 RestartSec=5
-# A crash loop should be loud, not invisible: give up after 5 restarts in 5 minutes so
-# `systemctl status` shows "failed" instead of a server that is permanently half-alive.
-StartLimitBurst=5
-StartLimitIntervalSec=300
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
@@ -218,15 +256,20 @@ To run the daemon as a service instead of `nohup`,
 Description=Tarsiege server registry
 After=network-online.target
 Wants=network-online.target
+StartLimitBurst=5
+StartLimitIntervalSec=300
 
 [Service]
 Type=simple
 User=tarsiege
+# /opt, NOT the `~/tarsiege-services` DEPLOY.md uses. That path is written for the
+# `nohup` version, run as you; this unit sets ProtectHome=true, which makes every home
+# directory invisible to the process, so a copy under `~` would simply not be there.
 WorkingDirectory=/opt/tarsiege-services
 # Loopback-only by design. nginx on :8080 is the public face; this must never bind
 # a public interface, because it has no authentication and no TLS.
 ExecStart=/usr/bin/python3 -m registry --port 8477 --require-dedicated --reject-loopback
-Restart=always
+Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
 PrivateTmp=true
@@ -331,7 +374,8 @@ server.
    if either build is missing or if `Assets/Scripts` has uncommitted changes — that
    refusal is the same content-hash honesty the approval gate enforces, moved earlier.
 4. Upload both zips somewhere players can reach them —
-   `Tools/infra/serve-downloads.md`.
+   `Tools/infra/serve-downloads.md`, or `Tools/infra/host-downloads.sh push`, which puts
+   them on the box you already have and prints the two URLs.
 5. Tell people to re-download **before** you restart the server. The window between
    restarting and everyone updating is a window of refusals.
 6. Ship and restart:
@@ -339,6 +383,8 @@ server.
    rsync -a --delete Builds/Linux64/ YOUR.SERVER.IP:/opt/tarsiege/
    ssh YOUR.SERVER.IP 'chmod +x /opt/tarsiege/TarsiegeServer && sudo systemctl restart tarsiege'
    ```
+   or `Tools/infra/deploy-live.sh update`, which does the same three things and prints
+   the redistribution warning again on its way past.
 
 Keep the previous `Builds/Linux64/` directory and the previous zips until the new build
 has survived an evening.
@@ -368,6 +414,12 @@ For a small friends-scale server left running continuously, a 2 vCPU / 2–4 GB 
 plus its disk and a modest amount of egress lands in the **rough order of $15–25/month
 equivalent** at a major cloud provider's on-demand list price. The registry and nginx ride
 on the same box for free — one box, two processes, one bill.
+
+That figure is written against the shape named in step 1: on GCP, `e2-medium` (2 vCPU /
+4 GB) is about $24/month of compute, and it is what `Tools/infra/live.env.example`
+defaults to for exactly that reason. The next shape up, `e2-standard-4`, is roughly
+$98/month — a defensible choice if a busy evening starts missing ticks, and four times
+the bill, which is why it is a decision rather than a default.
 
 Three ways that number moves:
 
@@ -415,5 +467,7 @@ If that fails, the problem is the build, not your network.
 - `Tools/services/registry/DEPLOY.md` — the registry, in detail
 - `docs/DISCOVERY_PROTOCOL.md` — what the registry promises and does not
 - `Tools/infra/GCP_SETUP_RUNBOOK.md` — one-time cloud account setup
+- `Tools/infra/deploy-live.sh` — this document, automated against GCP
+- `Tools/infra/host-downloads.sh` — publishes the client zips on the same box
 - `Tools/infra/serve-downloads.md` — where to put the client zips
 - `Tools/release/package-clients.sh` — makes the zips, refuses to make dishonest ones

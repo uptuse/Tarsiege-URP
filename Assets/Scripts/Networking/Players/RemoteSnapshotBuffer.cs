@@ -10,16 +10,30 @@ namespace Tarsiege.Networking
         public readonly SimVec3 Position;
         public readonly float HeadingDegrees;
 
-        public RemoteTransformSample(uint tick, SimVec3 position, float headingDegrees)
+        /// <summary>
+        /// Aim pitch in degrees, NEW AT v13 and defaulted so every pre-v13 construction site
+        /// still compiles to the pre-v13 behaviour (flat aim).
+        ///
+        /// <para>It rides here rather than in a second buffer because it is the same KIND of
+        /// value as <see cref="HeadingDegrees"/> — an out-of-component header field on the same
+        /// <c>AvatarBaselineFull</c>/<c>AvatarStateDelta</c>, produced by the same tick, and
+        /// consumed by the same interpolator. Two buffers would be two clocks.</para>
+        /// </summary>
+        public readonly float PitchDegrees;
+
+        public RemoteTransformSample(
+            uint tick, SimVec3 position, float headingDegrees, float pitchDegrees = 0f)
         {
             Tick = tick;
             Position = position;
             HeadingDegrees = headingDegrees;
+            PitchDegrees = pitchDegrees;
         }
 
         public bool Equals(RemoteTransformSample other) =>
             Tick == other.Tick && Position.Equals(other.Position) &&
-            HeadingDegrees.Equals(other.HeadingDegrees);
+            HeadingDegrees.Equals(other.HeadingDegrees) &&
+            PitchDegrees.Equals(other.PitchDegrees);
 
         public override bool Equals(object obj) =>
             obj is RemoteTransformSample other && Equals(other);
@@ -30,7 +44,8 @@ namespace Tarsiege.Networking
             {
                 int hash = (int)Tick;
                 hash = hash * 397 ^ Position.GetHashCode();
-                return hash * 397 ^ HeadingDegrees.GetHashCode();
+                hash = hash * 397 ^ HeadingDegrees.GetHashCode();
+                return hash * 397 ^ PitchDegrees.GetHashCode();
             }
         }
     }
@@ -67,6 +82,9 @@ namespace Tarsiege.Networking
         public readonly uint TargetTick;
         public readonly SimVec3 Position;
         public readonly float HeadingDegrees;
+
+        /// <summary>Interpolated aim pitch in degrees. NEW AT v13.</summary>
+        public readonly float PitchDegrees;
         public readonly bool ClampedToOldest;
         public readonly bool ClampedToNewest;
 
@@ -74,12 +92,14 @@ namespace Tarsiege.Networking
             uint targetTick,
             SimVec3 position,
             float headingDegrees,
+            float pitchDegrees,
             bool clampedToOldest,
             bool clampedToNewest)
         {
             TargetTick = targetTick;
             Position = position;
             HeadingDegrees = headingDegrees;
+            PitchDegrees = pitchDegrees;
             ClampedToOldest = clampedToOldest;
             ClampedToNewest = clampedToNewest;
         }
@@ -110,7 +130,8 @@ namespace Tarsiege.Networking
         public RemoteSnapshotInsertResult TryInsert(in RemoteTransformSample sample)
         {
             if (!IsFinite(sample.Position.X) || !IsFinite(sample.Position.Y) ||
-                !IsFinite(sample.Position.Z) || !IsFinite(sample.HeadingDegrees))
+                !IsFinite(sample.Position.Z) || !IsFinite(sample.HeadingDegrees) ||
+                !IsFinite(sample.PitchDegrees))
                 return RemoteSnapshotInsertResult.Reject();
 
             if (_count > 0)
@@ -188,6 +209,12 @@ namespace Tarsiege.Networking
                     targetTick,
                     Lerp(before.Position, after.Position, t),
                     LerpHeading(before.HeadingDegrees, after.HeadingDegrees, t),
+                    // PLAIN lerp, deliberately NOT LerpHeading. Heading is an angle on a
+                    // circle and has to take the short way round 0/360; pitch is bounded to
+                    // ±89° by PlayerCommand.MaxPitchUnits and never wraps, so shortest-arc
+                    // logic here would be dead code at best and would invent a wrap through
+                    // straight-up at worst.
+                    before.PitchDegrees + (after.PitchDegrees - before.PitchDegrees) * t,
                     clampedToOldest: false,
                     clampedToNewest: false);
                 return true;
@@ -208,7 +235,7 @@ namespace Tarsiege.Networking
             bool clampedOldest,
             bool clampedNewest) =>
             new RemoteSnapshotSampleResult(
-                targetTick, sample.Position, sample.HeadingDegrees,
+                targetTick, sample.Position, sample.HeadingDegrees, sample.PitchDegrees,
                 clampedOldest, clampedNewest);
 
         static SimVec3 Lerp(in SimVec3 a, in SimVec3 b, float t) =>

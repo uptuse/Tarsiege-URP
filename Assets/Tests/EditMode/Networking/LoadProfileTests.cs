@@ -286,6 +286,65 @@ namespace Tarsiege.Tests.Networking
             StringAssert.Contains("not declared", rejected);
         }
 
+        /// <summary>
+        /// The ENGINEERING-ONLY >64 ceiling-probe cells. They are declared so a target
+        /// build can be asked where it breaks past ADR-0004's design point; everything
+        /// adjacent to them stays refused, so widening the allowlist did not open a
+        /// family of cells, only two named ones.
+        /// </summary>
+        [TestCase("scale-v1", "rtt-50-c96")]
+        [TestCase("scale-v1", "rtt-50-c128")]
+        public void CeilingProbeConditionsAreDeclaredForTheScaleProducer(
+            string profile, string condition)
+        {
+            string[] arguments =
+            {
+                "--loadProfile=" + profile,
+                "--loadCondition=" + condition,
+                "--loadSeed=9",
+                "--loadClientIndex=1",
+            };
+            Assert.That(LoadDriverConfig.TryParse(
+                arguments, out LoadDriverConfig parsed, out string error), Is.True, error);
+            Assert.That(parsed.Condition, Is.EqualTo(condition));
+        }
+
+        [TestCase("rtt-100-c96")]
+        [TestCase("rtt-100-c128")]
+        [TestCase("rtt-50-c256")]
+        [TestCase("rtt-50-c192")]
+        [TestCase("rtt-50-c96-extra")]
+        [TestCase("ceiling-50-c96")]
+        public void CeilingWideningStaysNarrow(string condition)
+        {
+            string[] arguments =
+            {
+                "--loadProfile=scale-v1",
+                "--loadCondition=" + condition,
+                "--loadSeed=9",
+                "--loadClientIndex=1",
+            };
+            Assert.That(LoadDriverConfig.TryParse(
+                arguments, out _, out string rejected), Is.False,
+                condition + " must not be a declared condition");
+            StringAssert.Contains("not declared", rejected);
+        }
+
+        [TestCase("quiet-v1", "rtt-50-c96")]
+        [TestCase("traversal-v1", "rtt-50-c128")]
+        public void CeilingConditionsDoNotPairWithTheOtherProducers(
+            string profile, string condition)
+        {
+            string[] arguments =
+            {
+                "--loadProfile=" + profile,
+                "--loadCondition=" + condition,
+                "--loadSeed=9",
+                "--loadClientIndex=1",
+            };
+            Assert.That(LoadDriverConfig.TryParse(arguments, out _, out _), Is.False);
+        }
+
         [Test]
         public void QuietProfileEmitsOnlyTickAndSequence()
         {

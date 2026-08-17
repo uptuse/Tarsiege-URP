@@ -1,5 +1,8 @@
 # Real GCP config carries a project id and machine choices for one operator's
 # account. Ship gcp.env.example instead; each operator copies it to gcp.env.
 gcp.env
+# Same again for the LIVE server: live.env names one operator's billing project
+# and one server's public address. Ship live.env.example.
+live.env
 __pycache__/
 *.pyc

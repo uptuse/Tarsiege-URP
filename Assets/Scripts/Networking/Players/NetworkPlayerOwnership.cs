@@ -1728,10 +1728,22 @@ public static bool IsCurrentBaselineAcknowledgement(
             controller.ResetForAuthoritativeBaseline();
         }
 
+        /// <summary>
+        /// v13. <paramref name="pitchUnits"/> is the SAME quantized value
+        /// <see cref="QuantizePitch"/> put on the wire, dequantized through the one shared
+        /// constant rather than converted through a second one. Callers that predate v13 pass
+        /// nothing and get the pre-v13 flat aim.
+        ///
+        /// <para>The owner guard on the first line is load-bearing for more than efficiency: the
+        /// predicting owner authors its own pitch and sends it, and feeding the server's echo back
+        /// into its avatar would close a loop between the command it sends and the command it
+        /// builds next. Remote proxies only.</para>
+        /// </summary>
         internal void PublishRemoteBaselineSample(
             uint tick,
             SimVec3 position,
-            float headingDegrees)
+            float headingDegrees,
+            short pitchUnits = 0)
         {
             if (BaselineIsPredictingOwner || IsServer) return;
             if (_remoteSnapshotPresenter == null)
@@ -1741,8 +1753,9 @@ public static bool IsCurrentBaselineAcknowledgement(
                     gameObject.AddComponent<RemoteSnapshotPresenter>();
             }
 
-            RemoteSnapshotInsertResult result =
-                _remoteSnapshotPresenter.Publish(tick, position, headingDegrees);
+            RemoteSnapshotInsertResult result = _remoteSnapshotPresenter.Publish(
+                tick, position, headingDegrees,
+                pitchUnits * PlayerCommand.PitchDegreesPerUnit);
             if (!result.Accepted)
                 throw new System.InvalidOperationException(
                     "A validated remote baseline sample was refused by its buffer.");

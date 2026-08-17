@@ -38,6 +38,17 @@ PROFILE_CONDITIONS = {
     "quiet-v1": frozenset({"quiet-c01"}),
     "traversal-v1": frozenset({"traversal-c64"}),
 }
+
+# ENGINEERING-ONLY >64 ceiling probe (Tools/infra/CEILING_PROBE.md).  ADR-0004
+# designs for 64; these conditions exist to find where the build BREAKS above
+# its design point.  They are held OUTSIDE PROFILE_CONDITIONS on purpose so
+# that no release caller can reach them by accident -- they unlock only when
+# --ceiling-probe is passed explicitly, and passing it also stamps
+# `engineering_evidence_only` into native-evidence.json.  The `ceiling` rows in
+# Tools/scale/topology.tsv are the matching topology half.
+CEILING_CONDITIONS = frozenset({"rtt-50-c96", "rtt-50-c128"})
+RELEASE_MAX_CLIENTS = 64
+CEILING_MAX_CLIENTS = 128
 LOG_TOOL_DIR = REPO_ROOT / "Tools" / "logs"
 if str(LOG_TOOL_DIR) not in sys.path:
     sys.path.insert(0, str(LOG_TOOL_DIR))
@@ -126,11 +137,49 @@ def deterministic_seed(condition: str, prereg_sha256: str,
     return int.from_bytes(hashlib.sha256(material).digest()[:8], "little")
 
 
-def validate_profile_condition(profile: str, condition: str) -> None:
+def validate_profile_condition(profile: str, condition: str,
+                               ceiling_probe: bool = False) -> None:
     allowed = PROFILE_CONDITIONS.get(profile)
-    if allowed is None or condition not in allowed:
+    if allowed is not None and condition in allowed:
+        return
+    if condition in CEILING_CONDITIONS:
+        # Named, but only reachable deliberately.  Without the flag this is the
+        # same hard refusal any undeclared pair gets.
+        if not ceiling_probe:
+            raise DriverError(
+                f"{condition!r} is an ENGINEERING ceiling-probe condition and "
+                "requires --ceiling-probe; it is never release evidence")
+        if profile != "scale-v1":
+            raise DriverError(
+                f"ceiling-probe condition {condition!r} pairs only with "
+                f"'scale-v1', not {profile!r}")
+        return
+    raise DriverError(
+        f"load profile/condition pair is not declared: {profile!r}/{condition!r}")
+
+
+def validate_ceiling_probe(ceiling_probe: bool, condition: str, count: int) -> None:
+    """Fail closed in BOTH directions: the flag and the cell must agree.
+
+    A run above the 64-player design point must say so in its own arguments, and
+    the flag must not be usable to smuggle an ordinary release cell through a
+    path that stamps engineering-only provenance.
+    """
+    if ceiling_probe:
+        if condition not in CEILING_CONDITIONS:
+            raise DriverError(
+                "--ceiling-probe accepts only the declared ceiling conditions "
+                f"{sorted(CEILING_CONDITIONS)}, not {condition!r}")
+        if not RELEASE_MAX_CLIENTS < count <= CEILING_MAX_CLIENTS:
+            raise DriverError(
+                f"--ceiling-probe count must be in "
+                f"{RELEASE_MAX_CLIENTS + 1}..{CEILING_MAX_CLIENTS}, got {count}")
+        return
+    if condition in CEILING_CONDITIONS:
         raise DriverError(
-            f"load profile/condition pair is not declared: {profile!r}/{condition!r}")
+            f"{condition!r} requires --ceiling-probe")
+    if not 1 <= count <= RELEASE_MAX_CLIENTS:
+        raise DriverError(f"count must be in 1..{RELEASE_MAX_CLIENTS}")
 
 
 def server_command(args: argparse.Namespace, trace: Path, log: Path) -> list[str]:
@@ -144,7 +193,8 @@ def server_command(args: argparse.Namespace, trace: Path, log: Path) -> list[str
 
 def client_command(args: argparse.Namespace, index: int,
                    trace: Path, log: Path) -> list[str]:
-    validate_profile_condition(args.load_profile, args.condition)
+    validate_profile_condition(args.load_profile, args.condition,
+                               getattr(args, "ceiling_probe", False))
     seed = deterministic_seed(
         args.condition, args.prereg_sha256, args.topology_sha256, index)
     return [
@@ -426,6 +476,11 @@ def run(args: argparse.Namespace) -> int:
 
     record: dict[str, Any] = {
         "schema": 1, "fixture": False, "native": True, "status": "complete",
+        # Stamped at the record's top level, not buried: a ceiling-probe run is
+        # an engineering measurement above the 64-player design point and must
+        # never be quoted as a scale-gate result.
+        "engineering_evidence_only": bool(getattr(args, "ceiling_probe", False)),
+        "ceiling_probe": bool(getattr(args, "ceiling_probe", False)),
         "build_attestation_sha256": sha256_file(args.build_attestation),
         "prereg_sha256": args.prereg_sha256,
         "topology_sha256": args.topology_sha256,
@@ -487,14 +542,17 @@ def parser() -> argparse.ArgumentParser:
     subject.add_argument("--capture", action="store_true")
     subject.add_argument("--force-tick-wrap", action="store_true")
     subject.add_argument("--force-sequence-wrap", action="store_true")
+    subject.add_argument(
+        "--ceiling-probe", action="store_true",
+        help="ENGINEERING ONLY: unlock the >64 ceiling-probe conditions "
+             "(Tools/infra/CEILING_PROBE.md). Output is never release evidence.")
     return subject
 
 
 def main(argv: list[str] | None = None) -> int:
     try:
         args = parser().parse_args(argv)
-        if not 1 <= args.count <= 64:
-            raise DriverError("count must be in 1..64")
+        validate_ceiling_probe(args.ceiling_probe, args.condition, args.count)
         if not 1 <= args.port <= 65535 or args.seconds < 1:
             raise DriverError("port and seconds must be positive and bounded")
         if args.force_tick_wrap != args.force_sequence_wrap:

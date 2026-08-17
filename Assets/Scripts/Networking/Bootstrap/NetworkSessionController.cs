@@ -525,7 +525,21 @@ public bool StartClient()
         {
             if (_manager != null && _manager.IsServer)
             {
-                _lateJoinAdmission.Begin(clientId, _lastAuthoritativeCompletedTick);
+                // THE ADMISSION-TABLE CEILING. Begin's result is read, not discarded:
+                // past LateJoinAdmission.ClientCapacity there is no slot, so no
+                // acknowledgement deadline can ever run for this client. The disconnect
+                // is deliberately NOT issued here — every refusal leaves the session
+                // through the one named path in ProcessLateJoinAdmissions, which
+                // Evaluate now reports the same refusal to on the very next tick, and
+                // nothing disconnects from inside NGO's own connect callback.
+                LateJoinAdmissionDecision admitted =
+                    _lateJoinAdmission.Begin(clientId, _lastAuthoritativeCompletedTick);
+                if (admitted.CapacityExhausted)
+                {
+                    ClientConnected?.Invoke(clientId);
+                    return;
+                }
+
                 if (_contentApprovedClients.Contains(clientId))
                     _lateJoinAdmission.Acknowledge(
                         clientId,

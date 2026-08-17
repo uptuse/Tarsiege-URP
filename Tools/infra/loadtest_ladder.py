@@ -36,6 +36,15 @@ Output is one JSON summary with a top-level "verdict": "pass"/"fail" and
 mistake for a release verdict -- this must never be quoted as scale-gate
 evidence.
 
+THE CEILING PROBE (c96 / c128). ADR-0004 designs for 64. `--rungs c96,c128`
+runs the engineering-only probe that finds where the build BREAKS above that
+design point -- read Tools/infra/CEILING_PROBE.md before running one. Those
+rungs come from `ceiling`-mode rows in topology.tsv (invisible to
+validate_matrix_coverage and to every orchestrate.py release entry point) and
+force native_load_driver.py's --ceiling-probe flag, which is the only way to
+reach the >64 conditions at all. They are not in DEFAULT_RUNGS, and a c96/c128
+result is a diagnostic, never a "we support 96 players" claim.
+
 Exit 0: every attempted cell passed. Exit 1: a cell failed (or --self-test
 fixtures disagreed). Exit 2: could not run -- bad arguments, missing build,
 unreadable topology.
@@ -65,7 +74,17 @@ import contract  # noqa: E402  (Tools/scale/contract.py -- read-only reuse, not 
 DEFAULT_TOPOLOGY = SCALE_DIR / "topology.tsv"
 DEFAULT_LOAD_DRIVER = SCALE_DIR / "native_load_driver.py"
 DEFAULT_RUNGS = ("c08", "c16", "c64")
-RUNG_COUNTS = {"c08": 8, "c16": 16, "c32": 32, "c64": 64}
+RUNG_COUNTS = {"c08": 8, "c16": 16, "c32": 32, "c64": 64,
+               # ENGINEERING-ONLY ceiling rungs, above the 64-player design
+               # point (ADR-0004).  They are NOT in DEFAULT_RUNGS, live on
+               # `ceiling` topology rows rather than `scale` ones, and force
+               # native_load_driver.py's --ceiling-probe.  Runbook:
+               # Tools/infra/CEILING_PROBE.md.
+               "c96": 96, "c128": 128}
+CEILING_RUNGS = frozenset({"c96", "c128"})
+# The topology modes a ladder cell may come from.  `scale` rows are the real
+# release cells; `ceiling` rows are quarantined engineering ones.
+LADDER_MODES = ("scale", "ceiling")
 
 ENGINEERING_PREREG_TEXT = (
     "tarsiege-l2-engineering-ladder-preregistration-v1\n"
@@ -102,17 +121,38 @@ def condition_for(rung: str, rtt: str) -> str:
 
 def find_topology_row(rows: list[contract.Topology], condition: str) -> contract.Topology:
     for row in rows:
-        if row.mode == "scale" and row.condition == condition:
+        if row.mode in LADDER_MODES and row.condition == condition:
             return row
     raise LadderError(
-        f"topology has no scale row named {condition!r} "
+        f"topology has no {'/'.join(LADDER_MODES)} row named {condition!r} "
         f"(rung/--rtt combination does not exist in topology.tsv)")
+
+
+def is_ceiling_rung(rung: str) -> bool:
+    return rung in CEILING_RUNGS
+
+
+def check_ceiling_row(rung: str, topology: contract.Topology) -> None:
+    """A ceiling rung must come from a ceiling row and vice versa.
+
+    Without this, renaming a topology row could silently route a >64 cell
+    through the release-shaped path (or a release cell through the
+    engineering-only one) and the summary's provenance would be a lie.
+    """
+    if is_ceiling_rung(rung) != (topology.mode == contract.CEILING_MODE):
+        raise LadderError(
+            f"rung {rung!r} and topology row {topology.condition!r} "
+            f"(mode {topology.mode!r}) disagree about being a ceiling probe")
+    if is_ceiling_rung(rung) and topology.client_count != RUNG_COUNTS[rung]:
+        raise LadderError(
+            f"ceiling rung {rung!r} expects {RUNG_COUNTS[rung]} clients, "
+            f"topology row declares {topology.client_count}")
 
 
 def driver_argv(*, driver: Path, server: Path, client: Path, run_dir: Path,
                 topology: contract.Topology, port: int, seconds: int,
                 build_attestation: Path, prereg_sha256: str,
-                topology_sha256: str) -> list[str]:
+                topology_sha256: str, ceiling_probe: bool = False) -> list[str]:
     return [
         str(driver), "--server", str(server), "--client", str(client),
         "--out", str(run_dir), "--count", str(topology.client_count),
@@ -129,7 +169,7 @@ def driver_argv(*, driver: Path, server: Path, client: Path, run_dir: Path,
         "--load-profile", "scale-v1",
         "--capture",
         "--build-attestation", str(build_attestation),
-    ]
+    ] + (["--ceiling-probe"] if ceiling_probe else [])
 
 
 def ensure_build_attestation(explicit: Path | None, out_dir: Path) -> Path:
@@ -272,10 +312,15 @@ def run_ladder(*, rungs: list[str], rtt: str, topology_rows: list[contract.Topol
     for rung in rungs:
         condition = condition_for(rung, rtt)
         topology = find_topology_row(topology_rows, condition)
+        check_ceiling_row(rung, topology)
+        ceiling = is_ceiling_rung(rung)
         seconds = seconds_override if seconds_override is not None else topology.duration_seconds
         cell: dict[str, Any] = {
             "rung": rung, "condition": condition,
             "client_count": topology.client_count, "seconds": seconds,
+            "topology_mode": topology.mode,
+            "ceiling_probe": ceiling,
+            "engineering_evidence_only": True,
             "attempted": False, "verdict": "not-run", "repetitions": [],
         }
         if stopped_early and not keep_going:
@@ -290,7 +335,7 @@ def run_ladder(*, rungs: list[str], rtt: str, topology_rows: list[contract.Topol
                 driver=driver, server=server, client=client, run_dir=run_dir,
                 topology=topology, port=port, seconds=seconds,
                 build_attestation=build_attestation, prereg_sha256=prereg_sha256,
-                topology_sha256=topology_sha256,
+                topology_sha256=topology_sha256, ceiling_probe=ceiling,
             )
             result = run_repetition(executor=executor, dry_run=dry_run, argv=argv,
                                     run_dir=run_dir, repetition=repetition, port=port,
@@ -328,6 +373,7 @@ def run_ladder(*, rungs: list[str], rtt: str, topology_rows: list[contract.Topol
         "repetitions_per_cell": repetitions,
         "stopped_early": stopped_early,
         "keep_going": keep_going,
+        "ceiling_probe": any(cell["ceiling_probe"] for cell in cells),
         "cells": cells,
     }
 
@@ -459,6 +505,50 @@ def self_test() -> int:
     except LadderError:
         record("nonexistent condition raises", True)
 
+    # --- ceiling probe: red directions -------------------------------------
+    all_rows = contract.load_topologies(DEFAULT_TOPOLOGY)
+    scale_c64 = find_topology_row(all_rows, "rtt-50-c64")
+    ceiling_c96 = find_topology_row(all_rows, "rtt-50-c96")
+
+    try:
+        check_ceiling_row("c64", ceiling_c96)
+        record("release rung on a ceiling row raises", False, "no exception")
+    except LadderError:
+        record("release rung on a ceiling row raises", True)
+
+    try:
+        check_ceiling_row("c96", scale_c64)
+        record("ceiling rung on a release row raises", False, "no exception")
+    except LadderError:
+        record("ceiling rung on a release row raises", True)
+
+    try:
+        check_ceiling_row("c128", ceiling_c96)
+        record("ceiling rung/count disagreement raises", False, "no exception")
+    except LadderError:
+        record("ceiling rung/count disagreement raises", True)
+
+    # rtt-100 ceiling cells are deliberately not authored: the probe varies
+    # headcount, not latency.
+    try:
+        find_topology_row(all_rows, "rtt-100-c96")
+        record("rtt-100 ceiling cell does not exist", False, "no exception")
+    except LadderError:
+        record("rtt-100 ceiling cell does not exist", True)
+
+    # --- ceiling probe: green direction ------------------------------------
+    check_ceiling_row("c96", ceiling_c96)
+    check_ceiling_row("c64", scale_c64)
+    record("matching rung/row pairs are accepted", True)
+    record("ceiling rungs are excluded from the default ladder",
+           not CEILING_RUNGS & set(DEFAULT_RUNGS))
+    record("ceiling rows carry the quarantined topology mode",
+           ceiling_c96.mode == contract.CEILING_MODE
+           and scale_c64.mode == "scale")
+    record("ceiling counts are above the release design point",
+           ceiling_c96.client_count == 96
+           and find_topology_row(all_rows, "rtt-50-c128").client_count == 128)
+
     def failing_executor(argv: list[str], run_dir: Path) -> dict[str, Any]:
         run_dir.mkdir(parents=True, exist_ok=True)
         return {"verdict": "fail", "reason": "fixture: injected failure",
@@ -571,6 +661,29 @@ def self_test() -> int:
         record("dry-run argv names the real condition and --capture",
                "--condition" in c08_argv and "rtt-50-c08" in c08_argv
                and "--capture" in c08_argv)
+        record("a release rung never asks the driver for a ceiling probe",
+               "--ceiling-probe" not in c08_argv)
+
+        # The ceiling ladder plans separately and MUST carry the driver flag:
+        # without it native_load_driver.py refuses the condition outright.
+        ceiling_payload = run_ladder(
+            rungs=["c96", "c128"], rtt="50", topology_rows=rows,
+            driver=DEFAULT_LOAD_DRIVER, server=Path("/nonexistent/TarsiegeServer"),
+            client=Path("/nonexistent/TarsiegeClient"), out_dir=tmp / "ceiling",
+            base_port=9600, seconds_override=None, repetitions=1,
+            build_attestation=attestation, prereg_sha256=prereg_sha,
+            topology_sha256=topology_sha, keep_going=False, dry_run=True,
+            executor=spy_executor,
+        )
+        c96_argv = ceiling_payload["cells"][0]["repetitions"][0]["argv"]
+        record("ceiling rung passes --ceiling-probe to the driver",
+               "--ceiling-probe" in c96_argv and "rtt-50-c96" in c96_argv)
+        record("ceiling cells declare their client counts",
+               [cell["client_count"] for cell in ceiling_payload["cells"]] == [96, 128])
+        record("ceiling cells are flagged ceiling_probe and engineering-only",
+               all(cell["ceiling_probe"] and cell["engineering_evidence_only"]
+                   for cell in ceiling_payload["cells"])
+               and ceiling_payload["ceiling_probe"] is True)
 
     # GREEN DIRECTION: a clean end-to-end plan build via resolve_and_run's
     # helper pieces, all three rungs, all-pass fake executor.

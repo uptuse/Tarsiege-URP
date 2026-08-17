@@ -1,5 +1,14 @@
 # GCP Setup Runbook — one-time, ~15 minutes of clicking
 
+> **STATUS 2026-08-16 — DONE except step 4.** Project `project-932af507-7630-4e87-989`
+> (number 869712471326), billing linked, Compute Engine enabled, `gcloud` 580 installed and
+> authorised as koshy.jason@gmail.com, `Tools/infra/gcp.env` written. Budget alarm created
+> ($50, 50/90/100%). Quota: `CPUS_ALL_REGIONS` is **already 32** on this trial account —
+> enough for exactly one `c2d-standard-32` and nothing else — and a preference for 48
+> (`tarsiege-cpus-all-regions-48`) is filed and reconciling. Step 4 (activate full account)
+> is NOT blocking the load test; it matters before the trial's 90 days expire.
+> `PREEMPTIBLE_CPUS` is 0 in us-central1, so `gcp-vm.sh create --spot` will fail.
+
 Why: the 64-player load tests and (later) the live community server run on a Google Cloud
 machine, paid for by the ~$300 of free credit every new account gets. Two of the steps
 trigger a review on Google's side that can take **up to 2 business days**, which is why this
@@ -24,8 +33,11 @@ an alarm so you'd know long before it ever could.
 
 ## 4. Upgrade to a paid account (credits still apply)
 - A banner at the top says something like "Free trial — Activate full account". Click it.
-- This does NOT start charging you: your $300 credit is still spent first. It only removes
-  the trial's toy limits (the trial caps you at 8 CPU cores; our load test needs 32).
+- This does NOT start charging you: your $300 credit is still spent first. It removes the
+  trial's limits and its 90-day expiry.
+- Measured 2026-08-16: this trial account already allows 32 vCPUs (`CPUS_ALL_REGIONS`), so
+  a single 32-vCPU load-test VM fits without activating. Older guidance said the cap was 8;
+  check the live number with `gcloud compute project-info describe` before assuming either.
 
 ## 5. Request the CPU quota (the 2-day step — do this today)
 - Left menu → **IAM & Admin** → **Quotas & system limits**.

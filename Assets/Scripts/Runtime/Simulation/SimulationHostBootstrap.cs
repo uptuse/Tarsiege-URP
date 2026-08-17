@@ -30,7 +30,14 @@ namespace Tarsiege
         /// </summary>
         public const uint OwnerPredictionSystemId = 11;
 
-        public const int DefaultCommandQueueCapacity = 32;
+        // 512, not 32: the queue is ONE ring shared by every connected client, drained
+        // once per authoritative tick. At the 64-player design point 32 was oversubscribed
+        // before redundant command copies were even counted, so the oldest players' inputs
+        // were silently evicted every tick (CommandQueueOverflow) — a launch-killing input
+        // loss the ceiling audit caught before any native 64 run existed. 512 covers 64
+        // clients at 4x submit redundancy with 2x headroom, and the c128 ceiling probe
+        // besides. The field stays serialized/SimConfig so a future installer can tune it.
+        public const int DefaultCommandQueueCapacity = 512;
         public const ulong LocalEntityIdBase = 1UL << 48;
 
         [SimField(SimFieldClass.SimConfig)]

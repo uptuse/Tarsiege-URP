@@ -373,23 +373,80 @@ namespace Tarsiege.Tests
         }
 
         /// <summary>
-        /// THE EXEMPLAR DECISION, as an assertion. A remote proxy's aim PITCH is not on the wire —
-        /// PlayerMovementState has no pitch field and the baseline carries yaw alone — so a beam
-        /// line drawn on a proxy would point at the horizon while its wielder aims down at a
-        /// generator, and would stay wrong for as long as the trigger is held. The level
-        /// (<c>FireHeld</c>) IS replicated, so the sound is true and plays. This is the rule the
-        /// ELF and Targeting Laser repeats copy.
+        /// PIN MOVED AT v13, DELIBERATELY. This test used to be named
+        /// <c>ARemoteProxyGetsTheSoundAndNeverTheLine</c> and asserted that a remote beam is
+        /// audio-only, because a proxy's aim PITCH was not on the wire — the baseline carried yaw
+        /// alone, so a line drawn on a proxy pointed at the horizon while its wielder aimed down
+        /// at a generator, and stayed wrong for as long as the trigger was held.
+        ///
+        /// <para>v13 put <c>PitchUnits</c> on the full baseline and the delta, so that premise is
+        /// now false and the assertion had to move with it. What survives UNCHANGED is the RULE
+        /// the exemplar was really pinning: a line is drawn only when the direction is known.
+        /// Below, both halves of that rule are pinned side by side — the same weapon, the same
+        /// held trigger, the two answers separated solely by whether pitch arrived.</para>
         /// </summary>
         [Test]
-        public void ARemoteProxyGetsTheSoundAndNeverTheLine()
+        public void ARemoteProxyGetsTheLineOnlyOnceItsPitchIsReplicated()
+        {
+            BeamCueState withoutPitch = ReplicatedBeamCue.Evaluate(
+                _repair, fireHeld: true, aimIsLocallyAuthored: false, steppedLocally: false,
+                aimIsReplicated: false);
+
+            Assert.That(withoutPitch.Active, Is.True);
+            Assert.That(withoutPitch.AudioLooping, Is.True);
+            Assert.That(withoutPitch.LineVisible, Is.False,
+                "with no replicated pitch the direction is still unknown, and a guessed line " +
+                "is worse than none");
+            Assert.That(withoutPitch.Reason, Is.EqualTo(BeamCueReason.RemoteNoDirection));
+
+            BeamCueState withPitch = ReplicatedBeamCue.Evaluate(
+                _repair, fireHeld: true, aimIsLocallyAuthored: false, steppedLocally: false,
+                aimIsReplicated: true);
+
+            Assert.That(withPitch.Active, Is.True);
+            Assert.That(withPitch.AudioLooping, Is.True);
+            Assert.That(withPitch.LineVisible, Is.True,
+                "v13 replicates the aim pitch, so the remote line is the wielder's real one");
+            Assert.That(withPitch.Reason, Is.EqualTo(BeamCueReason.RemoteReplicatedAim));
+        }
+
+        /// <summary>
+        /// The v13 default is the PRE-v13 BEHAVIOUR. <c>aimIsReplicated</c> is an optional
+        /// parameter, so every call site that predates the bump — and every wielder that is not a
+        /// <c>PlayerAvatar</c>, such as a turret — keeps the audio-only remote cue rather than
+        /// silently acquiring a line it has no direction for.
+        /// </summary>
+        [Test]
+        public void TheOmittedReplicatedAimArgumentIsTheOldRefusal()
         {
             BeamCueState state = ReplicatedBeamCue.Evaluate(
                 _repair, fireHeld: true, aimIsLocallyAuthored: false, steppedLocally: false);
 
-            Assert.That(state.Active, Is.True);
-            Assert.That(state.AudioLooping, Is.True);
             Assert.That(state.LineVisible, Is.False);
             Assert.That(state.Reason, Is.EqualTo(BeamCueReason.RemoteNoDirection));
+        }
+
+        /// <summary>
+        /// A locally-stepped beam stands down whatever the wire says, and a peer that AUTHORS its
+        /// own aim never consults the wire's copy of it. Both are ordering rules inside
+        /// <c>Evaluate</c>, and both would be invisible if only the remote branch were pinned.
+        /// </summary>
+        [Test]
+        public void ReplicatedPitchNeverOverridesLocalAimOrALocalStep()
+        {
+            Assert.That(
+                ReplicatedBeamCue.Evaluate(_repair, true, true, false, aimIsReplicated: true)
+                    .Reason,
+                Is.EqualTo(BeamCueReason.LocalAim));
+            Assert.That(
+                ReplicatedBeamCue.Evaluate(_repair, true, true, true, aimIsReplicated: true)
+                    .Reason,
+                Is.EqualTo(BeamCueReason.SteppedLocally));
+            Assert.That(
+                ReplicatedBeamCue.Evaluate(_repair, false, false, false, aimIsReplicated: true)
+                    .Active,
+                Is.False,
+                "a replicated pitch is not a reason to draw a beam nobody is holding");
         }
 
         /// <summary>
@@ -427,8 +484,14 @@ namespace Tarsiege.Tests
         /// A LEVEL, not an edge, and that is what makes the cue loss-tolerant where the shot cue
         /// is only undercount-tolerant: sixty observations of a held beam are one activation, a
         /// duplicated or reordered delta cannot invent a second, and a dropped delta costs a few
-        /// frames of sound rather than a missed event. The directionless counter makes the size of
-        /// the launch gap measurable rather than merely asserted.
+        /// frames of sound rather than a missed event.
+        ///
+        /// <para>PIN MOVED AT v13: the counter assertion below used to read
+        /// <c>DirectionlessActivationCount == 1</c> for the remote case, because every remote
+        /// activation was directionless. It now drives the same sixty observations WITH pitch and
+        /// asserts the mirror — directionless zero, replicated-aim one. That inversion is the
+        /// whole consumption claim expressed as a number, and it is why the old counter was kept
+        /// rather than deleted: a nonzero reading is now a regression signal.</para>
         /// </summary>
         [Test]
         public void AHeldBeamCountsOneActivationHoweverManyDeltasCarryIt()
@@ -439,17 +502,46 @@ namespace Tarsiege.Tests
                 var cue = proxy.AddComponent<ReplicatedBeamCue>();
 
                 for (int tick = 0; tick < 60; tick++)
-                    cue.Observe(_repair, true, false, false);
+                    cue.Observe(_repair, true, false, false, aimIsReplicated: true);
+
+                Assert.That(cue.ActivationCount, Is.EqualTo(1));
+                Assert.That(cue.ReplicatedAimActivationCount, Is.EqualTo(1));
+                Assert.That(cue.DirectionlessActivationCount, Is.Zero,
+                    "a v13 session replicates the pitch, so no activation should be blind");
+
+                cue.Observe(_repair, false, false, false, aimIsReplicated: true);
+                Assert.That(cue.State.Active, Is.False);
+
+                cue.Observe(_repair, true, false, false, aimIsReplicated: true);
+                Assert.That(cue.ActivationCount, Is.EqualTo(2),
+                    "a released and re-held trigger is a second activation");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(proxy);
+            }
+        }
+
+        /// <summary>
+        /// The DEGRADED path still counts itself. An avatar that has not yet received a baseline
+        /// carrying pitch — or a wielder that is not a <c>PlayerAvatar</c> at all — keeps the
+        /// pre-v13 audio-only cue and increments the directionless counter, which is what makes
+        /// that counter a usable detector rather than a constant zero.
+        /// </summary>
+        [Test]
+        public void AnActivationWithoutReplicatedPitchStillCountsAsDirectionless()
+        {
+            var proxy = new GameObject("beam-cue-degraded");
+            try
+            {
+                var cue = proxy.AddComponent<ReplicatedBeamCue>();
+
+                for (int tick = 0; tick < 10; tick++)
+                    cue.Observe(_repair, true, false, false, aimIsReplicated: false);
 
                 Assert.That(cue.ActivationCount, Is.EqualTo(1));
                 Assert.That(cue.DirectionlessActivationCount, Is.EqualTo(1));
-
-                cue.Observe(_repair, false, false, false);
-                Assert.That(cue.State.Active, Is.False);
-
-                cue.Observe(_repair, true, false, false);
-                Assert.That(cue.ActivationCount, Is.EqualTo(2),
-                    "a released and re-held trigger is a second activation");
+                Assert.That(cue.ReplicatedAimActivationCount, Is.Zero);
             }
             finally
             {

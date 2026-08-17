@@ -199,18 +199,17 @@ namespace Tarsiege
             SpawnTracer(ctx.VisualOrigin, ctx.origin + dir * range);
         }
 
-        void SpawnTracer(Vector3 from, Vector3 to)
-        {
-            Vector3 delta = to - from;
-            float dist = delta.magnitude;
-            if (dist < 0.1f) return;
-            GameObject go = FxUtil.Spawn(tracerFxName, (from + to) * 0.5f,
-                Quaternion.LookRotation(delta / dist), 0.1f);
-            if (go != null)
-            {
-                Vector3 s = go.transform.localScale;
-                go.transform.localScale = new Vector3(s.x, s.y, dist);
-            }
-        }
+        /// <summary>
+        /// The streak, drawn by whichever peer resolved the shot.
+        ///
+        /// <para>The implementation moved to <see cref="TracerPresentation"/> so the CLIENT-side
+        /// replicated cue can draw the same one. It has to be shared rather than copied: only the
+        /// server runs this method in a real match, so on a dedicated server this call site draws
+        /// for nobody and <c>ReplicatedWeaponFireCue</c> is where the tracer a player actually
+        /// sees comes from. Two implementations would mean the streak everyone sees and the streak
+        /// nobody sees could drift apart unnoticed.</para>
+        /// </summary>
+        void SpawnTracer(Vector3 from, Vector3 to) =>
+            TracerPresentation.Spawn(from, to, tracerFxName);
     }
 }

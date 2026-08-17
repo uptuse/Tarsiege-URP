@@ -114,5 +114,80 @@ namespace Tarsiege.Tests.Networking
             Assert.That(result.Code, Is.EqualTo(SimDiagnosticCode.BaselineInvalid));
             Assert.That(buffer.Count, Is.Zero);
         }
+
+        /// <summary>
+        /// v13. Pitch rides the same buffer as heading and position, and is interpolated on the
+        /// same clock — one sampler, not a second one that could drift a proxy's gun off its body.
+        ///
+        /// <para>The endpoint clamp is asserted too, because that is the case a dropped delta
+        /// produces: the aim holds its last authoritative elevation rather than extrapolating
+        /// through the floor.</para>
+        /// </summary>
+        [Test]
+        public void PitchInterpolatesOnTheSameClockAsPositionAndHeading()
+        {
+            var buffer = new RemoteSnapshotBuffer(4);
+            buffer.TryInsert(new RemoteTransformSample(94, new SimVec3(0, 0, 0), 0f, -40f));
+            buffer.TryInsert(new RemoteTransformSample(96, new SimVec3(10, 0, 0), 0f, 40f));
+
+            Assert.That(buffer.TrySample(101, out RemoteSnapshotSampleResult mid), Is.True);
+            Assert.That(mid.TargetTick, Is.EqualTo(95));
+            Assert.That(mid.PitchDegrees, Is.EqualTo(0f).Within(0.0001f),
+                "halfway between -40 and +40 is level, the same t the position used");
+
+            Assert.That(buffer.TrySample(120, out RemoteSnapshotSampleResult past), Is.True);
+            Assert.That(past.ClampedToNewest, Is.True);
+            Assert.That(past.PitchDegrees, Is.EqualTo(40f).Within(0.0001f),
+                "past the newest sample the aim holds, it does not keep swinging");
+        }
+
+        /// <summary>
+        /// PLAIN lerp, deliberately not the shortest-arc form heading uses. Pitch is bounded to
+        /// ±89° and never wraps, so -80 to +80 must pass through level — the 200° "short way"
+        /// through straight-up that <c>LerpHeading</c> would take is a pose no player can hold.
+        /// </summary>
+        [Test]
+        public void PitchDoesNotTakeTheShortArcThroughVertical()
+        {
+            var buffer = new RemoteSnapshotBuffer(4);
+            buffer.TryInsert(new RemoteTransformSample(10, new SimVec3(0, 0, 0), 0f, -80f));
+            buffer.TryInsert(new RemoteTransformSample(12, new SimVec3(0, 0, 0), 0f, 80f));
+
+            Assert.That(buffer.TrySample(17, out RemoteSnapshotSampleResult result), Is.True);
+            Assert.That(result.TargetTick, Is.EqualTo(11));
+            Assert.That(result.PitchDegrees, Is.EqualTo(0f).Within(0.0001f));
+        }
+
+        /// <summary>A non-finite pitch is refused on the same terms as a non-finite position.</summary>
+        [Test]
+        public void NonFinitePitchIsRejectedAsBaselineInvalid()
+        {
+            var buffer = new RemoteSnapshotBuffer(2);
+            RemoteSnapshotInsertResult result = buffer.TryInsert(
+                new RemoteTransformSample(1, new SimVec3(0, 0, 0), 0f, float.PositiveInfinity));
+
+            Assert.That(result.Accepted, Is.False);
+            Assert.That(result.Code, Is.EqualTo(SimDiagnosticCode.BaselineInvalid));
+            Assert.That(buffer.Count, Is.Zero);
+        }
+
+        /// <summary>
+        /// Two samples that agree on everything but PITCH are a CONFLICT, not a duplicate. The
+        /// idempotence path keys off full equality, so forgetting pitch in
+        /// <c>RemoteTransformSample.Equals</c> would have silently swallowed a look-up-in-place —
+        /// exactly the pitch-only change the server goes out of its way to send.
+        /// </summary>
+        [Test]
+        public void PitchParticipatesInSampleIdentity()
+        {
+            var buffer = new RemoteSnapshotBuffer(4);
+            var level = new RemoteTransformSample(50, new SimVec3(1, 2, 3), 90f, 0f);
+            Assert.That(buffer.TryInsert(level).Published, Is.True);
+            Assert.That(buffer.TryInsert(level).Idempotent, Is.True);
+
+            var looking = new RemoteTransformSample(50, new SimVec3(1, 2, 3), 90f, -30f);
+            Assert.That(buffer.TryInsert(looking).Code,
+                Is.EqualTo(SimDiagnosticCode.BaselineInvalid));
+        }
     }
 }

@@ -123,12 +123,64 @@ namespace Tarsiege.Tests.Networking
             LateJoinAdmissionDecision overflow = admission.Begin(3UL, Tick(0));
             Assert.That(overflow.KnownClient, Is.False);
             Assert.That(overflow.Code, Is.EqualTo(SimDiagnosticCode.LateJoinNotReady));
+            Assert.That(overflow.CapacityExhausted, Is.True);
+            Assert.That(overflow.ShouldDisconnect, Is.True,
+                "a client that can never be admitted must be refused, not parked");
             Assert.That(admission.Count, Is.EqualTo(2));
 
             Assert.That(admission.Remove(1UL), Is.True);
             Assert.That(admission.Remove(1UL), Is.False);
             Assert.That(admission.Begin(3UL, Tick(1)).KnownClient, Is.True);
             Assert.That(admission.Count, Is.EqualTo(2));
+        }
+
+        /// <summary>
+        /// THE >64 STALL, PINNED. Before this, an unadmitted client's Evaluate was the
+        /// same value as "handshake not begun yet": a hold with no deadline, because the
+        /// 10-second timeout lives on a slot that was never allocated. The controller
+        /// therefore held such a client connected, bodiless and silent forever. The two
+        /// cases must now be distinguishable, and only the unadmittable one refuses.
+        /// </summary>
+        [Test]
+        public void UnknownClientEvaluatesAsAHoldWithRoomAndARefusalWhenFull()
+        {
+            var admission = new LateJoinAdmission(1, 10UL);
+
+            LateJoinAdmissionDecision notBegun = admission.Evaluate(99UL, Tick(0));
+            Assert.That(notBegun.ShouldDisconnect, Is.False);
+            Assert.That(notBegun.CapacityExhausted, Is.False);
+
+            Assert.That(admission.Begin(1UL, Tick(0)).KnownClient, Is.True);
+
+            LateJoinAdmissionDecision unadmittable = admission.Evaluate(99UL, Tick(0));
+            Assert.That(unadmittable.KnownClient, Is.False);
+            Assert.That(unadmittable.CapacityExhausted, Is.True);
+            Assert.That(unadmittable.ShouldDisconnect, Is.True);
+            Assert.That(unadmittable.Code,
+                Is.EqualTo(SimDiagnosticCode.LateJoinNotReady),
+                "the refusal reuses the registered reason code; the protocol is frozen");
+
+            // The refusal must not be permanent state: freeing a slot restores the
+            // ordinary hold, so a disconnecting player still makes room for the next.
+            Assert.That(admission.Remove(1UL), Is.True);
+            Assert.That(admission.Evaluate(99UL, Tick(0)).CapacityExhausted, Is.False);
+        }
+
+        [Test]
+        public void CapacityRefusalDoesNotDisturbAdmittedClients()
+        {
+            var admission = new LateJoinAdmission(1, 10UL);
+            admission.Begin(5UL, Tick(0));
+            admission.Acknowledge(5UL, LateJoinAcknowledgement.SceneReady, Tick(1));
+            admission.Acknowledge(5UL, LateJoinAcknowledgement.ContentCompatible, Tick(1));
+            admission.Acknowledge(5UL, LateJoinAcknowledgement.BaselineApplied, Tick(1));
+
+            Assert.That(admission.Evaluate(6UL, Tick(1)).CapacityExhausted, Is.True);
+
+            LateJoinAdmissionDecision admitted = admission.Evaluate(5UL, Tick(1));
+            Assert.That(admitted.IsActivatable, Is.True);
+            Assert.That(admitted.ShouldDisconnect, Is.False);
+            Assert.That(admitted.CapacityExhausted, Is.False);
         }
 
         [Test]

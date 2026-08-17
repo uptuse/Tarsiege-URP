@@ -175,8 +175,20 @@ namespace Tarsiege.Networking
             if (fields.Length != 3 ||
                 (fields[1] != "50" && fields[1] != "100"))
                 return false;
-            return fields[2] == "c08" || fields[2] == "c16" ||
-                   fields[2] == "c32" || fields[2] == "c64";
+            // The eight release scale cells (ADR-0004's 64-player design point).
+            if (fields[2] == "c08" || fields[2] == "c16" ||
+                fields[2] == "c32" || fields[2] == "c64")
+                return true;
+
+            // ENGINEERING-ONLY ceiling-probe cells, ABOVE the design point. They exist
+            // so a target build can be asked "where do you break past 64?" and are never
+            // release evidence — Tools/infra/CEILING_PROBE.md, and the host-side halves
+            // are the `ceiling` rows in Tools/scale/topology.tsv plus
+            // native_load_driver.py's --ceiling-probe flag. Only rtt-50 is declared:
+            // the probe varies headcount, not latency, so that the answer is not
+            // confounded. Note that ClientIndex is a byte parsed 1..255 above, so no
+            // condition beyond c255 can ever be driven through this path.
+            return fields[1] == "50" && (fields[2] == "c96" || fields[2] == "c128");
         }
     }
 }

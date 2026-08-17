@@ -27,11 +27,38 @@ TOPOLOGY_HEADER = (
 )
 SCALE_COUNTS = (8, 16, 32, 64)
 SCALE_RTT_MS = (50, 100)
+
+# ---------------------------------------------------------------------------
+# ENGINEERING-ONLY ceiling probe (>64).  ADR-0004 designs for 64; these rows
+# exist to find where the build BREAKS above its design point, and they are
+# never release evidence.  They are quarantined behind their own topology
+# `mode` for one reason: validate_matrix_coverage() and every release entry
+# point in orchestrate.py filter on mode == "scale", so a ceiling row is
+# structurally invisible to the release matrix and cannot be mistaken for a
+# cell of it.  orchestrate.py's own `mode` argparse choices deliberately do
+# NOT list "ceiling", so the release orchestrator can never run one.
+CEILING_MODE = "ceiling"
+CEILING_COUNTS = (96, 128)
+# Per-mode client ceiling.  Everything that can become release evidence keeps
+# the original hard 64 bound; only the quarantined engineering mode goes past
+# it, and only as far as the largest declared ceiling rung.
+MAX_CLIENTS_BY_MODE = {
+    "scale": 64,
+    "soak": 64,
+    "capture": 64,
+    "traversal": 64,
+    CEILING_MODE: max(CEILING_COUNTS),
+}
+
 LOAD_PROFILES = {
     "scale": "scale-v1",
     "soak": "scale-v1",
     "capture": "quiet-v1",
     "traversal": "traversal-v1",
+    # The ceiling probe reuses the scale movement producer on purpose: the
+    # question is "how many of the SAME clients does the server survive", so
+    # changing the load shape at the same time would confound the answer.
+    CEILING_MODE: "scale-v1",
 }
 
 
@@ -236,7 +263,8 @@ def load_topologies(path: Path, *, relaxed: bool = False) -> list[Topology]:
         if condition in conditions:
             raise ContractError(f"{label}: duplicate condition {condition!r}")
         conditions.add(condition)
-        count = parse_uint(row["client_count"], f"{label}: client_count", 1, 64)
+        count = parse_uint(row["client_count"], f"{label}: client_count", 1,
+                           MAX_CLIENTS_BY_MODE[mode])
         duration = parse_uint(row["duration_seconds"],
                               f"{label}: duration_seconds", 1)
         repetitions = parse_uint(row["repetitions"], f"{label}: repetitions", 1)
@@ -276,6 +304,13 @@ def load_topologies(path: Path, *, relaxed: bool = False) -> list[Topology]:
                 raise ContractError(
                     f"{label}: traversal rows require exactly 64 clients, >=600 seconds "
                     "and >=3 repetitions")
+            # A ceiling row that fits inside the release matrix would be a
+            # release cell wearing an engineering label.  Refuse it by count.
+            if mode == CEILING_MODE and count not in CEILING_COUNTS:
+                raise ContractError(
+                    f"{label}: {CEILING_MODE} rows must declare one of "
+                    f"{CEILING_COUNTS} clients (strictly above the 64-player "
+                    "design point); a <=64 cell belongs in a scale row")
         records.append(topology)
     if not header_seen:
         raise ContractError(f"{path}: topology header is missing")

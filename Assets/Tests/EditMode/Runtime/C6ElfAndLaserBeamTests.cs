@@ -254,27 +254,41 @@ namespace Tarsiege.Tests
         /// The beam CUE is weapon-agnostic, so both repeats inherit the exemplar's decision
         /// with no new code: <c>WeaponController.Awake</c> adds
         /// <see cref="ReplicatedBeamCue"/> unconditionally, and
-        /// <c>ReplicatedBeamCue.Evaluate</c> branches on the beam's PRESENCE and three bools,
-        /// never on <c>BeamMode</c>. Asserted for both new weapons so the §C14 answer-08
-        /// claim cannot rot into an assumption.
+        /// <c>ReplicatedBeamCue.Evaluate</c> branches on the beam's PRESENCE and four bools
+        /// (three before v13), never on <c>BeamMode</c>. Asserted for both new weapons so the
+        /// §C14 answer-08 claim cannot rot into an assumption.
         ///
-        /// <para>What this does NOT prove, and what answer 08 records instead: the remote leg
-        /// is AUDIO, and TargetingLaser.asset authors no <c>fireSound</c> where RepairTool
-        /// and Elf both do — so a remotely-held targeting laser is silent as well as
-        /// lineless. That is an unassigned content field, deliberately left to the asset
-        /// rather than pinned here.</para>
+        /// <para>What this does NOT prove: TargetingLaser.asset authors no <c>fireSound</c>
+        /// where RepairTool and Elf both do — so a remotely-held targeting laser has always
+        /// been silent, and since v13 is silent-but-visible rather than silent-and-lineless.
+        /// That is an unassigned content field, deliberately left to the asset rather than
+        /// pinned here.</para>
         /// </summary>
         [Test]
         public void TheBeamCueIsWeaponAgnosticAcrossBothRepeats()
         {
             foreach (BeamWeaponDef beam in new[] { _elf, _laser })
             {
+                // PIN MOVED AT v13. This block used to assert LineVisible == false for the remote
+                // case with the reason "aim pitch is not on the wire, so a remote beam line would
+                // lie". PitchUnits IS on the wire since v13, so the weapon-agnostic claim is now
+                // that BOTH repeats follow the exemplar's two-branch rule — audio-only without
+                // replicated pitch, audio AND line with it.
+                BeamCueState blind = ReplicatedBeamCue.Evaluate(
+                    beam, fireHeld: true, aimIsLocallyAuthored: false, steppedLocally: false,
+                    aimIsReplicated: false);
+                Assert.That(blind.AudioLooping, Is.True);
+                Assert.That(blind.LineVisible, Is.False,
+                    "without replicated pitch the direction is unknown and a line would lie");
+                Assert.That(blind.Reason, Is.EqualTo(BeamCueReason.RemoteNoDirection));
+
                 BeamCueState remote = ReplicatedBeamCue.Evaluate(
-                    beam, fireHeld: true, aimIsLocallyAuthored: false, steppedLocally: false);
+                    beam, fireHeld: true, aimIsLocallyAuthored: false, steppedLocally: false,
+                    aimIsReplicated: true);
                 Assert.That(remote.AudioLooping, Is.True);
-                Assert.That(remote.LineVisible, Is.False,
-                    "aim pitch is not on the wire, so a remote beam line would lie");
-                Assert.That(remote.Reason, Is.EqualTo(BeamCueReason.RemoteNoDirection));
+                Assert.That(remote.LineVisible, Is.True,
+                    "v13 replicates the aim pitch, so the remote line is the wielder's real one");
+                Assert.That(remote.Reason, Is.EqualTo(BeamCueReason.RemoteReplicatedAim));
 
                 BeamCueState owner = ReplicatedBeamCue.Evaluate(
                     beam, fireHeld: true, aimIsLocallyAuthored: true, steppedLocally: false);

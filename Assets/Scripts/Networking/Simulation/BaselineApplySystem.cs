@@ -21,6 +21,14 @@ namespace Tarsiege.Networking
             public bool Pending;
             public bool PendingIncludesFull;
             public float PendingHeadingDegrees;
+
+            /// <summary>
+            /// v13 aim pitch in 1/256°. It is staged next to the heading because it arrives the
+            /// same way: an out-of-component HEADER field on the full baseline and on the delta,
+            /// outside the component mask and therefore outside the adapter restore loop below.
+            /// A mask-driven restore would never see it.
+            /// </summary>
+            public short PendingPitchUnits;
             public bool RecoveryPending;
             public uint RecoveryGeneration;
             public uint RecoveryBaselineTick;
@@ -112,6 +120,7 @@ namespace Tarsiege.Networking
                 slot.Pending = true;
                 slot.PendingIncludesFull = true;
                 slot.PendingHeadingDegrees = baseline.HeadingDegrees;
+                slot.PendingPitchUnits = baseline.PitchUnits;
                 slot.RecoveryPending = false;
             }
             return result;
@@ -153,6 +162,7 @@ namespace Tarsiege.Networking
             {
                 _targets[index].Pending = true;
                 _targets[index].PendingHeadingDegrees = delta.HeadingDegrees;
+                _targets[index].PendingPitchUnits = delta.PitchUnits;
             }
             return result;
         }
@@ -256,7 +266,7 @@ namespace Tarsiege.Networking
                         PlayerMovementStateCodec.Deserialize(payloads[0]);
                     slot.Target.PublishRemoteBaselineSample(
                         snapshot.LastStateTick, movement.Position,
-                        slot.PendingHeadingDegrees);
+                        slot.PendingHeadingDegrees, slot.PendingPitchUnits);
                 }
 
                 StateValidationResult validation = adapters.Registry.ValidateAll();

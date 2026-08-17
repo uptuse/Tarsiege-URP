@@ -93,6 +93,63 @@ class NativeLoadDriverTests(unittest.TestCase):
                 with self.assertRaises(driver.DriverError):
                     driver.validate_profile_condition(profile, condition)
 
+    def test_ceiling_conditions_are_refused_without_the_explicit_flag(self):
+        """RED DIRECTION FIRST: the >64 cells must not be reachable by accident.
+
+        They are not in PROFILE_CONDITIONS at all, so an existing caller that
+        merely learns the condition name still gets the ordinary hard refusal.
+        """
+        for condition in sorted(driver.CEILING_CONDITIONS):
+            with self.subTest(condition=condition):
+                with self.assertRaises(driver.DriverError):
+                    driver.validate_profile_condition("scale-v1", condition)
+                with self.assertRaises(driver.DriverError):
+                    driver.validate_ceiling_probe(False, condition, 96)
+
+    def test_ceiling_flag_cannot_smuggle_a_release_cell(self):
+        with self.assertRaises(driver.DriverError):
+            driver.validate_ceiling_probe(True, "rtt-50-c64", 64)
+        with self.assertRaises(driver.DriverError):
+            driver.validate_ceiling_probe(True, "rtt-50-c96", 64)
+        with self.assertRaises(driver.DriverError):
+            driver.validate_ceiling_probe(True, "rtt-50-c128", 200)
+        with self.assertRaises(driver.DriverError):
+            driver.validate_profile_condition(
+                "traversal-v1", "rtt-50-c96", ceiling_probe=True)
+
+    def test_release_count_bound_is_unchanged_without_the_flag(self):
+        driver.validate_ceiling_probe(False, "rtt-50-c64", 64)
+        with self.assertRaises(driver.DriverError):
+            driver.validate_ceiling_probe(False, "rtt-50-c64", 65)
+        with self.assertRaises(driver.DriverError):
+            driver.validate_ceiling_probe(False, "rtt-50-c08", 0)
+
+    def test_ceiling_probe_green_direction(self):
+        driver.validate_profile_condition("scale-v1", "rtt-50-c96",
+                                          ceiling_probe=True)
+        driver.validate_ceiling_probe(True, "rtt-50-c96", 96)
+        driver.validate_ceiling_probe(True, "rtt-50-c128", 128)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            args = self.args(root)
+            args.condition = "rtt-50-c96"
+            args.ceiling_probe = True
+            command = driver.client_command(
+                args, 96, root / "c.ndjson", root / "c.log")
+            self.assertIn("-loadCondition=rtt-50-c96", command)
+            self.assertIn("-loadClientIndex=96", command)
+
+    def test_ceiling_conditions_match_the_ceiling_topology_rows(self):
+        import contract
+        rows = [row for row in contract.load_topologies(Path(__file__).parent
+                                                        / "topology.tsv")
+                if row.mode == contract.CEILING_MODE]
+        self.assertEqual({row.condition for row in rows},
+                         set(driver.CEILING_CONDITIONS))
+        for row in rows:
+            self.assertGreater(row.client_count, driver.RELEASE_MAX_CLIENTS)
+            self.assertLessEqual(row.client_count, driver.CEILING_MAX_CLIENTS)
+
     def test_seed_is_repeatable_and_separates_clients(self):
         first = driver.deterministic_seed("c", "11" * 32, "22" * 32, 1)
         again = driver.deterministic_seed("c", "11" * 32, "22" * 32, 1)

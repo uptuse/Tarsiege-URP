@@ -24,8 +24,22 @@ namespace Tarsiege
         /// <summary>
         /// The beam is on, but its DIRECTION is not replicated. Sound only — see the class
         /// remarks for why a guessed line is worse than none.
+        ///
+        /// <para>NOT DEAD, and deliberately kept. Since v13 this is no longer the ordinary remote
+        /// case — it is the DEGRADED one: a proxy whose avatar has not yet received a baseline
+        /// carrying pitch, or a beam wielder that is not a <c>PlayerAvatar</c> at all (a turret,
+        /// a vehicle gun). <see cref="ReplicatedBeamCue.DirectionlessActivationCount"/> should now
+        /// read zero in a healthy v13 session, which makes it a live regression detector rather
+        /// than the launch-gap meter it started as.</para>
         /// </summary>
-        RemoteNoDirection = 3
+        RemoteNoDirection = 3,
+
+        /// <summary>
+        /// NEW AT v13. Another peer authors this aim, and its PITCH arrived on the wire, so the
+        /// line drawn along (heading, pitch) is the wielder's real one rather than a horizon-flat
+        /// guess. Sound and line.
+        /// </summary>
+        RemoteReplicatedAim = 4
     }
 
     /// <summary>The decision, as data. Pure, so it is provable without a render path.</summary>
@@ -68,16 +82,28 @@ namespace Tarsiege
     /// live <c>WeaponController</c> rather than through a network call site, which is why it needs
     /// no wiring in the networking layer and works identically offline.</para>
     ///
-    /// <para><b>What it deliberately does NOT draw on a remote proxy: the beam itself.</b> A beam
-    /// is a line, and a line needs a direction. Aim pitch is not on the wire in this direction —
-    /// <c>PlayerCommand</c> carries <c>PitchDegrees</c> client-to-SERVER, but
-    /// <c>PlayerMovementState</c> has no pitch field and the baseline carries yaw
-    /// (<c>HeadingDegrees</c>) alone, so a remote proxy's transform is <c>Euler(0, heading, 0)</c>.
-    /// A 15 m repair beam drawn along that forward vector would point at the horizon while its
-    /// wielder is aiming down at a generator, and unlike a tracer it would stay wrong for as long
-    /// as the trigger is held. That is the same refusal <c>ReplicatedWeaponFireCue</c> makes about
-    /// tracers and impacts, applied to the case where being wrong lasts seconds instead of a
-    /// frame. Remotes therefore get the SUSTAINED AUDIO, which is position-only and true.</para>
+    /// <para><b>THE REMOTE LINE, AND WHY IT NOW DRAWS (v13).</b> A beam is a line, and a line
+    /// needs a direction. Until v13 the aim direction did not replicate in this direction —
+    /// <c>PlayerCommand</c> carried <c>PitchDegrees</c> client-to-SERVER, but the baseline carried
+    /// yaw (<c>HeadingDegrees</c>) alone, so a remote proxy's aim frame was
+    /// <c>Euler(0, heading, 0)</c>. A 15 m repair beam drawn along that forward vector pointed at
+    /// the horizon while its wielder was aiming down at a generator, and unlike a tracer it stayed
+    /// wrong for as long as the trigger was held. This class refused it and took the sustained
+    /// AUDIO alone, which is position-only and true.</para>
+    ///
+    /// <para>v13 put <c>PitchUnits</c> on <c>AvatarBaselineFull</c> and <c>AvatarStateDelta</c>,
+    /// and <c>RemoteSnapshotPresenter</c> poses the proxy's camera rig from it. The muzzle hangs
+    /// off that rig, so <c>_weapons.muzzle.forward</c> on a proxy is now the wielder's real aim
+    /// vector rather than a flattened one — the line resolves through the SAME
+    /// <c>BeamWeaponDef.ResolveVisualEndPoint</c> the wielder's own peer uses, and ends where the
+    /// beam ends. The refusal survives as <see cref="BeamCueReason.RemoteNoDirection"/> for the
+    /// case that still deserves it: an avatar with no replicated pitch yet, or a wielder that is
+    /// not a <c>PlayerAvatar</c>. What was the launch gap is now the fallback.</para>
+    ///
+    /// <para>The honest residual: the proxy's rig is interpolated six ticks behind
+    /// (<c>RemoteSnapshotBuffer.InterpolationDelayTicks</c>) and its pitch is quantized to 1/256°.
+    /// The line is therefore a hair late and a hair coarse — which is what every other remote
+    /// visual in this game already is, and is a different thing from being wrong.</para>
     ///
     /// <para><b>The wielder's own beam is drawn in full, immediately.</b> Firing is unpredicted, so
     /// the EFFECT — the heal, the drain, the paint — happens on the server and arrives as
@@ -100,6 +126,8 @@ namespace Tarsiege
         [SimField(SimFieldClass.Presentation)]
         ViewmodelController _viewmodel;
         [SimField(SimFieldClass.Presentation)]
+        PlayerAvatar _avatar;
+        [SimField(SimFieldClass.Presentation)]
         LineRenderer _line;
         [SimField(SimFieldClass.Presentation)]
         AudioSource _audio;
@@ -113,36 +141,61 @@ namespace Tarsiege
         public int ActivationCount { get; private set; }
 
         /// <summary>
-        /// Activations that produced sound but no line because the direction was not
-        /// replicated. This is the measurable size of the launch gap, not a guess about it.
+        /// Activations that produced sound but no line because the direction was not replicated.
+        ///
+        /// <para>SEMANTICS CHANGED AT v13, and the counter was kept rather than deleted precisely
+        /// so the change is measurable. Pre-v13 this counted EVERY remote activation and was the
+        /// size of the launch gap. Post-v13 a remote activation carries pitch and draws its line,
+        /// so in a healthy session this must stay ZERO: a nonzero reading now means a proxy is
+        /// running without replicated pitch — an unbaselined avatar, or a beam wielder that is not
+        /// a <c>PlayerAvatar</c>. It has gone from a gap meter to a regression detector.</para>
         /// </summary>
         public int DirectionlessActivationCount { get; private set; }
 
         /// <summary>
-        /// THE WHOLE DECISION, as a pure function of four inputs — no component, no scene, no
+        /// NEW AT v13. Activations that drew a real line from a REPLICATED aim — the ones that
+        /// were silent-and-lineless before the bump. The positive half of the same measurement.
+        /// </summary>
+        public int ReplicatedAimActivationCount { get; private set; }
+
+        /// <summary>
+        /// THE WHOLE DECISION, as a pure function of five inputs — no component, no scene, no
         /// render path. Every rule this class exists to enforce is provable here.
         /// </summary>
         /// <param name="beam">The selected weapon, if it is a beam; null otherwise.</param>
         /// <param name="fireHeld">The replicated held-trigger level (WeaponControllerState bit 0).</param>
         /// <param name="aimIsLocallyAuthored">
         /// True when THIS peer produces this avatar's look input, so its pitch is real rather than
-        /// the yaw-only reconstruction a baseline gives a remote proxy.
+        /// anything reconstructed.
         /// </param>
         /// <param name="steppedLocally">
         /// True when this peer's own weapon step is already drawing the beam (offline, listen
         /// host). The line is suppressed to avoid a second one on top of it; the audio is not,
         /// because the locally-stepped beam branch plays none.
         /// </param>
+        /// <param name="aimIsReplicated">
+        /// NEW AT v13. True when this avatar's aim PITCH arrived on the wire
+        /// (<c>PlayerAvatar.HasReplicatedAimPitch</c>), so its camera rig — and therefore its
+        /// muzzle — is posed at the wielder's real elevation. Only consulted when the aim is not
+        /// locally authored; a peer that authors the aim never needs the wire's copy of it.
+        /// </param>
         public static BeamCueState Evaluate(
-            BeamWeaponDef beam, bool fireHeld, bool aimIsLocallyAuthored, bool steppedLocally)
+            BeamWeaponDef beam,
+            bool fireHeld,
+            bool aimIsLocallyAuthored,
+            bool steppedLocally,
+            bool aimIsReplicated = false)
         {
             if (beam == null || !fireHeld) return BeamCueState.Idle;
 
             if (steppedLocally)
                 return new BeamCueState(true, false, true, BeamCueReason.SteppedLocally);
 
-            return aimIsLocallyAuthored
-                ? new BeamCueState(true, true, true, BeamCueReason.LocalAim)
+            if (aimIsLocallyAuthored)
+                return new BeamCueState(true, true, true, BeamCueReason.LocalAim);
+
+            return aimIsReplicated
+                ? new BeamCueState(true, true, true, BeamCueReason.RemoteReplicatedAim)
                 : new BeamCueState(true, false, true, BeamCueReason.RemoteNoDirection);
         }
 
@@ -151,15 +204,22 @@ namespace Tarsiege
         /// <see cref="LateUpdate"/> so a test can drive the state machine directly.
         /// </summary>
         public BeamCueState Observe(
-            BeamWeaponDef beam, bool fireHeld, bool aimIsLocallyAuthored, bool steppedLocally)
+            BeamWeaponDef beam,
+            bool fireHeld,
+            bool aimIsLocallyAuthored,
+            bool steppedLocally,
+            bool aimIsReplicated = false)
         {
-            BeamCueState next = Evaluate(beam, fireHeld, aimIsLocallyAuthored, steppedLocally);
+            BeamCueState next = Evaluate(
+                beam, fireHeld, aimIsLocallyAuthored, steppedLocally, aimIsReplicated);
 
             if (next.Active && !_state.Active)
             {
                 ActivationCount++;
                 if (!next.LineVisible && next.Reason == BeamCueReason.RemoteNoDirection)
                     DirectionlessActivationCount++;
+                else if (next.Reason == BeamCueReason.RemoteReplicatedAim)
+                    ReplicatedAimActivationCount++;
             }
 
             _state = next;
@@ -171,6 +231,7 @@ namespace Tarsiege
             _weapons = GetComponent<WeaponController>();
             _relay = GetComponent<PlayerInputRelay>();
             _viewmodel = GetComponent<ViewmodelController>();
+            _avatar = GetComponent<PlayerAvatar>();
         }
 
         /// <summary>
@@ -191,7 +252,16 @@ namespace Tarsiege
             if (_relay == null) _relay = GetComponent<PlayerInputRelay>();
             bool localAim = _relay != null && _relay.isActiveAndEnabled;
 
-            BeamCueState state = Observe(beam, _weapons.FireHeld, localAim, _weapons.BeamLineActive);
+            // v13. Asking the AVATAR rather than the networking layer keeps this assembly below
+            // Tarsiege.Networking on the asmdef ladder, exactly as the relay question above does.
+            // A wielder that is not a PlayerAvatar — a turret, a vehicle gun — answers false and
+            // falls back to the pre-v13 audio-only remote cue, which is the correct answer for it:
+            // nothing replicates its elevation either.
+            if (_avatar == null) _avatar = GetComponent<PlayerAvatar>();
+            bool replicatedAim = _avatar != null && _avatar.HasReplicatedAimPitch;
+
+            BeamCueState state = Observe(
+                beam, _weapons.FireHeld, localAim, _weapons.BeamLineActive, replicatedAim);
 
             ApplyLine(beam, state);
             ApplyAudio(beam, state);
@@ -211,9 +281,17 @@ namespace Tarsiege
             // Cosmetic origin at the VISIBLE barrel, authoritative origin at the muzzle node —
             // the same split FireContext.VisualOrigin makes, and for the same reason: the
             // authoritative muzzle sits at screen centre on the camera rig.
-            Vector3 from = _viewmodel != null && _viewmodel.MuzzleVisual != null
-                ? _viewmodel.MuzzleVisual.position
-                : aim.position;
+            //
+            // v13: the viewmodel barrel is the FIRST-PERSON one, and on a remote proxy it is the
+            // wrong object AND a hidden one — the observer sees that player's third-person body.
+            // A proxy's line therefore starts at the muzzle node on the (now correctly pitched)
+            // camera rig, which sits at eye height on the aim vector. Slightly high on the
+            // silhouette, never detached from it.
+            Vector3 from =
+                state.Reason != BeamCueReason.RemoteReplicatedAim &&
+                _viewmodel != null && _viewmodel.MuzzleVisual != null
+                    ? _viewmodel.MuzzleVisual.position
+                    : aim.position;
             Vector3 to = beam.ResolveVisualEndPoint(
                 aim.position, aim.forward, _weapons.gameObject);
 

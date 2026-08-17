@@ -32,13 +32,23 @@ namespace Tarsiege.Networking
         public readonly LateJoinAcknowledgement Missing;
         public readonly SimDiagnosticCode Code;
 
+        /// <summary>
+        /// The admission table had no free slot, so this client can NEVER become known
+        /// and no acknowledgement deadline will ever run for it. Distinguishing this
+        /// from an ordinary "not begun yet" hold is the whole point of the field: they
+        /// were previously the same value, and the difference is a permanent stall
+        /// versus a normal handshake in progress.
+        /// </summary>
+        public readonly bool CapacityExhausted;
+
         LateJoinAdmissionDecision(
             bool knownClient,
             bool isActivatable,
             bool activated,
             bool shouldDisconnect,
             LateJoinAcknowledgement missing,
-            SimDiagnosticCode code)
+            SimDiagnosticCode code,
+            bool capacityExhausted = false)
         {
             KnownClient = knownClient;
             IsActivatable = isActivatable;
@@ -46,6 +56,7 @@ namespace Tarsiege.Networking
             ShouldDisconnect = shouldDisconnect;
             Missing = missing;
             Code = code;
+            CapacityExhausted = capacityExhausted;
         }
 
         internal static LateJoinAdmissionDecision Hold(
@@ -58,6 +69,23 @@ namespace Tarsiege.Networking
                 false,
                 missing,
                 SimDiagnosticCode.LateJoinNotReady);
+
+        /// <summary>
+        /// THE CAPACITY REFUSAL. Fail-closed: a client that cannot be admitted is
+        /// disconnected with the already-registered <c>late_join_not_ready</c> reason
+        /// rather than parked forever. It reuses that reason code deliberately — the
+        /// protocol surface is frozen and this needs no new code to be correct; what it
+        /// needed was to happen at all.
+        /// </summary>
+        internal static LateJoinAdmissionDecision CapacityRefused() =>
+            new LateJoinAdmissionDecision(
+                false,
+                false,
+                false,
+                true,
+                LateJoinAcknowledgement.All,
+                SimDiagnosticCode.LateJoinNotReady,
+                true);
 
         internal static LateJoinAdmissionDecision Ready() =>
             new LateJoinAdmissionDecision(
@@ -141,8 +169,7 @@ namespace Tarsiege.Networking
 
             int free = FindFree();
             if (free < 0)
-                return LateJoinAdmissionDecision.Hold(
-                    false, LateJoinAcknowledgement.All);
+                return LateJoinAdmissionDecision.CapacityRefused();
 
             _slots[free].Occupied = true;
             _slots[free].ClientId = clientId;
@@ -240,10 +267,16 @@ namespace Tarsiege.Networking
         public LateJoinAdmissionDecision Evaluate(ulong clientId, SimTick now)
         {
             int index = Find(clientId);
-            return index < 0
-                ? LateJoinAdmissionDecision.Hold(
-                    false, LateJoinAcknowledgement.All)
-                : Evaluate(index, now);
+            if (index >= 0) return Evaluate(index, now);
+
+            // An unknown client with a free slot is simply not begun yet — an ordinary
+            // hold. An unknown client with NO free slot can never be begun, so its
+            // handshake has no deadline and the old hold parked it forever, connected
+            // and bodiless, with nothing emitted. That is the >64 stall; name it.
+            return FindFree() < 0
+                ? LateJoinAdmissionDecision.CapacityRefused()
+                : LateJoinAdmissionDecision.Hold(
+                    false, LateJoinAcknowledgement.All);
         }
 
         /// <summary>
