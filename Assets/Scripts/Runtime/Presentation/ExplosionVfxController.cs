@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 using UnityEngine.Rendering.Universal;
 
@@ -28,18 +29,98 @@ namespace Tarsiege
             Large
         }
 
-        // ----------------------------------------------------------------- palette
-        // The owner's color knobs. RGB may exceed 1 (HDR) — the additive particle
-        // shaders push these into bloom range.
-        static readonly Color FlashCore = new Color(2.6f, 2.8f, 3.3f);      // blue-white
-        static readonly Color FilamentHot = new Color(0.35f, 0.9f, 3.0f);    // electric blue
-        static readonly Color FilamentCool = new Color(0.15f, 0.45f, 2.2f);
-        static readonly Color TendrilColor = new Color(0.5f, 1.1f, 3.0f);
-        static readonly Color ShockwaveWarm = new Color(2.4f, 0.72f, 0.10f); // warm ring
-        static readonly Color SparkHot = new Color(1f, 0.91f, 0.55f);
-        static readonly Color SparkCool = new Color(1f, 0.31f, 0.04f);
-        static readonly Color SmokeLight = new Color(0.78f, 0.78f, 0.78f, 0.8f);  // neutral —
-        static readonly Color SmokeDark = new Color(0.5f, 0.5f, 0.52f, 0.5f);     // lit by scene
+        // ------------------------------------------------------------------ styles
+        // THE TEMPLATE: one layered rig, many styles. Each style re-skins the
+        // five layers (flash / filaments+tendrils / ring / sparks / smoke) with
+        // its own palette AND its own layer emphasis, so variants differentiate
+        // by behavior, not just hue. RGB may exceed 1 (HDR) — the additive
+        // shaders push these into bloom range. Style 0 is the Broadside-blue
+        // default that ships on FX_Explosion_S/M/L; the forge bakes styleIndex
+        // onto the review/variant prefabs (FX_Explosion_M_<Style>).
+        [Serializable]
+        public struct ExplosionStyle
+        {
+            public string name;
+            public Color flashCore;
+            public Color filamentHot, filamentCool;
+            public Color tendril;
+            public Color ring;
+            public Color sparkHot, sparkCool;
+            public Color smokeLight, smokeDark;
+            public float filamentCountMul;   // shell sprite density
+            public float tendrilCountMul;    // rope count
+            public float tendrilSpeedMul;    // rope reach
+            public float smokeCountMul;      // tail heaviness
+            public float flashSizeMul;
+        }
+
+        public static readonly ExplosionStyle[] Styles =
+        {
+            new ExplosionStyle { name = "Ion", // the Broadside-reference default
+                flashCore = new Color(2.6f, 2.8f, 3.3f),
+                filamentHot = new Color(0.35f, 0.9f, 3.0f),
+                filamentCool = new Color(0.15f, 0.45f, 2.2f),
+                tendril = new Color(0.5f, 1.1f, 3.0f),
+                ring = new Color(2.4f, 0.72f, 0.10f),
+                sparkHot = new Color(1f, 0.91f, 0.55f),
+                sparkCool = new Color(1f, 0.31f, 0.04f),
+                smokeLight = new Color(0.78f, 0.78f, 0.78f, 0.8f),
+                smokeDark = new Color(0.5f, 0.5f, 0.52f, 0.5f),
+                filamentCountMul = 1f, tendrilCountMul = 1f, tendrilSpeedMul = 1f,
+                smokeCountMul = 1f, flashSizeMul = 1f },
+            new ExplosionStyle { name = "Solar", // classic ordnance: fire + black smoke
+                flashCore = new Color(3.4f, 2.6f, 1.6f),
+                filamentHot = new Color(3.2f, 1.1f, 0.18f),
+                filamentCool = new Color(2.2f, 0.45f, 0.06f),
+                tendril = new Color(3.0f, 0.9f, 0.15f),
+                ring = new Color(3.0f, 2.4f, 1.6f),
+                sparkHot = new Color(1f, 0.95f, 0.6f),
+                sparkCool = new Color(1f, 0.35f, 0.05f),
+                smokeLight = new Color(0.22f, 0.2f, 0.19f, 0.9f),
+                smokeDark = new Color(0.08f, 0.08f, 0.08f, 0.7f),
+                filamentCountMul = 1.2f, tendrilCountMul = 0.8f, tendrilSpeedMul = 0.85f,
+                smokeCountMul = 1.8f, flashSizeMul = 1.1f },
+            new ExplosionStyle { name = "Volt", // energy weapon: spiky, fast, clean
+                flashCore = new Color(2.2f, 3.2f, 2.2f),
+                filamentHot = new Color(0.5f, 3.0f, 0.9f),
+                filamentCool = new Color(0.2f, 2.0f, 0.5f),
+                tendril = new Color(0.7f, 3.2f, 0.9f),
+                ring = new Color(1.4f, 2.8f, 0.5f),
+                sparkHot = new Color(0.9f, 1f, 0.7f),
+                sparkCool = new Color(0.4f, 1f, 0.3f),
+                smokeLight = new Color(0.7f, 0.75f, 0.7f, 0.35f),
+                smokeDark = new Color(0.5f, 0.55f, 0.5f, 0.25f),
+                filamentCountMul = 0.7f, tendrilCountMul = 1.8f, tendrilSpeedMul = 1.5f,
+                smokeCountMul = 0.4f, flashSizeMul = 0.9f },
+            new ExplosionStyle { name = "Void", // exotic: violet, rim-heavy, ominous
+                flashCore = new Color(2.4f, 1.6f, 3.4f),
+                filamentHot = new Color(1.8f, 0.4f, 3.2f),
+                filamentCool = new Color(0.8f, 0.15f, 2.4f),
+                tendril = new Color(2.2f, 0.5f, 3.2f),
+                ring = new Color(2.0f, 0.5f, 2.8f),
+                sparkHot = new Color(1f, 0.7f, 1f),
+                sparkCool = new Color(0.7f, 0.25f, 1f),
+                smokeLight = new Color(0.45f, 0.38f, 0.52f, 0.7f),
+                smokeDark = new Color(0.25f, 0.2f, 0.32f, 0.5f),
+                filamentCountMul = 1.1f, tendrilCountMul = 0.9f, tendrilSpeedMul = 0.75f,
+                smokeCountMul = 1.1f, flashSizeMul = 1.05f },
+            new ExplosionStyle { name = "Cryo", // no warmth anywhere: ice burst
+                flashCore = new Color(2.8f, 3.1f, 3.4f),
+                filamentHot = new Color(1.4f, 2.2f, 3.2f),
+                filamentCool = new Color(0.9f, 1.6f, 2.8f),
+                tendril = new Color(1.6f, 2.4f, 3.2f),
+                ring = new Color(1.2f, 2.0f, 3.0f),
+                sparkHot = new Color(0.95f, 1f, 1f),
+                sparkCool = new Color(0.6f, 0.85f, 1f),
+                smokeLight = new Color(0.92f, 0.95f, 1f, 0.65f),
+                smokeDark = new Color(0.75f, 0.82f, 0.95f, 0.45f),
+                filamentCountMul = 1f, tendrilCountMul = 1.3f, tendrilSpeedMul = 1.1f,
+                smokeCountMul = 0.9f, flashSizeMul = 1f },
+        };
+
+        /// <summary>Baked by ExplosionFxForge per prefab; 0 = Ion default.</summary>
+        public int styleIndex;
+
         const float DecalFadeSeconds = 1.5f;
 
         Scale _scale = Scale.Medium;
@@ -141,6 +222,9 @@ namespace Tarsiege
                 _glowDecal.enabled = true;
             }
 
+            ExplosionStyle style =
+                Styles[Mathf.Clamp(styleIndex, 0, Styles.Length - 1)];
+
             ParticleSystem[] systems = GetComponentsInChildren<ParticleSystem>(true);
             foreach (ParticleSystem ps in systems)
             {
@@ -149,17 +233,17 @@ namespace Tarsiege
 
                 string layer = ps.gameObject.name;
                 if (layer == "Flash")
-                    ConfigureFlash(ps, scale);
+                    ConfigureFlash(ps, scale, style);
                 else if (layer == "Filaments")
-                    ConfigureFilaments(ps, scale);
+                    ConfigureFilaments(ps, scale, style);
                 else if (layer == "Tendrils")
-                    ConfigureTendrils(ps, scale);
+                    ConfigureTendrils(ps, scale, style);
                 else if (layer == "Sparks")
-                    ConfigureEmbers(ps, scale);
+                    ConfigureEmbers(ps, scale, style);
                 else if (layer == "Smoke")
-                    ConfigureSmoke(ps, scale);
+                    ConfigureSmoke(ps, scale, style);
                 else if (layer.StartsWith("Shockwave"))
-                    TintShockwave(ps);
+                    TintShockwave(ps, style);
 
                 if (shouldPlay)
                     ps.Play(false);
@@ -167,7 +251,7 @@ namespace Tarsiege
         }
 
         /// <summary>① Core flash: 2–5 frame blue-white starburst punch.</summary>
-        void ConfigureFlash(ParticleSystem ps, float scale)
+        void ConfigureFlash(ParticleSystem ps, float scale, in ExplosionStyle style)
         {
             var main = ps.main;
             main.duration = 0.5f;
@@ -175,9 +259,10 @@ namespace Tarsiege
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.startLifetime = new ParticleSystem.MinMaxCurve(0.05f, 0.09f);
             main.startSpeed = 0f;
-            main.startSize = new ParticleSystem.MinMaxCurve(4.5f * scale, 7f * scale);
+            main.startSize = new ParticleSystem.MinMaxCurve(
+                4.5f * scale * style.flashSizeMul, 7f * scale * style.flashSizeMul);
             main.startRotation = new ParticleSystem.MinMaxCurve(-0.3f, 0.3f);
-            main.startColor = FlashCore;
+            main.startColor = style.flashCore;
 
             var emission = ps.emission;
             emission.enabled = true;
@@ -229,7 +314,7 @@ namespace Tarsiege
         /// erosion clock consumed by Tarsiege/FilamentErode — alpha 1 -> 0 over
         /// life erodes the texture rim-inward; RGB is the HDR tint.
         /// </summary>
-        void ConfigureFilaments(ParticleSystem ps, float scale)
+        void ConfigureFilaments(ParticleSystem ps, float scale, in ExplosionStyle style)
         {
             var main = ps.main;
             main.duration = 0.5f;
@@ -239,7 +324,7 @@ namespace Tarsiege
             main.startSpeed = new ParticleSystem.MinMaxCurve(2.5f * scale, 6f * scale);
             main.startSize = new ParticleSystem.MinMaxCurve(3.2f * scale, 5.2f * scale);
             main.startRotation = new ParticleSystem.MinMaxCurve(-Mathf.PI, Mathf.PI);
-            main.startColor = new ParticleSystem.MinMaxGradient(FilamentHot, FilamentCool);
+            main.startColor = new ParticleSystem.MinMaxGradient(style.filamentHot, style.filamentCool);
 
             var emission = ps.emission;
             emission.enabled = true;
@@ -249,8 +334,9 @@ namespace Tarsiege
                 // One big central ball...
                 new ParticleSystem.Burst(0f, (short)1),
                 // ...plus a shell of overlapping sprites.
-                new ParticleSystem.Burst(0.008f, (short)Mathf.RoundToInt(7f * scale),
-                    (short)Mathf.RoundToInt(11f * scale))
+                new ParticleSystem.Burst(0.008f,
+                    (short)Mathf.RoundToInt(7f * scale * style.filamentCountMul),
+                    (short)Mathf.RoundToInt(11f * scale * style.filamentCountMul))
             });
 
             var shape = ps.shape;
@@ -303,24 +389,26 @@ namespace Tarsiege
         }
 
         /// <summary>③ Tendrils: fast stretched ropes giving the spiky silhouette.</summary>
-        void ConfigureTendrils(ParticleSystem ps, float scale)
+        void ConfigureTendrils(ParticleSystem ps, float scale, in ExplosionStyle style)
         {
             var main = ps.main;
             main.duration = 0.35f;
             main.loop = false;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.startLifetime = new ParticleSystem.MinMaxCurve(0.1f, 0.18f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(14f * scale, 30f * scale);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(
+                14f * scale * style.tendrilSpeedMul, 30f * scale * style.tendrilSpeedMul);
             main.startSize = new ParticleSystem.MinMaxCurve(0.35f * scale, 0.7f * scale);
-            main.startColor = TendrilColor;
+            main.startColor = style.tendril;
 
             var emission = ps.emission;
             emission.enabled = true;
             emission.rateOverTime = 0f;
             emission.SetBursts(new[]
             {
-                new ParticleSystem.Burst(0f, (short)Mathf.RoundToInt(16f * scale),
-                    (short)Mathf.RoundToInt(26f * scale))
+                new ParticleSystem.Burst(0f,
+                    (short)Mathf.RoundToInt(16f * scale * style.tendrilCountMul),
+                    (short)Mathf.RoundToInt(26f * scale * style.tendrilCountMul))
             });
 
             var shape = ps.shape;
@@ -359,12 +447,12 @@ namespace Tarsiege
         }
 
         /// <summary>④ Warm tint over the (forge-owned) Vefects disc systems.</summary>
-        void TintShockwave(ParticleSystem ps)
+        void TintShockwave(ParticleSystem ps, in ExplosionStyle style)
         {
             var main = ps.main;
             var start = main.startColor;
             // Preserve the pack's alpha envelope; replace hue with the warm ring.
-            Color c = ShockwaveWarm;
+            Color c = style.ring;
             switch (start.mode)
             {
                 case ParticleSystemGradientMode.Color:
@@ -378,7 +466,7 @@ namespace Tarsiege
         }
 
         /// <summary>⑤ Sparks: warm ballistic embers (unchanged Broadside accent).</summary>
-        void ConfigureEmbers(ParticleSystem ps, float scale)
+        void ConfigureEmbers(ParticleSystem ps, float scale, in ExplosionStyle style)
         {
             var main = ps.main;
             main.duration = 0.35f;
@@ -387,7 +475,7 @@ namespace Tarsiege
             main.startLifetime = new ParticleSystem.MinMaxCurve(0.45f, 0.95f);
             main.startSpeed = new ParticleSystem.MinMaxCurve(7f * scale, 18f * scale);
             main.startSize = new ParticleSystem.MinMaxCurve(0.025f * scale, 0.085f * scale);
-            main.startColor = new ParticleSystem.MinMaxGradient(SparkHot, SparkCool);
+            main.startColor = new ParticleSystem.MinMaxGradient(style.sparkHot, style.sparkCool);
             main.gravityModifier = 0.8f;
 
             var emission = ps.emission;
@@ -421,7 +509,7 @@ namespace Tarsiege
         }
 
         /// <summary>⑥ Smoke: neutral grey, scene-lit, late and slow.</summary>
-        void ConfigureSmoke(ParticleSystem ps, float scale)
+        void ConfigureSmoke(ParticleSystem ps, float scale, in ExplosionStyle style)
         {
             var main = ps.main;
             main.duration = 1.1f;
@@ -431,7 +519,7 @@ namespace Tarsiege
             main.startSpeed = new ParticleSystem.MinMaxCurve(0.7f * scale, 2.8f * scale);
             main.startSize = new ParticleSystem.MinMaxCurve(1.6f * scale, 3f * scale);
             main.startRotation = new ParticleSystem.MinMaxCurve(-Mathf.PI, Mathf.PI);
-            main.startColor = new ParticleSystem.MinMaxGradient(SmokeLight, SmokeDark);
+            main.startColor = new ParticleSystem.MinMaxGradient(style.smokeLight, style.smokeDark);
             main.gravityModifier = -0.045f;
 
             var emission = ps.emission;
@@ -439,10 +527,12 @@ namespace Tarsiege
             emission.rateOverTime = 0f;
             emission.SetBursts(new[]
             {
-                new ParticleSystem.Burst(0.08f, (short)Mathf.RoundToInt(8f * scale),
-                    (short)Mathf.RoundToInt(14f * scale)),
-                new ParticleSystem.Burst(0.28f, (short)Mathf.RoundToInt(3f * scale),
-                    (short)Mathf.RoundToInt(6f * scale))
+                new ParticleSystem.Burst(0.08f,
+                    (short)Mathf.RoundToInt(8f * scale * style.smokeCountMul),
+                    (short)Mathf.RoundToInt(14f * scale * style.smokeCountMul)),
+                new ParticleSystem.Burst(0.28f,
+                    (short)Mathf.RoundToInt(3f * scale * style.smokeCountMul),
+                    (short)Mathf.RoundToInt(6f * scale * style.smokeCountMul))
             });
 
             var shape = ps.shape;

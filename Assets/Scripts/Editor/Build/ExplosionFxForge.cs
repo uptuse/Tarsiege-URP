@@ -78,8 +78,20 @@ namespace Tarsiege.EditorBuild
             foreach (SizeClass size in Sizes)
                 if (Build(size, flashMat, filamentMat, tendrilMat, sparkMat, smokeMat, decalMat))
                     done++;
+
+            // Style variants off the same template (M size), one prefab per
+            // non-default style — the differentiation reel the owner reviews.
+            int variants = 0;
+            SizeClass medium = Sizes[1];
+            for (int i = 1; i < Tarsiege.ExplosionVfxController.Styles.Length; i++)
+                if (BuildVariant(i, Tarsiege.ExplosionVfxController.Styles[i].name,
+                        medium, flashMat, filamentMat, tendrilMat, sparkMat,
+                        smokeMat, decalMat))
+                    variants++;
+
             AssetDatabase.SaveAssets();
-            Forge.Ok("ExplosionFx: " + done + "/" + Sizes.Length + " layered explosions rebuilt");
+            Forge.Ok("ExplosionFx: " + done + "/" + Sizes.Length + " rebuilt, " +
+                     variants + " style variants");
         }
 
         static bool Build(SizeClass size, Material flashMat, Material filamentMat,
@@ -105,67 +117,8 @@ namespace Tarsiege.EditorBuild
                 foreach (var ps in root.GetComponents<ParticleSystem>())
                     UnityEngine.Object.DestroyImmediate(ps);
 
-                float s = size.scale;
-
-                // ① Core flash: one big starburst billboard + two small companions.
-                var flash = Layer(root, "Flash", flashMat,
-                    burst: 3, life: 0.07f, speed: 0f, particleSize: 3.5f * s,
-                    render: ParticleSystemRenderMode.Billboard);
-
-                // ② Filament shell: central ball + shell sprites; the erosion clock
-                // is colorOverLifetime alpha 1->0 (controller-owned).
-                var filaments = Layer(root, "Filaments", filamentMat,
-                    burst: 16, life: 0.22f, speed: 2.5f * s, particleSize: 2.2f * s,
-                    render: ParticleSystemRenderMode.Billboard);
-                var fShape = filaments.shape;
-                fShape.enabled = true;
-                fShape.shapeType = ParticleSystemShapeType.Sphere;
-                fShape.radius = 0.4f * s;
-                fShape.radiusThickness = 0.25f;   // shell, not volume
-
-                // ③ Tendrils: fast stretched ropes carrying the spiky silhouette.
-                var tendrils = Layer(root, "Tendrils", tendrilMat,
-                    burst: 24, life: 0.15f, speed: 16f * s, particleSize: 0.35f * s,
-                    render: ParticleSystemRenderMode.Stretch);
-
-                // ④ Shockwave disc on the hit plane. Prefab +Z is the outward hit
-                // normal (ImpactPresentation passes LookRotation(normal)); the Vefects
-                // ring lies in local XZ with its face along +Y, so X+90 lays it onto
-                // the surface. The mesh is single-sided — a mirrored twin keeps it
-                // visible from behind/midair.
-                VefectsChild(root, "Shockwave", size.shockwave,
-                    new Vector3(90f, 0f, 0f), size.shockScale);
-                VefectsChild(root, "ShockwaveBack", size.shockwave,
-                    new Vector3(-90f, 0f, 0f), size.shockScale);
-                VefectsChild(root, "ShockwaveDistortion", size.distortion,
-                    new Vector3(90f, 0f, 0f), size.shockScale);
-
-                // ⑤ Sparks: warm ballistic embers (controller retunes).
-                Layer(root, "Sparks", sparkMat,
-                    burst: 12, life: 0.8f, speed: 12f * s, particleSize: 0.08f * s,
-                    render: ParticleSystemRenderMode.Stretch);
-
-                // ⑥ Smoke: scene-lit neutral puffs, late spawn (controller retunes).
-                Layer(root, "Smoke", smokeMat,
-                    burst: 10, life: 2.2f, speed: 1.5f * s, particleSize: 2f * s,
-                    render: ParticleSystemRenderMode.Billboard);
-
-                // ⑦ Residual glow decal projecting back into the hit surface.
-                if (decalMat != null)
-                {
-                    var decalGo = new GameObject("GlowDecal");
-                    decalGo.transform.SetParent(root.transform, false);
-                    decalGo.transform.localPosition = new Vector3(0f, 0f, 0.05f);
-                    // Prefab +Z points OUT of the surface; the projector projects
-                    // along its own +Z, so flip it to look back into the wall/ground.
-                    decalGo.transform.localEulerAngles = new Vector3(0f, 180f, 0f);
-                    var proj = decalGo.AddComponent<DecalProjector>();
-                    proj.material = decalMat;
-                    proj.size = new Vector3(size.decalSize, size.decalSize, 1.2f);
-                    proj.pivot = new Vector3(0f, 0f, 0.5f);
-                    proj.fadeFactor = 1f;
-                }
-
+                AddLayers(root, size, flashMat, filamentMat, tendrilMat,
+                    sparkMat, smokeMat, decalMat);
                 SeedDeterministically(root);
 
                 PrefabUtility.SaveAsPrefabAsset(root, fxPath, out bool ok);
@@ -173,6 +126,114 @@ namespace Tarsiege.EditorBuild
                 return ok;
             }
             finally { PrefabUtility.UnloadPrefabContents(root); }
+        }
+
+        /// <summary>The template body: the seven layers, shared by the S/M/L
+        /// rebuilds and the style-variant prefabs.</summary>
+        static void AddLayers(GameObject root, SizeClass size, Material flashMat,
+            Material filamentMat, Material tendrilMat, Material sparkMat,
+            Material smokeMat, Material decalMat)
+        {
+            float s = size.scale;
+
+            // ① Core flash: one big starburst billboard + two small companions.
+            var flash = Layer(root, "Flash", flashMat,
+                burst: 3, life: 0.07f, speed: 0f, particleSize: 3.5f * s,
+                render: ParticleSystemRenderMode.Billboard);
+
+            // ② Filament shell: central ball + shell sprites; the erosion clock
+            // is colorOverLifetime alpha 1->0 (controller-owned).
+            var filaments = Layer(root, "Filaments", filamentMat,
+                burst: 16, life: 0.22f, speed: 2.5f * s, particleSize: 2.2f * s,
+                render: ParticleSystemRenderMode.Billboard);
+            var fShape = filaments.shape;
+            fShape.enabled = true;
+            fShape.shapeType = ParticleSystemShapeType.Sphere;
+            fShape.radius = 0.4f * s;
+            fShape.radiusThickness = 0.25f;   // shell, not volume
+
+            // ③ Tendrils: fast stretched ropes carrying the spiky silhouette.
+            var tendrils = Layer(root, "Tendrils", tendrilMat,
+                burst: 24, life: 0.15f, speed: 16f * s, particleSize: 0.35f * s,
+                render: ParticleSystemRenderMode.Stretch);
+
+            // ④ Shockwave disc on the hit plane. Prefab +Z is the outward hit
+            // normal (ImpactPresentation passes LookRotation(normal)); the Vefects
+            // ring lies in local XZ with its face along +Y, so X+90 lays it onto
+            // the surface. The mesh is single-sided — a mirrored twin keeps it
+            // visible from behind/midair.
+            VefectsChild(root, "Shockwave", size.shockwave,
+                new Vector3(90f, 0f, 0f), size.shockScale);
+            VefectsChild(root, "ShockwaveBack", size.shockwave,
+                new Vector3(-90f, 0f, 0f), size.shockScale);
+            VefectsChild(root, "ShockwaveDistortion", size.distortion,
+                new Vector3(90f, 0f, 0f), size.shockScale);
+
+            // ⑤ Sparks: warm ballistic embers (controller retunes).
+            Layer(root, "Sparks", sparkMat,
+                burst: 12, life: 0.8f, speed: 12f * s, particleSize: 0.08f * s,
+                render: ParticleSystemRenderMode.Stretch);
+
+            // ⑥ Smoke: scene-lit neutral puffs, late spawn (controller retunes).
+            Layer(root, "Smoke", smokeMat,
+                burst: 10, life: 2.2f, speed: 1.5f * s, particleSize: 2f * s,
+                render: ParticleSystemRenderMode.Billboard);
+
+            // ⑦ Residual glow decal projecting back into the hit surface.
+            if (decalMat != null)
+            {
+                var decalGo = new GameObject("GlowDecal");
+                decalGo.transform.SetParent(root.transform, false);
+                decalGo.transform.localPosition = new Vector3(0f, 0f, 0.05f);
+                // Prefab +Z points OUT of the surface; the projector projects
+                // along its own +Z, so flip it to look back into the wall/ground.
+                decalGo.transform.localEulerAngles = new Vector3(0f, 180f, 0f);
+                var proj = decalGo.AddComponent<DecalProjector>();
+                proj.material = decalMat;
+                proj.size = new Vector3(size.decalSize, size.decalSize, 1.2f);
+                proj.pivot = new Vector3(0f, 0f, 0.5f);
+                proj.fadeFactor = 1f;
+            }
+
+        }
+
+        /// <summary>
+        /// Style-variant review prefab (FX_Explosion_M_&lt;Style&gt;): same
+        /// 7-layer template, controller styleIndex baked, built fresh (these
+        /// have no legacy prefab to load). Weapons can adopt one later by
+        /// referencing its name — the FxUtil name contract already covers it.
+        /// </summary>
+        static bool BuildVariant(int styleIndex, string styleName, SizeClass size,
+            Material flashMat, Material filamentMat, Material tendrilMat,
+            Material sparkMat, Material smokeMat, Material decalMat)
+        {
+            string fxName = size.fx + "_" + styleName;
+            var root = new GameObject(fxName);
+            try
+            {
+                root.AddComponent<Tarsiege.FxAutoReturn>().lifetime = 3.2f;
+                var controller = root.AddComponent<Tarsiege.ExplosionVfxController>();
+                controller.styleIndex = styleIndex;
+
+                var light = new GameObject("Light");
+                light.transform.SetParent(root.transform, false);
+                light.transform.localPosition = new Vector3(0f, 0f, 0.5f);
+                var l = light.AddComponent<Light>();
+                l.type = LightType.Point;
+                l.intensity = 500f;
+                l.range = 12f;
+                l.shadows = LightShadows.None;
+
+                AddLayers(root, size, flashMat, filamentMat, tendrilMat,
+                    sparkMat, smokeMat, decalMat);
+                SeedDeterministically(root);
+
+                PrefabUtility.SaveAsPrefabAsset(root, FxDir + fxName + ".prefab",
+                    out bool ok);
+                if (ok) Forge.Ok(fxName + " <- style variant");
+                return ok;
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
         }
 
         // ------------------------------------------------------------------ layers

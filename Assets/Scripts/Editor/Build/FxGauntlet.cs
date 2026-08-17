@@ -50,6 +50,11 @@ namespace Tarsiege.EditorBuild
             ("FX_Explosion_S", Tarsiege.ExplosionVfxController.Scale.Small),
             ("FX_Explosion_M", Tarsiege.ExplosionVfxController.Scale.Medium),
             ("FX_Explosion_L", Tarsiege.ExplosionVfxController.Scale.Large),
+            // Style variants (ExplosionFxForge.BuildVariant, styleIndex baked).
+            ("FX_Explosion_M_Solar", Tarsiege.ExplosionVfxController.Scale.Medium),
+            ("FX_Explosion_M_Volt", Tarsiege.ExplosionVfxController.Scale.Medium),
+            ("FX_Explosion_M_Void", Tarsiege.ExplosionVfxController.Scale.Medium),
+            ("FX_Explosion_M_Cryo", Tarsiege.ExplosionVfxController.Scale.Medium),
         };
 
         /// <summary>Camera distance per shot; 12 m is the primary judgment view.</summary>

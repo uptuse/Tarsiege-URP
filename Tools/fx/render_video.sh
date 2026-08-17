@@ -26,7 +26,8 @@ trap 'rm -rf "$TMP"' EXIT
 
 n=0
 : > "$TMP/concat.txt"
-for fx in FX_Explosion_S FX_Explosion_M FX_Explosion_L; do
+for fx in FX_Explosion_S FX_Explosion_M FX_Explosion_L \
+          FX_Explosion_M_Solar FX_Explosion_M_Volt FX_Explosion_M_Void FX_Explosion_M_Cryo; do
   for spec in "12m 60 rt" "6m 20 slow"; do
     dist="${spec%% *}"; rest="${spec#* }"; fps="${rest%% *}"; tag="${rest#* }"
     dir="$SRC/${fx}_${dist}"
