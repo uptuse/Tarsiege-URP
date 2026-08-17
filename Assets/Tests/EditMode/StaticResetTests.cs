@@ -211,7 +211,34 @@ namespace Tarsiege.Tests
             "ContentManifestIds.Pack",
             "ContentManifestIds.Vehicle",
             "ContentManifestIds.TurretBarrel",
-            "ContentManifestIds.NetworkPrefab"
+            "ContentManifestIds.NetworkPrefab",
+
+            // The bone enumerations the 1P arm rig walks to find finger tips. Collection
+            // initializers of HumanBodyBones values, read at FirstPersonArmPresentation.cs
+            // :808 (`right ? RightFingerBones : LeftFingerBones`) and nowhere else — the
+            // only two references in the tree are that one ternary. Nothing indexes into
+            // them to write, sorts them, or replaces the handle.
+            "FirstPersonArmPresentation.LeftFingerBones",
+            "FirstPersonArmPresentation.RightFingerBones",
+
+            // The five-tap ski ground-probe pattern (centre + four cardinals). A Vector2[]
+            // initializer read only as `SkiProbeOffsets.Length` / `SkiProbeOffsets[i]` in
+            // JetpackVisualController's probe loop; Vector2 is a value type, so the loop
+            // copies rather than aliases and cannot mutate the table.
+            "JetpackVisualController.SkiProbeOffsets",
+
+            // The retired-weapon redirect table. Authored as a dictionary initializer and
+            // read through exactly one call site, LoadoutStore.Load's `TryGetValue`. Its own
+            // doc comment makes the never-written claim explicit and load-bearing: retired
+            // ids are protocol and are deliberately never reclaimed, so an entry is added by
+            // editing this literal, never at runtime.
+            "Loadout.Retired",
+
+            // The server-refusal-reason phrasebook. A dictionary initializer read through
+            // `TryGetValue` and `MappedTokens => Known.Keys`; an unknown token deliberately
+            // falls through to the generic path rather than being added here at runtime, so
+            // the table is fixed at compile time by construction.
+            "SessionRefusalText.Known"
         };
 
         /// <summary>
@@ -398,6 +425,25 @@ namespace Tarsiege.Tests
                 name + " drifted; D-10 requires domain reload disabled and scene reload enabled");
         }
 
+        /// <summary>
+        /// <b>EDIT MODE DOES NOT RUN <c>OnEnable</c>.</b> Neither <see cref="Health"/> nor
+        /// <see cref="SpawnPoint"/> is <c>[ExecuteAlways]</c>, and both register themselves
+        /// from <c>OnEnable</c> — so <c>AddComponent</c> alone left both registries empty and
+        /// this test failed on its own premise ("Expected: not &lt;empty&gt;") one line before
+        /// it reached the reset it exists to check. Registration is idempotent
+        /// (<c>RegistryOf&lt;T&gt;.Register</c> guards with <c>Contains</c>), so driving it by
+        /// hand stays correct if a future Unity does run the callback here.
+        /// </summary>
+        static void EnableInEditMode(Component component)
+        {
+            MethodInfo enable = component.GetType().GetMethod(
+                "OnEnable", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            Assert.That(enable, Is.Not.Null,
+                component.GetType().Name + ".OnEnable was renamed or removed; this fixture "
+                + "drives registration by hand and has to be told.");
+            enable.Invoke(component, null);
+        }
+
         [Test]
         public void RegistriesResetClearsEveryClosedRegistry()
         {
@@ -405,8 +451,8 @@ namespace Tarsiege.Tests
             var spawn = new GameObject("AuditSpawn");
             try
             {
-                health.AddComponent<Health>();
-                spawn.AddComponent<SpawnPoint>();
+                EnableInEditMode(health.AddComponent<Health>());
+                EnableInEditMode(spawn.AddComponent<SpawnPoint>());
 
                 Assert.That(RegistryOf<Health>.Items, Is.Not.Empty);
                 Assert.That(RegistryOf<SpawnPoint>.Items, Is.Not.Empty);

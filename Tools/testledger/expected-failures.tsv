@@ -15,14 +15,11 @@
 # cause.
 #
 # pattern	mode	reason	owner	expiry
-*MatchWorldResetTests*	EditMode	World reset restore regressions (vertical-slice known red x7)	vertical-slice	2026-09-30
 *CreditsTests*	EditMode	Red by design until third-party licences verified (WeaponImports.json unverified rows)	content	2027-01-31
-Tarsiege.Tests.StaticResetTests.RegistriesResetClearsEveryClosedRegistry	EditMode	Registry audit in bots-lane construction zone (vertical-slice ledger known red; blessed exact id 2026-08-02)	bots	2026-09-30
 Tarsiege.Tests.ProjectGunPresentationTests.FirstPersonPrefab_HasThreeIndependentHumanoidRigsAndIkTargets	EditMode	1P prefab rig count 7 vs 10 after jetpack/gun production pass (12a1a06) reworked arm rigs; presentation reconcile owed	content	2026-09-30
 Tarsiege.Tests.RibbonTrailTests.CoreAndEnvelopeShareCentersAndRecolorLiveWithSpeed	EditMode	Ski/jet ribbon retune in jetpack production pass (12a1a06) changed layer counts and headings; trail tests not updated with it	content	2026-09-30
 Tarsiege.Tests.RibbonTrailTests.EmitsAlongFlatRearwardHeadingWithWiderLayersAndNoUpwardBias	EditMode	Same ribbon retune (12a1a06)	content	2026-09-30
 Tarsiege.Tests.RibbonTrailTests.TurbulenceDisplacementIsBoundedSmoothAndDeterministic	EditMode	Same ribbon retune (12a1a06)	content	2026-09-30
-Tarsiege.Tests.StaticResetTests.EveryMutableStaticInTheRuntimeAssemblyIsResetOrJustified	EditMode	Four unjustified mutable statics from recent landed commits: FirstPersonArmPresentation finger bones + JetpackVisualController.SkiProbeOffsets (12a1a06), Loadout.Retired (0322bae); each needs reset or justification in its declaring type	content	2026-09-30
 Tarsiege.Tests.WeaponFamilyMaterialTests.AllNineWeapons_UseOnlyTheCohesiveFamilyShader	EditMode	Weapon family material churn in the gun production pass (uncommitted WIP + 12a1a06); family shader coverage incomplete mid-pass	content	2026-09-30
 Tarsiege.Tests.WeaponFamilyMaterialTests.SharedLibrary_HasCompletePbrAssetsAndCorrectImportSettings	EditMode	Same material-pass churn	content	2026-09-30
 Tarsiege.Tests.WeaponFamilyMaterialTests.UtilityWeapons_HaveDistinctFunctionEmissions	EditMode	Same material-pass churn	content	2026-09-30

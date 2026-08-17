@@ -47,6 +47,17 @@ namespace Tarsiege
             public readonly bool PlayerRespawned;
 
             /// <summary>
+            /// Participants the reset actually put back on a spawn point. One offline (the
+            /// single local avatar); in a session, however many the authority repositioned
+            /// through <see cref="IAuthoritativeMatchRespawn"/>.
+            ///
+            /// <para>A count rather than a second bool, because in a session the interesting
+            /// failure is a PARTIAL one — sixteen players in the roster and three moved says
+            /// something a "true" cannot.</para>
+            /// </summary>
+            public readonly int ParticipantsRepositioned;
+
+            /// <summary>
             /// Objects that were destroyed outright by a previous match and therefore could
             /// not be restored. Non-zero means the map is genuinely poorer than it was at
             /// match one's start, and fixing that needs the §C6 entity lifecycle service.
@@ -54,20 +65,22 @@ namespace Tarsiege
             public readonly int Missing;
 
             public Report(int baseObjects, int deployables, int vehicles, int dummies,
-                bool playerRespawned, int missing)
+                bool playerRespawned, int participantsRepositioned, int missing)
             {
                 BaseObjectsRestored = baseObjects;
                 DeployablesCleared = deployables;
                 VehiclesRestored = vehicles;
                 DummiesRestored = dummies;
                 PlayerRespawned = playerRespawned;
+                ParticipantsRepositioned = participantsRepositioned;
                 Missing = missing;
             }
 
             public override string ToString() =>
                 $"bases:{BaseObjectsRestored} deployables:-{DeployablesCleared} " +
                 $"vehicles:{VehiclesRestored} dummies:{DummiesRestored} " +
-                $"player:{(PlayerRespawned ? "respawned" : "unchanged")} missing:{Missing}";
+                $"player:{(PlayerRespawned ? "respawned" : "unchanged")} " +
+                $"repositioned:{ParticipantsRepositioned} missing:{Missing}";
         }
 
         // Snapshot buffer. Iterating the live registry would be a mutation-during-iteration
@@ -234,8 +247,11 @@ namespace Tarsiege
             // A fresh spawn epoch, so request ordinals restart with the match (§C7).
             SpawnAllocator.Reset(matchSeed);
 
-            bool respawned = RespawnPlayer();
-            return new Report(bases, deployables, vehicles, dummies, respawned, missing);
+            // LAST, and AFTER the epoch reset above: every placement below draws from the new
+            // spawn epoch, so a restart's spawn sequence is the one `matchSeed` names.
+            bool respawned = RespawnParticipants(matchSeed, out int repositioned);
+            return new Report(
+                bases, deployables, vehicles, dummies, respawned, repositioned, missing);
         }
 
         // ------------------------------------------------------------------ internals
@@ -350,12 +366,53 @@ namespace Tarsiege
             alarm.SetEscalation(0);
         }
 
-        static bool RespawnPlayer()
+        /// <summary>
+        /// Puts the bodies back. THE HALF THAT USED TO BE MISSING IN A SESSION.
+        ///
+        /// <para>This method used to be <c>RespawnPlayer</c> and its whole networked branch
+        /// was <c>if (MatchAuthority.IsNetworked) return false; // the server owns spawning</c>.
+        /// That refusal was §C11-correct and it was also the end of the story: nothing on the
+        /// server side was listening, so a restarted session healed the map, cleared the
+        /// deployables, reseeded the epoch — and left every player standing exactly where the
+        /// horn caught them. Match two started with a defender in the enemy flag room.</para>
+        ///
+        /// <para><b>The refusal stays; what changes is that there is now somebody to ask.</b>
+        /// This still does not move a networked body. It states the request and the authority
+        /// performs it (<see cref="IAuthoritativeMatchRespawn"/>), which is the same shape
+        /// <c>MatchDirector</c> uses for every other authoritative act: flags and stands ask,
+        /// the authority decides.</para>
+        ///
+        /// <para><b>The two arms are exclusive, so nothing can be repositioned twice.</b>
+        /// Offline, no seam is installed and the local spawn handler owns the one avatar. In a
+        /// session — including a listen host, whose own avatar is a networked object like
+        /// everyone else's — <c>RespawnManager</c> refuses outright
+        /// (<c>RespawnLocalPlayer</c> returns on <c>IsNetworked</c>), so the seam is the only
+        /// path that can run.</para>
+        /// </summary>
+        static bool RespawnParticipants(ulong matchSeed, out int repositioned)
         {
-            if (MatchAuthority.IsNetworked) return false; // the server owns spawning (§C11)
+            repositioned = 0;
+
+            if (MatchAuthority.IsNetworked)
+            {
+                // A refusal — no session, not the server, no implementation installed —
+                // leaves the count at zero rather than falling back to the local handler.
+                // Falling back would instantiate an unowned local avatar on a dedicated
+                // server, which is worse than not moving anybody.
+                if (!AuthoritativeMatchRespawn.TryRespawnAll(
+                        matchSeed,
+                        AuthoritativeMatchRespawn.MatchStartReason,
+                        out MatchRespawnReceipt receipt))
+                    return false;
+
+                repositioned = receipt.Repositioned;
+                return receipt.Repositioned > 0;
+            }
+
             var handler = GameBootstrap.Instance != null ? GameBootstrap.Instance.SpawnHandler : null;
             if (handler == null) return false;
             handler.RespawnLocalPlayer();
+            repositioned = 1;
             return true;
         }
     }

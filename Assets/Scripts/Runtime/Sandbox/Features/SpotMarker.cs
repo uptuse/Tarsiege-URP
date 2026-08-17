@@ -1,4 +1,5 @@
 using UnityEngine;
+using Tarsiege.Simulation;
 
 namespace Tarsiege
 {
@@ -14,7 +15,37 @@ namespace Tarsiege
     /// </summary>
     public class SpotMarker : MonoBehaviour
     {
+        /// <summary>
+        /// §C6 <b>Presentation</b>, and the classification is a claim about the CONSUMERS,
+        /// not about how gameplay-flavoured the value sounds.
+        ///
+        /// <para>Every reader of this field is a display: <c>SpotHud</c> filters the spot
+        /// list by <c>SpotIsVisibleTo(spot.team, avatar.team, …)</c> to decide what the
+        /// local player's HUD draws, and <c>HudScreen</c> draws the compass pip and the
+        /// mortar cue from it. Nothing in <c>Tarsiege.Simulation</c>, no bot brain, no
+        /// turret and no weapon reads a <c>SpotMarker</c> at all — a designation changes
+        /// what a human is TOLD and never what the world does. So it is not captured, not
+        /// restored, not hashed and not replicated, which is exactly what Presentation
+        /// means.</para>
+        ///
+        /// <para><b>The re-write is a refresh, not a decision.</b>
+        /// <c>SpotSystem.Paint</c> writes it on the frame a spot is opened and again on
+        /// every frame the painter holds it (<c>existing.team = team</c>), from
+        /// <c>PlayerAvatar.team</c> — which the wave-1 fan-out keeps in step with the
+        /// replicated <c>Health.team</c>. A spot therefore corrects itself within one frame
+        /// of a team change without a listener, and a released spot lingering under a stale
+        /// team can only mis-address a HUD icon for the rest of its linger.</para>
+        ///
+        /// <para><b>THE DAY A BOT READS A SPOT, THIS IS WRONG.</b> Presentation carries the
+        /// promise that the simulation cannot see it; giving <c>BotWorldView</c> or a mortar
+        /// AI a spot query makes this field an input to targeting, at which point it is
+        /// SimConfig at minimum and needs its own replication story — the HUD is the only
+        /// reason it costs nothing today.</para>
+        /// </summary>
+        [SimField(SimFieldClass.Presentation)]
         public Team team = Team.Alpha;
+
+        [SimField(SimFieldClass.Presentation)]
         public string label = "SPOT";
 
         [Tooltip("Seconds the spot survives after the laser leaves it.")]

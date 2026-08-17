@@ -345,8 +345,19 @@ static uint StablePackId(PackDefinition def)
                     _jammer = go.AddComponent<JammerField>();
                 }
                 _jammer.radius = radius;
-                _jammer.team = team;
             }
+
+            // OUTSIDE THE CREATE-ONCE GUARD, deliberately. The radius is authored per pack
+            // and cannot change under a live jammer; the TEAM can, because `MyTeam` reads
+            // the replicated `Health.team` and the authority may move a participant at any
+            // point in a match. With the write inside the guard above — where it used to
+            // sit — the first activation pinned the team for the life of this avatar's
+            // jammer object, and a player the roster moved to the other side went on
+            // hiding the side they had left from its own sensors. Re-derived every call
+            // instead of listening for `Health.TeamChanged`, because this method is already
+            // on the per-step path (`StepPack`) and a listener would be a second place the
+            // same value is decided.
+            _jammer.team = team;
             return _jammer;
         }
 

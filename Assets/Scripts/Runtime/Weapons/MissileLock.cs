@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using Tarsiege.Simulation;
 
 namespace Tarsiege
 {
@@ -13,6 +14,30 @@ namespace Tarsiege
     {
         [Tooltip("Aim frame (muzzle). Set by WeaponController.")]
         public Transform aimTransform;
+
+        /// <summary>
+        /// §C6 <b>SimConfig</b>, and the classification is the one <c>Health.TeamChanged</c>'s
+        /// own doc comment already names for this field: it is a per-match COPY of the
+        /// owner's team, alongside <c>PlayerAvatar.team</c>, <c>TargetableEntity.team</c> and
+        /// <c>WeaponController._team</c>. It is not captured, not restored and not on the
+        /// wire — <c>HealthState.Team</c> is the only team any peer is ever told.
+        ///
+        /// <para>MUTABLE-LOOKING BUT NOT AUTHORITATIVE. It is written twice, and both writes
+        /// are re-derivations rather than decisions: <see cref="Awake"/> seeds it from the
+        /// sibling <see cref="Health"/>, and <c>WeaponController.Initialize</c> rewrites it
+        /// whenever the avatar's team is applied. That second write is what puts this field
+        /// on the wave-1 propagation chain already — <c>Health.TeamChanged</c> →
+        /// <c>NetworkPlayerOwnership.OnReplicatedTeamChanged</c> →
+        /// <c>PlayerAvatar.SetTeam</c> → <c>WeaponController.Initialize</c> → here — so a
+        /// client that is TOLD a different team stops locking onto its own side. Nothing new
+        /// is wired for it; the pin that it stays connected is
+        /// <c>D2TeamFanoutTests</c>.</para>
+        ///
+        /// <para>If this ever becomes a value this component decides for itself rather than
+        /// receives, it is SimState and needs capture — it would then be deciding who a
+        /// missile may kill.</para>
+        /// </summary>
+        [SimField(SimFieldClass.SimConfig)]
         public Team team = Team.Alpha;
         public bool seeking;
 

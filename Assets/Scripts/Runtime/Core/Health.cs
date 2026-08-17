@@ -275,8 +275,70 @@ namespace Tarsiege
             }
         }
 
+        /// <summary>
+        /// THE DAMAGE INGRESS GATE — may THIS peer decide that something took a hit?
+        ///
+        /// <para>Fail-open on an unbound composition, Server-only on a bound one. Offline,
+        /// the listen host and the dedicated server all compose as
+        /// <c>SimulationAuthority.Server</c>, so the only peer this ever stops is a client:
+        /// a <c>PredictingOwner</c> or an <c>Observer</c>, which is exactly the set that
+        /// must be TOLD who took damage rather than working it out locally.</para>
+        ///
+        /// <para><b>It is deliberately the SAME predicate turrets and inventory stations
+        /// already fire through, not a second one.</b> Re-deriving "may I act" here would
+        /// put a second <c>SimulationAuthority</c> literal in Runtime for one question, and
+        /// the §C11 inventory in <c>D3bHostNeverPredictsTests</c> exists precisely so that a
+        /// new literal is a reviewed event. There is one, in
+        /// <c>TurretBrain.IsFiringAuthority</c>, and it is pinned. The property's NAME is
+        /// now narrower than its job — that is a naming defect worth fixing in a milestone
+        /// that owns the pin, and it is not worth moving the pin as a drive-by here.</para>
+        /// </summary>
+        static bool IsDamageIngressAuthority => TurretBrain.IsFiringAuthority;
+
+        /// <summary>
+        /// <b>THE GATE IS HERE AND NOT AT THE CALLERS, and the reason is momentum.</b>
+        ///
+        /// <para>Five sites reach damage — <c>Projectile</c>, <c>Explosion</c>,
+        /// <c>HitscanWeaponDef</c>, <c>HomingMissile</c>, <c>DeployableMine</c> — and each
+        /// of them deals IMPULSE beside the damage, through <c>IImpulseReceiver</c> and
+        /// <c>Rigidbody.AddForce</c>, on a path that does not pass through this method at
+        /// all. Returning early at those call sites would have gated the shove along with
+        /// the hit, and the shove is the game: a client that stopped feeling its own disc
+        /// jump until the server's correction arrived would be the input-latency regression
+        /// the contract names as a design regression rather than a fix. Gating the arithmetic
+        /// that decides HEALTH, in the one place all five converge, leaves every impulse
+        /// exactly where it was.</para>
+        ///
+        /// <para>The second reason is that a gate at five call sites is five gates, and a
+        /// sixth caller is one edit away. <c>DamageIngressAuthorityTests</c> pins the caller
+        /// inventory so a new one is a reviewed event rather than a silent hole.</para>
+        ///
+        /// <para><b>The presentation residue, named rather than discovered later.</b> The
+        /// cues that hang off <see cref="Damaged"/> — the HUD hit flash, the weapon-feel
+        /// shake, the music director — no longer fire on a CLIENT. In practice that costs
+        /// almost nothing today, because a client never resolved an incoming hit in the
+        /// first place: weapons are not predicted (§C15.3 predicts the owner's motor and
+        /// nothing else), so the only damage a client ever computed locally was its own
+        /// landing and void damage, and it computed those as a guess the next delta
+        /// overwrote. The health BAR is unaffected — <c>HudScreen</c> polls
+        /// <see cref="Fraction"/>, which the replicated restore writes. The honest fix for
+        /// the cues is a replicated damage cue beside the existing beam and tracer ones,
+        /// and it is deliberately NOT smuggled in here.</para>
+        ///
+        /// <para><b>What this does NOT claim.</b> <see cref="Repair"/> is not gated — it is
+        /// not an ingress and a client's repair beam still writes locally, drifting until the
+        /// next masked delta carries the authority's value. Naming it here rather than
+        /// widening the gate: healing yourself on your own screen is a display error, taking
+        /// a kill on your own screen is an authority error, and only the second one is what
+        /// "server-authoritative" is a claim about.</para>
+        /// </summary>
         public void ApplyDamage(in DamageInfo rawInfo)
         {
+            // FIRST, before any decision at all: an unauthorized peer must not latch a
+            // death, must not emit a committed event, must not raise Died into seven
+            // subscribers and must not remove a body. Every one of those is downstream.
+            if (!IsDamageIngressAuthority) return;
+
             var info = rawInfo;
             if (!IsAlive)
             {

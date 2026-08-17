@@ -1307,6 +1307,16 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
         bool _serverRespawnPending;
 
         /// <summary>
+        /// The death-respawn timer's handle, kept so a MATCH-START respawn can cancel it.
+        ///
+        /// <para>Without it, a player who died two seconds before the horn would be placed on
+        /// a spawn point by <see cref="ServerRespawnForMatchStart"/> and then placed AGAIN a
+        /// second into match two by the stale timer — a body that teleports off its own spawn
+        /// point for no reason a player could explain.</para>
+        /// </summary>
+        Coroutine _serverRespawnRoutine;
+
+        /// <summary>
         /// SERVER-OWNED RESPAWN. Spawning for a network role is already the server's job —
         /// <c>GameBootstrap.BeginPlay(spawnLocalPlayer: false)</c> hands it over and NGO
         /// creates the player object — but nothing ever completed the other half, so a
@@ -1339,13 +1349,14 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
         {
             if (!IsServer || _serverRespawnPending) return;
             _serverRespawnPending = true;
-            StartCoroutine(ServerRespawnRoutine());
+            _serverRespawnRoutine = StartCoroutine(ServerRespawnRoutine());
         }
 
         IEnumerator ServerRespawnRoutine()
         {
             yield return new WaitForSeconds(ServerRespawnDelaySeconds);
             _serverRespawnPending = false;
+            _serverRespawnRoutine = null;
 
             // Fail closed rather than half-respawn: if the avatar or its health went away
             // while the timer ran (despawn, scene change), there is nothing to revive, and
@@ -1353,6 +1364,24 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
             if (!IsServer || !IsSpawned || _avatar == null || _avatar.health == null)
                 yield break;
 
+            ServerPlaceAndRevive();
+        }
+
+        /// <summary>
+        /// THE AUTHORITATIVE RESPAWN ACT — one body, one place, one revive.
+        ///
+        /// <para>Extracted from <see cref="ServerRespawnRoutine"/> so the match-start respawn
+        /// (<see cref="ServerRespawnForMatchStart"/>) can perform the SAME act rather than a
+        /// second spelling of it. The two triggers differ — a death timer, or the horn — and
+        /// the act does not; a second copy would drift on the first tuning change and leave
+        /// "respawned after dying" and "respawned for match two" subtly different states.</para>
+        ///
+        /// <para>Callers guarantee <c>IsServer</c>, <c>IsSpawned</c> and a live avatar with
+        /// health. No wire surface: placement rides the transform and correction channels,
+        /// health rides the baseline, and there is nothing for a client to request.</para>
+        /// </summary>
+        void ServerPlaceAndRevive()
+        {
             if (SpawnPoints.TryPick(_avatar.team, out Vector3 pos, out Quaternion rot))
             {
                 transform.SetPositionAndRotation(pos, rot);
@@ -1374,6 +1403,43 @@ public void ConfirmAuthoritativeHitForEvidence(float damage)
             // SetHealth would leave a full-health player everything still thinks is dead.
             _avatar.health.Repair(_avatar.health.maxHealth);
             _avatar.ClearExternalInput();
+        }
+
+        /// <summary>
+        /// MATCH-START RESPAWN, server side. The act <c>MatchWorldReset</c> could not perform
+        /// and now asks for through <see cref="IAuthoritativeMatchRespawn"/>.
+        ///
+        /// <para><b>Immediate, with no death beat.</b> The three-second delay belongs to
+        /// dying — it is the corpse-camera pause — and match two starts now. This is the
+        /// networked twin of <c>RespawnManager.RespawnLocalPlayer</c>, whose header says the
+        /// same thing for the same reason: back at your base, full loadout, no corpse camera.
+        /// </para>
+        ///
+        /// <para><b>It cancels a pending death respawn rather than racing it.</b> A player who
+        /// died just before the horn has a timer in flight; left running it fires a second into
+        /// match two and moves them off the spawn point this call just gave them.</para>
+        ///
+        /// <para>Alive or dead makes no difference to the caller: <see cref="ServerPlaceAndRevive"/>
+        /// repairs unconditionally, so a corpse comes back and a survivor is simply topped up
+        /// — which is what a fresh match means for both of them.</para>
+        /// </summary>
+        /// <returns>
+        /// False when this process is not the authority, the object is not spawned, or the
+        /// avatar is gone — a REFUSAL the caller counts as skipped, never a silent success.
+        /// </returns>
+        public bool ServerRespawnForMatchStart()
+        {
+            if (!IsServer || !IsSpawned || _avatar == null || _avatar.health == null) return false;
+
+            if (_serverRespawnRoutine != null)
+            {
+                StopCoroutine(_serverRespawnRoutine);
+                _serverRespawnRoutine = null;
+            }
+            _serverRespawnPending = false;
+
+            ServerPlaceAndRevive();
+            return true;
         }
 
 /// <summary>
@@ -2137,6 +2203,11 @@ internal void RecordBaselineApplied(uint tick, bool full)
             if (IsServer && _avatar != null && _avatar.health != null)
                 _avatar.health.Died -= OnServerAvatarDied;
             _serverRespawnPending = false;
+            // The handle, not the coroutine: OnNetworkDespawn can run while the component is
+            // being disabled, when StopCoroutine is a no-op anyway, and the routine already
+            // fails closed on !IsSpawned. Leaving a stale handle would make the next
+            // ServerRespawnForMatchStart stop a coroutine that has since been recycled.
+            _serverRespawnRoutine = null;
             // D-3b M4. Unregistered unconditionally rather than under `IsServer`: the flags a
             // despawn observes are not guaranteed to be the ones the spawn registered under,
             // and an unregister that finds nothing is a no-op by contract. A source left behind

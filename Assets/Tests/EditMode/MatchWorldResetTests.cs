@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Reflection;
 using NUnit.Framework;
 using Tarsiege;
 using UnityEngine;
@@ -31,11 +32,26 @@ namespace Tarsiege.Tests
 
             SpawnAllocator.Probe = null; // PhysX-backed default against an empty scene
             SpawnAllocator.Reset(0UL);
+
+            // The scene-vehicle snapshot is a static that MatchWorldReset.ResetStatics only
+            // clears from a RuntimeInitializeOnLoadMethod — which never fires in EditMode. A
+            // snapshot another fixture left behind would be restored into this test's report
+            // and inflate VehiclesRestored. Re-capturing against the (empty) test scene is
+            // exactly what the seam is public for.
+            MatchWorldReset.CaptureSceneVehicles();
         }
 
         [TearDown]
         public void TearDown()
         {
+            // Down before the objects die, and in mirror order: OnDisable does not run in
+            // EditMode either, so a component this fixture hand-enabled has to be
+            // hand-disabled or it stays in RegistryOf<Health> / PowerNetwork after its
+            // GameObject is gone.
+            for (int i = _enabled.Count - 1; i >= 0; i--)
+                if (_enabled[i] != null) Invoke(_enabled[i], "OnDisable");
+            _enabled.Clear();
+
             GameEvents.Notification -= OnNotification;
             MatchWorldReset.Despawn = null;
             GameEvents.NotificationsMuted = false;
@@ -46,9 +62,54 @@ namespace Tarsiege.Tests
 
             RegistryOf<Health>.Items.Clear();
             RegistryOf<SpawnPoint>.Items.Clear();
+            MatchWorldReset.CaptureSceneVehicles(); // leave no snapshot of ours behind
         }
 
         void OnNotification(string message) => _notifications.Add(message);
+
+        // ------------------------------------------- the EditMode lifecycle seam
+
+        readonly List<Component> _enabled = new List<Component>();
+
+        /// <summary>
+        /// <b>EDIT MODE DOES NOT RUN <c>Awake</c> OR <c>OnEnable</c>.</b> Neither
+        /// <see cref="Health"/> nor <see cref="SpawnPoint"/> nor <see cref="Generator"/> is
+        /// marked <c>[ExecuteAlways]</c>, so <c>AddComponent</c> in an EditMode fixture
+        /// produces a component whose constructor-equivalent never ran: <c>Health.Current</c>
+        /// is 0 and — the part that mattered here — <c>RegistryOf&lt;Health&gt;.Register</c>
+        /// was never called at all.
+        ///
+        /// <para>That is the whole of this fixture's former red set.
+        /// <see cref="MatchWorldReset.Run"/> sweeps <c>RegistryOf&lt;Health&gt;.Items</c>, so
+        /// every object staged here was invisible to the code under test: the reset restored
+        /// nothing, cleared nothing and reported zeroes, and the five tests that "passed" did
+        /// so vacuously — asserting that a dead object stayed dead and that no notification
+        /// was sent, against a world the reset could not see. The earlier comment on
+        /// <c>Make</c> claiming "Awake already ran on AddComponent" was simply wrong; its
+        /// <c>SetHealth</c> call happened to supply the one thing Awake would have, which is
+        /// what kept the misdiagnosis alive.</para>
+        ///
+        /// <para>This is a FIXTURE concession, not a production claim — the shipping path
+        /// gets these calls from Unity. Both callbacks are idempotent by construction
+        /// (<c>RegistryOf&lt;T&gt;.Register</c> and <c>PowerNetwork.Register</c> both guard
+        /// with <c>Contains</c>), so it stays safe even if a future Unity does run them here.
+        /// Same seam as <c>L2SceneAuthoredBaseObjectBindingTests.EnableInEditMode</c> and
+        /// <c>MatchLifecycleTests.Lifecycle</c>.</para>
+        /// </summary>
+        void EnableInEditMode(Component component)
+        {
+            Invoke(component, "Awake");
+            Invoke(component, "OnEnable");
+            _enabled.Add(component);
+        }
+
+        static void Invoke(Component component, string method)
+        {
+            MethodInfo info = component.GetType().GetMethod(
+                method, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            if (info != null && info.GetParameters().Length == 0)
+                info.Invoke(component, null);
+        }
 
         Health Make(string name, HealthCategory category, bool destroyOnDeath, float maxHealth = 100f)
         {
@@ -60,9 +121,9 @@ namespace Tarsiege.Tests
             health.category = category;
             health.destroyOnDeath = destroyOnDeath;
             health.displayName = name;
-            // Awake already ran on AddComponent and set Current = the default maxHealth, so
-            // re-seed after changing it.
-            health.SetHealth(maxHealth);
+            // Fields first, THEN the lifecycle: Health.Awake seeds Current from maxHealth and
+            // OnEnable files it in the registry the reset sweeps.
+            EnableInEditMode(health);
             return health;
         }
 
@@ -208,7 +269,11 @@ namespace Tarsiege.Tests
             for (int i = 0; i < 5; i++)
             {
                 Health h = Make("Generator " + i, HealthCategory.BaseObject, false);
-                h.gameObject.AddComponent<Generator>();
+                // Enabled, and enabled AFTER its Health: Generator.Awake caches the sibling
+                // and OnEnable subscribes to Revived. Without that subscription this test
+                // proved nothing — the "back online" line it exists to keep out of the kill
+                // feed had no publisher.
+                EnableInEditMode(h.gameObject.AddComponent<Generator>());
                 Kill(h);
             }
             _notifications.Clear();
@@ -239,6 +304,11 @@ namespace Tarsiege.Tests
             _created.Add(markerObject);
             SpawnPoint marker = markerObject.AddComponent<SpawnPoint>();
             marker.team = Team.Alpha;
+            // Team first: SpawnPoint.OnEnable files the marker, and SpawnAllocator gathers
+            // candidates from that registry. Unregistered, both allocations below fall
+            // through to the no-markers path, serve nobody, and leave the counter at zero —
+            // which is the "expected 2, was 0" this test used to be blessed red for.
+            EnableInEditMode(marker);
 
             SpawnAllocator.TryAllocate(Team.Alpha, 0f, out _);
             SpawnAllocator.TryAllocate(Team.Alpha, 10f, out _);

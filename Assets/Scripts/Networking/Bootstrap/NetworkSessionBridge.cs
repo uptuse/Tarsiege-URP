@@ -26,6 +26,7 @@ namespace Tarsiege.Networking
         NetworkSessionController _session;
         NetworkManager _manager;
         NetworkMatchAuthority _authority;
+        NetworkMatchRespawn _respawn;
 
         public SessionStatus Status { get; private set; } = SessionStatus.Offline;
         public SessionRoleKind Role { get; private set; } = SessionRoleKind.None;
@@ -118,15 +119,33 @@ namespace Tarsiege.Networking
             }
         }
 
+        /// <summary>
+        /// Installs BOTH Runtime-side session seams: who may mutate match state
+        /// (<see cref="MatchAuthority"/>) and who may reposition bodies for a new match
+        /// (<see cref="AuthoritativeMatchRespawn"/>). They install and release together
+        /// because they answer the same question about the same session, and a process that
+        /// held one without the other would be able to decide a restart it could not carry
+        /// out — which is precisely the state that left match two's players standing where
+        /// the horn caught them.
+        ///
+        /// <para>Idempotent: re-installing the same instances is a no-op in both holders.</para>
+        /// </summary>
         void InstallAuthority()
         {
             if (_manager == null) return;
             if (_authority == null) _authority = new NetworkMatchAuthority(_manager);
             MatchAuthority.Set(_authority);
+            if (_respawn == null) _respawn = new NetworkMatchRespawn(_manager);
+            AuthoritativeMatchRespawn.Set(_respawn);
         }
 
         void UninstallAuthority()
         {
+            // Released first and independently of the authority: Clear ignores a stale caller,
+            // so an early return below must not be able to strand a live respawn seam pointing
+            // at a dead NetworkManager.
+            if (_respawn != null) AuthoritativeMatchRespawn.Clear(_respawn);
+
             if (_authority == null) return;
             if (ReferenceEquals(MatchAuthority.Current, _authority)) MatchAuthority.Reset();
         }
@@ -134,6 +153,32 @@ namespace Tarsiege.Networking
         void OnSessionStateChanged(NetworkSessionController.SessionState state,
                                    NetworkSessionController.SessionRole role)
         {
+            // ── THE LAUNCH-CONFIG PATH INSTALLS HERE, AND THAT IS A DEFECT FIX ──────────────
+            //
+            // InstallAuthority used to be reachable only from StartHost/StartClient on this
+            // bridge — the MULTIPLAYER SCREEN's buttons. A command-line session never touches
+            // them: NetworkSessionController.Start reads the launch role and calls its OWN
+            // StartServer/StartHost/StartClient. So every headless server, every dispatched
+            // client and every -role host ran a whole session with the OFFLINE default
+            // authority still installed — IsNetworked false, IsAuthority true on a pure
+            // client — and nothing said so, because the offline default answers every
+            // question plausibly.
+            //
+            // The consequences were not cosmetic. MatchWorldReset's §C11 refusal is keyed on
+            // IsNetworked, so on a dedicated server it did not fire: match two fell through to
+            // the OFFLINE local-avatar path and instantiated an unowned player rig on the
+            // server, which bound LocalPlayerContext, made MatchDirector.HasLocalHuman true,
+            // and by doing so stopped the unattended loop from ever scheduling match three.
+            //
+            // Reacting to the session's own state covers every starter — the UI, the launch
+            // config, and a client's automatic retry — instead of the one that happened to be
+            // written first. Starting rather than Connected, so the authority is live for the
+            // same window the UI path already gave it: SetState(Starting) fires immediately
+            // before NGO is asked to start, which is exactly where StartHost installs it.
+            if (state == NetworkSessionController.SessionState.Starting ||
+                state == NetworkSessionController.SessionState.Connected)
+                InstallAuthority();
+
             LastError = _session != null ? _session.LastError : LastError;
             Publish(Translate(state), Translate(role));
 
