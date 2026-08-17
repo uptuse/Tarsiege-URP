@@ -62,6 +62,7 @@ namespace Tarsiege.EditorBuild
             { "ForgeFab", FabForge.Run },
             { "ForgeShipVisuals", ShipVisualForge.Run },
             { "ForgeVfxSwap", VfxSwapForge.Run },
+            { "ForgeExplosionFx", ExplosionFxForge.Run },
             { "ForgeExhaustFx", ExhaustFxForge.Run },
             { "ForgeMeshes", MeshForge.Run },
             { "ForgeGameAssets", AssetForge.Run },
@@ -119,6 +120,10 @@ namespace Tarsiege.EditorBuild
             { "AuditProjectileGlow", () => ProjectileGlowAudit.Capture(
                 EnvOr("TARSIEGE_OUT_DIR", "Artifacts/audits"),
                 EnvOr("TARSIEGE_VARIANT", "default")) },
+            // Deterministic explosion captures; env: TARSIEGE_OUT_DIR,
+            // TARSIEGE_FX_DOUBLE=1 for the byte-identity double run.
+            { "AuditExplosionFx", () => FxGauntlet.Run(
+                EnvOr("TARSIEGE_OUT_DIR", "Artifacts/fxgauntlet")) },
         };
 
         static string EnvOr(string name, string fallback)

@@ -36,22 +36,16 @@ namespace Tarsiege.EditorBuild
 
         static readonly Swap[] Swaps =
         {
-            // Scale note: the Vefects ring meshes emit at startSize 0.5, so these
-            // multipliers are NOT interchangeable with the old WarFX/ParticlePack
-            // ones — reusing those (1.2/1.5/1.7) produced ~1 m rings. Measured
-            // against a 2 m reference: scale 5 gives an ~11 m ring.
-            new Swap { fx = "FX_Explosion_L",
-                source = VFX_SW + "Shockwaves/Particles/VFX_Shockwave_01_White_Big_1s.prefab",
-                distortion = VFX_SW + "Shockwaves Distortion/Particles/VFX_Shockwave_01_Distortion_Big_1s.prefab",
-                scale = 5f, lifetime = 3f },
-            new Swap { fx = "FX_Explosion_M",
-                source = VFX_SW + "Shockwaves/Particles/VFX_Shockwave_01_White_1s.prefab",
-                distortion = VFX_SW + "Shockwaves Distortion/Particles/VFX_Shockwave_01_Distortion_1s.prefab",
-                scale = 3.2f, lifetime = 2.5f },
-            new Swap { fx = "FX_Explosion_S",
-                source = VFX_SW + "Shockwaves/Particles/VFX_Shockwave_01_White_Small_1s.prefab",
-                distortion = VFX_SW + "Shockwaves Distortion/Particles/VFX_Shockwave_01_Distortion_Small_1s.prefab",
-                scale = 2f, lifetime = 2f },
+            // FX_Explosion_S/M/L are OWNED BY ExplosionFxForge now (the layered
+            // Broadside build, chained right after this forge in PrefabForge.Run) —
+            // rows here would be overwritten anyway and dual ownership is how the
+            // old Flash/Sparks/Smoke children got silently deleted.
+            //
+            // Scale note (still true for the rows below): the Vefects ring meshes
+            // emit at startSize 0.5, so these multipliers are NOT interchangeable
+            // with the old WarFX/ParticlePack ones — reusing those (1.2/1.5/1.7)
+            // produced ~1 m rings. Measured against a 2 m reference: scale 5 gives
+            // an ~11 m ring.
             // Vertical, not flat. A ground-plane ring is edge-on to the chase camera
             // (~3 m up, 6 m back) and effectively invisible to the player who made it;
             // the vertical burst reads from that angle. Base stays 1 — PlayerMotor

@@ -1,0 +1,393 @@
+using System;
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Rendering.Universal;
+
+namespace Tarsiege.EditorBuild
+{
+    /// <summary>
+    /// Rebuilds FX_Explosion_S/M/L as the Broadside-style layered explosion
+    /// (reference study: Artifacts/reference/broadside-pat6/ANALYSIS.md):
+    /// ① Flash — anamorphic starburst core (star_burst bake), ② Filaments —
+    /// electric tendril shell eroding rim-in (Tarsiege/FilamentErode),
+    /// ③ Tendrils — stretched radial ropes, ④ Shockwave — warm Vefects disc on
+    /// the hit plane (two back-to-back copies; the ring mesh is single-sided),
+    /// ⑤ Sparks, ⑥ Smoke — scene-lit neutral puffs, ⑦ GlowDecal — fading warm
+    /// scorch via DecalProjector. Ownership split with the runtime: THIS forge
+    /// owns structure, materials, textures and renderer modes;
+    /// ExplosionVfxController owns timings, curves and colors (it rewrites
+    /// module settings on Configure, so anything tuned here in those modules is
+    /// deliberately provisional).
+    ///
+    /// Chained from the tail of PrefabForge.Run (the wipe rule) right after
+    /// VfxSwapForge.Run — PrefabForge rebuilds the FX prefabs from primitives on
+    /// every run, so this forge must re-apply or its output silently dies.
+    /// Pooled-FX contract: the root (FxAutoReturn, audio, controller, name) and
+    /// the Light child survive; every particle system is play-on-awake,
+    /// non-looping, StopAction.None, with FIXED random seeds so FxGauntlet
+    /// captures are byte-reproducible. WarFX is a gitignored refetchable pack:
+    /// every WarFX texture lookup degrades to a baked texture with a warning,
+    /// never a throw. Vefects is committed and may be relied on.
+    /// </summary>
+    internal static class ExplosionFxForge
+    {
+        const string FxDir = "Assets/Resources/Prefabs/FX/";
+        const string MatDir = "Assets/Materials/";
+        const string BakedTexDir = "Assets/ThirdParty/Textures/VFX/";
+        const string WarFxRoot = "Assets/JMO Assets";
+        const string VFX_SW = "Assets/Vefects/Easy Shockwaves VFX URP/VFX/";
+
+        class SizeClass
+        {
+            public string fx;          // prefab name under Resources/Prefabs/FX
+            public float scale;        // matches ExplosionVfxController.ApplyProfile
+            public string shockwave;   // Vefects white ring prefab (project path)
+            public string distortion;  // Vefects distortion twin
+            public float shockScale;   // measured Vefects multipliers (see VfxSwapForge note)
+            public float decalSize;    // metres across
+        }
+
+        static readonly SizeClass[] Sizes =
+        {
+            new SizeClass { fx = "FX_Explosion_S", scale = 0.62f,
+                shockwave = VFX_SW + "Shockwaves/Particles/VFX_Shockwave_01_White_Small_500ms.prefab",
+                distortion = VFX_SW + "Shockwaves Distortion/Particles/VFX_Shockwave_01_Distortion_Small_500ms.prefab",
+                shockScale = 2f, decalSize = 2.2f },
+            new SizeClass { fx = "FX_Explosion_M", scale = 1f,
+                shockwave = VFX_SW + "Shockwaves/Particles/VFX_Shockwave_01_White_500ms.prefab",
+                distortion = VFX_SW + "Shockwaves Distortion/Particles/VFX_Shockwave_01_Distortion_500ms.prefab",
+                shockScale = 3.2f, decalSize = 3.6f },
+            new SizeClass { fx = "FX_Explosion_L", scale = 1.55f,
+                shockwave = VFX_SW + "Shockwaves/Particles/VFX_Shockwave_01_White_Big_500ms.prefab",
+                distortion = VFX_SW + "Shockwaves Distortion/Particles/VFX_Shockwave_01_Distortion_Big_500ms.prefab",
+                shockScale = 5f, decalSize = 5.5f },
+        };
+
+        internal static void Run()
+        {
+            Material flashMat = ParticleMat("M_ExplosionFlash", "star_burst", null, additive: true);
+            Material filamentMat = FilamentMat();
+            Material tendrilMat = ParticleMat("M_ExplosionTendril", "spark", null, additive: true);
+            Material sparkMat = ParticleMat("M_ExplosionSpark", "spark",
+                "WFX_T_Sparks Metal A8", additive: true);
+            Material smokeMat = SmokeLitMat();
+            Material decalMat = ScorchDecalMat();
+
+            int done = 0;
+            foreach (SizeClass size in Sizes)
+                if (Build(size, flashMat, filamentMat, tendrilMat, sparkMat, smokeMat, decalMat))
+                    done++;
+            AssetDatabase.SaveAssets();
+            Forge.Ok("ExplosionFx: " + done + "/" + Sizes.Length + " layered explosions rebuilt");
+        }
+
+        static bool Build(SizeClass size, Material flashMat, Material filamentMat,
+            Material tendrilMat, Material sparkMat, Material smokeMat, Material decalMat)
+        {
+            string fxPath = FxDir + size.fx + ".prefab";
+            if (AssetDatabase.LoadAssetAtPath<GameObject>(fxPath) == null)
+            {
+                Debug.LogWarning("[ExplosionFx] missing FX prefab " + fxPath);
+                return false;
+            }
+
+            GameObject root = PrefabUtility.LoadPrefabContents(fxPath);
+            try
+            {
+                // Same idempotence rule as VfxSwapForge: children WITHOUT a Light die
+                // (old swap payloads AND this forge's previous layers together); the
+                // Light child survives for the controller's pulse.
+                var kill = new List<GameObject>();
+                foreach (Transform c in root.transform)
+                    if (c.GetComponentInChildren<Light>(true) == null) kill.Add(c.gameObject);
+                foreach (var k in kill) UnityEngine.Object.DestroyImmediate(k);
+                foreach (var ps in root.GetComponents<ParticleSystem>())
+                    UnityEngine.Object.DestroyImmediate(ps);
+
+                float s = size.scale;
+
+                // ① Core flash: one big starburst billboard + two small companions.
+                var flash = Layer(root, "Flash", flashMat,
+                    burst: 3, life: 0.07f, speed: 0f, particleSize: 3.5f * s,
+                    render: ParticleSystemRenderMode.Billboard);
+
+                // ② Filament shell: central ball + shell sprites; the erosion clock
+                // is colorOverLifetime alpha 1->0 (controller-owned).
+                var filaments = Layer(root, "Filaments", filamentMat,
+                    burst: 16, life: 0.22f, speed: 2.5f * s, particleSize: 2.2f * s,
+                    render: ParticleSystemRenderMode.Billboard);
+                var fShape = filaments.shape;
+                fShape.enabled = true;
+                fShape.shapeType = ParticleSystemShapeType.Sphere;
+                fShape.radius = 0.4f * s;
+                fShape.radiusThickness = 0.25f;   // shell, not volume
+
+                // ③ Tendrils: fast stretched ropes carrying the spiky silhouette.
+                var tendrils = Layer(root, "Tendrils", tendrilMat,
+                    burst: 24, life: 0.15f, speed: 16f * s, particleSize: 0.35f * s,
+                    render: ParticleSystemRenderMode.Stretch);
+
+                // ④ Shockwave disc on the hit plane. Prefab +Z is the outward hit
+                // normal (ImpactPresentation passes LookRotation(normal)); the Vefects
+                // ring lies in local XZ with its face along +Y, so X+90 lays it onto
+                // the surface. The mesh is single-sided — a mirrored twin keeps it
+                // visible from behind/midair.
+                VefectsChild(root, "Shockwave", size.shockwave,
+                    new Vector3(90f, 0f, 0f), size.shockScale);
+                VefectsChild(root, "ShockwaveBack", size.shockwave,
+                    new Vector3(-90f, 0f, 0f), size.shockScale);
+                VefectsChild(root, "ShockwaveDistortion", size.distortion,
+                    new Vector3(90f, 0f, 0f), size.shockScale);
+
+                // ⑤ Sparks: warm ballistic embers (controller retunes).
+                Layer(root, "Sparks", sparkMat,
+                    burst: 12, life: 0.8f, speed: 12f * s, particleSize: 0.08f * s,
+                    render: ParticleSystemRenderMode.Stretch);
+
+                // ⑥ Smoke: scene-lit neutral puffs, late spawn (controller retunes).
+                Layer(root, "Smoke", smokeMat,
+                    burst: 10, life: 2.2f, speed: 1.5f * s, particleSize: 2f * s,
+                    render: ParticleSystemRenderMode.Billboard);
+
+                // ⑦ Residual glow decal projecting back into the hit surface.
+                if (decalMat != null)
+                {
+                    var decalGo = new GameObject("GlowDecal");
+                    decalGo.transform.SetParent(root.transform, false);
+                    decalGo.transform.localPosition = new Vector3(0f, 0f, 0.05f);
+                    // Prefab +Z points OUT of the surface; the projector projects
+                    // along its own +Z, so flip it to look back into the wall/ground.
+                    decalGo.transform.localEulerAngles = new Vector3(0f, 180f, 0f);
+                    var proj = decalGo.AddComponent<DecalProjector>();
+                    proj.material = decalMat;
+                    proj.size = new Vector3(size.decalSize, size.decalSize, 1.2f);
+                    proj.pivot = new Vector3(0f, 0f, 0.5f);
+                    proj.fadeFactor = 1f;
+                }
+
+                SeedDeterministically(root);
+
+                PrefabUtility.SaveAsPrefabAsset(root, fxPath, out bool ok);
+                if (ok) Forge.Ok(size.fx + " <- layered explosion (7 layers)");
+                return ok;
+            }
+            finally { PrefabUtility.UnloadPrefabContents(root); }
+        }
+
+        // ------------------------------------------------------------------ layers
+
+        static ParticleSystem Layer(GameObject root, string name, Material mat,
+            int burst, float life, float speed, float particleSize,
+            ParticleSystemRenderMode render)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(root.transform, false);
+            var ps = go.AddComponent<ParticleSystem>();
+
+            var main = ps.main;
+            main.duration = Mathf.Max(0.5f, life);
+            main.loop = false;
+            main.playOnAwake = true;
+            main.stopAction = ParticleSystemStopAction.None;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(life * 0.7f, life);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(speed * 0.5f, speed);
+            main.startSize = new ParticleSystem.MinMaxCurve(particleSize * 0.6f, particleSize);
+            main.startColor = Color.white;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.maxParticles = 128;
+
+            var emission = ps.emission;
+            emission.enabled = true;
+            emission.rateOverTime = 0f;
+            emission.SetBursts(new[] { new ParticleSystem.Burst(0f, (short)burst) });
+
+            var shape = ps.shape;
+            shape.enabled = true;
+            shape.shapeType = ParticleSystemShapeType.Sphere;
+            shape.radius = 0.15f;
+
+            var renderer = go.GetComponent<ParticleSystemRenderer>();
+            renderer.sharedMaterial = mat;
+            renderer.renderMode = render;
+            if (render == ParticleSystemRenderMode.Stretch)
+            {
+                renderer.velocityScale = 0.05f;
+                renderer.lengthScale = 3f;
+            }
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            return ps;
+        }
+
+        static void VefectsChild(GameObject root, string name, string sourcePath,
+            Vector3 euler, float scale)
+        {
+            var src = AssetDatabase.LoadAssetAtPath<GameObject>(sourcePath);
+            if (src == null)
+            {
+                // The 500ms variants are preferred for punch; fall back to 1s.
+                string fallback = sourcePath.Replace("_500ms", "_1s");
+                src = AssetDatabase.LoadAssetAtPath<GameObject>(fallback);
+                if (src == null)
+                {
+                    Debug.LogWarning("[ExplosionFx] missing Vefects source " + sourcePath);
+                    return;
+                }
+            }
+
+            var payload = (GameObject)PrefabUtility.InstantiatePrefab(src);
+            PrefabUtility.UnpackPrefabInstance(payload, PrefabUnpackMode.Completely,
+                InteractionMode.AutomatedAction);
+            payload.name = name;
+            payload.transform.SetParent(root.transform, false);
+            payload.transform.localPosition = Vector3.zero;
+            payload.transform.localEulerAngles = euler;
+            payload.transform.localScale = Vector3.one * scale;
+
+            foreach (var mb in payload.GetComponentsInChildren<MonoBehaviour>(true))
+                if (mb != null) UnityEngine.Object.DestroyImmediate(mb);
+            foreach (var col in payload.GetComponentsInChildren<Collider>(true))
+                UnityEngine.Object.DestroyImmediate(col);
+            foreach (var rb in payload.GetComponentsInChildren<Rigidbody>(true))
+                UnityEngine.Object.DestroyImmediate(rb);
+            foreach (var ps in payload.GetComponentsInChildren<ParticleSystem>(true))
+            {
+                var main = ps.main;
+                main.playOnAwake = true;
+                main.loop = false;
+                main.stopAction = ParticleSystemStopAction.None;
+                var r = ps.GetComponent<ParticleSystemRenderer>();
+                if (r != null)
+                    r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+        }
+
+        /// <summary>
+        /// Fixed per-system seeds (name hash) so two forge runs produce identical
+        /// prefabs and two FxGauntlet captures produce identical frames.
+        /// </summary>
+        static void SeedDeterministically(GameObject root)
+        {
+            foreach (var ps in root.GetComponentsInChildren<ParticleSystem>(true))
+            {
+                ps.useAutoRandomSeed = false;
+                uint seed = 2166136261u;
+                string key = ps.gameObject.name;
+                for (int i = 0; i < key.Length; i++)
+                    seed = (seed ^ key[i]) * 16777619u;
+                ps.randomSeed = seed == 0 ? 1u : seed;
+            }
+        }
+
+        // --------------------------------------------------------------- materials
+
+        /// <summary>Additive particle material on Tarsiege/TeamParticle, with an
+        /// optional WarFX texture upgrade over the baked fallback.</summary>
+        static Material ParticleMat(string matName, string bakedTex, string warFxTex,
+            bool additive)
+        {
+            Shader shader = Shader.Find("Tarsiege/TeamParticle");
+            if (shader == null) shader = UrpShaders.Find(UrpShaders.ParticlesUnlit);
+            if (shader == null)
+                throw new InvalidOperationException("[ExplosionFx] no particle shader found.");
+            var mat = new Material(shader) { name = matName };
+            mat.SetColor("_BaseColor", Color.white);
+            mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            mat.SetFloat("_DstBlend", additive
+                ? (float)UnityEngine.Rendering.BlendMode.One
+                : (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+
+            Texture2D tex = FindWarFxTexture(warFxTex);
+            if (tex == null)
+                tex = AssetDatabase.LoadAssetAtPath<Texture2D>(BakedTexDir + bakedTex + ".png");
+            if (tex != null && mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
+            return Forge.CreateAsset(mat, MatDir + matName + ".mat");
+        }
+
+        static Material FilamentMat()
+        {
+            Shader shader = Shader.Find("Tarsiege/FilamentErode");
+            if (shader == null)
+                throw new InvalidOperationException(
+                    "[ExplosionFx] Tarsiege/FilamentErode shader not found.");
+            var mat = new Material(shader) { name = "M_ExplosionFilament" };
+            var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(
+                BakedTexDir + "filament_ball.png");
+            if (tex != null) mat.SetTexture("_BaseMap", tex);
+            mat.SetColor("_BaseColor", Color.white);
+            // Iter 1: 4 read as grey smoke at 12 m against the daylight exposure;
+            // 9 puts the ropes into bloom range like the reference shell.
+            mat.SetFloat("_EmissionBoost", 9f);
+            return Forge.CreateAsset(mat, MatDir + "M_ExplosionFilament.mat");
+        }
+
+        /// <summary>Scene-lit smoke — the neutral Broadside smoke that inherits
+        /// scene color instead of glowing on its own.</summary>
+        static Material SmokeLitMat()
+        {
+            Shader shader = Shader.Find("Universal Render Pipeline/Particles/Simple Lit");
+            if (shader == null) shader = UrpShaders.Find(UrpShaders.ParticlesUnlit);
+            if (shader == null)
+                throw new InvalidOperationException("[ExplosionFx] no smoke shader found.");
+            var mat = new Material(shader) { name = "M_ExplosionSmoke_Lit" };
+            mat.SetFloat("_Surface", 1f); // transparent
+            if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", 0f); // alpha
+            mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            mat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0f);
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.SetColor("_BaseColor", Color.white);
+
+            Texture2D tex = FindWarFxTexture("WFX_T_SmokeLoopAlpha");
+            if (tex == null)
+                tex = AssetDatabase.LoadAssetAtPath<Texture2D>(BakedTexDir + "smoke_puff.png");
+            if (tex != null && mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
+            MaterialForge.Validate(mat);
+            return Forge.CreateAsset(mat, MatDir + "M_ExplosionSmoke_Lit.mat");
+        }
+
+        static Material ScorchDecalMat()
+        {
+            Shader decal = UrpShaders.Find(UrpShaders.Decal);
+            if (decal == null)
+            {
+                Debug.LogWarning("[ExplosionFx] Decal shader not found; GlowDecal skipped.");
+                return null;
+            }
+            var mat = new Material(decal) { name = "D_ScorchGlow" };
+            var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(BakedTexDir + "scorch_glow.png");
+            if (tex != null)
+            {
+                // URP's bundled decal graph exposes "Base_Map"; Lit-style shaders
+                // use "_BaseMap" (same drift DecalAtlasBaker handles).
+                if (mat.HasProperty("Base_Map")) mat.SetTexture("Base_Map", tex);
+                else if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
+            }
+            if (mat.HasProperty("_DecalBlend")) mat.SetFloat("_DecalBlend", 0.9f);
+            MaterialForge.Validate(mat);
+            return Forge.CreateAsset(mat, MatDir + "D_ScorchGlow.mat");
+        }
+
+        static Texture2D FindWarFxTexture(string texName)
+        {
+            if (string.IsNullOrEmpty(texName)) return null;
+            if (!AssetDatabase.IsValidFolder(WarFxRoot))
+            {
+                Debug.LogWarning("[ExplosionFx] WarFX pack absent (" + WarFxRoot +
+                    ") — degrading '" + texName + "' to baked texture.");
+                return null;
+            }
+            string[] guids = AssetDatabase.FindAssets(texName + " t:Texture2D",
+                new[] { WarFxRoot });
+            if (guids.Length == 0)
+            {
+                Debug.LogWarning("[ExplosionFx] WarFX texture '" + texName +
+                    "' not found — degrading to baked texture.");
+                return null;
+            }
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(
+                AssetDatabase.GUIDToAssetPath(guids[0]));
+        }
+    }
+}

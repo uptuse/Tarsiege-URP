@@ -5,6 +5,7 @@
         "Tarsiege.Simulation",
         "Tarsiege.Simulation.Unity",
         "Unity.RenderPipelines.Core.Runtime",
+        "Unity.RenderPipelines.Universal.Runtime",
         "Unity.Mathematics"
     ],
     "includePlatforms": [],

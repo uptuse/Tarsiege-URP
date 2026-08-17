@@ -50,6 +50,8 @@ namespace Tarsiege.EditorBuild
         public static void ForgeShipVisuals() => Guard(ShipVisualForge.Run);
         /// <summary>Particle Pack / War FX payloads into the pooled FX prefabs.</summary>
         public static void ForgeVfxSwap() => Guard(VfxSwapForge.Run);
+        /// <summary>Layered Broadside explosions into FX_Explosion_S/M/L.</summary>
+        public static void ForgeExplosionFx() => Guard(ExplosionFxForge.Run);
         /// <summary>Looped exhaust flames on every vehicle thrust node.</summary>
         public static void ForgeExhaustFx() => Guard(ExhaustFxForge.Run);
         public static void ForgeMeshes() => Guard(MeshForge.Run);

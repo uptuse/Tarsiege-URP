@@ -5,7 +5,11 @@ namespace Tarsiege.EditorBuild
 {
     /// <summary>
     /// Bakes small grayscale/alpha sprite textures for particle + VFX Graph use:
-    /// soft circle, spark streak, smoke puff, ring, tiling noise.
+    /// soft circle, spark streak, smoke puff, ring, tiling noise — plus the
+    /// Broadside-explosion set (star_burst core flash, filament_ball tendril
+    /// shell, scorch_glow decal) consumed by ExplosionFxForge. All shading is
+    /// pure deterministic math (PerlinNoise + integer hash), so re-bakes are
+    /// byte-stable and the FxGauntlet regression captures stay comparable.
     /// </summary>
     internal static class VfxTextureBaker
     {
@@ -18,6 +22,9 @@ namespace Tarsiege.EditorBuild
             Bake("smoke_puff", 256, SmokePuff);
             Bake("ring", 256, Ring);
             Bake("noise_64", 64, TilingNoise);
+            Bake("star_burst", 512, StarBurst);
+            Bake("filament_ball", 512, FilamentBall);
+            Bake("scorch_glow", 256, ScorchGlow);
         }
 
         static void Bake(string name, int size, Func<float, float, int, Color> shade)
@@ -82,6 +89,123 @@ namespace Tarsiege.EditorBuild
             float band = Mathf.Abs(d - 0.75f) / 0.05f;
             float a = Mathf.Exp(-band * band);
             return new Color(1f, 1f, 1f, Mathf.Clamp01(a));
+        }
+
+        /// <summary>
+        /// Anamorphic starburst for the explosion core flash (layer 1). Eight
+        /// arms with hash-varied length/width around a hot radial core; the two
+        /// horizontal arms run ~1.6x longer, which is where the "anamorphic"
+        /// read comes from. Spikes live in the texture so the look survives any
+        /// bloom setting and ships identically in builds.
+        /// </summary>
+        static Color StarBurst(float u, float v, int size)
+        {
+            float2ToPolar(u, v, out float d, out float ang);
+
+            // Hot core: steep exponential, saturates the middle.
+            float core = Mathf.Exp(-d * d * 18f) * 1.6f;
+
+            const int Arms = 8;
+            float arms = 0f;
+            for (int i = 0; i < Arms; i++)
+            {
+                float armAng = (Mathf.PI * 2f * i) / Arms;
+                float h = Hash01(i * 7919 + 131);
+                // Anamorphic stretch: arms near the horizontal axis reach further.
+                float horiz = Mathf.Abs(Mathf.Cos(armAng));
+                float len = Mathf.Lerp(0.55f, 0.8f, h) * Mathf.Lerp(1f, 1.6f, horiz * horiz);
+                float width = Mathf.Lerp(0.035f, 0.06f, Hash01(i * 4243 + 97));
+
+                float da = Mathf.DeltaAngle(ang * Mathf.Rad2Deg, armAng * Mathf.Rad2Deg)
+                           * Mathf.Deg2Rad;
+                // Angular gaussian narrows with radius so tips taper to points.
+                float across = Mathf.Exp(-(da * da) / (width * width) * (0.5f + 2.5f * d));
+                float along = Mathf.Clamp01(1f - d / len);
+                arms += across * along * along;
+            }
+
+            float a = Mathf.Clamp01(core + arms);
+            return new Color(1f, 1f, 1f, a);
+        }
+
+        /// <summary>
+        /// Electric tendril ball for the explosion filament shell (layer 2):
+        /// domain-warped ridge noise (bright ropes, dark gaps) inside a radial
+        /// silhouette with a hot center. Luminance-graded on purpose — the
+        /// TarsiegeFilamentErode shader erodes by luminance, rim first, so the
+        /// dimmest rope tips vanish before the bright core.
+        /// </summary>
+        static Color FilamentBall(float u, float v, int size)
+        {
+            // Domain warp: bend the lookup space so ropes curl instead of band.
+            float wx = u + 0.14f * (Mathf.PerlinNoise(u * 3.1f + 41.7f, v * 3.1f + 12.9f) - 0.5f);
+            float wy = v + 0.14f * (Mathf.PerlinNoise(u * 3.1f + 77.2f, v * 3.1f + 55.4f) - 0.5f);
+
+            float ridge = 0f, amp = 0.55f, freq = 5f;
+            for (int o = 0; o < 4; o++)
+            {
+                float n = Mathf.PerlinNoise(wx * freq + 23.7f, wy * freq + 61.3f);
+                float r = 1f - Mathf.Abs(2f * n - 1f);   // ridges at n == 0.5
+                ridge += amp * r * r * r;                 // sharpen ropes, deepen gaps
+                amp *= 0.55f;
+                freq *= 2.1f;
+            }
+
+            float2ToPolar(u, v, out float d, out _);
+            float sil = Mathf.Clamp01(1f - d);            // ball silhouette
+            sil = sil * sil * (3f - 2f * sil);            // smoothstep shoulder
+            float core = Mathf.Exp(-d * d * 10f) * 0.55f; // hot middle fill
+
+            float lum = Mathf.Clamp01(ridge * 1.9f * sil + core);
+            return new Color(lum, lum, lum, lum);
+        }
+
+        /// <summary>
+        /// Warm residual-glow decal (layer 7): white-hot center through orange
+        /// to a noise-broken dark rim. Color is baked warm here because the
+        /// decal projects albedo/emission directly; alpha carries the mask.
+        /// </summary>
+        static Color ScorchGlow(float u, float v, int size)
+        {
+            float2ToPolar(u, v, out float d, out _);
+            // Break the rim so the edge reads burnt, not stamped.
+            float n = Mathf.PerlinNoise(u * 9.3f + 5.1f, v * 9.3f + 88.6f);
+            float dr = Mathf.Clamp01(d * (1f + 0.30f * (n - 0.5f)));
+
+            float fall = Mathf.Clamp01(1f - dr);
+            float a = fall * fall;
+
+            // Heat ramp: white-hot -> yellow -> deep orange as radius grows.
+            Color hot = new Color(1f, 0.97f, 0.88f);
+            Color mid = new Color(1f, 0.62f, 0.18f);
+            Color rim = new Color(0.55f, 0.16f, 0.03f);
+            Color c = dr < 0.35f
+                ? Color.Lerp(hot, mid, dr / 0.35f)
+                : Color.Lerp(mid, rim, (dr - 0.35f) / 0.65f);
+            c.a = a;
+            return c;
+        }
+
+        /// <summary>Center-relative polar helper shared by the explosion bakes.</summary>
+        static void float2ToPolar(float u, float v, out float dist, out float angle)
+        {
+            float x = (u - 0.5f) * 2f;
+            float y = (v - 0.5f) * 2f;
+            dist = Mathf.Sqrt(x * x + y * y);
+            angle = Mathf.Atan2(y, x);
+        }
+
+        /// <summary>Deterministic integer hash to [0,1) — no UnityEngine.Random.</summary>
+        static float Hash01(int n)
+        {
+            unchecked
+            {
+                uint x = (uint)n;
+                x ^= x >> 16; x *= 0x7feb352dU;
+                x ^= x >> 15; x *= 0x846ca68bU;
+                x ^= x >> 16;
+                return (x & 0xFFFFFF) / 16777216f;
+            }
         }
 
         /// <summary>Tiling 2-octave perlin (wraps by sampling a torus of period 8).</summary>

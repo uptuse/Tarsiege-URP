@@ -62,6 +62,9 @@ namespace Tarsiege.EditorBuild
             // ship visuals → VFX swap → exhaust flames.
             ShipVisualForge.Run();
             VfxSwapForge.Run();
+            // Layered Broadside explosions AFTER the swap: VfxSwapForge no longer
+            // owns FX_Explosion_* (rows removed), ExplosionFxForge does.
+            ExplosionFxForge.Run();
             ExhaustFxForge.Run();
             // Same rule for the base objects: ForgeBaseObjects above rebuilds Generator and
             // BaseTurret from primitives, so the imported shield generator and turret rig

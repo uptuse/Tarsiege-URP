@@ -55,3 +55,76 @@ contract — nothing here is authority. It exists so nothing is lost between ses
 - `[ ]` **I-006** — *Correction to I-005:* "Kessler" was a dictation artifact for **"itself."**
   The idea reads: **gun animation needs to be more dynamic — the in-game movement of the gun
   itself.** No weapon named Kessler is implied; disregard that thread in I-005.
+
+## 2026-08-17
+
+- `[ ]` **I-007** — **A fully-instrumented 64-player test to learn from.** Owner request,
+  captured verbatim in intent: *"build a 64 player test where we log all of the data — and then
+  Fable can learn from that and make adjustments."*
+  *Scribe note — what makes this different from the L2 ladder that just passed.* The existing
+  c64 run answers **"does it survive?"** Its clients are `LoadProfile` metronomes: fixed-period
+  move / jet / ski / fire / weapon-switch cadences (`Assets/Scripts/Networking/Evidence/LoadProfile.cs`),
+  deliberately deterministic so the load is reproducible. Nothing in that run resembles play, and
+  the capture is scoped to liveness evidence — connects, exit codes, tick overruns, reject counts.
+  This request is the **other** question: **"what actually happens in a 64-player match, and what
+  should change because of it?"** That needs (a) behaviour closer to play than a metronome —
+  bots that ski, chase, fight, and cap — and (b) a capture wide enough to be *analysed*, not just
+  pass/failed. Candidate signals named by the scribe, not the owner, and not yet costed:
+  per-player bandwidth up/down, tick time distribution (not just overrun count), speeds actually
+  achieved off terrain, jetpack energy over time, weapon hit/miss and time-to-kill, death
+  locations and clustering, flag events, correction magnitudes and how often prediction is wrong.
+  *Explicitly a learning instrument, not a gate* — the deliverable is a dataset plus Fable's
+  reading of it and the tuning changes that follow, not a green verdict.
+  *Sequencing:* the owner did not tie this to launch. Treat it as parallel to / after L3 deploy
+  unless the owner says otherwise. Related: the `L2+ ceiling probe` task (c96/c128) is a
+  *scale* question and this is a *behaviour* question — same rig, different payload; worth
+  building once and running twice.
+
+## 2026-08-17 — Browser version? (owner)
+Owner asked if Tarsiege could run in a browser. Technically feasible (Unity WebGL/WebGPU +
+WebSocket transport lane) but three real costs: browsers forbid the fast networking the game uses
+(would fall back to a slower, stutter-prone channel — poison for a momentum shooter); the client
+is ~2 GB and browser games need ~300 MB (major content diet); performance headroom is thinner in
+WASM. Plausible as a post-launch "try it instantly in browser, download for the real thing"
+funnel or spectator mode. Not for launch.
+
+## 2026-08-17 — Broadside as aesthetic north star: VFX + bases (owner)
+Owner reviewed Broadside Pre-Alpha Testing 6 (frames + study at
+`Artifacts/reference/broadside-pat6/ANALYSIS.md`) and set two directives. (1) **VFX:** all
+weapon/grenade/explosion effects should be layered the Broadside way — 2-frame white core flash,
+electric blue-white filament shell, warm expanding shockwave disc oriented to the hit normal,
+slow neutral smoke, sparks + residual glow decal; jetpacks and vehicle thrusters get hot white
+core + blue-violet mantle + ribbon contrail and must look "quite impressive." Cool palette for
+energy, warm only for shockwave/impact. (2) **Bases:** adopt Broadside's base language — building-
+scale (100–300 m, 3+ levels), long playable interiors (8–15 m corridors skiable at speed), bases
+carved INTO terrain/cliffs, cantilevered flag platforms, dark grid interiors with team-color
+floors, light panel exteriors; adapt our base/architecture forges to emit these (or author new
+ones, whichever is easier). Water on maps is fine and cheap (flat plane + fog).
+
+## 2026-08-17 — Mountain-ring horizon + hard map boundary (owner)
+Two gaps: the 4096 m map has no enforced boundary, and the horizon shows a hard cutoff between
+our hills and skybox. Owner proposal: extend world to ~5000, hard boundary at ~4000, use the
+outer ~1000 m for layered mountain ranges (e.g. two ~500 m bands of increasing height) so the
+mid-map view always ends in big mountains — an illusion, FPS-cheap. Scribe note: cheapest
+faithful build is NOT growing the 179 MB TerrainData — keep the 4096 terrain, add a static
+low-poly mountain-ring mesh forge outside the play space (2 layered rings + fog blend, no
+colliders, LOD'd), plus a visible OOB boundary (Broadside-style translucent white grid wall) with
+a soft push-back/return-timer volume at the play edge. Growing the heightmap instead would
+retune every splat/scatter rule and bloat the asset for ground nobody walks on.
+
+## 2026-08-17 — Interior ski-glue: skiing as wall-walking (owner)
+When skiing INSIDE a base, glue the skier to the surface — skiing becomes a form of wall-walking.
+Pair with a hard rule that interiors have NO hard edges (large fillets everywhere, as Broadside
+does): with every corner rounded, glue + curvature gives 360° movement where "gravity becomes
+optional in a really cool way." Scribe notes: (a) this is a sim/integrator change — server-
+authoritative, both-sides C# — so it must be prototyped offline and any new replicated state
+rides the v14 ritual, never v13; (b) it interacts with the momentum prime directive positively
+(it *preserves* speed through interiors instead of dumping it on wall hits); (c) needs a
+grip-strength model (speed threshold to hold the surface, detach on jump/jet) and a camera-up
+policy for inverted travel. Prototype in the gauntlet/sandbox scene with bots before any
+protocol work.
+
+## 2026-08-17 — Boundary wall: ours, not Broadside's (owner)
+Clear energy-wall boundary approved, but differentiate the look from Broadside's plain white
+square grid — e.g. hexagonal cell pattern, faint scanline pulse, team-neutral cyan, brightening
+near approach. Soft push-back + "return to battlefield" timer rather than a hard kill.
