@@ -537,6 +537,13 @@ namespace Tarsiege.EditorBuild
             flare.secondaryFlareIntensity.Override(0.8f);
             flare.warpedFlareIntensity.Override(0.7f);
             flare.samples.Override(1);            // 1 sample: the ghost count is already enough
+            // Anamorphic streaks for the Broadside explosion core flash: only
+            // pixels far above the bloom threshold streak, so the effect lives
+            // and dies with the 0.07 s flash (and the brightest muzzle events).
+            flare.streaksIntensity.Override(0.3f);
+            flare.streaksLength.Override(0.6f);
+            flare.streaksOrientation.Override(0f);
+            flare.streaksThreshold.Override(0.9f);
 
             var balance = AddComponent<WhiteBalance>(profile);
             balance.temperature.Override(0f);

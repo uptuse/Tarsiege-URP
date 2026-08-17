@@ -53,15 +53,15 @@ namespace Tarsiege.EditorBuild
             new SizeClass { fx = "FX_Explosion_S", scale = 0.62f,
                 shockwave = VFX_SW + "Shockwaves/Particles/VFX_Shockwave_01_White_Small_500ms.prefab",
                 distortion = VFX_SW + "Shockwaves Distortion/Particles/VFX_Shockwave_01_Distortion_Small_500ms.prefab",
-                shockScale = 2f, decalSize = 2.2f },
+                shockScale = 3f, decalSize = 2.2f },
             new SizeClass { fx = "FX_Explosion_M", scale = 1f,
                 shockwave = VFX_SW + "Shockwaves/Particles/VFX_Shockwave_01_White_500ms.prefab",
                 distortion = VFX_SW + "Shockwaves Distortion/Particles/VFX_Shockwave_01_Distortion_500ms.prefab",
-                shockScale = 3.2f, decalSize = 3.6f },
+                shockScale = 5f, decalSize = 3.6f },
             new SizeClass { fx = "FX_Explosion_L", scale = 1.55f,
                 shockwave = VFX_SW + "Shockwaves/Particles/VFX_Shockwave_01_White_Big_500ms.prefab",
                 distortion = VFX_SW + "Shockwaves Distortion/Particles/VFX_Shockwave_01_Distortion_Big_500ms.prefab",
-                shockScale = 5f, decalSize = 5.5f },
+                shockScale = 7.5f, decalSize = 5.5f },
         };
 
         internal static void Run()
@@ -318,7 +318,7 @@ namespace Tarsiege.EditorBuild
             mat.SetColor("_BaseColor", Color.white);
             // Iter 1: 4 read as grey smoke at 12 m against the daylight exposure;
             // 9 puts the ropes into bloom range like the reference shell.
-            mat.SetFloat("_EmissionBoost", 9f);
+            mat.SetFloat("_EmissionBoost", 3.5f);
             return Forge.CreateAsset(mat, MatDir + "M_ExplosionFilament.mat");
         }
 

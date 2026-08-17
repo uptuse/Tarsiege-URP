@@ -30,7 +30,7 @@ Material:
     m_Ints: []
     m_Floats:
     - _DstBlend: 1
-    - _EmissionBoost: 4
+    - _EmissionBoost: 3.5
     - _ErodeSoftness: 0.12
     - _RimBiasHi: 1.35
     - _RimBiasLo: 0.55

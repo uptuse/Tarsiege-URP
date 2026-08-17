@@ -31,14 +31,14 @@ namespace Tarsiege
         // ----------------------------------------------------------------- palette
         // The owner's color knobs. RGB may exceed 1 (HDR) — the additive particle
         // shaders push these into bloom range.
-        static readonly Color FlashCore = new Color(1.6f, 1.7f, 1.9f);      // blue-white
-        static readonly Color FilamentHot = new Color(1.3f, 1.6f, 2.4f);    // electric blue
-        static readonly Color FilamentCool = new Color(0.55f, 0.8f, 1.6f);
-        static readonly Color TendrilColor = new Color(1.1f, 1.4f, 2.0f);
-        static readonly Color ShockwaveWarm = new Color(1.9f, 1.05f, 0.28f); // warm ring
+        static readonly Color FlashCore = new Color(2.6f, 2.8f, 3.3f);      // blue-white
+        static readonly Color FilamentHot = new Color(0.35f, 0.9f, 3.0f);    // electric blue
+        static readonly Color FilamentCool = new Color(0.15f, 0.45f, 2.2f);
+        static readonly Color TendrilColor = new Color(0.5f, 1.1f, 3.0f);
+        static readonly Color ShockwaveWarm = new Color(2.4f, 0.72f, 0.10f); // warm ring
         static readonly Color SparkHot = new Color(1f, 0.91f, 0.55f);
         static readonly Color SparkCool = new Color(1f, 0.31f, 0.04f);
-        static readonly Color SmokeLight = new Color(0.78f, 0.78f, 0.78f, 0.6f);  // neutral —
+        static readonly Color SmokeLight = new Color(0.78f, 0.78f, 0.78f, 0.8f);  // neutral —
         static readonly Color SmokeDark = new Color(0.5f, 0.5f, 0.52f, 0.5f);     // lit by scene
         const float DecalFadeSeconds = 1.5f;
 
@@ -175,7 +175,7 @@ namespace Tarsiege
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.startLifetime = new ParticleSystem.MinMaxCurve(0.05f, 0.09f);
             main.startSpeed = 0f;
-            main.startSize = new ParticleSystem.MinMaxCurve(2.6f * scale, 4.2f * scale);
+            main.startSize = new ParticleSystem.MinMaxCurve(4.5f * scale, 7f * scale);
             main.startRotation = new ParticleSystem.MinMaxCurve(-0.3f, 0.3f);
             main.startColor = FlashCore;
 
@@ -236,8 +236,8 @@ namespace Tarsiege
             main.loop = false;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.startLifetime = new ParticleSystem.MinMaxCurve(0.16f, 0.26f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(1.2f * scale, 3.5f * scale);
-            main.startSize = new ParticleSystem.MinMaxCurve(1.6f * scale, 2.6f * scale);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(2.5f * scale, 6f * scale);
+            main.startSize = new ParticleSystem.MinMaxCurve(3.2f * scale, 5.2f * scale);
             main.startRotation = new ParticleSystem.MinMaxCurve(-Mathf.PI, Mathf.PI);
             main.startColor = new ParticleSystem.MinMaxGradient(FilamentHot, FilamentCool);
 
@@ -249,14 +249,14 @@ namespace Tarsiege
                 // One big central ball...
                 new ParticleSystem.Burst(0f, (short)1),
                 // ...plus a shell of overlapping sprites.
-                new ParticleSystem.Burst(0.008f, (short)Mathf.RoundToInt(10f * scale),
-                    (short)Mathf.RoundToInt(16f * scale))
+                new ParticleSystem.Burst(0.008f, (short)Mathf.RoundToInt(7f * scale),
+                    (short)Mathf.RoundToInt(11f * scale))
             });
 
             var shape = ps.shape;
             shape.enabled = true;
             shape.shapeType = ParticleSystemShapeType.Sphere;
-            shape.radius = 0.4f * scale;
+            shape.radius = 0.9f * scale;
             shape.radiusThickness = 0.25f;
 
             // Swell fast then hang: the shell expands in the first third.
@@ -310,8 +310,8 @@ namespace Tarsiege
             main.loop = false;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.startLifetime = new ParticleSystem.MinMaxCurve(0.1f, 0.18f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(9f * scale, 20f * scale);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.2f * scale, 0.45f * scale);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(14f * scale, 30f * scale);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.35f * scale, 0.7f * scale);
             main.startColor = TendrilColor;
 
             var emission = ps.emission;
@@ -429,7 +429,7 @@ namespace Tarsiege
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.startLifetime = new ParticleSystem.MinMaxCurve(1.4f, 2.6f);
             main.startSpeed = new ParticleSystem.MinMaxCurve(0.7f * scale, 2.8f * scale);
-            main.startSize = new ParticleSystem.MinMaxCurve(1.15f * scale, 2.25f * scale);
+            main.startSize = new ParticleSystem.MinMaxCurve(1.6f * scale, 3f * scale);
             main.startRotation = new ParticleSystem.MinMaxCurve(-Mathf.PI, Mathf.PI);
             main.startColor = new ParticleSystem.MinMaxGradient(SmokeLight, SmokeDark);
             main.gravityModifier = -0.045f;

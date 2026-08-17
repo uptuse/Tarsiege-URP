@@ -64,6 +64,8 @@ namespace Tarsiege.EditorBuild
             EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
 
             CaptureAll(Path.Combine(outDir, "run"));
+            if (Environment.GetEnvironmentVariable("TARSIEGE_FX_VIDEO") == "1")
+                CaptureVideo(Path.Combine(outDir, "video"));
             if (doubleRun)
                 VerifyParticleDeterminism();
             Forge.Ok("FxGauntlet: captures at " + outDir +
@@ -195,6 +197,85 @@ namespace Tarsiege.EditorBuild
             UnityEngine.Object.DestroyImmediate(tex);
             rt.Release();
             UnityEngine.Object.DestroyImmediate(rt);
+        }
+
+        /// <summary>
+        /// Owner-review video frames: EVERY 1/60 s step for 1.67 s (100 frames)
+        /// per explosion at the 6 m and 12 m views, for
+        /// Tools/fx/render_video.sh to assemble into real-time + slow-mo clips.
+        /// Enabled by TARSIEGE_FX_VIDEO=1.
+        /// </summary>
+        static void CaptureVideo(string outDir)
+        {
+            Vector3 ground = new Vector3(1250f, 0f, 1350f);
+            var terrain = Terrain.activeTerrain;
+            if (terrain != null)
+                ground.y = terrain.SampleHeight(ground) + terrain.GetPosition().y;
+            ground.y += 6f;
+
+            var camGo = new GameObject("__FxGauntlet_VideoCam");
+            var cam = camGo.AddComponent<Camera>();
+            cam.enabled = false;
+            cam.fieldOfView = 70f;
+            cam.nearClipPlane = 0.1f;
+            cam.farClipPlane = 3000f;
+
+            try
+            {
+                foreach (var (fxName, scale) in Targets)
+                {
+                    var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(
+                        "Assets/Resources/Prefabs/FX/" + fxName + ".prefab");
+                    if (prefab == null) continue;
+
+                    foreach (float dist in new[] { 6f, 12f })
+                    {
+                        var inst = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+                        try
+                        {
+                            inst.transform.position = ground;
+                            inst.transform.rotation = Quaternion.LookRotation(Vector3.up);
+                            foreach (var audio in
+                                inst.GetComponentsInChildren<AudioSource>(true))
+                                audio.enabled = false;
+                            var controller =
+                                inst.GetComponent<Tarsiege.ExplosionVfxController>();
+                            if (controller != null) controller.Configure(scale);
+
+                            cam.transform.position = ground + new Vector3(0f, -4.5f, -dist);
+                            cam.transform.rotation = Quaternion.LookRotation(
+                                (ground - cam.transform.position).normalized, Vector3.up);
+
+                            string dir = Path.Combine(outDir,
+                                fxName + "_" + dist.ToString("F0") + "m");
+                            Directory.CreateDirectory(dir);
+
+                            var systems = inst.GetComponentsInChildren<ParticleSystem>(true);
+                            foreach (var ps in systems)
+                                ps.Simulate(0f, withChildren: false, restart: true,
+                                    fixedTimeStep: false);
+
+                            for (int frame = 0; frame < 100; frame++)
+                            {
+                                Capture(cam, Path.Combine(dir,
+                                    "f_" + frame.ToString("0000") + ".png"));
+                                foreach (var ps in systems)
+                                    ps.Simulate(Dt, withChildren: false,
+                                        restart: false, fixedTimeStep: false);
+                                if (controller != null) controller.Step(Dt);
+                            }
+                        }
+                        finally
+                        {
+                            UnityEngine.Object.DestroyImmediate(inst);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(camGo);
+            }
         }
 
         /// <summary>
