@@ -699,8 +699,9 @@ Tools/forge.sh ForgePrefabs ForgeNetworkPrefabContent --force
 
 # 2. governance gates (offline, fast; also run by .git/hooks/pre-commit)
 python3 Tools/content/tsv_lint.py
-python3 Tools/boundary/a2/registry.py
-python3 Tools/boundary/a2/feature_dod.py
+python3 Tools/evidence/registry.py
+python3 Tools/boundary/a2/feature_dod_validator.py
+python3 Tools/content/content_invariants.py   # shipped-content invariants (spawn markers, singletons, flags)
 
 # 3. boundary — all nine A2 rules must be 0; Roslyn ratchet must not regress vs the 144 baseline
 RG=Tools/session/rg-shim.sh Tools/check-simulation-boundary.sh      # exact form: gate-runbook skill

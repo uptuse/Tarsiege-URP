@@ -1,0 +1,48 @@
+# console-allowlist.tsv — benign console noise for the Playable State Gate.
+#
+# This is the OPPOSITE file to forbidden-log-lines.tsv. That one is a denylist of text
+# meaning "the game degraded". This one is an allowlist of text meaning "this looks
+# alarming in a headless player log and is not".
+#
+# FORMAT AND PHILOSOPHY ARE BORROWED DELIBERATELY from Tools/boundary/a2/evidence-baseline.tsv
+# (A2-008): same four columns, same "allowlist plus a count bound" idea, same fail-closed
+# direction — an error-class line matching no row fails, and a row matched more often than
+# max_count fails. It is a SEPARATE FILE only because evidence-baseline.tsv is deny-listed
+# (it may not be edited without the blessing ritual) and because it was calibrated off a
+# developer's Logs/Editor.log, which is a compile log and shares almost no vocabulary with
+# a shipped player's stdout log. The Playable State Gate reads BOTH: evidence-baseline.tsv
+# first when it is present and parseable, then this file. Neither one is a competing
+# format; this is the same format applied to the other kind of log.
+#
+# max_count accepts an integer, or `*` for lines whose repeat count is decided by the host
+# rather than by the build. ALSA and FMOD retry per audio-device-init attempt, and reflection
+# probes log once per probe in the scene — pinning those to a number produces a gate that
+# fails on a different CI machine for no defensible reason. Use `*` sparingly and only for
+# ENGINE noise; never for a line the Tarsiege codebase itself emits.
+#
+# Every line below was observed in Artifacts/d9-native-matrix/AA/ (first-client.log and
+# server.log) — the cell recorded as PASSING in that matrix, and independently re-verified
+# green by this gate via --analyze. That provenance is the argument for each row.
+#
+# Format: severity <TAB> max_count <TAB> pattern <TAB> note
+
+severity	max_count	pattern	note
+
+# --- headless audio. There is no sound card in batchmode; FMOD says so at length.
+error	*	ALSA lib 	no audio device under -batchmode -nographics. Engine-side, pre-managed-code.
+error	*	FMOD failed to initialize the output device	consequence of the above; FMOD then reports "initialized on nosound output".
+error	*	snd_(pcm_open_noupdate|config_expand|func_)	ALSA internal evaluation chatter, same root cause.
+error	*	cannot find card 	same.
+
+# --- headless graphics. -nographics selects the Null device; these follow from that.
+error	*	AsyncResourceUpload failed\.	NullGfxDevice has no upload path. Present in every passing headless run.
+error	*	HDR Render Texture not supported, disabling HDR on reflection probe	NullGfxDevice reports no HDR RT support; one line per reflection probe in the scene.
+warning	*	Forcing GfxDevice: Null	the -nographics contract, stated.
+
+# --- engine startup vocabulary that collides with the degradation sweep.
+warning	*	\[Physics::Module\] Initialized fallback backend\.	THE most important row here. PhysX is selected two lines later ("[Physics::Module] Selected backend. Name: PhysX"). Without this row the word "fallback" fires on every single run and the gate cries wolf until nobody reads it.
+warning	*	Thread 0x[0-9a-f]+ may have been prematurely finalized	Mono shutdown ordering during Application.Quit. Cosmetic, at process teardown.
+
+# --- dedicated-server scene stripping. The documented known-benign case.
+error	*	The referenced script .{0,80} is missing	DedicatedServerSceneStripper removes presentation components from the generated scene, so the server build's scene references a script the server does not ship. Known-benign and named in the task contract as such.
+warning	*	Shader .{0,80} (is not supported|shader is not supported on this GPU)	shader stripping for a server/headless subtarget.

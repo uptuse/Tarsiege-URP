@@ -1,0 +1,103 @@
+# forbidden-log-lines.tsv — the Playable State Gate's degradation denylist.
+#
+# WHY THIS FILE EXISTS
+# A player joined the live dedicated server and spawned at the world origin, 0 m/s,
+# outside the map. Every one of 1,277 unit tests passed. The build launched, connected,
+# spawned a player and exchanged 1,178 baselines and 2,346 corrections. It was simply
+# not PLAYABLE. The runtime had logged a warning and used a fallback position, and
+# nothing asserted the resulting game state was sane.
+#
+# This file is the general cure: a curated list of log text meaning "the game degraded
+# instead of failing". If a run prints one of these, the run is not playable evidence.
+#
+# THE DEFAULT IS FATAL.
+# A newly swept phrase is `fatal` until someone argues, IN THE why_it_matters COLUMN,
+# why the game is still playable when it prints. Downgrading a row to `warn` or `info`
+# is a decision with an owner's name on it, not a convenience. Adding a row is the ONLY
+# way this gate is meant to grow — do not add regexes to playable_gate.py.
+#
+# HOW TO ADD A ROW
+#   1. Find the Debug.LogWarning/LogError text in Assets/Scripts.
+#   2. Write a regex matching the STABLE part of the message (skip {interpolation}).
+#      Messages are often multi-line C# concatenations — match one line, not the whole
+#      sentence. Patterns are Python re, searched case-insensitively per log line.
+#   3. Severity: fatal (fails the gate) | warn (reported, does not fail) | info (counted).
+#   4. predicate_class routes the row: `placement` rows also decide the PLACEMENT SANITY
+#      predicate; `degradation` rows decide the NO SILENT DEGRADATION predicate.
+#   5. Owner: who to ask when it fires. Expiry-style governance lives in the owner's
+#      hands; this file is append-friendly and hand-reviewed, not machine-ratcheted.
+#   6. Run `python3 Tools/qa/playable_gate.py --self-test` — it validates this file's
+#      shape and compiles every pattern, so a malformed row fails loudly instead of
+#      silently disabling the check that needed it.
+#
+# NOT EVERY WARNING IS FATAL. Benign engine noise (`[Physics::Module] Initialized
+# fallback backend.`, ALSA/FMOD headless audio failure) is NOT listed here — it is
+# allowlisted in console-allowlist.tsv, which is a different file with a different job.
+#
+# Format: pattern <TAB> severity <TAB> predicate_class <TAB> why_it_matters <TAB> owner
+
+pattern	severity	predicate_class	why_it_matters	owner
+
+# --- placement: the exact family that shipped the launch blocker.
+No .{0,24}spawn points in the scene	fatal	placement	RespawnManager.cs:83. The team has no spawn markers, so the player is placed at SpawnAllocator.FallbackPosition (0,2,0) — world origin, outside the playable area, unplayable. THIS IS THE BUG THIS GATE EXISTS FOR.	gameplay
+spawning at the fallback position	fatal	placement	Tail of the same RespawnManager message. Matched separately because the C# message is a three-part concatenation and either half can be the line that survives log wrapping.	gameplay
+Fallback spawn for 	fatal	placement	OfflineBotDirector.cs:574. The whole bot roster can pile onto the origin and the match still reports healthy.	gameplay
+No .{0,24}FlagStand; cannot add spawn markers	fatal	placement	OfflineBotDirector.cs:427. Log-once per team: a missing flag stand yields a permanently empty roster for that team and prints exactly one line, ever.	gameplay
+Missing player prefab at Resources/	fatal	placement	RespawnManager.cs:77. Spawn() returns with no avatar and no error state reaches the player.	gameplay
+
+# --- degradation: authority and simulation binding. The player looks spawned and is not simulated.
+the simulation session is NOT bound	fatal	degradation	SandboxSimulationSessionInstaller.cs:231. The authoritative sim is never bound and the build silently runs an entirely different offline stepping path. The loudest degradation in the codebase.	networking
+No bound canonical simulation host	fatal	degradation	NetworkPlayerOwnership.cs:352. Disables the motor and continues — the player is spawned and visible but CANNOT MOVE. This is the frozen-player symptom.	networking
+production simulation host remains stopped	fatal	degradation	SimulationHostBootstrap.cs:245. Start() disables the component instead of throwing; the authoritative sim never runs.	simulation
+Offline adoption REFUSED	fatal	degradation	SimulationHostBootstrap.cs:1575. An avatar exists in the world but is invisible to the simulation. The message itself says "never routine" — and ships at Warning severity.	simulation
+is network-relevant but has stableContentId=0	fatal	degradation	NetworkEntityPolicyAuthoring.cs:41. A replicated entity with no stable id; replication and relevancy degrade silently.	networking
+
+# --- degradation: launch configuration silently replaced by defaults.
+launch argument ignored:	fatal	degradation	NetworkSessionController.cs:152. A CLI flag was dropped and a default substituted — the process can be running on the wrong address, port or role while looking healthy.	networking
+missing value; using default	fatal	degradation	LaunchArgs.cs:568. -role falls to 'none', -address and -port to their defaults. The run under test is not the run that was requested.	networking
+invalid value .{0,64}; using default	fatal	degradation	LaunchArgs.cs:571. A typo'd port or address is not fatal today — the process runs on the default instead.	networking
+had no usable value; using	fatal	degradation	DiscoveryLaunchArgs.cs:179. Discovery/registry identity flags fall back to hardcoded values.	networking
+forces role Server; ignoring	warn	degradation	NetworkSessionController.cs:183. UNITY_SERVER overriding a requested role is correct and expected in a dedicated-server build; it is listed so it stays visible, not because it blocks. Downgraded deliberately. — owner reviewed	networking
+
+# --- degradation: content that makes a match unplayable rather than merely uglier.
+Cannot restore scene vehicle: missing prefab	fatal	degradation	MatchWorldReset.cs:308. Round restart quietly loses scene vehicles; the loss is counted into a tally rather than aborting the reset.	gameplay
+no child matched any stage partName	fatal	degradation	StructureShatter.cs:190. Destructible structures become permanently indestructible; the damage model is silently inert.	gameplay
+Missing vehicle prefab	fatal	degradation	VehicleStation.cs:231. The purchase is consumed at the station and nothing spawns.	gameplay
+Missing projectile prefab	fatal	degradation	ProjectileWeaponDef.cs:68. The gun fires, consumes ammo, and produces no projectile. A gameplay-correctness bug logged at Warning.	weapons
+Missing deployable prefab	fatal	degradation	DeployableWeaponDef.cs:128 / PackController.cs:589. Mines and turrets silently never appear.	weapons
+Missing .{0,24}weapon def	fatal	degradation	WeaponController.cs:572/592. Core throwables (HandGrenade, Mine) silently unavailable to every player.	weapons
+Canonical visual missing at Resources/	fatal	degradation	BESViewmodelWatcher.cs:78. The first-person weapon model is absent — the player sees empty hands.	weapons
+
+# --- degradation: server exists but nobody can reach or find it.
+will NOT advertise	fatal	degradation	ServerHeartbeat.cs:58. The dedicated server boots healthy and is invisible in the server list. The classic "nobody can find my server" failure.	networking
+Not advertising:	fatal	degradation	ServerHeartbeat.cs:79. Registry config validation failed and degraded to "silently unlisted".	networking
+retrying every .{0,8}s without logging again	fatal	degradation	ServerHeartbeat.cs:184. Explicitly log-once: a permanently broken registry connection prints exactly one line for the entire server lifetime.	networking
+initial connection failed; retrying	warn	degradation	NetworkSessionController.cs:852. One transparent retry of a cold connect is normal on a fresh transport endpoint; a run that still reaches Connected is playable. Downgraded deliberately — if it appears together with a connect failure, predicate connected_and_spawned is the one that fails. — owner reviewed	networking
+
+# --- degradation: evidence integrity. A run that cannot record is not evidence.
+Cannot attest runtime candidate	fatal	degradation	NetworkTraceRecorder.cs:463. Fail-closed by design (Application.Quit(3)). Known to fire on EVERY macOS player run: RuntimeCandidateAttestation.ResolveLaunchExecutable has no macOS-viable branch — argv[0] is not a file, Application.dataPath does not end in _Data on macOS, and /proc/self/exe does not exist.	networking
+Failed to write '	fatal	degradation	NetworkTraceRecorder.cs:356. A soak "passes" with no trace artifact to show for it.	networking
+Cannot open '	fatal	degradation	NetworkTraceRecorder.cs:407. Same: no trace, no evidence.	networking
+Evidence run requested but no NetworkSessionController	fatal	degradation	NetworkTraceRecorder.cs:67.	networking
+
+# --- degradation: render features silently dropped in a build that works in the editor.
+shader .{0,48} not found	fatal	degradation	UrpShaders.cs:39 and the URP feature files. Shader stripping degrades to missing visuals at runtime only — the editor looks correct and the build does not.	rendering
+goggles disabled	fatal	degradation	TarsiegeNightVisionFeature.cs:84. A gameplay-affecting feature silently disabled in shipped builds.	rendering
+pass disabled. Check the shader compiled	fatal	degradation	TarsiegeAtmosphereFeature.cs:169.	rendering
+has no pipelineAsset	fatal	degradation	VisualQualityProfile.cs:94. Quality tiers become no-ops; perf targets are missed with no failure anywhere.	rendering
+unrecognised -tier	fatal	degradation	VisualQualityController.cs:74. A CLI quality pin is silently ignored, so a perf measurement measures the wrong tier.	rendering
+No global Volume found	warn	degradation	TuningScreen.cs:304. Post-process sliders are inert. Cannot occur headless (no UI) and does not affect a match's playability. Downgraded deliberately. — owner reviewed	rendering
+
+# --- degradation: netcode registration. Known, tracked debt.
+is missing a NetworkObject component	warn	degradation	Netcode drops the prefab from registration. Vehicle_R35 and Vehicle_Sparrow are KNOWN tracked debt, documented in Tools/boundary/a2/config.tsv beside network_object_script_guid, and they appear in the passing D-9 native matrix runs. Downgraded on that written record ONLY; a THIRD prefab name appearing here is a new bug — check the name in the evidence line before dismissing it. — owner reviewed	networking
+
+# --- degradation: persistence. Player-visible data loss, not match-breaking.
+\[SettingsStore\] (Save|Load) failed	warn	degradation	Settings silently reset to defaults. Annoying, not unplayable: the match itself still runs correctly. — owner reviewed	gameplay
+\[ProfileStore\] (Save|Load) failed	warn	degradation	Profile and progression silently reset. Player-data annoyance, not a broken match. — owner reviewed	gameplay
+\[LoadoutStore\] (Save|Load) failed	warn	degradation	Loadouts revert to defaults. The player can re-pick in-game; the match is still playable. — owner reviewed	gameplay
+\[ServerBookmarkStore\] (Save|Load) failed	warn	degradation	The player's saved servers vanish. Menu-only; a session already connected is unaffected. — owner reviewed	gameplay
+
+# --- degradation: gameplay refusals that feel like desync to the player.
+Projectile refused:	warn	degradation	Shots dropped at an anti-abuse cap; the player experiences it as lag. Expected under deliberate stress load, so not fatal by default — raise it to fatal for a quiet single-client run if you want it to bite. — owner reviewed	gameplay
+shot refused, 	warn	degradation	Base defenses stop shooting once MaxLiveShots rounds are live. A designed cap, reached legitimately under load. — owner reviewed	gameplay
+bomb request ignored	warn	degradation	One vehicle seat lacks a bombDef and drops the input. Single-weapon gap, not a broken match. — owner reviewed	gameplay
