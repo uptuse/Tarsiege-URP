@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tarsiege Mission Control</title>
+<style>
+  :root{
+    /* Dark slate base. One hot accent (plasma cyan), one alarm accent (burn
+       orange). Status colours are deliberately restrained so that when
+       something IS wrong, it is the only saturated thing on the screen. */
+    --bg:#090D12;  --bg-2:#0C1219;  --panel:#101823;  --panel-2:#141E2A;
+    --line:#1C2937; --line-2:#243447;
+    --text:#E9F1F7; --muted:#8A9AAB; --faint:#5B6B7B;
+    --accent:#38E1FF; --accent-deep:#0E6F86;
+    --hot:#FF6A2B;   --hot-deep:#7A2C0E;
+    --ok:#35D6A0;    --warn:#FFC24B; --bad:#FF5C5C; --unknown:#6B7C8D;
+    --shadow:0 18px 44px rgba(0,0,0,.55);
+    --font:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",Roboto,
+           Helvetica,Arial,sans-serif;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--bg); color:var(--text); font-family:var(--font);
+    -webkit-font-smoothing:antialiased; min-height:100vh;
+    font-size:16px; line-height:1.45;
+  }
+  /* Backdrop: a slope. Two angled gradient washes + a faint ridge field. */
+  body::before{
+    content:""; position:fixed; inset:0; pointer-events:none; z-index:0;
+    background:
+      radial-gradient(1100px 520px at 78% -8%, rgba(56,225,255,.10), transparent 62%),
+      radial-gradient(900px 480px at 6% 104%, rgba(255,106,43,.07), transparent 60%),
+      linear-gradient(168deg,#0B1119 0%, #090D12 46%, #070A0E 100%);
+  }
+  body::after{
+    content:""; position:fixed; inset:0; pointer-events:none; z-index:0;
+    opacity:.045;
+    background:repeating-linear-gradient(114deg,
+      transparent 0 38px, rgba(255,255,255,.9) 38px 39px);
+    mask-image:linear-gradient(to bottom, black, transparent 70%);
+    -webkit-mask-image:linear-gradient(to bottom, black, transparent 70%);
+  }
+  .wrap{position:relative; z-index:1; max-width:1220px; margin:0 auto;
+        padding:26px 26px 80px}
+
+  /* ---------- masthead ---------- */
+  header{display:flex; align-items:flex-start; gap:16px; flex-wrap:wrap;
+         padding-bottom:20px; border-bottom:1px solid var(--line)}
+  .brand{display:flex; align-items:center; gap:13px}
+  .brand svg{display:block}
+  .brand .sub{
+    font-size:10.5px; letter-spacing:.30em; text-transform:uppercase;
+    color:var(--faint); margin-top:5px; font-weight:600;
+  }
+  .spacer{flex:1 1 auto}
+  .live{display:flex; align-items:center; gap:9px; font-size:11.5px;
+        letter-spacing:.16em; text-transform:uppercase; color:var(--muted);
+        padding-top:8px}
+  .pulse{width:7px; height:7px; border-radius:50%; background:var(--ok);
+         box-shadow:0 0 0 0 rgba(53,214,160,.55); animation:pulse 2.6s infinite}
+  .pulse.off{background:var(--bad); animation:none}
+  @keyframes pulse{
+    0%{box-shadow:0 0 0 0 rgba(53,214,160,.5)}
+    70%{box-shadow:0 0 0 9px rgba(53,214,160,0)}
+    100%{box-shadow:0 0 0 0 rgba(53,214,160,0)}
+  }
+  button.refresh{
+    background:transparent; border:1px solid var(--line-2); color:var(--muted);
+    font:inherit; font-size:11.5px; letter-spacing:.14em; text-transform:uppercase;
+    padding:7px 13px; border-radius:2px; cursor:pointer; transition:.16s;
+  }
+  button.refresh:hover{border-color:var(--accent); color:var(--accent)}
+
+  /* ---------- hero ---------- */
+  .hero{padding:34px 0 30px; display:flex; gap:18px; align-items:flex-start}
+  .hero .bar{width:3px; align-self:stretch; border-radius:2px;
+             background:var(--ok); flex:0 0 auto; margin-top:6px}
+  .hero h1{
+    margin:0; font-size:clamp(26px,3.6vw,42px); line-height:1.12;
+    letter-spacing:-.022em; font-weight:700; max-width:22ch;
+  }
+  .hero p{margin:10px 0 0; color:var(--muted); font-size:16px; max-width:62ch}
+  .hero .stamp{margin-top:14px; font-size:11px; letter-spacing:.14em;
+               text-transform:uppercase; color:var(--faint)}
+
+  /* ---------- banner ---------- */
+  .banner{
+    display:none; margin:0 0 22px; padding:15px 18px; border-radius:3px;
+    background:rgba(255,92,92,.09); border:1px solid rgba(255,92,92,.32);
+    color:#FFD3D3; font-size:14.5px;
+  }
+  .banner.show{display:block}
+  .banner b{color:#fff}
+
+  /* ---------- grid ---------- */
+  .grid{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px}
+  @media (max-width:880px){ .grid{grid-template-columns:1fr} }
+  .card{
+    grid-column:span 1; position:relative; overflow:hidden;
+    background:linear-gradient(180deg,var(--panel-2),var(--panel));
+    border:1px solid var(--line); border-radius:4px; padding:22px 22px 18px;
+    box-shadow:var(--shadow);
+  }
+  .card.wide{grid-column:1 / -1}
+  /* the state stripe — the only place raw colour is allowed to shout */
+  .card::before{
+    content:""; position:absolute; left:0; top:0; bottom:0; width:3px;
+    background:var(--stripe,var(--unknown));
+  }
+  .card[data-state="ok"]{--stripe:var(--ok)}
+  .card[data-state="attention"]{--stripe:var(--warn)}
+  .card[data-state="bad"]{--stripe:var(--bad)}
+  .card[data-state="idle"]{--stripe:var(--faint)}
+  .card[data-state="unknown"]{--stripe:var(--unknown)}
+  .card.priority{
+    border-color:rgba(255,106,43,.42);
+    background:linear-gradient(180deg,#1B1410,#12161D 62%);
+  }
+  .card.priority::before{background:var(--hot)}
+  .card.priority::after{
+    content:""; position:absolute; right:-70px; top:-70px; width:200px;
+    height:200px; border-radius:50%;
+    background:radial-gradient(circle,rgba(255,106,43,.16),transparent 68%);
+  }
+  .card-head{display:flex; align-items:center; gap:10px; margin-bottom:14px}
+  .eyebrow{font-size:10.5px; letter-spacing:.24em; text-transform:uppercase;
+           color:var(--faint); font-weight:700}
+  .card.priority .eyebrow{color:var(--hot)}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--stripe,var(--unknown))}
+  h2.headline{
+    margin:0; font-size:clamp(19px,2vw,24px); line-height:1.25;
+    letter-spacing:-.012em; font-weight:650; max-width:30ch;
+  }
+  .card.wide h2.headline{max-width:40ch}
+  p.sub{margin:9px 0 0; color:var(--muted); font-size:14.5px; max-width:64ch}
+
+  .metrics{display:flex; gap:26px; flex-wrap:wrap; margin:18px 0 2px}
+  .metric .v{font-size:26px; font-weight:700; letter-spacing:-.02em;
+             font-variant-numeric:tabular-nums; line-height:1.1}
+  .metric .k{font-size:10px; letter-spacing:.18em; text-transform:uppercase;
+             color:var(--faint); margin-top:3px; font-weight:600}
+
+  .rec{
+    margin-top:18px; padding:13px 15px 13px 14px; border-radius:3px;
+    background:rgba(56,225,255,.045); border-left:2px solid var(--accent-deep);
+    font-size:14.5px; color:#CFE3EC;
+  }
+  .rec .k{display:block; font-size:9.5px; letter-spacing:.24em; font-weight:700;
+          text-transform:uppercase; color:var(--accent); margin-bottom:5px}
+  .card.priority .rec{background:rgba(255,106,43,.07);
+                      border-left-color:var(--hot); color:#FFDCC9}
+  .card.priority .rec .k{color:var(--hot)}
+
+  /* checklist / meter */
+  .meter{display:flex; gap:4px; margin:18px 0 14px}
+  .meter i{flex:1 1 0; height:5px; border-radius:1px; background:var(--line-2)}
+  .meter i.on{background:var(--accent); box-shadow:0 0 10px rgba(56,225,255,.35)}
+  ul.checks{list-style:none; margin:6px 0 0; padding:0}
+  ul.checks li{display:flex; gap:11px; align-items:flex-start; padding:7px 0;
+               font-size:14.5px; border-top:1px solid rgba(255,255,255,.035)}
+  ul.checks li:first-child{border-top:0}
+  ul.checks .box{flex:0 0 auto; width:15px; height:15px; border-radius:2px;
+                 margin-top:2px; border:1.5px solid var(--line-2);
+                 display:flex; align-items:center; justify-content:center;
+                 font-size:10px; color:var(--bg); font-weight:900}
+  ul.checks li.done .box{background:var(--ok); border-color:var(--ok)}
+  ul.checks li.done{color:var(--muted)}
+  ul.checks li.next .box{border-color:var(--accent)}
+  ul.checks li.next{color:var(--text)}
+  ul.checks .tag{margin-left:auto; font-size:9.5px; letter-spacing:.2em;
+                 text-transform:uppercase; color:var(--accent); font-weight:700;
+                 white-space:nowrap; padding-top:3px}
+
+  /* lists in Claude's Desk */
+  .lists{display:grid; grid-template-columns:1fr 1fr; gap:22px; margin-top:18px}
+  @media (max-width:700px){ .lists{grid-template-columns:1fr} }
+  .lists h3{margin:0 0 9px; font-size:10px; letter-spacing:.22em; font-weight:700;
+            text-transform:uppercase; color:var(--faint)}
+  .lists ul{list-style:none; margin:0; padding:0}
+  .lists li{padding:6px 0 6px 15px; position:relative; font-size:14.5px;
+            color:#D3DEE7}
+  .lists li::before{content:""; position:absolute; left:0; top:14px; width:6px;
+                    height:1.5px; background:var(--accent); opacity:.75}
+  .lists .done li::before{background:var(--ok); opacity:.6}
+  .lists li span{display:block; color:var(--faint); font-size:13px; margin-top:1px}
+
+  /* waiting-on-you items */
+  .items{margin-top:18px; display:grid; gap:12px}
+  .item{padding:15px 16px; border-radius:3px; background:rgba(0,0,0,.24);
+        border:1px solid rgba(255,106,43,.20)}
+  .item .t{font-size:16.5px; font-weight:650; letter-spacing:-.005em}
+  .item .why{margin-top:7px; color:var(--muted); font-size:14px}
+  .item .how{margin-top:10px; font-size:14px; color:#FFD9C6;
+             padding-left:13px; border-left:2px solid var(--hot-deep)}
+  .item .how b{display:block; font-size:9.5px; letter-spacing:.22em; font-weight:700;
+               text-transform:uppercase; color:var(--hot); margin-bottom:4px}
+  .urg{float:right; font-size:9.5px; letter-spacing:.2em; text-transform:uppercase;
+       color:var(--hot); font-weight:700; padding-top:5px}
+
+  .invite{margin-top:16px; font-size:13.5px; color:var(--muted)}
+  .invite code{font-family:var(--mono); font-size:13.5px; color:var(--accent);
+               background:rgba(56,225,255,.07); padding:3px 8px; border-radius:2px}
+
+  /* details */
+  details{margin-top:16px; border-top:1px solid var(--line); padding-top:11px}
+  summary{cursor:pointer; font-size:10.5px; letter-spacing:.18em; font-weight:700;
+          text-transform:uppercase; color:var(--faint); list-style:none;
+          transition:.15s}
+  summary::-webkit-details-marker{display:none}
+  summary::before{content:"+ "; color:var(--accent)}
+  details[open] summary::before{content:"– "}
+  summary:hover{color:var(--accent)}
+  .kv{margin-top:12px; display:grid; grid-template-columns:auto 1fr; gap:5px 16px;
+      font-size:12.5px; font-family:var(--mono); color:var(--muted)}
+  .kv b{font-weight:400; color:var(--faint); white-space:nowrap}
+  .kv span{color:#B9C7D3; word-break:break-word}
+
+  /* footer strip */
+  footer{margin-top:26px; padding-top:16px; border-top:1px solid var(--line);
+         display:flex; gap:26px; flex-wrap:wrap; font-size:11.5px;
+         color:var(--faint); letter-spacing:.05em}
+  footer b{color:var(--muted); font-weight:600}
+  .fade{animation:fade .34s ease}
+  @keyframes fade{from{opacity:0; transform:translateY(5px)}to{opacity:1;transform:none}}
+  @media (prefers-reduced-motion:reduce){
+    .fade,.pulse{animation:none}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="brand">
+      <!-- Mark: a ridge line falling left-to-right with a rider cresting it and
+           a contrail streaking back — the shape of a ski descent. -->
+      <svg width="38" height="36" viewBox="0 0 34 32" aria-hidden="true">
+        <defs>
+          <linearGradient id="mass" x1="0" y1="1" x2="1" y2="0">
+            <stop offset="0" stop-color="#38E1FF" stop-opacity=".00"/>
+            <stop offset="1" stop-color="#38E1FF" stop-opacity=".55"/>
+          </linearGradient>
+        </defs>
+        <path d="M1 29 L11 13 L17 20 L27 4 L33 29 Z" fill="url(#mass)" opacity=".30"/>
+        <path d="M1 29 L11 13 L17 20 L27 4" fill="none" stroke="#38E1FF"
+              stroke-width="2.3" stroke-linejoin="miter" stroke-linecap="square"/>
+        <path d="M31 2 L24.5 5.5" stroke="#FF6A2B" stroke-width="1.6" opacity=".75"/>
+        <path d="M33 6 L27.5 8.5" stroke="#FF6A2B" stroke-width="1.3" opacity=".40"/>
+        <circle cx="27" cy="4" r="2.6" fill="#FF6A2B"/>
+      </svg>
+      <div>
+        <!-- Wordmark: heavy, tight, sheared 9deg into the direction of travel,
+             underscored by a contrail that tapers as it trails off. -->
+        <svg width="212" height="26" viewBox="0 0 212 26" aria-label="Tarsiege">
+          <defs>
+            <linearGradient id="trail" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0" stop-color="#38E1FF" stop-opacity="0"/>
+              <stop offset=".55" stop-color="#38E1FF" stop-opacity=".85"/>
+              <stop offset="1" stop-color="#38E1FF" stop-opacity=".15"/>
+            </linearGradient>
+          </defs>
+          <g transform="skewX(-9)">
+            <text x="8" y="17" fill="#E9F1F7" font-size="18.5" font-weight="800"
+                  letter-spacing="3.4"
+                  font-family="-apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI',Helvetica,Arial,sans-serif">
+              TARSIEGE
+            </text>
+            <rect x="6" y="22" width="186" height="2" fill="url(#trail)"/>
+            <rect x="0" y="22" width="4" height="2" fill="#38E1FF" opacity=".25"/>
+          </g>
+        </svg>
+        <div class="sub">Mission Control</div>
+      </div>
+    </div>
+    <div class="spacer"></div>
+    <div class="live">
+      <span class="pulse" id="pulse"></span>
+      <span id="livetext">Live</span>
+      <button class="refresh" id="refresh">Refresh</button>
+    </div>
+  </header>
+
+  <div class="banner" id="banner"></div>
+
+  <section class="hero">
+    <div class="bar" id="herobar"></div>
+    <div>
+      <h1 id="heroline">Checking on everything…</h1>
+      <p id="herosub"></p>
+      <div class="stamp" id="herostamp"></div>
+    </div>
+  </section>
+
+  <div class="grid" id="grid"></div>
+
+  <footer id="footer"></footer>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var POLL_MS = 15000;
+  var grid = document.getElementById("grid");
+  var banner = document.getElementById("banner");
+  var lastSignature = null;
+
+  function el(tag, cls, text){
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = text;
+    return n;
+  }
+  function stateColor(s){
+    return { ok:"var(--ok)", attention:"var(--warn)", bad:"var(--bad)",
+             idle:"var(--faint)", unknown:"var(--unknown)" }[s] || "var(--unknown)";
+  }
+
+  function metricsRow(tile){
+    if (!tile.metrics || !tile.metrics.length) return null;
+    var row = el("div","metrics");
+    tile.metrics.forEach(function(m){
+      var box = el("div","metric");
+      box.appendChild(el("div","v", m.value));
+      box.appendChild(el("div","k", m.label));
+      row.appendChild(box);
+    });
+    return row;
+  }
+
+  function recBlock(tile){
+    if (!tile.recommendation) return null;
+    var rec = el("div","rec");
+    rec.appendChild(el("span","k", tile.state === "ok" ? "What this means"
+                                                       : "What to do"));
+    rec.appendChild(document.createTextNode(tile.recommendation));
+    return rec;
+  }
+
+  function detailsBlock(tile){
+    if (!tile.details || !tile.details.length) return null;
+    var d = el("details");
+    d.appendChild(el("summary","","The technical bits"));
+    var kv = el("div","kv");
+    tile.details.forEach(function(pair){
+      kv.appendChild(el("b","", pair[0]));
+      kv.appendChild(el("span","", pair[1]));
+    });
+    d.appendChild(kv);
+    return d;
+  }
+
+  function renderWaiting(tile, card){
+    var items = tile.items || [];
+    if (!items.length) return;
+    var wrap = el("div","items");
+    items.forEach(function(it){
+      var box = el("div","item");
+      if (it.urgency && it.urgency.toLowerCase() === "now")
+        box.appendChild(el("div","urg","Today"));
+      box.appendChild(el("div","t", it.item));
+      if (it.why_it_matters) box.appendChild(el("div","why", it.why_it_matters));
+      if (it.how_to_do_it){
+        var how = el("div","how");
+        how.appendChild(el("b","","How"));
+        how.appendChild(document.createTextNode(it.how_to_do_it));
+        box.appendChild(how);
+      }
+      wrap.appendChild(box);
+    });
+    card.appendChild(wrap);
+  }
+
+  function renderReadiness(tile, card){
+    var checks = tile.checks || [];
+    if (!checks.length) return;
+    var meter = el("div","meter");
+    checks.forEach(function(c){
+      var seg = el("i"); if (c.done) seg.className = "on"; meter.appendChild(seg);
+    });
+    card.appendChild(meter);
+    var list = el("ul","checks");
+    var flagged = false;
+    checks.forEach(function(c){
+      var li = el("li");
+      var isNext = !c.done && !flagged;
+      if (c.done) li.className = "done";
+      else if (isNext){ li.className = "next"; flagged = true; }
+      var box = el("div","box", c.done ? "✓" : "");
+      li.appendChild(box);
+      li.appendChild(el("div","", c.label));
+      if (isNext) li.appendChild(el("div","tag","Next up"));
+      list.appendChild(li);
+    });
+    card.appendChild(list);
+  }
+
+  function renderDesk(tile, card){
+    var lists = el("div","lists");
+    var a = el("div"); a.appendChild(el("h3","","Working on now"));
+    var ul = el("ul");
+    (tile.working||[]).forEach(function(w){
+      var li = el("li","", w.text);
+      if (w.detail) li.appendChild(el("span","", w.detail));
+      ul.appendChild(li);
+    });
+    if (!(tile.working||[]).length) ul.appendChild(el("li","","Nothing recorded."));
+    a.appendChild(ul); lists.appendChild(a);
+
+    var b = el("div"); b.appendChild(el("h3","","Recently finished"));
+    var ul2 = el("ul","done");
+    (tile.done||[]).forEach(function(w){
+      var li = el("li","", w.text);
+      if (w.detail) li.appendChild(el("span","", w.detail));
+      ul2.appendChild(li);
+    });
+    if (!(tile.done||[]).length) ul2.appendChild(el("li","","Nothing recorded."));
+    b.appendChild(ul2); lists.appendChild(b);
+    card.appendChild(lists);
+  }
+
+  function renderTile(tile){
+    var card = el("div","card fade");
+    card.setAttribute("data-state", tile.state || "unknown");
+    if (tile.id === "waiting" && (tile.items||[]).length) {
+      card.className += " wide priority";
+    }
+    if (tile.id === "desk" || tile.id === "readiness") card.className += " wide";
+
+    var head = el("div","card-head");
+    head.appendChild(el("span","dot"));
+    head.appendChild(el("div","eyebrow", tile.title));
+    card.appendChild(head);
+
+    card.appendChild(el("h2","headline", tile.headline));
+    if (tile.sub) card.appendChild(el("p","sub", tile.sub));
+
+    if (tile.id === "waiting") renderWaiting(tile, card);
+    if (tile.id === "readiness") renderReadiness(tile, card);
+    if (tile.id === "desk") renderDesk(tile, card);
+
+    var m = metricsRow(tile); if (m) card.appendChild(m);
+
+    if (tile.id === "server" && tile.invite){
+      var inv = el("div","invite");
+      inv.appendChild(document.createTextNode("Friends connect to "));
+      inv.appendChild(el("code","", tile.invite));
+      card.appendChild(inv);
+    }
+
+    var r = recBlock(tile); if (r) card.appendChild(r);
+    var d = detailsBlock(tile); if (d) card.appendChild(d);
+    return card;
+  }
+
+  function renderFooter(w){
+    var f = document.getElementById("footer");
+    f.textContent = "";
+    if (!w) return;
+    var bits = [
+      ["Workbench", w.branch + (w.sha ? " · " + w.sha : "")],
+      ["Unity editor", w.editor_open ? "open" : "closed"],
+      ["Last build step", (w.last_step || "none") +
+        (w.last_step_verdict ? " · " + w.last_step_verdict : "")],
+      ["Unsaved files", (w.dirty_files === null || w.dirty_files === undefined)
+        ? "unknown" : String(w.dirty_files)]
+    ];
+    bits.forEach(function(pair){
+      var s = el("span");
+      s.appendChild(el("b","", pair[0] + ": "));
+      s.appendChild(document.createTextNode(pair[1]));
+      f.appendChild(s);
+    });
+  }
+
+  function render(data){
+    var sig = JSON.stringify(data.tiles) + data.headline + data.subhead;
+    if (sig === lastSignature) { stamp(data); return; }
+    lastSignature = sig;
+
+    document.getElementById("heroline").textContent =
+      data.headline || "Nothing to report.";
+    document.getElementById("herosub").textContent = data.subhead || "";
+    document.getElementById("herobar").style.background =
+      stateColor(data.verdict === "attention" ? "attention" : data.verdict);
+    stamp(data);
+
+    grid.textContent = "";
+    (data.tiles || []).forEach(function(t){
+      if (!t.hidden) grid.appendChild(renderTile(t));
+    });
+    renderFooter(data.workshop);
+  }
+
+  function stamp(data){
+    var t = new Date((data.generated_at || Date.now()/1000) * 1000);
+    document.getElementById("herostamp").textContent =
+      "Checked at " + t.toLocaleTimeString() + " · updates by itself every 15 seconds";
+  }
+
+  function offline(err){
+    banner.className = "banner show";
+    banner.textContent = "";
+    banner.appendChild(el("b","","This page lost contact with its helper program. "));
+    banner.appendChild(document.createTextNode(
+      "Nothing is wrong with your game — the little program that gathers these " +
+      "answers has stopped. Double-click “Tarsiege Mission Control” again " +
+      "to restart it. (" + err + ")"));
+    document.getElementById("pulse").className = "pulse off";
+    document.getElementById("livetext").textContent = "No contact";
+  }
+
+  function online(){
+    banner.className = "banner";
+    document.getElementById("pulse").className = "pulse";
+    document.getElementById("livetext").textContent = "Live";
+  }
+
+  function poll(force){
+    fetch("/api/status" + (force ? "?fresh=1" : ""), {cache:"no-store"})
+      .then(function(r){ if (!r.ok) throw new Error("status " + r.status);
+                         return r.json(); })
+      .then(function(d){ online(); render(d); })
+      .catch(function(e){ offline(e.message || String(e)); });
+  }
+
+  document.getElementById("refresh").addEventListener("click", function(){
+    document.getElementById("livetext").textContent = "Checking…";
+    poll(true);
+  });
+
+  poll(false);
+  setInterval(function(){ poll(false); }, POLL_MS);
+})();
+</script>
+</body>
+</html>
