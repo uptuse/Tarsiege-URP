@@ -98,37 +98,59 @@ namespace Tarsiege.EditorBuild
         /// </summary>
         internal static readonly Vector3[] TraversalComplexLocal =
         {
-            // The entry cut's walkable surface is the half-pipe RIBBON, not the plinth
-            // 1.5 m below it, so these two ride the ribbon (y from its own sampled
-            // spine). Standing them on the plinth made the climb into the bowl hall a
-            // 1.5 m step that the straight capsule cast clipped on the deck slab edge.
-            new Vector3(0f, 2.4f, -80f),      // entry cut, on the ribbon (ride y 1.75)
-            new Vector3(0f, 0.8f, -62f),      // ribbon at the portal (ride y 0.18)
-            new Vector3(0f, 0.6f, -50f),      // bowl hall south deck band
-            new Vector3(-30f, 0.6f, -46f),    // west deck band
+            // RE-AUTHORED against the measured floor grid (see the ski chain's note).
+            // Walk lanes: wall-room south corridor z -28 + west walkway x -96;
+            // roller-corridor flat shoulder x -74; around the launch ramp's west
+            // foot; OVER the ceiling-run descent shells at x -30 (jetpack hop —
+            // the z 38..60 band from x -38 to +38 is continuous pipe); helix shaft
+            // east-wall lane x 96.
+            new Vector3(0f, 2.4f, -80f),
+            new Vector3(0f, 0.8f, -62f),
+            new Vector3(0f, 0.6f, -44f),
+            new Vector3(-14f, 0.6f, -38f),
+            new Vector3(-30f, 0.6f, -30f),
             new Vector3(-30f, 0.6f, -14f),
-            new Vector3(-46f, 0.6f, -14f),    // through the west portal
-            new Vector3(-70f, 0.6f, -22f),    // quarter-pipe room floor
-            new Vector3(-88f, 0.6f, -20f),
-            new Vector3(-88f, 0.6f, 10f),     // toward the cross-wall portal
-            new Vector3(-88f, 0.6f, 32f),     // roller corridor
-            new Vector3(-88f, 0.6f, 72f),
-            new Vector3(-80f, 0.6f, 88f),     // launch chamber
-            new Vector3(-60f, 0.6f, 88f),     // through the divider portal into the gallery
-            new Vector3(-30f, 0.6f, 74f),
-            new Vector3(0f, 0.6f, 50f),
+            new Vector3(-44f, 0.6f, -14f),
+            new Vector3(-48f, 0.6f, -28f),
+            new Vector3(-88f, 0.6f, -28f),
+            new Vector3(-96f, 0.9f, -26f),
+            new Vector3(-96f, 0.9f, -16f),
+            new Vector3(-96f, 0.9f, -1f),
+            new Vector3(-88f, 0.6f, 4f),
+            new Vector3(-88f, 3.4f, 19f),     // over the first roller crest, in the portal
+            new Vector3(-88f, 1.1f, 30f),     // the full ski-proven wave line — every
+            new Vector3(-88f, 2.6f, 38f),     // shoulder cut-in clipped a banked face
+            new Vector3(-88f, 3.6f, 43f),
+            new Vector3(-88f, 2.0f, 49f),
+            new Vector3(-88f, 1.0f, 55f),
+            new Vector3(-88f, 2.2f, 62f),
+            new Vector3(-88f, 3.6f, 68f),
+            new Vector3(-88f, 2.8f, 74f),
+            new Vector3(-88f, 1.4f, 79f),
+            new Vector3(-78f, 0.4f, 88f),
+            new Vector3(-72f, 2.6f, 88f),     // ramp lip
+            new Vector3(-62f, 6.5f, 88f),     // the gap (air)
+            new Vector3(-46f, 0.7f, 88f),     // landing runout
+            new Vector3(-30f, 0.6f, 86f),     // berm foot off the runout
+            new Vector3(-30f, 3.6f, 83f),     // up the berm slope
+            new Vector3(-30f, 8.3f, 81.8f),   // pop above the near-vertical shell face
+            new Vector3(-30f, 8.0f, 79.5f),   // crest descent shell 1 (top 7.5 at z 80)
+            new Vector3(-30f, 7.8f, 60f),     // shell 2, spanning the z-74 gap in air
+            new Vector3(-28f, 7.8f, 44f),     // shell 3
+            new Vector3(-28f, 0.7f, 28f),     // long drop clear of the shell's south face
             new Vector3(0f, 0.6f, 26f),
-            new Vector3(0f, 0.6f, 12f),       // through the cross-wall centre portal
-            new Vector3(0f, 0.6f, 4f),        // bowl hall north deck band
-            new Vector3(30f, 0.6f, 10f),      // east deck band
-            new Vector3(48f, 0.6f, 10f),      // through the east ground-return portal
-            new Vector3(78f, 0.6f, 12f),      // helix shaft floor, clear of the ramp
-            // Pulled in from x 88: at 26.1 m from the helix axis this sits OUTSIDE the
-            // ramp's 12-24 m ribbon band, so a walker is not standing inside the spiral.
-            new Vector3(84f, 0.6f, -34f),
-            new Vector3(56f, 0.6f, -36f),
-            new Vector3(44f, 0.6f, -30f),     // back through the helix-access portal
-            new Vector3(30f, 0.6f, -30f),     // bowl hall east deck band
+            new Vector3(0f, 0.6f, 12f),
+            new Vector3(0f, 0.6f, 4f),
+            new Vector3(30f, 0.6f, 10f),
+            new Vector3(48f, 0.6f, 10f),
+            new Vector3(78f, 0.6f, 12f),
+            new Vector3(96f, 0.6f, 8f),
+            new Vector3(96f, 0.6f, -12f),
+            new Vector3(96f, 0.6f, -26f),
+            new Vector3(96f, 0.6f, -36f),
+            new Vector3(56f, 0.6f, -37f),
+            new Vector3(44f, 0.6f, -30f),
+            new Vector3(30f, 0.6f, -30f),
         };
 
         /// <summary>
@@ -140,58 +162,72 @@ namespace Tarsiege.EditorBuild
         /// </summary>
         internal static readonly Vector3[] TraversalSkiLoopLocal =
         {
-            new Vector3(0f, 9.4f, -118f),     // 1 entry half-pipe lip (ride y 8.38)
-            new Vector3(0f, 5.4f, -96f),      //   (ride y 4.44)
-            new Vector3(0f, 1.9f, -76f),      //   (ride y 0.91 at -72)
-            new Vector3(0f, 0.9f, -60f),      // through the south portal
-            new Vector3(0f, 0.8f, -44f),      //   onto the bowl hall's south deck band
-            // 2 — the bowl is ridden on the RIM, not through the pan. Two reasons, both
-            //     structural: a straight capsule cast from the deck down into the pan
-            //     clips the deck slab's own edge (the aperture is square, the bowl is
-            //     round), and the pan sits 15 m below grade in terrain C1 does not
-            //     carve, so it is inside the hillside until C5. The bowl surface itself
-            //     is layer 16 and plays fine; it is this GATE that cannot stand in it.
-            //     Do not "fix" this back to a dive without the terrain carve.
-            new Vector3(-14f, 0.8f, -44f),    //   round the aperture, south-west corner
-            new Vector3(-30f, 0.8f, -30f),    //   west deck band
-            new Vector3(-30f, 1.6f, -16f),    //   bowl rim, heading for the portal
-            new Vector3(-46f, 1.6f, -14f),    // through the west portal
-            new Vector3(-52f, 1f, -13f),      // 3 wall-loop lead-in
-            new Vector3(-70f, 1f, -13f),      //   loop bottom
-            new Vector3(-90f, 1f, -13f),      //   loop exit
-            new Vector3(-88f, 1f, 4f),        // 4 into the roller corridor
-            new Vector3(-88f, 3.2f, 32f),     //   pump crest
-            new Vector3(-88f, 1.4f, 45f),     //   pump trough
-            new Vector3(-88f, 3.2f, 58f),
-            new Vector3(-88f, 1.4f, 76f),
-            new Vector3(-78f, 1f, 88f),       // 5 launch gap run-up
-            new Vector3(-72f, 3.4f, 88f),     //   kicker lip
-            new Vector3(-65f, 5.5f, 88f),     //   in flight, through the divider portal
-            new Vector3(-58f, 3.6f, 88f),     //   landing table
-            new Vector3(-38f, 1f, 88f),       // 6 gallery floor
-            new Vector3(4f, 1f, 88f),
-            new Vector3(36f, 16.5f, 88f),     // 7 up the ascent transition
-            new Vector3(24f, 32f, 88f),       //   onto the ceiling
-            new Vector3(-4f, 32f, 87f),
-            new Vector3(-30f, 32f, 80f),
-            new Vector3(-44f, 32f, 58f),
-            new Vector3(-40f, 32f, 41f),      //   descent entry
-            new Vector3(-40f, 16.5f, 27f),    //   down the wall transition
-            new Vector3(-40f, 1f, 46f),       //   back on the floor, heading north
-            new Vector3(-28f, 1f, 54f),
-            new Vector3(0f, 2f, 52f),         // 8 into the exit tube
-            new Vector3(40f, 2f, 52f),        //   through the divider portal
-            new Vector3(74f, 2f, 54f),        //   corkscrew
-            new Vector3(90f, 2f, 68f),
-            new Vector3(74f, 2f, 84f),
-            new Vector3(58f, 2f, 68f),
-            new Vector3(58f, 2f, 30f),        //   through the cross-wall portal
-            new Vector3(56f, 0.6f, 14f),      // 9 helix shaft floor
-            new Vector3(44f, 0.6f, 10f),      //   through the ground-return portal
-            new Vector3(30f, 0.6f, 4f),       //   bowl hall east deck band
-            new Vector3(30f, 0.8f, -30f),     //   round the aperture (see the rim note above)
-            new Vector3(14f, 0.8f, -44f),     //   south-east corner
-            new Vector3(0f, 0.8f, -44f),      //   lap closed on the south deck band
+            // The LAP, re-authored against measured surfaces the day TraversalMask
+            // gained layer 16. Roller crests measured at z 16-19 / 41-45 / 65-71;
+            // the section is waypointed densely so no chord dips into a wave.
+            // Ceiling-leg Y is 29.8 (underside 33.0 minus rider + bank margin).
+            // The tube section follows the new C-curve out the X-58 south portal.
+            new Vector3(0f, 8.8f, -118f),
+            new Vector3(0f, 4.9f, -96f),
+            new Vector3(0f, 1.7f, -76f),
+            new Vector3(0f, 0.5f, -60f),
+            new Vector3(0f, 0.4f, -44f),
+            new Vector3(-14f, 0.4f, -38f),
+            new Vector3(-30f, 0.4f, -30f),
+            new Vector3(-30f, 0.4f, -16f),
+            new Vector3(-44f, 0.4f, -14f),
+            new Vector3(-48f, 0.4f, -26f),
+            new Vector3(-70f, 0.4f, -28f),
+            new Vector3(-88f, 0.4f, -26f),
+            new Vector3(-96f, 0.8f, -26f),    // corner: west, THEN north — the diagonal clipped the loop
+            new Vector3(-96f, 0.8f, -16f),
+            new Vector3(-96f, 0.8f, -1f),
+            new Vector3(-88f, 0.4f, 4f),
+            new Vector3(-88f, 2.2f, 12f),
+            new Vector3(-88f, 3.6f, 17f),     // crest 1 (waves bank up to the west: +0.6 over centre-ray)
+            new Vector3(-88f, 1.8f, 25f),
+            new Vector3(-88f, 1.1f, 30f),
+            new Vector3(-88f, 2.6f, 38f),
+            new Vector3(-88f, 3.6f, 43f),     // crest 2
+            new Vector3(-88f, 2.0f, 49f),
+            new Vector3(-88f, 1.0f, 55f),
+            new Vector3(-88f, 2.2f, 62f),
+            new Vector3(-88f, 3.6f, 68f),     // crest 3
+            new Vector3(-88f, 2.8f, 74f),
+            new Vector3(-88f, 1.4f, 79f),
+            new Vector3(-78f, 0.4f, 88f),
+            new Vector3(-72f, 2.6f, 88f),     // ramp lip
+            new Vector3(-62f, 6.5f, 88f),     // flight apex
+            new Vector3(-46f, 0.7f, 88f),     // landing runout
+            new Vector3(-38f, 0.4f, 88f),
+            new Vector3(4f, 0.4f, 88f),
+            new Vector3(28f, 0.9f, 88f),      // ascent foot
+            new Vector3(34f, 4.5f, 88f),
+            new Vector3(37.5f, 12f, 88f),     // curl, wall face
+            new Vector3(37.5f, 22f, 88f),
+            new Vector3(36f, 24.8f, 88f),     // rolling over (inner face 27.8)
+            new Vector3(32f, 28.0f, 88f),     // (inner face 30.3)
+            new Vector3(26f, 30.2f, 88f),
+            new Vector3(-4f, 30.2f, 87f),
+            new Vector3(-28f, 29.0f, 80f),    // banked curve: underside dips to 32.0 here
+            new Vector3(-36f, 29.0f, 70f),
+            new Vector3(-42f, 29.0f, 58f),
+            new Vector3(-38f, 29.4f, 41f),
+            new Vector3(-40f, 6.8f, 27f),     // descent curl
+            new Vector3(-40f, 0.6f, 46f),
+            new Vector3(-28f, 0.7f, 54f),
+            new Vector3(0f, 0.5f, 52f),       // the z-52 pipe corridor into the tube
+            new Vector3(24f, 0.5f, 52f),
+            new Vector3(38f, 0.6f, 52f),
+            new Vector3(52.1f, 0.6f, 46.1f),  // C-curve
+            new Vector3(58f, 0.6f, 32f),
+            new Vector3(58f, 0.5f, 22f),
+            new Vector3(56f, 0.4f, 14f),
+            new Vector3(44f, 0.4f, 10f),
+            new Vector3(30f, 0.4f, 4f),
+            new Vector3(30f, 0.4f, -30f),
+            new Vector3(14f, 0.4f, -38f),
+            new Vector3(0f, 0.4f, -44f),
         };
 
         // ---------------------------------------------------------------- data model
@@ -247,6 +283,23 @@ namespace Tarsiege.EditorBuild
             public bool collide;
         }
 
+        /// <summary>
+        /// A swept solid: a closed 2D section carried along a spine by
+        /// parallel-transported frames, optionally scaled per station. This is the
+        /// whole exterior-massing v3 vocabulary — every rounded band, tapered block
+        /// and arch is one of these. See <see cref="EmitLoftShell"/> for the frame
+        /// convention and <see cref="RoundRect"/>/<see cref="FilletClosed"/> for how
+        /// the large-radius rounding is authored.
+        /// </summary>
+        struct LoftDef
+        {
+            public Vector3[] spine;
+            public Vector2[] section;    // CLOSED, counter-clockwise, EVEN count
+            public float[] scaleX, scaleY;
+            public Bucket bucket;
+            public bool capEnds;
+        }
+
         struct ParapetDef
         {
             public Vector3[] path;
@@ -272,6 +325,9 @@ namespace Tarsiege.EditorBuild
             public readonly List<WallRun> walls = new List<WallRun>();
             public readonly List<Slab> slabs = new List<Slab>();
             public readonly List<ChamferDef> chamfered = new List<ChamferDef>();
+            public readonly List<LoftDef> lofts = new List<LoftDef>();
+            /// <summary>Collision-only boxes: the lofts render rounded, collide boxy.</summary>
+            public readonly List<BoxDef> colliderBoxes = new List<BoxDef>();
             public readonly List<ParapetDef> parapets = new List<ParapetDef>();
             public readonly List<CollarDef> collars = new List<CollarDef>();
             public readonly List<BoxDef> glowStrips = new List<BoxDef>();
@@ -363,6 +419,14 @@ namespace Tarsiege.EditorBuild
         ///   helix shaft             X [  40,100]  Z [-40, 20]   (helix to level 2)
         ///   exit-tube shaft         X [  44,100]  Z [ 20,100]
         ///   entry cut               X [ -15, 15]  Z [-124,-58]  (open to sky)
+        ///
+        /// EXTERIOR MASSING v3 (see the exterior-massing section below). No room, slab,
+        /// portal, route, anchor or level height moves — the whole pass is outside the
+        /// wall centrelines. Nine rounded swept masses replace v2's ~36 chamfered
+        /// boxes: one foundation, one skirt band, one battered cladding band, one
+        /// cornice, one hero tower, two roof crowns, four facade ribs, one entry arch
+        /// and its lintel. Roofline west to east: cornice 53 · corridor crown 70 ·
+        /// tube crown 66 · the helix shaft carries the hero tower to 102.
         /// </summary>
         static ComplexPlan PlanV1()
         {
@@ -407,8 +471,18 @@ namespace Tarsiege.EditorBuild
             // ---- outer shell (liner offsets point at the room side).
             W(-100f, -40f, -100f, 100f, ShellBase, ShellHeight, Bucket.Hull, +0.95f,
               cove: 3f, coveSide: +1, coveFloor: DeckY);                    // west outer
-            W(-100f, 100f, 100f, 100f, ShellBase, ShellHeight, Bucket.Hull, +0.95f,
-              cove: 3f, coveSide: +1, coveFloor: DeckY);                    // north outer
+            // North facade in THREE runs so the middle span can step down. Every other
+            // outer wall encloses a room ceilinged at RoofY (44), so shortening one
+            // opens a slot straight into that room; the gallery ceilings at 36, which
+            // makes its span the only one in the building allowed to drop. 46 / 41 / 46
+            // across the face, with the two dividers left standing proud as fins at the
+            // notch edges and the gallery's 36 m roof court read as a sunken yard.
+            W(-100f, 100f, -68f, 100f, ShellBase, ShellHeight, Bucket.Hull, +0.95f,
+              cove: 3f, coveSide: +1, coveFloor: DeckY);                    // north outer, corridor block
+            W(-68f, 100f, 44f, 100f, ShellBase, ShellHeight - 5f, Bucket.Hull, +0.95f,
+              cove: 3f, coveSide: +1, coveFloor: DeckY);                    // north outer, gallery step (top 41)
+            W(44f, 100f, 100f, 100f, ShellBase, ShellHeight, Bucket.Hull, +0.95f,
+              cove: 3f, coveSide: +1, coveFloor: DeckY);                    // north outer, tube block
             W(100f, 100f, 100f, -40f, ShellBase, ShellHeight, Bucket.Hull, +0.95f,
               cove: 3f, coveSide: +1, coveFloor: DeckY);                    // east outer
             W(100f, -40f, 40f, -40f, ShellBase, ShellHeight, Bucket.Hull, +0.95f,
@@ -612,6 +686,266 @@ namespace Tarsiege.EditorBuild
             Glow(98.6f, 8f, -12f, 0.16f, 0.12f, 54f);       // helix shaft, east
             Glow(70f, 23.3f, -12f, 0.14f, 0.1f, 30f);       // helix landing edge
             Glow(70f, 8f, 60f, 0.16f, 0.12f, 74f);          // tube shaft
+
+            // ------------------------------------------------ exterior massing (v3)
+            //
+            // v2 rebuilt the SILHOUETTE out of ~36 chamfered boxes — hero tower, two
+            // crowns, eight cornices, ten buttresses, a four-part maw, a seven-part
+            // skirt, two foundation tiers — and the owner's read was still "a bunch of
+            // little pieces put together". v3 rebuilds the VOCABULARY instead. The
+            // brief, verbatim: "carved out of marble — not the material, the idea:
+            // really smooth, one cohesive building. No hard angles, everything rounded
+            // off," plus "the base looks small — more vertical height, taper towards
+            // the top."
+            //
+            // Three rules follow from that, and they are why this section looks nothing
+            // like v2:
+            //
+            //   FEWER AND BIGGER. Nine masses, not thirty-six. Four facades of cornice
+            //   became ONE band swept round the whole building; seven skirt boxes
+            //   became ONE; three stacked tower blocks became ONE continuous taper;
+            //   jaws + visor + headboard became ONE arch. Where two masses still meet,
+            //   the joint is buried inside a third (the ribs die into the cornice
+            //   swell, the tower's rolled foot sits inside the cornice) rather than
+            //   left as a lit ledge — a stepped tower with seams reads as three boxes.
+            //
+            //   ROUNDED IN METRES. Every edge is a circular fillet of 2-9 m, and the
+            //   swept corners come out at 12-19 m because a sweep's outer radius is the
+            //   path fillet PLUS the projection. ChamferBox could not do this: it
+            //   bevels only the four vertical edges, once, at a hard 45 degrees, and
+            //   1.2 m of bevel on a 60 m wall is invisible from the pass.
+            //
+            //   TAPER OUTSIDE THE WALLS. No wall, room, slab, portal, route, anchor or
+            //   level height moves — the batter is a CLADDING band standing off the
+            //   vertical walls, 7.8 degrees over its 35 m, and the tower/crowns taper
+            //   on top of the roofline. Roofline reads 53 across the site, 66 and 70 at
+            //   the crowns, 102 at the tower: up from v2's 71.5, with the envelope's
+            //   110 still 8 m clear.
+            //
+            // Everything structural here is Bucket.Hull and collides. The outside of a
+            // base is ski terrain in this game, so a mass a rider can reach is a mass a
+            // rider can ride, and rounded IS the feature — every one of these surfaces
+            // is skiable. Colliders stay boxy (see SweptSection/TaperedMass): the shell
+            // is rounded, the collider is within ~0.5 m of it, which is the same deal
+            // the plinth and berms already take.
+            //
+            // The one geometric subtlety worth keeping in your head: the cladding
+            // stands 2.4 m OFF the wall face, because that stand-off is what buys the
+            // 7 m path fillets that make the corners round (see PerimeterPath). That
+            // leaves a sealed slot behind it, capped by the cornice above and the
+            // foundation below — and filled with COLLISION so nothing can fall in.
+
+            Vector2[] Section(Vector2[] points, float[] radii) =>
+                FilletClosed(points, radii, 5);
+
+            // Seam-light ribbon: a rounded bar sitting just proud of a hull surface.
+            Vector2[] Ribbon(float outward, float halfWide, float halfTall)
+            {
+                Vector2[] bar = RoundRect(halfWide, halfTall, halfTall * 0.55f, 3);
+                for (int i = 0; i < bar.Length; i++) bar[i].x -= outward;
+                return bar;
+            }
+
+            // ---- 1. FOUNDATION. Site C is a ridge crest: the sampled grade falls to
+            // 70 m BELOW the deck at the SE quarter (terrain y 216 vs root 286.7), so
+            // without this the whole building hovers over the valley from below. v2
+            // used two chamfered tiers with a visible step between them; v3 is ONE
+            // tapered mass with a rolled foot, a dam flare that grows out of the ground
+            // rather than a pedestal the building is parked on. Top stays at -25: the
+            // deepest playable surface is the bowl pan at -9 and the plinth boxes stop
+            // at -27.5, so nothing playable is cut.
+            TaperedMass(p,
+                new[] { new Vector3(0f, -96f, -10f), new Vector3(0f, -60f, -10f),
+                        new Vector3(0f, -34f, -10f), new Vector3(0f, -25f, -10f) },
+                new[] { 114f, 110f, 105.5f, 103.5f },
+                new[] { 118f, 114f, 109.5f, 107.5f },
+                cornerRadius: 24f, bottomRoll: 6f, topRoll: 0f,
+                bucket: Bucket.Hull, collide: true);
+
+            // ---- 2. THE HULL. Two swept bands and one cornice, all on the same
+            // perimeter path, together forming a single carved elevation from y -30 to
+            // y 53 with no horizontal joint anywhere in it.
+            //
+            //   SKIRT   -30..6   projects 8.0 -> 7.6   half-buried, near-plumb base
+            //   CLADDING  6..41  projects 7.6 -> 3.6   the batter, 6.5 degrees
+            //   CORNICE  41..53  projects 3.6 -> 8.0 -> 5.0, top rolled over
+            //
+            // The skirt's top projection and the cladding's bottom projection are the
+            // SAME number on purpose: the two bands are flush at y 6 and read as one
+            // surface that changes slope, which is where the lower seam light goes. The
+            // cornice picks up the cladding's 3.6 exactly, swells to an 8 m overhang and
+            // rolls back — one continuous brow instead of v2's eight cornice boxes.
+            //
+            // Nothing here projects past 8 m, and that ceiling is structural: see the
+            // concave-radius note on PerimeterPath. The re-entrant corners cannot fillet
+            // wider than 8.82 m, and a projection above that folds the swept surface.
+            //
+            // Stand-offs differ by design (see SweptSection): the two lower bands stand
+            // 2.4-3.0 m off the wall to buy 7 m convex fillets, the cornice touches the
+            // wall head at 0.5 m and therefore runs its own 2.5 m-filleted path.
+            Vector2[] hullPath = PerimeterPath(7f, 12f);
+            Vector2[] cornicePath = PerimeterPath(2.5f, 12f);
+
+            SweptSection(p, hullPath, -12f, Section(
+                new[] { new Vector2(-8f, -18f), new Vector2(-3f, -18f),
+                        new Vector2(-3f, 18f), new Vector2(-7.6f, 18f) },
+                new[] { 3.5f, 0f, 0f, 2f }),
+                // One slice: the skirt only loses 0.4 m of projection over its 36 m,
+                // so a single box tracks it to +/-0.2 m. The cladding above needs 5.
+                Bucket.Hull, collideSlices: 1, collideInner: 0f);
+
+            SweptSection(p, hullPath, 23.5f, Section(
+                new[] { new Vector2(-7.6f, -17.5f), new Vector2(-2.4f, -17.5f),
+                        new Vector2(-2.4f, 17.5f), new Vector2(-3.6f, 17.5f) },
+                new[] { 2f, 0f, 0f, 3f }),
+                Bucket.Hull, collideSlices: 5, collideInner: 0f);
+
+            SweptSection(p, cornicePath, 47f, Section(
+                new[] { new Vector2(-3.6f, -6f), new Vector2(-0.5f, -6f),
+                        new Vector2(-0.5f, 6f), new Vector2(-5f, 6f),
+                        new Vector2(-8f, -1.5f) },
+                new[] { 2.5f, 0f, 0f, 3f, 4f }),
+                Bucket.Hull, collideSlices: 4, collideInner: -0.5f);
+
+            // Seam lights: TWO continuous lines round the whole building instead of
+            // v2's twenty-odd face slots. This is the Broadside move — a base is read
+            // at night by the line where its masses change, not by punched windows.
+            SweptSection(p, hullPath, 6f, Ribbon(7.95f, 0.45f, 0.35f),
+                         Bucket.Glow, collideSlices: 0, collideInner: 0f);
+            SweptSection(p, hullPath, 40.6f, Ribbon(4f, 0.4f, 0.3f),
+                         Bucket.Glow, collideSlices: 0, collideInner: 0f);
+
+            // ---- 3. HERO TOWER over the helix shaft. v2 stacked three shrinking boxes
+            // to 71.5 with a lit ledge at each setback. v3 is ONE mass tapering 38 m
+            // half-width to 16 over 58 m of rise, topped out at 102 — the owner asked
+            // for more height and a taper, and a single continuous taper is also the
+            // only version that cannot read as a stack. Its foot rolls over a 2.5 m
+            // fillet where it meets the shaft roofline, which is the joint that used to
+            // be a hard step. The shaft is the only room with no ceiling slab, so this
+            // mass IS its roof rather than floating over it.
+            TaperedMass(p,
+                new[] { new Vector3(70f, 44f, -11f), new Vector3(70f, 60f, -11f),
+                        new Vector3(70f, 78f, -11f), new Vector3(70f, 92f, -11f),
+                        new Vector3(70f, 102f, -11f) },
+                new[] { 38f, 32f, 26f, 20f, 16f },
+                new[] { 35f, 29.5f, 24f, 18.5f, 15f },
+                cornerRadius: 9f, bottomRoll: 2.5f, topRoll: 6f,
+                bucket: Bucket.Hull, collide: true);
+
+            // ---- 4. ROOF CROWNS, likewise one tapered mass each, seated on their
+            // room's own 44 m ceiling slab. Roofline across the site: 53 (cornice) /
+            // 66 (tube) / 70 (corridor) / 102 (tower). The tube crown and the tower
+            // OVERLAP in plan by 3 m on purpose — they fuse into one massif on the east
+            // half rather than standing as two neighbours.
+            TaperedMass(p,
+                new[] { new Vector3(-86f, 44f, 60f), new Vector3(-86f, 58f, 60f),
+                        new Vector3(-86f, 70f, 60f) },
+                new[] { 21f, 17f, 12f }, new[] { 46f, 40f, 32f },
+                cornerRadius: 8f, bottomRoll: 2f, topRoll: 5f,
+                bucket: Bucket.Hull, collide: true);
+            TaperedMass(p,
+                new[] { new Vector3(76f, 44f, 62f), new Vector3(76f, 56f, 62f),
+                        new Vector3(76f, 66f, 62f) },
+                new[] { 30f, 24f, 17f }, new[] { 43f, 36f, 27f },
+                cornerRadius: 8f, bottomRoll: 2f, topRoll: 5f,
+                bucket: Bucket.Hull, collide: true);
+
+            // Crown and tower seam rings: a 0.6 m collar of glow sitting 0.35 m proud
+            // of each taper. The mass behind it is solid, so only the protruding rim
+            // shows — one clean line round a tapering form, which is the read v2 tried
+            // to get with eight face slots.
+            void SeamRing(float cx, float cz, float y, float hx, float hz, float radius)
+                => TaperedMass(p,
+                    new[] { new Vector3(cx, y - 0.3f, cz), new Vector3(cx, y + 0.3f, cz) },
+                    new[] { hx + 0.35f, hx + 0.35f }, new[] { hz + 0.35f, hz + 0.35f },
+                    cornerRadius: radius, bottomRoll: 0f, topRoll: 0f,
+                    bucket: Bucket.Glow, collide: false);
+            SeamRing(70f, -11f, 74f, 27.33f, 25.22f, 9f);     // tower waist
+            SeamRing(-86f, 60f, 58f, 17f, 40f, 8f);           // corridor crown
+            SeamRing(76f, 62f, 56f, 24f, 36f, 8f);            // tube crown
+
+            // ---- 5. FACADE RIBS. v2 leaned ten battered piers on the facades; v3 uses
+            // FOUR, each far bigger (22 m wide, 59 m tall) and rounded to a 3.5 m
+            // radius on a 7.8 m depth — near half-round — so they read as fluting
+            // carved out of the hull rather than as parts bolted onto it. They spring
+            // from the skirt at y -14 and run up THROUGH the cornice's springing line
+            // to 45.5, where the cornice swell reaches x 108 and the rib's outer face
+            // is at 107.3: the top is swallowed whole, no exposed ledge, no joint.
+            //
+            // The spine LEANS 2.3 m so the rib's outer face keeps a constant 4 m proud
+            // of the battered cladding beneath it. A plumb rib would grow more proud as
+            // it rose and read as anti-batter, which is precisely the warehouse cue
+            // this whole pass exists to kill.
+            void Rib(float side, float cz)
+            {
+                TaperedMass(p,
+                    new[] { new Vector3(side * 107.91f, -14f, cz),
+                            new Vector3(side * 107.8f, 6f, cz),
+                            new Vector3(side * 105.8f, 41f, cz),
+                            new Vector3(side * 105.65f, 45.5f, cz) },
+                    new[] { 3.91f, 3.8f, 1.8f, 1.65f },
+                    new[] { 11f, 11f, 9.5f, 9f },
+                    cornerRadius: 3.5f, bottomRoll: 3f, topRoll: 1.5f,
+                    bucket: Bucket.Hull, collide: true);
+            }
+            Rib(-1f, -8f);
+            Rib(-1f, 62f);
+            Rib(1f, -8f);
+            Rib(1f, 62f);
+
+            // ---- 6. ENTRY ARCH. v2's maw was four masses — two battered jaws, an
+            // angled visor and a headboard. v3 is ONE solid swept along an arch spine:
+            // up the west leg, over a 28 m radius crown, down the east leg. Because the
+            // section is parallel-transported, the same rounded rectangle that is 18 m
+            // wide at the legs becomes the crown's THICKNESS, so scaling it to 0.55
+            // over the crown thins the brow to 10 m without a second mass or a seam.
+            //
+            // CLEARANCE IS STILL THE WHOLE CONSTRAINT. The ski entry route runs the cut
+            // at deck level, so nothing over X [-15,15] may come below y 16. The legs
+            // stand at |x| 19..37 (4 m clear of the channel, and clear of the cut walls'
+            // 15.9 m outer faces); the crown's underside is y 47. The arch's north face
+            // lands ON the bowl's south centreline at z -58, which also plugs the open
+            // end of the cladding's stand-off slot.
+            const float ArchHalfX = 9f, ArchDepth = 15.5f, ArchRadius = 28f;
+            const float ArchSpring = 24f, ArchZ = -73.5f, CrownScale = 0.55f;
+            var archSpine = new List<Vector3>
+            {
+                new Vector3(-28f, -14f, ArchZ),
+                new Vector3(-28f, 4f, ArchZ),
+            };
+            var archScale = new List<float> { 1f, 1f };
+            const int ArchSteps = 18;
+            for (int i = 0; i <= ArchSteps; i++)
+            {
+                float a = Mathf.PI * (1f - i / (float)ArchSteps);
+                archSpine.Add(new Vector3(Mathf.Cos(a) * ArchRadius,
+                                          ArchSpring + Mathf.Sin(a) * ArchRadius, ArchZ));
+                archScale.Add(1f - (1f - CrownScale) * Mathf.Abs(Mathf.Sin(a)));
+            }
+            archSpine.Add(new Vector3(28f, 4f, ArchZ));
+            archSpine.Add(new Vector3(28f, -14f, ArchZ));
+            archScale.Add(1f);
+            archScale.Add(1f);
+            LoftMass(p, archSpine.ToArray(),
+                     RoundRect(ArchHalfX, ArchDepth, 5f, 5),
+                     archScale.ToArray(), Bucket.Hull, collide: true, stride: 3);
+
+            // One light following the arch's inner edge the whole way round. Section x
+            // is the arch's inner direction at every station — toward the centreline on
+            // the legs, downward over the crown — so a single ribbon does what v2 spent
+            // five box slots failing to do.
+            LoftMass(p, archSpine.ToArray(),
+                     Ribbon(-9.3f, 0.4f, 2.5f), archScale.ToArray(),
+                     Bucket.Glow, collide: false, stride: 3);
+
+            // ---- 7. ENTRY LINTEL. The one connective mass: a rounded brow spanning
+            // X +/-34 from the arch back into the bowl's south facade, tying the maw to
+            // the building instead of leaving it as a free-standing gate. Soffit y 34,
+            // well above the channel's 16 m clearance line.
+            LoftMass(p,
+                     new[] { new Vector3(0f, 40f, -78f), new Vector3(0f, 40f, -58f) },
+                     RoundRect(34f, 6f, 5f, 5), null,
+                     Bucket.Hull, collide: true, stride: 1);
 
             // ---- lights: ZERO. Not an oversight — a measurement.
             //
@@ -914,17 +1248,23 @@ namespace Tarsiege.EditorBuild
             {
                 new Vector3(-14f, 7f, 52f),
                 new Vector3(10f, 7f, 52f),
-                new Vector3(34f, 7f, 52f),
-                new Vector3(56f, 7f, 52f),
+                new Vector3(26f, 7f, 52f),
+                new Vector3(38f, 7f, 52f),
             };
-            pts.AddRange(SkiRouteBuilder.Helix(new Vector3(74f, 7f, 68f), 16f,
-                270f, 270f, 0f, SkiRouteBuilder.SamplesForArc(16f, 270f)));
+            // A flowing 90-degree C-curve, replacing the 270-degree barrel. The
+            // barrel was unfixable in this room: whatever its sweep, its exit
+            // tangent pointed back across its own entry leg (the first cut crossed
+            // at (58, 52); the "fixed" cut exited the west mouth straight into the
+            // entry pipe 9 m away). This curve enters heading +X at z 52, curls
+            // right around centre (38, 32) r 20, and exits heading -Z at x 58 —
+            // dead-aligned with the cross wall's X-58 exit portal. The spiral
+            // showcase lives on in the r3 helix ramp; this tube's job is FLOW.
+            pts.AddRange(SkiRouteBuilder.Helix(new Vector3(38f, 7f, 32f), 20f,
+                90f, -90f, 0f, SkiRouteBuilder.SamplesForArc(20f, 90f)));
             pts.AddRange(new[]
             {
-                new Vector3(58f, 7f, 60f),
-                new Vector3(58f, 7f, 40f),
-                new Vector3(58f, 7f, 22f),
-                new Vector3(58f, 7f, 12f),
+                new Vector3(58f, 7f, 24f),
+                new Vector3(58f, 7f, 16f),
             });
             return pts.ToArray();
         }
@@ -967,6 +1307,477 @@ namespace Tarsiege.EditorBuild
             });
         }
 
+        // ------------------------------------------------- rounded-form toolkit (v3)
+        //
+        // The exterior is authored as SWEPT SOLIDS with large-radius rounding, not as
+        // chamfered boxes. ChamferBox bevels only the four vertical edges, at a single
+        // hard 45 degrees, and 0.3-1.2 m of bevel on a 60 m wall is invisible at the
+        // distance this building is read from — which is why the v2 exterior still
+        // photographed as stacked trays. Everything below exists to make one carved
+        // mass instead: circular fillets measured in METRES (3-19 m radii), profiles
+        // swept along paths so a run of facade is ONE surface, and per-station scaling
+        // so that surface can taper as it rises.
+
+        /// <summary>
+        /// Circular fillet at one polygon vertex: the arc tangent to both edges,
+        /// sampled into <paramref name="segments"/> spans. Returns the points that
+        /// REPLACE the vertex (just the vertex itself when the radius is 0, the corner
+        /// is straight, or the corner doubles back).
+        ///
+        /// The radius is clamped to 49% of either neighbouring edge, so an authored
+        /// radius that does not fit simply rounds as far as it can rather than
+        /// inverting the corner — a silent self-intersection in a 700 m sweep is not
+        /// something the eye finds until it is in a capture.
+        /// </summary>
+        static void AppendCornerArc(List<Vector2> into, Vector2 previous, Vector2 corner,
+                                    Vector2 next, float radius, int segments)
+        {
+            Vector2 d0 = (previous - corner).normalized;
+            Vector2 d1 = (next - corner).normalized;
+            float angle = Mathf.Acos(Mathf.Clamp(Vector2.Dot(d0, d1), -1f, 1f));
+            if (radius <= 0.0001f || angle < 0.001f || angle > Mathf.PI - 0.001f)
+            {
+                into.Add(corner);
+                return;
+            }
+
+            float half = angle * 0.5f;
+            float tangent = Mathf.Min(radius / Mathf.Tan(half),
+                                      Mathf.Min((previous - corner).magnitude,
+                                                (next - corner).magnitude) * 0.49f);
+            float effective = tangent * Mathf.Tan(half);
+            Vector2 start = corner + d0 * tangent;
+            Vector2 end = corner + d1 * tangent;
+            Vector2 centre = corner + (d0 + d1).normalized * (effective / Mathf.Sin(half));
+
+            float a0 = Mathf.Atan2(start.y - centre.y, start.x - centre.x);
+            float a1 = Mathf.Atan2(end.y - centre.y, end.x - centre.x);
+            while (a1 - a0 > Mathf.PI) a1 -= 2f * Mathf.PI;
+            while (a1 - a0 < -Mathf.PI) a1 += 2f * Mathf.PI;
+            for (int s = 0; s <= segments; s++)
+            {
+                float a = Mathf.Lerp(a0, a1, s / (float)segments);
+                into.Add(centre + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * effective);
+            }
+        }
+
+        /// <summary>Round every vertex of a CLOSED polygon (sections).</summary>
+        static Vector2[] FilletClosed(Vector2[] points, float[] radii, int segments)
+        {
+            var output = new List<Vector2>(points.Length * (segments + 1));
+            int n = points.Length;
+            for (int i = 0; i < n; i++)
+                AppendCornerArc(output, points[(i - 1 + n) % n], points[i],
+                                points[(i + 1) % n], radii[i], segments);
+            return output.ToArray();
+        }
+
+        /// <summary>Round the interior vertices of an OPEN polyline (sweep paths).</summary>
+        static Vector2[] FilletOpen(Vector2[] points, float[] radii, int segments)
+        {
+            var output = new List<Vector2>(points.Length * (segments + 1)) { points[0] };
+            for (int i = 1; i < points.Length - 1; i++)
+                AppendCornerArc(output, points[i - 1], points[i], points[i + 1],
+                                radii[i], segments);
+            output.Add(points[points.Length - 1]);
+            return output.ToArray();
+        }
+
+        /// <summary>Counter-clockwise rounded rectangle, corner radius in METRES.</summary>
+        static Vector2[] RoundRect(float halfX, float halfY, float radius, int segments)
+        {
+            float r = Mathf.Min(radius, Mathf.Min(halfX, halfY) * 0.98f);
+            return FilletClosed(
+                new[]
+                {
+                    new Vector2(-halfX, -halfY), new Vector2(halfX, -halfY),
+                    new Vector2(halfX, halfY), new Vector2(-halfX, halfY),
+                },
+                new[] { r, r, r, r }, segments);
+        }
+
+        /// <summary>
+        /// The exterior sweep spine: the OUTER WALL CENTRELINES, walked
+        /// counter-clockwise (building interior on the left) and left OPEN at the entry
+        /// channel, with every corner filleted.
+        ///
+        /// The CONVEX radius is a room-clearance budget, not a taste knob. A 90 degree
+        /// fillet of radius R pulls the path 0.293*R INSIDE the corner, the room starts
+        /// 0.9 m inside the centreline, and the band's own stand-off pushes it back out
+        /// — so a band standing 2.4 m off the wall affords R = 7 while the cornice,
+        /// which has to touch the wall head, affords only R = 2.5. Both still read as
+        /// rounded from outside, because the OUTER corner radius is R plus the
+        /// projection: 11-16 m on every corner of this building.
+        ///
+        /// The CONCAVE radius is a different constraint and gets its own argument: at a
+        /// re-entrant corner the band offsets toward the arc centre, so its outer
+        /// surface sweeps a radius of (R - projection). Let that go negative and the
+        /// surface folds through itself — a bowtie of inverted faces that an AABB replay
+        /// cannot see and a capture absolutely can. Keep concave R above the widest
+        /// projection on the band. Note the 0.49 edge clamp inside AppendCornerArc caps
+        /// the two re-entrant corners here at 8.82 m whatever you ask for, because the
+        /// bump's flank is only 18 m long — which is why nothing on this path projects
+        /// more than 8 m.
+        /// </summary>
+        static Vector2[] PerimeterPath(float convexRadius, float concaveRadius)
+        {
+            const float GapX = 16.6f;   // the entry channel needs |x| > 15 kept clear
+            var points = new[]
+            {
+                new Vector2(GapX, -58f), new Vector2(40f, -58f), new Vector2(40f, -40f),
+                new Vector2(100f, -40f), new Vector2(100f, 100f), new Vector2(-100f, 100f),
+                new Vector2(-100f, -40f), new Vector2(-40f, -40f), new Vector2(-40f, -58f),
+                new Vector2(-GapX, -58f),
+            };
+            float x = convexRadius, v = concaveRadius;
+            return FilletOpen(points, new[] { 0f, x, v, x, x, x, x, v, x, 0f }, 6);
+        }
+
+        /// <summary>
+        /// Parallel-transported frames along a spine — the same construction
+        /// <see cref="MeshBuilder.Loft"/> uses, factored out because the collider pass
+        /// needs the identical frames the render shell was built on. A frame that
+        /// disagrees by a degree puts a 20 m collider box through a wall.
+        /// </summary>
+        static void LoftFrames(Vector3[] spine, out Vector3[] tangent,
+                               out Vector3[] right, out Vector3[] up)
+        {
+            int n = spine.Length;
+            tangent = new Vector3[n];
+            right = new Vector3[n];
+            up = new Vector3[n];
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 d = i == 0 ? spine[1] - spine[0]
+                          : i == n - 1 ? spine[i] - spine[i - 1]
+                          : spine[i + 1] - spine[i - 1];
+                tangent[i] = d.normalized;
+                if (i == 0)
+                {
+                    Vector3 upRef = Mathf.Abs(Vector3.Dot(tangent[0], Vector3.up)) > 0.92f
+                        ? Vector3.forward : Vector3.up;
+                    right[0] = Vector3.Cross(tangent[0], upRef).normalized;
+                    up[0] = Vector3.Cross(right[0], tangent[0]);
+                }
+                else
+                {
+                    Quaternion q = Quaternion.FromToRotation(tangent[i - 1], tangent[i]);
+                    right[i] = q * right[i - 1];
+                    up[i] = q * up[i - 1];
+                }
+            }
+        }
+
+        /// <summary>Horizontal span of a CONVEX section at height y; false if it misses.</summary>
+        static bool SectionSpanX(Vector2[] section, float y, out float minX, out float maxX)
+        {
+            minX = float.MaxValue;
+            maxX = float.MinValue;
+            int n = section.Length;
+            for (int i = 0; i < n; i++)
+            {
+                Vector2 a = section[i], b = section[(i + 1) % n];
+                if (Mathf.Abs(a.y - y) < 0.0001f)
+                {
+                    minX = Mathf.Min(minX, a.x);
+                    maxX = Mathf.Max(maxX, a.x);
+                }
+                if ((a.y < y && b.y > y) || (b.y < y && a.y > y))
+                {
+                    float x = Mathf.Lerp(a.x, b.x, (y - a.y) / (b.y - a.y));
+                    minX = Mathf.Min(minX, x);
+                    maxX = Mathf.Max(maxX, x);
+                }
+            }
+            return minX <= maxX;
+        }
+
+        /// <summary>
+        /// One continuous swept band around a perimeter path — the skirt, the battered
+        /// cladding, the cornice and the seam lights are all this.
+        ///
+        /// <paramref name="section"/> is authored in (INWARD, UP) metres relative to
+        /// the spine, so a band that stands off the wall has its whole section at
+        /// negative x. Collision is a stack of <paramref name="collideSlices"/> boxes
+        /// per straight chord, each sized to the section's mean outer face across its
+        /// own slice: the render shell is rounded and battered, the collider is boxy
+        /// and within about half a metre of it, which is the deal the ski surfaces
+        /// already take everywhere else on this building.
+        ///
+        /// <paramref name="collideInner"/> is deliberately separate from the section's
+        /// own inner edge. The cladding stands 2.4 m off the wall to buy corner radius,
+        /// which leaves a sealed slot behind it; filling that slot with COLLISION (not
+        /// geometry) is what stops a jetpack finding a 70 m shaft with no floor.
+        /// </summary>
+        static void SweptSection(ComplexPlan p, Vector2[] path, float spineY,
+                                 Vector2[] section, Bucket bucket,
+                                 int collideSlices, float collideInner)
+        {
+            var spine = new Vector3[path.Length];
+            for (int i = 0; i < path.Length; i++)
+                spine[i] = new Vector3(path[i].x, spineY, path[i].y);
+
+            p.lofts.Add(new LoftDef
+            {
+                spine = spine, section = section, bucket = bucket, capEnds = true,
+            });
+            if (collideSlices <= 0) return;
+
+            float lowY = float.MaxValue, highY = float.MinValue;
+            foreach (Vector2 v in section)
+            {
+                lowY = Mathf.Min(lowY, v.y);
+                highY = Mathf.Max(highY, v.y);
+            }
+
+            // Straight chords: merge path stations while the run stays within 30 deg of
+            // its own start direction. A straight chord has no error at any length, and
+            // the corner fillets are small enough (7 m, 2.5 m) that a 30 deg chord across
+            // one sags 0.24 m and 0.09 m — inside the half-metre the boxy-collider deal
+            // is worth. Tightening this to 15 deg costs 130 more collider objects and
+            // buys 0.1 m, which is why it is not 15.
+            var chords = new List<int[]>();
+            int start = 0;
+            float straight = Mathf.Cos(30f * Mathf.Deg2Rad);
+            while (start < path.Length - 1)
+            {
+                int end = start + 1;
+                Vector2 baseDir = (path[start + 1] - path[start]).normalized;
+                while (end < path.Length - 1 &&
+                       Vector2.Dot(baseDir, (path[end + 1] - path[end]).normalized) >= straight &&
+                       (path[end + 1] - path[start]).magnitude <= 120f)
+                    end++;
+                chords.Add(new[] { start, end });
+                start = end;
+            }
+
+            foreach (int[] chord in chords)
+            {
+                Vector2 a = path[chord[0]], b = path[chord[1]];
+                Vector3 a3 = new Vector3(a.x, spineY, a.y);
+                Vector3 b3 = new Vector3(b.x, spineY, b.y);
+                Vector3 dir = (b3 - a3).normalized;
+                float length = (b3 - a3).magnitude;
+                if (length < 0.5f) continue;
+                Quaternion q = Quaternion.LookRotation(dir, Vector3.up);
+                Vector3 outward = q * Vector3.right;      // local +X is the outer face
+                for (int s = 0; s < collideSlices; s++)
+                {
+                    float y0 = Mathf.Lerp(lowY, highY, s / (float)collideSlices);
+                    float y1 = Mathf.Lerp(lowY, highY, (s + 1) / (float)collideSlices);
+                    if (!SectionSpanX(section, Mathf.Lerp(y0, y1, 0.02f),
+                                      out float outer0, out _) ||
+                        !SectionSpanX(section, Mathf.Lerp(y0, y1, 0.98f),
+                                      out float outer1, out _))
+                        continue;
+                    float outer = (outer0 + outer1) * 0.5f;       // negative = outward
+                    float thickness = collideInner - outer;
+                    if (thickness < 0.05f) continue;
+                    Vector3 centre = (a3 + b3) * 0.5f
+                                     + outward * (-(collideInner + outer) * 0.5f)
+                                     + Vector3.up * ((y0 + y1) * 0.5f);
+                    p.colliderBoxes.Add(new BoxDef
+                    {
+                        center = centre,
+                        size = new Vector3(thickness, y1 - y0, length),
+                        euler = q.eulerAngles,
+                    });
+                }
+            }
+        }
+
+        /// <summary>
+        /// A vertical tapered mass with rounded corners and rolled-over ends — the hero
+        /// tower, the two roof crowns, the foundation and the facade ribs.
+        ///
+        /// Stations are authored as (centre, halfX, halfZ) bottom to top and the
+        /// section is one rounded rectangle scaled per station, so the corner radius
+        /// tapers with the mass rather than staying a constant bevel. The rolls are
+        /// true quarter-round fillets sampled at 0/30/60/90 degrees: they consume the
+        /// first and last <paramref name="bottomRoll"/> / <paramref name="topRoll"/>
+        /// metres of the mass, so the authored bottom and top are the real extents and
+        /// a mass seated on a roofline does not sink through it.
+        /// </summary>
+        static void TaperedMass(ComplexPlan p, Vector3[] centres, float[] halfX,
+                                float[] halfZ, float cornerRadius, float bottomRoll,
+                                float topRoll, Bucket bucket, bool collide)
+        {
+            int authored = centres.Length;
+            float bottomY = centres[0].y, topY = centres[authored - 1].y;
+
+            Vector3 CentreAt(float y)
+            {
+                for (int i = 0; i < authored - 1; i++)
+                    if (y <= centres[i + 1].y || i == authored - 2)
+                    {
+                        float t = Mathf.InverseLerp(centres[i].y, centres[i + 1].y, y);
+                        return Vector3.Lerp(centres[i], centres[i + 1], Mathf.Clamp01(t));
+                    }
+                return centres[0];
+            }
+            float HalfAt(float[] source, float y)
+            {
+                for (int i = 0; i < authored - 1; i++)
+                    if (y <= centres[i + 1].y || i == authored - 2)
+                    {
+                        float t = Mathf.InverseLerp(centres[i].y, centres[i + 1].y, y);
+                        return Mathf.Lerp(source[i], source[i + 1], Mathf.Clamp01(t));
+                    }
+                return source[0];
+            }
+
+            var ys = new List<float>();
+            var xs = new List<float>();
+            var zs = new List<float>();
+            void Station(float y, float inset)
+            {
+                float hx = HalfAt(halfX, y) - inset;
+                float hz = HalfAt(halfZ, y) - inset;
+                if (hx < 0.15f || hz < 0.15f) return;
+                ys.Add(y); xs.Add(hx); zs.Add(hz);
+            }
+
+            float[] phis = { 0f, 30f, 60f, 90f };
+            if (bottomRoll > 0.01f)
+                foreach (float phi in phis)
+                    Station(bottomY + bottomRoll * (1f - Mathf.Cos(phi * Mathf.Deg2Rad)),
+                            bottomRoll * (1f - Mathf.Sin(phi * Mathf.Deg2Rad)));
+            else Station(bottomY, 0f);
+
+            for (int i = 0; i < authored; i++)
+                if (centres[i].y > bottomY + bottomRoll + 0.01f &&
+                    centres[i].y < topY - topRoll - 0.01f)
+                    Station(centres[i].y, 0f);
+
+            if (topRoll > 0.01f)
+                for (int k = phis.Length - 1; k >= 0; k--)
+                    Station(topY - topRoll * (1f - Mathf.Cos(phis[k] * Mathf.Deg2Rad)),
+                            topRoll * (1f - Mathf.Sin(phis[k] * Mathf.Deg2Rad)));
+            else Station(topY, 0f);
+
+            int n = ys.Count;
+            if (n < 2) return;   // rolls ate the whole mass; nothing to emit
+            var spine = new Vector3[n];
+            var scaleX = new float[n];
+            var scaleZ = new float[n];
+            float refX = xs[0], refZ = zs[0];
+            for (int i = 0; i < n; i++)
+            {
+                refX = Mathf.Max(refX, xs[i]);
+                refZ = Mathf.Max(refZ, zs[i]);
+            }
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 c = CentreAt(ys[i]);
+                spine[i] = new Vector3(c.x, ys[i], c.z);
+                scaleX[i] = xs[i] / refX;
+                scaleZ[i] = zs[i] / refZ;
+            }
+
+            // Spine +Y: the frame puts section x on world X and section y on world Z.
+            p.lofts.Add(new LoftDef
+            {
+                spine = spine,
+                section = RoundRect(refX, refZ, cornerRadius, 5),
+                scaleX = scaleX, scaleY = scaleZ,
+                bucket = bucket, capEnds = true,
+            });
+            if (!collide) return;
+
+            for (int i = 0; i < n - 1; i++)
+            {
+                if (ys[i + 1] - ys[i] < 0.05f) continue;
+                p.colliderBoxes.Add(new BoxDef
+                {
+                    center = new Vector3((spine[i].x + spine[i + 1].x) * 0.5f,
+                                         (ys[i] + ys[i + 1]) * 0.5f,
+                                         (spine[i].z + spine[i + 1].z) * 0.5f),
+                    size = new Vector3(xs[i] + xs[i + 1], ys[i + 1] - ys[i],
+                                       zs[i] + zs[i + 1]),
+                    euler = Vector3.zero,
+                });
+            }
+        }
+
+        /// <summary>
+        /// A mass swept along an arbitrary spine — the entry arch and its lintel. The
+        /// section must be SYMMETRIC about both axes, because the collider boxes are
+        /// sized from its bounds and centred on the spine.
+        /// </summary>
+        static void LoftMass(ComplexPlan p, Vector3[] spine, Vector2[] section,
+                             float[] scaleX, Bucket bucket, bool collide, int stride)
+        {
+            p.lofts.Add(new LoftDef
+            {
+                spine = spine, section = section, scaleX = scaleX,
+                bucket = bucket, capEnds = true,
+            });
+            if (!collide) return;
+
+            float halfW = 0f, halfH = 0f;
+            foreach (Vector2 v in section)
+            {
+                halfW = Mathf.Max(halfW, Mathf.Abs(v.x));
+                halfH = Mathf.Max(halfH, Mathf.Abs(v.y));
+            }
+            LoftFrames(spine, out _, out _, out Vector3[] up);
+            for (int i = 0; i + stride < spine.Length; i += stride)
+            {
+                int j = Mathf.Min(i + stride, spine.Length - 1);
+                float length = (spine[j] - spine[i]).magnitude;
+                if (length < 0.5f) continue;
+                float sx = scaleX == null ? 1f : (scaleX[i] + scaleX[j]) * 0.5f;
+                Vector3 dir = (spine[j] - spine[i]).normalized;
+                Vector3 frameUp = (up[i] + up[j]).normalized;
+                p.colliderBoxes.Add(new BoxDef
+                {
+                    center = (spine[i] + spine[j]) * 0.5f,
+                    size = new Vector3(halfW * 2f * sx, halfH * 2f, length),
+                    euler = Quaternion.LookRotation(dir, frameUp).eulerAngles,
+                });
+            }
+        }
+
+        /// <summary>
+        /// Renders one <see cref="LoftDef"/> as quads. Deliberately NOT
+        /// <see cref="MeshBuilder.Loft"/>: Loft writes its own (u = section fraction,
+        /// v = path length) UVs, which on a 700 m sweep stretches M_ComplexHull's
+        /// normal map into streaks running the whole facade. Emitting quads keeps the
+        /// hull builder's WorldAligned triplanar UVs, and <see cref="Save"/> hands the
+        /// hull mesh a 50 degree smoothing angle so these rounded facets weld smooth
+        /// while real 90 degree edges stay crisp.
+        /// </summary>
+        static void EmitLoftShell(MeshBuilder mesh, LoftDef def)
+        {
+            Vector3[] spine = def.spine;
+            Vector2[] section = def.section;
+            int n = spine.Length, pn = section.Length;
+            LoftFrames(spine, out _, out Vector3[] right, out Vector3[] up);
+
+            Vector3 At(int i, int j)
+            {
+                Vector2 s = section[j % pn];
+                float sx = def.scaleX == null ? 1f : def.scaleX[i];
+                float sy = def.scaleY == null ? 1f : def.scaleY[i];
+                return spine[i] + right[i] * (s.x * sx) + up[i] * (s.y * sy);
+            }
+
+            for (int i = 0; i < n - 1; i++)
+                for (int j = 0; j < pn; j++)
+                    mesh.Quad(At(i, j), At(i + 1, j), At(i + 1, j + 1), At(i, j + 1));
+
+            if (!def.capEnds || (pn & 1) != 0) return;
+            // Convex-section zip cap: pair the section's two halves into real quads.
+            // A triangle fan would need degenerate quads, and a zero-area face poisons
+            // the smoothing-angle weld with a fallback normal.
+            for (int j = 0; j <= pn / 2 - 2; j++)
+            {
+                mesh.Quad(At(0, j), At(0, j + 1), At(0, pn - 2 - j), At(0, pn - 1 - j));
+                mesh.Quad(At(n - 1, pn - 1 - j), At(n - 1, pn - 2 - j),
+                          At(n - 1, j + 1), At(n - 1, j));
+            }
+        }
+
         // ---------------------------------------------------------------- emission
 
         static void Assemble(ComplexPlan plan)
@@ -1004,13 +1815,21 @@ namespace Tarsiege.EditorBuild
                 if (d.collide)
                     colliders.Add(new BoxDef { center = d.center, size = d.size, euler = d.euler });
             }
+            foreach (LoftDef d in plan.lofts)
+                EmitLoftShell(Of(d.bucket), d);
+            colliders.AddRange(plan.colliderBoxes);
             foreach (ParapetDef p in plan.parapets)
                 EmitParapet(p, trim, colliders);
             foreach (BoxDef g in plan.glowStrips)
                 glow.Box(Matrix4x4.TRS(g.center, Quaternion.Euler(g.euler), Vector3.one), g.size);
 
-            // ---- persist the five bucket meshes.
-            Mesh hullMesh = Save(hull, plan.name + "_hull");
+            // ---- persist the five bucket meshes. The hull is the only one built with
+            // a smoothing angle: its rounded exterior masses are emitted as quad strips
+            // (for the WorldAligned triplanar UVs M_ComplexHull's normal map needs), and
+            // without a normal weld a 5 m fillet reads as five flat facets. 50 degrees
+            // welds the fillets AND leaves both real 90 degree edges and the existing
+            // 45 degree ChamferBox bevels on the plinth and berms exactly as they were.
+            Mesh hullMesh = Save(hull, plan.name + "_hull", smoothingAngleDeg: 50f);
             Mesh interiorMesh = Save(interior, plan.name + "_interior");
             Mesh floorMesh = Save(floor, plan.name + "_floor");
             Mesh trimMesh = Save(trim, plan.name + "_trim");
@@ -1091,6 +1910,26 @@ namespace Tarsiege.EditorBuild
             SetLayerRecursive(root, GameLayers.BaseObject);
             StampSkiLayer(routeRoot.transform);
 
+            // ---- boost strips (Mario-Kart pads for the glue circuit). AFTER the
+            // layer pass, deliberately: the pads live on Ignore Raycast(2), outside
+            // every simulation query mask — a trigger on a sim layer would be one
+            // more unattributable collider, the exact class of latch the runtime
+            // gauntlet caused. The kick itself is gated inside PlayerMotor on the
+            // held glue latch, so nothing here can boost a walker.
+            var padRoot = new GameObject("BoostPads");
+            padRoot.transform.SetParent(root.transform, false);
+            padRoot.layer = 2;
+            // (pos, yaw, width, inverted) — strips across the ride line, in lap order.
+            EmitBoostPad(padRoot.transform, new Vector3(0f, 0.45f, -100f), 0f, 12f, false);   // entry halfpipe, upper
+            EmitBoostPad(padRoot.transform, new Vector3(0f, 0.12f, -72f), 0f, 12f, false);    // entry halfpipe, lower
+            EmitBoostPad(padRoot.transform, new Vector3(0f, -8.85f, -20f), 0f, 10f, false);   // bowl pan
+            EmitBoostPad(padRoot.transform, new Vector3(-60f, 0.12f, -13f), 90f, 10f, false); // wall-room approach
+            EmitBoostPad(padRoot.transform, new Vector3(-88f, 0.35f, 8f), 0f, 10f, false);    // roller corridor, start
+            EmitBoostPad(padRoot.transform, new Vector3(-88f, 0.45f, 62f), 0f, 10f, false);   // roller corridor, late
+            EmitBoostPad(padRoot.transform, new Vector3(-8f, 0.12f, 88f), 90f, 12f, false);   // gallery runway to the ascent
+            EmitBoostPad(padRoot.transform, new Vector3(20f, 1.65f, 52f), 90f, 10f, false);   // exit tube, straight leg
+            EmitBoostPad(padRoot.transform, new Vector3(-10f, 30.9f, 84f), 90f, 8f, true);    // ceiling run, inverted leg
+
             GameObject asset = PrefabUtility.SaveAsPrefabAsset(root, PrefabPath, out bool ok);
             UnityEngine.Object.DestroyImmediate(root);
             if (!ok || asset == null)
@@ -1145,8 +1984,10 @@ namespace Tarsiege.EditorBuild
             }
         }
 
-        static Mesh Save(MeshBuilder builder, string meshName) =>
-            Forge.CreateAsset(builder.Build(meshName), MeshDir + meshName + ".asset");
+        static Mesh Save(MeshBuilder builder, string meshName,
+                         float smoothingAngleDeg = 180f) =>
+            Forge.CreateAsset(builder.Build(meshName, smoothingAngleDeg),
+                              MeshDir + meshName + ".asset");
 
         static void RenderChild(GameObject root, string childName, Mesh mesh,
                                 string materialName, string fallbackName)
@@ -1158,6 +1999,38 @@ namespace Tarsiege.EditorBuild
             mr.sharedMaterial = LoadMatOr(materialName, fallbackName);
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
             go.isStatic = true;
+        }
+
+        /// <summary>
+        /// One boost pad: a trigger volume carrying <see cref="GlueBoostPad"/> plus a
+        /// thin emissive strip child. Everything on Ignore Raycast(2); the strip's
+        /// primitive collider is destroyed (a stray collider here would either need
+        /// registry identity or block the ride it decorates). `inverted` hangs the
+        /// trigger BELOW the surface for ceiling strips — the rider is under it.
+        /// </summary>
+        static void EmitBoostPad(Transform parent, Vector3 pos, float yaw, float width,
+                                 bool inverted)
+        {
+            var pad = new GameObject("BoostPad_" + parent.childCount);
+            pad.transform.SetParent(parent, false);
+            pad.transform.SetLocalPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f));
+            pad.layer = 2;
+            var box = pad.AddComponent<BoxCollider>();
+            box.isTrigger = true;
+            box.size = new Vector3(width, 2.4f, 1.8f);
+            box.center = new Vector3(0f, inverted ? -1.2f : 1.2f, 0f);
+            pad.AddComponent<GlueBoostPad>();
+
+            var strip = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            UnityEngine.Object.DestroyImmediate(strip.GetComponent<Collider>());
+            strip.name = "Strip";
+            strip.layer = 2;
+            strip.transform.SetParent(pad.transform, false);
+            strip.transform.localPosition = new Vector3(0f, inverted ? -0.05f : 0.05f, 0f);
+            strip.transform.localScale = new Vector3(width, 0.1f, 1.5f);
+            var mr = strip.GetComponent<MeshRenderer>();
+            mr.sharedMaterial = LoadMatOr("M_ComplexBoost", "M_ComplexGlow");
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         }
 
         static Material LoadMatOr(string materialName, string fallbackName)

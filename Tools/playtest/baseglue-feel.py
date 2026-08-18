@@ -46,14 +46,10 @@ SAMPLE_HZ = 10.0
 # flat deck as a stunt.
 FEATURES = [
     ("entry_halfpipe", (0, 4), 32.0, 6.0, 10.0, None),
-    ("roller_spine", (12, 16), 34.0, 6.0, 18.0, None),
-    ("launch_gap", (17, 21), 36.0, 6.0, 10.0, 0.20),  # includes real airtime
-    # Runway from pt 21: the 16.5 m ascent onto the inverted leg eats ~25 m/s
-    # of entry speed; staged at the ramp foot at 40 the rider peeled at 137 deg.
-    ("ceiling_run", (21, 29), 52.0, 10.0, 150.0, None),
-    # Staged from pt 32 so the rider crosses the divider portal ALONG the
-    # chain; staging at pt 33 put the teleport in the portal jamb's shadow.
-    ("exit_tube", (32, 38), 38.0, 9.0, 35.0, None),
+    ("roller_spine", (15, 27), 34.0, 8.0, 18.0, None),
+    ("launch_gap", (28, 32), 44.0, 6.0, 10.0, 0.20),  # includes real airtime
+    ("ceiling_run", (33, 44), 52.0, 12.0, 150.0, None),
+    ("exit_tube", (47, 54), 34.0, 9.0, 15.0, None),
 ]
 
 # The bowl is not on the smoke chain (the chain skirts the aperture), so it is

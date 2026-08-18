@@ -128,3 +128,14 @@ protocol work.
 Clear energy-wall boundary approved, but differentiate the look from Broadside's plain white
 square grid — e.g. hexagonal cell pattern, faint scanline pulse, team-neutral cyan, brightening
 near approach. Soft push-back + "return to battlefield" timer rather than a hard kill.
+
+## 2026-08-18 — glue circuit (owner, mid feel-test build)
+- Boost pads / "speed lines" on glue routes, Mario Kart style — IMPLEMENTED same day
+  (GlueBoostPad + forge strips, amber emissive, glue-latch-gated kick).
+- Exterior should read "carved from marble": one cohesive monolith, no hard angles,
+  large rounded edges, taller with taper — IMPLEMENTED (swept-solid exterior rework).
+- Candidate follow-ups (Claude): speed lines/FOV kick on screen while glued at speed;
+  glue carve audio (pitch rises with speed, release note on detach); lap timer +
+  best-lap ghost for the circuit (self-motivating feel tests + free telemetry);
+  grind-rail glue lines between rooms; vertical drop shaft with boost rings;
+  APV bake so interiors read without a reel light rig.

@@ -858,6 +858,21 @@ namespace Tarsiege.EditorBuild
                     new Color(0.48f, 0.53f, 0.6f), 950f);
             }
 
+            // Boost strips: AMBER against the complex's cyan seam glow, so a pad
+            // reads as "hit me" from across a room rather than as more trim.
+            var boost = new Material(LitShader()) { name = "M_ComplexBoost" };
+            UrpMaterialCompat.SetColor(boost, "_BaseColor", new Color(0.08f, 0.05f, 0.01f));
+            UrpMaterialCompat.SetFloat(boost, "_Metallic", 0.1f);
+            UrpMaterialCompat.SetFloat(boost, "_Smoothness", 0.55f);
+            SafeSetFloat(boost, "_UseEmissiveIntensity", 1f);
+            SafeSetFloat(boost, "_EmissiveIntensity", 6000f);
+            SafeSetColor(boost, "_EmissiveColorLDR", new Color(1f, 0.62f, 0.12f));
+            UrpMaterialCompat.SetEmissive(boost, new Color(1f, 0.62f, 0.12f), 6000f);
+            SafeSetFloat(boost, "_EmissiveExposureWeight", 1f);
+            boost.enableInstancing = true;
+            Validate(boost);
+            Forge.CreateAsset(boost, MatDir + "M_ComplexBoost.mat");
+
             var glow = new Material(LitShader()) { name = "M_ComplexGlow" };
             UrpMaterialCompat.SetColor(glow, "_BaseColor", new Color(0.03f, 0.05f, 0.06f));
             UrpMaterialCompat.SetFloat(glow, "_Metallic", 0.15f);

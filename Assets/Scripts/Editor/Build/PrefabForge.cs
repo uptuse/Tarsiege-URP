@@ -1125,6 +1125,12 @@ namespace Tarsiege.EditorBuild
 
             var motor = go.AddComponent<PlayerMotor>();
             motor.armor = DataAsset<ArmorDefinition>(TarsiegePaths.ArmorDir, "Medium");
+            // Interior ski-glue, ON for the owner's live feel test. Runtime-classified
+            // tunable (SimConfig), zero protocol surface; with the flag on, behaviour
+            // diverges from the shipped motor ONLY on InteriorSkiable(16) surfaces —
+            // terrain skiing is byte-identical either way (SkiGlueTests
+            // OffFlag_BitIdentity_Replay is the measurement).
+            motor.experimentalSkiGlue = true;
 
             go.AddComponent<PlayerInputRelay>();
             var avatar = go.AddComponent<PlayerAvatar>();

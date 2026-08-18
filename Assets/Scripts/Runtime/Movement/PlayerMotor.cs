@@ -236,6 +236,13 @@ public float skiFloorSpeed = 40f;
                  "curves. 1 = lossless pipe riding; below 1 bleeds speed into every turn.")]
         [SimField(SimFieldClass.SimConfig)]
         public float glueCarryover = 1f;
+        [Tooltip("Speed (m/s) a glue boost strip adds along the ride direction.")]
+        [SimField(SimFieldClass.SimConfig)]
+        public float glueBoostSpeed = 12f;
+        [Tooltip("Speed (m/s) beyond which a boost strip adds nothing — pads reward a " +
+                 "clean line, they are not an unbounded accelerator stack.")]
+        [SimField(SimFieldClass.SimConfig)]
+        public float glueBoostCap = 85f;
 
         [Header("Firewolf flight")]
         [SimField(SimFieldClass.SimConfig)]
@@ -636,6 +643,23 @@ public PlayerMovementState CaptureSimulationState()
 
 
         public void SetVelocity(Vector3 v) => _velocity = v;
+
+        /// <summary>
+        /// One boost-strip kick (Mario-Kart pad, glue circuits only). Reachable ONLY
+        /// while the experimental glue latch is held, so with the flag off — or on
+        /// but riding ordinary terrain — this is dead code and the off-flag replay
+        /// stays exact. The kick is along the CURRENT velocity direction, not the
+        /// pad's, so a strip taken backwards boosts you backwards: the pad rewards
+        /// the line you chose, it does not steer.
+        /// </summary>
+        public void ApplyGlueBoost()
+        {
+            if (!experimentalSkiGlue || !_glued) return;
+            float speed = _velocity.magnitude;
+            if (speed < 0.5f || speed >= glueBoostCap) return;
+            _velocity += _velocity / speed *
+                         Mathf.Min(glueBoostSpeed, glueBoostCap - speed);
+        }
 
         public void AddImpulse(Vector3 impulseNs, Vector3 origin)
         {

@@ -462,7 +462,13 @@ namespace Tarsiege.EditorBuild
         /// a powered door field legitimately blocks hostiles.
         /// </summary>
         static int TraversalMask =>
-            (1 << 0) | (1 << GameLayers.Terrain) | (1 << GameLayers.BaseObject);
+            (1 << 0) | (1 << GameLayers.Terrain) | (1 << GameLayers.BaseObject)
+            // InteriorSkiable was MISSING, which made every route surface invisible
+            // to the traversal probes — the gate certified a circuit whose exit tube
+            // was physically blocked by its own crossing leg (a live rider stopped
+            // dead at local (58, 52) while this gate stayed green). The probes now
+            // collide with the same surfaces the circuit rides.
+            | (1 << GameLayers.InteriorSkiable);
 
         /// <summary>
         /// Names what actually blocked a traversal probe, with its layer and root.
