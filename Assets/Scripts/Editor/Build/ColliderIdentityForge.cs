@@ -55,9 +55,17 @@ namespace Tarsiege.EditorBuild
             "Assets/Scripts/Runtime/Simulation/MapColliderRevision.g.cs";
 
         /// <summary>Layers whose colliders ARE the map. Everything else is spawned.</summary>
+        // InteriorSkiable joins the set with the base complex: those MeshColliders are
+        // static level geometry that differs from BaseObject only by which probe mask
+        // sees them. Leaving them unstamped would mean the one surface class the
+        // simulation is about to query has no permanent identity, and
+        // SimColliderRegistry would fail closed on a hit against a base wall the
+        // moment InteriorSkiable joined any sim mask. The layer is empty in every
+        // scene forged before this change, so row 6101 is byte-identical until
+        // ForgeBaseComplex actually puts something on it.
         static readonly int[] StaticMapLayers =
         {
-            0, GameLayers.BaseObject, GameLayers.Terrain,
+            0, GameLayers.BaseObject, GameLayers.Terrain, GameLayers.InteriorSkiable,
         };
 
         /// <summary>In-mask but dynamic: reported, never stamped (no entity id yet).</summary>

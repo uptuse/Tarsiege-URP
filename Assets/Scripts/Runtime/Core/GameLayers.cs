@@ -15,6 +15,10 @@ namespace Tarsiege
         public const int Sensor = 13;
         public const int Interactable = 14;
         public const int SkyObject = 15;
+        /// <summary>Curved interior ski surfaces (base complex + glue gauntlet).
+        /// Runtime constant only — deliberately OUTSIDE the A2-006 surface
+        /// (precedent: OfflineWorldQuery's local quantum constant).</summary>
+        public const int InteriorSkiable = 16;
 
         public static readonly int SolidMask =
             (1 << 0) | (1 << Player) | (1 << Vehicle) | (1 << BaseObject) |
@@ -27,7 +31,13 @@ namespace Tarsiege
         public static readonly int LosBlockMask = (1 << 0) | (1 << Terrain) | (1 << BaseObject);
 
         /// <summary>Ground for character controllers and deployable placement.</summary>
-        public static readonly int GroundMask = (1 << 0) | (1 << Terrain) | (1 << BaseObject) | (1 << Deployable);
+        // InteriorSkiable joins GroundMask: the layer is empty in every shipped
+        // scene, so all existing query results are bit-identical.
+        public static readonly int GroundMask = (1 << 0) | (1 << Terrain) | (1 << BaseObject)
+            | (1 << Deployable) | (1 << InteriorSkiable);
+
+        /// <summary>The glue probe's mask: interior ski surfaces only.</summary>
+        public static readonly int InteriorSkiMask = (1 << InteriorSkiable);
 
         public static readonly int InteractMask = (1 << Interactable);
 

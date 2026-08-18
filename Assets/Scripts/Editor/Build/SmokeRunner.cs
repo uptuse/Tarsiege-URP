@@ -39,6 +39,7 @@ namespace Tarsiege.EditorBuild
             CheckResources();
             CheckMissingScripts();
             CheckArchitecture();
+            CheckBaseComplex();
             CheckTheme();
             CheckNewResources();
             CheckArmorKits();
@@ -360,27 +361,9 @@ namespace Tarsiege.EditorBuild
             // excluded (the powered door field legitimately blocks hostiles).
             int mask = (1 << 0) | (1 << GameLayers.Terrain) | (1 << GameLayers.BaseObject);
 
-            void CastChain(string label, Vector3[] localPoints)
-            {
-                for (int i = 0; i < localPoints.Length; i++)
-                {
-                    Vector3 w = bt.TransformPoint(localPoints[i]);
-                    bool blocked = Physics.CheckCapsule(w + Vector3.up * 0.55f,
-                        w + Vector3.up * 1.55f, 0.45f, mask, QueryTriggerInteraction.Ignore);
-                    Check(!blocked, label + " waypoint " + i + " clear at " + localPoints[i]);
-                    if (i == 0) continue;
-                    Vector3 prev = bt.TransformPoint(localPoints[i - 1]);
-                    Vector3 delta = w - prev;
-                    float dist = delta.magnitude;
-                    bool hit = Physics.CapsuleCast(prev + Vector3.up * 0.55f,
-                        prev + Vector3.up * 1.55f, 0.45f, delta / dist, dist, mask,
-                        QueryTriggerInteraction.Ignore);
-                    Check(!hit, label + " segment " + (i - 1) + "→" + i + " passable");
-                }
-            }
-            CastChain("Traversal", ArchitectureForge.TraversalMainLocal);
-            CastChain("SideRoom", ArchitectureForge.TraversalSideLocal);
-            CastChain("CommandTower", ArchitectureForge.TowerTraversalLocal);
+            CastChain("Traversal", bt, ArchitectureForge.TraversalMainLocal);
+            CastChain("SideRoom", bt, ArchitectureForge.TraversalSideLocal);
+            CastChain("CommandTower", bt, ArchitectureForge.TowerTraversalLocal);
 
             // Shrike clearance through the 10×6 m vehicle door (wing collider 8.2 m).
             Vector3 door = bt.TransformPoint(ArchitectureForge.VehicleDoorLocal);
@@ -465,6 +448,140 @@ namespace Tarsiege.EditorBuild
             Check(all.Length <= MaxSceneLights && allShadowed <= MaxSceneShadowed,
                 "Scene light budget (" + all.Length + " lights / " + allShadowed +
                 " shadowed, max " + MaxSceneLights + "/" + MaxSceneShadowed + ")");
+        }
+
+        /// <summary>
+        /// Capsule mask for every traversal chain: Default | Terrain | BaseObject.
+        ///
+        /// InteriorSkiable (16) is deliberately EXCLUDED. The base complex's ski
+        /// ribbons live on that layer, and a chain that rides them would be blocked by
+        /// the very surface it is meant to follow. Excluding it turns the ski chain
+        /// into the check that matters: it proves the STRUCTURE — portals, walls,
+        /// slabs, parapets — leaves the circuit open, which is the failure a forge
+        /// edit can actually introduce. ForceField is excluded for the older reason:
+        /// a powered door field legitimately blocks hostiles.
+        /// </summary>
+        static int TraversalMask =>
+            (1 << 0) | (1 << GameLayers.Terrain) | (1 << GameLayers.BaseObject);
+
+        /// <summary>
+        /// Names what actually blocked a traversal probe, with its layer and root.
+        ///
+        /// "waypoint 21 not clear" tells you a chain is wrong; it does not tell you
+        /// whether the blocker is a wall you authored, a scattered rock, or the
+        /// terrain itself — and those have completely different fixes. Guessing that
+        /// distinction from coordinates alone costs a forge round trip each time.
+        /// </summary>
+        static string Blame(params Collider[] hits)
+        {
+            if (hits == null || hits.Length == 0) return string.Empty;
+            var seen = new List<string>();
+            foreach (Collider c in hits)
+            {
+                if (c == null) continue;
+                string root = c.transform.root != null ? c.transform.root.name : "?";
+                string entry = c.name + " [layer " + LayerMask.LayerToName(c.gameObject.layer) +
+                               ", root " + root + "]";
+                if (!seen.Contains(entry)) seen.Add(entry);
+                if (seen.Count >= 3) break;
+            }
+            return seen.Count == 0 ? string.Empty : " — blocked by " + string.Join(", ", seen);
+        }
+
+        /// <summary>
+        /// Capsule-casts a chain of building-local waypoints through a placed
+        /// instance: every waypoint must be standable and every segment passable.
+        /// </summary>
+        static void CastChain(string label, Transform basis, Vector3[] localPoints)
+        {
+            if (basis == null || localPoints == null || localPoints.Length == 0)
+            {
+                Fail(label + " chain has no basis transform or no waypoints");
+                return;
+            }
+            for (int i = 0; i < localPoints.Length; i++)
+            {
+                Vector3 w = basis.TransformPoint(localPoints[i]);
+                Collider[] overlap = Physics.OverlapCapsule(w + Vector3.up * 0.55f,
+                    w + Vector3.up * 1.55f, 0.45f, TraversalMask,
+                    QueryTriggerInteraction.Ignore);
+                Check(overlap.Length == 0, label + " waypoint " + i + " clear at " +
+                    localPoints[i] + Blame(overlap));
+                if (i == 0) continue;
+                Vector3 prev = basis.TransformPoint(localPoints[i - 1]);
+                Vector3 delta = w - prev;
+                float dist = delta.magnitude;
+                if (dist < 0.0001f) continue;
+                bool hit = Physics.CapsuleCast(prev + Vector3.up * 0.55f,
+                    prev + Vector3.up * 1.55f, 0.45f, delta / dist,
+                    out RaycastHit blocker, dist, TraversalMask,
+                    QueryTriggerInteraction.Ignore);
+                Check(!hit, label + " segment " + (i - 1) + "→" + i + " passable" +
+                    (hit ? Blame(blocker.collider) : string.Empty));
+            }
+        }
+
+        /// <summary>
+        /// Site C (BaseComplexForge). Two chains: the walkable circulation loop and
+        /// the full ski circuit. Both come from the forge, so moving the site or
+        /// re-cutting a room can never leave this gate testing stale coordinates.
+        ///
+        /// Also asserts the complex's own light budget. It is checked separately from
+        /// the per-building budget above because the complex's cap is much tighter (4,
+        /// zero shadowed) than a bunker hall's 12 — the scene already runs near
+        /// MaxSceneLights and this site is emissive-lit by design.
+        /// </summary>
+        static void CheckBaseComplex()
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(BaseComplexForge.PrefabPath);
+            Check(prefab != null, "Base complex prefab '" + BaseComplexForge.PrefabName + "'");
+
+            GameObject instance = null;
+            foreach (Transform t in UnityEngine.Object.FindObjectsByType<Transform>(
+                         FindObjectsInactive.Include))
+            {
+                var src = PrefabUtility.GetCorrespondingObjectFromSource(t.gameObject);
+                bool fromComplex = src != null && src.name == BaseComplexForge.PrefabName;
+                if (!fromComplex && t.name != BaseComplexForge.SceneInstanceName) continue;
+                if (t.parent != null &&
+                    PrefabUtility.GetCorrespondingObjectFromSource(t.parent.gameObject) != null)
+                    continue;                       // a child of the instance, not the root
+                instance = t.gameObject;
+                break;
+            }
+            if (instance == null)
+            {
+                Fail("base complex instance '" + BaseComplexForge.SceneInstanceName +
+                     "' in the scene (Site C traversal + ski circuit skipped)");
+                return;
+            }
+            Ok("Base complex instance '" + instance.name + "'");
+
+            Physics.SyncTransforms();
+            CastChain("ComplexWalk", instance.transform,
+                BaseComplexForge.TraversalComplexLocal);
+            CastChain("ComplexSkiLoop", instance.transform,
+                BaseComplexForge.TraversalSkiLoopLocal);
+
+            var lights = instance.GetComponentsInChildren<Light>(true);
+            int shadowed = 0;
+            foreach (Light l in lights)
+                if (l.shadows != LightShadows.None) shadowed++;
+            Check(lights.Length <= BaseComplexForge.MaxComplexLights &&
+                  shadowed <= BaseComplexForge.MaxComplexShadowed,
+                "Base complex light budget (" + lights.Length + " lights / " + shadowed +
+                " shadowed, max " + BaseComplexForge.MaxComplexLights + "/" +
+                BaseComplexForge.MaxComplexShadowed + ")");
+
+            // The ski surfaces must actually BE on layer 16: if this drifts back to
+            // BaseObject the glue probe stops seeing them and the chains above still
+            // pass, because they would then be blocked-free for a different reason.
+            int skiColliders = 0;
+            foreach (MeshCollider mc in instance.GetComponentsInChildren<MeshCollider>(true))
+                if (mc.gameObject.layer == GameLayers.InteriorSkiable) skiColliders++;
+            Check(skiColliders >= 8,
+                "Base complex ski MeshColliders on layer InteriorSkiable (" +
+                skiColliders + ", expected one per route)");
         }
 
         // ======================================================================= theme

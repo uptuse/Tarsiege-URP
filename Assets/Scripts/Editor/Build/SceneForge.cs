@@ -64,6 +64,7 @@ namespace Tarsiege.EditorBuild
             CreateSkyRig();
             BuildAlphaBase();
             BuildBetaBase();
+            BuildComplexC();     // additive Site C; samples terrain, never writes it
             BuildSkiCourse();
             BuildDummies();
             if (ColourLineupEnabled) BuildColourLineup();
@@ -1380,9 +1381,21 @@ namespace Tarsiege.EditorBuild
             var regionParents = new Dictionary<int, Transform>();
             var weatheringCache = new Dictionary<int, Material>();
             int placed = 0, cliffsPlaced = 0, talusPlaced = 0;
+            // Site C exclusion at CONSUMPTION: rock_scatter.json predates the
+            // complex (TerrainForge has no Site C guard yet), so seven rocks
+            // land inside the 200x224 m footprint and grow through the floors.
+            // Filtering here avoids a ForgeTerrain re-run; the proper scatter
+            // guard moves into TerrainForge when C5 touches terrain anyway.
+            Vector2 complexSite = BaseComplexForge.SiteC;
+            const float ComplexExclusionRadius = 175f;
+
             for (int i = 0; i < data.entries.Count; i++)
             {
                 var e = data.entries[i];
+
+                if (Vector2.Distance(new Vector2(e.x, e.z), complexSite)
+                    < ComplexExclusionRadius)
+                    continue;
 
                 if (e.kind == CliffRibbonForge.KindRibbon)
                 {
@@ -2144,6 +2157,100 @@ namespace Tarsiege.EditorBuild
                 new Vector3(4.5f, 20f, 2f), dress, "Dec_GateTracks", 0.8f);
 
             Forge.Ok("BetaBase" + (v2 ? " (v2 architecture)" : " (v1 kit)"));
+        }
+
+        // ============================================================== base complex C
+
+        /// <summary>
+        /// Site C — the additive base complex at the east rim-gate pass
+        /// (BaseComplexForge). This is the ONLY place the site touches the world, and
+        /// it touches it by SAMPLING: the deck is planted at the terrain median over a
+        /// 60 m ring, minus <c>PlinthSink</c>. Nothing here writes a heightmap sample,
+        /// so TerrainLookTests' pin and the terrain fingerprint are untouched — the
+        /// step from grade down to the deck is carried by the prefab's own plinth and
+        /// berm skirts. Real excavation is Phase C5 and is owner-gated.
+        ///
+        /// A median rather than a single sample because a single probe on a pass floor
+        /// can land on a boulder shoulder and lift the whole 200 m complex with it.
+        ///
+        /// Deliberately absent: no SpawnPoints, no FlagStand, no team. FlagStand.For
+        /// returns the first match, so a third stand would shadow Alpha's or Beta's;
+        /// the site carries the reserved FlagPlatform_C anchor instead and C2 promotes
+        /// it. The waypoint is the only thing that makes it findable in play today.
+        /// </summary>
+        static void BuildComplexC()
+        {
+            var root = Group("ComplexC");
+
+            Vector2 site = BaseComplexForge.SiteC;
+            // MAX over the whole rotated footprint, not median over a 60 m ring:
+            // the pass floor slopes enough that a median deck left five interior
+            // waypoints inside the hillside (smoke Blame: "blocked by Terrain").
+            // Seating the deck on the highest ground sample +0.5 m guarantees no
+            // terrain pokes through any floor; the 27.5 m substructure and the
+            // berm skirts carry the visual grounding on the downhill side.
+            float deckY = MaxGroundY(site.x, site.y, 150f, 48) + 0.5f
+                          - BaseComplexForge.PlinthSink;
+            var position = new Vector3(site.x, deckY, site.y);
+
+            GameObject complex = PlaceBuilding(BaseComplexForge.PrefabName, position,
+                BaseComplexForge.SiteYaw, root.transform, Team.Alpha,
+                BaseComplexForge.SceneInstanceName);
+            if (complex == null)
+            {
+                // Prefab absent (fresh clone before ForgeBaseComplex): degrade with an
+                // actionable warning rather than taking the scene build down.
+                Debug.LogWarning("[SceneForge] " + BaseComplexForge.PrefabName +
+                                 " missing — Site C skipped. Run ForgeBaseComplex.");
+                return;
+            }
+
+            // Bowl hall centre, one storey up: the interior specular fill for a site
+            // whose rooms are lit by emissive strips rather than punctual lights.
+            CreateReflectionProbe("Complex C Reflection Probe",
+                complex.transform.TransformPoint(new Vector3(0f, 12f, -20f)),
+                BaseComplexForge.SiteYaw, new Vector3(150f, 48f, 150f),
+                complex.transform, 8f);
+
+            var wp = Place("Prefabs/Sandbox/WaypointMarker",
+                OnGround(site.x, site.y), 0f, root.transform, "Waypoint Forge Complex");
+            wp.GetComponent<Waypoint>().label = "Forge Complex";
+
+            Forge.Ok("ComplexC at " + position.ToString("F1") + " yaw " +
+                     BaseComplexForge.SiteYaw + " (deck " + BaseComplexForge.PlinthSink +
+                     " m below the sampled median)");
+        }
+
+        /// <summary>Highest terrain sample over a disc (rings + center) — used to
+        /// seat the complex deck ABOVE every point of sloped ground it spans.</summary>
+        static float MaxGroundY(float cx, float cz, float radius, int samples)
+        {
+            float best = H(cx, cz);
+            // Three concentric rings so interior humps are sampled, not just the rim.
+            for (int ring = 1; ring <= 3; ring++)
+            {
+                float r = radius * ring / 3f;
+                int n = samples / 3;
+                for (int i = 0; i < n; i++)
+                {
+                    float a = i / (float)n * Mathf.PI * 2f;
+                    best = Mathf.Max(best, H(cx + Mathf.Cos(a) * r, cz + Mathf.Sin(a) * r));
+                }
+            }
+            return best;
+        }
+
+        /// <summary>Median terrain height over a ring — robust to one boulder.</summary>
+        static float MedianGroundY(float cx, float cz, float radius, int samples)
+        {
+            var heights = new List<float>(samples + 1) { H(cx, cz) };
+            for (int i = 0; i < samples; i++)
+            {
+                float a = i / (float)samples * Mathf.PI * 2f;
+                heights.Add(H(cx + Mathf.Cos(a) * radius, cz + Mathf.Sin(a) * radius));
+            }
+            heights.Sort();
+            return heights[heights.Count / 2];
         }
 
         // =============================================================== cloud shadows

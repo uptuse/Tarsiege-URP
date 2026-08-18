@@ -264,6 +264,107 @@ public float normalSampleRadius = 0.7f;
             return true;
         }
 
+        /// <summary>
+        /// ARBITRARY-DIRECTION sibling of <see cref="SampleGroundAt"/>, and the only
+        /// addition ski-glue needs from this component.
+        ///
+        /// <para><see cref="SampleGroundAt"/> is hard-wired to gravity: it lifts the
+        /// origin by <c>up</c> and casts straight DOWN against
+        /// <see cref="GameLayers.GroundMask"/>. That is exactly right for terrain, and
+        /// exactly useless for a surface the player is stuck to sideways or upside
+        /// down. This takes the direction and the mask from the caller instead, so the
+        /// glue branch can read the wall it is riding along <c>-normal</c> without
+        /// pretending the world has an up.</para>
+        ///
+        /// <para>No new probe state: the caller owns the result buffer, exactly as the
+        /// ray path already does, so <c>GroundProbeState</c> stays payload-free.</para>
+        /// </summary>
+        public static bool SampleSurfaceAlong(
+            ISimWorldQuery world,
+            SimQueryHit[] results,
+            Vector3 origin,
+            Vector3 castDir,
+            float maxDistance,
+            int layerMask,
+            out SimQueryHit hit)
+        {
+            if (world == null) throw new ArgumentNullException(nameof(world));
+            if (results == null || results.Length == 0)
+                throw new ArgumentException(
+                    "A non-empty result buffer is required.", nameof(results));
+            if (castDir.sqrMagnitude < 1e-12f)
+                throw new ArgumentException(
+                    "A non-zero cast direction is required.", nameof(castDir));
+            SimQueryValidation.ValidateFiniteNonNegative(maxDistance, nameof(maxDistance));
+
+            var query = new SimRaycastQuery(
+                SimVectors.ToSim(origin),
+                SimVectors.ToSim(castDir.normalized),
+                maxDistance,
+                unchecked((uint)layerMask),
+                checked((ushort)Math.Min(results.Length, ushort.MaxValue)));
+            SimQueryResult result = world.Raycast(query, results);
+            if (result.Count == 0)
+            {
+                hit = default;
+                return false;
+            }
+
+            hit = results[0];
+            return true;
+        }
+
+        /// <summary>
+        /// Spherecast twin of <see cref="SampleSurfaceAlong"/>, with an EXPLICIT radius.
+        ///
+        /// <para>A ray reads one point; a curved interior read by one point chatters
+        /// across every triangle seam of a lofted tube. The sphere averages the seam
+        /// away, which is the same reason <see cref="Probe"/> spherecasts rather than
+        /// raycasts for the ground. Radius is a parameter and not derived from the
+        /// controller because the caller (glue) casts from the capsule CENTRE and must
+        /// pick a radius small enough that the sphere does not start already
+        /// overlapping the surface it is asking about — the initial-overlap policy is
+        /// <see cref="SimInitialOverlapPolicy.Exclude"/>, so an overlapping start
+        /// silently reports nothing.</para>
+        /// </summary>
+        public static bool SampleSurfaceSphereAlong(
+            ISimWorldQuery world,
+            SimQueryHit[] results,
+            Vector3 origin,
+            Vector3 castDir,
+            float radius,
+            float maxDistance,
+            int layerMask,
+            out SimQueryHit hit)
+        {
+            if (world == null) throw new ArgumentNullException(nameof(world));
+            if (results == null || results.Length == 0)
+                throw new ArgumentException(
+                    "A non-empty result buffer is required.", nameof(results));
+            if (castDir.sqrMagnitude < 1e-12f)
+                throw new ArgumentException(
+                    "A non-zero cast direction is required.", nameof(castDir));
+            SimQueryValidation.ValidateFiniteNonNegative(maxDistance, nameof(maxDistance));
+
+            var query = new SimSphereCastQuery(
+                SimVectors.ToSim(origin),
+                SimVectors.ToSim(castDir.normalized),
+                radius,
+                maxDistance,
+                unchecked((uint)layerMask),
+                checked((ushort)Math.Min(results.Length, ushort.MaxValue)),
+                SimInitialOverlapPolicy.Exclude);
+            SimQueryResult result = world.SphereCast(query, results);
+            if (result.Count == 0)
+            {
+                hit = default;
+                return false;
+            }
+
+            hit = results[0];
+            return true;
+        }
+
         public void ResetNormal()
         {
             _smoothedNormal = Vector3.up;

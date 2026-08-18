@@ -76,6 +76,9 @@ namespace Tarsiege.EditorBuild
         /// <summary>Feel-test gun gauntlet (assumes staging already triaged).</summary>
         public static void ForgeGunGauntlet() => Guard(GunGauntletForge.Run);
 
+        /// <summary>Disposable ski-glue feel course (gitignored ThirdParty prefab, no scene contact).</summary>
+        public static void ForgeSkiGlueGauntlet() => Guard(SkiGlueGauntletForge.Run);
+
         /// <summary>Locked-in feel-test guns as real viewmodels. Also chained from CharacterForge.Run.</summary>
         public static void ForgeLockedGuns() => Guard(LockedGunForge.Run);
 
@@ -98,6 +101,9 @@ namespace Tarsiege.EditorBuild
             Debug.Log("[Forge] Prefabs (+imported visuals/FX) completed cleanly in the active Editor.");
         }
         public static void ForgeArchitecture() => Guard(ArchitectureForge.Run);
+
+        /// <summary>Site C base complex (ForgeComplex_C): shells, decks and the eight-primitive ski circuit. Emits a PREFAB; ForgeScene places it.</summary>
+        public static void ForgeBaseComplex() => Guard(BaseComplexForge.Run);
         public static void ForgeCliffs() => Guard(CliffForge.Run);
         public static void ForgeAesthetics() => Guard(AestheticForge.Run);
         public static void ForgeScene() => Guard(SceneForge.Run);

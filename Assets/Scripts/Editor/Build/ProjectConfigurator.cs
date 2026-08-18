@@ -41,6 +41,7 @@ namespace Tarsiege.EditorBuild
             (13, "Sensor"),
             (14, "Interactable"),
             (15, "SkyObject"),
+            (16, "InteriorSkiable"),
         };
 
         static void ConfigureLayers()

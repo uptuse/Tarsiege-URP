@@ -272,6 +272,17 @@ void Update()
             // no matter where they were actually looking. The replicated value takes precedence
             // when it exists, and only then; on a peer that authors its own look nothing here
             // changes at all.
+            // SKI GLUE — PRESENTATION ONLY, and structurally so. The tilt is composed
+            // ONTO the pitch statement below, never into it: when the motor is not glued
+            // the tilt converges to identity, the guard fails, and the ORIGINAL line runs
+            // unchanged as the else. Nothing here writes gameplay state, and the motor's
+            // own wish frame is built from the root transform precisely so this tilt can
+            // never leak back into movement.
+            Quaternion glueTilt = UpdateGlueVisualTilt();
+            if (cameraRig != null && glueTilt != Quaternion.identity)
+                cameraRig.localRotation = glueTilt * Quaternion.Euler(
+                    _hasReplicatedPitch ? _replicatedPitch : _pitch, 0f, 0f);
+            else
             if (cameraRig != null)
                 cameraRig.localRotation = Quaternion.Euler(
                     _hasReplicatedPitch ? _replicatedPitch : _pitch, 0f, 0f);
@@ -415,6 +426,33 @@ void Update()
 
         static bool IsFinite(float value) =>
             !float.IsNaN(value) && !float.IsInfinity(value);
+
+        [SimField(SimFieldClass.Presentation)]
+        Quaternion _visualTilt = Quaternion.identity;
+
+        /// <summary>
+        /// Rolls the view with the surface the motor is glued to. The rig's local frame is
+        /// the ROOT's, so the glue normal is converted into root space first — otherwise
+        /// the tilt would fight body yaw and read as a spin.
+        ///
+        /// <para>The damping itself lives in <see cref="GlueViewTilt"/>, under
+        /// <c>Runtime/Presentation/</c>. This file is SIMULATION under the §C9 role table
+        /// and may not read wall-clock time; a camera roll is frame-timed by nature, so
+        /// the clock belongs on the presentation side of that boundary rather than being
+        /// argued past it here.</para>
+        ///
+        /// <para>Deliberately not wired: the 3P chase camera and the animation driver.
+        /// Both have their own up-axis assumptions, and a half-converted body reads worse
+        /// than an untilted one. They are the next glue presentation phase, not this one.
+        /// </para>
+        /// </summary>
+        Quaternion UpdateGlueVisualTilt()
+        {
+            Vector3 up = motor != null && motor.GlueActive ? motor.GlueVisualUp : Vector3.up;
+            _visualTilt = GlueViewTilt.Advance(
+                _visualTilt, transform.InverseTransformDirection(up));
+            return _visualTilt;
+        }
 
         /// <summary>
         /// Applies validated input intent supplied by the authoritative networking adapter.

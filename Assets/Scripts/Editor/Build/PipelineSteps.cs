@@ -72,12 +72,16 @@ namespace Tarsiege.EditorBuild
             // Triage first, credits second (licence records feed CreditsForge).
             { "TriageWeapons", () => { WeaponImportForge.Run(); CreditsForge.Run(); } },
             { "ForgeGunGauntlet", GunGauntletForge.Run },
+            { "ForgeSkiGlueGauntlet", SkiGlueGauntletForge.Run },
             { "ForgeLockedGuns", LockedGunForge.Run },
             { "ForgeGunViewer", GunViewerForge.Run },
             { "ForgeCollisionProxies", CollisionProxyForge.Run },
             { "ForgeUiSkin", UiSkinForge.Run },
             { "ForgePrefabs", PrefabForge.Run },
             { "ForgeArchitecture", ArchitectureForge.Run },
+            // Site C complex. Emits a PREFAB only; ForgeScene places it, so this must
+            // precede ForgeScene rather than chain from it.
+            { "ForgeBaseComplex", BaseComplexForge.Run },
             { "ForgeCliffs", CliffForge.Run },
             { "ForgeAesthetics", AestheticForge.Run },
             { "ForgeScene", SceneForge.Run },

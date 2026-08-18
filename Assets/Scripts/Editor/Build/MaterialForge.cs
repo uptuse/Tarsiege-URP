@@ -183,6 +183,7 @@ namespace Tarsiege.EditorBuild
             CreateGlass();
             CreateGhost();
             CreateFlagShield();
+            CreateComplexSurfaces();
             CreateTerrainLit();
 
             CreateSimple("M_Dark", new Color(0.09f, 0.09f, 0.10f), 0.4f, 0.65f);
@@ -771,6 +772,59 @@ namespace Tarsiege.EditorBuild
             mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
             Validate(mat);
             Forge.CreateAsset(mat, MatDir + "M_FlagShieldEdge.mat");
+        }
+
+        /// <summary>
+        /// The five surface buckets BaseComplexForge assembles Site C from. One
+        /// material per bucket, not per room: a generated interior reads as generated
+        /// the moment its surfaces stop being classifiable.
+        ///
+        /// The value split is deliberate and is the whole look: LIGHT panels outside
+        /// (hull, uvScale 0.30 so one texture field spans ~3 m of a 200 m facade),
+        /// DARK grid inside (uvScale 0.9, near-black so the emissive strips have
+        /// something to read against), a mid-grey ride FLOOR that also skins every ski
+        /// ribbon, a brighter machined TRIM for the thick portal reveals and parapets,
+        /// and one emissive.
+        ///
+        /// The glow strip carries the interior. Its nits are set through
+        /// <c>UrpMaterialCompat.SetEmissive</c>, the one door that converts nits to
+        /// URP's linear _EmissionColor — a raw SetColor on _EmissionColor writes an
+        /// LDR value the shader then treats as HDR and the strip renders black (the
+        /// exact bug CreateFlagShield documents). 2600 nits sits between the 2200-nit
+        /// interior trim and the 4000-nit exterior trim: brighter than a corridor
+        /// strip because these light whole rooms, still below the clip point at the
+        /// profile's fixed EV.
+        /// </summary>
+        static void CreateComplexSurfaces()
+        {
+            const string PlateTex = MetalTexDir + "metal_plate/metal_plate";
+            const string BlueTex = MetalTexDir + "blue_metal_plate/blue_metal_plate";
+
+            CreateLit("M_ComplexHull", PlateTex,
+                      new Color(0.88f, 0.90f, 0.94f), new Color(0.66f, 0.68f, 0.72f),
+                      metallic: 0.22f, smoothness: 0.42f, uvScale: 0.30f);
+            CreateLit("M_ComplexInterior", PlateTex,
+                      new Color(0.32f, 0.34f, 0.38f), new Color(0.22f, 0.23f, 0.26f),
+                      metallic: 0.30f, smoothness: 0.34f, uvScale: 0.90f);
+            CreateLit("M_ComplexFloor", PlateTex,
+                      new Color(0.56f, 0.58f, 0.62f), new Color(0.44f, 0.45f, 0.48f),
+                      metallic: 0.20f, smoothness: 0.30f, uvScale: 0.55f);
+            CreateLit("M_ComplexTrim", BlueTex,
+                      new Color(0.72f, 0.76f, 0.82f), new Color(0.52f, 0.56f, 0.62f),
+                      metallic: 0.70f, smoothness: 0.55f, uvScale: 1.4f);
+
+            var glow = new Material(LitShader()) { name = "M_ComplexGlow" };
+            UrpMaterialCompat.SetColor(glow, "_BaseColor", new Color(0.03f, 0.05f, 0.06f));
+            UrpMaterialCompat.SetFloat(glow, "_Metallic", 0.15f);
+            UrpMaterialCompat.SetFloat(glow, "_Smoothness", 0.6f);
+            SafeSetFloat(glow, "_UseEmissiveIntensity", 1f);
+            SafeSetFloat(glow, "_EmissiveIntensity", 2600f);
+            SafeSetColor(glow, "_EmissiveColorLDR", new Color(0.45f, 0.88f, 1f));
+            UrpMaterialCompat.SetEmissive(glow, new Color(0.45f, 0.88f, 1f), 2600f);
+            SafeSetFloat(glow, "_EmissiveExposureWeight", 1f);
+            glow.enableInstancing = true;
+            Validate(glow);
+            Forge.CreateAsset(glow, MatDir + "M_ComplexGlow.mat");
         }
 
         /// <summary>

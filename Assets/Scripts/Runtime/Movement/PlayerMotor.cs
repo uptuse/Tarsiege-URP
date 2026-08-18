@@ -173,6 +173,70 @@ public float skiFloorSpeed = 40f;
         [SimField(SimFieldClass.SimConfig)]
         public float skiLowSpeedAssistRelease = 4f;
 
+        // ------------------------------------------------------------------ ski glue
+        //
+        // EXPERIMENTAL, DEFAULT OFF, AND STRUCTURALLY PARALLEL. Ski-glue lets a skier
+        // stick to an INTERIOR surface — a half-pipe wall, a tube's ceiling, the inside
+        // of a loop — instead of being a creature that only ever runs along the top of
+        // the world. It is reachable only through `experimentalSkiGlue && _glued`; every
+        // existing line of the ski constraint (SnapToSurface, BallisticClearsSurface,
+        // ApplyCarve, RotateHorizontalToward, the grip damps) is untouched, and with the
+        // flag off the glue code is not merely inert, it is not entered at all. That is
+        // a control-flow property, provable by diff and asserted by
+        // SkiGlueTests.OffFlag_BitIdentity_Replay.
+        //
+        // Nothing here is protocol. v13 is frozen (A2-006), so these are Runtime-side
+        // [SimField] tunables in the same class as PlayerMotor's other forty, and the
+        // attachment latch is Runtime state that no message carries. Graduation — one
+        // `Glued` flag bit — rides a future version bump, never alone.
+        //
+        // The capsule stays UPRIGHT (CharacterController.Move is kept; no manual sweep
+        // rewrite). That is the one accepted limitation, and it is what sets the ≥ 7 m
+        // interior fillet radius the gauntlet and the base generator are built to.
+        [Header("Ski glue — EXPERIMENTAL (default OFF)")]
+        [Tooltip("Master switch for the parallel glue branch. OFF is bit-identical to " +
+                 "the pre-glue motor.")]
+        [SimField(SimFieldClass.SimConfig)]
+        public bool experimentalSkiGlue;
+        [Tooltip("Tangent speed (m/s) needed before an interior surface will grab you. " +
+                 "Glue is a MOMENTUM move: walking into a wall must never stick.")]
+        [SimField(SimFieldClass.SimConfig)]
+        public float glueMinSpeed = 8f;
+        [Tooltip("Speed (m/s) below which glue peels and ordinary physics resumes.")]
+        [SimField(SimFieldClass.SimConfig)]
+        public float glueDropSpeed = 5f;
+        [Tooltip("Gravity multiplier while glued. 0 = 'gravity optional' — the surface " +
+                 "owns you, and a wall ride costs only grip. Raise it for a heavier, " +
+                 "fall-off-the-ceiling feel.")]
+        [SimField(SimFieldClass.SimConfig)]
+        public float glueGravityFactor;
+        [Tooltip("Degrees/second cap on how fast the glue frame may rotate. THIS is the " +
+                 "anti-flip: without it a single bad normal snaps you through 180° and " +
+                 "takes your velocity with it.")]
+        [SimField(SimFieldClass.SimConfig)]
+        public float glueNormalTurnRate = 720f;
+        [Tooltip("Seconds of velocity look-ahead for the curvature read. One tick is " +
+                 "too fine to measure curvature against, exactly as detachLookahead is.")]
+        [SimField(SimFieldClass.SimConfig)]
+        public float glueLookahead = 0.06f;
+        [Tooltip("Seconds the surface may go missing before glue peels. Covers seams " +
+                 "between lofted panels, not a genuine hole.")]
+        [SimField(SimFieldClass.SimConfig)]
+        public float glueLostGrace = 0.08f;
+        [Tooltip("Seconds after a peel before glue may re-grab, so a jump off a wall " +
+                 "cannot be re-eaten by the wall it left.")]
+        [SimField(SimFieldClass.SimConfig)]
+        public float glueReattachLockout = 0.3f;
+        [Tooltip("Largest gap (m) past the capsule's resting gap the glue snap will " +
+                 "close. Beyond it we have genuinely left the surface — the convex-edge " +
+                 "exit, which keeps the full velocity.")]
+        [SimField(SimFieldClass.SimConfig)]
+        public float glueSnapMaxGap = 0.5f;
+        [Tooltip("0..1 share of the frame rotation applied to velocity as the surface " +
+                 "curves. 1 = lossless pipe riding; below 1 bleeds speed into every turn.")]
+        [SimField(SimFieldClass.SimConfig)]
+        public float glueCarryover = 1f;
+
         [Header("Firewolf flight")]
         [SimField(SimFieldClass.SimConfig)]
         public float jetForwardAccel = 9f;
@@ -289,6 +353,31 @@ public float skiFloorSpeed = 40f;
         bool _attached;           // surface-constrained (see AttachmentPhase)
         [SimField(SimFieldClass.SimState)]
         float _reattachTimer;
+        // Ski-glue runtime state. SimState because it is gameplay state that survives
+        // ticks and decides physics — the same class as `_attached` and `_reattachTimer`
+        // beside it. It is deliberately NOT in PlayerMovementState: that layout is frozen
+        // at v13, so a restore RESETS glue rather than carrying it, which is stated
+        // explicitly in RestoreSimulationState.
+        [SimField(SimFieldClass.SimState)]
+        bool _glued;
+        [SimField(SimFieldClass.SimState)]
+        Vector3 _glueNormal = Vector3.up;
+        [SimField(SimFieldClass.SimState)]
+        float _glueLostTimer;
+        [SimField(SimFieldClass.SimState)]
+        float _glueLockoutTimer;
+        // Interior-layer contacts observed during the PREVIOUS tick's Move, consumed and
+        // cleared by UpdateGlueAttachment at the top of the next one. This is the
+        // frontal-engage path: you ran into the wall, collide-and-slide already turned
+        // your velocity along it, and the contact normal is the surface answer no cast
+        // had to guess at.
+        [SimField(SimFieldClass.TickScratch)]
+        readonly Vector3[] _glueContactNormals = new Vector3[8];
+        [SimField(SimFieldClass.TickScratch)]
+        int _glueContactCount;
+        [SimField(SimFieldClass.DerivedCache)]
+        readonly SimQueryHit[] _glueQueryHits = new SimQueryHit[8];
+
         [SimField(SimFieldClass.DerivedCache)]
         float _appliedStepOffset = float.NaN; // native setter is not free; write on change
         [SimField(SimFieldClass.DerivedCache)]
@@ -344,6 +433,14 @@ public long SimulationTickCount => _simulationTickCount;
         public float Mass => armor != null ? armor.mass : 100f;
         /// <summary>True while the ski constraint holds us to the surface.</summary>
         public bool Attached => _attached;
+        /// <summary>True while the EXPERIMENTAL glue branch owns this body.</summary>
+        public bool GlueActive => _glued;
+        /// <summary>
+        /// The surface up-axis presentation may tilt toward. Vector3.up whenever glue is
+        /// not holding, so a consumer that reads it unconditionally sees the ordinary
+        /// world up and composes to identity.
+        /// </summary>
+        public Vector3 GlueVisualUp => _glued ? _glueNormal : Vector3.up;
         /// <summary>
         /// Velocity change over the last fixed tick. Presentation reads this instead of
         /// differencing <see cref="Velocity"/> itself — at render rate a frame that ran
@@ -457,6 +554,9 @@ public void Teleport(Vector3 position, Vector3 velocity,
                 : -1;
             _attached = false;
             _reattachTimer = 0f;
+            // A teleport is a new place with new geometry; a glue frame measured against
+            // the old one would rotate this body against a surface that is not there.
+            ClearGlue();
         }
 
 public PlayerMovementState CaptureSimulationState()
@@ -526,6 +626,12 @@ public PlayerMovementState CaptureSimulationState()
             _walkableCos = -2f;
             _collisionNormalCount = 0;
             if (_probe != null) _probe.ResetNormal();
+            // Glue is NOT in PlayerMovementState — v13 is frozen, so there is no field to
+            // restore from. Resetting it is the honest answer: a restored body re-engages
+            // from the geometry it actually finds, rather than inheriting a frame the
+            // wire never carried. Stated here so the omission cannot be read as an
+            // oversight when glue graduates into a bumped protocol.
+            ClearGlue();
         }
 
 
@@ -539,6 +645,11 @@ public PlayerMovementState CaptureSimulationState()
         /// <summary>Hop used when space is tapped from near-standstill.</summary>
         public void TryJump()
         {
+            // Glued, the jump is a PUSH OFF THE SURFACE YOU ARE ON, along its normal —
+            // off a wall that is sideways, off a ceiling that is straight down. Placed
+            // first and returning, so the ordinary grounded hop below is unreachable
+            // while glue holds and the two impulses can never both be paid.
+            if (experimentalSkiGlue && _glued) { GlueJump(); return; }
             if (Grounded && MathsUtil.Horizontal(_velocity).magnitude < 2f)
             {
                 _velocity.y = Mathf.Max(_velocity.y, jumpSpeed);
@@ -647,6 +758,14 @@ void Update()
             bool skiDetached = skiHeld && _reattachTimer > 0f;
             bool effectiveGrounded = grounded && _groundExemptTimer <= 0f && !skiDetached;
 
+            // SKI GLUE — the one new decision in this method, and the ONLY thing the
+            // additions below are gated on. Short-circuited on the flag, so with glue off
+            // UpdateGlueAttachment is never entered, the three brace-wrapped regions
+            // below run exactly as they always did, and this tick is bit-identical to the
+            // pre-glue motor. Every existing line in this method is byte-untouched; the
+            // wrappers add braces around them and change no character of their content.
+            bool glueActive = experimentalSkiGlue && UpdateGlueAttachment(dt);
+
             // Wish direction in the camera-yaw frame, horizontal only.
             Vector3 wishDir = Vector3.zero;
             if (moveInput.sqrMagnitude > 0.001f)
@@ -664,6 +783,12 @@ void Update()
             // Quality is the entry angle: graze the slope and you keep nearly everything,
             // belly-flop it and you keep nothing — which is also what gates the damage,
             // so holding ski is no longer blanket fall-damage immunity.
+            // <skiglue> Region 1 — the landing seam and the ski-attachment latch belong to
+            // the world-up constraint. While glue holds, the ground probe's answer is
+            // about a floor we are not on, and letting it run would pay landing damage
+            // for touching a wall and hand the tail's SnapToSurface a body it does not
+            // own. Brace-only wrapper: every line inside is unchanged.
+            if (!glueActive) {
             if (effectiveGrounded && !_wasGrounded)
             {
                 float impact = -Vector3.Dot(_velocity, n);
@@ -758,8 +883,14 @@ void Update()
             _skiExitTimer = _skiing
                 ? skiExitGrace
                 : Mathf.Max(0f, _skiExitTimer - dt);
+            } // </skiglue> Region 1
             Vector3 g = Vector3.down * gravity;
 
+            // <skiglue> Region 2 — the movement branches. GluedSkiMove is the surface-frame
+            // transcription of the grounded ski branch: same shape, read against the glue
+            // normal instead of world up. `g` is declared ABOVE the wrapper on purpose —
+            // the jet gate below reads it, so it must stay in scope for both paths.
+            if (glueActive) { GluedSkiMove(dt); } else {
             if (effectiveGrounded)
             {
                 _diving = false;
@@ -878,6 +1009,7 @@ void Update()
 
                 ApplyAirControl(wishDir, armor.airAccel, dt);
             }
+            } // </skiglue> Region 2
 
             // Jetpack (Space held): airborne always; grounded only where skiing can't
             // help (flat ground, or fighting uphill) so pure downhill skiing stays free.
@@ -984,6 +1116,10 @@ void Update()
                 // Thrust owns the tick. Don't pull the capsule back down onto a surface we
                 // are deliberately leaving; jetDetachGrace carries the lift-off from here.
                 _attached = false;
+                // Same rule for glue, for the same reason: the jet is the player saying
+                // "off this surface". The lockout PeelGlue sets stops the wall you just
+                // pushed away from re-grabbing you on the next tick.
+                if (experimentalSkiGlue) PeelGlue();
             }
             else if (_attached)
             {
@@ -1006,6 +1142,10 @@ void Update()
                     SnapToSurface(groundHit, n);
                 }
             }
+
+            // <skiglue> the glue counterpart of the resolve above, appended rather than
+            // folded into it: SnapToSurface is world-up arithmetic and stays that way.
+            if (glueActive && _glued) GlueResolve();
 
             _wasGrounded = effectiveGrounded;
             Acceleration = (_velocity - tickStartVelocity) / dt;
@@ -1259,6 +1399,388 @@ void Update()
             if (hit.normal.y >= _walkableCos) return;
 
             _collisionNormals[_collisionNormalCount++] = hit.normal;
+
+            // <skiglue> APPENDED, and inert with the flag off (one bool test, no write).
+            // Only interior-layer contacts are kept, which is the whole "interiors only"
+            // rule expressed where the answer is exact: a raw contact normal cannot tell
+            // a base wall from a terrain cliff, but its LAYER can. Sitting after the
+            // walkability early-return is deliberate — floors engage from the downward
+            // cast in TryEngageGlue, and what this buffer is for is the wall or ceiling
+            // you actually hit.
+            if (!experimentalSkiGlue) return;
+            if (hit.collider != null &&
+                hit.collider.gameObject.layer == GameLayers.InteriorSkiable &&
+                _glueContactCount < _glueContactNormals.Length)
+                _glueContactNormals[_glueContactCount++] = hit.normal;
+        }
+
+        // ------------------------------------------------------------------ ski glue
+        //
+        // Everything below this line is reachable only through `experimentalSkiGlue`.
+
+        /// <summary>
+        /// How far the capsule's CENTRE sits from a surface with normal
+        /// <paramref name="n"/> when it is resting on it — the capsule support function
+        /// in the direction −n, plus the skin the controller keeps.
+        ///
+        /// <para>(h/2 − r)·|n.y| + r + skin. On a floor (|n.y| = 1) that is h/2 + skin:
+        /// the feet a skin above the ground, which is exactly where a
+        /// CharacterController comes to rest. On a wall (n.y = 0) it collapses to
+        /// r + skin, because the capsule touches a vertical surface on the side of its
+        /// cylinder, not with an end cap. The capsule never tips — that is the accepted
+        /// limitation of keeping CharacterController.Move — so this single expression
+        /// covers every orientation between the two.</para>
+        /// </summary>
+        float GlueRestingGap(Vector3 n)
+        {
+            float r = _controller.radius;
+            float halfHeight = Mathf.Max(_controller.height * 0.5f, r);
+            return (halfHeight - r) * Mathf.Abs(n.y) + r + _controller.skinWidth;
+        }
+
+        Vector3 GlueCentre() => transform.position + _controller.center;
+
+        /// <summary>
+        /// Reads the interior surface along <paramref name="dir"/> and reports the gap
+        /// measured ALONG THE NORMAL, not along the cast — a cast that comes in at an
+        /// angle overstates the distance, and the snap that consumes this is a
+        /// normal-direction correction.
+        /// </summary>
+        bool GlueSample(
+            Vector3 origin, Vector3 dir, float maxDistance,
+            out Vector3 normal, out float gap)
+        {
+            normal = Vector3.up;
+            gap = 0f;
+            ISimWorldQuery world = _probe != null ? _probe.WorldOrNull : null;
+            if (world == null) return false;
+
+            // Half the capsule radius: big enough to average a lofted panel's triangle
+            // seams away, small enough that the sphere never starts already overlapping
+            // the surface (Exclude policy would then report nothing at all).
+            float radius = Mathf.Max(_controller.radius * 0.5f, 0.05f);
+            if (!GroundProbe.SampleSurfaceSphereAlong(
+                    world, _glueQueryHits, origin, dir, radius, maxDistance,
+                    GameLayers.InteriorSkiMask, out SimQueryHit hit))
+                return false;
+
+            normal = SimVectors.ToUnity(hit.Normal);
+            if (normal.sqrMagnitude < 0.0001f) return false;
+            normal = normal.normalized;
+            gap = Vector3.Dot(origin - SimVectors.ToUnity(hit.Point), normal);
+            return true;
+        }
+
+        /// <summary>
+        /// The glue latch: hold and follow the surface if we are on one, otherwise ask
+        /// whether one should take us. Returns true when the glue branch owns this tick.
+        /// </summary>
+        bool UpdateGlueAttachment(float dt)
+        {
+            _glueLockoutTimer = Mathf.Max(0f, _glueLockoutTimer - dt);
+            bool result = _glued ? HoldGlue(dt) : TryEngageGlue();
+            // Contacts are consumed once, at the top of the tick after the Move that
+            // produced them. Clearing here rather than beside `_collisionNormalCount = 0`
+            // keeps the collision path itself append-only.
+            _glueContactCount = 0;
+            return result;
+        }
+
+        /// <summary>
+        /// ENGAGE. Three gates, all of them about momentum rather than proximity: you
+        /// must be asking to ski, you must be moving fast enough ALONG the candidate
+        /// surface, and the last peel must have expired. A slow player who wanders into
+        /// a half-pipe wall is not glued to it — that is a design rule, not a tuning
+        /// accident.
+        ///
+        /// <para>Candidates come from two sources. Contacts recorded during the previous
+        /// Move are the frontal case (you hit the wall; collide-and-slide already turned
+        /// your velocity along it). The casts cover everything you have not touched yet:
+        /// straight down for a floor or quarter-pipe you are skiing onto, straight up for
+        /// a ceiling, and the two horizontal normals to your own velocity for a wall you
+        /// are running past. All of them are masked to
+        /// <see cref="GameLayers.InteriorSkiMask"/>, so terrain can never glue you.</para>
+        /// </summary>
+        bool TryEngageGlue()
+        {
+            if (!skiHeld) return false;
+            if (_glueLockoutTimer > 0f) return false;
+            if (_velocity.magnitude < glueMinSpeed) return false;
+
+            Vector3 centre = GlueCentre();
+            Vector3 best = Vector3.zero;
+            float bestTangent = glueMinSpeed;
+
+            for (int i = 0; i < _glueContactCount; i++)
+            {
+                Vector3 candidate = _glueContactNormals[i];
+                if (candidate.sqrMagnitude < 0.0001f) continue;
+                candidate = candidate.normalized;
+                float tangent = (_velocity - candidate *
+                                 Vector3.Dot(_velocity, candidate)).magnitude;
+                if (tangent < bestTangent) continue;
+                bestTangent = tangent;
+                best = candidate;
+            }
+
+            Vector3 vDir = _velocity.sqrMagnitude > 0.0001f
+                ? _velocity.normalized
+                : Vector3.forward;
+            Vector3 lateral = Vector3.Cross(Vector3.up, vDir);
+            if (lateral.sqrMagnitude < 0.0001f) lateral = Vector3.right;
+            lateral = lateral.normalized;
+
+            // Reach from the capsule centre: the far side of the deepest resting gap
+            // (a floor) plus the snap budget. Anything further away is not a surface
+            // this body could be resting on. Four casts, spelled out rather than looped
+            // over an array, so this path allocates nothing per tick.
+            float reach = GlueRestingGap(Vector3.up) + glueSnapMaxGap;
+            ConsiderGlueCast(centre, Vector3.down, reach, ref best, ref bestTangent);
+            ConsiderGlueCast(centre, Vector3.up, reach, ref best, ref bestTangent);
+            ConsiderGlueCast(centre, lateral, reach, ref best, ref bestTangent);
+            ConsiderGlueCast(centre, -lateral, reach, ref best, ref bestTangent);
+
+            if (best == Vector3.zero) return false;
+
+            _glued = true;
+            _glueNormal = best;
+            _glueLostTimer = 0f;
+            // The world-up ski constraint and the glue constraint are mutually exclusive
+            // by construction: leaving `_attached` set would let the tail's SnapToSurface
+            // pull this body toward a floor while glue holds it against a wall.
+            _attached = false;
+            return true;
+        }
+
+        /// <summary>
+        /// HOLD and FOLLOW. The frame is re-measured every tick from the surface itself
+        /// (a spherecast from the capsule centre along −normal) and from where the player
+        /// will BE in <see cref="glueLookahead"/> seconds, so a curving pipe is entered
+        /// on the curve rather than a tick late.
+        ///
+        /// <para>The rotation is capped by <see cref="glueNormalTurnRate"/> and velocity
+        /// is rotated WITH the frame: on a smooth pipe that is lossless — you keep every
+        /// metre per second you brought in, which is the whole reason to build interiors
+        /// out of curves. Peel is either the surface going missing for longer than
+        /// <see cref="glueLostGrace"/> or the speed falling under
+        /// <see cref="glueDropSpeed"/>; both hand the body back to gravity with its
+        /// velocity intact.</para>
+        /// </summary>
+        bool HoldGlue(float dt)
+        {
+            Vector3 centre = GlueCentre();
+            float reach = GlueRestingGap(_glueNormal) + glueSnapMaxGap + 0.5f;
+            Vector3 target = _glueNormal;
+
+            if (GlueSample(centre, -_glueNormal, reach, out Vector3 here, out _))
+            {
+                target = here;
+                _glueLostTimer = 0f;
+
+                Vector3 ahead = centre + _velocity * Mathf.Max(glueLookahead, 0f);
+                if (glueLookahead > 0f && GlueSample(
+                        ahead, -_glueNormal, reach + _velocity.magnitude * glueLookahead,
+                        out Vector3 aheadNormal, out _))
+                {
+                    Vector3 blended = here + aheadNormal;
+                    if (blended.sqrMagnitude > 0.0001f) target = blended.normalized;
+                }
+            }
+            else
+            {
+                _glueLostTimer += dt;
+            }
+
+            if (_glueLostTimer > glueLostGrace) { PeelGlue(); return false; }
+            if (_velocity.magnitude < glueDropSpeed) { PeelGlue(); return false; }
+
+            Vector3 rotated = Vector3.RotateTowards(
+                _glueNormal, target,
+                Mathf.Max(glueNormalTurnRate, 0f) * Mathf.Deg2Rad * dt, 0f);
+            if (rotated.sqrMagnitude < 0.0001f) return true;
+            rotated = rotated.normalized;
+
+            Quaternion frame = Quaternion.FromToRotation(_glueNormal, rotated);
+            Vector3 carried = frame * _velocity;
+            _velocity = Vector3.Lerp(_velocity, carried, Mathf.Clamp01(glueCarryover));
+            _glueNormal = rotated;
+            return true;
+        }
+
+        /// <summary>
+        /// The grounded ski branch, transcribed into the surface frame. Same order, same
+        /// constants, read against <c>_glueNormal</c> instead of world up:
+        /// normal component cancelled outright (the constraint is hard), gravity scaled
+        /// by <see cref="glueGravityFactor"/> and projected tangent, the wish push, the
+        /// slope-shaped grip damp, then the carve.
+        ///
+        /// <para>Two deliberate differences. The grip damp applies to the WHOLE velocity
+        /// rather than x/z: on a wall the tangent plane is vertical, so damping only the
+        /// horizontal components would brake a wall ride sideways and leave a vertical
+        /// climb untouched. And the wish frame is built from the ROOT transform, never
+        /// the camera rig — the rig carries the presentation tilt, and a tilt feeding
+        /// back into the movement frame is a feedback loop that spins the player.</para>
+        /// </summary>
+        void GluedSkiMove(float dt)
+        {
+            Vector3 n = _glueNormal;
+            _skiing = true;
+            _diving = false;
+            _diveRamp = diveRampTime > 0f
+                ? Mathf.Max(0f, _diveRamp - dt / diveRampTime)
+                : 0f;
+
+            // Hard constraint: no velocity into or out of the surface.
+            _velocity -= n * Vector3.Dot(_velocity, n);
+
+            if (glueGravityFactor != 0f)
+            {
+                Vector3 g = Vector3.down * (gravity * glueGravityFactor);
+                _velocity += (g - n * Vector3.Dot(g, n)) * dt;
+            }
+
+            Vector3 wish = GlueWishDir(n);
+            if (wish != Vector3.zero)
+                _velocity += wish * (armor.runSpeed * skiWishdirPush * dt);
+
+            float grip = Mathf.Lerp(skiGripSteep, skiGripFlat,
+                Mathf.Pow(Mathf.Abs(n.y), skiGripCurve));
+            if (wish != Vector3.zero && _velocity.magnitude > carveMinSpeed)
+            {
+                float alignment = Mathf.Clamp01(
+                    Vector3.Dot(_velocity.normalized, wish));
+                grip *= 1f - skiCleanlineGripRelief * alignment;
+            }
+            _velocity *= Mathf.Exp(-armor.skiFriction * grip * dt);
+
+            GlueCarve(wish, n, dt);
+        }
+
+        /// <summary>
+        /// Wish direction in the SURFACE frame, built from the root transform's own
+        /// facing and projected into the tangent plane. Facing straight into the surface
+        /// leaves no projection at all, in which case the current heading is the honest
+        /// answer rather than a direction invented out of a degenerate cross product.
+        /// </summary>
+        Vector3 GlueWishDir(Vector3 n)
+        {
+            if (moveInput.sqrMagnitude <= 0.001f) return Vector3.zero;
+
+            Vector3 fwd = transform.forward - n * Vector3.Dot(transform.forward, n);
+            if (fwd.sqrMagnitude < 0.0001f)
+            {
+                fwd = _velocity - n * Vector3.Dot(_velocity, n);
+                if (fwd.sqrMagnitude < 0.0001f) return Vector3.zero;
+            }
+            fwd = fwd.normalized;
+            Vector3 right = Vector3.Cross(n, fwd);
+            if (right.sqrMagnitude < 0.0001f) return Vector3.zero;
+            right = right.normalized;
+
+            // Same handedness as the world-up wish frame above: for n = up and the root
+            // facing +Z, Cross(n, fwd) is +X, which is exactly transform.right.
+            Vector3 wish = fwd * moveInput.y + right * moveInput.x;
+            return wish.sqrMagnitude > 0.0001f ? wish.normalized : Vector3.zero;
+        }
+
+        /// <summary>
+        /// <see cref="ApplyCarve"/> about the surface normal instead of world up:
+        /// rotate velocity toward the wish direction at a capped rate while PRESERVING
+        /// magnitude. No pump term — the pump exists to trade a hill's potential energy
+        /// for speed, and an interior surface with gravity scaled to zero has none to
+        /// spend. Adding one here would be a free speed generator on a flat wall.
+        /// </summary>
+        void GlueCarve(Vector3 wish, Vector3 n, float dt)
+        {
+            if (wish == Vector3.zero) return;
+            float speed = _velocity.magnitude;
+            if (speed <= carveMinSpeed) return;
+
+            Vector3 cur = _velocity / speed;
+            float capDeg = Mathf.Min(
+                carveTurnRate, carveLatAccel / Mathf.Max(speed, 1f)) *
+                Mathf.Rad2Deg * dt;
+            float stepDeg = Mathf.Clamp(
+                Vector3.SignedAngle(cur, wish, n), -capDeg, capDeg);
+            _velocity = Quaternion.AngleAxis(stepDeg, n) * cur * speed;
+        }
+
+        /// <summary>
+        /// Put the capsule back onto the interior surface after the Move, along the glue
+        /// normal, using the capsule support function as the target.
+        ///
+        /// <para>The excess-only rule is <see cref="SnapToSurface"/>'s, for the same
+        /// reason: correcting toward zero would drive the capsule into every wall it
+        /// rides. The MAX-gap case is different though — here it is the CREST MOMENT.
+        /// Running off the convex lip of a loop or the end of a wall means the surface is
+        /// suddenly further away than any snap should close, and the right answer is to
+        /// let go with the full velocity you earned, not to yank the body back.</para>
+        /// </summary>
+        void GlueResolve()
+        {
+            Vector3 centre = GlueCentre();
+            float rest = GlueRestingGap(_glueNormal);
+            float reach = rest + glueSnapMaxGap + 0.5f;
+            if (!GlueSample(centre, -_glueNormal, reach, out _, out float gap))
+                return; // grace window owns the miss; HoldGlue decides on the next tick
+
+            float excess = gap - rest;
+            if (Mathf.Abs(excess) > glueSnapMaxGap) { PeelGlue(); return; }
+            if (Mathf.Abs(excess) < surfaceSnapDeadband) return;
+
+            _controller.Move(-_glueNormal * excess);
+        }
+
+        /// <summary>Jump off the surface you are stuck to, along its normal.</summary>
+        void GlueJump()
+        {
+            _velocity += _glueNormal * jumpSpeed;
+            // Suppress the world-up grounded projection + snap as well: leaving a
+            // half-pipe floor at speed otherwise lands straight back in the ski branch,
+            // which deletes the normal component the jump just paid for.
+            _groundExemptTimer = hopGrace;
+            PeelGlue();
+        }
+
+        /// <summary>Let go, keeping the full velocity, and hold the re-grab off.</summary>
+        void PeelGlue()
+        {
+            if (!_glued)
+            {
+                _glueLostTimer = 0f;
+                return;
+            }
+            _glued = false;
+            _glueLostTimer = 0f;
+            _glueLockoutTimer = glueReattachLockout;
+        }
+
+        /// <summary>Full reset — teleport, state restore, respawn.</summary>
+        void ClearGlue()
+        {
+            _glued = false;
+            _glueNormal = Vector3.up;
+            _glueLostTimer = 0f;
+            _glueLockoutTimer = 0f;
+            _glueContactCount = 0;
+        }
+
+        /// <summary>
+        /// One engage candidate: cast, reject anything further away than a body could be
+        /// resting on, and keep it only if it carries MORE tangent speed than the best so
+        /// far. Ranking by tangent speed rather than by proximity is what makes a wall you
+        /// are running along beat a floor you are barely brushing.
+        /// </summary>
+        void ConsiderGlueCast(
+            Vector3 centre, Vector3 dir, float reach,
+            ref Vector3 best, ref float bestTangent)
+        {
+            if (!GlueSample(centre, dir, reach, out Vector3 n, out float gap)) return;
+            if (gap > GlueRestingGap(n) + glueSnapMaxGap) return;
+            float tangent = (_velocity - n * Vector3.Dot(_velocity, n)).magnitude;
+            if (tangent < bestTangent) return;
+            bestTangent = tangent;
+            best = n;
         }
     }
 }
