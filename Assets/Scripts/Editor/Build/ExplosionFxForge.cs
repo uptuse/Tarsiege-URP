@@ -80,7 +80,7 @@ namespace Tarsiege.EditorBuild
 
             int done = 0;
             foreach (SizeClass size in Sizes)
-                if (Build(size, flashMat, billowMat, tendrilMat, ringMat, sparkMat, smokeMat, decalMat))
+                if (Build(size, flashMat, billowMat, filamentMat, tendrilMat, ringMat, sparkMat, smokeMat, decalMat))
                     done++;
 
             // Style variants off the same template (M size), one prefab per
@@ -89,8 +89,8 @@ namespace Tarsiege.EditorBuild
             SizeClass medium = Sizes[1];
             for (int i = 1; i < Tarsiege.ExplosionVfxController.Styles.Length; i++)
                 if (BuildVariant(i, Tarsiege.ExplosionVfxController.Styles[i].name,
-                        medium, flashMat, billowMat, tendrilMat, ringMat,
-                        sparkMat, smokeMat, decalMat))
+                        medium, flashMat, billowMat, filamentMat, tendrilMat,
+                        ringMat, sparkMat, smokeMat, decalMat))
                     variants++;
 
             AssetDatabase.SaveAssets();
@@ -99,8 +99,8 @@ namespace Tarsiege.EditorBuild
         }
 
         static bool Build(SizeClass size, Material flashMat, Material billowMat,
-            Material tendrilMat, Material ringMat, Material sparkMat,
-            Material smokeMat, Material decalMat)
+            Material arcsMat, Material tendrilMat, Material ringMat,
+            Material sparkMat, Material smokeMat, Material decalMat)
         {
             string fxPath = FxDir + size.fx + ".prefab";
             if (AssetDatabase.LoadAssetAtPath<GameObject>(fxPath) == null)
@@ -122,7 +122,7 @@ namespace Tarsiege.EditorBuild
                 foreach (var ps in root.GetComponents<ParticleSystem>())
                     UnityEngine.Object.DestroyImmediate(ps);
 
-                AddLayers(root, size, flashMat, billowMat, tendrilMat,
+                AddLayers(root, size, flashMat, billowMat, arcsMat, tendrilMat,
                     ringMat, sparkMat, smokeMat, decalMat);
                 SeedDeterministically(root);
 
@@ -136,8 +136,8 @@ namespace Tarsiege.EditorBuild
         /// <summary>The template body: the seven layers, shared by the S/M/L
         /// rebuilds and the style-variant prefabs.</summary>
         static void AddLayers(GameObject root, SizeClass size, Material flashMat,
-            Material billowMat, Material tendrilMat, Material ringMat,
-            Material sparkMat, Material smokeMat, Material decalMat)
+            Material billowMat, Material arcsMat, Material tendrilMat,
+            Material ringMat, Material sparkMat, Material smokeMat, Material decalMat)
         {
             float s = size.scale;
 
@@ -156,6 +156,13 @@ namespace Tarsiege.EditorBuild
             fShape.shapeType = ParticleSystemShapeType.Sphere;
             fShape.radius = 0.4f * s;
             fShape.radiusThickness = 0.25f;   // shell, not volume
+
+            // ②b Arcs: the electricity, back by owner request — SUBTLE. A few
+            // small eroding filament sprites crackling inside the billow shell
+            // (additive FilamentErode material, low count, short life).
+            Layer(root, "Arcs", arcsMat,
+                burst: 5, life: 0.14f, speed: 3f * s, particleSize: 1.4f * s,
+                render: ParticleSystemRenderMode.Billboard);
 
             // ③ Tendrils: fast stretched ropes carrying the spiky silhouette.
             var tendrils = Layer(root, "Tendrils", tendrilMat,
@@ -219,8 +226,9 @@ namespace Tarsiege.EditorBuild
         /// referencing its name — the FxUtil name contract already covers it.
         /// </summary>
         static bool BuildVariant(int styleIndex, string styleName, SizeClass size,
-            Material flashMat, Material billowMat, Material tendrilMat,
-            Material ringMat, Material sparkMat, Material smokeMat, Material decalMat)
+            Material flashMat, Material billowMat, Material arcsMat,
+            Material tendrilMat, Material ringMat, Material sparkMat,
+            Material smokeMat, Material decalMat)
         {
             string fxName = size.fx + "_" + styleName;
             var root = new GameObject(fxName);
@@ -239,7 +247,7 @@ namespace Tarsiege.EditorBuild
                 l.range = 12f;
                 l.shadows = LightShadows.None;
 
-                AddLayers(root, size, flashMat, billowMat, tendrilMat,
+                AddLayers(root, size, flashMat, billowMat, arcsMat, tendrilMat,
                     ringMat, sparkMat, smokeMat, decalMat);
                 SeedDeterministically(root);
 
@@ -394,7 +402,7 @@ namespace Tarsiege.EditorBuild
             mat.SetColor("_BaseColor", Color.white);
             // Iter 1: 4 read as grey smoke at 12 m against the daylight exposure;
             // 9 puts the ropes into bloom range like the reference shell.
-            mat.SetFloat("_EmissionBoost", 3.5f);
+            mat.SetFloat("_EmissionBoost", 2.6f);
             return Forge.CreateAsset(mat, MatDir + "M_ExplosionFilament.mat");
         }
 

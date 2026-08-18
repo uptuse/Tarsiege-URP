@@ -320,7 +320,7 @@ namespace Tarsiege.EditorBuild
                 if (d2 >= re * re) continue;
                 float dz = Mathf.Sqrt(Mathf.Max(0.0001f, re * re - d2));
                 var n = new Vector3(dx / re, dy / re, dz / re);
-                float lam = 0.42f + 0.58f * Mathf.Max(0f, Vector3.Dot(n, light));
+                float lam = 0.30f + 0.70f * Mathf.Max(0f, Vector3.Dot(n, light));
                 float a = 1f - Mathf.Sqrt(d2) / re;
                 a = Mathf.Pow(a * a * (3f - 2f * a), 1.35f);   // stronger feather
                 if (a > coverage) { coverage = a; shade = lam; }
@@ -334,7 +334,7 @@ namespace Tarsiege.EditorBuild
                 amp *= 0.5f;
                 freq *= 2.1f;
             }
-            shade *= 0.68f + 0.42f * turb;
+            shade *= 0.60f + 0.50f * turb;
 
             float alpha = Mathf.Clamp01(coverage * 1.2f);
             float lum = Mathf.Clamp01(shade);
