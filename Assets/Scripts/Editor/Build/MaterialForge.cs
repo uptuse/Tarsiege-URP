@@ -813,14 +813,39 @@ namespace Tarsiege.EditorBuild
                       new Color(0.72f, 0.76f, 0.82f), new Color(0.52f, 0.56f, 0.62f),
                       metallic: 0.70f, smoothness: 0.55f, uvScale: 1.4f);
 
+            // Interior self-illumination: with ZERO punctual lights (scene budget)
+            // and no APV coverage yet, unlit interiors rendered near-black in the
+            // first tour reel. A faint cool emissive floor on the interior walls
+            // and floor keeps every room readable — Broadside's interiors are
+            // dark but never black.
+            var interiorMat = AssetDatabase.LoadAssetAtPath<Material>(
+                MatDir + "M_ComplexInterior.mat");
+            if (interiorMat != null)
+            {
+                SafeSetFloat(interiorMat, "_UseEmissiveIntensity", 1f);
+                SafeSetFloat(interiorMat, "_EmissiveIntensity", 1300f);
+                // Parvum-style: the walls themselves carry the room light.
+                UrpMaterialCompat.SetEmissive(interiorMat,
+                    new Color(0.5f, 0.58f, 0.7f), 1300f);
+            }
+            var floorMat = AssetDatabase.LoadAssetAtPath<Material>(
+                MatDir + "M_ComplexFloor.mat");
+            if (floorMat != null)
+            {
+                SafeSetFloat(floorMat, "_UseEmissiveIntensity", 1f);
+                SafeSetFloat(floorMat, "_EmissiveIntensity", 950f);
+                UrpMaterialCompat.SetEmissive(floorMat,
+                    new Color(0.48f, 0.53f, 0.6f), 950f);
+            }
+
             var glow = new Material(LitShader()) { name = "M_ComplexGlow" };
             UrpMaterialCompat.SetColor(glow, "_BaseColor", new Color(0.03f, 0.05f, 0.06f));
             UrpMaterialCompat.SetFloat(glow, "_Metallic", 0.15f);
             UrpMaterialCompat.SetFloat(glow, "_Smoothness", 0.6f);
             SafeSetFloat(glow, "_UseEmissiveIntensity", 1f);
-            SafeSetFloat(glow, "_EmissiveIntensity", 2600f);
+            SafeSetFloat(glow, "_EmissiveIntensity", 5200f);
             SafeSetColor(glow, "_EmissiveColorLDR", new Color(0.45f, 0.88f, 1f));
-            UrpMaterialCompat.SetEmissive(glow, new Color(0.45f, 0.88f, 1f), 2600f);
+            UrpMaterialCompat.SetEmissive(glow, new Color(0.45f, 0.88f, 1f), 5200f);
             SafeSetFloat(glow, "_EmissiveExposureWeight", 1f);
             glow.enableInstancing = true;
             Validate(glow);

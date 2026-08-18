@@ -79,7 +79,8 @@ namespace Tarsiege
             string mode = File.ReadAllText(MarkerPath).Trim().ToLowerInvariant();
             _chaseMode = mode.StartsWith("chase");
 
-            var complexGo = GameObject.Find("ForgeComplex_C")
+            var complexGo = GameObject.Find("Forge Complex C")
+                ?? GameObject.Find("ForgeComplex_C")
                 ?? GameObject.Find("ForgeComplex_C(Clone)");
             if (complexGo == null)
             {
@@ -186,7 +187,8 @@ namespace Tarsiege
                          FindObjectsInactive.Include, FindObjectsSortMode.None))
                 doc.gameObject.SetActive(false);
             foreach (var mb in FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None))
-                if (mb != null && mb.GetType().Name.Contains("PoseStudio"))
+                if (mb != null && (mb.GetType().Name.Contains("PoseStudio")
+                                   || mb.GetType().Name.Contains("FrameBudgetMonitor")))
                     mb.enabled = false;
             foreach (var other in Camera.allCameras)
                 if (other != null && _cam != null && other != _cam)
