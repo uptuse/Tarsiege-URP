@@ -1516,8 +1516,7 @@ void Update()
                 Vector3 candidate = _glueContactNormals[i];
                 if (candidate.sqrMagnitude < 0.0001f) continue;
                 candidate = candidate.normalized;
-                float tangent = (_velocity - candidate *
-                                 Vector3.Dot(_velocity, candidate)).magnitude;
+                if (!GlueTraversalSpeed(candidate, out float tangent)) continue;
                 if (tangent < bestTangent) continue;
                 bestTangent = tangent;
                 best = candidate;
@@ -1571,11 +1570,12 @@ void Update()
             Vector3 centre = GlueCentre();
             float reach = GlueRestingGap(_glueNormal) + glueSnapMaxGap + 0.5f;
             Vector3 target = _glueNormal;
+            bool found = false;
 
             if (GlueSample(centre, -_glueNormal, reach, out Vector3 here, out _))
             {
                 target = here;
-                _glueLostTimer = 0f;
+                found = true;
 
                 Vector3 ahead = centre + _velocity * Mathf.Max(glueLookahead, 0f);
                 if (glueLookahead > 0f && GlueSample(
@@ -1585,14 +1585,82 @@ void Update()
                     Vector3 blended = here + aheadNormal;
                     if (blended.sqrMagnitude > 0.0001f) target = blended.normalized;
                 }
-            }
-            else
-            {
-                _glueLostTimer += dt;
+
+                // THE THIRD DIRECTION, and the one the other two structurally cannot
+                // supply: STRAIGHT AHEAD, along travel.
+                //
+                // Both casts above fire along −_glueNormal. Riding an interior floor
+                // toward a quarter-pipe, that means both of them look DOWN while the wall
+                // that is about to become the surface rises in FRONT — the look-ahead ray
+                // moves the origin horizontally but still asks a vertical question, so it
+                // reads the fillet only once it is already underfoot, which is a good
+                // fraction of the transition too late. Contacts do not fill the gap
+                // either: OnControllerColliderHit discards anything shallower than
+                // walkableAngle, so the first 45° of a fillet produces no contact at all.
+                //
+                // Blended rather than taken outright, exactly as the look-ahead is. A
+                // forward hit is a PREDICTION — it says a surface is arriving, not that we
+                // are on it — and a prediction that outvoted the surface under our feet
+                // would tip the frame into a wall before the player reaches it.
+                float horizon = _controller.radius +
+                                _velocity.magnitude * Mathf.Max(glueLookahead, 0f);
+                Vector3 travel = _velocity - _glueNormal * Vector3.Dot(_velocity, _glueNormal);
+                if (horizon > 0.01f && travel.sqrMagnitude > 0.0001f &&
+                    GlueSample(centre, travel.normalized, horizon,
+                        out Vector3 frontNormal, out float frontDist))
+                {
+                    // Proximity-weighted: an arriving wall votes harder the closer
+                    // it gets (3x at contact, 1x at the horizon). The equal-weight
+                    // blend rotated the frame to only 0.63 normal-x across a
+                    // quarter-pipe — the transition completed a beat too late.
+                    float w = 1f + 2f * Mathf.Clamp01(1f - frontDist / Mathf.Max(horizon, 0.01f));
+                    Vector3 blended = target + frontNormal * w;
+                    if (blended.sqrMagnitude > 0.0001f) target = blended.normalized;
+                }
             }
 
+            // THE FLOOR-TO-WALL SEAM, and the reason the two casts above are not enough.
+            //
+            // Both of them are fired along −_glueNormal, so while the frame still says
+            // "up" they both look DOWN. Skiing along an interior floor toward a
+            // quarter-pipe, the look-ahead point is ahead HORIZONTALLY and its downward
+            // ray keeps landing on floor — the wall arriving in front of the player is in
+            // a direction neither cast is pointed, so the frame has no path off the floor
+            // and the transition never happens. Measured: the normal never left vertical
+            // for the whole run.
+            //
+            // The contact normals do know. The capsule is physically touching the fillet
+            // (that is what makes it climb at all), those contacts are already captured
+            // and already filtered to the interior layer, and a contact normal is the
+            // surface answering back rather than a cast guessing at it. Taking the
+            // candidate that deviates FURTHEST from the current frame is what makes this
+            // a transition detector: agreeing contacts (riding a wall you are already
+            // glued to) deviate by zero and change nothing.
+            //
+            // It stays safe because it feeds the SAME RotateTowards cap below — a contact
+            // cannot snap the frame, only pull it at glueNormalTurnRate like everything
+            // else, and the next tick's cast gets a vote too.
+            Vector3 reseat = GlueContactReseat();
+            if (reseat != Vector3.zero &&
+                Vector3.Angle(reseat, _glueNormal) > Vector3.Angle(target, _glueNormal))
+            {
+                target = reseat;
+                found = true;
+            }
+
+            // Touching the surface counts as finding it. Without this the grace window
+            // could expire mid-transition — exactly when the casts are least useful and
+            // the contacts are most certain.
+            if (found) _glueLostTimer = 0f;
+            else _glueLostTimer += dt;
+
             if (_glueLostTimer > glueLostGrace) { PeelGlue(); return false; }
-            if (_velocity.magnitude < glueDropSpeed) { PeelGlue(); return false; }
+            // TANGENT speed, not total. Any into-surface component an external write left
+            // behind (an impulse, a SetVelocity, a collision the tail has not projected
+            // yet) inflates the total and would hold glue on for a body that has stopped
+            // travelling along the surface. Checked every tick, hit or miss.
+            Vector3 tangent = _velocity - _glueNormal * Vector3.Dot(_velocity, _glueNormal);
+            if (tangent.magnitude < glueDropSpeed) { PeelGlue(); return false; }
 
             Vector3 rotated = Vector3.RotateTowards(
                 _glueNormal, target,
@@ -1719,12 +1787,16 @@ void Update()
         void GlueResolve()
         {
             Vector3 centre = GlueCentre();
-            float rest = GlueRestingGap(_glueNormal);
-            float reach = rest + glueSnapMaxGap + 0.5f;
-            if (!GlueSample(centre, -_glueNormal, reach, out _, out float gap))
+            float reach = GlueRestingGap(_glueNormal) + glueSnapMaxGap + 0.5f;
+            if (!GlueSample(centre, -_glueNormal, reach, out Vector3 surface, out float gap))
                 return; // grace window owns the miss; HoldGlue decides on the next tick
 
-            float excess = gap - rest;
+            // The resting gap belongs to the surface we just MEASURED, not to the frame we
+            // are still rotating toward it. Mid-transition the two disagree by exactly the
+            // lag the turn-rate cap creates, and pairing a gap measured along the fillet's
+            // normal with a resting gap computed for the floor's makes the snap fight the
+            // capsule up the very curve it is supposed to be following.
+            float excess = gap - GlueRestingGap(surface);
             if (Mathf.Abs(excess) > glueSnapMaxGap) { PeelGlue(); return; }
             if (Mathf.Abs(excess) < surfaceSnapDeadband) return;
 
@@ -1777,10 +1849,72 @@ void Update()
         {
             if (!GlueSample(centre, dir, reach, out Vector3 n, out float gap)) return;
             if (gap > GlueRestingGap(n) + glueSnapMaxGap) return;
-            float tangent = (_velocity - n * Vector3.Dot(_velocity, n)).magnitude;
+            if (!GlueTraversalSpeed(n, out float tangent)) return;
             if (tangent < bestTangent) return;
             bestTangent = tangent;
             best = n;
+        }
+
+        /// <summary>
+        /// The ENGAGE speed rule, in one place because both candidate sources use it:
+        /// enough tangent speed to count as momentum, AND enough of it going somewhere
+        /// other than DOWN.
+        ///
+        /// <para><b>Why the second half exists.</b> The tangent test alone is satisfied by
+        /// free fall. A player who peels off a wall for being too slow is still within the
+        /// capsule's resting gap of it, and gravity hands them 13 m/s of perfectly
+        /// tangent speed inside the re-attach lockout — so the wall grabs them again, and
+        /// because glue zeroes gravity they then hang there descending at a constant rate
+        /// forever. That is a climbing mechanic this game does not have, arrived at by
+        /// accident. Requiring <see cref="glueDropSpeed"/> of NON-VERTICAL tangent speed
+        /// says the rule out loud: glue is traversal, not descent. It costs nothing on a
+        /// real approach — a wall ride, a ceiling run and a quarter-pipe entry are all
+        /// horizontal by definition — and it is an ENGAGE gate only, so a rider already
+        /// glued may climb straight up a wall until <see cref="glueDropSpeed"/> stops
+        /// them.</para>
+        /// </summary>
+        bool GlueTraversalSpeed(Vector3 n, out float tangentSpeed)
+        {
+            Vector3 tangent = _velocity - n * Vector3.Dot(_velocity, n);
+            tangentSpeed = tangent.magnitude;
+            if (tangentSpeed < glueMinSpeed) return false;
+            return MathsUtil.Horizontal(tangent).magnitude >= glueDropSpeed;
+        }
+
+        /// <summary>
+        /// The most-deviating interior-layer contact normal from the previous Move, or
+        /// zero when nothing useful was touched. See the call site in
+        /// <see cref="HoldGlue"/> for why a touched surface outranks a cast one.
+        ///
+        /// <para>Two gates. A contact we are not travelling along is not a surface to
+        /// transition onto, so it must carry <see cref="glueDropSpeed"/> of tangent speed.
+        /// And a normal more than <see cref="MaxReseatDegrees"/> from the current frame is
+        /// something we ran INTO — a pillar, the far wall of a channel, the end of a
+        /// tube — not a continuation of the surface under us; following it would spin the
+        /// frame through the geometry instead of around it.</para>
+        /// </summary>
+        Vector3 GlueContactReseat()
+        {
+            const float MaxReseatDegrees = 100f;
+            const float MinReseatDegrees = 0.5f;
+
+            Vector3 best = Vector3.zero;
+            float bestDeviation = MinReseatDegrees;
+            for (int i = 0; i < _glueContactCount; i++)
+            {
+                Vector3 candidate = _glueContactNormals[i];
+                if (candidate.sqrMagnitude < 0.0001f) continue;
+                candidate = candidate.normalized;
+
+                Vector3 tangent = _velocity - candidate * Vector3.Dot(_velocity, candidate);
+                if (tangent.magnitude < glueDropSpeed) continue;
+
+                float deviation = Vector3.Angle(candidate, _glueNormal);
+                if (deviation > MaxReseatDegrees || deviation <= bestDeviation) continue;
+                bestDeviation = deviation;
+                best = candidate;
+            }
+            return best;
         }
     }
 }

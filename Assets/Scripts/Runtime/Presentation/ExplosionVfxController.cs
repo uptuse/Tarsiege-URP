@@ -131,6 +131,11 @@ namespace Tarsiege
         const float DecalFadeSeconds = 1.5f;
 
         static int _seedSalt = 1;
+
+        // Domain reload is disabled: statics survive play sessions. Reset per
+        // session start (StaticResetTests contract).
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() { _seedSalt = 1; }
         Scale _scale = Scale.Medium;
         Light _flashLight;
         DecalProjector _glowDecal;
@@ -802,7 +807,13 @@ namespace Tarsiege
             var velocity = ps.velocityOverLifetime;
             velocity.enabled = true;
             velocity.space = ParticleSystemSimulationSpace.World;
+            // ALL THREE axes in the same MinMaxCurve mode (TwoConstants): Unity
+            // errors "Particle Velocity curves must all be in the same mode" on a
+            // mixed module and the unhandled log failed every test that happened
+            // to play an explosion.
+            velocity.x = new ParticleSystem.MinMaxCurve(0f, 0f);
             velocity.y = new ParticleSystem.MinMaxCurve(1.2f * scale, 2.6f * scale);
+            velocity.z = new ParticleSystem.MinMaxCurve(0f, 0f);
 
             ParticleSystemRenderer renderer = ps.GetComponent<ParticleSystemRenderer>();
             renderer.renderMode = ParticleSystemRenderMode.Billboard;

@@ -110,10 +110,14 @@ namespace Tarsiege.Tests
         public void TearDown()
         {
             Time.captureDeltaTime = 0f;
-            if (_player != null) Object.Destroy(_player);
+            // DestroyImmediate, not Destroy: deferred destruction let one test's
+            // rig survive into the next test's first frames at the SAME stage
+            // coordinates — the source of the OffFlag replay divergence and the
+            // Peel precondition flake (capsule spawning inside a leftover ramp).
+            if (_player != null) Object.DestroyImmediate(_player);
             _player = null;
             foreach (GameObject prop in _props)
-                if (prop != null) Object.Destroy(prop);
+                if (prop != null) Object.DestroyImmediate(prop);
             _props.Clear();
             // Armor assets are real project assets — never destroyed here.
         }
@@ -277,7 +281,14 @@ namespace Tarsiege.Tests
                 float degrees = (i + 0.5f) * 90f / panels;
                 float rad = degrees * Mathf.Deg2Rad;
                 var outward = new Vector3(-Mathf.Sin(rad), -Mathf.Cos(rad), 0f);
-                float chord = 2f * radius * Mathf.Sin(Mathf.PI / (2f * panels));
+                // Chord of ONE panel's arc span: 2·R·sin(Δθ/2), Δθ = 90°/panels. The
+                // half-angle matters — using the full Δθ makes every panel twice as long
+                // as its slot, so each one overshoots its neighbours, buries its leading
+                // end under the floor slab and leaves the trailing end sitting below the
+                // true arc. The upper envelope of that pile is a faceted staircase rather
+                // than a fillet, which is the wrong thing to test a surface-follower on.
+                float halfSpan = 0.5f * (90f / panels) * Mathf.Deg2Rad;
+                float chord = 2f * radius * Mathf.Sin(halfSpan);
                 BuildSurface("fillet" + i,
                     centre + outward * (radius + 0.25f),
                     new Vector3(chord * 1.15f, 0.5f, 60f),
@@ -301,7 +312,11 @@ namespace Tarsiege.Tests
             Vector3 previous = _motor.GlueVisualUp;
             bool previousGlued = _motor.GlueActive;
 
-            for (int frame = 0; frame < 102; frame++) // 1.7 s: 30 m of floor + the arc
+            // 2.2 s. The run-up is ~1.05 s at 30 m/s decaying under flat-ground grip and
+            // the quarter arc another ~0.56 s, so 1.7 s left no margin at all for a
+            // measurement whose whole point is what the frame reaches by the END. The
+            // wall continues above the arc, so extra frames can only add evidence.
+            for (int frame = 0; frame < 132; frame++)
             {
                 yield return null;
                 Vector3 up = _motor.GlueVisualUp;

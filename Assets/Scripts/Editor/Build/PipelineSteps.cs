@@ -117,6 +117,17 @@ namespace Tarsiege.EditorBuild
             // short a row, and CanonicalManifestSource.Build() throws outright when its
             // count disagrees with ContentManifestIds — a whole session that cannot compose.
             { "ForgeNetworkPrefabContent", Tarsiege.Editor.NetworkPrefabContentForge.Run },
+            // D-9 shipping artifact for Health-owned scene entities. Requires the
+            // sandbox scene active (the forge asserts it), so the step opens it —
+            // same scene-destructive class as RunSmoke. Was menu-only, which made
+            // the step every scene change must re-run unrunnable from any chain.
+            { "ForgeMapInitialPopulation", () =>
+                {
+                    UnityEditor.SceneManagement.EditorSceneManager.OpenScene(
+                        "Assets/Scenes/TarsiegeSandbox.unity",
+                        UnityEditor.SceneManagement.OpenSceneMode.Single);
+                    Tarsiege.Editor.MapInitialPopulationForge.Run();
+                } },
             // Arg-taking audits, parameterized via env (batch has no argv per step).
             { "AuditAnimOrientation", () => AnimOrientationAudit.Run(
                 EnvOr("TARSIEGE_OUT_DIR", "Artifacts/audits"),

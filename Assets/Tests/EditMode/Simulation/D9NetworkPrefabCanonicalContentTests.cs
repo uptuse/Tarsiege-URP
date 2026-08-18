@@ -117,9 +117,12 @@ namespace Tarsiege.Tests.Lifecycle
             GameObject root = CreatePlayerSurface();
             PlayerMotor motor = root.GetComponent<PlayerMotor>();
             string[] fields = NetworkPrefabCanonicalizer.SerializedSimConfigFieldNames(root);
+            // 58 -> 68: the ski-glue prototype added experimentalSkiGlue + nine
+            // glue tunables, all SimConfig on the Player network prefab (their
+            // digests regenerate via ForgeNetworkPrefabContent in the same change).
             Assert.That(Array.FindAll(fields,
                 name => name.StartsWith("Tarsiege.PlayerMotor.", StringComparison.Ordinal)).Length,
-                Is.EqualTo(58));
+                Is.EqualTo(68));
 
             foreach (FieldInfo field in SerializedSimConfigFields(typeof(PlayerMotor)))
             {
@@ -129,6 +132,8 @@ namespace Tarsiege.Tests.Lifecycle
                     field.SetValue(motor, (float)previous + 0.125f);
                 else if (field.FieldType == typeof(int))
                     field.SetValue(motor, (int)previous + 1);
+                else if (field.FieldType == typeof(bool))
+                    field.SetValue(motor, !(bool)previous);
                 else if (field.FieldType == typeof(ArmorDefinition))
                 {
                     var armor = ScriptableObject.CreateInstance<ArmorDefinition>();
