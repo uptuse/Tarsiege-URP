@@ -41,6 +41,11 @@ SAMPLE_HZ = 10.0
 
 # (name, waypoint index range in skiLoop [start, end inclusive], entry speed,
 #  max seconds, tilt bar in degrees, hold floor override or None)
+#
+# THE INDICES ARE COUPLED to BaseComplexForge.TraversalSkiLoopLocal (exported to
+# Artifacts/basecomplex/traversals.json by ForgeBaseComplex). If you edit that
+# chain, re-map these ranges in the same change — EXPECTED_CHAIN_LEN below is
+# the tripwire that turns a silent skew into a loud refusal.
 # Tilt bars are per-feature: a roller spine peaks ~34 deg, the ceiling run is
 # a 180 deg claim. One shared bar would either fail honest floors or pass a
 # flat deck as a stunt.
@@ -182,6 +187,15 @@ def main(argv):
     chain = json.load(open(os.path.join(
         os.path.dirname(__file__), "..", "..",
         "Artifacts", "basecomplex", "traversals.json")))["skiLoop"]
+    EXPECTED_CHAIN_LEN = 60
+    if len(chain) != EXPECTED_CHAIN_LEN:
+        print(json.dumps({
+            "verdict": "could-not-run",
+            "error": "skiLoop chain has %d points, this harness expects %d - "
+                     "the chain changed; re-map FEATURES index ranges and update "
+                     "EXPECTED_CHAIN_LEN together" % (len(chain), EXPECTED_CHAIN_LEN),
+        }))
+        return 2
 
     try:
         send("ping", args.port)

@@ -12,14 +12,18 @@ glueMinSpeed — skiing up to speed first would make the run depend on the apron
 rather than on the piece), sweeps the move intent to exercise the carve, polls
 `observe`, and takes a screenshot for the owner's review reel.
 
-WHAT IT CAN AND CANNOT SEE. The bridge publishes position, velocity, speed,
-grounded, skiing and jetting — it does NOT publish the glue latch, and adding a
-field to the observation payload for an experimental flag is not worth the
-surface. So the verdicts here are PROXIES, and honest ones: a rider who keeps
-their speed and does not fall away from the piece was held by something, and on
-a vertical wall or a ceiling the only thing that could have held them is glue.
-Read the screenshots for the rest — this script produces evidence for a human
-judgment, it is not a gate.
+WHAT IT SEES. The bridge publishes the REAL glue latch: `glued` and
+`glueNormal` ride every observation (PlayObserver). A piece passes only if the
+latch held for >= GLUE_HOLD_FLOOR of the run AND the glued surface tilted past
+GLUE_TILT_FLOOR_DEG — a rider gliding along a flat deck never passes, whatever
+their speed. (An earlier version judged by speed-retention proxies and once
+called a fully frozen session a pass; the latch fields exist because of that.)
+
+CAUTION — the six gauntlet pieces are RUNTIME SPAWNS on layer 16 and are NOT in
+the simulation collider registry: arming SKI_GLUE_ENABLE latches the host fatal
+the first time a ground probe hits a piece (docs/SKIGLUE_BASE_HANDOFF.md #2.1).
+Until the gauntlet is forge-authored into the scene, use the BASE circuit
+harness instead: Tools/playtest/baseglue-feel.py.
 
 Usage:
   skiglue-feel.py                 # all six pieces
