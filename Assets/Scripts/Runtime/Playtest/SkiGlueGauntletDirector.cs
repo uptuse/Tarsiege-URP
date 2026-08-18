@@ -59,6 +59,26 @@ namespace Tarsiege
 
         IEnumerator Start()
         {
+            // The sandbox boots to the main menu and NOTHING spawns a player until
+            // PLAY is pressed — the first feel session drove teleports at a menu
+            // screen. Press it programmatically, then wait for the avatar.
+            for (int i = 0; i < 600; i++)
+            {
+                var menu = FindFirstObjectByType<MenuScreen>(FindObjectsInactive.Include);
+                if (menu != null)
+                {
+                    menu.StartPlay();
+                    Debug.Log("[SkiGlue] pressed PLAY programmatically");
+                    break;
+                }
+                yield return null;
+            }
+            for (int i = 0; i < 600; i++)
+            {
+                if (FindFirstObjectByType<PlayerAvatar>() != null) break;
+                yield return null;
+            }
+
             var prefab = Resources.Load<GameObject>(PrefabResource);
             if (prefab == null)
             {

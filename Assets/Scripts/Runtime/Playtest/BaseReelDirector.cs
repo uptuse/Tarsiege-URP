@@ -100,14 +100,9 @@ namespace Tarsiege
 
             if (_chaseMode)
             {
-                var avatar = FindFirstObjectByType<PlayerAvatar>();
-                if (avatar == null)
-                {
-                    Debug.LogError("[BaseReel] chase mode but no PlayerAvatar; aborting.");
-                    enabled = false;
-                    return;
-                }
-                _chaseTarget = avatar.transform;
+                // The avatar spawns AFTER scene load (menu/spawn flow), so don't
+                // abort — LateUpdate polls until it exists and recording starts
+                // from that frame.
                 _totalFrames = 1800;   // 60 s of glue runs
             }
             else
@@ -198,6 +193,24 @@ namespace Tarsiege
         void LateUpdate()
         {
             if (!_recording) return;
+            if (_chaseMode && _chaseTarget == null)
+            {
+                // The LOCAL player only — FindFirstObjectByType grabbed a BOT
+                // standing at Alpha base (bots are PlayerAvatars too) and the
+                // first chase reel filmed it idling. The local avatar is the one
+                // with an enabled input relay.
+                foreach (var avatar in FindObjectsByType<PlayerAvatar>(FindObjectsSortMode.None))
+                {
+                    var relay = avatar.GetComponentInChildren<PlayerInputRelay>(true);
+                    if (relay != null && relay.isActiveAndEnabled)
+                    {
+                        _chaseTarget = avatar.transform;
+                        Debug.Log("[BaseReel] chase target acquired: " + avatar.name);
+                        break;
+                    }
+                }
+                if (_chaseTarget == null) return;   // not spawned yet — hold recording
+            }
             SuppressOverlays();
 
             if (_chaseMode && _chaseTarget != null)
