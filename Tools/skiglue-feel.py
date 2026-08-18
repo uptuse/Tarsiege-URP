@@ -33,6 +33,7 @@ Exit: 0 every piece passed · 1 a piece failed · 2 could not run.
 
 import argparse
 import json
+import math
 import os
 import socket
 import sys
@@ -53,6 +54,12 @@ PIECES = ["quarterpipe", "halfpipe", "tube", "wallrun", "loop", "dome"]
 # drop below the start pad before we call it a fall rather than a ride. The wall
 # and the loop are the strict ones — there is nothing under them to stand on, so
 # any real drop IS the failure.
+# A run must hold the latch for at least this fraction of its samples, and the
+# ridden surface must tilt at least this far off world-up. Both exist because a
+# flat-deck slide passed the old proxy-only judge six times out of six.
+GLUE_HOLD_FLOOR = 0.35
+GLUE_TILT_FLOOR_DEG = 25.0
+
 LIMITS = {
     "quarterpipe": (0.70, 12.0),
     "halfpipe": (0.70, 12.0),
@@ -112,6 +119,21 @@ def load_anchors():
 def judge(piece, samples, start_y):
     """Verdict for one piece from its observation samples.
 
+    THE VERDICT IS THE GLUE LATCH. An earlier version of this file scored speed
+    retention and fall distance as PROXIES, because the bridge did not publish
+    glue state — and a player who slid across the flat approach deck without ever
+    touching the piece satisfied both, so all six pieces reported "pass" for a
+    session in which the mechanic never engaged. PlayObserver now publishes
+    `glued` and `glueNormal`; a pass requires BOTH:
+
+      * the latch was actually held for a meaningful stretch of the run, and
+      * the glued surface left the horizontal — a floor is not a stunt. Riding
+        a flat deck IS the failure this harness exists to catch, so a run that
+        stays glued at normal (0,1,0) the whole way is a fail, not a pass.
+
+    Speed retention is kept as a SECONDARY check (glue must not eat momentum)
+    but it can no longer produce a green on its own.
+
     Pure, and separated from the socket work on purpose: --self-test exercises
     exactly this, so the thresholds can be proven to fail before any green from a
     live session is worth anything.
@@ -126,7 +148,24 @@ def judge(piece, samples, start_y):
     retention = exit_speed / entry if entry > 0.01 else 0.0
     drop = start_y - min(s["y"] for s in samples)
 
+    glued = [s for s in samples if s.get("glued")]
+    glued_frac = len(glued) / float(len(samples))
+    # How far the ridden surface tilted off world-up, in degrees.
+    def tilt(sample):
+        n = sample.get("glueNormal") or [0.0, 1.0, 0.0]
+        y = max(-1.0, min(1.0, float(n[1])))
+        return math.degrees(math.acos(y))
+    max_tilt = max([tilt(s) for s in glued], default=0.0)
+
     failures = []
+    if glued_frac < GLUE_HOLD_FLOOR:
+        failures.append("glue held for only %.0f%% of the run (floor %.0f%%) — "
+                        "the rider never latched to this piece"
+                        % (glued_frac * 100, GLUE_HOLD_FLOOR * 100))
+    if max_tilt < GLUE_TILT_FLOOR_DEG:
+        failures.append("ridden surface never left the horizontal (max tilt %.1f deg, "
+                        "floor %.1f deg) — this is a flat-deck run, not a %s"
+                        % (max_tilt, GLUE_TILT_FLOOR_DEG, piece))
     if retention < retention_floor:
         failures.append("kept only %.0f%% of entry speed (floor %.0f%%)"
                         % (retention * 100, retention_floor * 100))
@@ -138,6 +177,8 @@ def judge(piece, samples, start_y):
         "piece": piece,
         "verdict": "pass" if not failures else "fail",
         "ok": not failures,
+        "glued_fraction": round(glued_frac, 3),
+        "max_surface_tilt_deg": round(max_tilt, 1),
         "entry_speed": round(entry, 2),
         "exit_speed": round(exit_speed, 2),
         "min_speed": round(min(speeds), 2),
@@ -171,6 +212,8 @@ def run_piece(piece, anchor, port, speed, seconds, sample_hz):
                 "speed": me["speed"],
                 "grounded": me.get("grounded"),
                 "skiing": me.get("skiing"),
+                "glued": bool(me.get("glued")),
+                "glueNormal": me.get("glueNormal") or [0.0, 1.0, 0.0],
             })
         if i == shot_at:
             os.makedirs(SHOT_DIR, exist_ok=True)

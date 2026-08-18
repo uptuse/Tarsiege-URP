@@ -270,6 +270,13 @@ namespace Tarsiege
                 sb.Append(",\"skiing\":").Append(avatar.motor.Skiing ? "true" : "false");
                 sb.Append(",\"jetting\":").Append(avatar.motor.Jetting ? "true" : "false");
                 sb.Append(",\"diving\":").Append(avatar.motor.Diving ? "true" : "false");
+                // Glue latch + its surface normal. Without these the feel harness
+                // can only guess from speed/fall proxies — and a player standing
+                // on a flat deck satisfies every proxy while glue never engages,
+                // which is exactly how a six-piece "pass" got reported for a run
+                // that never touched the geometry.
+                sb.Append(",\"glued\":").Append(avatar.motor.GlueActive ? "true" : "false");
+                sb.Append(",\"glueNormal\":").Append(PlayJson.V3(avatar.motor.GlueVisualUp));
             }
             if (avatar.health != null)
             {
