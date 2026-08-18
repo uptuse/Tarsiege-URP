@@ -39,6 +39,7 @@ namespace Tarsiege.Tests
         readonly List<GameObject> _props = new List<GameObject>();
         GameObject _player;
         PlayerMotor _motor;
+        Vector3 _savedGravity;
 
         static ArmorDefinition LoadArmor(string armorName)
         {
@@ -97,12 +98,26 @@ namespace Tarsiege.Tests
             _motor.experimentalSkiGlue = true;
             _motor.skiHeld = true;
             _motor.SetVelocity(velocity);
+            // The project runs with autoSyncTransforms OFF, so every surface built and
+            // every capsule teleported above exists only on the Transform side until the
+            // next physics step. The motor's first tick runs BEFORE that step, so
+            // engagement was a race: whichever tests' first probe happened to follow an
+            // internal sync passed, the rest never grabbed and fell away — the exact
+            // run-to-run flap this suite showed. A scene load syncs implicitly; a staged
+            // fixture must do it by hand.
+            Physics.SyncTransforms();
         }
 
         [SetUp]
         public void SetUp()
         {
             Time.captureDeltaTime = 1f / 60f;
+            // Saved and RESTORED in TearDown: PlayMode tests share one play session, so
+            // a fixture that rewrites process-wide physics state and walks away hands
+            // every later fixture a different world — measured as VehicleRespawn /
+            // VisualHarness / WorldQuery tests flapping only in runs where this fixture
+            // ran first.
+            _savedGravity = Physics.gravity;
             Physics.gravity = new Vector3(0f, -20f, 0f);
         }
 
@@ -110,6 +125,7 @@ namespace Tarsiege.Tests
         public void TearDown()
         {
             Time.captureDeltaTime = 0f;
+            Physics.gravity = _savedGravity;
             // DestroyImmediate, not Destroy: deferred destruction let one test's
             // rig survive into the next test's first frames at the SAME stage
             // coordinates — the source of the OffFlag replay divergence and the
@@ -403,6 +419,12 @@ namespace Tarsiege.Tests
             BuildPlayer(start);
             if (flag.HasValue) _motor.experimentalSkiGlue = flag.Value;
             _motor.enabled = false; // no Update-driven accumulator; we own the tick boundary
+            // autoSyncTransforms is OFF project-wide, and replay A used to run in the
+            // very frame the ramp was authored — its sweeps saw the ramp's UNSYNCED pose
+            // while replay B, one frame later, saw the placed one. Bit-identity then
+            // "diverged" around tick 38 for reasons that had nothing to do with the flag.
+            // Syncing here makes both replays sweep the same world.
+            Physics.SyncTransforms();
 
             for (int i = 0; i < positions.Length; i++)
             {

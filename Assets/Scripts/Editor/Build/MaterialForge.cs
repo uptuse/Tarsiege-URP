@@ -803,6 +803,26 @@ namespace Tarsiege.EditorBuild
             CreateLit("M_ComplexHull", PlateTex,
                       new Color(0.88f, 0.90f, 0.94f), new Color(0.66f, 0.68f, 0.72f),
                       metallic: 0.22f, smoothness: 0.42f, uvScale: 0.30f);
+            // The hull is the Broadside read and Broadside armor is LIGHT, matte,
+            // nearly untextured panelling — the geometry (cornices, buttresses,
+            // stepped crowns) carries the detail. The metal_plate albedo stretched
+            // over 200 m walls rendered as dark corrugated planks (the owner's
+            // "warehouse"), so the hull keeps the plate's NORMAL map for micro
+            // relief and drops the albedo/mask entirely.
+            var hullMat = AssetDatabase.LoadAssetAtPath<Material>(
+                MatDir + "M_ComplexHull.mat");
+            if (hullMat != null)
+            {
+                hullMat.SetTexture("_BaseMap", null);
+                hullMat.SetTexture("_BaseColorMap", null);
+                hullMat.SetTexture("_MaskMap", null);
+                UrpMaterialCompat.SetColor(hullMat, "_BaseColor",
+                    new Color(0.76f, 0.80f, 0.86f));
+                UrpMaterialCompat.SetFloat(hullMat, "_Metallic", 0.10f);
+                UrpMaterialCompat.SetFloat(hullMat, "_Smoothness", 0.34f);
+                Validate(hullMat);
+                EditorUtility.SetDirty(hullMat);
+            }
             CreateLit("M_ComplexInterior", PlateTex,
                       new Color(0.32f, 0.34f, 0.38f), new Color(0.22f, 0.23f, 0.26f),
                       metallic: 0.30f, smoothness: 0.34f, uvScale: 0.90f);

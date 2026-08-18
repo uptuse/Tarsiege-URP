@@ -65,6 +65,8 @@ namespace Tarsiege
         int _frame;
         int _totalFrames;
         bool _recording;
+        RenderTexture _rt;
+        Texture2D _tex;
 
         // Tour interpolation state.
         Vector3[] _positions;
@@ -97,13 +99,20 @@ namespace Tarsiege
             _cam.nearClipPlane = 0.1f;
             _cam.farClipPlane = 4000f;
             camGo.AddComponent<AudioListener>();
+            // Explicit render target: ScreenCapture.CaptureScreenshot dumps the
+            // OS swapchain, and an UNFOCUSED editor never repaints it — the
+            // first chase reel was 2700 identical copies of a stale backbuffer.
+            // Rendering the reel camera into an RT by hand does not depend on
+            // the window at all (FlythroughRecorder's pattern).
+            _rt = new RenderTexture(1280, 720, 24, RenderTextureFormat.ARGB32);
+            _tex = new Texture2D(1280, 720, TextureFormat.RGB24, false);
 
             if (_chaseMode)
             {
                 // The avatar spawns AFTER scene load (menu/spawn flow), so don't
                 // abort — LateUpdate polls until it exists and recording starts
                 // from that frame.
-                _totalFrames = 1800;   // 60 s of glue runs
+                _totalFrames = 2700;   // 90 s of glue runs — six features + resets
             }
             else
             {
@@ -211,6 +220,12 @@ namespace Tarsiege
                 }
                 if (_chaseTarget == null) return;   // not spawned yet — hold recording
             }
+            // Hold until the run actually reaches the site: the first reel spent
+            // 400 frames on the avatar idling at its spawn base while the
+            // harness was still being armed.
+            if (_chaseMode && _frame == 0 &&
+                Vector3.Distance(_chaseTarget.position, _complex.position) > 400f)
+                return;
             SuppressOverlays();
 
             if (_chaseMode && _chaseTarget != null)
@@ -220,7 +235,9 @@ namespace Tarsiege
                 if (motor != null) vel = motor.Velocity;
                 Vector3 back = vel.sqrMagnitude > 4f
                     ? -vel.normalized : -_chaseTarget.forward;
-                Vector3 wanted = _chaseTarget.position + back * 9f + Vector3.up * 3.5f;
+                // 6 m back / 2.2 m up (was 9/3.5): at 9 m the rider was a dot —
+                // the first reels were unreadable inside 12-18 m rooms.
+                Vector3 wanted = _chaseTarget.position + back * 6f + Vector3.up * 2.2f;
                 _cam.transform.position = Vector3.Lerp(
                     _cam.transform.position, wanted, 0.12f);
                 _cam.transform.rotation = Quaternion.Slerp(_cam.transform.rotation,
@@ -238,8 +255,16 @@ namespace Tarsiege
                     (look - _cam.transform.position).normalized, Vector3.up);
             }
 
-            ScreenCapture.CaptureScreenshot(
-                Path.Combine(OutDir, "f_" + _frame.ToString("00000") + ".png"));
+            RenderTexture prev = RenderTexture.active;
+            _cam.targetTexture = _rt;
+            _cam.Render();
+            RenderTexture.active = _rt;
+            _tex.ReadPixels(new Rect(0, 0, _rt.width, _rt.height), 0, 0);
+            _cam.targetTexture = null;
+            RenderTexture.active = prev;
+            File.WriteAllBytes(
+                Path.Combine(OutDir, "f_" + _frame.ToString("00000") + ".png"),
+                _tex.EncodeToPNG());
             _frame++;
             if (_frame >= _totalFrames)
             {
