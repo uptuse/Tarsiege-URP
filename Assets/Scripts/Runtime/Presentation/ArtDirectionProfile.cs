@@ -16,11 +16,11 @@ namespace Tarsiege
         // atmosphere pass. Tune HERE; the asset is output.
         //
         // TerrainLookTests.FogProfile_IsTheAuthoredRuntimeSourceOfTruth pins code == asset.
-        public const float DefaultClearMeanFreePath = 650f;
-        public const float DefaultStormMeanFreePath = 400f;
+        public const float DefaultClearMeanFreePath = 560f;
+        public const float DefaultStormMeanFreePath = 370f;
         public const float DefaultFogBaseHeight = 165f;
         public const float DefaultFogFalloff = 440f;
-        public const float DefaultFogSkyStrength = 0.52f;
+        public const float DefaultFogSkyStrength = 0.59f;
         public const float DefaultArmorAccentEmissive = 1.6f;
         public static readonly Color DefaultClearFog = new(0.72f, 0.80f, 0.94f);
 

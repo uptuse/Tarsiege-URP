@@ -1112,8 +1112,10 @@ namespace Tarsiege.EditorBuild
                 atlas = AssetDatabase.LoadAssetAtPath<Texture2D>(TexDir + "cloud_sprites.png");
             if (atlas != null) mat.SetTexture("_CloudAtlas", atlas);
             mat.SetColor("_SunColor", new Color(1f, 0.99f, 0.96f, 1f));
-            mat.SetFloat("_Intensity", 1f);
+            mat.SetFloat("_Intensity", 0.84f);
             mat.SetFloat("_Coverage", 0.5f);
+            mat.SetVector("_AtlasGrid", new Vector4(4f, 3f, 0f, 0f));
+            mat.SetFloat("_Opacity", 0.56f);
             Forge.CreateAsset(mat, MatDir + "M_Clouds.mat");
         }
 
@@ -1302,8 +1304,8 @@ namespace Tarsiege.EditorBuild
         }
 
         /// <summary>
-        /// Billboard cloud field: ~26 sprite quads on a wide ring around the rig,
-        /// 900-2300 m up, 260-720 m across, each pointing at one of the four atlas
+        /// Billboard cloud field: one draw call of clustered photographic sprite quads,
+        /// 1000-3200 m up, 500-1500 m across, each pointing at one of the atlas
         /// cells. All four verts of a quad sit at the cloud CENTER; TEXCOORD1
         /// carries the corner offset the shader expands along the view axes.
         /// Deterministic layout (fixed seed) with a clear lane straight overhead so
@@ -1316,30 +1318,36 @@ namespace Tarsiege.EditorBuild
             var uv = new List<Vector2>();
             var corner = new List<Vector2>();
             var t = new List<int>();
-            // 22 cloud MASSES, each 2-4 overlapping quads: overlap is what breaks
-            // the single-sprite lenticular-UFO silhouette into cumulus complexity.
-            const int Masses = 22;
+            // Twelve horizon masses and four higher sheets. Each is 3-5 overlapping puffs:
+            // overlap is what breaks the single-sprite lenticular silhouette into a broad
+            // authored cloud bank. It remains one material, one mesh, and one draw call.
+            const int Masses = 16;
             var centers = new List<Vector3>();
             var widths = new List<float>();
             for (int m = 0; m < Masses; m++)
             {
                 float az = (m / (float)Masses) * Mathf.PI * 2f
                            + (float)rng.NextDouble() * 0.55f;
-                float dist = 1400f + (float)rng.NextDouble() * 2600f;
-                float alt = 850f + (float)rng.NextDouble() * 1500f;
+                bool high = m >= 12;
+                float dist = high
+                    ? 1200f + (float)rng.NextDouble() * 1500f
+                    : 3000f + (float)rng.NextDouble() * 1300f;
+                float alt = high
+                    ? 1850f + (float)rng.NextDouble() * 650f
+                    : 650f + (float)rng.NextDouble() * 650f;
                 var baseC = new Vector3(Mathf.Sin(az) * dist, alt, Mathf.Cos(az) * dist);
-                float baseW = 420f + (float)rng.NextDouble() * 620f;
-                int puffs = 2 + rng.Next(3);
+                float baseW = (high ? 850f : 1080f) + (float)rng.NextDouble() * 620f;
+                int puffs = 3 + rng.Next(3);
                 for (int q = 0; q < puffs; q++)
                 {
-                    float off = q == 0 ? 0f : (0.28f + 0.25f * (float)rng.NextDouble());
+                    float off = q == 0 ? 0f : (0.22f + 0.58f * (float)rng.NextDouble());
                     float side = rng.Next(2) == 0 ? -1f : 1f;
                     var c = baseC + new Vector3(
                         Mathf.Cos(az) * off * baseW * side,
-                        ((float)rng.NextDouble() - 0.35f) * baseW * 0.16f,
+                        ((float)rng.NextDouble() - 0.42f) * baseW * (high ? 0.10f : 0.19f),
                         -Mathf.Sin(az) * off * baseW * side);
                     centers.Add(c);
-                    widths.Add(baseW * (q == 0 ? 1f : 0.55f + 0.3f * (float)rng.NextDouble()));
+                    widths.Add(baseW * (q == 0 ? 1f : 0.48f + 0.38f * (float)rng.NextDouble()));
                 }
             }
             // Atlas layout adapts to whichever atlas CreateCloudMaterial selected:
@@ -1380,7 +1388,17 @@ namespace Tarsiege.EditorBuild
             mesh.SetTriangles(t, 0);
             // Bounds must span the whole ring or the camera-anchored field culls.
             mesh.bounds = new Bounds(Vector3.zero, new Vector3(9000f, 5200f, 9000f));
-            Forge.CreateAsset(mesh, MeshDir + "sky_cloud_sprites.asset");
+            Mesh persistedCloudMesh = Forge.CreateAsset(
+                mesh, MeshDir + "sky_cloud_sprites.asset");
+            foreach (UnityEngine.Object existing in AssetDatabase.LoadAllAssetsAtPath(
+                         MeshDir + "sky_cloud_sprites.asset"))
+                if (existing is Mesh existingMesh && existingMesh != persistedCloudMesh)
+                    UnityEngine.Object.DestroyImmediate(existingMesh, true);
+            Mesh renderCloudMesh = UnityEngine.Object.Instantiate(persistedCloudMesh);
+            renderCloudMesh.name = persistedCloudMesh.name + "_render";
+            AssetDatabase.AddObjectToAsset(renderCloudMesh, persistedCloudMesh);
+            renderCloudMesh.UploadMeshData(false);
+            AssetDatabase.SaveAssets();
 
             var mat = AssetDatabase.LoadAssetAtPath<Material>(MatDir + "M_Clouds.mat");
             if (mat == null)
@@ -1390,8 +1408,7 @@ namespace Tarsiege.EditorBuild
             }
             var go = new GameObject("CloudDome");
             go.transform.SetParent(parent.transform, false);
-            go.AddComponent<MeshFilter>().sharedMesh =
-                AssetDatabase.LoadAssetAtPath<Mesh>(MeshDir + "sky_cloud_sprites.asset");
+            go.AddComponent<MeshFilter>().sharedMesh = renderCloudMesh;
             var mr = go.AddComponent<MeshRenderer>();
             mr.sharedMaterial = mat;
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;

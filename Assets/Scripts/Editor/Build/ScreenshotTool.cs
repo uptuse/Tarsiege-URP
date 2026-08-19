@@ -197,6 +197,13 @@ namespace Tarsiege.EditorBuild
 
         static readonly Dictionary<string, Bookmark> Bookmarks = new Dictionary<string, Bookmark>
         {
+            // Four cardinal skyline checks from the literal map centre. These are intentionally
+            // low, gameplay-like frames: backdrop work must read as a continuous silhouette
+            // from where most traversal happens, not only from hand-picked scenic overlooks.
+            ["center_north"] = new Bookmark { pos = new Vector2(2048f, 2048f), lookAt = new Vector2(2048f, 4050f), heightOffset = 24f, lookHeight = 220f, fov = 70f },
+            ["center_east"]  = new Bookmark { pos = new Vector2(2048f, 2048f), lookAt = new Vector2(4050f, 2048f), heightOffset = 24f, lookHeight = 220f, fov = 70f },
+            ["center_south"] = new Bookmark { pos = new Vector2(2048f, 2048f), lookAt = new Vector2(2048f, 46f),   heightOffset = 24f, lookHeight = 220f, fov = 70f },
+            ["center_west"]  = new Bookmark { pos = new Vector2(2048f, 2048f), lookAt = new Vector2(46f, 2048f),   heightOffset = 24f, lookHeight = 220f, fov = 70f },
             // Alpha plateau rim looking down the valley toward Beta.
             ["vista"] = new Bookmark { pos = new Vector2(900f, 1250f), lookAt = new Vector2(3200f, 3100f), heightOffset = 25f },
             // BunkerHall facade + vehicle door + forcefield from 48 m out on the
@@ -513,6 +520,17 @@ namespace Tarsiege.EditorBuild
                 if (tex != null) UnityEngine.Object.DestroyImmediate(tex);
                 if (rt != null)
                 {
+                    // A timed-out MCP screenshot request can enter cleanup while the temporary
+                    // camera still owns this target. Detach both camera and active RT first;
+                    // otherwise Unity logs one error per remaining bookmark and the sweep stalls.
+                    if (go != null)
+                    {
+                        Camera cleanupCamera = go.GetComponent<Camera>();
+                        if (cleanupCamera != null && cleanupCamera.targetTexture == rt)
+                            cleanupCamera.targetTexture = null;
+                    }
+                    if (RenderTexture.active == rt)
+                        RenderTexture.active = null;
                     rt.Release();
                     UnityEngine.Object.DestroyImmediate(rt);
                 }

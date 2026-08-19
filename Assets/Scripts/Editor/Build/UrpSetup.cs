@@ -177,22 +177,35 @@ namespace Tarsiege.EditorBuild
             return Forge.CreateAsset(mat, SkyboxPath);
         }
 
-        /// <summary>Stock procedural gradient — the fallback when no HDRI is staged.</summary>
+        /// <summary>Art-directed analytical gradient — the fallback when no HDRI is staged.</summary>
         static Material CreateProceduralSkybox()
         {
-            Shader shader = Shader.Find("Skybox/Procedural");
+            Shader shader = Shader.Find("Tarsiege/AtmosphericSkybox");
+            if (shader == null)
+                shader = Shader.Find("Skybox/Procedural");
             if (shader == null)
             {
-                Debug.LogWarning("[UrpSetup] Skybox/Procedural not found; sky left at default");
+                Debug.LogWarning("[UrpSetup] no procedural skybox shader found; sky left at default");
                 return null;
             }
             var mat = new Material(shader) { name = "TarsiegeSky" };
-            mat.SetFloat("_SunSize", 0.035f);
-            mat.SetFloat("_SunSizeConvergence", 3f);
+            mat.SetFloat("_SunSize", 0.018f);
             mat.SetFloat("_AtmosphereThickness", 1.0f);
             mat.SetColor("_SkyTint", new Color(0.62f, 0.66f, 0.72f, 1f));
-            mat.SetColor("_GroundColor", new Color(0.28f, 0.26f, 0.22f, 1f));
-            mat.SetFloat("_Exposure", 1.15f);
+            if (shader.name == "Tarsiege/AtmosphericSkybox")
+            {
+                mat.SetColor("_ZenithColor", new Color(0.08f, 0.23f, 0.54f, 1f));
+                mat.SetColor("_MidColor", new Color(0.27f, 0.51f, 0.84f, 1f));
+                mat.SetColor("_HorizonColor", new Color(0.70f, 0.84f, 0.98f, 1f));
+                mat.SetColor("_GroundColor", new Color(0.22f, 0.28f, 0.36f, 1f));
+                mat.SetColor("_SunColor", new Color(1.00f, 0.83f, 0.58f, 1f));
+            }
+            else
+            {
+                mat.SetFloat("_SunSizeConvergence", 3f);
+                mat.SetColor("_GroundColor", new Color(0.28f, 0.26f, 0.22f, 1f));
+            }
+            mat.SetFloat("_Exposure", 1f);
             // Take the return value — see CreateHdriSkybox.
             return Forge.CreateAsset(mat, SkyboxPath);
         }

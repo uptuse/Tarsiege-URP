@@ -30,9 +30,11 @@ Material:
     m_Ints: []
     m_Floats:
     - _Coverage: 0.5
-    - _Intensity: 1
+    - _Intensity: 0.84
+    - _Opacity: 0.56
     - _WindJitter: 0
     m_Colors:
+    - _AtlasGrid: {r: 4, g: 3, b: 0, a: 0}
     - _SunColor: {r: 1, g: 0.99, b: 0.96, a: 1}
     - _SunDir: {r: 0, g: 1, b: 0, a: 0}
     - _WindScroll: {r: 0, g: 0, b: 0, a: 0}
