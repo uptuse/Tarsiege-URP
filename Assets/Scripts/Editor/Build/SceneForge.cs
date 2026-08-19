@@ -65,6 +65,7 @@ namespace Tarsiege.EditorBuild
             BuildAlphaBase();
             BuildBetaBase();
             BuildComplexC();     // additive Site C; samples terrain, never writes it
+            BuildReliquary();    // Fable 5; monumental self-grounding interior landscape
             BuildSkiCourse();
             BuildDummies();
             if (ColourLineupEnabled) BuildColourLineup();
@@ -2219,6 +2220,46 @@ namespace Tarsiege.EditorBuild
             Forge.Ok("ComplexC at " + position.ToString("F1") + " yaw " +
                      BaseComplexForge.SiteYaw + " (deck " + BaseComplexForge.PlinthSink +
                      " m below the sampled median)");
+        }
+
+        /// <summary>
+        /// Fable 5 / The Carved Broadside. The terrain below this 460 x 380 m footprint
+        /// varies by roughly 45 m, so the prefab carries a 60 m carved plinth and is
+        /// seated at the highest footprint sample. This keeps every interior route
+        /// clear without changing one heightmap sample; the low side reads as a
+        /// monumental undercroft rather than a floating slab.
+        /// </summary>
+        static void BuildReliquary()
+        {
+            var root = Group("CarvedBroadside");
+            Vector2 site = ReliquaryBaseForge.Site;
+            float deckY = MaxGroundY(site.x, site.y,
+                Mathf.Max(ReliquaryBaseForge.FootprintHalfX,
+                          ReliquaryBaseForge.FootprintHalfZ), 64) + 5f;
+            Vector3 position = new Vector3(site.x, deckY, site.y);
+
+            GameObject reliquary = PlaceBuilding(ReliquaryBaseForge.PrefabName,
+                position, ReliquaryBaseForge.SiteYaw, root.transform, Team.Alpha,
+                ReliquaryBaseForge.SceneInstanceName);
+            if (reliquary == null)
+            {
+                Debug.LogWarning("[SceneForge] " + ReliquaryBaseForge.PrefabName +
+                    " missing — The Carved Broadside skipped. Run ForgeReliquary.");
+                return;
+            }
+
+            CreateReflectionProbe("Carved Broadside Heart Reflection Probe",
+                reliquary.transform.TransformPoint(new Vector3(0f, 36f, 0f)),
+                ReliquaryBaseForge.SiteYaw, new Vector3(360f, 112f, 310f),
+                reliquary.transform, 10f);
+
+            var wp = Place("Prefabs/Sandbox/WaypointMarker",
+                OnGround(site.x, site.y), 0f, root.transform,
+                "Waypoint The Carved Broadside");
+            wp.GetComponent<Waypoint>().label = "The Carved Broadside";
+
+            Forge.Ok("The Carved Broadside at " + position.ToString("F1") +
+                " — one visible heart, split approaches, open shoulders and crown");
         }
 
         /// <summary>Highest terrain sample over a disc (rings + center) — used to

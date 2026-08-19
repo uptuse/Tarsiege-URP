@@ -42,7 +42,7 @@ namespace Tarsiege.EditorBuild
     /// Design rules enforced here (they come from Track B's capsule decision — the
     /// player keeps CharacterController.Move with an upright capsule, so a concave
     /// transition tighter than the capsule support radius cannot be ridden):
-    ///   * corridor width 8-15 m (<see cref="MinCorridorWidth"/>/<see cref="MaxCorridorWidth"/>)
+    ///   * corridor width 8-44 m (<see cref="MinCorridorWidth"/>/<see cref="MaxCorridorWidth"/>)
     ///   * every concave fillet radius >= 7 m (<see cref="MinFilletRadius"/>) — HARD, throws
     ///   * sampled spine curvature >= 7 m — SOFT, warns (resampling and smoothing
     ///     make this noisy; the seam gate below is the one that must fail closed)
@@ -93,7 +93,10 @@ namespace Tarsiege.EditorBuild
         /// <summary>Capsule support constraint from Track B. Concave fillets below this cannot be skied.</summary>
         internal const float MinFilletRadius = 7f;
         internal const float MinCorridorWidth = 8f;
-        internal const float MaxCorridorWidth = 15f;
+        // The Carved Broadside's primary avenues are architecture-scale. Legacy
+        // routes retain their authored dimensions; the wider ceiling permits a
+        // 16-20 m flat deck plus two independently safe 12 m wall transitions.
+        internal const float MaxCorridorWidth = 44f;
 
         /// <summary>Seam gate: max angle between adjacent collision-mesh quad normals.</summary>
         internal const float MaxSeamDeviationDeg = 25f;
@@ -141,6 +144,14 @@ namespace Tarsiege.EditorBuild
 
             /// <summary>Extra wall above the trough's own transition, metres.</summary>
             public float wallExtra = 1.5f;
+
+            /// <summary>
+            /// HalfPipe only: optional flat ride deck between the two curved wall
+            /// transitions. Zero preserves the legacy semicircular trough. A positive
+            /// value turns the route into a Broadside-style carved corridor; each wall
+            /// fillet radius becomes (width - flatWidth) / 2.
+            /// </summary>
+            public float flatWidth;
 
             /// <summary>Shell thickness, metres.</summary>
             public float thickness = 1.5f;
@@ -340,9 +351,17 @@ namespace Tarsiege.EditorBuild
             switch (spec.primitive)
             {
                 case RoutePrimitive.Tube:
-                case RoutePrimitive.HalfPipe:
                 case RoutePrimitive.WallLoop:
                     RequireFillet(who, "trough/pipe radius", spec.width * 0.5f);
+                    break;
+                case RoutePrimitive.HalfPipe:
+                    float halfPipeRadius = spec.flatWidth > 0f
+                        ? (spec.width - spec.flatWidth) * .5f
+                        : spec.width * .5f;
+                    if (spec.flatWidth < 0f || spec.flatWidth >= spec.width)
+                        throw new InvalidOperationException(who + "flat width " +
+                            spec.flatWidth + " m must be zero or inside the corridor width.");
+                    RequireFillet(who, "trough wall radius", halfPipeRadius);
                     break;
                 case RoutePrimitive.QuarterPipe:
                     RequireFillet(who, "transition radius", spec.width);
@@ -536,6 +555,9 @@ namespace Tarsiege.EditorBuild
         /// </summary>
         static ProfileData TroughProfile(RouteSpec spec, int segments)
         {
+            if (spec.flatWidth > 0f)
+                return FlatBottomTroughProfile(spec, segments);
+
             float r = spec.width * 0.5f;
             float t = spec.thickness;
             float h = Mathf.Max(0f, spec.wallExtra);
@@ -564,6 +586,67 @@ namespace Tarsiege.EditorBuild
                 points = pts.ToArray(),
                 rideFirstBand = 4 + arc,
                 rideLastBand = 5 + 2 * arc,
+            };
+        }
+
+        /// <summary>
+        /// Broad flat deck with quarter-circle transitions into both walls. This is
+        /// the architectural corridor profile: it retains glue-continuous curvature
+        /// without making every hallway look like a freestanding halfpipe.
+        /// </summary>
+        static ProfileData FlatBottomTroughProfile(RouteSpec spec, int segments)
+        {
+            float flat = Mathf.Clamp(spec.flatWidth, .1f, spec.width - .1f);
+            float halfFlat = flat * .5f;
+            float r = (spec.width - flat) * .5f;
+            float halfWidth = halfFlat + r;
+            float t = spec.thickness;
+            float h = Mathf.Max(0f, spec.wallExtra);
+            int arc = Mathf.Max(3, segments / 2);
+            var pts = new List<Vector2>(arc * 4 + 12);
+
+            // Outer shell: left wall, left fillet, underside, right fillet, wall.
+            pts.Add(new Vector2(-(halfWidth + t), r + h));
+            pts.Add(new Vector2(-(halfWidth + t), r));
+            for (int i = 1; i <= arc; i++)
+            {
+                float a = Mathf.Lerp(-90f, 0f, i / (float)arc) * Mathf.Deg2Rad;
+                pts.Add(new Vector2(-halfFlat + (r + t) * Mathf.Sin(a),
+                    r - (r + t) * Mathf.Cos(a)));
+            }
+            pts.Add(new Vector2(halfFlat, -t));
+            for (int i = 1; i <= arc; i++)
+            {
+                float a = Mathf.Lerp(0f, 90f, i / (float)arc) * Mathf.Deg2Rad;
+                pts.Add(new Vector2(halfFlat + (r + t) * Mathf.Sin(a),
+                    r - (r + t) * Mathf.Cos(a)));
+            }
+            pts.Add(new Vector2(halfWidth + t, r + h));
+
+            // Inner ride surface, returned from right wall to left wall.
+            int rideFirst = pts.Count;
+            pts.Add(new Vector2(halfWidth, r + h));
+            pts.Add(new Vector2(halfWidth, r));
+            for (int i = 1; i <= arc; i++)
+            {
+                float a = Mathf.Lerp(90f, 0f, i / (float)arc) * Mathf.Deg2Rad;
+                pts.Add(new Vector2(halfFlat + r * Mathf.Sin(a),
+                    r - r * Mathf.Cos(a)));
+            }
+            pts.Add(new Vector2(-halfFlat, 0f));
+            for (int i = 1; i <= arc; i++)
+            {
+                float a = Mathf.Lerp(0f, -90f, i / (float)arc) * Mathf.Deg2Rad;
+                pts.Add(new Vector2(-halfFlat + r * Mathf.Sin(a),
+                    r - r * Mathf.Cos(a)));
+            }
+            pts.Add(new Vector2(-halfWidth, r + h));
+
+            return new ProfileData
+            {
+                points = pts.ToArray(),
+                rideFirstBand = rideFirst,
+                rideLastBand = pts.Count - 2,
             };
         }
 
