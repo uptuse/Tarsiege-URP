@@ -79,6 +79,10 @@ namespace Tarsiege.EditorBuild
 
         static void CaptureAll(string outDir)
         {
+            string targetFilter = Environment.GetEnvironmentVariable("TARSIEGE_FX_TARGET");
+            string distanceFilter = Environment.GetEnvironmentVariable("TARSIEGE_FX_DISTANCE");
+            float requestedDistance;
+            bool filterDistance = float.TryParse(distanceFilter, out requestedDistance);
             // Open valley floor, away from both bases (the first capture staged
             // inside the Alpha bunker in the dark). The explosion floats 6 m up
             // and the camera looks slightly upward, so the burst reads against
@@ -100,6 +104,9 @@ namespace Tarsiege.EditorBuild
             {
                 foreach (var (fxName, scale) in Targets)
                 {
+                    if (!string.IsNullOrEmpty(targetFilter) &&
+                        !string.Equals(fxName, targetFilter, StringComparison.Ordinal))
+                        continue;
                     var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(
                         "Assets/Resources/Prefabs/FX/" + fxName + ".prefab");
                     if (prefab == null)
@@ -110,6 +117,8 @@ namespace Tarsiege.EditorBuild
 
                     foreach (float dist in Distances)
                     {
+                        if (filterDistance && Mathf.Abs(dist - requestedDistance) > 0.01f)
+                            continue;
                         var inst = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
                         try
                         {

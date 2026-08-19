@@ -72,7 +72,11 @@ namespace Tarsiege.EditorBuild
                 scale = 1.2f, lifetime = 2f },
             new Swap { fx = "FX_MuzzleFlash",
                 source = WFX + "MuzzleFlashes/4Planes/WFX_MF 4P RIFLE1.prefab",
-                scale = 1.1f, lifetime = 0.5f },
+                // The source is authored for a world-scale rifle showcase. At
+                // 1.1 it filled most of the first-person frame and drove exposure
+                // dark long enough to hide the projectile and impact. Keep the
+                // layered flame shape, but confine it to the actual barrel tip.
+                scale = 0.025f, lifetime = 0.11f },
         };
 
         internal static void Run()
@@ -102,13 +106,14 @@ namespace Tarsiege.EditorBuild
             GameObject root = PrefabUtility.LoadPrefabContents(fxPath);
             try
             {
-                // Strip old visual children. Light children are KEPT: the forged flash
-                // light is a child, not a root component, and blanket-killing children
-                // silently deleted it from every swapped prefab — so ExplosionVfxController's
-                // GetComponentInChildren<Light> found nothing and the pulse never ran.
+                // Strip old visual children. Keep only a DIRECT forged Light child.
+                // Testing GetComponentInChildren<Light> here also kept imported Payload
+                // roots that happened to contain a light, so every re-forge appended a
+                // second complete muzzle flash. That multiplication was the exposure
+                // blowout seen in the live first-person reel.
                 var kill = new List<GameObject>();
                 foreach (Transform c in root.transform)
-                    if (c.GetComponentInChildren<Light>(true) == null) kill.Add(c.gameObject);
+                    if (c.GetComponent<Light>() == null) kill.Add(c.gameObject);
                 foreach (var k in kill) UnityEngine.Object.DestroyImmediate(k);
                 foreach (var ps in root.GetComponents<ParticleSystem>())
                     UnityEngine.Object.DestroyImmediate(ps);
@@ -123,6 +128,21 @@ namespace Tarsiege.EditorBuild
                 payload.transform.localScale = Vector3.one * s.scale;
 
                 StripAndConfigure(payload);
+                if (s.fx == "FX_MuzzleFlash")
+                {
+                    foreach (Light importedLight in payload.GetComponentsInChildren<Light>(true))
+                        UnityEngine.Object.DestroyImmediate(importedLight);
+                    Light authoredLight = root.GetComponentInChildren<Light>(true);
+                    if (authoredLight != null)
+                    {
+                        // First-person sockets sit only centimetres from the camera.
+                        // A showcase-strength point light forces the exposure stack
+                        // to crush the entire shot, even when the particle geometry
+                        // itself is small. Keep only a tight local glint.
+                        authoredLight.intensity = 4f;
+                        authoredLight.range = 0.35f;
+                    }
+                }
 
                 // Optional distortion layer (heat-haze ring alongside the visible shockwave).
                 if (!string.IsNullOrEmpty(s.distortion))
@@ -145,7 +165,10 @@ namespace Tarsiege.EditorBuild
                 }
 
                 var ret = root.GetComponent<Tarsiege.FxAutoReturn>();
-                if (ret != null) ret.lifetime = Mathf.Max(ret.lifetime, s.lifetime);
+                if (ret != null)
+                    ret.lifetime = s.fx == "FX_MuzzleFlash"
+                        ? s.lifetime
+                        : Mathf.Max(ret.lifetime, s.lifetime);
 
                 PrefabUtility.SaveAsPrefabAsset(root, fxPath, out bool ok);
                 if (ok) Forge.Ok(s.fx + " <- " + System.IO.Path.GetFileNameWithoutExtension(s.source));

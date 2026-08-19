@@ -27,6 +27,21 @@ namespace Tarsiege.EditorBuild
             Bake("scorch_glow", 256, ScorchGlow);
             Bake("billow", 512, Single(BillowVariant));
             Bake("boom_ring", 256, BoomRing);
+
+            // TeamParticle does not consume the particle flipbook UV stream, so
+            // silhouette variety is authored as separate textures/materials and
+            // separate low-count particle layers. This avoids the fixed repeated
+            // "flower" card that made every smoke lobe and shell beat identical.
+            for (int i = 0; i < 4; i++)
+            {
+                int variant = i;
+                Bake("filament_ball_" + variant, 512,
+                    (u, v, size) => FilamentBallVariant(u, v, variant));
+                Bake("billow_" + variant, 512,
+                    (u, v, size) => BillowVariant(u, v, variant));
+                Bake("shard_" + variant, 256,
+                    (u, v, size) => ShardVariant(u, v, variant));
+            }
         }
 
         static void Bake(string name, int size, Func<float, float, int, Color> shade)
@@ -288,57 +303,81 @@ namespace Tarsiege.EditorBuild
         }
 
         /// <summary>
-        /// Pseudo-3D billow (owner: "smoke and color layers need to look more
-        /// 3D... highlight and shade"): a cluster of overlapping sphere lobes,
-        /// Lambert-shaded from upper-left, shading baked into RGB (1.0 lit ->
-        /// ~0.45 crevice) so a runtime tint yields highlight/shadow variations
-        /// of the SAME palette. Alpha is the feathered lobed coverage.
+        /// Continuous turbulent smoke density. Earlier versions unioned fourteen
+        /// Lambert spheres; at gameplay scale that construction read unmistakably
+        /// as a balloon cluster. This version smoothly accumulates macro billows,
+        /// domain-warps them at two scales, erodes the boundary with fine noise,
+        /// and derives lighting from the density gradient. The result retains
+        /// readable lobes but has curls, cavities and wispy tips rather than beads.
+        /// RGB carries pseudo-volume lighting; alpha carries optical density.
         /// </summary>
         static Color BillowVariant(float u, float v, int quadrant)
         {
-            float x = (u - 0.5f) * 2f;
-            float y = (v - 0.5f) * 2f;
-            Vector3 light = new Vector3(-0.42f, 0.78f, 0.46f).normalized;
+            const float e = 1f / 512f;
+            float d = BillowDensity(u, v, quadrant);
+            float dx = BillowDensity(u + e, v, quadrant)
+                     - BillowDensity(u - e, v, quadrant);
+            float dy = BillowDensity(u, v + e, quadrant)
+                     - BillowDensity(u, v - e, quadrant);
 
-            // Iter 2: more, smaller, tighter lobes with noise-broken radii —
-            // the first bake's 8 clean spheres read as a balloon cluster.
-            const int Lobes = 14;
-            float coverage = 0f;
-            float shade = 0f;
-            for (int i = 0; i < Lobes; i++)
+            Vector3 normal = new Vector3(-dx * 34f, -dy * 34f, 1f).normalized;
+            Vector3 light = new Vector3(-0.44f, 0.72f, 0.54f).normalized;
+            float lambert = Mathf.Max(0f, Vector3.Dot(normal, light));
+            float cavity = ThresholdSmooth(0.12f, 0.84f, d);
+            float shade = Mathf.Lerp(0.24f, 1f, lambert)
+                        * Mathf.Lerp(0.72f, 1.08f, cavity);
+            float alpha = ThresholdSmooth(0.015f, 0.86f, d);
+            alpha *= ThresholdSmooth(0f, 0.11f, d); // long, soft eroded fringe
+            return new Color(shade, shade, shade, Mathf.Clamp01(alpha));
+        }
+
+        static float BillowDensity(float u, float v, int variant)
+        {
+            float off = variant * 19.37f;
+            float warpX = Mathf.PerlinNoise(u * 2.35f + 13.1f + off, v * 2.35f + 71.4f) - 0.5f;
+            float warpY = Mathf.PerlinNoise(u * 2.35f + 44.8f, v * 2.35f + 29.6f + off) - 0.5f;
+            float x = (u - 0.5f + warpX * 0.11f) * 2f;
+            float y = (v - 0.5f + warpY * 0.11f) * 2f;
+
+            // One continuous advected volume, not a union of visible spheres.
+            // Low-frequency noise tears the silhouette; higher octaves make the
+            // interior roll and leave irregular translucent cavities.
+            float ellipse = Mathf.Sqrt(x * x / (0.84f * 0.84f)
+                                     + y * y / (0.71f * 0.71f));
+            float outlineNoise = Mathf.PerlinNoise(
+                u * 3.25f + 6.7f + off, v * 3.25f + 51.2f - off);
+            float boundary = 1f - ellipse + (outlineNoise - 0.5f) * 0.38f;
+            float body = ThresholdSmooth(-0.16f, 0.54f, boundary);
+
+            float fbm = 0f, amp = 0.52f, freq = 4.1f;
+            float ampSum = 0f;
+            for (int octave = 0; octave < 4; octave++)
             {
-                float px = (Hash01(quadrant * 311 + i * 47) - 0.5f) * 0.95f;
-                float py = (Hash01(quadrant * 733 + i * 91) - 0.5f) * 0.95f;
-                float r = Mathf.Lerp(0.16f, 0.34f, Hash01(quadrant * 577 + i * 13));
-                float dx = x - px, dy = y - py;
-                // Break the circular rim with angular noise per lobe.
-                float ang = Mathf.Atan2(dy, dx);
-                float wobble = 1f + 0.28f * (Mathf.PerlinNoise(
-                    Mathf.Cos(ang) * 1.8f + i * 3.1f, Mathf.Sin(ang) * 1.8f + i * 7.7f) - 0.5f);
-                float re = r * wobble;
-                float d2 = dx * dx + dy * dy;
-                if (d2 >= re * re) continue;
-                float dz = Mathf.Sqrt(Mathf.Max(0.0001f, re * re - d2));
-                var n = new Vector3(dx / re, dy / re, dz / re);
-                float lam = 0.30f + 0.70f * Mathf.Max(0f, Vector3.Dot(n, light));
-                float a = 1f - Mathf.Sqrt(d2) / re;
-                a = Mathf.Pow(a * a * (3f - 2f * a), 1.35f);   // stronger feather
-                if (a > coverage) { coverage = a; shade = lam; }
-                else shade = Mathf.Max(shade, lam * a * 0.9f);
-            }
-            // Interior turbulence carries more of the depth read now.
-            float turb = 0f, amp = 0.55f, freq = 5.5f;
-            for (int o = 0; o < 3; o++)
-            {
-                turb += amp * Mathf.PerlinNoise(u * freq + quadrant * 11.3f, v * freq + 3.7f);
+                fbm += amp * Mathf.PerlinNoise(
+                    (u + warpX * 0.09f) * freq + off + 7.3f,
+                    (v + warpY * 0.09f) * freq + 31.8f - off);
+                ampSum += amp;
                 amp *= 0.5f;
-                freq *= 2.1f;
+                freq *= 2.08f;
             }
-            shade *= 0.60f + 0.50f * turb;
+            fbm /= ampSum;
 
-            float alpha = Mathf.Clamp01(coverage * 1.2f);
-            float lum = Mathf.Clamp01(shade);
-            return new Color(lum, lum, lum, alpha);
+            float tendril = ThresholdSmooth(-0.31f, 0.10f, boundary)
+                          * (1f - ThresholdSmooth(0.08f, 0.34f, boundary));
+            float fine = Mathf.PerlinNoise(u * 19f + off, v * 19f + 91.2f);
+            float density = body * (0.22f + fbm * 0.70f);
+            density += tendril * ThresholdSmooth(0.48f, 0.78f, fine) * 0.22f;
+            density *= ThresholdSmooth(-0.34f, -0.08f, boundary);
+            return Mathf.Clamp01(density);
+        }
+
+        // Unity's Mathf.SmoothStep(from,to,t) interpolates between output values;
+        // it is not HLSL/GLSL smoothstep(edge0,edge1,x). Texture masks need the
+        // threshold form, otherwise their maximum alpha is edge0*edge1 (~0.03).
+        static float ThresholdSmooth(float edge0, float edge1, float value)
+        {
+            float t = Mathf.Clamp01((value - edge0) / Mathf.Max(0.0001f, edge1 - edge0));
+            return t * t * (3f - 2f * t);
         }
 
         /// <summary>

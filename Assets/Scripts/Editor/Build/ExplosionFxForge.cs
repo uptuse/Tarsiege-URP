@@ -67,20 +67,28 @@ namespace Tarsiege.EditorBuild
         internal static void Run()
         {
             Material flashMat = ParticleMat("M_ExplosionFlash", "star_burst", null, additive: true);
-            Material filamentMat = FilamentMat();
             Material tendrilMat = ParticleMat("M_ExplosionTendril", "spark", null, additive: true);
             Material ringMat = ParticleMat("M_ExplosionRing", "boom_ring", null, additive: true);
-            // Alpha-blended shaded billow — the colored shell AND the grey smoke
-            // (owner: colored parts are smoke billows, not energy).
-            Material billowMat = ParticleMat("M_ExplosionBillow", "billow", null, additive: false);
             Material sparkMat = ParticleMat("M_ExplosionSpark", "spark",
                 "WFX_T_Sparks Metal A8", additive: true);
-            Material smokeMat = SmokeLitMat();
             Material decalMat = ScorchDecalMat();
+
+            var shellMats = new Material[4];
+            var smokeMats = new Material[4];
+            var chunkMats = new Material[4];
+            for (int i = 0; i < 4; i++)
+            {
+                shellMats[i] = CombustionSmokeMat(i, shell: true);
+                smokeMats[i] = CombustionSmokeMat(i, shell: false);
+                chunkMats[i] = ParticleMat("M_ExplosionChunk_" + i,
+                    "shard_" + i, null, additive: false);
+            }
+            Material arcsMat = FilamentMat(0);
 
             int done = 0;
             foreach (SizeClass size in Sizes)
-                if (Build(size, flashMat, billowMat, filamentMat, tendrilMat, ringMat, sparkMat, smokeMat, decalMat))
+                if (Build(size, flashMat, shellMats, arcsMat, tendrilMat,
+                        ringMat, sparkMat, smokeMats, chunkMats, decalMat))
                     done++;
 
             // Style variants off the same template (M size), one prefab per
@@ -89,8 +97,8 @@ namespace Tarsiege.EditorBuild
             SizeClass medium = Sizes[1];
             for (int i = 1; i < Tarsiege.ExplosionVfxController.Styles.Length; i++)
                 if (BuildVariant(i, Tarsiege.ExplosionVfxController.Styles[i].name,
-                        medium, flashMat, billowMat, filamentMat, tendrilMat,
-                        ringMat, sparkMat, smokeMat, decalMat))
+                        medium, flashMat, shellMats, arcsMat, tendrilMat,
+                        ringMat, sparkMat, smokeMats, chunkMats, decalMat))
                     variants++;
 
             AssetDatabase.SaveAssets();
@@ -98,9 +106,10 @@ namespace Tarsiege.EditorBuild
                      variants + " style variants");
         }
 
-        static bool Build(SizeClass size, Material flashMat, Material billowMat,
+        static bool Build(SizeClass size, Material flashMat, Material[] billowMats,
             Material arcsMat, Material tendrilMat, Material ringMat,
-            Material sparkMat, Material smokeMat, Material decalMat)
+            Material sparkMat, Material[] smokeMats, Material[] chunkMats,
+            Material decalMat)
         {
             string fxPath = FxDir + size.fx + ".prefab";
             if (AssetDatabase.LoadAssetAtPath<GameObject>(fxPath) == null)
@@ -122,12 +131,19 @@ namespace Tarsiege.EditorBuild
                 foreach (var ps in root.GetComponents<ParticleSystem>())
                     UnityEngine.Object.DestroyImmediate(ps);
 
-                AddLayers(root, size, flashMat, billowMat, arcsMat, tendrilMat,
-                    ringMat, sparkMat, smokeMat, decalMat);
+                var controller = root.GetComponent<Tarsiege.ExplosionVfxController>();
+                if (controller == null)
+                    controller = root.AddComponent<Tarsiege.ExplosionVfxController>();
+                // Production weapon-class mapping: plasma/disc impacts retain the
+                // cool Ion family; mortar/bomb scale uses the heavier Solar family.
+                controller.styleIndex = size.fx.EndsWith("_L", StringComparison.Ordinal) ? 1 : 0;
+
+                AddLayers(root, size, flashMat, billowMats, arcsMat, tendrilMat,
+                    ringMat, sparkMat, smokeMats, chunkMats, decalMat);
                 SeedDeterministically(root);
 
                 PrefabUtility.SaveAsPrefabAsset(root, fxPath, out bool ok);
-                if (ok) Forge.Ok(size.fx + " <- layered explosion (7 layers)");
+                if (ok) Forge.Ok(size.fx + " <- layered explosion (variant silhouettes + debris)");
                 return ok;
             }
             finally { PrefabUtility.UnloadPrefabContents(root); }
@@ -136,8 +152,9 @@ namespace Tarsiege.EditorBuild
         /// <summary>The template body: the seven layers, shared by the S/M/L
         /// rebuilds and the style-variant prefabs.</summary>
         static void AddLayers(GameObject root, SizeClass size, Material flashMat,
-            Material billowMat, Material arcsMat, Material tendrilMat,
-            Material ringMat, Material sparkMat, Material smokeMat, Material decalMat)
+            Material[] billowMats, Material arcsMat, Material tendrilMat,
+            Material ringMat, Material sparkMat, Material[] smokeMats,
+            Material[] chunkMats, Material decalMat)
         {
             float s = size.scale;
 
@@ -148,14 +165,17 @@ namespace Tarsiege.EditorBuild
 
             // ② Colored billow shell (owner: smoke billows, NOT energy) — the
             // shaded billow texture tinted by the style family at runtime.
-            var filaments = Layer(root, "Filaments", billowMat,
-                burst: 16, life: 0.22f, speed: 2.5f * s, particleSize: 2.2f * s,
-                render: ParticleSystemRenderMode.Billboard);
-            var fShape = filaments.shape;
-            fShape.enabled = true;
-            fShape.shapeType = ParticleSystemShapeType.Sphere;
-            fShape.radius = 0.4f * s;
-            fShape.radiusThickness = 0.25f;   // shell, not volume
+            for (int i = 0; i < billowMats.Length; i++)
+            {
+                var filaments = Layer(root, "Filaments_" + (char)('A' + i), billowMats[i],
+                    burst: 4, life: 0.20f, speed: 3.2f * s, particleSize: 2.5f * s,
+                    render: ParticleSystemRenderMode.Billboard);
+                var fShape = filaments.shape;
+                fShape.enabled = true;
+                fShape.shapeType = ParticleSystemShapeType.Sphere;
+                fShape.radius = 0.5f * s;
+                fShape.radiusThickness = 0.2f;
+            }
 
             // ②b Arcs: the electricity, back by owner request — SUBTLE. A few
             // small eroding filament sprites crackling inside the billow shell
@@ -190,16 +210,24 @@ namespace Tarsiege.EditorBuild
                 burst: 12, life: 0.8f, speed: 12f * s, particleSize: 0.08f * s,
                 render: ParticleSystemRenderMode.Stretch);
 
+            // Low-count irregular plates give ordnance a physical breakup layer.
+            // Four distinct silhouettes prevent the repeated-card look.
+            for (int i = 0; i < chunkMats.Length; i++)
+                Layer(root, "Chunks_" + (char)('A' + i), chunkMats[i],
+                    burst: 1, life: 0.75f, speed: 10f * s, particleSize: 0.28f * s,
+                    render: ParticleSystemRenderMode.Stretch);
+
             // ⑥a Colored wash: the instant family-tinted low-alpha mist that
             // fills the space with the blast (reference 5518). Controller tints.
-            var wash = Layer(root, "SmokeWash", smokeMat,
+            var wash = Layer(root, "SmokeWash", smokeMats[0],
                 burst: 3, life: 0.45f, speed: 2f * s, particleSize: 6f * s,
                 render: ParticleSystemRenderMode.Billboard);
 
-            // ⑥b Smoke: neutral multi-lobe billow (controller retunes).
-            var smoke = Layer(root, "Smoke", smokeMat,
-                burst: 10, life: 2.2f, speed: 1.5f * s, particleSize: 2f * s,
-                render: ParticleSystemRenderMode.Billboard);
+            // ⑥b Smoke: four genuinely different neutral lobe silhouettes.
+            for (int i = 0; i < smokeMats.Length; i++)
+                Layer(root, "Smoke_" + (char)('A' + i), smokeMats[i],
+                    burst: 5, life: 2.2f, speed: 1.5f * s, particleSize: 2f * s,
+                    render: ParticleSystemRenderMode.Billboard);
 
             // ⑦ Residual glow decal projecting back into the hit surface.
             if (decalMat != null)
@@ -226,9 +254,9 @@ namespace Tarsiege.EditorBuild
         /// referencing its name — the FxUtil name contract already covers it.
         /// </summary>
         static bool BuildVariant(int styleIndex, string styleName, SizeClass size,
-            Material flashMat, Material billowMat, Material arcsMat,
+            Material flashMat, Material[] billowMats, Material arcsMat,
             Material tendrilMat, Material ringMat, Material sparkMat,
-            Material smokeMat, Material decalMat)
+            Material[] smokeMats, Material[] chunkMats, Material decalMat)
         {
             string fxName = size.fx + "_" + styleName;
             var root = new GameObject(fxName);
@@ -247,8 +275,8 @@ namespace Tarsiege.EditorBuild
                 l.range = 12f;
                 l.shadows = LightShadows.None;
 
-                AddLayers(root, size, flashMat, billowMat, arcsMat, tendrilMat,
-                    ringMat, sparkMat, smokeMat, decalMat);
+                AddLayers(root, size, flashMat, billowMats, arcsMat, tendrilMat,
+                    ringMat, sparkMat, smokeMats, chunkMats, decalMat);
                 SeedDeterministically(root);
 
                 PrefabUtility.SaveAsPrefabAsset(root, FxDir + fxName + ".prefab",
@@ -389,61 +417,53 @@ namespace Tarsiege.EditorBuild
             return Forge.CreateAsset(mat, MatDir + matName + ".mat");
         }
 
-        static Material FilamentMat()
+        static Material FilamentMat(int variant)
         {
             Shader shader = Shader.Find("Tarsiege/FilamentErode");
             if (shader == null)
                 throw new InvalidOperationException(
                     "[ExplosionFx] Tarsiege/FilamentErode shader not found.");
-            var mat = new Material(shader) { name = "M_ExplosionFilament" };
+            string matName = "M_ExplosionFilament_" + variant;
+            var mat = new Material(shader) { name = matName };
             var tex = AssetDatabase.LoadAssetAtPath<Texture2D>(
-                BakedTexDir + "filament_ball.png");
+                BakedTexDir + "filament_ball_" + variant + ".png");
             if (tex != null) mat.SetTexture("_BaseMap", tex);
             mat.SetColor("_BaseColor", Color.white);
             // Iter 1: 4 read as grey smoke at 12 m against the daylight exposure;
             // 9 puts the ropes into bloom range like the reference shell.
             mat.SetFloat("_EmissionBoost", 2.6f);
-            return Forge.CreateAsset(mat, MatDir + "M_ExplosionFilament.mat");
+            return Forge.CreateAsset(mat, MatDir + matName + ".mat");
         }
 
-        /// <summary>Scene-lit smoke — the neutral Broadside smoke that inherits
-        /// scene color instead of glowing on its own.</summary>
-        static Material SmokeLitMat()
+        /// <summary>Premultiplied temperature/density smoke. The shell uses the
+        /// same physical material at a higher heat fraction; the long tail keeps
+        /// only a faint transmitted-color fringe before resolving to soot.</summary>
+        static Material CombustionSmokeMat(int variant, bool shell)
         {
-            // Self-lit (unlit) smoke. Two attempts at scene-lit smoke both
-            // rendered near-black backlit against sky (Lambert; then a 0.32
-            // emission floor lost under alpha fade). The reference cloud holds
-            // a consistent mid-grey from every angle — an unlit shader with the
-            // brightness baked into the controller's gradient IS that behavior.
-            // (Asset keeps the _Lit name to avoid GUID churn.)
-            Shader shader = Shader.Find("Tarsiege/TeamParticle");
-            if (shader == null) shader = UrpShaders.Find(UrpShaders.ParticlesUnlit);
+            Shader shader = Shader.Find("Tarsiege/CombustionSmoke");
             if (shader == null)
-                throw new InvalidOperationException("[ExplosionFx] no smoke shader found.");
-            var mat = new Material(shader) { name = "M_ExplosionSmoke_Lit" };
-            mat.SetFloat("_Surface", 1f); // transparent
-            if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", 0f); // alpha
-            mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                throw new InvalidOperationException("[ExplosionFx] combustion smoke shader missing.");
+            string matName = shell
+                ? "M_ExplosionCombustion_" + variant
+                : "M_ExplosionSmoke_Lit_" + variant;
+            var mat = new Material(shader) { name = matName };
+            mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.One);
             mat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-            if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0f);
-            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
             mat.SetColor("_BaseColor", Color.white);
-            // Emission floor: the cloud is frequently backlit, and pure Lambert
-            // shading renders it near-black against sky. The reference smoke
-            // never goes black — Broadside wraps ambient into it. A low grey
-            // emission is the cheap equivalent.
-            mat.EnableKeyword("_EMISSION");
-            if (mat.HasProperty("_EmissionColor"))
-                mat.SetColor("_EmissionColor", new Color(0.32f, 0.32f, 0.34f));
-
-            // Shaded billow bake (not the flat WarFX loop): the 3D read comes
-            // from the baked highlight/shade, which runtime tints preserve.
-            Texture2D tex = AssetDatabase.LoadAssetAtPath<Texture2D>(BakedTexDir + "billow.png");
+            mat.SetColor("_SootColor", shell
+                ? new Color(0.105f, 0.094f, 0.078f, 1f)
+                : new Color(0.115f, 0.108f, 0.098f, 1f));
+            mat.SetFloat("_Heat", shell ? 0.40f : 0.055f);
+            mat.SetFloat("_EmissionBoost", shell ? 0.88f : 0.12f);
+            mat.SetFloat("_EdgeHeat", shell ? 1.45f : 0.28f);
+            mat.SetFloat("_CoreHeat", shell ? 0.34f : 0.05f);
+            mat.SetFloat("_AmbientFloor", shell ? 0.18f : 0.16f);
+            Texture2D tex = AssetDatabase.LoadAssetAtPath<Texture2D>(
+                BakedTexDir + "billow_" + variant + ".png");
             if (tex == null)
                 tex = AssetDatabase.LoadAssetAtPath<Texture2D>(BakedTexDir + "smoke_puff.png");
-            if (tex != null && mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
-            MaterialForge.Validate(mat);
-            return Forge.CreateAsset(mat, MatDir + "M_ExplosionSmoke_Lit.mat");
+            if (tex != null) mat.SetTexture("_BaseMap", tex);
+            return Forge.CreateAsset(mat, MatDir + matName + ".mat");
         }
 
         static Material ScorchDecalMat()

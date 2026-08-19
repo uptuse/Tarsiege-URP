@@ -13,7 +13,7 @@ GameObject:
   - component: {fileID: 3108311700413489216}
   - component: {fileID: 2562193023738552410}
   - component: {fileID: 6736769022072365172}
-  - component: {fileID: 9110716991238760068}
+  - component: {fileID: 581950135365640147}
   m_Layer: 8
   m_Name: Proj_Bomb
   m_TagString: Untagged
@@ -62,7 +62,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Unity.Netcode.Runtime::Unity.Netcode.NetworkObject
-  GlobalObjectIdHash: 0
+  GlobalObjectIdHash: 3589991949
   InScenePlacedSourceGlobalObjectIdHash: 0
   DeferredDespawnTick: 0
   Ownership: 1
@@ -134,7 +134,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Tarsiege.Networking::Tarsiege.Networking.ReplicatedImpactCue
   ShowTopMostFoldoutHeaderGroup: 1
---- !u!114 &9110716991238760068
+--- !u!114 &581950135365640147
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}

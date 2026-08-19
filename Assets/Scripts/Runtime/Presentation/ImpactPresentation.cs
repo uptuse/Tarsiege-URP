@@ -84,7 +84,18 @@ namespace Tarsiege
                 : (context.energy >= set.heavyEnergy ? set.heavyFx : set.lightFx);
             float life = set != null ? set.lifetime : 3f;
             Quaternion rotation = Quaternion.LookRotation(context.normal);
-            return FxUtil.Spawn(fx, context.point + context.normal * 0.03f, rotation, life);
+            GameObject spawned = FxUtil.Spawn(
+                fx, context.point + context.normal * 0.03f, rotation, life);
+            var explosion = spawned != null
+                ? spawned.GetComponent<ExplosionVfxController>() : null;
+            if (explosion != null)
+            {
+                bool surfaceBound = context.collider != null &&
+                    context.surface != SurfaceKind.Character;
+                explosion.ConfigureImpact(
+                    context.normal, context.incomingVelocity, surfaceBound);
+            }
+            return spawned;
         }
     }
 }

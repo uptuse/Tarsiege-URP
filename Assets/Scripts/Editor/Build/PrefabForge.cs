@@ -78,6 +78,20 @@ namespace Tarsiege.EditorBuild
             NetworkPolicyForge.Run();
         }
 
+        [MenuItem("Tarsiege/VFX/Forge Projectile Flight FX")]
+        internal static void ForgeProjectileFlightFx()
+        {
+            PrimitiveCache.Clear();
+            ForgeProjectiles();
+            // ForgeProjectiles recreates the prefab documents. Restore the ledger-owned
+            // §C11 policy exactly as the full production pass does at the end of Run.
+            NetworkPolicyForge.Run();
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+            Validate();
+            Debug.Log("[PrefabForge] Distinct projectile flight FX forged.");
+        }
+
         [MenuItem("Tarsiege/Jetpack/Forge Approved Production Jetpack")]
         internal static void ForgeApprovedProductionJetpack()
         {
@@ -899,42 +913,108 @@ namespace Tarsiege.EditorBuild
 
         static void ForgeProjectiles()
         {
-            // Spinfusor disc: emissive ring spinning normal to flight. Red to match
-            // the launcher that threw it. THE PROJECTILE EXEMPLAR — the first projectile
+            // Spinfusor disc: physical rotation plus two rim-offset trails makes the spin
+            // readable in silhouette. The short ember wake is elemental energy, not smoke.
+            // THE PROJECTILE EXEMPLAR — the first projectile
             // with a §C11 ledger row, so SaveProjectile gives it network identity,
             // NGO registration and a NetworkTransform; every other projectile below takes
             // the identical call and stays local-only until it gets a row of its own.
             var disc = NewProjectile("Proj_Disc", "FX_Explosion_M");
             var discVis = Child(disc, "Visual", Vector3.zero, new Vector3(90f, 0f, 0f));
-            AddMesh(discVis, LoadMesh("disc_projectile"), LoadMat("M_ProjDisc_BE"));
-            AddTrail(disc, new Color(1f, 0.16f, 0.08f), 0.25f, 0.08f);
+            // Keep the metal body below bloom so the player can actually see it rotate;
+            // emission belongs to the hub/rim layers, not every square centimetre.
+            AddMesh(discVis, LoadMesh("disc_projectile"), LoadMat("M_BE_Red"));
+            PrimChild(discVis, "ElementalHub", PrimitiveType.Sphere, "M_ProjDisc_BE",
+                Vector3.zero, Vector3.one * 0.085f);
+            AddOrbitTrail(discVis, "RimRibbonA", new Vector3(0.31f, 0f, 0f),
+                new Color(1f, 0.12f, 0.035f, 0.92f), 0.32f, 0.052f);
+            AddOrbitTrail(discVis, "RimRibbonB", new Vector3(-0.31f, 0f, 0f),
+                new Color(1f, 0.62f, 0.08f, 0.82f), 0.24f, 0.032f);
+            AddDiscRimEmbers(discVis);
+            var discFx = disc.AddComponent<Tarsiege.ProjectileFlightFx>();
+            discFx.spinTarget = discVis.transform;
+            discFx.spinAxis = Vector3.up;
+            discFx.spinDegreesPerSecond = 1560f;
             SaveProjectile(disc, "Proj_Disc");
 
             var plasma = NewProjectile("Proj_Plasma", "FX_Explosion_S");
-            PrimChild(plasma, "Visual", PrimitiveType.Sphere, "M_ProjPlasma",
-                Vector3.zero, Vector3.one * 0.4f);
+            var plasmaVis = PrimChild(plasma, "Visual", PrimitiveType.Sphere, "M_ProjPlasma",
+                Vector3.zero, Vector3.one * 0.34f);
+            AddTrail(plasma, new Color(0.24f, 1f, 0.48f, 0.82f), 0.38f, 0.24f);
+            AddProjectileStream(plasma, "IonWake", "M_Particle_Add",
+                new Color(0.35f, 1f, 0.55f, 0.72f), new Color(0.08f, 0.82f, 1f, 0.38f),
+                34f, 0.18f, 0.42f, 0.10f, 0.28f, 0.25f, 1.4f, 16f, 0.10f,
+                smoke: false, noiseStrength: 0.16f);
+            AddProjectileStream(plasma, "IonVapor", "M_Particle_Smoke",
+                new Color(0.16f, 0.54f, 0.31f, 0.18f), new Color(0.05f, 0.22f, 0.18f, 0.08f),
+                10f, 0.32f, 0.72f, 0.20f, 0.48f, 0.10f, 0.55f, 22f, 0.12f,
+                smoke: true, noiseStrength: 0.24f);
+            var plasmaFx = plasma.AddComponent<Tarsiege.ProjectileFlightFx>();
+            plasmaFx.pulseTarget = plasmaVis.transform;
+            plasmaFx.pulseAmount = 0.13f;
+            plasmaFx.pulseFrequency = 5.5f;
             SaveProjectile(plasma, "Proj_Plasma");
 
             var grenade = NewProjectile("Proj_Grenade", "FX_Explosion_M");
-            PrimChild(grenade, "Visual", PrimitiveType.Sphere, "M_Dark",
+            var grenadeVis = PrimChild(grenade, "Visual", PrimitiveType.Sphere, "M_Dark",
                 Vector3.zero, Vector3.one * 0.25f);
+            PrimChild(grenadeVis, "FuseGlow", PrimitiveType.Sphere, "M_ProjDisc_BE",
+                new Vector3(0f, 0.18f, 0f), Vector3.one * 0.075f);
+            AddProjectileStream(grenade, "BrokenSoot", "M_Particle_Smoke",
+                new Color(0.24f, 0.21f, 0.18f, 0.46f), new Color(0.08f, 0.075f, 0.07f, 0.25f),
+                6f, 0.42f, 0.92f, 0.12f, 0.32f, 0.10f, 0.48f, 24f, 0.06f,
+                smoke: true, noiseStrength: 0.28f);
+            AddProjectileStream(grenade, "FuseSparks", "M_Particle_Add",
+                new Color(1f, 0.62f, 0.12f, 0.9f), new Color(1f, 0.14f, 0.03f, 0.6f),
+                4f, 0.15f, 0.34f, 0.025f, 0.065f, 0.25f, 1.2f, 34f, 0.02f,
+                smoke: false, noiseStrength: 0.06f);
+            var grenadeFx = grenade.AddComponent<Tarsiege.ProjectileFlightFx>();
+            grenadeFx.tumbleTarget = grenadeVis.transform;
+            grenadeFx.tumbleDegreesPerSecond = 620f;
             SaveProjectile(grenade, "Proj_Grenade");
 
             var mortar = NewProjectile("Proj_Mortar", "FX_Explosion_L");
-            MeshChild(mortar, "Visual", "mortar_shell", "M_Dark", Vector3.zero);
+            var mortarVis = MeshChild(mortar, "Visual", "mortar_shell", "M_Dark", Vector3.zero);
+            PrimChild(mortarVis, "T1GreenCore", PrimitiveType.Sphere, "M_ProjPlasma",
+                new Vector3(0f, 0f, -0.26f), Vector3.one * 0.16f);
+            AddTrail(mortar, new Color(0.34f, 1f, 0.08f, 0.72f), 0.62f, 0.15f);
+            AddMortarFlightProfile(mortar, 1f);
+            var mortarFx = mortar.AddComponent<Tarsiege.ProjectileFlightFx>();
+            mortarFx.tumbleTarget = mortarVis.transform;
+            mortarFx.tumbleAxis = Vector3.forward;
+            mortarFx.tumbleDegreesPerSecond = 420f;
             SaveProjectile(mortar, "Proj_Mortar");
 
             // Homing missile: HomingMissile instead of Projectile.
             var missileGo = new GameObject("Proj_Missile") { layer = GameLayers.Projectile };
             var homing = missileGo.AddComponent<HomingMissile>();
             homing.explosionFxName = "FX_Explosion_M";
-            MeshChild(missileGo, "Visual", "missile", "M_Dark", Vector3.zero);
-            AddTrail(missileGo, new Color(0.75f, 0.73f, 0.7f, 0.7f), 1.2f, 0.16f);
+            var missileVis = MeshChild(missileGo, "Visual", "missile", "M_Dark", Vector3.zero);
+            PrimChild(missileVis, "WhiteHotMotor", PrimitiveType.Sphere, "M_ProjDisc",
+                new Vector3(0f, 0f, -0.42f), new Vector3(0.11f, 0.11f, 0.20f));
+            AddTrail(missileGo, new Color(1f, 0.72f, 0.28f, 0.9f), 0.20f, 0.095f);
+            AddProjectileStream(missileGo, "RocketSmoke", "M_Particle_Smoke",
+                new Color(0.50f, 0.48f, 0.44f, 0.62f), new Color(0.13f, 0.14f, 0.15f, 0.38f),
+                30f, 0.45f, 1.0f, 0.18f, 0.46f, 0.8f, 2.1f, 11f, 0.08f,
+                smoke: true, noiseStrength: 0.32f);
+            AddProjectileStream(missileGo, "MotorFlecks", "M_Particle_Add",
+                new Color(1f, 0.92f, 0.68f, 1f), new Color(1f, 0.25f, 0.04f, 0.7f),
+                20f, 0.08f, 0.22f, 0.025f, 0.07f, 1.4f, 3.5f, 9f, 0.04f,
+                smoke: false, noiseStrength: 0.04f);
+            missileGo.AddComponent<Tarsiege.ProjectileFlightFx>();
             SaveProjectile(missileGo, "Proj_Missile");
 
             var bolt = NewProjectile("Proj_Blaster", "FX_Impact");
-            PrimChild(bolt, "Visual", PrimitiveType.Sphere, "M_ProjDisc",
-                Vector3.zero, Vector3.one * 0.15f);
+            var boltVis = PrimChild(bolt, "Visual", PrimitiveType.Capsule, "M_ProjDisc",
+                Vector3.zero, new Vector3(0.085f, 0.22f, 0.085f), new Vector3(90f, 0f, 0f));
+            AddOrbitTrail(boltVis, "IonRailA", new Vector3(0.045f, 0f, 0f),
+                new Color(0.25f, 0.95f, 1f, 0.95f), 0.14f, 0.035f);
+            AddOrbitTrail(boltVis, "IonRailB", new Vector3(-0.045f, 0f, 0f),
+                new Color(0.55f, 0.30f, 1f, 0.75f), 0.10f, 0.022f);
+            var boltFx = bolt.AddComponent<Tarsiege.ProjectileFlightFx>();
+            boltFx.pulseTarget = boltVis.transform;
+            boltFx.pulseAmount = 0.06f;
+            boltFx.pulseFrequency = 13f;
             SaveProjectile(bolt, "Proj_Blaster");
 
             var aa = NewProjectile("Proj_TurretAA", "FX_Explosion_S");
@@ -944,12 +1024,29 @@ namespace Tarsiege.EditorBuild
             SaveProjectile(aa, "Proj_TurretAA");
 
             var tp = NewProjectile("Proj_TurretPlasma", "FX_Explosion_S");
-            PrimChild(tp, "Visual", PrimitiveType.Sphere, "M_ProjPlasma",
-                Vector3.zero, Vector3.one * 0.4f);
+            var tpVis = PrimChild(tp, "Visual", PrimitiveType.Sphere, "M_ProjPlasma",
+                Vector3.zero, Vector3.one * 0.34f);
+            AddTrail(tp, new Color(0.24f, 1f, 0.48f, 0.8f), 0.30f, 0.20f);
+            AddProjectileStream(tp, "IonWake", "M_Particle_Add",
+                new Color(0.35f, 1f, 0.55f, 0.68f), new Color(0.08f, 0.82f, 1f, 0.34f),
+                26f, 0.16f, 0.36f, 0.08f, 0.22f, 0.2f, 1.1f, 14f, 0.08f,
+                smoke: false, noiseStrength: 0.12f);
+            var tpFx = tp.AddComponent<Tarsiege.ProjectileFlightFx>();
+            tpFx.pulseTarget = tpVis.transform;
+            tpFx.pulseAmount = 0.10f;
+            tpFx.pulseFrequency = 6f;
             SaveProjectile(tp, "Proj_TurretPlasma");
 
             var tm = NewProjectile("Proj_TurretMortar", "FX_Explosion_L");
-            MeshChild(tm, "Visual", "mortar_shell", "M_Dark", Vector3.zero);
+            var tmVis = MeshChild(tm, "Visual", "mortar_shell", "M_Dark", Vector3.zero);
+            PrimChild(tmVis, "T1GreenCore", PrimitiveType.Sphere, "M_ProjPlasma",
+                new Vector3(0f, 0f, -0.26f), Vector3.one * 0.14f);
+            AddTrail(tm, new Color(0.34f, 1f, 0.08f, 0.65f), 0.52f, 0.13f);
+            AddMortarFlightProfile(tm, 0.82f);
+            var tmFx = tm.AddComponent<Tarsiege.ProjectileFlightFx>();
+            tmFx.tumbleTarget = tmVis.transform;
+            tmFx.tumbleAxis = Vector3.forward;
+            tmFx.tumbleDegreesPerSecond = 360f;
             SaveProjectile(tm, "Proj_TurretMortar");
 
             var bomb = NewProjectile("Proj_Bomb", "FX_Explosion_L");
@@ -1094,6 +1191,184 @@ namespace Tarsiege.EditorBuild
             trail.sharedMaterial = LoadMat("M_Particle_Add");
             trail.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             trail.minVertexDistance = 0.2f;
+        }
+
+        static void AddOrbitTrail(GameObject parent, string name, Vector3 localPosition,
+            Color color, float time, float width)
+        {
+            GameObject anchor = Child(parent, name, localPosition);
+            AddTrail(anchor, color, time, width);
+            TrailRenderer trail = anchor.GetComponent<TrailRenderer>();
+            trail.endWidth = 0f;
+            trail.minVertexDistance = 0.035f;
+            trail.textureMode = LineTextureMode.Stretch;
+            trail.widthCurve = new AnimationCurve(
+                new Keyframe(0f, 1f),
+                new Keyframe(0.68f, 0.72f),
+                new Keyframe(1f, 0f));
+        }
+
+        static void AddDiscRimEmbers(GameObject discVisual)
+        {
+            GameObject go = Child(discVisual, "ElementalRim", Vector3.zero);
+            ParticleSystem ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+            var main = ps.main;
+            main.loop = true;
+            main.playOnAwake = true;
+            main.duration = 1f;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.12f, 0.30f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.15f, 0.85f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.025f, 0.065f);
+            main.startColor = new ParticleSystem.MinMaxGradient(
+                new Color(1f, 0.74f, 0.16f, 0.95f),
+                new Color(1f, 0.08f, 0.02f, 0.72f));
+            main.maxParticles = 80;
+
+            var emission = ps.emission;
+            emission.rateOverTime = 32f;
+
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Donut;
+            shape.radius = 0.30f;
+            shape.donutRadius = 0.035f;
+            shape.arcMode = ParticleSystemShapeMultiModeValue.Random;
+
+            var color = ps.colorOverLifetime;
+            color.enabled = true;
+            color.color = FadeGradient(Color.white);
+
+            var size = ps.sizeOverLifetime;
+            size.enabled = true;
+            size.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(
+                new Keyframe(0f, 0.7f),
+                new Keyframe(0.28f, 1.15f),
+                new Keyframe(1f, 0f)));
+
+            var noise = ps.noise;
+            noise.enabled = true;
+            noise.quality = ParticleSystemNoiseQuality.Medium;
+            noise.strength = 0.10f;
+            noise.frequency = 1.4f;
+            noise.scrollSpeed = 0.35f;
+
+            ParticleSystemRenderer renderer = go.GetComponent<ParticleSystemRenderer>();
+            renderer.sharedMaterial = LoadMat("M_Particle_Add");
+            renderer.renderMode = ParticleSystemRenderMode.Stretch;
+            renderer.lengthScale = 0.42f;
+            renderer.velocityScale = 0.08f;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.sortMode = ParticleSystemSortMode.YoungestInFront;
+        }
+
+        static void AddMortarFlightProfile(GameObject mortar, float scale)
+        {
+            // T1 read: a dense soot column whose inner volume catches acid-green light.
+            // The second smoke layer is deliberately translucent so the result remains
+            // black ordnance smoke with green highlights, not a flat green ribbon.
+            AddProjectileStream(mortar, "HeavySoot", "M_Particle_Smoke",
+                new Color(0.20f, 0.21f, 0.17f, 0.74f), new Color(0.035f, 0.045f, 0.035f, 0.55f),
+                46f * scale, 0.58f, 1.32f, 0.26f * scale, 0.68f * scale,
+                0.55f, 1.65f, 13f, 0.11f * scale, smoke: true, noiseStrength: 0.42f);
+            AddProjectileStream(mortar, "GreenSmokeHighlights", "M_Particle_Smoke",
+                new Color(0.38f, 1f, 0.08f, 0.32f), new Color(0.10f, 0.24f, 0.025f, 0.18f),
+                18f * scale, 0.32f, 0.82f, 0.16f * scale, 0.42f * scale,
+                0.35f, 1.1f, 10f, 0.075f * scale, smoke: true, noiseStrength: 0.30f);
+            AddProjectileStream(mortar, "GreenEmberWake", "M_Particle_Add",
+                new Color(0.72f, 1f, 0.16f, 1f), new Color(0.12f, 1f, 0.025f, 0.70f),
+                24f * scale, 0.12f, 0.38f, 0.025f * scale, 0.075f * scale,
+                0.7f, 2.4f, 18f, 0.055f * scale, smoke: false, noiseStrength: 0.08f);
+        }
+
+        static void AddProjectileStream(GameObject parent, string name, string materialName,
+            Color colorA, Color colorB, float rate, float lifeMin, float lifeMax,
+            float sizeMin, float sizeMax, float speedMin, float speedMax,
+            float coneAngle, float radius, bool smoke, float noiseStrength)
+        {
+            // Projectiles face +Z; rotate the emitter so its cone points into the wake.
+            GameObject go = Child(parent, name, Vector3.zero, new Vector3(0f, 180f, 0f));
+            ParticleSystem ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+            var main = ps.main;
+            main.loop = true;
+            main.playOnAwake = true;
+            main.duration = 1f;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(lifeMin, lifeMax);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(speedMin, speedMax);
+            main.startSize = new ParticleSystem.MinMaxCurve(sizeMin, sizeMax);
+            main.startColor = new ParticleSystem.MinMaxGradient(colorA, colorB);
+            main.startRotation = new ParticleSystem.MinMaxCurve(-Mathf.PI, Mathf.PI);
+            main.maxParticles = smoke ? 220 : 120;
+
+            var emission = ps.emission;
+            emission.rateOverTime = rate;
+
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Cone;
+            shape.angle = coneAngle;
+            shape.radius = radius;
+            shape.length = 0.04f;
+
+            var color = ps.colorOverLifetime;
+            color.enabled = true;
+            color.color = FadeGradient(Color.white);
+
+            var size = ps.sizeOverLifetime;
+            size.enabled = true;
+            size.size = new ParticleSystem.MinMaxCurve(1f, smoke
+                ? new AnimationCurve(
+                    new Keyframe(0f, 0.42f),
+                    new Keyframe(0.32f, 1f),
+                    new Keyframe(1f, 1.75f))
+                : new AnimationCurve(
+                    new Keyframe(0f, 1f),
+                    new Keyframe(0.45f, 0.72f),
+                    new Keyframe(1f, 0f)));
+
+            if (noiseStrength > 0f)
+            {
+                var noise = ps.noise;
+                noise.enabled = true;
+                noise.quality = ParticleSystemNoiseQuality.Medium;
+                noise.strength = noiseStrength;
+                noise.frequency = smoke ? 0.55f : 1.4f;
+                noise.scrollSpeed = smoke ? 0.24f : 0.65f;
+            }
+
+            ParticleSystemRenderer renderer = go.GetComponent<ParticleSystemRenderer>();
+            renderer.sharedMaterial = LoadMat(materialName);
+            renderer.renderMode = smoke
+                ? ParticleSystemRenderMode.Billboard
+                : ParticleSystemRenderMode.Stretch;
+            renderer.lengthScale = smoke ? 0f : 0.48f;
+            renderer.velocityScale = smoke ? 0f : 0.10f;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.sortMode = smoke
+                ? ParticleSystemSortMode.OldestInFront
+                : ParticleSystemSortMode.YoungestInFront;
+        }
+
+        static Gradient FadeGradient(Color tint)
+        {
+            var gradient = new Gradient();
+            gradient.SetKeys(
+                new[]
+                {
+                    new GradientColorKey(tint, 0f),
+                    new GradientColorKey(tint, 1f)
+                },
+                new[]
+                {
+                    new GradientAlphaKey(0f, 0f),
+                    new GradientAlphaKey(1f, 0.08f),
+                    new GradientAlphaKey(0.72f, 0.55f),
+                    new GradientAlphaKey(0f, 1f)
+                });
+            return gradient;
         }
 
         // ===================================================================== player
