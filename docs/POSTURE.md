@@ -22,7 +22,9 @@ PlayMode 118/7 SAME, A2 0 findings, ratchet clean (2026-08-17).
 
 v13 is LIVE and FROZEN: history row 13, surface fingerprint `26a657a1d2156a84`, golden
 `053eee32…5452bf`, E1 `d362ef83e641d6c5`. 18 network prefabs (7001–7018). The next bump is **v14**,
-preregistered at `docs/proposed/V14_BUMP_PREREGISTRATION.md` — 7 atoms, 11 owner questions, NOT open.
+preregistered at `docs/proposed/V14_BUMP_PREREGISTRATION.md` — 7 atoms; the 11 owner questions were
+**answered 2026-08-20** (prereg §10, decision-complete). Still **NOT open**: it lands after the
+community playtest, which may still revise the atom set.
 
 ## Forbidden today
 

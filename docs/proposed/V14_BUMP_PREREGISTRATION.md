@@ -735,3 +735,50 @@ Deny-listed and performed **only** by the script: `Tools/boundary/a2/golden/prot
 Given v14's size, escalate to a frontier-tier reviewer before the script is authored — the repo's own
 rule for wire format and protocol enums, and this bump is six messages, two widenings and two
 components.
+
+---
+
+## 10. Owner decisions — 2026-08-20
+
+Recorded from a live owner session on the frontier tier (Fable), per the standing rule that the 11
+questions are owner + frontier-tier work. Each was decided against the verification sweep in §10.2,
+not this document's text alone. These are **pre-playtest decisions**: §6 still holds — the bump
+lands after the community playtest, playtest findings may add or delete atoms, and this document
+freezes only when the transaction is authored.
+
+| # | Decision | Consequence recorded |
+|---|---|---|
+| **Q1** | `MissileLauncher` stays `ServerOnly` / `StateSnapshots`; **no spawn record in v14** | no `TargetEntityId` field on message 9 |
+| **Q2** | **`MaxCorrectionsPerMessage = 8`** stands | a tick needing more than 8 sends a second message — the const is packaging, not capacity, so it can never be "too small" |
+| **Q3** | **Widen `CommandButton` `byte` → `ushort`** (no context-overloading, no lift axis) | codec 14 → 15, packet 61 → 65; message 1's declared max is UNCHANGED at 128 (65 + 48 framing = 113) |
+| **Q10** | **Flare gets a defined bit** | assumed allocation: lift-down bit 7, boost bit 8 (per §3.B), `Flare` bit 9 → `DefinedMask` 127 → **1023**; bits 10–15 stay undefined-and-rejected (6 bits of fuzz headroom). One more enum member on atom G's surface estimate. Follows the `Grenade` shape: a level bit, server derives the rising edge |
+| **Q4** | Stable seat index = **deterministic child walk, pinned by a test** (the `MapColliderIdentity` shape) | the four existing walk sites must observe the frozen order: `VehicleRoot.cs:34`, `VehicleSeat.cs:326`, `InteractionProbe.cs:65`, `PatrolWaveEvent.cs:165` |
+| **Q5** | `SpotPoint` = **3 × `int` millimetres**, not `SimVec3` floats | §3.C's field table is amended accordingly; total stays 15 bytes; matches `ProjectileState.PositionQuantumMillimetres = 1` — one number form on one wire, and the door stays open to hashing spots later |
+| **Q11** | **Component 7 = `SeatOccupancyState`, component 8 = `SpotState`** | every §4 arithmetic table stands as written |
+| **Q6** | Message 13 sends **each transition immediately, plus a slow full sweep** of all scene entities as a self-healing backstop | a missed edge (a server logic bug — the message is reliable, so not transport loss) heals within one sweep period; at order-tens of scene entities a sweep is ~2 messages, cost negligible. Sweep cadence is implementation freedom, not protocol surface |
+| **Q7** | Turret traverse = **NGO `NetworkTransform` on the yaw pivot** | NOT part of this bump (prefab + `network-prefabs.tsv` change, zero A2-006 surface); condition: `bandwidth-budget.tsv` row 7013 gets a **measured** figure — never assumed free |
+| **Q8** | **`TurretBrainState` deferred past v14** | the deferral is a recorded decision, not an omission; revisit only when a replay/determinism claim about turret AI has a real consumer |
+| **Q9** | **`BaselineFullRpc` and `StateDeltaRpc` declared maxima 768 → 1024** in this bump | two `max_size` changes in `protocol-messages.tsv`; fits the 1200 ceiling; v15 is no longer forced by the next small component |
+
+### 10.1 Corrections to this document found during the decision session
+
+1. **§8 Q10's claim "`FlareDispenser.Pop()` has zero callers anywhere in the tree" is false at this
+   document's own base commit.** `VehicleSeat.OnFlare()` calls `_dispenser.Pop()` (present at
+   `73f1765e` and at HEAD), the input backend binds "Flare" to keyboard H / D-pad left as
+   `ClientInputPulse.Flare` (`InputSystemClientBackend.cs:34,82`), and `HomingMissile` retargets
+   onto popped flares (`_flareTarget`). Flares are a live seated countermeasure, not dead content —
+   without Q10's bit they would silently stop working in online play the moment seated input routes
+   through `PlayerCommand`, while the missiles that chase them stay lethal. This upgraded Q10 from
+   "confirm scoped-out" to an allocation.
+2. Confirmed and previously unstated: **atom G does not move message 1's declared max** —
+   `PlayerCommandPacketMessage` 61 → 65 body + 48 framing = 113 < 128.
+
+### 10.2 What was verified against the tree for these decisions
+
+`DefinedMask = 127` and the undefined-bit rejection branch (`PlayerCommand.cs:94,333`);
+`ComponentMask` is a `byte` with `0x7f`-exact full baseline and `0x80`-reject delta
+(`AvatarBaselineState.cs:78,118`); `FullPayloadSize = 615` (`AvatarBaselineState.cs:384`); implicit
+seat order via `GetComponentsInChildren<VehicleSeat>` (`VehicleRoot.cs:34` plus three more walk
+sites); projectile positions are integer millimetres (`ProjectileState.cs:56`);
+`protocol-messages.tsv` maxima 768/768 with the 48-byte framing allowance, message 4 absent, next
+free ID 9. All consistent with this document except the Q10 flare claim above.
