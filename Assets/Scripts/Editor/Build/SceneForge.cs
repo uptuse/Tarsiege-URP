@@ -62,12 +62,14 @@ namespace Tarsiege.EditorBuild
             CreateCinematicCameras();
             CreateFeatureSystems(); // after terrain + sun (wires both)
             CreateSkyRig();
+            BuildMountainRing(); // after the rig: SkyDirector drives its horizon anchor
             BuildAlphaBase();
             BuildBetaBase();
             BuildComplexC();     // additive Site C; samples terrain, never writes it
             BuildReliquary();    // Fable 5; monumental self-grounding interior landscape
             BuildSkiCourse();
             BuildDummies();
+            BuildSkiGlueGauntlet(); // inactive feel-test gauntlet; stamps come from ColliderIdentityForge
             if (ColourLineupEnabled) BuildColourLineup();
             BuildWaypoints();
             SpawnVehicles();
@@ -1205,7 +1207,12 @@ namespace Tarsiege.EditorBuild
                 Debug.LogWarning("[SceneForge] Gameplay camera AA setup failed (non-fatal): " +
                                  e.Message);
             }
-            go.AddComponent<CinemachineBrain>();
+            // Gameplay targets are render-interpolated and the 3P pivot is published in
+            // LateUpdate. SmartUpdate can misclassify that pivot as physics-driven and
+            // reduce the chase camera to the 50 Hz FixedUpdate cadence.
+            var brain = go.AddComponent<CinemachineBrain>();
+            brain.UpdateMethod = CinemachineBrain.UpdateMethods.LateUpdate;
+            brain.BlendUpdateMethod = CinemachineBrain.BrainUpdateMethods.LateUpdate;
             go.AddComponent<AudioListener>();
             go.transform.position = OnGround(SiteA.x, SiteA.y - 60f, 6f);
             go.transform.rotation = Quaternion.Euler(5f, 0f, 0f);
@@ -2262,6 +2269,55 @@ namespace Tarsiege.EditorBuild
                 " — one visible heart, split approaches, open shoulders and crown");
         }
 
+        /// <summary>
+        /// Feel-test gauntlet: six inactive interior-ski pieces placed in the scene so
+        /// <see cref="ColliderIdentityForge"/> stamps their colliders. Activated at
+        /// runtime by <see cref="SkiGlueGauntletDirector"/> behind the marker file gate.
+        /// Open valley floor east of the sandbox base, lifted well clear of the terrain
+        /// so terrain leaking into a glue cast never confuses a reading.
+        /// </summary>
+        static void BuildSkiGlueGauntlet()
+        {
+            // SkiGlueGauntletForge.PlaceInScene degrades gracefully when meshes are
+            // absent (fresh clone before ForgeSkiGlueGauntlet).
+            GameObject gauntlet = SkiGlueGauntletForge.PlaceInScene(null);
+            if (gauntlet == null) return;
+
+            // Same site the director used to compute at runtime: open valley floor east
+            // of the sandbox base (1250, ?, 1600), 150 m above terrain.
+            const float siteX = 1250f;
+            const float siteZ = 1600f;
+            const float altitude = 150f;
+            float y = H(siteX, siteZ) + altitude;
+            gauntlet.transform.position = new Vector3(siteX, y, siteZ);
+
+            Forge.Ok("SkiGlueGauntlet (inactive) at (" + siteX + ", " +
+                     y.ToString("F1") + ", " + siteZ + ")");
+        }
+
+        /// <summary>
+        /// Horizon backdrop bands. Renderer-only and collider-free, so unlike the gauntlet
+        /// above this contributes nothing to <see cref="ColliderIdentityForge"/> and cannot
+        /// move manifest row 6101.
+        /// <para>Wired to <see cref="SkyDirector.horizonAnchor"/> so the ring follows the
+        /// camera in XZ at a fixed altitude. Without that wiring the bands stay parked at
+        /// map centre — still visible, just with the wrong parallax near the map edge.</para>
+        /// </summary>
+        static void BuildMountainRing()
+        {
+            // Degrades gracefully when meshes are absent (fresh clone before
+            // ForgeMountainRing).
+            GameObject ring = MountainRingForge.PlaceInScene(null);
+            if (ring == null) return;
+
+            var director = UnityEngine.Object.FindFirstObjectByType<SkyDirector>();
+            if (director != null) director.horizonAnchor = ring.transform;
+            else Debug.LogWarning("[SceneForge] no SkyDirector — mountain ring will not " +
+                                  "follow the camera.");
+
+            Forge.Ok("MountainRing (" + ring.transform.childCount + " bands, no colliders)");
+        }
+
         /// <summary>Highest terrain sample over a disc (rings + center) — used to
         /// seat the complex deck ABOVE every point of sloped ground it spans.</summary>
         static float MaxGroundY(float cx, float cz, float radius, int samples)
@@ -2415,7 +2471,16 @@ namespace Tarsiege.EditorBuild
             var course = courseGo.AddComponent<PracticeCourse>();
             course.gates = gates.ToArray();
             course.timeLimit = 120f;
-            Forge.Ok("SkiCourse (6 gates)");
+
+            // F0044: the course was the playtest's best skiing and completely
+            // undiscoverable — nothing pointed at it. Waypoint is this project's
+            // in-world text mechanism (HudScreen.UpdateWaypoints), and the additive
+            // bases already use exactly this marker for findability.
+            var wp = Place("Prefabs/Sandbox/WaypointMarker",
+                gates[0].position, 0f, root.transform, "Waypoint Ski Course");
+            wp.GetComponent<Waypoint>().label = "Ski Course";
+
+            Forge.Ok("SkiCourse (6 gates + waypoint)");
         }
 
         // ==================================================================== dummies
