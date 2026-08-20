@@ -566,6 +566,27 @@ public void Teleport(Vector3 position, Vector3 velocity,
             ClearGlue();
         }
 
+        /// <summary>
+        /// Moves the complete simulation frame without changing the player's relative
+        /// velocity. Vehicle passenger tethers use this to carry a freely moving avatar
+        /// with the dropship while keeping render interpolation coherent.
+        /// </summary>
+        public void ApplyExternalFrameMotion(Vector3 displacement)
+        {
+            if (displacement.sqrMagnitude < 0.0000001f) return;
+
+            bool controllerWasEnabled = _controller != null && _controller.enabled;
+            if (_controller != null) _controller.enabled = false;
+            transform.position += displacement;
+            if (_controller != null) _controller.enabled = controllerWasEnabled;
+
+            if (_simInitialized)
+            {
+                _simPosition += displacement;
+                _prevSimPosition += displacement;
+            }
+        }
+
 public PlayerMovementState CaptureSimulationState()
         {
             Vector3 position = _simInitialized ? _simPosition : transform.position;

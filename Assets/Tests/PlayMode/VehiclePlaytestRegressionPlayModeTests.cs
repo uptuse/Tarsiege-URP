@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -64,6 +65,22 @@ namespace Tarsiege.Tests
                 rb.useGravity = false;
                 rb.linearVelocity = Vector3.zero;
                 rb.angularVelocity = Vector3.zero;
+            }
+            return go;
+        }
+
+        GameObject SpawnVehicle(string name, Vector3 position)
+        {
+            var prefab = Resources.Load<GameObject>(
+                TarsiegePaths.VehiclePrefabDir + "Vehicle_" + name);
+            Assert.That(prefab, Is.Not.Null, "fixture needs the shipped " + name + " prefab");
+            GameObject go = Track(Object.Instantiate(prefab, position, Quaternion.identity));
+            Rigidbody body = go.GetComponent<Rigidbody>();
+            if (body != null)
+            {
+                body.useGravity = false;
+                body.linearVelocity = Vector3.zero;
+                body.angularVelocity = Vector3.zero;
             }
             return go;
         }
@@ -197,6 +214,117 @@ namespace Tarsiege.Tests
 
             Assert.That(motor.Altitude, Is.EqualTo(-1f),
                 "with no ground in probe range the altimeter should report unknown");
+        }
+
+        [UnityTest]
+        public IEnumerator FinalEnergySliverProducesProportionalBoost()
+        {
+            GameObject shrike = SpawnShrike(Pad + new Vector3(0f, 80f, 0f));
+            FlyerMotor motor = shrike.GetComponent<FlyerMotor>();
+            EnergyPool energy = shrike.GetComponent<EnergyPool>();
+            Assert.That(motor, Is.Not.Null);
+            Assert.That(energy, Is.Not.Null);
+
+            yield return null;
+            energy.SetFull();
+            energy.ForceDrain(energy.capacity - 0.1f);
+            motor.PilotPresent = true;
+            motor.boostHeld = true;
+
+            yield return new WaitForFixedUpdate();
+
+            Assert.That(motor.Boosting, Is.True,
+                "a partial final energy tick should scale boost, not consume it silently");
+            Assert.That(energy.Value, Is.LessThanOrEqualTo(EnergyPool.StarvedEpsilon));
+        }
+
+        [UnityTest]
+        public IEnumerator FleetFeedbackRespondsToMassAndDamage()
+        {
+            GameObject shrike = SpawnShrike(Pad + new Vector3(-15f, 80f, 0f));
+            var r35Prefab = Resources.Load<GameObject>(
+                TarsiegePaths.VehiclePrefabDir + "Vehicle_R35");
+            Assert.That(r35Prefab, Is.Not.Null);
+            GameObject r35 = Track(Object.Instantiate(
+                r35Prefab, Pad + new Vector3(15f, 80f, 0f), Quaternion.identity));
+            Rigidbody r35Body = r35.GetComponent<Rigidbody>();
+            r35Body.useGravity = false;
+            r35Body.linearVelocity = Vector3.zero;
+
+            // Let the mass-derived engine registers damp away from their shared
+            // imported clip pitch, then damage the dropship below its smoke threshold.
+            for (int i = 0; i < 30; i++) yield return null;
+            AudioSource shrikeEngine = shrike.GetComponent<AudioSource>();
+            AudioSource r35Engine = r35.GetComponent<AudioSource>();
+            Assert.That(shrikeEngine.pitch, Is.GreaterThan(r35Engine.pitch + 0.25f),
+                "light and heavy craft should not share the same engine register");
+
+            Health health = r35.GetComponent<Health>();
+            health.SetHealth(health.maxHealth * 0.4f);
+            yield return null;
+
+            ParticleSystem smoke = r35.GetComponentsInChildren<ParticleSystem>(true)
+                .FirstOrDefault(p => p.name == "DamageSmoke");
+            Assert.That(smoke, Is.Not.Null);
+            Assert.That(smoke.emission.enabled, Is.True,
+                "a vehicle below 65% health should visibly smoke");
+        }
+
+
+        [UnityTest]
+        public IEnumerator R35PodsAndAllFourHavocArticulatorsFollowThrustInput()
+        {
+            GameObject r35 = SpawnVehicle("R35", Pad + new Vector3(-25f, 120f, 0f));
+            GameObject havoc = SpawnVehicle("Havoc", Pad + new Vector3(25f, 120f, 0f));
+            yield return null;
+
+            VehicleJetRig r35Rig = r35.GetComponent<VehicleJetRig>();
+            FlyerMotor r35Motor = r35.GetComponent<FlyerMotor>();
+            Assert.That(r35Rig.articulatedMechanisms, Has.Length.EqualTo(2));
+            Quaternion[] podRest = r35Rig.articulatedMechanisms
+                .Select(t => t.localRotation).ToArray();
+
+            Transform[] r35Thrusts = r35.GetComponentsInChildren<Transform>(true)
+                .Where(t => t.name.StartsWith("FX_Thrust")).ToArray();
+            Quaternion[] r35ThrustRest = r35Thrusts.Select(t => t.localRotation).ToArray();
+
+            Transform[] havocThrusts = havoc.GetComponentsInChildren<Transform>(true)
+                .Where(t => t.name.StartsWith("FX_Thrust")).ToArray();
+            Assert.That(havocThrusts, Has.Length.EqualTo(4));
+            Quaternion[] havocThrustRest = havocThrusts.Select(t => t.localRotation).ToArray();
+            Transform[] havocNozzles = havocThrusts.Select(t =>
+                t.GetComponentsInChildren<Transform>(true)
+                    .First(child => child.name == "GimballedNozzle")).ToArray();
+            Quaternion[] havocNozzleRest = havocNozzles.Select(t => t.rotation).ToArray();
+
+            FlyerMotor havocMotor = havoc.GetComponent<FlyerMotor>();
+            r35Motor.PilotPresent = true;
+            r35Motor.moveInput = Vector2.right;
+            r35Motor.liftInput = 1f;
+            havocMotor.PilotPresent = true;
+            havocMotor.moveInput = Vector2.right;
+            havocMotor.liftInput = 1f;
+
+            for (int frame = 0; frame < 12; frame++) yield return null;
+
+            for (int i = 0; i < podRest.Length; i++)
+                Assert.That(Quaternion.Angle(podRest[i],
+                    r35Rig.articulatedMechanisms[i].localRotation), Is.GreaterThan(0.5f),
+                    "R35 imported engine pod " + i + " did not articulate");
+            for (int i = 0; i < r35ThrustRest.Length; i++)
+                Assert.That(Quaternion.Angle(r35ThrustRest[i],
+                    r35Thrusts[i].localRotation), Is.GreaterThan(0.5f),
+                    "R35 exhaust " + i + " did not follow the pod gimbal");
+
+            for (int i = 0; i < havocThrustRest.Length; i++)
+            {
+                Assert.That(Quaternion.Angle(havocThrustRest[i],
+                    havocThrusts[i].localRotation), Is.GreaterThan(0.5f),
+                    "Havoc thrust root " + i + " did not articulate");
+                Assert.That(Quaternion.Angle(havocNozzleRest[i],
+                    havocNozzles[i].rotation), Is.GreaterThan(0.5f),
+                    "Havoc visible nozzle " + i + " did not follow its animated root");
+            }
         }
     }
 }

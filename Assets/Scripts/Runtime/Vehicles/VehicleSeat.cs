@@ -21,6 +21,13 @@ namespace Tarsiege
         [SimField(SimFieldClass.SimConfig)] public Transform seatAnchor; // forge-set
         [SimField(SimFieldClass.SimConfig)] public Transform[] exitPoints; // forge-set
         [SimField(SimFieldClass.Presentation)] public Component seatCamera; // forge-set
+
+        [Header("Movable passenger tether (optional, forge-set — e.g. R35 cargo bay)")]
+        [Tooltip("Keeps the passenger visible and mobile inside a cord radius. Space snaps the cord.")]
+        [SimField(SimFieldClass.SimConfig)] public bool flexibleTether;
+        [SimField(SimFieldClass.SimConfig)] public Transform tetherAnchor;
+        [Min(1f)] [SimField(SimFieldClass.SimConfig)] public float tetherLength = 6f;
+        [SimField(SimFieldClass.Presentation)] public LineRenderer tetherLine;
         [Header("Seat weapons (optional, forge-set — e.g. Shrike blasters)")]
         [SimField(SimFieldClass.SimConfig)] public WeaponDefinition[] seatWeapons;
         [SimField(SimFieldClass.SimConfig)] public Transform[] seatMuzzles;
@@ -33,11 +40,13 @@ namespace Tarsiege
 
         public PlayerAvatar Occupant => _occupant;
         public bool IsOccupied => _occupant != null;
+        public bool AllowsPassengerMovement => flexibleTether && role == SeatRole.Passenger;
 
         PlayerAvatar _occupant;
         PlayerInputRelay _relay;
         Transform _followAnchor;   // non-null = manual pose follow instead of parenting
         bool _parentedAvatar;      // avatar was reparented under the anchor (must unparent on exit)
+        Vector3 _lastTetherOrigin;
 
         Health _rootHealth;
         Rigidbody _rb;
@@ -72,7 +81,9 @@ namespace Tarsiege
                 string vehicleName = _rootHealth != null && !string.IsNullOrEmpty(_rootHealth.displayName)
                     ? _rootHealth.displayName
                     : "Vehicle";
-                return $"Enter {vehicleName} (E)";
+                return AllowsPassengerMovement
+                    ? $"Hook into {vehicleName} tether (E)"
+                    : $"Enter {vehicleName} (E)";
             }
         }
 
@@ -103,9 +114,21 @@ namespace Tarsiege
             _fireHeld = false;
 
             avatar.CurrentSeat = this;
-            avatar.DisableForSeat();
-
-            AttachToAnchor(avatar);
+            if (AllowsPassengerMovement)
+            {
+                Transform start = seatAnchor != null ? seatAnchor : transform;
+                // The dropship frame is applied explicitly in LateUpdate, so the
+                // passenger motor stores only velocity relative to that frame.
+                avatar.EnableTetheredSeat(start.position, Vector3.zero);
+                _lastTetherOrigin = TetherOrigin;
+                if (tetherLine != null) tetherLine.enabled = true;
+                UpdateTetherLine();
+            }
+            else
+            {
+                avatar.DisableForSeat();
+                AttachToAnchor(avatar);
+            }
 
             _relay.ExitVehicleRequested += OnExitRequested;
             _relay.Interacted += OnExitRequested; // E exits too
@@ -114,7 +137,8 @@ namespace Tarsiege
             _relay.FireReleased += OnFireReleased;
             _relay.GrenadeThrown += OnBombRequested;
 
-            RuntimePresentationHooks.VehicleSeatCamera?.Invoke(this, avatar, true);
+            if (!AllowsPassengerMovement)
+                RuntimePresentationHooks.VehicleSeatCamera?.Invoke(this, avatar, true);
 
             if (role == SeatRole.Pilot && _motor != null)
             {
@@ -164,7 +188,41 @@ namespace Tarsiege
 
         void LateUpdate()
         {
-            if (_occupant != null && _followAnchor != null)
+            if (_occupant != null && AllowsPassengerMovement)
+            {
+                Vector3 origin = TetherOrigin;
+                Vector3 frameDelta = origin - _lastTetherOrigin;
+                if (_occupant.motor != null)
+                    _occupant.motor.ApplyExternalFrameMotion(frameDelta);
+                else
+                    _occupant.transform.position += frameDelta;
+                _lastTetherOrigin = origin;
+
+                Vector3 offset = _occupant.transform.position - origin;
+                float maxLength = Mathf.Max(1f, tetherLength);
+                if (offset.sqrMagnitude > maxLength * maxLength)
+                {
+                    Vector3 outward = offset.normalized;
+                    Vector3 correction = origin + outward * maxLength -
+                                         _occupant.transform.position;
+                    if (_occupant.motor != null)
+                    {
+                        _occupant.motor.ApplyExternalFrameMotion(correction);
+                        Vector3 vehicleVelocity = _rb != null
+                            ? _rb.linearVelocity
+                            : Vector3.zero;
+                        Vector3 relativeVelocity = _occupant.motor.Velocity - vehicleVelocity;
+                        float escapingSpeed = Vector3.Dot(relativeVelocity, outward);
+                        if (escapingSpeed > 0f)
+                            _occupant.motor.SetVelocity(
+                                _occupant.motor.Velocity - outward * escapingSpeed);
+                    }
+                    else
+                        _occupant.transform.position += correction;
+                }
+                UpdateTetherLine();
+            }
+            else if (_occupant != null && _followAnchor != null)
                 _occupant.transform.SetPositionAndRotation(
                     _followAnchor.position, _followAnchor.rotation);
         }
@@ -172,6 +230,15 @@ namespace Tarsiege
         void Update()
         {
             if (_occupant == null || _relay == null) return;
+
+            // Jet intent is deliberately a release gesture for a cargo tether. The
+            // avatar suppresses jet thrust while attached; once released, normal Space
+            // flight resumes on the next player-motor frame.
+            if (AllowsPassengerMovement && _relay.SpaceHeld)
+            {
+                BreakTether();
+                return;
+            }
 
             if (role == SeatRole.Pilot && _motor != null)
             {
@@ -296,14 +363,19 @@ namespace Tarsiege
 
         void OnExitRequested() => ExitSeat();
 
-        public void ExitSeat() => ExitInternal(Vector3.zero);
+        public void ExitSeat() => ExitInternal(Vector3.zero, AllowsPassengerMovement);
+
+        /// <summary>Snaps a flexible passenger cord without relocating the passenger.</summary>
+        public void BreakTether() => ExitInternal(Vector3.zero, true);
 
         /// <summary>Vehicle death: kick the occupant out with extra upward velocity.</summary>
-        public void ForceEject(Vector3 extraVel) => ExitInternal(extraVel + Vector3.up * 10f);
+        public void ForceEject(Vector3 extraVel) =>
+            ExitInternal(extraVel + Vector3.up * 10f, AllowsPassengerMovement);
 
-        void ExitInternal(Vector3 extraVel)
+        void ExitInternal(Vector3 extraVel, bool preserveCurrentPosition = false)
         {
             if (_occupant == null) return;
+            bool wasTetheredPassenger = AllowsPassengerMovement;
             var avatar = _occupant;
             var relay = _relay;
             _occupant = null;
@@ -332,11 +404,37 @@ namespace Tarsiege
                 avatar.transform.SetParent(null, true);
             _parentedAvatar = false;
             _followAnchor = null;
-            Vector3 exitPos = PickExitPosition();
-            Vector3 vel = (_rb != null ? _rb.linearVelocity : Vector3.zero) + extraVel;
-            avatar.EnableAfterSeat(exitPos, vel);
+            if (wasTetheredPassenger)
+            {
+                if (tetherLine != null) tetherLine.enabled = false;
+            }
+            Vector3 exitPos = preserveCurrentPosition
+                ? avatar.transform.position
+                : PickExitPosition();
+            Vector3 vehicleVelocity = _rb != null ? _rb.linearVelocity : Vector3.zero;
+            Vector3 vel = preserveCurrentPosition && avatar.motor != null
+                ? avatar.motor.Velocity + vehicleVelocity + extraVel
+                : vehicleVelocity + extraVel;
+            if (wasTetheredPassenger)
+                avatar.ReleaseTetheredSeat(exitPos, vel);
+            else
+                avatar.EnableAfterSeat(exitPos, vel);
 
-            RuntimePresentationHooks.VehicleSeatCamera?.Invoke(this, avatar, false);
+            if (!wasTetheredPassenger)
+                RuntimePresentationHooks.VehicleSeatCamera?.Invoke(this, avatar, false);
+        }
+
+        Vector3 TetherOrigin => tetherAnchor != null
+            ? tetherAnchor.position
+            : (seatAnchor != null ? seatAnchor.position : transform.position);
+
+        void UpdateTetherLine()
+        {
+            if (tetherLine == null || _occupant == null) return;
+            tetherLine.positionCount = 2;
+            tetherLine.SetPosition(0, TetherOrigin);
+            tetherLine.SetPosition(1,
+                _occupant.transform.position + Vector3.up * 1.25f);
         }
 
         Vector3 PickExitPosition()
@@ -373,7 +471,8 @@ namespace Tarsiege
         void OnDestroy()
         {
             // Safety: never let the avatar be destroyed with the vehicle hierarchy.
-            if (_occupant != null) ExitInternal(Vector3.up * 10f);
+            if (_occupant != null)
+                ExitInternal(Vector3.up * 10f, AllowsPassengerMovement);
         }
     }
 }

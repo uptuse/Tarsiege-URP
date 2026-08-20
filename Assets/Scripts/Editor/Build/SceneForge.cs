@@ -132,7 +132,8 @@ namespace Tarsiege.EditorBuild
                 throw new InvalidOperationException("[SceneForge] Missing prefab Resources/" +
                                                     resourcesPath + " — run ForgePrefabs first.");
             var go = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
-            go.transform.SetParent(parent, true);
+            if (parent != null)
+                go.transform.SetParent(parent, true);
             go.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f));
             if (!string.IsNullOrEmpty(instanceName)) go.name = instanceName;
             return go;
@@ -2629,17 +2630,43 @@ namespace Tarsiege.EditorBuild
 
         static void SpawnVehicles()
         {
-            BaseFrame f = Frame(SiteA, SiteB);
             var root = Group("Vehicles");
+            SpawnFleet(Frame(SiteA, SiteB), Team.Alpha, root.transform);
+            SpawnFleet(Frame(SiteB, SiteA), Team.Beta, root.transform);
+            Forge.Ok("Vehicles (four-vehicle lineup at each base)");
+        }
 
-            var shrike = Place("Prefabs/Vehicles/Vehicle_Shrike", f.At(68f, -16f, 2f),
-                f.YawOf(0f), root.transform, "Shrike");
-            SetTeam(shrike, Team.Alpha);
+        static void SpawnFleet(BaseFrame f, Team team, Transform parent)
+        {
+            // The v2 bunker fills local X +/-48 and the perimeter wall sits at r95.
+            // Park the fleet on the otherwise-clear left flank at X=-72: far enough
+            // from the bunker for the R35 ramp, but still safely inside the wall.
+            // All noses face outward (-local X), so varying local Z makes a genuine
+            // side-by-side row and leaves every cockpit/ramp accessible from the base.
+            Transform fleet = Group(team + " Fleet", parent).transform;
+            ParkVehicle(f, team, fleet, "Vehicle_Sparrow", "Sparrow", -27f, 2f);
+            ParkVehicle(f, team, fleet, "Vehicle_Shrike", "Shrike", -9f, 2f);
+            ParkVehicle(f, team, fleet, "Vehicle_Havoc", "Havoc", 9f, 3f);
+            ParkVehicle(f, team, fleet, "Vehicle_R35", "R35", 27f, 3.6f);
+        }
 
-            var havoc = Place("Prefabs/Vehicles/Vehicle_Havoc", f.At(52f, -10f, 3f),
-                f.YawOf(0f), root.transform, "Havoc");
-            SetTeam(havoc, Team.Alpha);
-            Forge.Ok("Vehicles (Shrike + Havoc on exterior Alpha pad)");
+        static void ParkVehicle(BaseFrame f, Team team, Transform parent,
+            string prefabName, string displayName, float fwdOffset, float yOffset)
+        {
+            GameObject prefab = Resources.Load<GameObject>(
+                "Prefabs/Vehicles/" + prefabName);
+            bool networkRoot = prefab != null &&
+                prefab.GetComponent<Unity.Netcode.NetworkObject>() != null;
+
+            // NGO scene NetworkObjects must remain roots (parenting them under a
+            // presentation-only fleet group invalidates their scene identity).
+            // Their team-prefixed root names preserve the same logical grouping.
+            GameObject vehicle = Place("Prefabs/Vehicles/" + prefabName,
+                f.At(-72f, fwdOffset, yOffset), f.YawOf(-90f),
+                networkRoot ? null : parent,
+                networkRoot ? team + " " + displayName : displayName);
+            SetTeam(vehicle, team);
+            ApplyTeamMaterials(vehicle, team);
         }
 
         // ==================================================================== lighting
@@ -2867,6 +2894,37 @@ namespace Tarsiege.EditorBuild
         }
 
         // =============================================================== spawn patch
+
+        /// <summary>
+        /// Replaces only the authored vehicle root in the current shipping scene.
+        /// This is the narrow, non-destructive counterpart to <see cref="Run"/> for
+        /// changing fleet parking without rebuilding terrain, bases, or dressing.
+        /// </summary>
+        internal static void PatchVehicleLineups()
+        {
+            Scene scene = SceneManager.GetActiveScene();
+            if (scene.path != ScenePath)
+                scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+
+            _terrain = UnityEngine.Object.FindFirstObjectByType<Terrain>();
+            if (_terrain == null)
+                throw new InvalidOperationException(
+                    "[SceneForge] PatchVehicleLineups requires the shipping terrain.");
+
+            foreach (GameObject go in scene.GetRootGameObjects())
+                if (go.name == "Vehicles" || go.GetComponent<VehicleRoot>() != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(go);
+                }
+
+            SpawnVehicles();
+            EditorSceneManager.MarkSceneDirty(scene);
+            if (!EditorSceneManager.SaveScene(scene, ScenePath))
+                throw new InvalidOperationException("[SceneForge] Failed saving scene " + ScenePath);
+
+            Tarsiege.Editor.MapInitialPopulationForge.Run();
+            Forge.Ok("PatchVehicleLineups (4 Alpha + 4 Beta) → " + ScenePath);
+        }
 
         /// <summary>
         /// Adds the missing spawn markers to an existing scene, in place.

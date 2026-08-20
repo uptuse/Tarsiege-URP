@@ -103,7 +103,25 @@ namespace Tarsiege
                     _health != null ? _health.team : Team.Neutral, gameObject);
             }
 
-            FxUtil.Spawn("FX_Explosion_L", transform.position, Quaternion.identity, 3.8f);
+            // Explosion scale now communicates vehicle class instead of giving the
+            // Sparrow and the troop carriers the same presentation. Gameplay damage
+            // remains the single Definition-driven Explosion.Apply call above.
+            float mass = def != null ? def.mass : (_rb != null ? _rb.mass : 900f);
+            string primaryFx = mass < 650f ? "FX_Explosion_M" : "FX_Explosion_L";
+            float lifetime = mass < 650f ? 3f : 4.1f;
+            FxUtil.Spawn(primaryFx, transform.position, Quaternion.identity, lifetime);
+
+            if (mass >= 2500f)
+            {
+                Vector3 right = transform.right * 2.2f;
+                Vector3 forward = transform.forward * 1.8f;
+                FxUtil.Spawn("FX_Explosion_M", transform.position + right + forward,
+                    Quaternion.identity, 3.2f);
+                FxUtil.Spawn("FX_Explosion_M", transform.position - right - forward,
+                    Quaternion.identity, 3.2f);
+                FxUtil.Spawn("FX_Sparks", transform.position + Vector3.up,
+                    Quaternion.identity, 2.4f);
+            }
         }
     }
 }

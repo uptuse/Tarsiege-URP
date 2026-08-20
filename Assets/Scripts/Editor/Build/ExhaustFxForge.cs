@@ -21,6 +21,21 @@ namespace Tarsiege.EditorBuild
         static readonly string[] Vehicles =
             { "Vehicle_Shrike", "Vehicle_Havoc", "Vehicle_Sparrow", "Vehicle_R35" };
 
+        sealed class FxProfile
+        {
+            public float rate = 1f;
+            public float size = 1f;
+            public float speed = 1f;
+            public float trailTime = 0.14f;
+            public float trailWidth = 0.34f;
+            public Color coreCool;
+            public Color plumeHot;
+            public Color plumeCool;
+            public Color lightColor;
+            public float lightIntensity = 3.5f;
+            public float lightRange = 5f;
+        }
+
         internal static void Run()
         {
             Material additive = AssetDatabase.LoadAssetAtPath<Material>(AddMaterialPath);
@@ -40,38 +55,67 @@ namespace Tarsiege.EditorBuild
                 GameObject root = PrefabUtility.LoadPrefabContents(path);
                 try
                 {
+                    FxProfile profile = ProfileFor(vehicle);
                     var thrustNodes = new List<Transform>();
                     foreach (Transform tr in root.GetComponentsInChildren<Transform>(true))
                         if (tr.name.StartsWith("FX_Thrust")) thrustNodes.Add(tr);
 
+                    ConfigureArticulatedMechanisms(root, vehicle);
+
                     foreach (Transform thrust in thrustNodes)
                     {
-                        Transform old = thrust.Find(OldPayloadName);
+                        Transform payload = ConfigureThrustPayload(root, vehicle, thrust);
+                        Transform old = payload.Find(OldPayloadName);
                         if (old != null) Object.DestroyImmediate(old.gameObject);
 
-                        Retune(thrust.Find("FlameCore"), additive,
+                        Retune(payload.Find("FlameCore"), additive,
                             new Color(3.2f, 3.25f, 3.4f, 1f),
-                            new Color(1.0f, 1.65f, 3.2f, 0.75f),
-                            110f, 15f, 24f, 0.20f, 0.38f, 0.08f, 0.16f, 2.5f);
-                        Retune(thrust.Find("FirePlume"), additive,
-                            new Color(1.25f, 1.4f, 3.2f, 0.72f),
-                            new Color(0.35f, 0.18f, 1.7f, 0.16f),
-                            62f, 9f, 16f, 0.48f, 1.00f, 0.16f, 0.34f, 7f);
-                        Retune(thrust.Find("HeatSmoke"), smoke,
+                            profile.coreCool,
+                            135f * profile.rate, 15f * profile.speed, 26f * profile.speed,
+                            0.38f * profile.size, 0.72f * profile.size,
+                            0.10f, 0.22f, 3.5f);
+                        Retune(payload.Find("FirePlume"), additive,
+                            profile.plumeHot, profile.plumeCool,
+                            82f * profile.rate, 10f * profile.speed, 18f * profile.speed,
+                            0.86f * profile.size, 1.80f * profile.size,
+                            0.22f, 0.52f, 8f);
+                        Retune(payload.Find("HeatSmoke"), smoke,
                             new Color(0.42f, 0.46f, 0.62f, 0.12f),
                             new Color(0.20f, 0.21f, 0.28f, 0.015f),
-                            10f, 3f, 7f, 0.52f, 1.44f, 0.45f, 0.90f, 10f);
+                            10f * profile.rate, 3f * profile.speed, 7f * profile.speed,
+                            0.52f * profile.size, 1.44f * profile.size,
+                            0.45f, 0.90f, 10f);
 
-                        AddLayer(thrust, "EngineHalo", additive,
-                            new Color(0.72f, 0.82f, 2.4f, 0.20f),
-                            new Color(0.34f, 0.22f, 1.2f, 0.04f),
-                            28f, 4f, 8f, 0.96f, 1.80f, 0.10f, 0.22f, 10f);
-                        AddLayer(thrust, "IonSmokeTrail", smoke,
+                        AddLayer(payload, "EngineHalo", additive,
+                            profile.plumeHot, profile.plumeCool,
+                            58f * profile.rate, 2f * profile.speed, 5f * profile.speed,
+                            1.40f * profile.size, 2.55f * profile.size,
+                            0.10f, 0.28f, 12f);
+                        // A camera-facing ignition disc remains visible when the chase
+                        // camera looks directly down the exhaust axis; stretched plume
+                        // cards otherwise collapse end-on and appear to vanish.
+                        AddLayer(payload, "NozzleBloom", additive,
+                            new Color(3.0f, 3.1f, 3.4f, 0.92f),
+                            profile.coreCool,
+                            72f * profile.rate, 0.2f, 0.8f,
+                            0.75f * profile.size, 1.35f * profile.size,
+                            0.045f, 0.10f, 5f);
+                        AddLayer(payload, "IonSmokeTrail", smoke,
                             new Color(0.55f, 0.62f, 0.82f, 0.10f),
                             new Color(0.25f, 0.26f, 0.34f, 0.01f),
-                            28f, 5f, 10f, 0.60f, 1.36f, 0.42f, 0.82f, 6f);
+                            28f * profile.rate, 5f * profile.speed, 10f * profile.speed,
+                            0.60f * profile.size, 1.36f * profile.size,
+                            0.42f, 0.82f, 6f);
+                        AddEngineLight(payload, profile);
+                        AddBoostTrail(payload, additive, profile);
                         rebuilt++;
                     }
+
+                    AddDamageRig(root, additive, smoke);
+                    Transform oldDust = root.transform.Find("FX_GroundSkimmerDust");
+                    if (oldDust != null) Object.DestroyImmediate(oldDust.gameObject);
+                    if (vehicle == "Vehicle_Sparrow")
+                        AddGroundSkimmerDust(root, smoke);
 
                     PrefabUtility.SaveAsPrefabAsset(root, path, out _);
                 }
@@ -80,6 +124,305 @@ namespace Tarsiege.EditorBuild
 
             AssetDatabase.SaveAssets();
             Forge.Ok("ExhaustFx: " + rebuilt + " ion thrust stacks rebuilt");
+        }
+
+        static void ConfigureArticulatedMechanisms(GameObject root, string vehicle)
+        {
+            VehicleJetRig rig = root.GetComponent<VehicleJetRig>();
+            if (rig == null) return;
+
+            if (vehicle != "Vehicle_R35")
+            {
+                // Havoc's four visible articulators are generated directly below the
+                // FX_Thrust roots, so rotating those roots already moves metal and fire
+                // as one assembly. Imported mechanism bindings are only needed by R35.
+                rig.articulatedMechanisms = System.Array.Empty<Transform>();
+                return;
+            }
+
+            Transform left = root.transform.Find("ShipVisual/Dropship_R35-Engine1");
+            Transform right = root.transform.Find("ShipVisual/Dropship_R35-Engine2");
+            rig.articulatedMechanisms = left != null && right != null
+                ? new[] { left, right }
+                : System.Array.Empty<Transform>();
+        }
+
+        static Transform ConfigureThrustPayload(GameObject root, string vehicle, Transform thrust)
+        {
+            if (vehicle != "Vehicle_R35") return thrust;
+
+            bool left = thrust.name.EndsWith("L", System.StringComparison.Ordinal);
+            string engineName = left ? "Dropship_R35-Engine1" : "Dropship_R35-Engine2";
+            Transform engine = root.transform.Find("ShipVisual/" + engineName);
+            if (engine == null)
+            {
+                Debug.LogWarning("[ExhaustFxForge] R35 engine mechanism missing: " + engineName);
+                return thrust;
+            }
+
+            Renderer engineRenderer = engine.GetComponentInChildren<Renderer>(true);
+            if (engineRenderer == null)
+            {
+                Debug.LogWarning("[ExhaustFxForge] R35 engine renderer missing: " + engineName);
+                return thrust;
+            }
+
+            // Gimbal around the imported pod's authored pivot, then offset the particle
+            // payload to the physical rear outlet. This keeps exhaust out of the troop
+            // bay while allowing both the pod and its plume to articulate together.
+            thrust.localPosition = root.transform.InverseTransformPoint(engine.position);
+            thrust.localRotation = Quaternion.identity;
+
+            Transform socket = thrust.Find("NozzleSocket");
+            if (socket == null)
+            {
+                var socketGo = new GameObject("NozzleSocket") { layer = thrust.gameObject.layer };
+                socket = socketGo.transform;
+                socket.SetParent(thrust, false);
+
+                var directChildren = new List<Transform>();
+                foreach (Transform child in thrust)
+                    if (child != socket) directChildren.Add(child);
+                foreach (Transform child in directChildren)
+                    child.SetParent(socket, false);
+            }
+
+            Bounds bounds = engineRenderer.bounds;
+            Vector3 outlet = new Vector3(bounds.center.x, bounds.center.y, bounds.min.z + 0.18f);
+            socket.localPosition = thrust.InverseTransformPoint(outlet);
+            socket.localRotation = Quaternion.Euler(0f, 180f, 0f);
+
+            // R35 already has a detailed imported pod. Hide the generic generated bell
+            // so it cannot overlap the source art; Havoc intentionally keeps all four.
+            Transform generatedNozzle = socket.Find("GimballedNozzle");
+            if (generatedNozzle != null)
+                foreach (Renderer renderer in generatedNozzle.GetComponentsInChildren<Renderer>(true))
+                    renderer.enabled = false;
+
+            return socket;
+        }
+
+        static FxProfile ProfileFor(string vehicle)
+        {
+            if (vehicle == "Vehicle_Sparrow")
+                return new FxProfile
+                {
+                    rate = 1.18f, size = 0.72f, speed = 1.34f,
+                    trailTime = 0.25f, trailWidth = 0.24f,
+                    coreCool = new Color(0.55f, 2.5f, 3.6f, 0.82f),
+                    plumeHot = new Color(0.35f, 2.1f, 3.8f, 0.9f),
+                    plumeCool = new Color(0.10f, 0.62f, 2.2f, 0.24f),
+                    lightColor = new Color(0.15f, 0.72f, 1f),
+                    lightIntensity = 3.2f, lightRange = 4.2f
+                };
+            if (vehicle == "Vehicle_Havoc")
+                return new FxProfile
+                {
+                    // Four nozzles already sell the Havoc's weight; keeping each plume
+                    // compact avoids merging them into one overexposed white curtain.
+                    rate = 0.78f, size = 0.86f, speed = 0.66f,
+                    trailTime = 0.10f, trailWidth = 0.58f,
+                    coreCool = new Color(1.35f, 1.85f, 3.1f, 0.8f),
+                    plumeHot = new Color(1.2f, 1.45f, 3.2f, 0.9f),
+                    plumeCool = new Color(0.38f, 0.22f, 1.5f, 0.25f),
+                    lightColor = new Color(0.38f, 0.52f, 1f),
+                    lightIntensity = 4.8f, lightRange = 7.5f
+                };
+            if (vehicle == "Vehicle_R35")
+                return new FxProfile
+                {
+                    rate = 1.04f, size = 1.24f, speed = 0.88f,
+                    trailTime = 0.15f, trailWidth = 0.48f,
+                    coreCool = new Color(0.55f, 2.2f, 2.85f, 0.8f),
+                    plumeHot = new Color(0.38f, 1.65f, 2.8f, 0.9f),
+                    plumeCool = new Color(0.08f, 0.58f, 1.25f, 0.25f),
+                    lightColor = new Color(0.12f, 0.72f, 0.9f),
+                    lightIntensity = 5.2f, lightRange = 8f
+                };
+            return new FxProfile
+            {
+                rate = 1f, size = 1f, speed = 1f,
+                trailTime = 0.17f, trailWidth = 0.34f,
+                coreCool = new Color(1f, 1.65f, 3.2f, 0.75f),
+                plumeHot = new Color(1.45f, 1.7f, 3.6f, 0.9f),
+                plumeCool = new Color(0.42f, 0.20f, 1.9f, 0.28f),
+                lightColor = new Color(0.28f, 0.48f, 1f),
+                lightIntensity = 3.8f, lightRange = 5.5f
+            };
+        }
+
+        static void AddEngineLight(Transform thrust, FxProfile profile)
+        {
+            Transform old = thrust.Find("EngineLight");
+            if (old != null) Object.DestroyImmediate(old.gameObject);
+            var go = new GameObject("EngineLight") { layer = thrust.gameObject.layer };
+            go.transform.SetParent(thrust, false);
+            var light = go.AddComponent<Light>();
+            light.type = LightType.Point;
+            light.color = profile.lightColor;
+            light.intensity = profile.lightIntensity;
+            light.range = profile.lightRange;
+            light.shadows = LightShadows.None;
+        }
+
+        static void AddBoostTrail(Transform thrust, Material material, FxProfile profile)
+        {
+            Transform old = thrust.Find("BoostTrail");
+            if (old != null) Object.DestroyImmediate(old.gameObject);
+            var go = new GameObject("BoostTrail") { layer = thrust.gameObject.layer };
+            go.transform.SetParent(thrust, false);
+            var trail = go.AddComponent<TrailRenderer>();
+            trail.sharedMaterial = material;
+            trail.time = profile.trailTime;
+            trail.startWidth = profile.trailWidth;
+            trail.endWidth = 0f;
+            trail.minVertexDistance = 0.12f;
+            trail.alignment = LineAlignment.View;
+            trail.textureMode = LineTextureMode.Stretch;
+            trail.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            trail.receiveShadows = false;
+            trail.emitting = false;
+            var gradient = new Gradient();
+            gradient.SetKeys(
+                new[]
+                {
+                    new GradientColorKey(profile.lightColor * 2.2f, 0f),
+                    new GradientColorKey(profile.lightColor, 1f)
+                },
+                new[]
+                {
+                    new GradientAlphaKey(0.78f, 0f),
+                    new GradientAlphaKey(0f, 1f)
+                });
+            trail.colorGradient = gradient;
+        }
+
+        static void AddDamageRig(GameObject root, Material additive, Material smoke)
+        {
+            Transform old = root.transform.Find("FX_VehicleDamage");
+            if (old != null) Object.DestroyImmediate(old.gameObject);
+
+            Bounds bounds = MeshBounds(root);
+            float scale = Mathf.Clamp(bounds.extents.magnitude / 5f, 0.65f, 2.1f);
+            var rig = new GameObject("FX_VehicleDamage") { layer = root.layer };
+            rig.transform.SetParent(root.transform, false);
+            rig.transform.localPosition = root.transform.InverseTransformPoint(bounds.center) +
+                                          Vector3.up * (bounds.extents.y * 0.25f);
+
+            var smokeGo = new GameObject("DamageSmoke") { layer = root.layer };
+            smokeGo.transform.SetParent(rig.transform, false);
+            smokeGo.transform.localRotation = Quaternion.Euler(-90f, 0f, 0f);
+            var smokePs = smokeGo.AddComponent<ParticleSystem>();
+            var smokeMain = smokePs.main;
+            smokeMain.duration = 2f;
+            smokeMain.loop = true;
+            smokeMain.playOnAwake = false;
+            smokeMain.simulationSpace = ParticleSystemSimulationSpace.World;
+            smokeMain.startLifetime = new ParticleSystem.MinMaxCurve(1.4f, 2.8f);
+            smokeMain.startSpeed = new ParticleSystem.MinMaxCurve(0.7f, 1.7f);
+            smokeMain.startSize = new ParticleSystem.MinMaxCurve(0.45f * scale, 1.2f * scale);
+            smokeMain.startColor = new ParticleSystem.MinMaxGradient(
+                new Color(0.18f, 0.19f, 0.22f, 0.52f),
+                new Color(0.04f, 0.045f, 0.05f, 0.18f));
+            smokeMain.maxParticles = 96;
+            var smokeEmission = smokePs.emission;
+            smokeEmission.enabled = false;
+            smokeEmission.rateOverTime = 12f;
+            var smokeShape = smokePs.shape;
+            smokeShape.enabled = true;
+            smokeShape.shapeType = ParticleSystemShapeType.Cone;
+            smokeShape.angle = 18f;
+            smokeShape.radius = Mathf.Clamp(bounds.extents.x * 0.18f, 0.25f, 1.8f);
+            var smokeNoise = smokePs.noise;
+            smokeNoise.enabled = true;
+            smokeNoise.quality = ParticleSystemNoiseQuality.Medium;
+            smokeNoise.strength = 0.45f;
+            smokeNoise.frequency = 0.35f;
+            var smokeRenderer = smokeGo.GetComponent<ParticleSystemRenderer>();
+            smokeRenderer.sharedMaterial = smoke;
+            smokeRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+            var sparkGo = new GameObject("DamageSparks") { layer = root.layer };
+            sparkGo.transform.SetParent(rig.transform, false);
+            var sparkPs = sparkGo.AddComponent<ParticleSystem>();
+            var sparkMain = sparkPs.main;
+            sparkMain.duration = 1f;
+            sparkMain.loop = false;
+            sparkMain.playOnAwake = false;
+            sparkMain.simulationSpace = ParticleSystemSimulationSpace.World;
+            sparkMain.startLifetime = new ParticleSystem.MinMaxCurve(0.18f, 0.55f);
+            sparkMain.startSpeed = new ParticleSystem.MinMaxCurve(4f, 11f);
+            sparkMain.startSize = new ParticleSystem.MinMaxCurve(0.035f, 0.12f);
+            sparkMain.startColor = new ParticleSystem.MinMaxGradient(
+                new Color(3.5f, 2.3f, 0.6f, 1f), Color.white);
+            sparkMain.gravityModifier = 0.65f;
+            sparkMain.maxParticles = 96;
+            var sparkEmission = sparkPs.emission;
+            sparkEmission.enabled = false;
+            var sparkShape = sparkPs.shape;
+            sparkShape.enabled = true;
+            sparkShape.shapeType = ParticleSystemShapeType.Sphere;
+            sparkShape.radius = Mathf.Clamp(bounds.extents.x * 0.22f, 0.3f, 2f);
+            var sparkRenderer = sparkGo.GetComponent<ParticleSystemRenderer>();
+            sparkRenderer.sharedMaterial = additive;
+            sparkRenderer.renderMode = ParticleSystemRenderMode.Stretch;
+            sparkRenderer.velocityScale = 0.08f;
+            sparkRenderer.lengthScale = 2.5f;
+            sparkRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        }
+
+        static void AddGroundSkimmerDust(GameObject root, Material smoke)
+        {
+            Bounds bounds = MeshBounds(root);
+            var go = new GameObject("FX_GroundSkimmerDust") { layer = root.layer };
+            go.transform.SetParent(root.transform, false);
+            go.transform.localPosition = root.transform.InverseTransformPoint(
+                new Vector3(bounds.center.x, bounds.min.y + 0.12f, bounds.center.z - 0.4f));
+            var ps = go.AddComponent<ParticleSystem>();
+            var main = ps.main;
+            main.duration = 1f;
+            main.loop = true;
+            main.playOnAwake = false;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.35f, 0.85f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.25f, 1.1f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.35f, 1.25f);
+            main.startColor = new ParticleSystem.MinMaxGradient(
+                new Color(0.46f, 0.42f, 0.34f, 0.22f),
+                new Color(0.20f, 0.22f, 0.24f, 0.04f));
+            main.gravityModifier = 0.12f;
+            main.maxParticles = 128;
+            var emission = ps.emission;
+            emission.enabled = false;
+            emission.rateOverTime = 42f;
+            var shape = ps.shape;
+            shape.enabled = true;
+            shape.shapeType = ParticleSystemShapeType.Box;
+            shape.scale = new Vector3(
+                Mathf.Max(1f, bounds.size.x * 0.55f), 0.1f,
+                Mathf.Max(0.6f, bounds.size.z * 0.22f));
+            var noise = ps.noise;
+            noise.enabled = true;
+            noise.strength = 0.38f;
+            noise.frequency = 0.65f;
+            var renderer = go.GetComponent<ParticleSystemRenderer>();
+            renderer.sharedMaterial = smoke;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        }
+
+        static Bounds MeshBounds(GameObject root)
+        {
+            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
+            bool initialized = false;
+            Bounds bounds = new Bounds(root.transform.position, Vector3.one);
+            foreach (Renderer renderer in renderers)
+            {
+                if (renderer is ParticleSystemRenderer || renderer is TrailRenderer)
+                    continue;
+                if (!initialized) { bounds = renderer.bounds; initialized = true; }
+                else bounds.Encapsulate(renderer.bounds);
+            }
+            return bounds;
         }
 
         static void AddLayer(Transform parent, string name, Material material,

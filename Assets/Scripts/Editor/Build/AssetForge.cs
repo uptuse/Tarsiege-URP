@@ -824,8 +824,8 @@ namespace Tarsiege.EditorBuild
             havoc.hoverAssistFadeHeight = 8f;
             havoc.flares = 8;
             havoc.flareCooldown = 2f;
-            havoc.crashDamageK = 0.04f;
-            havoc.crashMinSpeed = 12f;
+            havoc.crashDamageK = 0.022f;
+            havoc.crashMinSpeed = 18f;
             havoc.explosionDamage = 200f;
             havoc.explosionRadius = 12f;
             Save(havoc, TarsiegePaths.VehicleDir, "Havoc");

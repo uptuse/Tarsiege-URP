@@ -32,7 +32,7 @@ namespace Tarsiege.Tests.Lifecycle
                 MapInitialPopulationRevision.Entry();
             generated.ValidateOrThrow();
 
-            Assert.That(sources.Count, Is.EqualTo(25));
+            Assert.That(sources.Count, Is.EqualTo(31));
             Assert.That(generated.EntityCount, Is.EqualTo(sources.Count));
             Assert.That(sources.FindAll(
                 row => row.GameObject.GetComponent<Generator>() != null).Count,
@@ -42,7 +42,7 @@ namespace Tarsiege.Tests.Lifecycle
                 Is.EqualTo(6));
             Assert.That(sources.FindAll(
                 row => row.GameObject.GetComponent<VehicleRoot>() != null).Count,
-                Is.EqualTo(2));
+                Is.EqualTo(8));
             Assert.That(sources.FindAll(
                 row => row.GameObject.GetComponent<TargetDummy>() != null).Count,
                 Is.EqualTo(6));

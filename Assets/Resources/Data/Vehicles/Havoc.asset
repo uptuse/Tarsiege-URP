@@ -15,6 +15,7 @@ MonoBehaviour:
   displayName: Havoc
   vehicleId: Havoc
   prefabName: Vehicle_Havoc
+  locomotionMode: 0
   maxHealth: 900
   mass: 3500
   maxSpeed: 45
@@ -33,7 +34,7 @@ MonoBehaviour:
   hoverAssistFadeHeight: 8
   flares: 8
   flareCooldown: 2
-  crashDamageK: 0.04
-  crashMinSpeed: 12
+  crashDamageK: 0.022
+  crashMinSpeed: 18
   explosionDamage: 200
   explosionRadius: 12

@@ -15,25 +15,26 @@ MonoBehaviour:
   displayName: Dropship R35
   vehicleId: R35
   prefabName: Vehicle_R35
-  maxHealth: 900
-  mass: 2800
+  locomotionMode: 0
+  maxHealth: 1100
+  mass: 3400
   maxSpeed: 60
   boostMaxSpeed: 80
   thrustAccel: 22
-  strafeFactor: 0.6
-  vertUpAccel: 25
-  vertDownAccel: 15
-  boostAccel: 70
-  boostEnergyPerSecond: 25
-  energyCapacity: 100
-  energyRegen: 20
-  pitchYawSpeed: 70
+  strafeFactor: 0.35
+  vertUpAccel: 18
+  vertDownAccel: 14
+  boostAccel: 38
+  boostEnergyPerSecond: 30
+  energyCapacity: 120
+  energyRegen: 18
+  pitchYawSpeed: 65
   maxBank: 35
   hoverAssistFullHeight: 3
   hoverAssistFadeHeight: 6
-  flares: 6
-  flareCooldown: 2
-  crashDamageK: 0.04
-  crashMinSpeed: 12
+  flares: 10
+  flareCooldown: 1.8
+  crashDamageK: 0.022
+  crashMinSpeed: 16
   explosionDamage: 220
   explosionRadius: 14

@@ -31,6 +31,11 @@ namespace Tarsiege
         const float HoverAssistAccel = 20f;   // matches |Physics.gravity| (T2-style 20)
         const float ParkedExtraDrag = 1.5f;   // 1/s linear drag so unpiloted vehicles settle
         const float MaxPitch = 80f;
+        const float GroundSkimmerRideHeight = 1.15f;
+        const float GroundSkimmerSpring = 45f;
+        const float GroundSkimmerDamping = 10f;
+        const float GroundSkimmerDownforce = 90f;
+        const float GroundSkimmerLateralGrip = 6.5f;
 
         // Playtest F0027: the ground probe only reached 10 m (the hover-assist band), so
         // Altitude sat at -1 in flight and the HUD showed ALT 0 m. One long ray serves
@@ -96,7 +101,10 @@ namespace Tarsiege
             if (PilotPresent)
             {
                 _aimYaw += lookInput.x;
-                _aimPitch = Mathf.Clamp(_aimPitch - lookInput.y, -MaxPitch, MaxPitch);
+                if (def == null || def.locomotionMode == VehicleLocomotionMode.Flight)
+                    _aimPitch = Mathf.Clamp(_aimPitch - lookInput.y, -MaxPitch, MaxPitch);
+                else
+                    _aimPitch = 0f;
             }
             lookInput = Vector2.zero;
 
@@ -119,6 +127,18 @@ namespace Tarsiege
             Vector2 move = moveInput;
             float lift = liftInput;
             bool boostWanted = boostHeld;
+            bool groundSkimmer = def.locomotionMode == VehicleLocomotionMode.GroundSkimmer;
+            if (groundSkimmer) lift = 0f;
+
+            // One probe supplies the HUD, hover spring and skimmer attitude. Keeping
+            // this ahead of rotation lets a ground vehicle conform to the current
+            // slope instead of staying world-flat and clipping its uphill edge.
+            Altitude = -1f;
+            RaycastHit groundHit = default;
+            bool hasGround = Physics.Raycast(_rb.position, Vector3.down, out groundHit,
+                AltitudeProbeRange, GameLayers.GroundMask,
+                QueryTriggerInteraction.Ignore);
+            if (hasGround) Altitude = groundHit.distance;
             if (!PilotPresent)
             {
                 // Gentle auto-hover: no thrust, level out, hover assist still applies below.
@@ -132,10 +152,23 @@ namespace Tarsiege
             float yawRate = Mathf.DeltaAngle(_prevAimYaw, _aimYaw) / dt;
             _prevAimYaw = _aimYaw;
             _yawRateSmoothed = Mathf.Lerp(_yawRateSmoothed, yawRate, MathsUtil.ExpDamp(8f, dt));
-            float targetBank = Mathf.Clamp(-_yawRateSmoothed * 0.5f, -def.maxBank, def.maxBank);
+            float targetBank = groundSkimmer
+                ? 0f
+                : Mathf.Clamp(-_yawRateSmoothed * 0.5f, -def.maxBank, def.maxBank);
             _bank = Mathf.Lerp(_bank, targetBank, MathsUtil.ExpDamp(6f, dt));
 
-            Quaternion targetRot = Quaternion.Euler(_aimPitch, _aimYaw, _bank);
+            Quaternion targetRot;
+            if (groundSkimmer)
+            {
+                Vector3 up = hasGround ? groundHit.normal : Vector3.up;
+                Vector3 heading = Quaternion.Euler(0f, _aimYaw, 0f) * Vector3.forward;
+                Vector3 tangent = Vector3.ProjectOnPlane(heading, up);
+                if (tangent.sqrMagnitude < 0.001f)
+                    tangent = Vector3.ProjectOnPlane(_rb.rotation * Vector3.forward, up);
+                targetRot = Quaternion.LookRotation(tangent.normalized, up);
+            }
+            else
+                targetRot = Quaternion.Euler(_aimPitch, _aimYaw, _bank);
             _rb.MoveRotation(Quaternion.RotateTowards(_rb.rotation, targetRot, def.pitchYawSpeed * dt));
 
             // --- Forces (ForceMode.Acceleration) ---
@@ -146,35 +179,70 @@ namespace Tarsiege
 
             a += fwd * (move.y * def.thrustAccel);
             a += right * (move.x * def.thrustAccel * def.strafeFactor);
-            a += Vector3.up * ((lift > 0f ? def.vertUpAccel : def.vertDownAccel) * lift);
+            if (!groundSkimmer)
+                a += Vector3.up * ((lift > 0f ? def.vertUpAccel : def.vertDownAccel) * lift);
+
+            if (groundSkimmer && hasGround)
+            {
+                Vector3 lateral = Vector3.ProjectOnPlane(right, groundHit.normal).normalized;
+                a -= lateral * (Vector3.Dot(v, lateral) * GroundSkimmerLateralGrip);
+            }
 
             // Hover assist: gravity cancel, full below fullHeight, fading to 0 at fadeHeight.
             // The same ray also feeds the HUD altimeter (see AltitudeProbeRange).
-            Altitude = -1f;
             float assist = 0f;
-            if (Physics.Raycast(_rb.position, Vector3.down, out RaycastHit hit, AltitudeProbeRange,
-                    GameLayers.GroundMask, QueryTriggerInteraction.Ignore))
+            if (hasGround)
             {
-                Altitude = hit.distance;
-                float fade = Mathf.Max(def.hoverAssistFadeHeight - def.hoverAssistFullHeight, 0.01f);
-                assist = Mathf.Clamp01(1f - (Altitude - def.hoverAssistFullHeight) / fade);
+                if (groundSkimmer)
+                {
+                    // A critically damped hover spring makes the Sparrow read as a
+                    // ground vehicle without snagging on small terrain seams. Leaving
+                    // the surface produces strong downforce instead of flight.
+                    float gravityCancel = Mathf.Abs(Physics.gravity.y);
+                    float spring = (GroundSkimmerRideHeight - Altitude) *
+                                   GroundSkimmerSpring -
+                                   _rb.linearVelocity.y * GroundSkimmerDamping;
+                    a += Vector3.up * Mathf.Clamp(
+                        gravityCancel + spring,
+                        -GroundSkimmerDownforce,
+                        GroundSkimmerDownforce);
+                }
+                else
+                {
+                    float fade = Mathf.Max(
+                        def.hoverAssistFadeHeight - def.hoverAssistFullHeight, 0.01f);
+                    assist = Mathf.Clamp01(
+                        1f - (Altitude - def.hoverAssistFullHeight) / fade);
+                }
             }
-            a += Vector3.up * (HoverAssistAccel * assist);
+            else if (groundSkimmer)
+                a += Vector3.down * GroundSkimmerDownforce;
+            if (!groundSkimmer)
+                a += Vector3.up * (HoverAssistAccel * assist);
 
             // Boost (energy-gated) before drag so dragK can use the boosted top speed.
             Boosting = false;
-            if (boostWanted && _energy != null &&
-                _energy.DrainUpTo(def.boostEnergyPerSecond * dt) > 0.5f)
+            if (boostWanted && _energy != null && def.boostAccel > 0f)
             {
-                Boosting = true;
-                a += fwd * def.boostAccel;
+                float boostFraction = _energy.DrainUpTo(
+                    def.boostEnergyPerSecond * dt);
+                if (boostFraction > 0.001f)
+                {
+                    // The final sliver of energy now produces a proportional push
+                    // instead of being consumed silently by the old > 50% gate.
+                    Boosting = true;
+                    a += fwd * (def.boostAccel * boostFraction);
+                }
             }
 
             // Quadratic drag tuned so terminal speed = maxSpeed (boostMaxSpeed while boosting).
             float topSpeed = Boosting ? def.boostMaxSpeed : def.maxSpeed;
             float topAccel = Boosting ? def.thrustAccel + def.boostAccel : def.thrustAccel;
             float dragK = topAccel / Mathf.Max(topSpeed * topSpeed, 1f);
-            a -= dragK * v.magnitude * v;
+            Vector3 dragVelocity = groundSkimmer
+                ? Vector3.ProjectOnPlane(v, Vector3.up)
+                : v;
+            a -= dragK * dragVelocity.magnitude * dragVelocity;
 
             if (!PilotPresent)
                 a -= v * ParkedExtraDrag;

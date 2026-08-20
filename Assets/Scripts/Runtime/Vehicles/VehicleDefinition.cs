@@ -2,6 +2,12 @@ using UnityEngine;
 
 namespace Tarsiege
 {
+    public enum VehicleLocomotionMode
+    {
+        Flight,
+        GroundSkimmer
+    }
+
     /// <summary>
     /// Tuning data for one vehicle type (Shrike, Havoc). Created by AssetForge under
     /// Resources/Data/Vehicles/; loaded by vehicle stations and PrefabForge.
@@ -12,6 +18,7 @@ namespace Tarsiege
         public string displayName;
         public string vehicleId;
         public string prefabName;
+        public VehicleLocomotionMode locomotionMode = VehicleLocomotionMode.Flight;
 
         public float maxHealth = 300f;
         public float mass = 900f;

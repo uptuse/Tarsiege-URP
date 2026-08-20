@@ -27,6 +27,13 @@ namespace Tarsiege
         public bool InVehicle { get; private set; }
         public ArmorDefinition Armor => motor != null ? motor.armor : null;
 
+        /// <summary>A visible passenger who can walk within a dropship tether.</summary>
+        public bool IsTetheredPassenger =>
+            InVehicle && CurrentSeat is VehicleSeat seat && seat.AllowsPassengerMovement;
+
+        /// <summary>True only when a conventional seat camera owns this player's view.</summary>
+        public bool VehicleCameraActive => InVehicle && !IsTetheredPassenger;
+
         /// <summary>Set while seated so vehicles can read intents. Null otherwise.</summary>
 
 
@@ -207,7 +214,7 @@ void Awake()
 
 void Update()
         {
-            if (InVehicle) return;
+            if (VehicleCameraActive) return;
 
             if (_externalInput)
             {
@@ -217,7 +224,7 @@ void Update()
                 if (motor != null)
                 {
                     motor.moveInput = _externalMove;
-                    motor.spaceHeld = _externalSpace;
+                    motor.spaceHeld = !IsTetheredPassenger && _externalSpace;
                     motor.skiHeld = _externalSki;
                 }
                 if (weapons != null) weapons.SetFireHeld(_externalFire);
@@ -294,7 +301,9 @@ void Update()
             if (motor != null && relay != null)
             {
                 motor.moveInput = relay.Move;
-                motor.spaceHeld = relay.SpaceHeld;
+                // Space breaks a dropship cord. VehicleSeat consumes that intent and
+                // releases us; the jet receives it normally on the following frame.
+                motor.spaceHeld = !IsTetheredPassenger && relay.SpaceHeld;
             }
         }
 
@@ -640,15 +649,54 @@ public void SetExternalInput(
             if (weapons != null) weapons.SetFireHeld(false);
         }
 
+        /// <summary>
+        /// Enters a visible, movable passenger tether. Gameplay actions remain disabled
+        /// through InVehicle, but locomotion, collision, animation, and the player camera
+        /// stay live.
+        /// </summary>
+        public void EnableTetheredSeat(Vector3 position, Vector3 velocity)
+        {
+            InVehicle = true;
+            var controller = GetComponent<CharacterController>();
+            if (controller != null) controller.enabled = true;
+            if (motor != null)
+            {
+                motor.enabled = true;
+                motor.spaceHeld = false;
+                motor.Teleport(position, velocity, true);
+            }
+            if (weapons != null) weapons.SetFireHeld(false);
+        }
+
+        /// <summary>
+        /// Releases a movable tether without the renderer/collider reset needed by a
+        /// hidden conventional seat. This preserves the player's current camera-mode
+        /// visibility and immediately hands Space back to the jet.
+        /// </summary>
+        public void ReleaseTetheredSeat(Vector3 position, Vector3 velocity)
+        {
+            InVehicle = false;
+            CurrentSeat = null;
+            if (motor != null)
+            {
+                motor.enabled = true;
+                motor.Teleport(position, velocity);
+            }
+        }
+
         public void EnableAfterSeat(Vector3 position, Vector3 velocity)
         {
             InVehicle = false;
             CurrentSeat = null;
             foreach (var c in GetComponentsInChildren<Collider>()) c.enabled = true;
             foreach (var r in GetComponentsInChildren<Renderer>()) r.enabled = true;
-            GetComponent<CharacterController>().enabled = true;
-            motor.enabled = true;
-            motor.Teleport(position, velocity);
+            var controller = GetComponent<CharacterController>();
+            if (controller != null) controller.enabled = true;
+            if (motor != null)
+            {
+                motor.enabled = true;
+                motor.Teleport(position, velocity);
+            }
         }
 
         public void MarkFired()

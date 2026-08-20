@@ -51,15 +51,27 @@ namespace Tarsiege.EditorBuild
                 shipPrefab = "Assets/Sparrow_Fighter/Prefabs/Sparrow_blue Variant.prefab",
                 targetLength = 7.5f, lift = 0.1f,
                 defName = "Sparrow", displayName = "Sparrow",
-                tune = d => { d.maxSpeed = 95f; d.boostMaxSpeed = 135f; d.thrustAccel = 42f;
-                              d.maxHealth = 240f; d.mass = 700f; d.pitchYawSpeed = 140f; } },
+                tune = d => { d.locomotionMode = Tarsiege.VehicleLocomotionMode.GroundSkimmer;
+                              d.maxSpeed = 125f; d.boostMaxSpeed = 165f; d.thrustAccel = 55f;
+                              d.boostAccel = 90f; d.maxHealth = 150f; d.mass = 450f;
+                              d.strafeFactor = 0.78f; d.pitchYawSpeed = 160f; d.maxBank = 0f;
+                              d.vertUpAccel = 0f; d.vertDownAccel = 0f;
+                              d.crashMinSpeed = 8f; d.crashDamageK = 0.07f;
+                              d.flares = 4; d.flareCooldown = 1.6f;
+                              d.explosionDamage = 85f; d.explosionRadius = 6f; } },
             new Job { vehicle = "Vehicle_R35", cloneOf = "Vehicle_Shrike",
                 shipPrefab = "Assets/R35/Dropship_R35.prefab",
-                targetLength = 14f, lift = 0.3f,
+                targetLength = 18f, lift = 0.45f,
                 defName = "R35", displayName = "Dropship R35",
                 tune = d => { d.maxSpeed = 60f; d.boostMaxSpeed = 80f; d.thrustAccel = 22f;
-                              d.maxHealth = 900f; d.mass = 2800f; d.pitchYawSpeed = 70f;
-                              d.maxBank = 35f; d.explosionDamage = 220f; d.explosionRadius = 14f; } },
+                              d.boostAccel = 38f; d.boostEnergyPerSecond = 30f;
+                              d.maxHealth = 1100f; d.mass = 3400f; d.pitchYawSpeed = 65f;
+                              d.strafeFactor = 0.35f; d.vertUpAccel = 18f;
+                              d.vertDownAccel = 14f; d.maxBank = 35f;
+                              d.energyCapacity = 120f; d.energyRegen = 18f;
+                              d.flares = 10; d.flareCooldown = 1.8f;
+                              d.crashMinSpeed = 16f; d.crashDamageK = 0.022f;
+                              d.explosionDamage = 220f; d.explosionRadius = 14f; } },
         };
 
         internal static void Run()
@@ -77,6 +89,7 @@ namespace Tarsiege.EditorBuild
                 }
                 SwapVisual(path, j);
                 if (j.defName != null) ForgeDefinition(j, path);
+                if (j.vehicle == "Vehicle_R35") ConfigureR35Dropship(path);
                 if (j.cloneOf != null)
                 {
                     var pf = AssetDatabase.LoadAssetAtPath<GameObject>(path);
@@ -163,6 +176,234 @@ namespace Tarsiege.EditorBuild
             Bounds b = rs[0].bounds;
             for (int i = 1; i < rs.Length; i++) b.Encapsulate(rs[i].bounds);
             return b;
+        }
+
+        /// <summary>
+        /// The R35 is the six-person dropship: one inherited pilot plus five visible,
+        /// freely moving cargo tethers. Heavy armor fits in the widened bay and may move
+        /// outside up to the cord limit; VehicleSeat snaps the cord on jet input.
+        /// </summary>
+        static void ConfigureR35Dropship(string prefabPath)
+        {
+            const string tetherMaterialPath = "Assets/Materials/M_R35TetherCable.mat";
+            const string cargoMaterialPath = "Assets/Materials/M_R35CargoBay.mat";
+            const string cargoLightMaterialPath = "Assets/Materials/M_R35CargoLight.mat";
+            var tetherMaterial = AssetDatabase.LoadAssetAtPath<Material>(tetherMaterialPath);
+            if (tetherMaterial == null)
+            {
+                Shader shader = Shader.Find("Universal Render Pipeline/Unlit");
+                if (shader == null) shader = Shader.Find("Sprites/Default");
+                tetherMaterial = new Material(shader) { name = "M_R35TetherCable" };
+                tetherMaterial.color = new Color(0.18f, 0.24f, 0.27f, 1f);
+                tetherMaterial = Forge.CreateAsset(tetherMaterial, tetherMaterialPath);
+            }
+
+            var cargoMaterial = AssetDatabase.LoadAssetAtPath<Material>(cargoMaterialPath);
+            if (cargoMaterial == null)
+            {
+                Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+                if (shader == null) shader = Shader.Find("Standard");
+                cargoMaterial = new Material(shader) { name = "M_R35CargoBay" };
+                cargoMaterial.color = new Color(0.085f, 0.12f, 0.15f, 1f);
+                if (cargoMaterial.HasProperty("_Metallic")) cargoMaterial.SetFloat("_Metallic", 0.65f);
+                if (cargoMaterial.HasProperty("_Smoothness")) cargoMaterial.SetFloat("_Smoothness", 0.3f);
+                cargoMaterial = Forge.CreateAsset(cargoMaterial, cargoMaterialPath);
+            }
+
+            var cargoLightMaterial = AssetDatabase.LoadAssetAtPath<Material>(cargoLightMaterialPath);
+            if (cargoLightMaterial == null)
+            {
+                Shader shader = Shader.Find("Universal Render Pipeline/Unlit");
+                if (shader == null) shader = Shader.Find("Sprites/Default");
+                cargoLightMaterial = new Material(shader) { name = "M_R35CargoLight" };
+                cargoLightMaterial.color = new Color(0.12f, 0.8f, 1f, 1f);
+                cargoLightMaterial = Forge.CreateAsset(cargoLightMaterial, cargoLightMaterialPath);
+            }
+
+            GameObject root = PrefabUtility.LoadPrefabContents(prefabPath);
+            try
+            {
+                BuildR35OpenCargoHull(root);
+
+                // Remove only the generated cargo rig. The inherited pilot and all
+                // authored user content remain untouched.
+                Transform oldRig = root.transform.Find("PassengerTethers");
+                if (oldRig != null) UnityEngine.Object.DestroyImmediate(oldRig.gameObject);
+                Transform oldBay = root.transform.Find("CargoBay");
+                if (oldBay != null) UnityEngine.Object.DestroyImmediate(oldBay.gameObject);
+
+                BuildR35CargoBay(root, cargoMaterial, cargoLightMaterial);
+
+                var pilot = Array.Find(root.GetComponentsInChildren<Tarsiege.VehicleSeat>(true),
+                    s => s != null && s.role == Tarsiege.SeatRole.Pilot);
+
+                var rig = new GameObject("PassengerTethers");
+                rig.transform.SetParent(root.transform, false);
+                rig.layer = root.layer;
+
+                // Two forward, two amidships, one by the forward bulkhead. Every Heavy
+                // starts inside the troop bay and may walk down the rear ramp while the
+                // overhead cord remains attached.
+                Vector3[] starts =
+                {
+                    new Vector3(-0.95f, -1.30f, -0.10f),
+                    new Vector3( 0.95f, -1.30f, -0.10f),
+                    new Vector3(-0.95f, -1.30f,  1.25f),
+                    new Vector3( 0.95f, -1.30f,  1.25f),
+                    new Vector3( 0.00f, -1.30f,  2.00f),
+                };
+
+                for (int i = 0; i < starts.Length; i++)
+                {
+                    var seatGo = new GameObject("SeatPassenger" + (i + 1));
+                    seatGo.transform.SetParent(rig.transform, false);
+                    seatGo.transform.localPosition = starts[i];
+                    seatGo.layer = root.layer;
+
+                    var trigger = seatGo.AddComponent<SphereCollider>();
+                    trigger.isTrigger = true;
+                    trigger.radius = 1.35f;
+
+                    var passengerStart = new GameObject("PassengerStart");
+                    passengerStart.transform.SetParent(seatGo.transform, false);
+                    passengerStart.layer = root.layer;
+
+                    var mount = new GameObject("TetherMount");
+                    mount.transform.SetParent(seatGo.transform, false);
+                    mount.transform.localPosition = new Vector3(0f, 2.20f, 0f);
+                    mount.layer = root.layer;
+
+                    var line = seatGo.AddComponent<LineRenderer>();
+                    line.useWorldSpace = true;
+                    line.positionCount = 2;
+                    line.startWidth = 0.055f;
+                    line.endWidth = 0.035f;
+                    line.numCapVertices = 3;
+                    line.sharedMaterial = tetherMaterial;
+                    line.enabled = false;
+
+                    var seat = seatGo.AddComponent<Tarsiege.VehicleSeat>();
+                    seat.role = Tarsiege.SeatRole.Passenger;
+                    seat.seatAnchor = passengerStart.transform;
+                    seat.exitPoints = pilot != null ? pilot.exitPoints : Array.Empty<Transform>();
+                    seat.flexibleTether = true;
+                    seat.tetherAnchor = mount.transform;
+                    seat.tetherLength = 6.5f;
+                    seat.tetherLine = line;
+                }
+
+                // The flight hull surrounds, rather than fills, the walkable troop bay.
+                // CargoBay supplies its own floor/wall/ceiling and ramp colliders.
+                foreach (BoxCollider oldHull in root.GetComponents<BoxCollider>())
+                    UnityEngine.Object.DestroyImmediate(oldHull);
+                AddHullCollider(root, new Vector3(-4.65f, 0f, -0.4f), new Vector3(3.5f, 4.2f, 10f));
+                AddHullCollider(root, new Vector3( 4.65f, 0f, -0.4f), new Vector3(3.5f, 4.2f, 10f));
+                AddHullCollider(root, new Vector3(0f, -0.1f, 4.25f), new Vector3(4.2f, 3.5f, 3.2f));
+
+                PrefabUtility.SaveAsPrefabAsset(root, prefabPath, out bool ok);
+                if (!ok) Debug.LogWarning("[ShipVisualForge] R35 cargo rig save failed");
+            }
+            finally { PrefabUtility.UnloadPrefabContents(root); }
+        }
+
+        /// <summary>
+        /// The bought R35 model includes a separate rear ramp but closes the opening
+        /// with triangles in the main body mesh. Clone the imported mesh and remove
+        /// only those doorway triangles so the source art remains untouched.
+        /// </summary>
+        static void BuildR35OpenCargoHull(GameObject root)
+        {
+            const string meshPath = "Assets/Meshes/Vehicles/R35_OpenCargoHull.asset";
+            Transform visual = root.transform.Find("ShipVisual");
+            MeshFilter body = visual != null ? visual.GetComponent<MeshFilter>() : null;
+            if (body == null || body.sharedMesh == null)
+            {
+                Debug.LogWarning("[ShipVisualForge] R35 body mesh was not found");
+                return;
+            }
+
+            Mesh source = body.sharedMesh;
+            Mesh openHull = UnityEngine.Object.Instantiate(source);
+            openHull.name = "R35_OpenCargoHull";
+            Vector3[] vertices = openHull.vertices;
+            for (int subMesh = 0; subMesh < openHull.subMeshCount; subMesh++)
+            {
+                int[] sourceTriangles = source.GetTriangles(subMesh);
+                var kept = new List<int>(sourceTriangles.Length);
+                for (int i = 0; i < sourceTriangles.Length; i += 3)
+                {
+                    Vector3 centroid = (vertices[sourceTriangles[i]] +
+                                        vertices[sourceTriangles[i + 1]] +
+                                        vertices[sourceTriangles[i + 2]]) / 3f;
+                    bool closesDoorway = Mathf.Abs(centroid.x) < 1.52f &&
+                                         centroid.y > 0.72f && centroid.y < 2.72f &&
+                                         centroid.z > -0.86f && centroid.z < -0.18f;
+                    if (closesDoorway) continue;
+                    kept.Add(sourceTriangles[i]);
+                    kept.Add(sourceTriangles[i + 1]);
+                    kept.Add(sourceTriangles[i + 2]);
+                }
+                openHull.SetTriangles(kept, subMesh, false);
+            }
+            openHull.RecalculateBounds();
+            body.sharedMesh = Forge.CreateAsset(openHull, meshPath);
+        }
+
+        static void BuildR35CargoBay(GameObject root, Material wallMaterial, Material lightMaterial)
+        {
+            var bay = new GameObject("CargoBay");
+            bay.transform.SetParent(root.transform, false);
+            bay.layer = root.layer;
+
+            AddCargoPanel(bay.transform, "Floor", new Vector3(0f, -1.43f, -0.75f),
+                new Vector3(3.55f, 0.12f, 6.3f), wallMaterial, root.layer);
+            AddCargoPanel(bay.transform, "Ceiling", new Vector3(0f, 1.03f, -0.75f),
+                new Vector3(3.55f, 0.10f, 6.3f), wallMaterial, root.layer);
+            AddCargoPanel(bay.transform, "WallLeft", new Vector3(-1.75f, -0.2f, -0.75f),
+                new Vector3(0.12f, 2.55f, 6.3f), wallMaterial, root.layer);
+            AddCargoPanel(bay.transform, "WallRight", new Vector3(1.75f, -0.2f, -0.75f),
+                new Vector3(0.12f, 2.55f, 6.3f), wallMaterial, root.layer);
+            AddCargoPanel(bay.transform, "ForwardBulkhead", new Vector3(0f, -0.2f, 2.38f),
+                new Vector3(3.55f, 2.55f, 0.12f), wallMaterial, root.layer);
+
+            AddCargoLight(bay.transform, "LightLeft", new Vector3(-1.48f, 0.84f, -0.75f),
+                new Vector3(0.08f, 0.08f, 5.3f), lightMaterial, root.layer);
+            AddCargoLight(bay.transform, "LightRight", new Vector3(1.48f, 0.84f, -0.75f),
+                new Vector3(0.08f, 0.08f, 5.3f), lightMaterial, root.layer);
+
+            var rampSupport = new GameObject("RampSupport");
+            rampSupport.transform.SetParent(bay.transform, false);
+            rampSupport.transform.localPosition = new Vector3(0f, -2.0f, -5.15f);
+            rampSupport.transform.localRotation = Quaternion.Euler(-15f, 0f, 0f);
+            rampSupport.layer = root.layer;
+            rampSupport.AddComponent<BoxCollider>().size = new Vector3(3.45f, 0.18f, 3.1f);
+        }
+
+        static void AddCargoPanel(Transform parent, string name, Vector3 position,
+            Vector3 scale, Material material, int layer)
+        {
+            GameObject panel = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            panel.name = name;
+            panel.transform.SetParent(parent, false);
+            panel.transform.localPosition = position;
+            panel.transform.localScale = scale;
+            panel.layer = layer;
+            panel.GetComponent<MeshRenderer>().sharedMaterial = material;
+        }
+
+        static void AddCargoLight(Transform parent, string name, Vector3 position,
+            Vector3 scale, Material material, int layer)
+        {
+            AddCargoPanel(parent, name, position, scale, material, layer);
+            GameObject light = parent.Find(name).gameObject;
+            UnityEngine.Object.DestroyImmediate(light.GetComponent<BoxCollider>());
+        }
+
+        static void AddHullCollider(GameObject root, Vector3 center, Vector3 size)
+        {
+            BoxCollider collider = root.AddComponent<BoxCollider>();
+            collider.center = center;
+            collider.size = size;
         }
 
         /// <summary>Definition asset (menu row + physics tuning) for a new vehicle.</summary>

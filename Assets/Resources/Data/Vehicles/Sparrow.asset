@@ -15,25 +15,26 @@ MonoBehaviour:
   displayName: Sparrow
   vehicleId: Sparrow
   prefabName: Vehicle_Sparrow
-  maxHealth: 240
-  mass: 700
-  maxSpeed: 95
-  boostMaxSpeed: 135
-  thrustAccel: 42
-  strafeFactor: 0.6
-  vertUpAccel: 25
-  vertDownAccel: 15
-  boostAccel: 70
+  locomotionMode: 1
+  maxHealth: 150
+  mass: 450
+  maxSpeed: 125
+  boostMaxSpeed: 165
+  thrustAccel: 55
+  strafeFactor: 0.78
+  vertUpAccel: 0
+  vertDownAccel: 0
+  boostAccel: 90
   boostEnergyPerSecond: 25
   energyCapacity: 100
   energyRegen: 20
-  pitchYawSpeed: 140
-  maxBank: 60
+  pitchYawSpeed: 160
+  maxBank: 0
   hoverAssistFullHeight: 3
   hoverAssistFadeHeight: 6
-  flares: 6
-  flareCooldown: 2
-  crashDamageK: 0.04
-  crashMinSpeed: 12
-  explosionDamage: 120
-  explosionRadius: 8
+  flares: 4
+  flareCooldown: 1.6
+  crashDamageK: 0.07
+  crashMinSpeed: 8
+  explosionDamage: 85
+  explosionRadius: 6
