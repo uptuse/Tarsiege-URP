@@ -36,8 +36,6 @@ namespace Tarsiege
         TargetableEntity _targetable;
         [SimField(SimFieldClass.DerivedCache)]
         JammerField _jammer;
-        [SimField(SimFieldClass.DerivedCache)]
-        PlayerAvatar _avatar;
 
         [SimField(SimFieldClass.SimState)]
         float _energyCapBonus;
@@ -126,7 +124,6 @@ namespace Tarsiege
             _ammo = GetComponent<AmmoInventory>();
             _motor = GetComponent<PlayerMotor>();
             _targetable = GetComponent<TargetableEntity>();
-            _avatar = GetComponent<PlayerAvatar>();
         }
 
         Team MyTeam => _health != null ? _health.team : Team.Alpha;
@@ -551,23 +548,17 @@ public void RestoreSimulationState(in PackControllerState state)
 
         // --- Deployables ---
 
-        /// <summary>Last wall-clock time a deploy-blocked notice was shown (local player only).</summary>
-        [SimField(SimFieldClass.Presentation)]
-        float _lastDeployBlockedNotice = -10f;
-
         /// <summary>
         /// F0048: a refused deploy used to be a silent no-op — the key did nothing and
-        /// the player could not tell why. Presentation side effect only (mirrors
-        /// WorldBoundsSentinel's use of GameEvents.Notify): fires solely for the local
-        /// player, mutates no sim state, and is throttled against key-mash spam.
+        /// the player could not tell why. Raised with a short human reason on every
+        /// refused placement. Pure instance event, same shape as <see cref="PackChanged"/> —
+        /// the sim side names what happened and mutates nothing; whether and how to show
+        /// it (local-player check, throttle, HUD toast) is the subscriber's business
+        /// (HudScreen), which is what keeps SIM004 quiet about this class.
         /// </summary>
-        void NotifyDeployBlocked(string reason)
-        {
-            if (_avatar == null || !ReferenceEquals(_avatar, LocalPlayerContext.Avatar)) return;
-            if (Time.unscaledTime - _lastDeployBlockedNotice < 0.5f) return;
-            _lastDeployBlockedNotice = Time.unscaledTime;
-            GameEvents.Notify("Cannot deploy: " + reason);
-        }
+        public event Action<string> DeployBlocked;
+
+        void NotifyDeployBlocked(string reason) => DeployBlocked?.Invoke(reason);
 
         void Deploy(PackDefinition def, bool isSatchel)
         {

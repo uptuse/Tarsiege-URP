@@ -228,6 +228,8 @@ namespace Tarsiege
         PlayerAvatar _avatar;
         Health _boundHealth;
         MissileLock _missileLock;
+        PackController _boundPacks;
+        float _lastDeployBlockedNotice = -10f;
 
         // Vehicle component caches (resolved generically off avatar.transform.root).
         Transform _vehRoot;
@@ -305,6 +307,8 @@ namespace Tarsiege
             PracticeCourse.CourseReset -= OnCourseReset;
             if (_boundHealth != null) _boundHealth.Damaged -= OnLocalDamaged;
             _boundHealth = null;
+            if (_boundPacks != null) _boundPacks.DeployBlocked -= OnDeployBlocked;
+            _boundPacks = null;
             _root.RemoveFromHierarchy();
         }
 
@@ -1388,12 +1392,27 @@ namespace Tarsiege
         void Rebind(PlayerAvatar avatar)
         {
             if (_boundHealth != null) _boundHealth.Damaged -= OnLocalDamaged;
+            if (_boundPacks != null) _boundPacks.DeployBlocked -= OnDeployBlocked;
             _avatar = avatar;
             _boundHealth = avatar != null ? avatar.health : null;
             if (_boundHealth != null) _boundHealth.Damaged += OnLocalDamaged;
+            _boundPacks = avatar != null ? avatar.packs : null;
+            if (_boundPacks != null) _boundPacks.DeployBlocked += OnDeployBlocked;
             _missileLock = avatar != null ? avatar.GetComponent<MissileLock>() : null;
             _relay = avatar != null ? avatar.GetComponent<PlayerInputRelay>() : null;
             ClearVehicle();
+        }
+
+        /// <summary>
+        /// F0048: a refused deploy used to be a silent no-op. The sim side
+        /// (<see cref="PackController.DeployBlocked"/>) only names the reason;
+        /// showing it — and not spamming it under a mashed key — is HUD policy.
+        /// </summary>
+        void OnDeployBlocked(string reason)
+        {
+            if (Time.unscaledTime - _lastDeployBlockedNotice < 0.5f) return;
+            _lastDeployBlockedNotice = Time.unscaledTime;
+            GameEvents.Notify("Cannot deploy: " + reason);
         }
 
         /// <summary>
