@@ -33,6 +33,12 @@ namespace Tarsiege
         static readonly Dictionary<PlayerMotor, float> LastBoost =
             new Dictionary<PlayerMotor, float>();
 
+        // Domain reload is disabled, so this per-motor cooldown table would leak
+        // dead PlayerMotor keys (and stale Time.time stamps) from one play session
+        // into the next (StaticResetTests).
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void ResetStatics() => LastBoost.Clear();
+
         Renderer _strip;
         MaterialPropertyBlock _block;
         Color _baseEmissive = Color.clear;
