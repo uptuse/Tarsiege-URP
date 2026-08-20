@@ -13,6 +13,7 @@ namespace Tarsiege
         public static Action<BaseAlarmSystem, bool> BaseAlarmAudio;
         public static Action<float> CombatMusic;
         public static Action<WeaponController, WeaponDefinition> WeaponAudio;
+        public static Action<WeaponController, WeaponDefinition> WeaponFireFeedback;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()
@@ -24,6 +25,7 @@ namespace Tarsiege
             BaseAlarmAudio = null;
             CombatMusic = null;
             WeaponAudio = null;
+            WeaponFireFeedback = null;
         }
     }
 }

@@ -74,7 +74,51 @@ namespace Tarsiege.EditorBuild
                 renderer.sharedMaterials = assigned;
                 renderer.receiveShadows = true;
             }
+            ApplyUtilityFrontAccent(weaponId, model.transform);
             Debug.Log($"[WeaponFamily] {weaponId}: assigned {slots} material slots");
+        }
+
+        /// <summary>
+        /// Repair and Targeting share retro-proj geometry. Preserve the same body palette,
+        /// then make the forward assembly the semantic read: repair red, targeting green.
+        /// Renderer centers are measured in donor-model space so this remains stable if the
+        /// complete held weapon is moved, scaled or posed by the presentation forge.
+        /// </summary>
+        static void ApplyUtilityFrontAccent(string weaponId, Transform model)
+        {
+            Surface accent;
+            if (weaponId == "gun_repair") accent = Surface.GlowRepair;
+            else if (weaponId == "gun_targeting") accent = Surface.GlowTarget;
+            else return;
+
+            Renderer[] renderers = model.GetComponentsInChildren<Renderer>(true);
+            if (renderers.Length == 0) return;
+
+            float minZ = float.PositiveInfinity;
+            float maxZ = float.NegativeInfinity;
+            foreach (Renderer renderer in renderers)
+                for (int corner = 0; corner < 8; corner++)
+                {
+                    Bounds bounds = renderer.bounds;
+                    Vector3 world = new Vector3(
+                        (corner & 1) == 0 ? bounds.min.x : bounds.max.x,
+                        (corner & 2) == 0 ? bounds.min.y : bounds.max.y,
+                        (corner & 4) == 0 ? bounds.min.z : bounds.max.z);
+                    float z = model.InverseTransformPoint(world).z;
+                    minZ = Mathf.Min(minZ, z);
+                    maxZ = Mathf.Max(maxZ, z);
+                }
+
+            float frontStart = Mathf.Lerp(minZ, maxZ, .56f);
+            foreach (Renderer renderer in renderers)
+            {
+                float centerZ = model.InverseTransformPoint(renderer.bounds.center).z;
+                if (centerZ < frontStart) continue;
+                Material[] assigned = renderer.sharedMaterials;
+                for (int slot = 0; slot < assigned.Length; slot++)
+                    assigned[slot] = Materials[accent];
+                renderer.sharedMaterials = assigned;
+            }
         }
 
         static void EnsureLibrary()

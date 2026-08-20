@@ -29,20 +29,22 @@ namespace Tarsiege.EditorBuild
                     idleTurn = 4f; recoil = .105f; idleSpin = 105f; firingSpin = 1280f;
                     break;
                 case "gun_grenade":
+                    // The imported MGL is a single authored mesh. Earlier builds added a
+                    // second procedural drum and breech on top of it; those were the stray
+                    // shapes visible in-game. Keep the donor silhouette intact and animate
+                    // only a restrained whole-weapon recoil.
                     profile = WeaponMechanicalAnimator.MotionProfile.Blaster;
                     primary = model;
                     secondary = EnsureMarker(weaponNode);
-                    duration = .56f; period = 1.65f; idleMove = .009f;
-                    idleTurn = 9f; recoil = .135f; idleSpin = 0f; firingSpin = 0f;
+                    duration = .56f; period = 2.15f; idleMove = .0035f;
+                    idleTurn = 1.2f; recoil = .095f; idleSpin = 0f; firingSpin = 0f;
                     break;
                 case "gun_blaster":
                     profile = WeaponMechanicalAnimator.MotionProfile.Blaster;
-                    // The replacement plasma rifle exposes the body and sight as two
-                    // render nodes. Recoil the complete model so neither part detaches.
                     primary = model;
-                    secondary = Find(model, "Object017");
-                    duration = .28f; period = 1.25f; idleMove = .009f;
-                    idleTurn = 7f; recoil = .078f; idleSpin = 0f; firingSpin = 0f;
+                    secondary = EnsureMarker(weaponNode);
+                    duration = .28f; period = 1.25f; idleMove = .0032f;
+                    idleTurn = 1.1f; recoil = .082f; idleSpin = 0f; firingSpin = 0f;
                     break;
                 case "gun_plasma":
                     profile = WeaponMechanicalAnimator.MotionProfile.Plasma;
@@ -55,8 +57,8 @@ namespace Tarsiege.EditorBuild
                     profile = WeaponMechanicalAnimator.MotionProfile.Blaster;
                     primary = model;
                     secondary = EnsureMarker(weaponNode);
-                    duration = .24f; period = 1.1f; idleMove = .005f;
-                    idleTurn = 4f; recoil = .05f; idleSpin = 42f; firingSpin = 1560f;
+                    duration = .24f; period = 1.1f; idleMove = .0011f;
+                    idleTurn = .7f; recoil = .055f; idleSpin = 0f; firingSpin = 0f;
                     break;
                 case "gun_targeting":
                     profile = WeaponMechanicalAnimator.MotionProfile.TargetingLaser;
@@ -66,18 +68,20 @@ namespace Tarsiege.EditorBuild
                     idleTurn = 7f; recoil = .06f; idleSpin = 65f; firingSpin = 920f;
                     break;
                 case "gun_mortar":
+                    // As with the grenade launcher, the donor is a complete authored
+                    // single-mesh weapon. Do not bolt primitive sleeves/vents onto it.
                     profile = WeaponMechanicalAnimator.MotionProfile.Blaster;
                     primary = model;
                     secondary = EnsureMarker(weaponNode);
-                    duration = .68f; period = 2f; idleMove = .009f;
-                    idleTurn = 5f; recoil = .155f; idleSpin = 14f; firingSpin = 620f;
+                    duration = .68f; period = 2.8f; idleMove = .0030f;
+                    idleTurn = .85f; recoil = .125f; idleSpin = 0f; firingSpin = 0f;
                     break;
                 case "gun_laser":
                     profile = WeaponMechanicalAnimator.MotionProfile.Blaster;
                     primary = model;
                     secondary = EnsureMarker(weaponNode);
-                    duration = .40f; period = 1.55f; idleMove = .009f;
-                    idleTurn = 6f; recoil = .115f; idleSpin = 24f; firingSpin = 760f;
+                    duration = .40f; period = 1.55f; idleMove = .0031f;
+                    idleTurn = 1.0f; recoil = .085f; idleSpin = 0f; firingSpin = 0f;
                     break;
                 case "gun_repair":
                     profile = WeaponMechanicalAnimator.MotionProfile.RepairGun;
@@ -101,13 +105,11 @@ namespace Tarsiege.EditorBuild
                 weaponNode.gameObject.AddComponent<WeaponMechanicalAnimator>();
             animator.Configure(weaponId, profile, primary, secondary, duration, period,
                 idleMove, idleTurn, recoil, idleSpin, firingSpin);
-            // Downloaded replacements use their authored material sets. Motion contrast
-            // must not repaint their animated geometry.
             if (weaponId != "gun_spinfusor" && weaponId != "gun_grenade" &&
                 weaponId != "gun_chaingun" && weaponId != "gun_mortar" &&
                 weaponId != "gun_laser" && weaponId != "gun_blaster")
                 LockedWeaponMaterialForge.ApplyMotionContrast(weaponId, primary, secondary);
-            Debug.Log($"[WeaponMotion] {weaponId}: {primary.name} + {secondary.name}");
+            Debug.Log($"[WeaponMotion] {weaponId}: {profile} / {primary.name} + {secondary.name}");
         }
 
         static Transform Find(Transform root, string exactName)

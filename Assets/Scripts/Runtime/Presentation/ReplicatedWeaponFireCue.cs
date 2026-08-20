@@ -222,9 +222,7 @@ namespace Tarsiege
 
             // Same muzzle selection PostFire uses, so the replicated cue and the locally stepped
             // one come out of the same barrel rather than drifting apart.
-            Transform flashAt = _viewmodel != null && _viewmodel.MuzzleVisual != null
-                ? _viewmodel.MuzzleVisual
-                : _weapons.muzzle;
+            Transform flashAt = _weapons.VisualMuzzle;
 
             if (def.muzzleFlashPrefab != null && flashAt != null)
             {
@@ -236,6 +234,7 @@ namespace Tarsiege
             // Spatialized on the shooter's own AudioSource by the presentation installer, which is
             // exactly what a third party needs to locate the gun by ear.
             RuntimePresentationHooks.WeaponAudio?.Invoke(_weapons, def);
+            RuntimePresentationHooks.WeaponFireFeedback?.Invoke(_weapons, def);
 
             PlayDirectionalCue(def);
         }
@@ -282,11 +281,9 @@ namespace Tarsiege
             // An observer sees this shooter's third-person body, so a proxy's streak leaves the
             // muzzle node on the (now pitched) camera rig instead of a hidden viewmodel.
             if (_viewmodel == null) _viewmodel = GetComponent<ViewmodelController>();
-            Vector3 from =
-                aim == FireCueAimSource.LocalAim &&
-                _viewmodel != null && _viewmodel.MuzzleVisual != null
-                    ? _viewmodel.MuzzleVisual.position
-                    : muzzle.position;
+            Vector3 from = aim == FireCueAimSource.LocalAim && _weapons.VisualMuzzle != null
+                ? _weapons.VisualMuzzle.position
+                : muzzle.position;
 
             Vector3 to = TracerPresentation.ResolveVisualEndPoint(
                 muzzle.position,

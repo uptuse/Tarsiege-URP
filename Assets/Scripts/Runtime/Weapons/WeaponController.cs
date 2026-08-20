@@ -103,6 +103,15 @@ namespace Tarsiege
         /// </summary>
         public bool BeamLineActive => _beamLine != null && _beamLine.enabled;
         public IReadOnlyList<WeaponDefinition> Slots => _slots;
+        /// <summary>
+        /// The barrel the player can actually see. Presentation effects use this while
+        /// simulation continues to use <see cref="muzzle"/> for authoritative aim.
+        /// Keeping the selection here makes flash, auxiliary FX and tracer origins agree.
+        /// </summary>
+        public Transform VisualMuzzle =>
+            _viewmodel != null && _viewmodel.MuzzleVisual != null
+                ? _viewmodel.MuzzleVisual
+                : muzzle;
         [field: SimField(SimFieldClass.Presentation)]
         public event Action<WeaponDefinition> WeaponChanged;
 
@@ -545,14 +554,14 @@ bool TryFire(WeaponDefinition def, uint ammoTypeRaw)
         {
             // Muzzle FLASH spawns at the visible viewmodel barrel tip when one is
             // active; the ballistic muzzle (fire origin/direction) is unchanged.
-            Transform flashAt = _viewmodel != null && _viewmodel.MuzzleVisual != null
-                ? _viewmodel.MuzzleVisual : muzzle;
+            Transform flashAt = VisualMuzzle;
             if (def.muzzleFlashPrefab != null && flashAt != null)
             {
                 GameObject fx = ObjectPool.Rent(def.muzzleFlashPrefab, flashAt.position, flashAt.rotation);
                 if (fx != null) ObjectPool.ReturnAfter(fx, 0.5f);
             }
             RuntimePresentationHooks.WeaponAudio?.Invoke(this, def);
+            RuntimePresentationHooks.WeaponFireFeedback?.Invoke(this, def);
             if (_avatar != null) _avatar.MarkFired();
             Fired?.Invoke(def);
         }
@@ -626,8 +635,8 @@ bool TryFire(WeaponDefinition def, uint ammoTypeRaw)
                 // also lets tracers and beams start at the gun instead of at the
                 // camera. `origin` and `direction` above are untouched, so hit
                 // resolution and everything that reaches simulation state are identical.
-                visualOrigin = _viewmodel != null && _viewmodel.MuzzleVisual != null
-                    ? _viewmodel.MuzzleVisual.position
+                visualOrigin = VisualMuzzle != null
+                    ? VisualMuzzle.position
                     : Vector3.zero,
 
                 // C5 milestone 5 — the bound seam. All four come from the tick that is

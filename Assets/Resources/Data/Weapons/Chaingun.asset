@@ -22,7 +22,7 @@ MonoBehaviour:
   ammoPerShot: 1
   viewmodelId: gun_chaingun
   inheritFactor: 0
-  muzzleFlashPrefab: {fileID: 2641233577360727392, guid: 97b2e3ea4b7004294a61d4aa0fa5e27c, type: 3}
+  muzzleFlashPrefab: {fileID: 592782685164605521, guid: f1a1171a16d3c4dba9423af925ea6917, type: 3}
   fireSound: {fileID: 8300000, guid: c598d0dc9af2742ef9bd349fcf4301b4, type: 3}
   damage: 11
   damageType: 0
@@ -38,5 +38,5 @@ MonoBehaviour:
   energyScaled: 0
   minEnergyToFire: 0
   backstab: 0
-  tracerFxName: FX_Tracer
+  tracerFxName: 
   impactFxName: FX_Impact

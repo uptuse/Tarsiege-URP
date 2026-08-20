@@ -16,6 +16,7 @@ namespace Tarsiege
             RuntimePresentationHooks.BaseAlarmAudio = SetBaseAlarmAudio;
             RuntimePresentationHooks.CombatMusic = SetCombatMusic;
             RuntimePresentationHooks.WeaponAudio = PlayWeaponAudio;
+            RuntimePresentationHooks.WeaponFireFeedback = PlayWeaponFireFeedback;
         }
 
         static void SanitizeOfflineBot(GameObject bot)
@@ -91,6 +92,15 @@ namespace Tarsiege
         {
             if (controller == null || !(definition?.fireSound is AudioClip clip)) return;
             controller.GetComponent<AudioSource>()?.PlayOneShot(clip);
+        }
+
+        static void PlayWeaponFireFeedback(
+            WeaponController controller, WeaponDefinition definition)
+        {
+            if (controller == null || definition == null) return;
+            WeaponShotFeedback feedback = controller.GetComponent<WeaponShotFeedback>();
+            if (feedback == null) feedback = controller.gameObject.AddComponent<WeaponShotFeedback>();
+            feedback.Play(definition);
         }
 
         static void DestroyAll<T>(GameObject root) where T : Component

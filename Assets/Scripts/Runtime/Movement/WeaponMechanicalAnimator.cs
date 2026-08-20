@@ -64,13 +64,14 @@ namespace Tarsiege
         float _shotAge = 999f;
         float _fireEnergy;
         float _spinAngle;
+        int _cycleIndex;
 
         static readonly int EmissionStrengthId = Shader.PropertyToID("_EmissionStrength");
 
         public bool IsFiring => _shotAge < shotDuration;
         public bool HasReadableContract => primaryPart != null && secondaryPart != null &&
-            (idleTranslation >= .005f || idleRotation >= 4f || idleSpinDegrees >= 25f) &&
-            recoilDistance >= .04f;
+            (profile == MotionProfile.Blaster || idleTranslation >= .005f ||
+             idleRotation >= 4f || idleSpinDegrees >= 25f) && recoilDistance >= .04f;
 
         public void Configure(string id, MotionProfile motion, Transform primary,
                               Transform secondary, float duration, float idleSeconds,
@@ -97,6 +98,8 @@ namespace Tarsiege
             EnsureBaselines();
             _shotAge = 999f;
             _fireEnergy = 0f;
+            _spinAngle = 0f;
+            _cycleIndex = 0;
         }
 
         void OnDisable() => ResetPose();
@@ -106,6 +109,7 @@ namespace Tarsiege
             EnsureBaselines();
             _shotAge = 0f;
             _fireEnergy = 1f;
+            _cycleIndex++;
         }
 
         void Update()
@@ -193,91 +197,121 @@ namespace Tarsiege
             Quaternion r2 = Quaternion.identity;
             Vector3 s1 = Vector3.one;
             Vector3 s2 = Vector3.one;
+            float emission = .82f + waveQuarter * .18f;
 
             switch (profile)
             {
                 case MotionProfile.DiscLauncher:
-                    // Spin about the disc's OWN FACE NORMAL — a frisbee, not a wheel.
-                    // Measured from the source mesh: DiscProjectile bounds are
-                    // (1.5410, 0.4818, 1.5745), i.e. round in XZ and thin in Y, so the
-                    // normal is local up. Spinning about Vector3.forward (the barrel
-                    // axis) tumbled the disc end-over-end and drove it through the
-                    // receiver — the reported "rotating the wrong way / clipping".
                     r1 = Quaternion.AngleAxis(spin, Vector3.up);
                     p2.z = -recoilDistance * kick;
-                    r2 = Quaternion.AngleAxis((4f * kick + settle * 8f), Vector3.right);
-                    float discSeat = DiscSeat(shotNormalized);
-                    s1 = Vector3.one * (discSeat * (1f + wave * .025f));
+                    r2 = Quaternion.AngleAxis(4f * kick + settle * 8f, Vector3.right);
+                    s1 = Vector3.one * (DiscSeat(shotNormalized) *
+                        (1f + wave * .025f));
+                    emission += kick * 1.8f;
                     break;
 
                 case MotionProfile.GrenadeLauncher:
-                    r1 = Quaternion.AngleAxis(wave * idleRotation * 2.6f + kick * 72f,
+                    int activeIndex = Mathf.Max(1, _cycleIndex);
+                    float indexed = shotNormalized < 0f
+                        ? _cycleIndex * 60f
+                        : (activeIndex - 1) * 60f +
+                          Smooth(Mathf.Clamp01(shot / .58f)) * 60f;
+                    r1 = Quaternion.AngleAxis(indexed + wave * idleRotation,
                         Vector3.forward);
-                    p1.y = waveQuarter * idleTranslation * 1.35f;
-                    p1.z = waveQuarter * idleTranslation * .75f;
-                    p2.z = wave * idleTranslation * 1.7f - recoilDistance * kick;
-                    r2 = Quaternion.AngleAxis(-kick * 7f + settle * 8f, Vector3.right);
-                    s1 = Vector3.one * (1f + waveQuarter * .06f + kick * .08f);
+                    p1.z = -recoilDistance * kick * .28f;
+                    p2.z = -recoilDistance * kick;
+                    r2 = Quaternion.AngleAxis(-kick * 24f + settle * 9f,
+                        Vector3.right);
+                    emission += kick * .55f;
                     break;
 
                 case MotionProfile.Blaster:
-                    // NO IDLE MOTION. Every `wave`/`waveQuarter` term is deliberately
-                    // gone: they swung the whole weapon left/right about Vector3.up on a
-                    // 1.25 s period, which read as the gun waving back and forth for no
-                    // mechanical reason. The blaster has no moving assembly to sell, so
-                    // it now holds still and only responds to the shot.
-                    p1.z = -recoilDistance * kick;
-                    r1 = Quaternion.AngleAxis(kick * 6f, Vector3.right);
+                    // Several imported guns are intentionally kept as one authored mesh.
+                    // Give each of those silhouettes its own restrained personality rather
+                    // than bolting generated rotors, sleeves or vents on top of it.
+                    if (weaponId == "gun_chaingun")
+                    {
+                        float vibration = Mathf.Sin(idleTime *
+                            Mathf.Lerp(34f, 118f, _fireEnergy));
+                        float amplitude = idleTranslation + _fireEnergy * .0024f;
+                        p1.x = vibration * amplitude;
+                        p1.y = Mathf.Cos(idleTime * 91f) * amplitude * .52f;
+                        p1.z = -recoilDistance * kick * .78f;
+                        r1 = Quaternion.Euler(
+                            vibration * (.16f + _fireEnergy * .72f),
+                            0f,
+                            vibration * (.10f + _fireEnergy * .46f));
+                        emission = .58f + (waveQuarter + 1f) * .08f +
+                            _fireEnergy * 1.35f + kick * .65f;
+                    }
+                    else if (weaponId == "gun_grenade")
+                    {
+                        p1.y = -Mathf.Abs(waveQuarter) * idleTranslation * .42f;
+                        p1.z = wave * idleTranslation * .22f - recoilDistance * kick;
+                        r1 = Quaternion.Euler(kick * 7.5f + waveQuarter * .22f,
+                            0f, wave * idleRotation * .32f);
+                        emission = .68f + kick * 1.15f;
+                    }
+                    else if (weaponId == "gun_mortar")
+                    {
+                        p1.y = -Mathf.Abs(wave) * idleTranslation * .55f;
+                        p1.z = waveQuarter * idleTranslation * .20f -
+                            recoilDistance * kick;
+                        r1 = Quaternion.Euler(kick * 9.5f + settle * 3f,
+                            0f, wave * idleRotation * .18f);
+                        emission = .64f + kick * 1.45f;
+                    }
+                    else if (weaponId == "gun_laser")
+                    {
+                        p1.z = wave * idleTranslation - recoilDistance * kick * .52f;
+                        r1 = Quaternion.Euler(kick * 3.5f,
+                            wave * idleRotation * .12f,
+                            waveQuarter * idleRotation * .18f);
+                        s1 = Vector3.one * (1f + waveQuarter * .0035f);
+                        emission = .72f + (waveQuarter + 1f) * .22f + kick * 2.2f;
+                    }
+                    else if (weaponId == "gun_blaster")
+                    {
+                        p1.y = wave * idleTranslation * .25f;
+                        p1.z = waveQuarter * idleTranslation * .55f -
+                            recoilDistance * kick;
+                        r1 = Quaternion.Euler(kick * 6f,
+                            wave * idleRotation * .18f, 0f);
+                        s1 = Vector3.one * (1f + waveQuarter * .0045f + kick * .018f);
+                        emission = .72f + (waveQuarter + 1f) * .14f + kick * 1.9f;
+                    }
+                    else
+                    {
+                        p1.z = -recoilDistance * kick;
+                        r1 = Quaternion.AngleAxis(kick * 7f, Vector3.right);
+                        p2.x = idleTranslation * kick * 1.4f;
+                        p2.z = -recoilDistance * kick * .38f;
+                        r2 = Quaternion.AngleAxis(-kick * 28f + settle * 8f,
+                            Vector3.up);
+                        emission = .72f + kick * 1.9f;
+                    }
                     break;
 
                 case MotionProfile.Plasma:
-                    // The two barrels counter-rotate about the barrel axis and take a
-                    // SYMMETRICAL rearward stroke on the shot. `spin` already carries a
-                    // slow idle (idleSpin 55) and a hard firing burst (firingSpin 980),
-                    // so the shot reads without the barrels going dead when holstered.
-                    //
-                    // What is deliberately gone: the vertical breathing. The pair used to
-                    // pulse APART on the idle wave (p1.y/p2.y from waveQuarter) and take
-                    // UNEQUAL strokes (kick vs kick*.55), which is what made the two
-                    // barrels look like they were not part of the same mechanism.
-                    // TRAVEL, not spin. The barrels are smooth cylinders and `forward` is
-                    // their own long axis, so rotating them about it is pixel-identical
-                    // frame to frame — the reported "barrels don't move at all" was this,
-                    // not a broken binding (NurbsPath / NurbsPath.001 resolve correctly).
-                    //
-                    // The two now PUMP IN OPPOSITION: one drives back on the shot while
-                    // the other returns, which is visible from any angle and reads as a
-                    // two-barrel mechanism cycling. Equal magnitude, opposite phase — the
-                    // old build's fault was unequal strokes (kick vs kick*.55) plus an
-                    // idle vertical breath, not the opposition itself.
-                    // Splay PERPENDICULAR to the barrel axis on the shot. This is the
-                    // half that is actually visible on a cylinder — the pair opens and
-                    // closes like a mechanism cycling — and it is what the readability
-                    // contract measures. Axial spin registered on that metric while
-                    // being invisible on screen, which is how the old build passed the
-                    // test and still looked static.
                     r1 = Quaternion.AngleAxis(kick * 11f, Vector3.up);
                     r2 = Quaternion.AngleAxis(-kick * 11f, Vector3.up);
                     float plasmaStroke = recoilDistance * 1.8f;
                     p1.z = -plasmaStroke * kick;
-                    p2.z = -plasmaStroke * (1f - kick) * (shotNormalized < 0f ? 0f : 1f);
+                    p2.z = -plasmaStroke * (1f - kick) *
+                        (shotNormalized < 0f ? 0f : 1f);
                     s1 = Vector3.one * (1f + kick * .22f);
                     s2 = Vector3.one * (1f + (1f - kick) * .22f *
                         (shotNormalized < 0f ? 0f : 1f));
+                    emission = .68f + kick * 2.25f;
                     break;
 
                 case MotionProfile.Chaingun:
-                    // Inner ring counter-rotates at the SAME rate as the outer rotor.
-                    // It was geared to .19, so the interior barely moved and the two
-                    // never read as one driven assembly. Both now share `spin`, which
-                    // already tracks the firing rate and winds down with it.
                     r1 = Quaternion.AngleAxis(spin, Vector3.forward);
-                    r2 = Quaternion.AngleAxis(-spin, Vector3.forward);
-                    p1.z = -recoilDistance * kick * .45f;
-                    p2.y = waveQuarter * idleTranslation * 1.5f;
-                    p2.z = wave * idleTranslation * 1.8f;
-                    s1 = Vector3.one * (1f + waveQuarter * .075f + kick * .16f);
-                    s2 = Vector3.one * (1f - waveQuarter * .05f + kick * .10f);
+                    r2 = Quaternion.AngleAxis(-spin * .42f, Vector3.forward);
+                    p1.z = -recoilDistance * kick * .58f;
+                    p2.z = -recoilDistance * kick * .24f;
+                    s1 = Vector3.one * (1f + kick * .055f);
+                    emission = .66f + _fireEnergy * 1.15f + kick * .7f;
                     break;
 
                 case MotionProfile.TargetingLaser:
@@ -285,7 +319,8 @@ namespace Tarsiege
                     r1 = Quaternion.AngleAxis(spin, Vector3.forward);
                     r2 = Quaternion.AngleAxis(-spin * 1.15f, Vector3.forward);
                     float fireSpread = profile == MotionProfile.RepairGun ? .025f : .032f;
-                    float separation = wave * idleTranslation * 1.65f + kick * fireSpread;
+                    float separation = wave * idleTranslation * 1.65f +
+                        kick * fireSpread;
                     p1.x = separation;
                     p2.x = -separation;
                     p1.y = waveQuarter * idleTranslation * 1.15f + kick * .012f;
@@ -294,38 +329,34 @@ namespace Tarsiege
                     p2.z = -recoilDistance * kick * .65f;
                     s1 = Vector3.one * (1f + waveQuarter * .14f + kick * .25f);
                     s2 = Vector3.one * (1f - waveQuarter * .10f + kick * .18f);
+                    emission += kick * 1.6f;
                     break;
 
                 case MotionProfile.Mortar:
-                    // Idle: the barrel ROTATES IN PLACE about its own long axis and does
-                    // nothing else. It used to pitch about Vector3.right on the idle
-                    // wave AND drift fore/aft, which read as a barrel not attached to
-                    // the gun. Rotation about Vector3.forward is only legible because
-                    // the barrel carries an asymmetric surface feature.
-                    r1 = Quaternion.AngleAxis(spin, Vector3.forward);
-                    // Firing: pure axial recoil, CENTRED — no lateral or vertical term,
-                    // and no idle offset for it to be measured against. The reviewer
-                    // kept the fore/aft motion and the firing rotation; only the offset
-                    // and the idle pitch were the complaint.
+                    r1 = Quaternion.AngleAxis(spin + kick * 18f, Vector3.forward);
                     p1.z = -recoilDistance * kick;
-                    p2.z = -recoilDistance * kick * .38f;
-                    r2 = Quaternion.AngleAxis(spin * .3f + kick * 95f,
-                        Vector3.forward);
+                    p2.z = -recoilDistance * kick * .30f;
+                    p2.y = idleTranslation * kick * 1.8f;
+                    r2 = Quaternion.AngleAxis(wave * idleRotation * .55f +
+                        kick * 58f + settle * 12f, Vector3.right);
+                    emission = .70f + kick * 1.35f;
                     break;
 
                 case MotionProfile.LaserRifle:
-                    p1.z = wave * idleTranslation - recoilDistance * kick;
-                    r1 = Quaternion.AngleAxis(wave * idleRotation + kick * 8f,
-                        Vector3.forward);
-                    r2 = Quaternion.AngleAxis(-waveQuarter * 5f - kick * 22f,
-                        Vector3.right);
-                    p2.y = -kick * .012f;
+                    p1.z = wave * idleTranslation - recoilDistance * kick * .52f;
+                    r1 = Quaternion.AngleAxis(spin * .28f, Vector3.forward);
+                    s1 = Vector3.one * (1f + waveQuarter * .08f + kick * .32f);
+                    r2 = Quaternion.AngleAxis(-wave * idleRotation * .55f -
+                        kick * 44f + settle * 8f, Vector3.right);
+                    p2.y = kick * idleTranslation * 2.2f;
+                    p2.z = -recoilDistance * kick * .22f;
+                    emission = .72f + (waveQuarter + 1f) * .20f + kick * 2.4f;
                     break;
             }
 
             ApplyPart(_primary, p1, r1, s1);
             ApplyPart(_secondary, p2, r2, s2);
-            ApplyEmission(.55f + waveQuarter * .55f + kick * 1.8f);
+            ApplyEmission(emission);
         }
 
         void ApplyPart(Baseline baseline, Vector3 offset, Quaternion rotation,

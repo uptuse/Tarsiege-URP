@@ -12,8 +12,10 @@ namespace Tarsiege.EditorBuild
     /// </summary>
     internal static class LockedGunForge
     {
-        const string FeelTestPrefix =
-            "Assets/ThirdParty/Weapons/_FeelTest/Resources/FeelTestGuns/FT_";
+        const string RetroProjectorSource =
+            "Assets/ThirdParty/Weapons/retro-proj/retro-proj.fbx";
+        const string SciFiGunSource =
+            "Assets/ThirdParty/Weapons/sci-fi-gun/Sci-fi Gun.fbx";
         const string LockedModelRoot = "Assets/Content/Weapons/LockedModels/";
         const string ReplacementRoot = LockedModelRoot + "Replacements/";
         const string SciFiPlasmaGunSource = LockedModelRoot +
@@ -26,6 +28,9 @@ namespace Tarsiege.EditorBuild
             "Assets/Resources/Prefabs/Character/TerraformerBody_3P.prefab";
         const string FirstPersonRecipeRoot =
             "Assets/Resources/FirstPerson/Recipes/FPW_";
+        const string ChaingunCasingSource = ReplacementRoot + "chaingun-casing.fbx";
+        const string ChaingunCasingMaterial =
+            "Assets/Content/Weapons/FamilyMaterials/Materials/M_WF_Copper.mat";
 
         sealed class Choice
         {
@@ -157,14 +162,14 @@ namespace Tarsiege.EditorBuild
             // which is why it framed nothing like its twin. They are now identical in
             // placement and differ only by material palette and beam colour.
             new Choice { id="gun_repair", weapon="RepairTool",
-                source=FeelTestPrefix+"retro-proj.prefab", canonicalLength=.55f,
+                source=RetroProjectorSource, canonicalLength=.55f,
                 rightZ=.18f,rightY=.22f,leftZ=.58f,leftY=.12f,
                 rigPosition=new Vector3(.20f,-.39f,.24f),
                 firstPersonAnchorPosition=new Vector3(.117f,-.140f,.205f),
                 firstPersonPitch=2.026f, firstPersonYaw=-176.585f,
                 firstPersonRoll=13.849f, firstPersonScaleMultiplier=.6386589f },
             new Choice { id="gun_targeting", weapon="TargetingLaser",
-                source=FeelTestPrefix+"retro-proj.prefab", canonicalLength=.55f,
+                source=RetroProjectorSource, canonicalLength=.55f,
                 rightZ=.18f,rightY=.22f,leftZ=.58f,leftY=.12f,
                 rigPosition=new Vector3(.20f,-.39f,.24f),
                 // Reported scale=0.1642 is this node's CURRENT Heavy-tier localScale
@@ -174,7 +179,7 @@ namespace Tarsiege.EditorBuild
                 firstPersonPitch=2.026f, firstPersonYaw=-176.585f,
                 firstPersonRoll=13.849f, firstPersonScaleMultiplier=.6386589f },
             new Choice { id="gun_elf", weapon="Elf",
-                source=FeelTestPrefix+"sci-fi-gun.prefab", canonicalLength=.60f,
+                source=SciFiGunSource, canonicalLength=.60f,
                 rightZ=.18f,rightY=.22f,leftZ=.58f,leftY=.12f,
                 rigPosition=new Vector3(.20f,-.39f,.24f) },
         };
@@ -224,6 +229,7 @@ namespace Tarsiege.EditorBuild
                 {
                     EnsureFirstPersonArmDrivers(root.transform);
                     SolveFirstPersonPoses(root.transform);
+                    StripFirstPersonArmGeometry(root.transform);
                 }
 
                 PrefabUtility.SaveAsPrefabAsset(root, prefabPath);
@@ -244,8 +250,13 @@ namespace Tarsiege.EditorBuild
                 return false;
             }
 
+            // First-person weapons live on Player even inside the source arms prefab.
+            // Do not rely on a nested Player-prefab layer override: re-forging the arms
+            // source can otherwise restore the descendants to Default and make the
+            // Player-only weapon light rig miss them.
+            int presentationLayer = firstPerson ? GameLayers.Player : socket.gameObject.layer;
             var node = new GameObject(nodeName);
-            node.layer = socket.gameObject.layer;
+            node.layer = presentationLayer;
             node.transform.SetParent(socket, false);
 
             var model = (GameObject)PrefabUtility.InstantiatePrefab(source);
@@ -257,7 +268,7 @@ namespace Tarsiege.EditorBuild
             model.transform.localRotation = Quaternion.Euler(choice.modelEuler);
 
             StripForbiddenComponents(model);
-            SetLayerRecursive(model.transform, socket.gameObject.layer);
+            SetLayerRecursive(model.transform, presentationLayer);
             if (!ImportedWeaponMaterialForge.Apply(choice.id, model))
                 LockedWeaponMaterialForge.Apply(choice.id, model);
 
@@ -313,17 +324,18 @@ namespace Tarsiege.EditorBuild
             {
                 presentation.firstPersonAnchorPosition = FirstPersonAnchor(choice);
                 presentation.firstPersonAnchorRotation = FirstPersonRotation(choice);
-                bool handPass = choice.id == "gun_spinfusor";
-                presentation.firstPersonHandsEnabled = handPass;
-                presentation.firstPersonLeftHandEulerOffset = handPass
-                    ? new Vector3(90f, 0f, 0f)
-                    : Vector3.zero;
                 presentation.firstPersonRecipe = AssetDatabase.LoadAssetAtPath<
                     FirstPersonWeaponRecipe>(FirstPersonRecipeRoot + choice.id + ".asset");
                 if (presentation.firstPersonRecipe != null)
                     presentation.firstPersonRecipe.ApplyTo(presentation);
+                // Weapon-only presentation is now the approved direction for every gun.
+                // Keep authored hand recipes available, but never render their arms here.
+                presentation.firstPersonHandsEnabled = false;
+                presentation.firstPersonLeftHandEulerOffset = Vector3.zero;
             }
             LockedWeaponMotionForge.Apply(choice.id, node.transform, model.transform);
+            if (choice.id == "gun_chaingun")
+                ConfigureChaingunCasing(node.transform, bounds, right);
 
             foreach (Animation animation in model.GetComponentsInChildren<Animation>(true))
             {
@@ -345,6 +357,36 @@ namespace Tarsiege.EditorBuild
             if (!string.IsNullOrEmpty(choice.note))
                 Debug.Log("[LockedGun] " + nodeName + " — " + choice.note);
             return true;
+        }
+
+        static void ConfigureChaingunCasing(Transform weapon, Bounds sourceBounds,
+                                            Vector3 gripOffset)
+        {
+            Mesh casing = null;
+            foreach (UnityEngine.Object asset in
+                     AssetDatabase.LoadAllAssetsAtPath(ChaingunCasingSource))
+                if (asset is Mesh mesh)
+                {
+                    casing = mesh;
+                    break;
+                }
+
+            Material material = AssetDatabase.LoadAssetAtPath<Material>(
+                ChaingunCasingMaterial);
+            if (casing == null || material == null)
+            {
+                Debug.LogWarning("[LockedGun] Chaingun casing asset/material missing");
+                return;
+            }
+
+            Vector3 portPosition = new Vector3(
+                sourceBounds.max.x - gripOffset.x,
+                sourceBounds.center.y - gripOffset.y + sourceBounds.extents.y * .12f,
+                Mathf.Lerp(sourceBounds.min.z, sourceBounds.max.z, .38f) - gripOffset.z);
+            Transform port = Marker(weapon, "CasingEjectionPort", portPosition,
+                new Vector3(0f, -12f, -18f));
+            var ejector = weapon.gameObject.AddComponent<WeaponShellEjector>();
+            ejector.Configure(port, casing, material, .042f);
         }
 
         static Vector3 FirstPersonTierOffset(Transform socket)
@@ -441,6 +483,34 @@ namespace Tarsiege.EditorBuild
                 driver.Configure(FirstPersonFallbackAnchorPosition, FirstPersonAnchorRotation);
                 driver.weaponOnlyPhase = true;
             }
+        }
+
+        /// <summary>
+        /// The weapon-only presentation still needs the humanoid rig and ViewmodelSocket
+        /// for its authored camera anchors, but it must not retain any renderable body,
+        /// hand, sleeve, or armor geometry. Destroy renderer components outside a
+        /// ViewmodelSocket rather than deleting bones, so animation/socket placement stays
+        /// deterministic while gameplay contains only the equipped gun.
+        /// </summary>
+        static void StripFirstPersonArmGeometry(Transform completeRig)
+        {
+            int removed = 0;
+            foreach (Renderer renderer in
+                     completeRig.GetComponentsInChildren<Renderer>(true))
+            {
+                if (HasNamedAncestor(renderer.transform, "ViewmodelSocket")) continue;
+                UnityEngine.Object.DestroyImmediate(renderer);
+                removed++;
+            }
+            Debug.Log("[ProjectGun] stripped " + removed +
+                      " first-person arm/body renderers; rig and weapon sockets preserved");
+        }
+
+        static bool HasNamedAncestor(Transform candidate, string ancestorName)
+        {
+            for (Transform current = candidate; current != null; current = current.parent)
+                if (current.name.Equals(ancestorName, StringComparison.Ordinal)) return true;
+            return false;
         }
 
         static Vector3 FirstPersonAnchor(Choice choice) =>

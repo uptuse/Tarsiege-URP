@@ -1,0 +1,36 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2fcdc7533501648258dbd33676b9602d, type: 3}
+  m_Name: FP_Animation_StableGrip
+  m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.FirstPersonAnimationRecipe
+  useAuthoredPosition: 1
+  useAuthoredRotation: 0
+  idleFrequency: 1.35
+  movementFrequency: 7
+  idlePositionAmplitude: {x: 0.0012, y: 0.00066, z: 0}
+  movementPositionAmplitude: {x: 0.006, y: 0.0033, z: 0}
+  idleRotationAmplitude: {x: 0.18, y: 0.12, z: 0.2}
+  movementRotationAmplitude: {x: 1.1, y: 0.7, z: 1.25}
+  fullMovementSpeed: 8
+  firePosition: {x: 0, y: 0.006, z: -0.035}
+  fireEuler: {x: -4.5, y: 0, z: 1.2}
+  fireKickFrequency: 1.35
+  fireTailReduction: 0.25
+  reloadPosition: {x: -0.045, y: -0.04, z: -0.025}
+  reloadEuler: {x: 7, y: -12, z: -10}
+  releaseSupportHandDuringReload: 0
+  reloadReleaseRange: {x: 0.08, y: 0.28}
+  reloadRegripRange: {x: 0.72, y: 0.94}
+  equipPosition: {x: 0.025, y: -0.08, z: -0.06}
+  equipEuler: {x: 11, y: -4, z: -12}
+  releaseSupportHandDuringEquip: 0
+  equipRegripRange: {x: 0.28, y: 0.82}

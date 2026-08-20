@@ -92,6 +92,17 @@ namespace Tarsiege.EditorBuild
             Debug.Log("[PrefabForge] Distinct projectile flight FX forged.");
         }
 
+        [MenuItem("Tarsiege/VFX/Forge Weapon Fire Feedback")]
+        internal static void ForgeWeaponFireFeedback()
+        {
+            PrimitiveCache.Clear();
+            ForgeParticleMaterials();
+            ForgeMuzzleAuxiliaryFx();
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+            Debug.Log("[PrefabForge] Weapon muzzle smoke, sparks and ion FX forged.");
+        }
+
         [MenuItem("Tarsiege/Jetpack/Forge Approved Production Jetpack")]
         internal static void ForgeApprovedProductionJetpack()
         {
@@ -381,6 +392,43 @@ namespace Tarsiege.EditorBuild
             // Colour/rim are driven by vertex colour in the shader; no material tint.
             mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
             return Forge.CreateAsset(mat, MatDir + matName + ".mat");
+        }
+
+        static Material PlasmaOrbMaterial(string matName, Color core, Color rim,
+            float emission, float rimPower, float coreWeight, float noise, float alpha)
+        {
+            Shader shader = Shader.Find("Tarsiege/PlasmaOrb");
+            if (shader == null)
+                throw new InvalidOperationException(
+                    "[PrefabForge] Tarsiege/PlasmaOrb shader not found.");
+            var mat = new Material(shader) { name = matName };
+            mat.SetColor("_BaseColor", core);
+            mat.SetColor("_RimColor", rim);
+            mat.SetFloat("_Emission", emission);
+            mat.SetFloat("_RimPower", rimPower);
+            mat.SetFloat("_CoreWeight", coreWeight);
+            mat.SetFloat("_NoiseAmount", noise);
+            mat.SetFloat("_NoiseScale", 11f);
+            mat.SetFloat("_Speed", 2.4f);
+            mat.SetFloat("_Alpha", alpha);
+            mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            return Forge.CreateAsset(mat, MatDir + matName + ".mat");
+        }
+
+        static void ForgeProjectileVfxMaterials()
+        {
+            PlasmaOrbMaterial("M_PlasmaOrbCore",
+                new Color(1.4f, 2.5f, 1.65f), new Color(0.28f, 1.15f, 0.62f),
+                2.8f, 1.4f, 1.45f, 0.24f, 0.90f);
+            PlasmaOrbMaterial("M_PlasmaOrbShell",
+                new Color(0.18f, 0.72f, 0.36f), new Color(0.12f, 1.25f, 0.72f),
+                1.65f, 3.8f, 0.18f, 0.62f, 0.52f);
+            PlasmaOrbMaterial("M_BlasterCore",
+                new Color(1.6f, 1.45f, 2.4f), new Color(0.72f, 0.44f, 1.4f),
+                2.2f, 1.8f, 1.35f, 0.18f, 0.85f);
+            PlasmaOrbMaterial("M_BlasterShell",
+                new Color(0.32f, 0.20f, 0.58f), new Color(0.82f, 0.52f, 1.65f),
+                1.35f, 4.2f, 0.10f, 0.42f, 0.36f);
         }
 
         static void ForgeParticleMaterials()
@@ -712,6 +760,10 @@ namespace Tarsiege.EditorBuild
                 lightIntensity: 500f, lightRange: 12f, life: 3.2f, clip: "explosion_medium");
             ExplosionFx("FX_Explosion_L", burst: 44, speed: 25f, size: 3.5f,
                 lightIntensity: 900f, lightRange: 20f, life: 3.8f, clip: "explosion_large");
+            ExplosionFx("FX_Explosion_Grenade", burst: 28, speed: 15f, size: 2.2f,
+                lightIntensity: 500f, lightRange: 12f, life: 5.4f, clip: "explosion_medium");
+            ExplosionFx("FX_Explosion_Mortar", burst: 64, speed: 32f, size: 8f,
+                lightIntensity: 1850f, lightRange: 52f, life: 6.2f, clip: "explosion_large");
 
             // Looping damage sparks — RepairableSwitch Instantiates + Destroys this
             // directly (not pooled), so the huge FxAutoReturn lifetime never fires.
@@ -809,6 +861,7 @@ namespace Tarsiege.EditorBuild
             mLight.range = 1.6f;
             mLight.shadows = LightShadows.None;
             Save(muzzle, TarsiegePaths.FxPrefabDir, "FX_MuzzleFlash");
+            ForgeMuzzleAuxiliaryFx();
 
             // Ground-pound shockwave — scaled at runtime by landing impact force.
             // VfxSwapForge replaces the placeholder particle with a Vefects shockwave.
@@ -856,6 +909,61 @@ namespace Tarsiege.EditorBuild
             Save(sb, TarsiegePaths.FxPrefabDir, "FX_SonicBoom");
         }
 
+        static void ForgeMuzzleAuxiliaryFx()
+        {
+            var chainFlash = new GameObject("FX_MuzzleFlash_Chaingun");
+            chainFlash.AddComponent<FxAutoReturn>().lifetime = 0.13f;
+            Ps(chainFlash, "WhiteHotCore", "M_Particle_Add",
+                new Color(2.2f, 2.0f, 1.55f, 1f), new Color(1.3f, 0.62f, 0.12f, 0.75f),
+                burst: 2, rate: 0f, speed: 2.2f, size: 0.10f,
+                particleLife: 0.055f, duration: 0.08f, loop: false, coneAngle: 5f);
+            ParticleSystem chainFlare = Ps(chainFlash, "PowderFlare", "M_Particle_Add",
+                new Color(1.5f, 0.72f, 0.16f, 0.85f), new Color(0.85f, 0.17f, 0.025f, 0.18f),
+                burst: 4, rate: 0f, speed: 4.5f, size: 0.045f,
+                particleLife: 0.09f, duration: 0.10f, loop: false, coneAngle: 18f);
+            chainFlare.GetComponent<ParticleSystemRenderer>().renderMode =
+                ParticleSystemRenderMode.Stretch;
+            chainFlare.GetComponent<ParticleSystemRenderer>().lengthScale = 1.8f;
+            var chainLight = Child(chainFlash, "Light", Vector3.zero).AddComponent<Light>();
+            chainLight.type = LightType.Point;
+            chainLight.color = new Color(1f, 0.56f, 0.20f);
+            chainLight.intensity = 18f;
+            chainLight.range = 0.9f;
+            chainLight.shadows = LightShadows.None;
+            Save(chainFlash, TarsiegePaths.FxPrefabDir, "FX_MuzzleFlash_Chaingun");
+
+            var smoke = new GameObject("FX_MuzzleSmoke");
+            smoke.AddComponent<FxAutoReturn>().lifetime = 0.65f;
+            Ps(smoke, "Smoke", "M_Particle_Smoke",
+                new Color(0.34f, 0.31f, 0.28f, 0.34f),
+                new Color(0.16f, 0.18f, 0.20f, 0.08f),
+                burst: 3, rate: 0f, speed: 0.55f, size: 0.12f,
+                particleLife: 0.48f, duration: 0.5f, loop: false, coneAngle: 12f);
+            Save(smoke, TarsiegePaths.FxPrefabDir, "FX_MuzzleSmoke");
+
+            var sparks = new GameObject("FX_MuzzleSparks");
+            sparks.AddComponent<FxAutoReturn>().lifetime = 0.35f;
+            ParticleSystem sparkSystem = Ps(sparks, "Sparks", "M_Particle_Add",
+                new Color(1f, 0.92f, 0.55f), new Color(1f, 0.30f, 0.04f, 0.25f),
+                burst: 5, rate: 0f, speed: 3.4f, size: 0.026f,
+                particleLife: 0.22f, duration: 0.25f, loop: false, coneAngle: 22f);
+            var sparkTrails = sparkSystem.trails;
+            sparkTrails.enabled = true;
+            sparkTrails.ratio = 0.65f;
+            sparkTrails.lifetime = 0.08f;
+            sparkSystem.GetComponent<ParticleSystemRenderer>().trailMaterial =
+                LoadMat("M_Particle_Add");
+            Save(sparks, TarsiegePaths.FxPrefabDir, "FX_MuzzleSparks");
+
+            var ion = new GameObject("FX_MuzzleIon");
+            ion.AddComponent<FxAutoReturn>().lifetime = 0.4f;
+            Ps(ion, "IonMotes", "M_Particle_Add",
+                new Color(0.58f, 0.96f, 1f), new Color(0.12f, 0.42f, 1f, 0.15f),
+                burst: 8, rate: 0f, speed: 1.8f, size: 0.052f,
+                particleLife: 0.28f, duration: 0.32f, loop: false, coneAngle: 32f);
+            Save(ion, TarsiegePaths.FxPrefabDir, "FX_MuzzleIon");
+        }
+
         static void SurfaceImpactFx(string name, Color hot, Color smoke, int burst,
             float speed, float dustSize)
         {
@@ -879,9 +987,11 @@ namespace Tarsiege.EditorBuild
             var go = new GameObject(fxName);
             go.AddComponent<FxAutoReturn>().lifetime = life;
             var controller = go.AddComponent<ExplosionVfxController>();
-            controller.Configure(fxName.EndsWith("_S") ? ExplosionVfxController.Scale.Small :
-                fxName.EndsWith("_L") ? ExplosionVfxController.Scale.Large :
-                ExplosionVfxController.Scale.Medium);
+            controller.Configure(fxName == "FX_Explosion_Mortar"
+                ? ExplosionVfxController.Scale.Mortar
+                : fxName.EndsWith("_S") ? ExplosionVfxController.Scale.Small
+                : fxName.EndsWith("_L") ? ExplosionVfxController.Scale.Large
+                : ExplosionVfxController.Scale.Medium);
 
             Ps(go, "Flash", "M_Particle_Add",
                 new Color(1f, 0.75f, 0.3f), new Color(1f, 0.45f, 0.1f),
@@ -913,6 +1023,7 @@ namespace Tarsiege.EditorBuild
 
         static void ForgeProjectiles()
         {
+            ForgeProjectileVfxMaterials();
             // Spinfusor disc: physical rotation plus two rim-offset trails makes the spin
             // readable in silhouette. The short ember wake is elemental energy, not smoke.
             // THE PROJECTILE EXEMPLAR — the first projectile
@@ -926,10 +1037,10 @@ namespace Tarsiege.EditorBuild
             AddMesh(discVis, LoadMesh("disc_projectile"), LoadMat("M_BE_Red"));
             PrimChild(discVis, "ElementalHub", PrimitiveType.Sphere, "M_ProjDisc_BE",
                 Vector3.zero, Vector3.one * 0.085f);
-            AddOrbitTrail(discVis, "RimRibbonA", new Vector3(0.31f, 0f, 0f),
-                new Color(1f, 0.12f, 0.035f, 0.92f), 0.32f, 0.052f);
-            AddOrbitTrail(discVis, "RimRibbonB", new Vector3(-0.31f, 0f, 0f),
-                new Color(1f, 0.62f, 0.08f, 0.82f), 0.24f, 0.032f);
+            // A straight centre wake establishes the flight vector; rim particles
+            // establish rotation. Orbiting TrailRenderers made the whole disc read as
+            // a wobbling corkscrew instead of a stable frisbee.
+            AddTrail(disc, new Color(1f, 0.045f, 0.018f, 0.88f), 0.22f, 0.055f);
             AddDiscRimEmbers(discVis);
             var discFx = disc.AddComponent<Tarsiege.ProjectileFlightFx>();
             discFx.spinTarget = discVis.transform;
@@ -938,24 +1049,18 @@ namespace Tarsiege.EditorBuild
             SaveProjectile(disc, "Proj_Disc");
 
             var plasma = NewProjectile("Proj_Plasma", "FX_Explosion_S");
-            var plasmaVis = PrimChild(plasma, "Visual", PrimitiveType.Sphere, "M_ProjPlasma",
-                Vector3.zero, Vector3.one * 0.34f);
-            AddTrail(plasma, new Color(0.24f, 1f, 0.48f, 0.82f), 0.38f, 0.24f);
-            AddProjectileStream(plasma, "IonWake", "M_Particle_Add",
-                new Color(0.35f, 1f, 0.55f, 0.72f), new Color(0.08f, 0.82f, 1f, 0.38f),
-                34f, 0.18f, 0.42f, 0.10f, 0.28f, 0.25f, 1.4f, 16f, 0.10f,
-                smoke: false, noiseStrength: 0.16f);
-            AddProjectileStream(plasma, "IonVapor", "M_Particle_Smoke",
-                new Color(0.16f, 0.54f, 0.31f, 0.18f), new Color(0.05f, 0.22f, 0.18f, 0.08f),
-                10f, 0.32f, 0.72f, 0.20f, 0.48f, 0.10f, 0.55f, 22f, 0.12f,
-                smoke: true, noiseStrength: 0.24f);
+            var plasmaVis = Child(plasma, "Visual", Vector3.zero);
+            var plasmaCore = PrimChild(plasmaVis, "PlasmaCore", PrimitiveType.Sphere,
+                "M_PlasmaOrbCore", Vector3.zero, Vector3.one * 0.24f);
+            var plasmaShell = PrimChild(plasmaVis, "PlasmaShell", PrimitiveType.Sphere,
+                "M_PlasmaOrbShell", Vector3.zero, Vector3.one * 0.36f);
             var plasmaFx = plasma.AddComponent<Tarsiege.ProjectileFlightFx>();
-            plasmaFx.pulseTarget = plasmaVis.transform;
-            plasmaFx.pulseAmount = 0.13f;
-            plasmaFx.pulseFrequency = 5.5f;
+            plasmaFx.pulseTarget = plasmaShell.transform;
+            plasmaFx.pulseAmount = 0.035f;
+            plasmaFx.pulseFrequency = 3.2f;
             SaveProjectile(plasma, "Proj_Plasma");
 
-            var grenade = NewProjectile("Proj_Grenade", "FX_Explosion_M");
+            var grenade = NewProjectile("Proj_Grenade", "FX_Explosion_Grenade");
             var grenadeVis = PrimChild(grenade, "Visual", PrimitiveType.Sphere, "M_Dark",
                 Vector3.zero, Vector3.one * 0.25f);
             PrimChild(grenadeVis, "FuseGlow", PrimitiveType.Sphere, "M_ProjDisc_BE",
@@ -973,11 +1078,11 @@ namespace Tarsiege.EditorBuild
             grenadeFx.tumbleDegreesPerSecond = 620f;
             SaveProjectile(grenade, "Proj_Grenade");
 
-            var mortar = NewProjectile("Proj_Mortar", "FX_Explosion_L");
+            var mortar = NewProjectile("Proj_Mortar", "FX_Explosion_Mortar");
             var mortarVis = MeshChild(mortar, "Visual", "mortar_shell", "M_Dark", Vector3.zero);
             PrimChild(mortarVis, "T1GreenCore", PrimitiveType.Sphere, "M_ProjPlasma",
                 new Vector3(0f, 0f, -0.26f), Vector3.one * 0.16f);
-            AddTrail(mortar, new Color(0.34f, 1f, 0.08f, 0.72f), 0.62f, 0.15f);
+            AddTrail(mortar, new Color(0.28f, 0.74f, 0.07f, 0.42f), 0.42f, 0.10f);
             AddMortarFlightProfile(mortar, 1f);
             var mortarFx = mortar.AddComponent<Tarsiege.ProjectileFlightFx>();
             mortarFx.tumbleTarget = mortarVis.transform;
@@ -1005,16 +1110,15 @@ namespace Tarsiege.EditorBuild
             SaveProjectile(missileGo, "Proj_Missile");
 
             var bolt = NewProjectile("Proj_Blaster", "FX_Impact");
-            var boltVis = PrimChild(bolt, "Visual", PrimitiveType.Capsule, "M_ProjDisc",
-                Vector3.zero, new Vector3(0.085f, 0.22f, 0.085f), new Vector3(90f, 0f, 0f));
-            AddOrbitTrail(boltVis, "IonRailA", new Vector3(0.045f, 0f, 0f),
-                new Color(0.25f, 0.95f, 1f, 0.95f), 0.14f, 0.035f);
-            AddOrbitTrail(boltVis, "IonRailB", new Vector3(-0.045f, 0f, 0f),
-                new Color(0.55f, 0.30f, 1f, 0.75f), 0.10f, 0.022f);
+            var boltVis = Child(bolt, "Visual", Vector3.zero);
+            PrimChild(boltVis, "CondensedCore", PrimitiveType.Capsule, "M_BlasterCore",
+                Vector3.zero, new Vector3(0.07f, 0.18f, 0.07f), new Vector3(90f, 0f, 0f));
+            var boltShell = PrimChild(boltVis, "FieldShell", PrimitiveType.Sphere,
+                "M_BlasterShell", Vector3.zero, Vector3.one * 0.13f);
             var boltFx = bolt.AddComponent<Tarsiege.ProjectileFlightFx>();
-            boltFx.pulseTarget = boltVis.transform;
-            boltFx.pulseAmount = 0.06f;
-            boltFx.pulseFrequency = 13f;
+            boltFx.pulseTarget = boltShell.transform;
+            boltFx.pulseAmount = 0.025f;
+            boltFx.pulseFrequency = 9f;
             SaveProjectile(bolt, "Proj_Blaster");
 
             var aa = NewProjectile("Proj_TurretAA", "FX_Explosion_S");
@@ -1223,12 +1327,12 @@ namespace Tarsiege.EditorBuild
             main.startSpeed = new ParticleSystem.MinMaxCurve(0.15f, 0.85f);
             main.startSize = new ParticleSystem.MinMaxCurve(0.025f, 0.065f);
             main.startColor = new ParticleSystem.MinMaxGradient(
-                new Color(1f, 0.74f, 0.16f, 0.95f),
-                new Color(1f, 0.08f, 0.02f, 0.72f));
+                new Color(1.35f, 0.18f, 0.035f, 0.98f),
+                new Color(0.72f, 0.015f, 0.008f, 0.78f));
             main.maxParticles = 80;
 
             var emission = ps.emission;
-            emission.rateOverTime = 32f;
+            emission.rateOverTime = 58f;
 
             var shape = ps.shape;
             shape.shapeType = ParticleSystemShapeType.Donut;
@@ -1269,13 +1373,15 @@ namespace Tarsiege.EditorBuild
             // The second smoke layer is deliberately translucent so the result remains
             // black ordnance smoke with green highlights, not a flat green ribbon.
             AddProjectileStream(mortar, "HeavySoot", "M_Particle_Smoke",
-                new Color(0.20f, 0.21f, 0.17f, 0.74f), new Color(0.035f, 0.045f, 0.035f, 0.55f),
-                46f * scale, 0.58f, 1.32f, 0.26f * scale, 0.68f * scale,
-                0.55f, 1.65f, 13f, 0.11f * scale, smoke: true, noiseStrength: 0.42f);
-            AddProjectileStream(mortar, "GreenSmokeHighlights", "M_Particle_Smoke",
-                new Color(0.38f, 1f, 0.08f, 0.32f), new Color(0.10f, 0.24f, 0.025f, 0.18f),
-                18f * scale, 0.32f, 0.82f, 0.16f * scale, 0.42f * scale,
-                0.35f, 1.1f, 10f, 0.075f * scale, smoke: true, noiseStrength: 0.30f);
+                new Color(0.17f, 0.18f, 0.145f, 0.82f), new Color(0.022f, 0.029f, 0.021f, 0.64f),
+                92f * scale, 0.82f, 2.35f, 0.42f * scale, 1.05f * scale,
+                0.38f, 1.15f, 16f, 0.16f * scale, smoke: true, noiseStrength: 0.52f);
+            // Combustion smoke keeps green in thinning optical-density seams,
+            // reading as a chemical/specular catch instead of a flat green ribbon.
+            AddProjectileStream(mortar, "GreenSpecularSmoke", "M_ExplosionCombustion_1",
+                new Color(0.92f, 1f, 0.82f, 0.58f), new Color(0.36f, 0.48f, 0.28f, 0.32f),
+                36f * scale, 0.55f, 1.55f, 0.28f * scale, 0.72f * scale,
+                0.28f, 0.82f, 12f, 0.11f * scale, smoke: true, noiseStrength: 0.38f);
             AddProjectileStream(mortar, "GreenEmberWake", "M_Particle_Add",
                 new Color(0.72f, 1f, 0.16f, 1f), new Color(0.12f, 1f, 0.025f, 0.70f),
                 24f * scale, 0.12f, 0.38f, 0.025f * scale, 0.075f * scale,
@@ -1442,6 +1548,25 @@ namespace Tarsiege.EditorBuild
             camGo.AddComponent<CinemachineImpulseListener>();
             var feel = rig.AddComponent<WeaponFeelController>();
             feel.fpsCamera = fpsCam;
+            // Whole-viewmodel handling stays visual-only: inertia, locomotion response,
+            // landing, equip and wall avoidance offset the active ViewmodelSocket after
+            // authored placement without changing the gameplay muzzle or aim camera.
+            rig.AddComponent<FirstPersonWeaponMotion>();
+
+            // Camera-space weapon lighting: use the same warm key, cool fill, and cool
+            // rear rim directions/intensities as the approved weapon proof renders.
+            // Player-only culling keeps the rig from changing terrain or architecture.
+            var weaponLighting = rig.AddComponent<FirstPersonWeaponLighting>();
+            weaponLighting.Configure(
+                WeaponPresentationLight(rig, "WeaponKey",
+                    new Vector3(28f, -42f, 0f),
+                    new Color(1f, .94f, .84f), 2.6f),
+                WeaponPresentationLight(rig, "WeaponFill",
+                    new Vector3(12f, 138f, 0f),
+                    new Color(.48f, .70f, 1f), 1.35f),
+                WeaponPresentationLight(rig, "WeaponRim",
+                    new Vector3(-25f, 72f, 8f),
+                    new Color(.30f, .52f, 1f), .95f));
 
             var muzzle = Child(rig, "Muzzle", new Vector3(0f, -0.15f, 0.3f));
             weapons.muzzle = muzzle.transform;
@@ -1459,6 +1584,21 @@ namespace Tarsiege.EditorBuild
             // is the one prefab whose absence from the list makes a session pointless,
             // so it must not depend on a tool-side ledger file being readable.
             NetworkIdentityForge.Register(saved);
+        }
+
+        static Light WeaponPresentationLight(GameObject parent, string name,
+            Vector3 localEulerAngles, Color color, float intensity)
+        {
+            var light = Child(parent, name, Vector3.zero).AddComponent<Light>();
+            light.transform.localRotation = Quaternion.Euler(localEulerAngles);
+            light.type = LightType.Directional;
+            light.color = color;
+            light.intensity = intensity;
+            light.shadows = LightShadows.None;
+            light.renderMode = LightRenderMode.ForcePixel;
+            light.cullingMask = 1 << GameLayers.Player;
+            light.bounceIntensity = 0f;
+            return light;
         }
 
         /// <summary>
@@ -4080,6 +4220,8 @@ namespace Tarsiege.EditorBuild
         {
             var flash = AssetDatabase.LoadAssetAtPath<GameObject>(
                 Res + TarsiegePaths.FxPrefabDir + "FX_MuzzleFlash.prefab");
+            var chaingunFlash = AssetDatabase.LoadAssetAtPath<GameObject>(
+                Res + TarsiegePaths.FxPrefabDir + "FX_MuzzleFlash_Chaingun.prefab");
             if (flash == null)
             {
                 Debug.LogWarning("[Forge] FX_MuzzleFlash missing; weapon muzzle flashes skipped.");
@@ -4095,7 +4237,8 @@ namespace Tarsiege.EditorBuild
                 var def = AssetDatabase.LoadAssetAtPath<WeaponDefinition>(
                     Res + TarsiegePaths.WeaponDir + w + ".asset");
                 if (def == null) continue;
-                def.muzzleFlashPrefab = flash;
+                def.muzzleFlashPrefab = w == "Chaingun" && chaingunFlash != null
+                    ? chaingunFlash : flash;
                 EditorUtility.SetDirty(def);
             }
             Forge.Ok("weapon defs (muzzleFlashPrefab)");
@@ -4273,7 +4416,8 @@ namespace Tarsiege.EditorBuild
                 }
                 if (def is HitscanWeaponDef hs)
                 {
-                    if (Resources.Load<GameObject>(TarsiegePaths.FxPrefabDir + hs.tracerFxName) == null)
+                    if (!string.IsNullOrEmpty(hs.tracerFxName) &&
+                        Resources.Load<GameObject>(TarsiegePaths.FxPrefabDir + hs.tracerFxName) == null)
                         failures.Add(assetPath + ": tracer FX '" + hs.tracerFxName + "' not found");
                     if (Resources.Load<GameObject>(TarsiegePaths.FxPrefabDir + hs.impactFxName) == null)
                         failures.Add(assetPath + ": impact FX '" + hs.impactFxName + "' not found");
@@ -4316,7 +4460,8 @@ namespace Tarsiege.EditorBuild
             string[] requiredFx =
             {
                 "FX_Explosion_S", "FX_Explosion_M", "FX_Explosion_L",
-                "FX_Sparks", "FX_Tracer", "FX_Impact", "Flare", "FX_MuzzleFlash"
+                "FX_Sparks", "FX_Tracer", "FX_Impact", "Flare", "FX_MuzzleFlash",
+                "FX_MuzzleFlash_Chaingun", "FX_Explosion_Grenade", "FX_Explosion_Mortar"
             };
             foreach (string fx in requiredFx)
                 if (Resources.Load<GameObject>(TarsiegePaths.FxPrefabDir + fx) == null)

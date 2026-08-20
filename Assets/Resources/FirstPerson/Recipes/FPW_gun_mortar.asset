@@ -1,0 +1,36 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3feab8a95a8f141729ebb877deb331f9, type: 3}
+  m_Name: FPW_gun_mortar
+  m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.FirstPersonWeaponRecipe
+  viewmodelId: gun_mortar
+  anchorPosition: {x: 0.27699986, y: -0.26699993, z: 0.014000013}
+  anchorRotation: {x: 0.002101236, y: -0.24513671, z: 0.041679785, w: 0.96858746}
+  handsEnabled: 1
+  customLeftGrip: 1
+  leftGripPosition: {x: 0.023091936, y: 0.34121, z: 0.70446056}
+  leftGripEuler: {x: -0, y: 0, z: 0}
+  rightPosition: {x: -0.111354806, y: 0.12455457, z: 0.2021605}
+  rightEuler: {x: 5.6036086, y: 117.2953, z: 73.98009}
+  rightElbow: {x: 0.1, y: -0.2, z: 0.05}
+  leftPosition: {x: 0, y: 0, z: 0}
+  leftEuler: {x: -0.00000013307694, y: -0.000004269323, z: 355.42667}
+  leftElbow: {x: -0.05, y: -0.25, z: 0.1}
+  fingerGripEnabled: 1
+  rightFingerCurl: 80
+  leftFingerCurl: 70
+  rightIndexCurlRatio: 0.35
+  thumbCurlRatio: 0.5
+  animationEnabled: 0
+  authoredPositionWeight: 0.6
+  authoredRotationWeight: 0.7
+  animationRecipe: {fileID: 11400000, guid: 7aec85e4ee3db4784ae8dd9b93c5fbe7, type: 2}
