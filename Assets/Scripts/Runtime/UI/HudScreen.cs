@@ -19,14 +19,14 @@ namespace Tarsiege
     /// </summary>
     public class HudScreen
     {
-        const int FeedMax = 5;
+        const int FeedMax = 3;
         const float FeedLifetime = 5f;
         const float FeedFadeTime = 0.8f;
         const int PipMax = 8;
         const float PipLifetime = 0.8f;
         const float PipRadius = 110f;
         const float LockBannerSeconds = 1f;
-        const float MinimapSize = 176f;
+        const float MinimapSize = Hud2026Layout.CornerInstrumentSize;
         const float MinimapDefaultOrtho = 150f;
         const int DamageNumberMax = 12;
         const float DamageNumberLifetime = 0.7f;
@@ -53,9 +53,12 @@ namespace Tarsiege
         /// <summary>One friend/foe marker for this frame (world-space anchor above the head).</summary>
         public struct TeamMarkerInfo
         {
+            public TargetableEntity target;
             public Vector3 worldPos;
-            public bool friendly; // true = player's team (green), false = hostile (red)
-            public float alpha;   // distance fade, 0..1
+            public bool flagCarrier;
+            public bool friendly;
+            public float distance;
+            public float alpha;
         }
         VisualElement _teamMarkerLayer;
         readonly List<TeamMarkerElement> _teamMarkerPool = new List<TeamMarkerElement>(16);
@@ -91,7 +94,12 @@ namespace Tarsiege
         MortarCueInfo _mortarCueInfo;
 
         // Top-left: minimap circle (RT pushed by the features layer) + icon overlay.
-        VisualElement _minimapRoot, _minimapImage, _minimapIconLayer;
+
+        SensorRadarElement _sensorRadar;
+        readonly List<RadarContact> _radarContacts = new List<RadarContact>(32);
+        SupplyCrate[] _radarDrops;
+        float _radarNextDropScan;
+VisualElement _minimapRoot, _minimapImage, _minimapIconLayer, _minimapBezel;
         readonly List<VisualElement> _mapIcons = new List<VisualElement>();
         RenderTexture _minimapRt;
         Vector3 _minimapCenter;
@@ -119,6 +127,7 @@ namespace Tarsiege
         CompassElement _compass;
         readonly List<CompassElement.Pip> _compassPips = new List<CompassElement.Pip>(12);
         Label _banner;
+        HudArtRole _bannerArtRole = HudArtRole.None;
         string _alertMessage = "";
         Color _alertColor = Color.white;
         float _alertUntil = -999f;
@@ -209,18 +218,31 @@ namespace Tarsiege
         const float WpStackStepPx = 15f;
 
         // Bottom-left: thin bars + numerals + armor tag.
-        VisualElement _barsCluster, _healthFill, _energyFill;
+
+        PlayerStatusDialElement _playerInstrument;
+VisualElement _barsCluster, _healthFill, _energyFill;
         Label _healthValue, _energyValue, _armorTag, _nvgTag;
 
-        // Bottom-center: speedometer + XP toasts above it.
-        Label _speedLabel, _moveTag;
+        // Bottom-center: traversal instrument + XP toasts above it.
+        VisualElement _speedPanel;
+        SkiSpeedMeterElement _skiMeter;
+        Label _speedTitle, _speedLabel, _speedUnit, _moveTag, _speedTrend;
+        float _lastSpeedSampleTime = -999f;
+        float _lastSpeedSampleValue;
+        float _smoothedAcceleration;
         VisualElement _toastColumn;
         class Toast { public Label label; public float time; }
         readonly List<Toast> _toasts = new List<Toast>();
 
         // Bottom-right: infantry / vehicle clusters (naked).
         VisualElement _infantryCluster, _vehicleCluster, _packDot;
-        Label _weaponName, _ammoLabel, _carriedLabel, _packLabel;
+
+        Label _ammoReserveLabel;
+        WeaponReadinessLineElement _weaponReadyLine;
+        WeaponController _boundWeapons;
+        float _weaponFiredAt = -999f;
+        float _weaponFireInterval = 0.1f;
+Label _weaponName, _ammoLabel, _carriedLabel, _packLabel;
         Label _vehName, _vehAltLabel, _vehFlareLabel;
         VisualElement _vehHealthFill, _vehEnergyFill;
 
@@ -276,7 +298,9 @@ namespace Tarsiege
             GameEvents.ObjectDestroyed += OnObjectDestroyed;
             GameEvents.ObjectDestroyedRetired += OnObjectDestroyedRetired;
             GameEvents.PlayerSpawned += OnPlayerSpawnedHud;
-            GameEvents.MatchEnded += OnMatchEndedHud;
+
+            GameEvents.FlagStateChanged += OnFlagStateChangedHud;
+GameEvents.MatchEnded += OnMatchEndedHud;
             GameEvents.PowerChanged += OnPowerChanged;
             GameEvents.Notification += OnNotification;
             GameEvents.DamageDealt += OnDamageDealt;
@@ -289,12 +313,13 @@ namespace Tarsiege
             PracticeCourse.CourseReset += OnCourseReset;
         }
 
-        public void Dispose()
+public void Dispose()
         {
             GameEvents.ObjectDestroyed -= OnObjectDestroyed;
             GameEvents.ObjectDestroyedRetired -= OnObjectDestroyedRetired;
             GameEvents.PlayerSpawned -= OnPlayerSpawnedHud;
             GameEvents.MatchEnded -= OnMatchEndedHud;
+            GameEvents.FlagStateChanged -= OnFlagStateChangedHud;
             GameEvents.PowerChanged -= OnPowerChanged;
             GameEvents.Notification -= OnNotification;
             GameEvents.DamageDealt -= OnDamageDealt;
@@ -306,9 +331,11 @@ namespace Tarsiege
             PracticeCourse.CourseFinished -= OnCourseFinished;
             PracticeCourse.CourseReset -= OnCourseReset;
             if (_boundHealth != null) _boundHealth.Damaged -= OnLocalDamaged;
-            _boundHealth = null;
             if (_boundPacks != null) _boundPacks.DeployBlocked -= OnDeployBlocked;
+            if (_boundWeapons != null) _boundWeapons.Fired -= OnWeaponFired;
+            _boundHealth = null;
             _boundPacks = null;
+            _boundWeapons = null;
             _root.RemoveFromHierarchy();
         }
 
@@ -325,12 +352,13 @@ namespace Tarsiege
         /// <summary>
         /// Minimap render texture from MinimapSystem. Null hides the minimap circle.
         /// </summary>
-        public void SetMinimapTexture(RenderTexture texture)
+public void SetMinimapTexture(RenderTexture texture)
         {
+            // The 2026 HUD intentionally uses a transparent combat sensor rather than
+            // a terrain minimap. Keep this API for MinimapSystem compatibility, but never
+            // place its render texture behind the tactical contacts.
             _minimapRt = texture;
-            if (texture != null)
-                _minimapImage.style.backgroundImage = Background.FromRenderTexture(texture);
-            _minimapRoot.style.display = texture != null ? DisplayStyle.Flex : DisplayStyle.None;
+            if (_minimapRoot != null) _minimapRoot.style.display = DisplayStyle.Flex;
             PositionCourseLine();
         }
 
@@ -483,36 +511,23 @@ namespace Tarsiege
             _spotLayer.Add(_mortarCue);
         }
 
-        void BuildMinimap()
+void BuildMinimap()
         {
             _minimapRoot = new VisualElement { pickingMode = PickingMode.Ignore };
-            Styles.Absolute(_minimapRoot, left: 24f, top: 24f);
+            Styles.Absolute(_minimapRoot, right: Hud2026Layout.SafeMargin,
+                top: Hud2026Layout.CornerOpticalTop);
             _minimapRoot.style.width = MinimapSize;
             _minimapRoot.style.height = MinimapSize;
-            Styles.Border(_minimapRoot, 1f, Styles.OutlineDim, MinimapSize * 0.5f);
-            _minimapRoot.style.backgroundColor = new Color(0f, 0f, 0f, 0.35f);
-            _minimapRoot.style.overflow = Overflow.Hidden;
-            _minimapRoot.style.display = DisplayStyle.None; // until an RT arrives
 
+            _sensorRadar = new SensorRadarElement();
+            _minimapRoot.Add(_sensorRadar);
+
+            // Retained as empty compatibility layers: existing minimap callers can keep
+            // pushing view state while the sensor owns actual rendering.
             _minimapImage = new VisualElement { pickingMode = PickingMode.Ignore };
-            Styles.AbsoluteFill(_minimapImage);
-            _minimapRoot.Add(_minimapImage);
-
             _minimapIconLayer = new VisualElement { pickingMode = PickingMode.Ignore };
-            Styles.AbsoluteFill(_minimapIconLayer);
-            _minimapRoot.Add(_minimapIconLayer);
-
-            // Player wedge: small rotated square at map center.
-            var playerDot = new VisualElement { pickingMode = PickingMode.Ignore };
-            playerDot.style.position = Position.Absolute;
-            playerDot.style.width = 8f;
-            playerDot.style.height = 8f;
-            playerDot.style.left = MinimapSize * 0.5f - 4f;
-            playerDot.style.top = MinimapSize * 0.5f - 4f;
-            playerDot.style.rotate = new Rotate(45f);
-            playerDot.style.backgroundColor = Styles.Accent;
-            _minimapIconLayer.Add(playerDot);
-
+            _minimapBezel = new VisualElement { pickingMode = PickingMode.Ignore };
+            _minimapRoot.style.display = DisplayStyle.Flex;
             _root.Add(_minimapRoot);
         }
 
@@ -525,28 +540,37 @@ namespace Tarsiege
             _root.Add(_courseLabel);
         }
 
-        void PositionCourseLine()
+void PositionCourseLine()
         {
-            bool mapVisible = _minimapRt != null;
-            Styles.Absolute(_courseLabel, left: 24f, top: mapVisible ? 24f + MinimapSize + 10f : 24f);
+            Styles.Absolute(_courseLabel, left: Hud2026Layout.SafeMargin,
+                top: Hud2026Layout.CornerOpticalTop + MinimapSize + 12f);
         }
 
-        void BuildCompass()
+void BuildCompass()
         {
             _compass = new CompassElement();
-            Styles.Absolute(_compass, top: 12f);
+            Styles.Absolute(_compass, top: 14f);
             _compass.style.left = Length.Percent(50);
             _compass.style.translate = new Translate(Length.Percent(-50), 0f);
             _root.Add(_compass);
         }
 
-        void BuildBanner()
+void BuildBanner()
         {
-            _banner = Styles.HudText("", 20, Styles.Danger, true);
-            _banner.style.letterSpacing = 4f;
-            Styles.Absolute(_banner, top: 56f);
+            _banner = Styles.HudText("", 15, Hud2026Layout.Amber, true);
+            _banner.style.letterSpacing = 1.8f;
+            Styles.Absolute(_banner, top: 118f);
             _banner.style.left = Length.Percent(50);
             _banner.style.translate = new Translate(Length.Percent(-50), 0f);
+            _banner.style.minWidth = 270f;
+            _banner.style.height = 38f;
+            _banner.style.paddingLeft = 18f;
+            _banner.style.paddingRight = 18f;
+            _banner.style.backgroundColor = new Color(0.012f, 0.028f, 0.040f, 0.18f);
+            _banner.style.borderLeftWidth = 2f;
+            _banner.style.borderRightWidth = 2f;
+            _banner.style.borderLeftColor = Hud2026Layout.Amber;
+            _banner.style.borderRightColor = Hud2026Layout.Amber;
             _banner.style.unityTextAlign = TextAnchor.MiddleCenter;
             _banner.style.display = DisplayStyle.None;
             _root.Add(_banner);
@@ -556,64 +580,49 @@ namespace Tarsiege
         /// Objective + tally, centred under the alert banner. Hidden entirely when no
         /// match is running so the sandbox HUD is unchanged.
         /// </summary>
-        void BuildMatchStrip()
+void BuildMatchStrip()
         {
             _matchStrip = Styles.Column();
+            Styles.Absolute(_matchStrip, top: 52f);
+            _matchStrip.style.left = Length.Percent(50f);
+            _matchStrip.style.translate = new Translate(Length.Percent(-50), 0f);
+            _matchStrip.style.width = 520f;
+            _matchStrip.style.height = 54f;
             _matchStrip.style.alignItems = Align.Center;
-            Styles.Absolute(_matchStrip, top: 88f);
-            _matchStrip.style.left = 0f;
-            _matchStrip.style.right = 0f;
+            _matchStrip.style.justifyContent = Justify.Center;
+            _matchStrip.style.backgroundColor = Hud2026Layout.Glass;
+            _matchStrip.style.borderTopWidth = 1f;
+            _matchStrip.style.borderBottomWidth = 1f;
+            _matchStrip.style.borderTopColor = new Color(
+                Hud2026Layout.Cyan.r, Hud2026Layout.Cyan.g, Hud2026Layout.Cyan.b, 0.42f);
+            _matchStrip.style.borderBottomColor = new Color(
+                Hud2026Layout.Cyan.r, Hud2026Layout.Cyan.g, Hud2026Layout.Cyan.b, 0.42f);
             _matchStrip.style.display = DisplayStyle.None;
             _matchStrip.pickingMode = PickingMode.Ignore;
 
-            // The strip sits over open sky and pale base hulls, where shadowed text
-            // alone still washed out (F0011 is the same failure on the reticle). A
-            // dark plate behind it makes every line legible regardless of backdrop,
-            // and it is the cheapest fix available: one background colour.
-            var plate = Styles.Column();
-            plate.style.alignItems = Align.Center;
-            plate.style.backgroundColor = Styles.Bg;
-            Styles.Border(plate, 1f, Styles.OutlineDim, 4f);
-            plate.style.paddingLeft = 16f;
-            plate.style.paddingRight = 16f;
-            plate.style.paddingTop = 5f;
-            plate.style.paddingBottom = 5f;
-            plate.pickingMode = PickingMode.Ignore;
+            _matchTally = Styles.HudText("", 20, Hud2026Layout.Ice, true);
+            _matchTally.style.letterSpacing = 2.1f;
+            _matchTally.style.unityTextAlign = TextAnchor.MiddleCenter;
+            _matchStrip.Add(_matchTally);
 
-            // Where the raid is: BREACH -> STEAL -> RUN IT HOME. The transition gets a
-            // one-shot alert (MatchDirector.PublishStageChanges); this is the standing
-            // answer for a player who looks up mid-fight having missed it.
-            _matchStage = Styles.HudText("", 11, Styles.TextDim, true);
-            _matchStage.style.letterSpacing = 2f;
-            plate.Add(_matchStage);
-
-            _matchObjective = Styles.HudText("", 14, Styles.Accent, true);
-            _matchObjective.style.letterSpacing = 1f;
-            plate.Add(_matchObjective);
-
-            // The lock, stated in words. The dimmed compass pip alone was too subtle
-            // to read as "you cannot pick this up" (F0029).
-            _matchLock = Styles.HudText("", 12, Styles.Warn, true);
-            _matchLock.style.letterSpacing = 2f;
+            // Retained as non-rendered compatibility handles for scoreboard logic.
+            _matchStage = Styles.HudText("", 1, Color.clear);
+            _matchObjective = Styles.HudText("", 1, Color.clear);
+            _matchLock = Styles.HudText("", 1, Color.clear);
+            _matchStage.style.display = DisplayStyle.None;
+            _matchObjective.style.display = DisplayStyle.None;
             _matchLock.style.display = DisplayStyle.None;
-            plate.Add(_matchLock);
-
-            // Readable tally (playtest F0029: "CAPTURES 0/3" was near-invisible gray).
-            // Bigger and brighter than the objective above it — the score is the thing
-            // players glance at, so it should not be the quietest line on the plate.
-            _matchTally = Styles.HudText("", 18, Color.white, true);
-            _matchTally.style.letterSpacing = 2f;
-            plate.Add(_matchTally);
-
-            _matchStrip.Add(plate);
             _root.Add(_matchStrip);
         }
 
-        void BuildFeed()
+void BuildFeed()
         {
             _feed = Styles.Column();
-            _feed.name = FeedElementName;   // query handle for HudFeedTests
-            Styles.Absolute(_feed, right: 24f, top: 24f);
+            _feed.name = FeedElementName;
+            Styles.Absolute(_feed, right: Hud2026Layout.SafeMargin,
+                top: Hud2026Layout.CornerOpticalTop +
+                     Hud2026Layout.CornerInstrumentSize + 14f);
+            _feed.style.width = 292f;
             _feed.pickingMode = PickingMode.Ignore;
             _feed.style.alignItems = Align.FlexEnd;
             _root.Add(_feed);
@@ -699,20 +708,12 @@ namespace Tarsiege
         /// flash and a low-health frame. HUD content, deliberately not a MenuLayer
         /// surface — Esc and the pause menu keep working over a corpse.
         /// </summary>
-        void BuildDeathOverlay()
+void BuildDeathOverlay()
         {
-            // Full-screen red flash under everything else in this group.
             _damageFlash = Styles.FullScreen();
-            _damageFlash.pickingMode = PickingMode.Ignore;
-            _damageFlash.style.backgroundColor = new Color(0.9f, 0.1f, 0.08f, 1f);
-            _damageFlash.style.opacity = 0f;
+            _damageFlash.style.display = DisplayStyle.None;
             _root.Add(_damageFlash);
-
-            // Low-health frame: a thick translucent border reads as a vignette
-            // without needing gradient textures.
             _lowHealthFrame = Styles.FullScreen();
-            _lowHealthFrame.pickingMode = PickingMode.Ignore;
-            Styles.Border(_lowHealthFrame, 46f, new Color(0.75f, 0.05f, 0.05f, 0.28f), 40f);
             _lowHealthFrame.style.display = DisplayStyle.None;
             _root.Add(_lowHealthFrame);
 
@@ -725,16 +726,12 @@ namespace Tarsiege
                 new Translate(Length.Percent(-50), Length.Percent(-50));
             _deathOverlay.style.alignItems = Align.Center;
             _deathOverlay.style.display = DisplayStyle.None;
-
-            _deathTitle = Styles.Label("DESTROYED", 26, Styles.Danger, true);
+            _deathTitle = Styles.HudText("DESTROYED", 26, Hud2026Layout.Amber, true);
             _deathTitle.style.letterSpacing = 3f;
-            Styles.Shadow(_deathTitle);
             _deathOverlay.Add(_deathTitle);
-
-            _deathCountdown = Styles.Label("", 14, Styles.Text);
+            _deathCountdown = Styles.HudText("", 14, Hud2026Layout.Ice);
             _deathCountdown.style.marginTop = 6f;
             _deathOverlay.Add(_deathCountdown);
-
             _root.Add(_deathOverlay);
         }
 
@@ -759,6 +756,27 @@ namespace Tarsiege
             _courseFinishedTime = -1f;
         }
 
+void OnFlagStateChangedHud(Team flagTeam, FlagCarryState state)
+        {
+            MatchDirector director = MatchDirector.Instance;
+            Team view = director != null ? director.ViewTeam : Team.Alpha;
+            bool ours = flagTeam == view;
+            string subject = ours ? "FRIENDLY FLAG" : "ENEMY FLAG";
+            switch (state)
+            {
+                case FlagCarryState.Carried:
+                    ShowAlert(subject + " TAKEN", 2f, Hud2026Layout.Amber);
+                    break;
+                case FlagCarryState.Dropped:
+                    ShowAlert(subject + " DROPPED", 2f, Hud2026Layout.Amber);
+                    break;
+                default:
+                    ShowAlert(subject + " RETURNED", 2f, Hud2026Layout.Mint);
+                    break;
+            }
+        }
+
+
         void UpdateDeathOverlay(float now)
         {
             if (_deathOverlay == null ||
@@ -769,27 +787,9 @@ namespace Tarsiege
                 : "REDEPLOYING…";
         }
 
-        void UpdateDamageFeedback(float now, bool hasAvatar)
+void UpdateDamageFeedback(float now, bool hasAvatar)
         {
-            if (_damageFlash != null)
-            {
-                float t = _damageFlashUntil - now;
-                _damageFlash.style.opacity = t > 0f ? Mathf.Min(0.35f, t * 0.9f) : 0f;
-            }
-            if (_lowHealthFrame != null)
-            {
-                bool low = hasAvatar && _lastHpFrac < 0.35f &&
-                    (_deathOverlay == null ||
-                     _deathOverlay.style.display == DisplayStyle.None);
-                _lowHealthFrame.style.display =
-                    low ? DisplayStyle.Flex : DisplayStyle.None;
-                if (low)
-                {
-                    float pulse = 0.55f + 0.45f * Mathf.Sin(now * 5f);
-                    _lowHealthFrame.style.opacity =
-                        Mathf.Lerp(0.35f, 1f, pulse) * (1f - _lastHpFrac / 0.35f) + 0.15f;
-                }
-            }
+            // Health urgency is communicated by the health arc itself.
         }
 
         void UpdateScoreboard(float now)
@@ -882,89 +882,70 @@ namespace Tarsiege
             _root.Add(_droneStatus);
         }
 
-        void BuildBars()
+void BuildBars()
         {
-            _barsCluster = Styles.Column();
-            Styles.Absolute(_barsCluster, left: 24f, bottom: 24f);
-            _barsCluster.pickingMode = PickingMode.Ignore;
+            _barsCluster = new VisualElement { pickingMode = PickingMode.Ignore };
+            Styles.Absolute(_barsCluster, left: Hud2026Layout.SafeMargin,
+                top: Hud2026Layout.CornerOpticalTop);
+            _barsCluster.style.width = Hud2026Layout.CornerInstrumentSize;
+            _barsCluster.style.height = Hud2026Layout.CornerInstrumentSize;
 
-            _barsCluster.Add(MakeThinBarRow("HP", Styles.HealthRed, out _healthFill, out _healthValue));
-            var spacer = new VisualElement { pickingMode = PickingMode.Ignore };
-            spacer.style.height = 7f;
-            _barsCluster.Add(spacer);
-            _barsCluster.Add(MakeThinBarRow("EN", Styles.Accent, out _energyFill, out _energyValue));
-
-            _armorTag = Styles.HudText("", 10, Styles.TextDim, true);
-            _armorTag.style.letterSpacing = 3f;
-            _armorTag.style.marginTop = 5f;
-            _armorTag.style.marginLeft = 26f;
-            _barsCluster.Add(_armorTag);
-
-            // Goggles state, in the phosphor colour of the effect itself so it reads as the
-            // same piece of kit. Hidden until NightVisionController pushes it.
-            _nvgTag = Styles.HudText("NVG", 10, NvgPhosphor, true);
-            _nvgTag.style.letterSpacing = 3f;
-            _nvgTag.style.marginTop = 2f;
-            _nvgTag.style.marginLeft = 26f;
-            _nvgTag.style.display = DisplayStyle.None;
-            _barsCluster.Add(_nvgTag);
-
+            _playerInstrument = new PlayerStatusDialElement();
+            _barsCluster.Add(_playerInstrument);
             _root.Add(_barsCluster);
+
+            // Legacy fields remain null intentionally; the status dial is color-only.
+            _healthFill = null;
+            _energyFill = null;
+            _healthValue = null;
+            _energyValue = null;
+            _armorTag = null;
+            _nvgTag = null;
         }
 
         VisualElement MakeThinBarRow(string tag, Color fillColor, out VisualElement fill, out Label value,
-            float barWidth = 240f)
+            float barWidth = 286f)
         {
             var row = Styles.Row();
             row.pickingMode = PickingMode.Ignore;
+            row.style.alignSelf = Align.Stretch;
+            row.style.marginLeft = 14f;
+            row.style.marginRight = 14f;
             row.style.alignItems = Align.Center;
 
-            var tagLabel = Styles.HudText(tag, 10, Styles.TextDim, true);
-            tagLabel.style.width = 26f;
-            tagLabel.style.letterSpacing = 1f;
+            var tagLabel = Styles.HudText(tag, 12, Styles.TextDim, true);
+            tagLabel.style.width = 28f;
+            tagLabel.style.letterSpacing = 1.2f;
             row.Add(tagLabel);
 
-            var bar = Styles.ThinBar(barWidth, 6f);
+            var bar = Styles.ThinBar(barWidth, 8f);
+            bar.style.flexGrow = 1f;
+            bar.style.flexShrink = 1f;
             fill = Styles.BarFill(fillColor);
             bar.Add(fill);
             row.Add(bar);
 
-            value = Styles.HudText("0", 14, Styles.Text, true);
-            value.style.width = 40f;
-            value.style.marginLeft = 8f;
+            value = Styles.HudText("0", 17, Styles.Text, true);
+            value.style.width = 46f;
+            value.style.marginLeft = 9f;
             value.style.unityTextAlign = TextAnchor.MiddleRight;
             row.Add(value);
             return row;
         }
 
-        void BuildSpeedometer()
+void BuildSpeedometer()
         {
-            var box = Styles.Column();
-            Styles.Absolute(box, bottom: 26f);
-            box.style.left = Length.Percent(50);
-            box.style.translate = new Translate(Length.Percent(-50), 0f);
-            box.pickingMode = PickingMode.Ignore;
-            box.style.alignItems = Align.Center;
+            // Speed now lives in the centre of the upper-left player instrument.
+            _speedPanel = _barsCluster;
+            _skiMeter = null;
+            _speedTitle = null;
+            _speedLabel = null;
+            _speedUnit = null;
+            _moveTag = null;
+            _speedTrend = null;
 
-            var row = Styles.Row();
-            row.pickingMode = PickingMode.Ignore;
-            row.style.alignItems = Align.FlexEnd;
-            _speedLabel = Styles.HudText("0", 40, Color.white, true);
-            row.Add(_speedLabel);
-            var unit = Styles.HudText(" m/s", 14, Styles.TextDim, false);
-            unit.style.marginBottom = 7f;
-            row.Add(unit);
-            box.Add(row);
-
-            _moveTag = Styles.HudText("", 12, Styles.Accent, true);
-            _moveTag.style.letterSpacing = 3f;
-            _moveTag.style.unityTextAlign = TextAnchor.MiddleCenter;
-            box.Add(_moveTag);
-            _root.Add(box);
-
-            // XP toasts stack above the speedometer.
             _toastColumn = Styles.Column();
-            Styles.Absolute(_toastColumn, bottom: 110f);
+            Styles.Absolute(_toastColumn, top: 142f);
             _toastColumn.style.left = Length.Percent(50);
             _toastColumn.style.translate = new Translate(Length.Percent(-50), 0f);
             _toastColumn.pickingMode = PickingMode.Ignore;
@@ -972,69 +953,60 @@ namespace Tarsiege
             _root.Add(_toastColumn);
         }
 
-        void BuildBottomRight()
+void BuildBottomRight()
         {
             var holder = Styles.Column();
-            Styles.Absolute(holder, right: 24f, bottom: 24f);
+            Styles.Absolute(holder, right: Hud2026Layout.SafeMargin, bottom: 30f);
+            holder.style.width = 310f;
+            holder.style.height = 104f;
+            holder.style.alignItems = Align.Stretch;
             holder.pickingMode = PickingMode.Ignore;
-            holder.style.alignItems = Align.FlexEnd;
 
-            // Infantry cluster — naked readouts, right-aligned.
             _infantryCluster = Styles.Column();
             _infantryCluster.pickingMode = PickingMode.Ignore;
+            _infantryCluster.style.width = Length.Percent(100f);
             _infantryCluster.style.alignItems = Align.FlexEnd;
 
-            _weaponName = Styles.HudText("—", 15, Styles.Text, true);
-            _weaponName.style.letterSpacing = 1f;
+            _weaponName = Styles.HudText("—", 16, Hud2026Layout.Ice, true);
+            _weaponName.style.letterSpacing = 1.4f;
+            _weaponName.style.unityTextAlign = TextAnchor.MiddleRight;
             _infantryCluster.Add(_weaponName);
-            _ammoLabel = Styles.HudText("∞", 26, Styles.Accent, true);
-            _infantryCluster.Add(_ammoLabel);
-            _carriedLabel = Styles.HudText("GREN 0   MINE 0", 11, Styles.TextDim, false);
-            _carriedLabel.style.marginTop = 3f;
-            _infantryCluster.Add(_carriedLabel);
 
-            var packRow = Styles.Row();
-            packRow.pickingMode = PickingMode.Ignore;
-            packRow.style.alignItems = Align.Center;
-            packRow.style.marginTop = 3f;
-            _packDot = new VisualElement { pickingMode = PickingMode.Ignore };
-            _packDot.style.width = 7f;
-            _packDot.style.height = 7f;
-            _packDot.style.marginRight = 6f;
-            Styles.Border(_packDot, 0f, Color.clear, 4f);
-            _packDot.style.backgroundColor = Styles.TextDim;
-            packRow.Add(_packDot);
-            _packLabel = Styles.HudText("NO PACK", 11, Styles.TextDim, false);
-            packRow.Add(_packLabel);
-            _infantryCluster.Add(packRow);
+            var ammoRow = Styles.Row();
+            ammoRow.style.alignSelf = Align.FlexEnd;
+            ammoRow.style.alignItems = Align.FlexEnd;
+            _ammoLabel = Styles.HudText("∞", 42, Hud2026Layout.Ice, true);
+            _ammoLabel.style.unityTextAlign = TextAnchor.LowerRight;
+            ammoRow.Add(_ammoLabel);
+            _ammoReserveLabel = Styles.HudText("", 24, Hud2026Layout.Cyan, true);
+            _ammoReserveLabel.style.marginLeft = 7f;
+            _ammoReserveLabel.style.marginBottom = 5f;
+            _ammoReserveLabel.style.unityTextAlign = TextAnchor.LowerRight;
+            ammoRow.Add(_ammoReserveLabel);
+            _infantryCluster.Add(ammoRow);
+
+            _weaponReadyLine = new WeaponReadinessLineElement();
+            _weaponReadyLine.style.width = 210f;
+            _weaponReadyLine.style.alignSelf = Align.FlexEnd;
+            _infantryCluster.Add(_weaponReadyLine);
             holder.Add(_infantryCluster);
 
-            // Vehicle cluster (hidden until seated) — same naked language.
             _vehicleCluster = Styles.Column();
-            _vehicleCluster.pickingMode = PickingMode.Ignore;
             _vehicleCluster.style.alignItems = Align.FlexEnd;
             _vehicleCluster.style.display = DisplayStyle.None;
-
-            _vehName = Styles.HudText("VEHICLE", 15, Styles.Text, true);
-            _vehName.style.letterSpacing = 1f;
+            _vehName = Styles.HudText("VEHICLE", 16, Hud2026Layout.Ice, true);
+            _vehAltLabel = Styles.HudText("ALT —", 24, Hud2026Layout.Cyan, true);
+            _vehFlareLabel = Styles.HudText("FLARES —", 13, Styles.TextDim, false);
             _vehicleCluster.Add(_vehName);
-            _vehAltLabel = Styles.HudText("ALT 0 m", 12, Styles.Accent, false);
             _vehicleCluster.Add(_vehAltLabel);
-            _vehFlareLabel = Styles.HudText("FLARES —", 12, Styles.Warn, false);
             _vehicleCluster.Add(_vehFlareLabel);
-
-            var vhRow = MakeThinBarRow("HULL", Styles.HealthRed, out _vehHealthFill, out Label vh, 180f);
-            vhRow.style.marginTop = 6f;
-            ((Label)vhRow[0]).style.width = 42f;
-            vh.style.display = DisplayStyle.None;
-            _vehicleCluster.Add(vhRow);
-            var veRow = MakeThinBarRow("BOOST", Styles.Accent, out _vehEnergyFill, out Label ve, 180f);
-            veRow.style.marginTop = 3f;
-            ((Label)veRow[0]).style.width = 42f;
-            ve.style.display = DisplayStyle.None;
-            _vehicleCluster.Add(veRow);
             holder.Add(_vehicleCluster);
 
+            _carriedLabel = null;
+            _packDot = null;
+            _packLabel = null;
+            _vehHealthFill = null;
+            _vehEnergyFill = null;
             _root.Add(holder);
         }
 
@@ -1067,53 +1039,88 @@ namespace Tarsiege
 
         // ------------------------------------------------------------------ events
 
-        void OnObjectDestroyed(Health victim, DamageInfo info)
+void OnObjectDestroyed(Health victim, DamageInfo info)
         {
             if (victim == null) return;
 
-            var local = LocalPlayerContext.Avatar;
-            bool victimIsLocal = local != null &&
-                victim.GetComponentInParent<PlayerAvatar>() == local;
-            string victimName = victimIsLocal ? "You" : victim.displayName;
+            PlayerAvatar local = LocalPlayerContext.Avatar;
+            PlayerAvatar victimAvatar = victim.GetComponentInParent<PlayerAvatar>();
+            bool victimIsLocal = local != null && victimAvatar == local;
+            string victimName = victimIsLocal ? "YOU" :
+                string.IsNullOrEmpty(victim.displayName) ? "UNKNOWN" :
+                victim.displayName.ToUpperInvariant();
 
-            // DamageInfo.source is the owning combatant (avatar or vehicle root), so
-            // attribution needs no extra plumbing — it was just never displayed.
+            Health killer = null;
+            PlayerAvatar killerAvatar = null;
             string killerName = null;
             if (!info.selfInflicted && info.source != null)
             {
-                var killer = info.source.GetComponentInParent<Health>();
+                killer = info.source.GetComponentInParent<Health>();
+                killerAvatar = info.source.GetComponentInParent<PlayerAvatar>();
                 if (killer != null && killer != victim)
-                    killerName = local != null &&
-                        info.source.GetComponentInParent<PlayerAvatar>() == local
-                        ? "You" : killer.displayName;
+                    killerName = local != null && killerAvatar == local ? "YOU" :
+                        string.IsNullOrEmpty(killer.displayName) ? "UNKNOWN" :
+                        killer.displayName.ToUpperInvariant();
             }
 
-            bool involvesLocal = victimIsLocal || killerName == "You";
+            bool localBeat = victimIsLocal || killerName == "YOU";
             string line;
             if (killerName != null)
-                line = killerName + " » " + victimName;
-            else if (info.selfInflicted && victim.category == HealthCategory.Player)
-                // Falls and self-kills: "You destroyed" read like a kill the
-                // player scored; say what happened to the victim instead.
-                line = victimName + " died";
+            {
+                string weapon = WeaponFeedTag(info.source);
+                line = killerName + "  › " + weapon + " ›  " + victimName;
+                if (killer != null && killer.team == victim.team)
+                    line += "  TEAM";
+            }
             else
-                line = victimName + " destroyed";
-            AddFeedLine(line, involvesLocal);
+            {
+                line = victimName + (info.selfInflicted ? "  › SELF" : "  › WORLD");
+            }
+
+            if (victimAvatar != null && victimAvatar.motor != null &&
+                !victimAvatar.motor.Grounded)
+                line += "  ◇";
+            TargetableEntity victimTarget = victim.GetComponentInParent<TargetableEntity>();
+            if (IsFlagCarrier(victimTarget)) line += "  ⚑";
+            AddFeedLine(line, localBeat);
 
             if (victimIsLocal && _deathOverlay != null)
             {
                 if (_respawnDelay <= 0f || _deathAt == float.MinValue)
                 {
-                    var rm = UnityEngine.Object.FindAnyObjectByType<RespawnManager>();
+                    RespawnManager rm = UnityEngine.Object.FindAnyObjectByType<RespawnManager>();
                     if (rm != null) _respawnDelay = rm.respawnDelay;
                 }
                 _deathAt = Time.time;
-                _deathTitle.text = killerName != null && killerName != "You"
-                    ? "DESTROYED BY " + killerName.ToUpperInvariant()
-                    : "DESTROYED";
+                _deathTitle.text = killerName != null && killerName != "YOU"
+                    ? "DESTROYED BY " + killerName : "DESTROYED";
                 _deathOverlay.style.display = DisplayStyle.Flex;
             }
         }
+
+static string WeaponFeedTag(GameObject source)
+        {
+            if (source == null) return "WORLD";
+            WeaponController weapons = source.GetComponentInParent<WeaponController>();
+            WeaponDefinition current = weapons != null ? weapons.Current : null;
+            if (current == null || string.IsNullOrEmpty(current.displayName)) return "IMPACT";
+            string name = current.displayName.ToUpperInvariant();
+            if (name.Contains("DISC") || name.Contains("SPIN")) return "◉";
+            if (name.Contains("CHAIN")) return "≋";
+            if (name.Contains("MORTAR") || name.Contains("GRENADE")) return "✦";
+            if (name.Contains("LASER") || name.Contains("BEAM")) return "─";
+            return name;
+        }
+
+        static bool IsFlagCarrier(TargetableEntity target)
+        {
+            if (target == null) return false;
+            var flags = RegistryOf<CarryableFlag>.Items;
+            for (int i = 0; i < flags.Count; i++)
+                if (flags[i] != null && flags[i].Carrier == target) return true;
+            return false;
+        }
+
 
         /// <summary>
         /// The victim is already gone (R27 §2(b)). Same feed line, sourced from the tombstone.
@@ -1126,31 +1133,28 @@ namespace Tarsiege
         /// local player's own body is despawned by respawn, not by the commit drain, and it
         /// still arrives on the live path.</para>
         /// </summary>
-        void OnObjectDestroyedRetired(RetiredEntity victim, DamageInfo info)
+void OnObjectDestroyedRetired(RetiredEntity victim, DamageInfo info)
         {
             string victimName = string.IsNullOrEmpty(victim.DisplayName)
-                ? "Something" : victim.DisplayName;
-
+                ? "UNKNOWN" : victim.DisplayName.ToUpperInvariant();
             string killerName = null;
             if (!info.selfInflicted && info.source != null)
             {
-                var killer = info.source.GetComponentInParent<Health>();
+                Health killer = info.source.GetComponentInParent<Health>();
                 if (killer != null)
                 {
-                    var local = LocalPlayerContext.Avatar;
+                    PlayerAvatar local = LocalPlayerContext.Avatar;
                     killerName = local != null &&
                         info.source.GetComponentInParent<PlayerAvatar>() == local
-                        ? "You" : killer.displayName;
+                        ? "YOU" : string.IsNullOrEmpty(killer.displayName)
+                            ? "UNKNOWN" : killer.displayName.ToUpperInvariant();
                 }
             }
 
-            string line;
-            if (killerName != null) line = killerName + " » " + victimName;
-            else if (info.selfInflicted && victim.Category == HealthCategory.Player)
-                line = victimName + " died";
-            else line = victimName + " destroyed";
-
-            AddFeedLine(line, killerName == "You");
+            string line = killerName != null
+                ? killerName + "  › " + WeaponFeedTag(info.source) + " ›  " + victimName
+                : victimName + (info.selfInflicted ? "  › SELF" : "  › WORLD");
+            AddFeedLine(line, killerName == "YOU");
         }
 
         // Identical notifications inside this window are one event stuttering
@@ -1318,7 +1322,7 @@ namespace Tarsiege
         /// already fading out are skipped, so a repeat after the beat has visually
         /// ended reads as a fresh event rather than resurrecting an old one.
         /// </summary>
-        void AddFeedLine(string message, bool highlight = false)
+void AddFeedLine(string message, bool highlight = false)
         {
             if (_feed == null || string.IsNullOrEmpty(message)) return;
 
@@ -1330,21 +1334,33 @@ namespace Tarsiege
                 live.count++;
                 live.time = t;
                 live.label.text = message + "  ×" + live.count;
-                live.label.style.opacity = 1f; // insurance if the window ever outgrows the fade point
+                live.label.style.opacity = 1f;
                 return;
             }
 
-            var l = Styles.Label(message, 13, highlight ? Styles.Accent : Styles.Text,
+            var l = Styles.HudText(message, 16,
+                highlight
+                    ? Hud2026Layout.Ice
+                    : new Color(0.90f, 0.96f, 1f, 0.96f),
                 highlight);
-            l.style.backgroundColor = Styles.Bg;
-            Styles.Border(l, 1f, highlight ? Styles.Accent : Styles.OutlineDim, 3f);
-            l.style.paddingLeft = 8f;
-            l.style.paddingRight = 8f;
-            l.style.paddingTop = 3f;
-            l.style.paddingBottom = 3f;
-            l.style.marginTop = 3f;
+            l.style.minHeight = 32f;
+            l.style.maxWidth = 292f;
+            l.style.backgroundColor = new Color(0.012f, 0.028f, 0.040f,
+                highlight ? 0.46f : 0.32f);
+            l.style.borderRightWidth = highlight ? 3f : 1f;
+            l.style.borderRightColor = highlight
+                ? Hud2026Layout.Cyan : new Color(0.45f, 0.82f, 0.92f, 0.52f);
+            l.style.paddingLeft = 11f;
+            l.style.paddingRight = 11f;
+            l.style.paddingTop = 5f;
+            l.style.paddingBottom = 5f;
+            l.style.unityTextAlign = TextAnchor.MiddleRight;
+            l.style.marginTop = 5f;
             _feed.Add(l);
-            _feedLines.Add(new FeedLine { label = l, time = t, message = message, count = 1 });
+            _feedLines.Add(new FeedLine
+            {
+                label = l, time = t, message = message, count = 1
+            });
             while (_feedLines.Count > FeedMax)
             {
                 _feedLines[0].label.RemoveFromHierarchy();
@@ -1389,19 +1405,31 @@ namespace Tarsiege
             UpdatePrompt(hasAvatar, inVehicle);
         }
 
-        void Rebind(PlayerAvatar avatar)
+void Rebind(PlayerAvatar avatar)
         {
             if (_boundHealth != null) _boundHealth.Damaged -= OnLocalDamaged;
             if (_boundPacks != null) _boundPacks.DeployBlocked -= OnDeployBlocked;
+            if (_boundWeapons != null) _boundWeapons.Fired -= OnWeaponFired;
+
             _avatar = avatar;
             _boundHealth = avatar != null ? avatar.health : null;
             if (_boundHealth != null) _boundHealth.Damaged += OnLocalDamaged;
             _boundPacks = avatar != null ? avatar.packs : null;
             if (_boundPacks != null) _boundPacks.DeployBlocked += OnDeployBlocked;
+            _boundWeapons = avatar != null ? avatar.weapons : null;
+            if (_boundWeapons != null) _boundWeapons.Fired += OnWeaponFired;
             _missileLock = avatar != null ? avatar.GetComponent<MissileLock>() : null;
             _relay = avatar != null ? avatar.GetComponent<PlayerInputRelay>() : null;
             ClearVehicle();
         }
+
+void OnWeaponFired(WeaponDefinition definition)
+        {
+            _weaponFiredAt = Time.time;
+            _weaponFireInterval = definition != null
+                ? Mathf.Max(0.05f, definition.fireInterval) : 0.1f;
+        }
+
 
         /// <summary>
         /// F0048: a refused deploy used to be a silent no-op. The sim side
@@ -1468,188 +1496,119 @@ namespace Tarsiege
             _vehFlyer = null;
         }
 
-        void UpdateBars(float now, bool hasAvatar)
+void UpdateBars(float now, bool hasAvatar)
         {
             _barsCluster.style.display = hasAvatar ? DisplayStyle.Flex : DisplayStyle.None;
             if (!hasAvatar) return;
-
-            var health = _avatar.health;
-            float hpFrac = health != null ? health.Fraction : 0f;
-            _lastHpFrac = hpFrac;
-            _healthFill.style.width = Length.Percent(Mathf.Clamp01(hpFrac) * 100f);
-            int hp = health != null ? Mathf.CeilToInt(health.Current) : 0;
-            if (hp != _lastHp) { _lastHp = hp; _healthValue.text = hp.ToString(); }
-            _healthValue.style.color = hpFrac < 0.25f ? Styles.Danger : Styles.Text;
-
-            var energy = _avatar.energy;
-            float enFrac = energy != null ? energy.Fraction : 0f;
-            _energyFill.style.width = Length.Percent(Mathf.Clamp01(enFrac) * 100f);
-            int en = energy != null ? Mathf.CeilToInt(energy.Value) : 0;
-            if (en != _lastEn) { _lastEn = en; _energyValue.text = en.ToString(); }
-
-            var armor = _avatar.Armor;
-            string armorName = armor != null && !string.IsNullOrEmpty(armor.displayName)
-                ? armor.displayName.ToUpperInvariant() : "";
-            if (armorName != _lastArmor)
-            {
-                _lastArmor = armorName;
-                _armorTag.text = armorName;
-            }
-
-            // Flash the energy bar when trying to jet on fumes.
-            bool starving = _avatar.motor != null && _avatar.motor.Jetting && enFrac < 0.18f;
-            if (starving)
-            {
-                bool on = Mathf.FloorToInt(now * 8f) % 2 == 0;
-                _energyFill.style.backgroundColor = on ? Styles.Warn : Styles.Accent;
-            }
-            else
-            {
-                _energyFill.style.backgroundColor = Styles.Accent;
-            }
+            float hp = _avatar.health != null ? _avatar.health.Fraction : 0f;
+            float energy = _avatar.energy != null ? _avatar.energy.Fraction : 0f;
+            _lastHpFrac = hp;
+            float speed = _avatar.motor != null ? _avatar.motor.Speed : 0f;
+            float cap = _avatar.Armor != null
+                ? Mathf.Max(60f, _avatar.Armor.absoluteSpeedCap) : 120f;
+            _playerInstrument.SetState(hp, energy, speed, cap, now);
         }
 
-        void UpdateSpeed(bool hasAvatar, bool inVehicle, float now)
+void UpdateSpeed(bool hasAvatar, bool inVehicle, float now)
         {
-            float speed = 0f;
-            if (inVehicle && _vehRb != null) speed = _vehRb.linearVelocity.magnitude;
-            else if (hasAvatar && _avatar.motor != null) speed = _avatar.motor.Speed;
-
-            int s = Mathf.RoundToInt(speed);
-            if (s != _lastSpeed)
+            if (!hasAvatar)
             {
-                _lastSpeed = s;
-                _speedLabel.text = s.ToString();
-            }
-            _speedLabel.style.color = speed > 60f ? Styles.Warn
-                : speed >= 30f ? Styles.Accent
-                : Color.white;
-
-            string tag = "";
-            if (!inVehicle && hasAvatar && _avatar.motor != null)
-            {
-                bool ski = _avatar.motor.Skiing;
-                bool jet = _avatar.motor.Jetting;
-                tag = ski && jet ? "SKI+JET" : ski ? "SKI" : jet ? "JET" : "";
-            }
-            // F0046: the cloak wearer could not tell they were cloaked (solid model,
-            // tiny pack dot). State chip on the speedometer, warn-colored.
-            bool cloaked = !inVehicle && hasAvatar &&
-                           _avatar.targetable != null && _avatar.targetable.IsCloaked;
-            if (cloaked) tag = tag.Length > 0 ? "CLOAKED " + tag : "CLOAKED";
-            if (tag != _lastTag)
-            {
-                _lastTag = tag;
-                _moveTag.text = tag;
-                _moveTag.style.color = cloaked ? Styles.Warn : Styles.Accent;
+                _lastSpeedSampleTime = -999f;
+                _smoothedAcceleration = 0f;
+                _speedLines.SetState(0f, now);
+                return;
             }
 
-            // Ski-flow speed lines: infantry speed only, ramping in above 30 m/s.
+            float speed = inVehicle && _vehRb != null
+                ? _vehRb.linearVelocity.magnitude
+                : _avatar.motor != null ? _avatar.motor.Speed : 0f;
+            _lastSpeed = Mathf.RoundToInt(speed);
+            float cap = inVehicle ? 140f :
+                _avatar.Armor != null ? Mathf.Max(60f, _avatar.Armor.absoluteSpeedCap) : 120f;
+            float hp = _avatar.health != null ? _avatar.health.Fraction : 0f;
+            float energy = _avatar.energy != null ? _avatar.energy.Fraction : 0f;
+            _playerInstrument.SetState(hp, energy, speed, cap, now);
+
+            bool ski = !inVehicle && _avatar.motor != null && _avatar.motor.Skiing;
             float intensity = 0f;
-            if (_speedLinesEnabled && hasAvatar && !inVehicle)
-                intensity = Mathf.Clamp01((speed - 30f) / 40f);
+            if (_speedLinesEnabled && !inVehicle)
+            {
+                intensity = Mathf.Clamp01((speed - 38f) / 48f);
+                if (!ski) intensity *= 0.45f;
+            }
             _speedLines.SetState(intensity, now);
         }
 
-        void UpdateBottomRight(bool hasAvatar, bool inVehicle, float now)
+void UpdateBottomRight(bool hasAvatar, bool inVehicle, float now)
         {
-            _infantryCluster.style.display = hasAvatar && !inVehicle ? DisplayStyle.Flex : DisplayStyle.None;
+            _infantryCluster.style.display = hasAvatar && !inVehicle
+                ? DisplayStyle.Flex : DisplayStyle.None;
             _vehicleCluster.style.display = inVehicle ? DisplayStyle.Flex : DisplayStyle.None;
 
             if (hasAvatar && !inVehicle)
             {
-                var wc = _avatar.weapons;
-                var def = wc != null ? wc.Current : null;
+                WeaponDefinition def = _avatar.weapons != null ? _avatar.weapons.Current : null;
                 if (def != _lastWeapon)
                 {
                     _lastWeapon = def;
-                    _weaponName.text = def != null ? def.displayName : "—";
+                    _weaponName.text = def != null
+                        ? def.displayName.ToUpperInvariant() : "—";
                     _lastAmmo = int.MinValue;
                     _lastCap = int.MinValue;
                 }
 
-                var inv = _avatar.ammo;
+                AmmoInventory inv = _avatar.ammo;
+                bool available = true;
                 if (def != null && inv != null && !string.IsNullOrEmpty(def.ammoType))
                 {
-                    int a = inv.GetAmmo(def.ammoType);
-                    int cap = inv.GetCap(def.ammoType);
-                    if (a != _lastAmmo || cap != _lastCap)
+                    int current = inv.GetAmmo(def.ammoType);
+                    int reserve = inv.GetCap(def.ammoType);
+                    if (current != _lastAmmo || reserve != _lastCap)
                     {
-                        _lastAmmo = a;
-                        _lastCap = cap;
-                        _ammoLabel.text = cap > 0 ? a + " / " + cap : a.ToString();
+                        _lastAmmo = current;
+                        _lastCap = reserve;
+                        _ammoLabel.text = current.ToString();
+                        _ammoReserveLabel.text = reserve > 0 ? "/ " + reserve : "";
                     }
-                    _ammoLabel.style.color = a <= 0 ? Styles.Danger : Styles.Accent;
+                    available = current > 0;
                 }
-                else if (_lastAmmo != -1 || _lastCap != -1)
+                else
                 {
-                    _lastAmmo = -1;
-                    _lastCap = -1;
                     _ammoLabel.text = "∞";
-                    _ammoLabel.style.color = Styles.Accent;
+                    _ammoReserveLabel.text = "";
                 }
 
-                int g = inv != null ? inv.Grenades : 0;
-                int m = inv != null ? inv.Mines : 0;
-                if (g != _lastGren || m != _lastMine)
-                {
-                    _lastGren = g;
-                    _lastMine = m;
-                    _carriedLabel.text = "GREN " + g + "   MINE " + m;
-                }
-
-                var pc = _avatar.packs;
-                var pack = pc != null ? pc.Current : null;
-                string packName = pack != null ? pack.displayName : "NO PACK";
-                if (packName != _lastPack)
-                {
-                    _lastPack = packName;
-                    _packLabel.text = packName;
-                }
-                bool active = pc != null && pc.IsActive;
-                _packDot.style.backgroundColor = active ? Styles.Accent : Styles.TextDim;
-                _packLabel.style.color = active ? Styles.Accent : Styles.TextDim;
+                float readiness = Mathf.Clamp01((now - _weaponFiredAt) /
+                    Mathf.Max(0.05f, _weaponFireInterval));
+                _weaponReadyLine.SetState(readiness, available);
+                _ammoLabel.style.color = available
+                    ? Hud2026Layout.Ice : Hud2026Layout.Amber;
             }
 
             if (inVehicle)
             {
-                string vname = _vehVr != null && _vehVr.def != null && !string.IsNullOrEmpty(_vehVr.def.displayName)
-                    ? _vehVr.def.displayName : "VEHICLE";
+                string vname = _vehVr != null && _vehVr.def != null &&
+                    !string.IsNullOrEmpty(_vehVr.def.displayName)
+                    ? _vehVr.def.displayName.ToUpperInvariant() : "VEHICLE";
                 if (vname != _lastVehName)
                 {
                     _lastVehName = vname;
                     _vehName.text = vname;
                 }
 
-                // Prefer the motor's own ground probe (package 4 made FlyerMotor.Altitude
-                // real); fall back to a HUD raycast for vehicles without a FlyerMotor.
-                float alt = -1f;
-                if (_vehFlyer != null)
-                    alt = _vehFlyer.Altitude;
-                else if (_vehRoot != null && Physics.Raycast(_vehRoot.position, Vector3.down,
-                        out RaycastHit hit, 4000f, GameLayers.GroundMask, QueryTriggerInteraction.Ignore))
-                    alt = hit.distance;
+                float alt = _vehFlyer != null ? _vehFlyer.Altitude : -1f;
                 int altI = alt >= 0f ? Mathf.RoundToInt(alt) : -1;
                 if (altI != _lastVehAlt)
                 {
                     _lastVehAlt = altI;
-                    _vehAltLabel.text = altI >= 0 ? "ALT " + altI + " m" : "ALT — m";
+                    _vehAltLabel.text = altI >= 0 ? altI + " m" : "— m";
                 }
-
                 int flares = _vehFlares != null ? _vehFlares.flares : -1;
                 if (flares != _lastVehFlares)
                 {
                     _lastVehFlares = flares;
                     _vehFlareLabel.text = flares >= 0 ? "FLARES " + flares : "FLARES —";
                 }
-
-                _vehHealthFill.style.width =
-                    Length.Percent(Mathf.Clamp01(_vehHealth != null ? _vehHealth.Fraction : 0f) * 100f);
-                _vehEnergyFill.style.width =
-                    Length.Percent(Mathf.Clamp01(_vehEnergy != null ? _vehEnergy.Fraction : 0f) * 100f);
-                // Boost state: the bar burns warn-colored while boost is actually on.
-                _vehEnergyFill.style.backgroundColor =
-                    _vehFlyer != null && _vehFlyer.Boosting ? Styles.Warn : Styles.Accent;
             }
         }
 
@@ -1675,9 +1634,9 @@ namespace Tarsiege
         /// MatchDirector rather than caching it from events, so a late-joining or
         /// rebuilt HUD is correct on its first frame.
         /// </summary>
-        void UpdateMatch()
+void UpdateMatch()
         {
-            var director = MatchDirector.Instance;
+            MatchDirector director = MatchDirector.Instance;
             MatchCore core = director != null ? director.Core : null;
             if (core == null || core.State != MatchState.Active)
             {
@@ -1688,41 +1647,30 @@ namespace Tarsiege
 
             Team view = director.ViewTeam;
             Team enemy = MatchCore.Opponent(view);
-            RaidStage stage = core.StageFor(view);
-            TeamStats stats = core.Stats(view);
+            FlagCarryState friendlyState = core.FlagOf(view);
+            FlagCarryState enemyState = core.FlagOf(enemy);
+            string friendlyFlag = friendlyState == FlagCarryState.AtStand ? "◆" : "◇";
+            string enemyFlag = enemyState == FlagCarryState.AtStand ? "◆" : "◇";
+            string clock = core.Rules.HasTimeLimit
+                ? MatchCore.FormatTime(core.Remaining)
+                : MatchCore.FormatTime(core.Elapsed);
 
             _matchStrip.style.display = DisplayStyle.Flex;
-            _matchStage.text = MatchCore.StageLabel(stage);
-            _matchObjective.text = MatchCore.ObjectiveText(stage, enemy);
-            // Carrying is the moment that matters; colour it like the alert it is.
-            _matchObjective.style.color =
-                stage == RaidStage.ReturnFlag ? Styles.Warn : Styles.Accent;
+            _matchTally.text = friendlyFlag + "  " + core.Stats(view).captures +
+                "     " + clock + "     " + core.Stats(enemy).captures + "  " + enemyFlag;
 
-            string tally = "CAPTURES " + stats.captures;
-            if (core.Rules.HasCapTarget) tally += " / " + core.Rules.capTarget;
-            if (core.Rules.HasTimeLimit) tally += "   " + MatchCore.FormatTime(core.Remaining);
-            _matchTally.text = tally;
-
-            // Point the compass at whatever the objective actually is right now: the
-            // enemy flag, or home once we are carrying it.
+            RaidStage stage = core.StageFor(view);
             if (stage == RaidStage.ReturnFlag)
             {
                 FlagStand home = FlagStand.For(view);
-                SetFlagPip(home != null ? home.transform : null, Styles.Positive);
+                SetFlagPip(home != null ? home.transform : null, Hud2026Layout.Mint);
             }
             else
             {
                 CarryableFlag flag = CarryableFlag.For(enemy);
-                // F0029: while the enemy's power still shields their flag, the pip
-                // reads dimmed — a locked door, not an inviting objective marker.
-                // The moment CanTakeFlagOf flips, it snaps to the enemy accent
-                // (SetFlagPip re-issues on color change, not just target change).
-                bool locked = !core.CanTakeFlagOf(enemy);
                 SetFlagPip(flag != null ? flag.transform : null,
-                    locked ? Styles.TextDim : TeamUtil.AccentColor(enemy));
+                    core.CanTakeFlagOf(enemy) ? Hud2026Layout.Amber : Styles.TextDim);
             }
-
-            UpdateFlagStatusLine(core, view, enemy);
         }
 
         /// <summary>
@@ -1823,97 +1771,58 @@ namespace Tarsiege
             }
         }
 
-        void UpdateWaypoints(float now)
+void UpdateWaypoints(float now)
         {
-            var cam = Camera.main;
-            var items = RegistryOf<Waypoint>.Items;
-            int used = 0;
-            bool refreshText = now >= _wpNextTextUpdate;
-            if (refreshText) _wpNextTextUpdate = now + 0.2f;
-
-            _wpPlacements.Clear();
-            if (cam != null)
-            {
-                float panelW = _root.resolvedStyle.width;
-                float panelH = _root.resolvedStyle.height;
-                if (float.IsNaN(panelW) || panelW <= 0f) panelW = Screen.width;
-                if (float.IsNaN(panelH) || panelH <= 0f) panelH = Screen.height;
-
-                Vector3 refPos = _avatar != null ? _avatar.transform.position : cam.transform.position;
-                for (int i = 0; i < items.Count; i++)
-                {
-                    var wp = items[i];
-                    if (wp == null) continue;
-                    Vector3 vp = cam.WorldToViewportPoint(wp.transform.position);
-                    if (vp.z <= 0f || vp.x < -0.05f || vp.x > 1.05f || vp.y < -0.05f || vp.y > 1.05f)
-                        continue;
-
-                    if (used >= _wpLabels.Count) _wpLabels.Add(MakeWaypointLabel());
-                    var l = _wpLabels[used++];
-                    float dist = Vector3.Distance(refPos, wp.transform.position);
-                    if (refreshText)
-                        l.text = "◇ " + wp.label + " " + Mathf.RoundToInt(dist) + "m";
-                    _wpPlacements.Add(new WpPlacement
-                    {
-                        label = l,
-                        x = Mathf.Clamp01(vp.x) * panelW,
-                        y = (1f - Mathf.Clamp01(vp.y)) * panelH,
-                        dist = dist,
-                    });
-                }
-            }
-
-            // Declutter: nearest label wins its spot; any label whose anchor sits
-            // within one line of an already-placed nearer label stacks one step
-            // down per collision and fades slightly. O(n²) over on-screen labels
-            // (a handful) — cheap.
-            _wpPlacements.Sort(_wpByDistance);
-            for (int i = 0; i < _wpPlacements.Count; i++)
-            {
-                var e = _wpPlacements[i];
-                int stacked = 0;
-                for (int j = 0; j < i; j++)
-                {
-                    var o = _wpPlacements[j];
-                    if (Mathf.Abs(e.x - o.x) < WpOverlapX &&
-                        Mathf.Abs(e.y - o.y) < WpOverlapY) stacked++;
-                }
-                var l = e.label;
-                l.style.display = DisplayStyle.Flex;
-                l.style.left = e.x;
-                l.style.top = e.y + stacked * WpStackStepPx;
-                l.style.opacity = stacked > 0 ? 0.7f : 1f;
-            }
-
-            for (int i = used; i < _wpLabels.Count; i++)
+            // Generic POI names are intentionally absent from the combat HUD.
+            for (int i = 0; i < _wpLabels.Count; i++)
                 _wpLabels[i].style.display = DisplayStyle.None;
         }
 
-        void UpdateTeamMarkers()
+void UpdateTeamMarkers()
         {
             int used = 0;
-            var cam = Camera.main;
+            Camera cam = Camera.main;
+            int focused = -1;
+            float focusedDistance = 0.145f * 0.145f;
+
             if (cam != null && _teamMarkers != null)
             {
                 for (int i = 0; i < _teamMarkers.Count; i++)
                 {
-                    var m = _teamMarkers[i];
-                    Vector3 vp = cam.WorldToViewportPoint(m.worldPos);
+                    Vector3 vp = cam.WorldToViewportPoint(_teamMarkers[i].worldPos);
                     if (vp.z <= 0f || vp.x < 0f || vp.x > 1f || vp.y < 0f || vp.y > 1f)
-                        continue; // off-screen / behind camera
+                        continue;
+                    float dx = vp.x - 0.5f;
+                    float dy = vp.y - 0.5f;
+                    float d2 = dx * dx + dy * dy;
+                    if (d2 < focusedDistance)
+                    {
+                        focusedDistance = d2;
+                        focused = i;
+                    }
+                }
 
+                for (int i = 0; i < _teamMarkers.Count; i++)
+                {
+                    TeamMarkerInfo marker = _teamMarkers[i];
+                    Vector3 vp = cam.WorldToViewportPoint(marker.worldPos);
+                    if (vp.z <= 0f || vp.x < 0f || vp.x > 1f || vp.y < 0f || vp.y > 1f)
+                        continue;
                     if (used >= _teamMarkerPool.Count)
                     {
-                        var e = new TeamMarkerElement();
-                        _teamMarkerLayer.Add(e);
-                        _teamMarkerPool.Add(e);
+                        TeamMarkerElement element = new TeamMarkerElement();
+                        _teamMarkerLayer.Add(element);
+                        _teamMarkerPool.Add(element);
                     }
-                    var tri = _teamMarkerPool[used++];
+                    bool isFocused = i == focused;
+                    TeamMarkerElement tri = _teamMarkerPool[used++];
                     tri.style.display = DisplayStyle.Flex;
                     tri.style.left = Length.Percent(vp.x * 100f);
                     tri.style.top = Length.Percent((1f - vp.y) * 100f);
-                    tri.style.opacity = Mathf.Clamp01(m.alpha);
-                    tri.SetFriendly(m.friendly);
+                    tri.style.opacity = isFocused ? 1f :
+                        Mathf.Clamp01(marker.alpha) * 0.52f;
+                    tri.SetState(marker.friendly, marker.flagCarrier,
+                        isFocused, Mathf.RoundToInt(marker.distance));
                 }
             }
             for (int i = used; i < _teamMarkerPool.Count; i++)
@@ -2059,43 +1968,32 @@ namespace Tarsiege
             return l;
         }
 
-        void UpdateCompass()
+void UpdateCompass()
         {
-            var cam = Camera.main;
+            Camera cam = Camera.main;
             float yaw = cam != null ? cam.transform.eulerAngles.y
                 : _avatar != null ? _avatar.transform.eulerAngles.y : 0f;
-            Vector3 refPos = _avatar != null ? _avatar.transform.position
+            Vector3 origin = _avatar != null ? _avatar.transform.position
                 : cam != null ? cam.transform.position : Vector3.zero;
-
             _compassPips.Clear();
-
-            var wps = RegistryOf<Waypoint>.Items;
-            for (int i = 0; i < wps.Count; i++)
-            {
-                if (wps[i] == null) continue;
-                _compassPips.Add(new CompassElement.Pip
-                {
-                    bearing = BearingTo(refPos, wps[i].transform.position),
-                    color = Styles.Accent,
-                });
-            }
 
             for (int i = _markers.Count - 1; i >= 0; i--)
             {
-                var m = _markers[i];
-                if (m.follow != null) m.pos = m.follow.position;
-                else if (!ReferenceEquals(m.follow, null))
+                HudMarker marker = _markers[i];
+                if (marker.follow != null) marker.pos = marker.follow.position;
+                else if (!ReferenceEquals(marker.follow, null))
                 {
-                    _markers.RemoveAt(i); // followed transform destroyed
+                    _markers.RemoveAt(i);
                     continue;
                 }
+                // Only the current flag objective is allowed on the sparse ribbon.
+                if (marker.id != _flagPip) continue;
                 _compassPips.Add(new CompassElement.Pip
                 {
-                    bearing = BearingTo(refPos, m.pos),
-                    color = m.color,
+                    bearing = BearingTo(origin, marker.pos),
+                    color = marker.color,
                 });
             }
-
             _compass.SetState(yaw, _compassPips);
         }
 
@@ -2104,47 +2002,107 @@ namespace Tarsiege
             return Mathf.Atan2(to.x - from.x, to.z - from.z) * Mathf.Rad2Deg;
         }
 
-        void UpdateMinimap()
+void UpdateMinimap()
         {
-            if (_minimapRt == null) return;
+            if (_sensorRadar == null) return;
 
-            Vector3 center;
-            float yaw;
-            float ortho = _minimapOrtho;
-            if (_minimapViewPushed)
-            {
-                center = _minimapCenter;
-                yaw = _minimapYaw;
-            }
-            else
-            {
-                var cam = Camera.main;
-                center = _avatar != null ? _avatar.transform.position
-                    : cam != null ? cam.transform.position : Vector3.zero;
-                yaw = cam != null ? cam.transform.eulerAngles.y : 0f;
-            }
-
-            float half = MinimapSize * 0.5f;
+            Camera cam = Camera.main;
+            Vector3 origin = _avatar != null ? _avatar.transform.position
+                : cam != null ? cam.transform.position : Vector3.zero;
+            float yaw = cam != null ? cam.transform.eulerAngles.y
+                : _avatar != null ? _avatar.transform.eulerAngles.y : 0f;
+            float range = Mathf.Max(220f, _minimapOrtho);
             float rad = yaw * Mathf.Deg2Rad;
-            float cos = Mathf.Cos(rad), sin = Mathf.Sin(rad);
+            float cos = Mathf.Cos(rad);
+            float sin = Mathf.Sin(rad);
+            _radarContacts.Clear();
 
-            int used = 0;
-            // Waypoints (accent) then ping markers (their color).
-            var wps = RegistryOf<Waypoint>.Items;
-            for (int i = 0; i < wps.Count; i++)
+            if (_avatar != null)
             {
-                if (wps[i] == null) continue;
-                PlaceMapIcon(ref used, wps[i].transform.position, Styles.Accent, center, cos, sin, ortho, half);
+                Team team = _avatar.team;
+                TargetableEntity friendlyCarrier = null;
+                CarryableFlag enemyFlag = CarryableFlag.For(MatchCore.Opponent(team));
+                if (enemyFlag != null && enemyFlag.State == FlagCarryState.Carried)
+                    friendlyCarrier = enemyFlag.Carrier;
+
+                var targets = RegistryOf<TargetableEntity>.Items;
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    TargetableEntity target = targets[i];
+                    if (target == null || target == _avatar.targetable || !target.IsAlive)
+                        continue;
+                    float distance = Vector3.Distance(origin, target.transform.position);
+                    if (target == friendlyCarrier)
+                    {
+                        AddRadarContact(target.transform.position,
+                            RadarContactKind.FriendlyFlagCarrier, 0f);
+                    }
+                    else if (TeamUtil.IsHostile(team, target.team) &&
+                        (distance <= 75f || SensorNetwork.Detects(team, target)))
+                    {
+                        AddRadarContact(target.transform.position,
+                            RadarContactKind.Enemy, 0f);
+                    }
+                }
+
+                var sensors = RegistryOf<PulseSensor>.Items;
+                for (int i = 0; i < sensors.Count; i++)
+                {
+                    PulseSensor sensor = sensors[i];
+                    if (sensor == null || sensor.team != team || !sensor.IsOperational) continue;
+                    AddRadarContact(sensor.transform.position, RadarContactKind.Sensor,
+                        sensor.radius / range);
+                }
+
+                if (Time.time >= _radarNextDropScan)
+                {
+                    _radarNextDropScan = Time.time + 0.5f;
+                    _radarDrops = UnityEngine.Object.FindObjectsByType<SupplyCrate>(
+                        FindObjectsSortMode.None);
+                }
+                if (_radarDrops != null)
+                {
+                    for (int i = 0; i < _radarDrops.Length; i++)
+                    {
+                        SupplyCrate drop = _radarDrops[i];
+                        if (drop == null || !DropDetected(drop.transform.position, team)) continue;
+                        AddRadarContact(drop.transform.position, RadarContactKind.Drop, 0f);
+                    }
+                }
             }
-            for (int i = 0; i < _markers.Count; i++)
+
+            _sensorRadar.SetState(yaw, _radarContacts);
+
+            void AddRadarContact(Vector3 world, RadarContactKind kind, float coverage)
             {
-                var m = _markers[i];
-                Vector3 pos = m.follow != null ? m.follow.position : m.pos;
-                PlaceMapIcon(ref used, pos, m.color, center, cos, sin, ortho, half);
+                float ox = world.x - origin.x;
+                float oz = world.z - origin.z;
+                float sx = ox * cos - oz * sin;
+                float sy = ox * sin + oz * cos;
+                Vector2 local = new Vector2(sx / range, -sy / range);
+                if (local.magnitude > 0.92f) local = local.normalized * 0.92f;
+                _radarContacts.Add(new RadarContact
+                {
+                    local = local,
+                    kind = kind,
+                    coverage01 = Mathf.Clamp01(coverage),
+                });
             }
-            for (int i = used; i < _mapIcons.Count; i++)
-                _mapIcons[i].style.display = DisplayStyle.None;
         }
+
+bool DropDetected(Vector3 position, Team team)
+        {
+            var sensors = RegistryOf<PulseSensor>.Items;
+            for (int i = 0; i < sensors.Count; i++)
+            {
+                PulseSensor sensor = sensors[i];
+                if (sensor == null || sensor.team != team || !sensor.IsOperational) continue;
+                if ((sensor.transform.position - position).sqrMagnitude <=
+                    sensor.radius * sensor.radius) return true;
+            }
+            return false;
+        }
+
 
         void PlaceMapIcon(ref int used, Vector3 worldPos, Color color,
             Vector3 center, float cos, float sin, float ortho, float half)
@@ -2234,25 +2192,23 @@ namespace Tarsiege
             }
         }
 
-        void UpdateBanner(float now, bool inVehicle)
+void UpdateBanner(float now, bool inVehicle)
         {
-            bool lockWarned = now - _lockWarnedAt < LockBannerSeconds && IsLocalTarget(_lockWarnTarget);
+            bool lockWarned = now - _lockWarnedAt < LockBannerSeconds &&
+                IsLocalTarget(_lockWarnTarget);
             if (inVehicle && _vehVr != null && _vehVr.IncomingLock) lockWarned = true;
 
             string text;
-            Color color;
             bool flash;
             if (lockWarned)
             {
                 text = "INCOMING LOCK";
-                color = Styles.Danger;
                 flash = true;
             }
             else if (now < _alertUntil && _alertMessage.Length > 0)
             {
                 text = _alertMessage;
-                color = _alertColor;
-                flash = now - _alertShownAt < 0.8f; // brief attention flash on arrival
+                flash = now - _alertShownAt < 0.45f;
             }
             else
             {
@@ -2268,10 +2224,11 @@ namespace Tarsiege
             if (text != _lastBannerText)
             {
                 _lastBannerText = text;
-                _banner.text = text;
+                _banner.text = text.ToUpperInvariant();
             }
-            _banner.style.color = color;
-            _banner.style.opacity = flash && Mathf.FloorToInt(now * 6f) % 2 != 0 ? 0.25f : 1f;
+            _banner.style.color = Hud2026Layout.Amber;
+            _banner.style.opacity = flash && Mathf.FloorToInt(now * 8f) % 2 != 0
+                ? 0.55f : 1f;
         }
 
         bool IsLocalTarget(TargetableEntity t)
@@ -2279,7 +2236,7 @@ namespace Tarsiege
             return t != null && _avatar != null && t.transform.root == _avatar.transform.root;
         }
 
-        void UpdateReticle(bool hasAvatar, bool inVehicle)
+void UpdateReticle(bool hasAvatar, bool inVehicle)
         {
             if (!hasAvatar)
             {
@@ -2288,15 +2245,6 @@ namespace Tarsiege
                 return;
             }
 
-            // Tribes 1 drew no reticle outside first person at all — fearGuiCrosshair
-            // hard-returns on !isFirstPerson — which is why it never had to answer for
-            // the parallax between a screen-centred crosshair and an offset muzzle.
-            // Stock third person matches that; the settings toggle opts back in.
-            //
-            // Free look is hidden unconditionally on top of that: it swings the VIEW
-            // while the gun keeps firing along body facing (Tribes 2 did the same —
-            // getMuzzleTransform excluded free-look yaw), so a centred reticle would be
-            // an outright lie. Aim is unaffected either way; only the promise is.
             bool swung = Mathf.Abs(_avatar.FreeLookYawDegrees) > 0.5f;
             bool hideFor3P = _avatar.IsThirdPerson && !SettingsStore.Current.tpCrosshair;
             if (swung || hideFor3P)
@@ -2311,9 +2259,8 @@ namespace Tarsiege
             float spreadPx = 0f;
             float lockProgress = 0f;
             float spinup = 0f;
-
-            var wc = !inVehicle ? _avatar.weapons : null;
-            var def = wc != null ? wc.Current : null;
+            WeaponController wc = !inVehicle ? _avatar.weapons : null;
+            WeaponDefinition def = wc != null ? wc.Current : null;
             if (def != null)
             {
                 id = string.IsNullOrEmpty(def.reticleId) ? "default" : def.reticleId;
@@ -2323,9 +2270,27 @@ namespace Tarsiege
             if (id == "missile" && _missileLock != null)
                 lockProgress = _missileLock.Progress;
 
-            _reticle.SetState(id, spreadPx, lockProgress, spinup);
+            float recovery = Mathf.Clamp01((Time.time - _weaponFiredAt) /
+                Mathf.Max(0.05f, _weaponFireInterval));
+            if (def != null && _avatar.ammo != null &&
+                !string.IsNullOrEmpty(def.ammoType) &&
+                _avatar.ammo.GetAmmo(def.ammoType) <= 0)
+                recovery = 0f;
 
-            // Sniper reticle carries the energy readout (shot power scales with energy).
+            bool validEnemy = false;
+            Camera cam = Camera.main;
+            if (cam != null && Physics.Raycast(cam.transform.position,
+                cam.transform.forward, out RaycastHit hit, 2500f,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+            {
+                TargetableEntity target = hit.collider.GetComponentInParent<TargetableEntity>();
+                validEnemy = target != null && target.IsAlive &&
+                    TeamUtil.IsHostile(_avatar.team, target.team);
+            }
+
+            _reticle.SetState(id, spreadPx, lockProgress, spinup);
+            _reticle.SetCombatState(recovery, validEnemy);
+
             if (id == "sniper" && _avatar.energy != null)
             {
                 _reticleSubText.style.display = DisplayStyle.Flex;
@@ -2595,26 +2560,36 @@ namespace Tarsiege
     /// </summary>
     public class TeamMarkerElement : VisualElement
     {
-        static readonly Color FriendGreen = new Color32(0x31, 0xD9, 0x68, 0xFF);
-        static readonly Color FriendDark = new Color32(0x06, 0x42, 0x25, 0xFF);
-        static readonly Color FriendShade = new Color32(0x10, 0x96, 0x48, 0xFF);
-        static readonly Color FriendHighlight = new Color32(0xA1, 0xFF, 0xB9, 0xFF);
-        static readonly Color FoeRed = new Color32(0xF3, 0x35, 0x32, 0xFF);
-        static readonly Color FoeDark = new Color32(0x57, 0x08, 0x0B, 0xFF);
-        static readonly Color FoeShade = new Color32(0xB6, 0x17, 0x1C, 0xFF);
-        static readonly Color FoeHighlight = new Color32(0xFF, 0xAD, 0x9D, 0xFF);
+        static readonly Color FriendGreen = Hud2026Layout.Mint;
+        static readonly Color FriendDark = new Color(0.02f, 0.18f, 0.15f, 1f);
+        static readonly Color FriendShade = new Color(0.20f, 0.64f, 0.52f, 1f);
+        static readonly Color FriendHighlight = Hud2026Layout.Ice;
+        static readonly Color FoeRed = Hud2026Layout.Amber;
+        static readonly Color FoeDark = new Color(0.23f, 0.13f, 0.04f, 1f);
+        static readonly Color FoeShade = new Color(0.72f, 0.42f, 0.12f, 1f);
+        static readonly Color FoeHighlight = Hud2026Layout.Ice;
 
-        bool _friendly = true;
 
-        public TeamMarkerElement()
+        bool _flagCarrier;
+        bool _focused;
+        readonly Label _distanceLabel;
+bool _friendly = true;
+
+public TeamMarkerElement()
         {
             pickingMode = PickingMode.Ignore;
             style.position = Position.Absolute;
-            style.width = 24f;
-            style.height = 24f;
-            // Anchor the chevron's point at the projected world point.
+            style.width = 28f;
+            style.height = 28f;
             style.translate = new Translate(Length.Percent(-50), Length.Percent(-100));
             style.display = DisplayStyle.None;
+            _distanceLabel = Styles.HudText("", 13, Hud2026Layout.Ice, true);
+            _distanceLabel.style.position = Position.Absolute;
+            _distanceLabel.style.left = Length.Percent(50f);
+            _distanceLabel.style.top = 29f;
+            _distanceLabel.style.translate = new Translate(Length.Percent(-50), 0f);
+            _distanceLabel.style.display = DisplayStyle.None;
+            Add(_distanceLabel);
             generateVisualContent += OnGenerateVisualContent;
         }
 
@@ -2624,6 +2599,23 @@ namespace Tarsiege
             _friendly = friendly;
             MarkDirtyRepaint();
         }
+
+public void SetState(bool friendly, bool flagCarrier,
+            bool focused, int distance)
+        {
+            bool dirty = friendly != _friendly || flagCarrier != _flagCarrier ||
+                focused != _focused;
+            _friendly = friendly;
+            _flagCarrier = flagCarrier;
+            _focused = focused;
+            _distanceLabel.text = distance + "m";
+            _distanceLabel.style.display = focused
+                ? DisplayStyle.Flex : DisplayStyle.None;
+            style.scale = new Scale(new Vector3(focused ? 1.18f : 1f,
+                focused ? 1.18f : 1f, 1f));
+            if (dirty) MarkDirtyRepaint();
+        }
+
 
         void OnGenerateVisualContent(MeshGenerationContext ctx)
         {
@@ -2676,9 +2668,111 @@ namespace Tarsiege
     }
 
     /// <summary>
-    /// Vector-drawn reticle (generateVisualContent + Painter2D). Switches on the current
-    /// weapon's reticleId: disc / chain / sniper / missile / beam / default. Also hosts
-    /// the hit-marker X flash (white on hit, red on kill).
+    /// Segmented momentum gauge for infantry skiing and vehicle travel. The scale follows
+    /// the active armor speed cap, while the needle lean communicates acceleration.
+    /// </summary>
+    public class SkiSpeedMeterElement : VisualElement
+    {
+        const int SegmentCount = 14;
+        float _speed;
+        float _cap = 120f;
+        float _acceleration;
+        bool _skiing;
+        bool _vehicle;
+
+        public SkiSpeedMeterElement()
+        {
+            pickingMode = PickingMode.Ignore;
+            style.height = 34f;
+            generateVisualContent += OnGenerateVisualContent;
+        }
+
+        public void SetState(float speed, float cap, float acceleration, bool skiing, bool vehicle)
+        {
+            bool dirty = Mathf.Abs(speed - _speed) > 0.05f
+                || Mathf.Abs(cap - _cap) > 0.05f
+                || Mathf.Abs(acceleration - _acceleration) > 0.1f
+                || skiing != _skiing
+                || vehicle != _vehicle;
+            _speed = Mathf.Max(0f, speed);
+            _cap = Mathf.Max(1f, cap);
+            _acceleration = acceleration;
+            _skiing = skiing;
+            _vehicle = vehicle;
+            if (dirty) MarkDirtyRepaint();
+        }
+
+        void OnGenerateVisualContent(MeshGenerationContext ctx)
+        {
+            var p = ctx.painter2D;
+            Rect r = contentRect;
+            float gap = 4f;
+            float segmentWidth = (r.width - gap * (SegmentCount - 1)) / SegmentCount;
+            float speed01 = Mathf.Clamp01(_speed / _cap);
+            int lit = Mathf.CeilToInt(speed01 * SegmentCount);
+            float centerY = r.center.y + 2f;
+
+            p.strokeColor = new Color(0.30f, 0.48f, 0.55f, 0.45f);
+            p.lineWidth = 1.5f;
+            p.BeginPath();
+            p.MoveTo(new Vector2(r.xMin, centerY));
+            p.LineTo(new Vector2(r.xMax, centerY));
+            p.Stroke();
+
+            for (int i = 0; i < SegmentCount; i++)
+            {
+                float t = (i + 1f) / SegmentCount;
+                Color active = t > 0.82f ? Styles.Warn
+                    : _skiing ? Styles.Accent
+                    : _vehicle ? Styles.Warn
+                    : Styles.Text;
+                Color color = i < lit
+                    ? active
+                    : new Color(0.28f, 0.42f, 0.48f, 0.58f);
+                float x = r.x + i * (segmentWidth + gap);
+                float h = i < lit ? 13f : 7f;
+                FillRect(p, new Rect(x, centerY - h * 0.5f, segmentWidth, h), color);
+            }
+
+            float needleX = Mathf.Lerp(r.x + 2f, r.xMax - 2f, speed01);
+            float lean = Mathf.Clamp(_acceleration * 0.15f, -4f, 4f);
+            Color needle = _skiing ? Color.white : Styles.Text;
+            float tipY = r.yMin + 2f;
+            float baseY = r.yMax - 2f;
+
+            p.fillColor = new Color(0f, 0f, 0f, 0.9f);
+            p.BeginPath();
+            p.MoveTo(new Vector2(needleX - 5f, baseY));
+            p.LineTo(new Vector2(needleX + 5f, baseY));
+            p.LineTo(new Vector2(needleX + lean, tipY));
+            p.ClosePath();
+            p.Fill();
+
+            p.fillColor = needle;
+            p.BeginPath();
+            p.MoveTo(new Vector2(needleX - 3f, baseY - 1f));
+            p.LineTo(new Vector2(needleX + 3f, baseY - 1f));
+            p.LineTo(new Vector2(needleX + lean, tipY + 3f));
+            p.ClosePath();
+            p.Fill();
+        }
+
+        static void FillRect(Painter2D p, Rect r, Color color)
+        {
+            p.fillColor = color;
+            p.BeginPath();
+            p.MoveTo(new Vector2(r.xMin, r.yMin));
+            p.LineTo(new Vector2(r.xMax, r.yMin));
+            p.LineTo(new Vector2(r.xMax, r.yMax));
+            p.LineTo(new Vector2(r.xMin, r.yMax));
+            p.ClosePath();
+            p.Fill();
+        }
+    }
+
+    /// <summary>
+    /// Adaptive vector reticle. Weapon families get distinct silhouettes, live spread is
+    /// represented spatially, and every stroke carries a dark contrast halo.
     /// </summary>
     public class ReticleElement : VisualElement
     {
@@ -2695,21 +2789,27 @@ namespace Tarsiege
         float _lockProgress;
         float _spinup;
         float _hitTime = -999f;
-        bool _hitLethal;
 
-        public ReticleElement()
+        float _recovery = 1f;
+        bool _validEnemy;
+bool _hitLethal;
+        bool _artBacked;
+        HudArtRole _artRole = HudArtRole.None;
+
+public ReticleElement()
         {
             pickingMode = PickingMode.Ignore;
             style.position = Position.Absolute;
-            style.width = 200f;
-            style.height = 200f;
+            style.width = 112f;
+            style.height = 112f;
             style.left = Length.Percent(50);
             style.top = Length.Percent(50);
             style.translate = new Translate(Length.Percent(-50), Length.Percent(-50));
+            _artBacked = false;
             generateVisualContent += OnGenerateVisualContent;
         }
 
-        public void SetState(string id, float spreadPx, float lockProgress, float spinup)
+public void SetState(string id, float spreadPx, float lockProgress, float spinup)
         {
             bool dirty = id != _id
                 || Mathf.Abs(spreadPx - _spreadPx) > 0.1f
@@ -2719,8 +2819,19 @@ namespace Tarsiege
             _spreadPx = spreadPx;
             _lockProgress = lockProgress;
             _spinup = spinup;
+            _artBacked = false;
             if (dirty) MarkDirtyRepaint();
         }
+
+public void SetCombatState(float recovery01, bool validEnemy)
+        {
+            float next = Mathf.Clamp01(recovery01);
+            if (Mathf.Abs(next - _recovery) < 0.003f && validEnemy == _validEnemy) return;
+            _recovery = next;
+            _validEnemy = validEnemy;
+            MarkDirtyRepaint();
+        }
+
 
         /// <summary>Flash the hit-marker X (red when the hit was lethal).</summary>
         public void FlashHit(bool lethal)
@@ -2736,80 +2847,60 @@ namespace Tarsiege
             if (now - _hitTime < HitFlashSeconds) MarkDirtyRepaint();
         }
 
-        void OnGenerateVisualContent(MeshGenerationContext ctx)
+void OnGenerateVisualContent(MeshGenerationContext ctx)
         {
-            var p = ctx.painter2D;
+            Painter2D p = ctx.painter2D;
             Vector2 c = contentRect.center;
+            float spread = _id == "chain" || _id == "default"
+                ? Mathf.Clamp(_spreadPx * 0.35f, 0f, 15f) : 0f;
+            float radius = 22f + spread;
 
-            switch (_id)
+            // Four equal arcs form one stable ballistics ring. Recovery lights them
+            // clockwise; fixed-accuracy weapons keep the radius fixed.
+            for (int i = 0; i < 4; i++)
             {
-                case "disc":
-                    p.BeginPath();
-                    p.Arc(c, 13f, 0f, 360f);
-                    StrokeOutlined(p, Styles.Accent, 2f);
-                    Dot(p, c, 2f, Styles.Accent);
-                    break;
+                float start = -78f + i * 90f;
+                float end = start + 66f;
+                p.BeginPath();
+                p.Arc(c, radius, start, end);
+                StrokeOutlined(p, new Color(
+                    Hud2026Layout.Cyan.r, Hud2026Layout.Cyan.g,
+                    Hud2026Layout.Cyan.b, 0.25f), 1.5f);
 
-                case "chain":
+                float segmentStart = i * 0.25f;
+                float localFill = Mathf.Clamp01((_recovery - segmentStart) * 4f);
+                if (localFill > 0.001f)
                 {
-                    float r = 7f + _spreadPx;
-                    Color col = Color.Lerp(Styles.Text, Styles.Accent, Mathf.Clamp01(_spinup));
                     p.BeginPath();
-                    Tick(p, c, new Vector2(0f, -1f), r, 9f);
-                    Tick(p, c, new Vector2(0f, 1f), r, 9f);
-                    Tick(p, c, new Vector2(-1f, 0f), r, 9f);
-                    Tick(p, c, new Vector2(1f, 0f), r, 9f);
-                    StrokeOutlined(p, col, 2f);
-                    Dot(p, c, 1.5f, col);
-                    break;
+                    p.Arc(c, radius, start, Mathf.Lerp(start, end, localFill));
+                    StrokeOutlined(p, Hud2026Layout.Cyan, 2f);
                 }
 
-                case "sniper":
-                    p.BeginPath();
-                    CrossPaths(p, c, 3f, 12f);
-                    StrokeOutlined(p, Styles.Accent, 1f);
-                    Dot(p, c, 1f, Styles.Accent);
-                    break;
-
-                case "missile":
-                {
-                    bool locked = _lockProgress >= 0.999f;
-                    Color col = locked ? Styles.Danger : Styles.Accent;
-                    DiamondPath(p, c, 16f);
-                    StrokeOutlined(p, col, 2f);
-                    float fillR = 16f * Mathf.Clamp01(_lockProgress);
-                    if (fillR > 0.5f)
-                    {
-                        DiamondPath(p, c, fillR);
-                        p.fillColor = new Color(col.r, col.g, col.b, locked ? 0.85f : 0.55f);
-                        p.Fill();
-                    }
-                    break;
-                }
-
-                default: // "beam" and any unknown id: small cross.
-                    p.BeginPath();
-                    CrossPaths(p, c, 4f, 7f);
-                    StrokeOutlined(p, Styles.Text, 2f);
-                    break;
+                float mid = (start + end) * 0.5f * Mathf.Deg2Rad;
+                Vector2 inward = new Vector2(Mathf.Cos(mid), Mathf.Sin(mid));
+                p.BeginPath();
+                Tick(p, c, inward, radius - 5f, 4f);
+                StrokeOutlined(p, Hud2026Layout.Ice, 1.2f);
             }
 
-            // Hit-marker X flash on top of any reticle.
+            Dot(p, c, 1.7f,
+                _validEnemy ? Hud2026Layout.Amber : Hud2026Layout.Ice);
+
             float age = Time.time - _hitTime;
             if (age >= 0f && age < HitFlashSeconds)
             {
                 float t = age / HitFlashSeconds;
-                Color col = _hitLethal ? Styles.Danger : Color.white;
+                Color col = _hitLethal ? Hud2026Layout.Amber : Hud2026Layout.Ice;
                 col.a = 1f - t;
-                float gap = 8f + 6f * t;
-                float len = _hitLethal ? 11f : 8f;
+                float gap = Mathf.Lerp(12f, 6f, t);
+                float len = _hitLethal ? 10f : 8f;
                 const float d = 0.7071f;
                 p.BeginPath();
                 Tick(p, c, new Vector2(-d, -d), gap, len);
                 Tick(p, c, new Vector2(d, -d), gap, len);
                 Tick(p, c, new Vector2(-d, d), gap, len);
                 Tick(p, c, new Vector2(d, d), gap, len);
-                StrokeOutlined(p, col, 2f);
+                StrokeOutlined(p, col, 2.2f);
             }
         }
 

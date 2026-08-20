@@ -119,7 +119,7 @@ namespace Tarsiege
         PickMode _pickMode;
         Tab _tab = Tab.Pose;
         int _stepIndex = 1;
-        bool _visible = true;
+        bool _visible;
         bool _handsPreviewVisible = true;
         bool _dirty;
         bool _liveCheck = true;

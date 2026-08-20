@@ -17,10 +17,10 @@ namespace Tarsiege
             public Color color;
         }
 
-        public const float Width = 480f;
-        public const float Height = 34f;
+        public const float Width = 520f;
+        public const float Height = 42f;
         const float HalfRangeDeg = 60f;
-        const float EdgePad = 10f;
+        const float EdgePad = 14f;
 
         float _yaw = float.MinValue;
         readonly List<Pip> _pips = new List<Pip>(8);
@@ -36,7 +36,7 @@ namespace Tarsiege
             style.height = Height;
             for (int i = 0; i < 4; i++)
             {
-                var l = Styles.HudText(cardinalNames[i], 12, Styles.Text, true);
+                var l = Styles.HudText(cardinalNames[i], 14, Styles.Text, true);
                 l.style.position = Position.Absolute;
                 l.style.top = 0f;
                 l.style.translate = new Translate(Length.Percent(-50), 0f);
@@ -83,7 +83,7 @@ namespace Tarsiege
         {
             var p = ctx.painter2D;
             float w = contentRect.width > 1f ? contentRect.width : Width;
-            const float baseY = 26f;
+            const float baseY = 33f;
 
             // Baseline.
             p.strokeColor = Styles.OutlineDim;
@@ -106,7 +106,7 @@ namespace Tarsiege
                 p.strokeColor = col;
                 p.lineWidth = major ? 2f : 1f;
                 p.BeginPath();
-                p.MoveTo(new Vector2(x, major ? 15f : 20f));
+                p.MoveTo(new Vector2(x, major ? 19f : 25f));
                 p.LineTo(new Vector2(x, baseY));
                 p.Stroke();
             }
@@ -128,7 +128,7 @@ namespace Tarsiege
                 float x = Mathf.Clamp(BearingToX(delta, w), EdgePad, w - EdgePad);
                 Color col = _pips[i].color;
                 if (!inRange) col.a *= 0.45f;
-                const float r = 4f;
+                const float r = 5f;
                 float y = baseY + 4f;
                 p.fillColor = col;
                 p.BeginPath();

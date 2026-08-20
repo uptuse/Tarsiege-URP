@@ -94,6 +94,10 @@ namespace Tarsiege
 
             var camGo = new GameObject("__BaseReel_Cam");
             _cam = camGo.AddComponent<Camera>();
+            // This camera is rendered explicitly into _rt below. Leaving it enabled
+            // also submits it to the Game view at depth 100, where its default origin
+            // can overwrite the player's view with an apparent below-terrain frame.
+            _cam.enabled = false;
             _cam.depth = 100f;
             _cam.fieldOfView = 68f;
             _cam.nearClipPlane = 0.1f;
