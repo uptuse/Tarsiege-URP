@@ -1,4 +1,8 @@
-<!-- Proposed decision aid, 2026-08-19. Not authority; delete after the WIP lands or is shelved. -->
+<!-- Proposed decision aid, 2026-08-19. Not authority; delete after the WIP lands or is shelved.
+     2026-08-20: superseded in part by WIP_LANDING_PREGATE_FINDINGS.md — wave 2's premise was
+     wrong (the tune shipped 2026-08-05 in 69da0065; the dirty PlayerMotor diff is ski-glue
+     thrust), wave 3's file list is corrected there, and two horizon-set defects block wave 4's
+     scene leg. Read that file first. -->
 # The 52 dirty script files — what they are and how to land them
 
 Written so the land-or-shelve call takes minutes. Until this tree is clean,
