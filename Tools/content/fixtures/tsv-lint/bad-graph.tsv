@@ -5,3 +5,4 @@ NeedsGhost	step	0	Ghost		 	after-edge to nowhere
 NotInCsTable	step	0			 	planted: no PipelineSteps.Table entry
 broken	chain	0				oops: members shifted into notes by an extra tab
 TabCountBug	step	0	GoodStep	Assets/Scripts/Editor/Build/GrassForge.cs
+ShadowChain	chain	0			GoodStep	planted: shadows a PipelineSteps.Table step

@@ -64,10 +64,10 @@ hook; if you did not see it, that hook did not fire — read `docs/POSTURE.md` y
 **Map.** `Editor/Build/Pipeline.cs` — batch entry points (`unity-batch.sh` dispatches here, so a
 step without one is not batch-runnable). `Editor/Build/PipelineSteps.cs` `Table` — the **dispatch
 table `forge.sh` and MCP actually go through**, and a superset (a few steps exist only there). A
-new step needs a row in both plus `Tools/forge-graph.tsv`. ⚠ Drift is only *partly* gated:
-`ValidateStepTable` catches Pipeline→Table (live editor only, no test twin) and `tsv_lint.py`
-catches graph→Table — **nothing catches Table→graph**, so a step missing its TSV row goes green
-and fails at invocation. `Runtime/Core/TarsiegePaths.cs` — every Resources path constant.
+new step needs a row in both plus `Tools/forge-graph.tsv`. ⚠ Drift gating:
+`ValidateStepTable` catches Pipeline→Table (live editor only, no test twin); `tsv_lint.py` catches
+Table↔graph **both directions** (since 2026-08-20; before that Table→graph went green and failed
+at invocation — ForgeReliquary was the live instance). `Runtime/Core/TarsiegePaths.cs` — every Resources path constant.
 
 ## How work runs here
 **Editor lease (single writer — never skip).** Only one agent may drive a Unity editor at a time;

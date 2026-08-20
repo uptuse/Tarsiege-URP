@@ -7,8 +7,8 @@ generator, re-run it, never hand-edit outputs.
   only. Live editor / chains: `PipelineSteps.RunOne/RunSteps/VerifyBundle` (this
   dir). New step = add the method to Pipeline AND a row to `PipelineSteps.Table`
   AND a row in `Tools/forge-graph.tsv` (`ValidateStepTable` fails closed on drift, with a
-  `ValidationExclusions` set for deliberate non-steps; `tsv_lint.py` cross-checks the graph against
-  the table so a graph-only step can no longer cost a full boot to discover). `Table` is the
+  `ValidationExclusions` set for deliberate non-steps; `tsv_lint.py` cross-checks Table↔graph in
+  BOTH directions so a missing row on either side can no longer cost a boot to discover). `Table` is the
   superset — a few steps (`ForgeGeneratedWeapons`, `ForgeIcons`, the `Audit*` pair) exist only there
   and are reachable from `forge.sh`/MCP but not `unity-batch.sh`.
 - **GUID stability is sacred**: create assets via `Forge.CreateAsset<T>`

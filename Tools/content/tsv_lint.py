@@ -7,7 +7,8 @@ the tables that gates and runners consume. Covers:
   Tools/boundary/a2/content-manifest.tsv   4 cols, kind↔block match, source exists
   Tools/boundary/a2/network-prefabs.tsv    10 cols, 7000-block, no empty policy cell
   Tools/testledger/expected-failures.tsv   5 cols, mode enum, ISO expiry
-  Tools/forge-graph.tsv                    7 cols, kinds, chain members defined
+  Tools/forge-graph.tsv                    7 cols, kinds, chain members defined,
+                                           Table<->graph drift in BOTH directions
 
 Joint stable-id uniqueness across the two a2 tables (A2-004's cheap mirror —
 the real gate remains check-simulation-boundary.sh).
@@ -119,14 +120,16 @@ def lint_expected_failures(path, findings, _ids, _root):
             findings.append("%s:%d: expiry %r not ISO YYYY-MM-DD" % (path, n, expiry))
 
 
-def pipeline_step_table(root):
+def pipeline_step_table(root, cs_path=None):
     """Step names registered in PipelineSteps.Table (the C# dispatch table).
 
     Returns None when the file can't be read — callers treat that as
-    "cannot cross-check" rather than "no steps exist".
+    "cannot cross-check" rather than "no steps exist". cs_path overrides the
+    real file so the self-test can plant a fixture table.
     """
-    cs_path = os.path.join(root, "Assets", "Scripts", "Editor", "Build",
-                           "PipelineSteps.cs")
+    if cs_path is None:
+        cs_path = os.path.join(root, "Assets", "Scripts", "Editor", "Build",
+                               "PipelineSteps.cs")
     try:
         with open(cs_path, encoding="utf-8") as fh:
             text = fh.read()
@@ -140,7 +143,7 @@ def pipeline_step_table(root):
     return set(re.findall(r'\{\s*"(\w+)"\s*,', region))
 
 
-def lint_forge_graph(path, findings, _ids, root):
+def lint_forge_graph(path, findings, _ids, root, cs_path=None):
     steps, chains = set(), {}
     parsed = []
     for n, cols in rows_of(path):
@@ -185,12 +188,32 @@ def lint_forge_graph(path, findings, _ids, root):
                                 % (path, cname, m))
     # Cross-file drift: a graph step with no PipelineSteps.Table entry costs a
     # whole Unity boot before RunSteps reports "Unknown step".
-    table = pipeline_step_table(root)
-    if table:
+    table = pipeline_step_table(root, cs_path)
+    # Fail CLOSED on a missing or unparseable table: a silent skip here is how
+    # the whole cross-check evaporates green (renamed file, moved parser anchor).
+    if table is None:
+        findings.append("%s: PipelineSteps.cs unreadable — Table<->graph "
+                        "cross-check COULD NOT RUN (drift, not clean)" % path)
+    elif not table:
+        findings.append("%s: parsed ZERO steps from PipelineSteps.Table — parser "
+                        "anchor moved; cross-check is vacuous" % path)
+    else:
         for name in sorted(steps - table):
             findings.append("%s: step %r has no PipelineSteps.Table entry "
                             "(forge.sh would plan it, RunSteps would refuse it)"
                             % (path, name))
+        # The reverse direction went ungated until 2026-08-20, when ForgeReliquary
+        # sat in the Table with no graph row: forge.sh answered "unknown step"
+        # while scene-inventory.tsv told operators to run it (graph row 41's note
+        # records the incident).
+        for name in sorted(table - steps - set(chains)):
+            findings.append("%s: PipelineSteps.Table step %r has no forge-graph "
+                            "row (forge.sh answers 'unknown step' at invocation)"
+                            % (path, name))
+        for name in sorted(table & set(chains)):
+            findings.append("%s: %r is a PipelineSteps.Table step but a graph "
+                            "CHAIN — forge.sh expands the chain and the Table "
+                            "entry is unreachable" % (path, name))
 
 
 TARGETS = [
@@ -220,14 +243,31 @@ def self_test():
     ids = {}
     lint_content_manifest(os.path.join(fixture_root, "bad-manifest.tsv"),
                           findings, ids, fixture_root)
-    # Cross-check against the REAL PipelineSteps.cs: fixture steps are absent
-    # from it by construction, so the drift rule must fire on them.
+    # Cross-check against a FIXTURE PipelineSteps table (fixture-pipeline-steps.cs)
+    # so both drift directions are planted: NotInCsTable is absent from the fixture
+    # table (graph→Table fires), OnlyInCsTable is absent from bad-graph.tsv
+    # (Table→graph fires), and ShadowChain is a chain there (shadow rule fires).
     lint_forge_graph(os.path.join(fixture_root, "bad-graph.tsv"),
-                     findings, ids, ROOT)
+                     findings, ids, ROOT,
+                     cs_path=os.path.join(fixture_root,
+                                          "fixture-pipeline-steps.cs"))
+    # Fail-closed plants: an unreadable table and a zero-entry table must each
+    # surface as findings, never as a silent skip of the cross-check.
+    lint_forge_graph(os.path.join(fixture_root, "bad-graph.tsv"),
+                     findings, ids, ROOT,
+                     cs_path=os.path.join(fixture_root, "no-such-table.cs"))
+    lint_forge_graph(os.path.join(fixture_root, "bad-graph.tsv"),
+                     findings, ids, ROOT,
+                     cs_path=os.path.join(fixture_root,
+                                          "fixture-pipeline-steps-empty.cs"))
     expected_substrings = [
         "duplicate stable_id", "outside Weapon block", "source path missing",
         "chain 'broken' has no members", "unknown step 'Ghost'",
         "step 'NotInCsTable' has no PipelineSteps.Table entry",
+        "Table step 'OnlyInCsTable' has no forge-graph row",
+        "'ShadowChain' is a PipelineSteps.Table step but a graph CHAIN",
+        "cross-check COULD NOT RUN",
+        "parsed ZERO steps",
         # A short row must be reported, not silently padded. The live ForgeGrass row
         # sat at 5 columns for as long as this lint claimed to enforce 7, because the
         # check padded first and compared never.
