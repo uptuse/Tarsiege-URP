@@ -36,6 +36,17 @@ namespace Tarsiege
         /// </summary>
         Health _liveVehicleHealth;
 
+        /// <summary>
+        /// F0051: what the tracked vehicle actually IS, captured from VehicleRoot.def
+        /// when tracking starts. The respawn timer replaces like with like — a station
+        /// that adopted a scene-baked Havoc respawns a Havoc, not defaultVehicleId.
+        /// Null (unadopted/no VehicleRoot) falls back to defaultVehicleId as before.
+        /// </summary>
+        VehicleDefinition _liveVehicleDef;
+
+        /// <summary>The definition the armed timer will respawn (latched at death).</summary>
+        VehicleDefinition _respawnDef;
+
         int _respawnTicksLeft = -1; // -1 idle; >0 counting down to a respawn
 
         public bool IsPoweredNow => _powered == null || _powered.IsPowered;
@@ -71,10 +82,24 @@ namespace Tarsiege
             {
                 var h = root.GetComponent<Health>();
                 if (h == null || !h.IsAlive || h.team != team) continue;
+                if (ClaimedByAnotherStation(root.gameObject)) continue;
                 float sqr = (root.transform.position - transform.position).sqrMagnitude;
                 if (sqr < bestSqr) { bestSqr = sqr; best = root; }
             }
             if (best != null) TrackLiveVehicle(best.gameObject);
+        }
+
+        /// <summary>
+        /// F0051 (the "adopts only one" half): two stations parked near the same vehicle
+        /// used to BOTH adopt it and both arm respawn timers — duplicate spawns on one
+        /// death. First claim wins; Start-order adoption sees earlier claims because
+        /// TrackLiveVehicle sets _liveVehicle synchronously.
+        /// </summary>
+        bool ClaimedByAnotherStation(GameObject vehicle)
+        {
+            foreach (var station in FindObjectsByType<VehicleStation>())
+                if (station != this && station._liveVehicle == vehicle) return true;
+            return false;
         }
 
         /// <summary>
@@ -96,6 +121,8 @@ namespace Tarsiege
 
             _liveVehicle = vehicle;
             _liveVehicleHealth = vehicle != null ? vehicle.GetComponent<Health>() : null;
+            var root = vehicle != null ? vehicle.GetComponent<VehicleRoot>() : null;
+            _liveVehicleDef = root != null ? root.def : null;
 
             if (_liveVehicleHealth != null)
                 _liveVehicleHealth.DespawnExecuted += OnLiveVehicleDespawned;
@@ -112,7 +139,12 @@ namespace Tarsiege
             _liveVehicle = null;
             _liveVehicleHealth = null;
 
-            if (!string.IsNullOrEmpty(defaultVehicleId))
+            // F0051: latch WHAT died so the timer replaces like with like; a vehicle
+            // with no def falls back to defaultVehicleId (the pre-fix behaviour).
+            _respawnDef = _liveVehicleDef;
+            _liveVehicleDef = null;
+
+            if (_respawnDef != null || !string.IsNullOrEmpty(defaultVehicleId))
                 _respawnTicksLeft = Mathf.Max(1, Mathf.RoundToInt(respawnSeconds * TickRate));
         }
 
@@ -130,8 +162,10 @@ namespace Tarsiege
 
             // Respawn fires only while the station is powered + functional; an unusable
             // station re-queues a short retry until it is repaired.
-            if (Usable) SpawnVehicle(defaultVehicleId);
-            else _respawnTicksLeft = Mathf.RoundToInt(TickRate); // retry in ~1 s
+            if (!Usable) { _respawnTicksLeft = Mathf.RoundToInt(TickRate); return; } // retry in ~1 s
+            if (_respawnDef != null) SpawnVehicle(_respawnDef);
+            else SpawnVehicle(defaultVehicleId);
+            _respawnDef = null;
         }
 
         // ---- IInteractable ----
@@ -164,6 +198,7 @@ namespace Tarsiege
         {
             TrackLiveVehicle(null);
             _respawnTicksLeft = -1;
+            _respawnDef = null;
             // The reset restores scene vehicles before stations are told to forget, so
             // re-adopting here keeps the respawn watch alive across match restarts.
             AdoptNearestSceneVehicle();

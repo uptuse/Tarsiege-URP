@@ -37,16 +37,29 @@ def read_rows():
     if not os.path.exists(path):
         return []
     with open(path, newline="") as f:
-        return list(csv.DictReader(f, delimiter="\t"))
+        rows = list(csv.DictReader(f, delimiter="\t", restval=""))
+    # A legacy row with stray extra tabs lands its overflow under the None
+    # key, which DictWriter refuses mid-rewrite — and a crash there once
+    # truncated the ledger. Fold overflow into the last column instead.
+    for r in rows:
+        extra = r.pop(None, None)
+        if extra:
+            r["resolution"] = " ".join(
+                [r.get("resolution", "")] + [x for x in extra if x]).strip()
+    return rows
 
 
 def write_rows(rows):
+    # Write-to-temp + atomic rename: a failure mid-write must never be able
+    # to leave a half-written ledger behind (it did once — 22 rows lost).
     path = ledger_path()
-    with open(path, "w", newline="") as f:
+    tmp = path + ".tmp"
+    with open(tmp, "w", newline="") as f:
         w = csv.DictWriter(f, COLUMNS, delimiter="\t", lineterminator="\n")
         w.writeheader()
         for r in rows:
             w.writerow(r)
+    os.replace(tmp, path)
 
 
 def out(verdict, **extra):

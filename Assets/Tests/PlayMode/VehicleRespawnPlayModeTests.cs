@@ -206,6 +206,57 @@ namespace Tarsiege.Tests
                 "an Alpha station must not have been watching a Beta vehicle");
         }
 
+        [UnityTest]
+        public IEnumerator StationRespawnsTheAdoptedTypeNotItsDefault()
+        {
+            // Playtest F0051: a station that adopted a scene-baked Havoc used to respawn
+            // its defaultVehicleId (Shrike) — the pad silently swapped vehicle types on
+            // the first death. The respawn must replace like with like.
+            var havoc = Resources.Load<VehicleDefinition>(TarsiegePaths.VehicleDir + "Havoc");
+            Assert.That(havoc, Is.Not.Null, "fixture needs the real Havoc definition");
+
+            GameObject vehicle = MakeSceneVehicle(Pad + new Vector3(10f, 0f, 0f), Team.Alpha, havoc);
+            MakeStation(Pad, Team.Alpha, "Shrike", 0.2f);
+
+            yield return null; // Start() runs: the station adopts the parked Havoc
+            Kill(vehicle.GetComponent<Health>());
+            yield return null;
+
+            for (int i = 0; i < 120 && OwnVehicleCount() == 0; i++)
+                yield return new WaitForFixedUpdate();
+
+            VehicleRoot spawned = null;
+            foreach (VehicleRoot root in Object.FindObjectsByType<VehicleRoot>())
+                if (root != null && !_baseline.Contains(root.gameObject)) spawned = root;
+
+            Assert.That(spawned, Is.Not.Null, "the station should have respawned something");
+            Assert.That(spawned.def, Is.EqualTo(havoc),
+                "the respawn must be the adopted vehicle's type, not defaultVehicleId");
+        }
+
+        [UnityTest]
+        public IEnumerator TwoStationsNeverAdoptTheSameVehicle()
+        {
+            // Playtest F0051 (the other half): two stations parked near one vehicle both
+            // adopted it and both armed respawn timers — one death produced two vehicles.
+            GameObject vehicle = MakeSceneVehicle(Pad + new Vector3(10f, 0f, 0f), Team.Alpha);
+            MakeStation(Pad, Team.Alpha, "Shrike", 0.2f);
+            MakeStation(Pad + new Vector3(20f, 0f, 0f), Team.Alpha, "Shrike", 0.2f);
+
+            yield return null; // both Start() adoptions run; first claim must win
+            Kill(vehicle.GetComponent<Health>());
+            yield return null;
+
+            for (int i = 0; i < 120 && OwnVehicleCount() == 0; i++)
+                yield return new WaitForFixedUpdate();
+            // Give a hypothetical second timer time to double-spawn before counting.
+            for (int i = 0; i < 30; i++)
+                yield return new WaitForFixedUpdate();
+
+            Assert.That(OwnVehicleCount(), Is.EqualTo(1),
+                "one dead vehicle must produce exactly one respawn, not one per station");
+        }
+
         // --------------------------------------------------------------- world reset
 
         [UnityTest]
