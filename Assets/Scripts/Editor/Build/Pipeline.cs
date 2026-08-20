@@ -104,7 +104,14 @@ namespace Tarsiege.EditorBuild
 
         /// <summary>Site C base complex (ForgeComplex_C): shells, decks and the eight-primitive ski circuit. Emits a PREFAB; ForgeScene places it.</summary>
         public static void ForgeBaseComplex() => Guard(BaseComplexForge.Run);
+
+        /// <summary>Fable 5 / The Reliquary: one huge objective-centred interior movement landscape.</summary>
+        public static void ForgeReliquary() => Guard(ReliquaryBaseForge.Run);
         public static void ForgeCliffs() => Guard(CliffForge.Run);
+
+        /// <summary>Horizon backdrop bands. Emits MESHES; ForgeScene places them.</summary>
+        public static void ForgeMountainRing() => Guard(MountainRingForge.Run);
+
         public static void ForgeAesthetics() => Guard(AestheticForge.Run);
         public static void ForgeScene() => Guard(SceneForge.Run);
 

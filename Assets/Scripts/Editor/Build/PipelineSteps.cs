@@ -82,7 +82,12 @@ namespace Tarsiege.EditorBuild
             // Site C complex. Emits a PREFAB only; ForgeScene places it, so this must
             // precede ForgeScene rather than chain from it.
             { "ForgeBaseComplex", BaseComplexForge.Run },
+            // Fable 5 / The Reliquary. Also prefab-first: SceneForge owns world placement.
+            { "ForgeReliquary", ReliquaryBaseForge.Run },
             { "ForgeCliffs", CliffForge.Run },
+            // Horizon backdrop. Emits MESHES only; SceneForge.BuildMountainRing places
+            // them, so this must precede ForgeScene rather than chain from it.
+            { "ForgeMountainRing", MountainRingForge.Run },
             { "ForgeAesthetics", AestheticForge.Run },
             { "ForgeScene", SceneForge.Run },
             { "ForgeColliderIdentity", ColliderIdentityForge.Run },
