@@ -1,8 +1,9 @@
 # Posture — what is live right now
 
-Last-Reviewed: 2026-08-17 (**protocol v13 is LIVE; the launch track's content and 64-capacity work
-has landed. Deploy + playtest remain.** Superseded the D-9/v12 posture, which was three protocol
-events stale.)
+Last-Reviewed: 2026-08-19 (**v13 LIVE; playtest defect ledger burned down 35→3 open (all
+feel/balance). Deploy is CREATED but PARKED: VM `tarsiege-live` TERMINATED — restarting it is an
+owner action (agent classifier blocks cloud spend). Matched client zips exist at
+`Artifacts/dist/fb5e172e/`. Fresh zips blocked by 56 dirty `Assets/Scripts` WIP files.**)
 
 Hand-written and deliberately short. This is the ONLY hand-maintained volatile file in the repo:
 it answers what is active, what is forbidden today, and what comes next. It states no background,
