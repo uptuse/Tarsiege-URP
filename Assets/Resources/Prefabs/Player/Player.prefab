@@ -42308,9 +42308,9 @@ MonoBehaviour:
   chasePriority: 25
   toggleBlendSeconds: 0.27
   chaseHeight: 1.85
-  chaseDistance: 2
+  chaseDistance: 4.2
   aimTargetDistance: 60
-  chaseDistanceMin: 1.2
+  chaseDistanceMin: 2.5
   chaseDistanceMax: 9
   chaseZoomStep: 0.6
   firstPersonZoomMax: 25
@@ -42318,10 +42318,10 @@ MonoBehaviour:
   firstPersonZoomStep: 5
   aimZoomFraction: 0.7
   zoomDamping: 10
-  chaseHeightBoost: 0.105
+  chaseHeightBoost: 0.6
   chaseHeightBoostSpeed: 80
   chaseHeightBoostDamping: 4
-  chaseSpeedPullIn: 0.075
+  chaseSpeedPullIn: 0.25
   glueRollMaxDegrees: 12
   glueRollDamping: 8
   thirdPersonBody: {fileID: 812348749456918196}

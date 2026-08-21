@@ -34,7 +34,8 @@ namespace Tarsiege
     ///    EulerF(viewPitch,0,0) x getTransform(), so it swings with mouse Y; the orbit
     ///    pivot carries that pitch and the follow binding is LockToTarget, NOT
     ///    LockToTargetWithWorldUp (which would zero the tilt and ignore pitch outright).
-    ///  - Distance is the engine constant CAM_MAX_DIST 4.0, centred, zero lateral offset.
+    ///  - This project uses its older 4.2 m boom tuning (slightly beyond T1's
+    ///    CAM_MAX_DIST 4.0), centred with zero lateral offset.
     ///  - No view yaw exists. T1's player had viewPitch only — no orbit, no free look.
     ///  - No reticle: fearGuiCrosshair hard-returns on !isFirstPerson. See HudScreen.
     ///  - No zoom: entering 3P clamped FOV to DefaultFov 90, overriding the FOV pref.
@@ -81,16 +82,14 @@ namespace Tarsiege
         [Header("3P chase")]
         [Tooltip("Chase-cam height above the player pivot (local +Y).")]
         public float chaseHeight = 1.85f;
-        [Tooltip("Resting chase distance behind the player. Half of Starsiege: Tribes' " +
-                 "CAM_MAX_DIST 4.0 — a deliberate divergence for a tighter, more " +
-                 "readable model. Still centred with zero lateral offset.")]
-        public float chaseDistance = 2f;
+        [Tooltip("Resting chase distance behind the player.")]
+        public float chaseDistance = 4.2f;
         [Tooltip("Distance ahead at which the aim target sits. The boom looks at this " +
                  "point, so it also sets the range at which a centred reticle converges.")]
         public float aimTargetDistance = 60f;
         // Must sit below chaseDistance: Start() clamps the resting distance into this
         // range, so a floor above it would silently push the camera back out again.
-        public float chaseDistanceMin = 1.2f;
+        public float chaseDistanceMin = 2.5f;
         public float chaseDistanceMax = 9f;
         [Tooltip("Metres of chase distance per scroll notch.")]
         public float chaseZoomStep = 0.6f;
@@ -115,15 +114,18 @@ namespace Tarsiege
         [Tooltip("Exponential damping toward the zoom target (higher = snappier).")]
         public float zoomDamping = 10f;
 
-        [Header("3P speed framing")]
-        [Tooltip("Extra height added at full speed. Restored at 30% of the old high-speed effect.")]
-        public float chaseHeightBoost = 0.105f;
-        [Tooltip("Speed (m/s) at which the full speed-framing pinch is reached.")]
+        [Header("3P speed height")]
+        [Tooltip("Extra height added at full speed so the camera looks down at the model.")]
+        public float chaseHeightBoost = 0.6f;
+        [Tooltip("Speed (m/s) at which the full height boost is reached.")]
         public float chaseHeightBoostSpeed = 80f;
-        [Tooltip("Damping for the speed-based framing pinch (higher = snappier).")]
+        [Tooltip("Damping for the speed-based height boost (higher = snappier).")]
         public float chaseHeightBoostDamping = 4f;
-        [Tooltip("Fraction of the boom pulled in at full speed. Restored at 30% of the old high-speed effect.")]
-        [Range(0f, 0.75f)] public float chaseSpeedPullIn = 0.075f;
+        [Tooltip("Fraction of the boom pulled in at full speed. The height boost alone " +
+                 "grows the 3D camera distance (sqrt(h^2+d^2)) and tilts the view down, " +
+                 "which shrinks the player exactly when the action is fastest; this " +
+                 "shortens the boom on the same curve to hold their on-screen size.")]
+        [Range(0f, 0.75f)] public float chaseSpeedPullIn = 0.25f;
 
         [Tooltip("3P body root. Auto-resolved by name when left empty.")]
         public Transform thirdPersonBody;
@@ -476,8 +478,8 @@ namespace Tarsiege
         void ApplyZoom()
         {
             float k = MathsUtil.ExpDamp(zoomDamping, Time.deltaTime);
-            // Stock 3P holds the boom at the engine constant; opting into zoom lets the
-            // scroll target move it.
+            // Stock 3P holds the boom at the configured legacy distance; opting into
+            // zoom lets the scroll target move it.
             if (IsThirdPerson && !SettingsStore.Current.tpZoom)
                 _chaseDistanceTarget = chaseDistance;
             _chaseDistance = Mathf.Lerp(_chaseDistance, _chaseDistanceTarget, k);
@@ -518,8 +520,8 @@ namespace Tarsiege
                     chaseCam.Lens.FieldOfView = fov;
             }
 
-            // A small high-speed framing pinch is intentional: 30% of the old boost /
-            // pull-in, so speed reads without the camera falling away from the avatar.
+            // One speed curve drives both the height boost and the pull-in, so they
+            // move together instead of fighting each other mid-ski.
             float speed01 = 0f;
             if (_motor != null && chaseHeightBoostSpeed > 0f)
                 speed01 = Mathf.Clamp01(_motor.Speed / chaseHeightBoostSpeed);
