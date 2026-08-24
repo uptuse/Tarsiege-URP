@@ -1,0 +1,3205 @@
+{
+ "JP01": {
+  "name": "KiteQuill",
+  "class": "Light",
+  "blurb": "Kite Quill \u2014 four SF-Fighter blade wings tipped with Sparrow flared nozzles on an R35 channel spine.",
+  "blend": "mockups/JP01_KiteQuill.blend",
+  "renders": {
+   "rear34": "renders/JP01_KiteQuill_rear34.png",
+   "rear": "renders/JP01_KiteQuill_rear.png",
+   "side": "renders/JP01_KiteQuill_side.png",
+   "hero": "renders/JP01_KiteQuill_hero.png",
+   "top": "renders/JP01_KiteQuill_top.png",
+   "sheet": "renders/JP01_KiteQuill_sheet.png"
+  },
+  "parts": [
+   {
+    "part": "R35_p010",
+    "object": "R35_p010_spine channel",
+    "role": "spine channel",
+    "material": "Mechanical",
+    "loc": [
+     0,
+     0.03,
+     0.02
+    ],
+    "uniform_scale": 0.26436,
+    "fit": [
+     "long",
+     0.3
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p041",
+    "object": "Scapula_L",
+    "role": "scapular plate",
+    "material": "Armor",
+    "loc": [
+     0.105,
+     0.0,
+     0.1
+    ],
+    "uniform_scale": 0.16117,
+    "fit": [
+     "long",
+     0.17
+    ],
+    "mirrored": true
+   },
+   {
+    "part": "primitive_cube",
+    "object": "Seam",
+    "role": "energy seam",
+    "material": "Signal",
+    "loc": [
+     0,
+     0.078,
+     0.02
+    ],
+    "size": [
+     0.012,
+     0.006,
+     0.3
+    ]
+   },
+   {
+    "part": "SFF_p010",
+    "object": "Wing_UL",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     -0.1625,
+     0.0675,
+     0.1825
+    ],
+    "uniform_scale": 0.01606,
+    "fit": [
+     "long",
+     0.25
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p017",
+    "object": "Nozzle_UL",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     -0.2399,
+     0.0765,
+     0.2275
+    ],
+    "uniform_scale": 0.21222,
+    "fit": [
+     "mid",
+     0.07129999999999999
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p003",
+    "object": "Socket_UL",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     -0.055,
+     0.055,
+     0.12
+    ],
+    "uniform_scale": 0.03024,
+    "fit": [
+     "long",
+     0.075
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SFF_p010",
+    "object": "Wing_UR",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     0.1625,
+     0.0675,
+     0.1825
+    ],
+    "uniform_scale": 0.01606,
+    "fit": [
+     "long",
+     0.25
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p017",
+    "object": "Nozzle_UR",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     0.2399,
+     0.0765,
+     0.2275
+    ],
+    "uniform_scale": 0.21222,
+    "fit": [
+     "mid",
+     0.07129999999999999
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p003",
+    "object": "Socket_UR",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     0.055,
+     0.055,
+     0.12
+    ],
+    "uniform_scale": 0.03024,
+    "fit": [
+     "long",
+     0.075
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SFF_p010",
+    "object": "Wing_LL",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     -0.1578,
+     0.067,
+     -0.1002
+    ],
+    "uniform_scale": 0.01478,
+    "fit": [
+     "long",
+     0.23
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p017",
+    "object": "Nozzle_LL",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     -0.2293,
+     0.0753,
+     -0.1351
+    ],
+    "uniform_scale": 0.21222,
+    "fit": [
+     "mid",
+     0.07129999999999999
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p003",
+    "object": "Socket_LL",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     -0.055,
+     0.055,
+     -0.05
+    ],
+    "uniform_scale": 0.03024,
+    "fit": [
+     "long",
+     0.075
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SFF_p010",
+    "object": "Wing_LR",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     0.1578,
+     0.067,
+     -0.1002
+    ],
+    "uniform_scale": 0.01478,
+    "fit": [
+     "long",
+     0.23
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p017",
+    "object": "Nozzle_LR",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     0.2293,
+     0.0753,
+     -0.1351
+    ],
+    "uniform_scale": 0.21222,
+    "fit": [
+     "mid",
+     0.07129999999999999
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p003",
+    "object": "Socket_LR",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     0.055,
+     0.055,
+     -0.05
+    ],
+    "uniform_scale": 0.03024,
+    "fit": [
+     "long",
+     0.075
+    ],
+    "mirrored": false
+   }
+  ],
+  "emitters": [
+   {
+    "name": "JetEmitter_UL",
+    "pos": [
+     -0.2706,
+     0.216,
+     0.1787
+    ],
+    "dir": [
+     -0.2033,
+     0.9241,
+     -0.3235
+    ],
+    "nozzle_radius": 0.031
+   },
+   {
+    "name": "JetEmitter_UR",
+    "pos": [
+     0.2706,
+     0.216,
+     0.1787
+    ],
+    "dir": [
+     0.2033,
+     0.9241,
+     -0.3235
+    ],
+    "nozzle_radius": 0.031
+   },
+   {
+    "name": "JetEmitter_LL",
+    "pos": [
+     -0.26,
+     0.2148,
+     -0.1839
+    ],
+    "dir": [
+     -0.2033,
+     0.9241,
+     -0.3235
+    ],
+    "nozzle_radius": 0.031
+   },
+   {
+    "name": "JetEmitter_LR",
+    "pos": [
+     0.26,
+     0.2148,
+     -0.1839
+    ],
+    "dir": [
+     0.2033,
+     0.9241,
+     -0.3235
+    ],
+    "nozzle_radius": 0.031
+   }
+  ],
+  "envelope": {
+   "width": 0.612,
+   "depth": 0.249,
+   "height": 0.504,
+   "min": [
+    -0.306,
+    0.174,
+    1.131
+   ],
+   "max": [
+    0.306,
+    0.424,
+    1.635
+   ]
+  },
+  "triangles": 5084
+ },
+ "JP02": {
+  "name": "KiteNeedle",
+  "class": "Light",
+  "blurb": "Kite Needle \u2014 four SF-Fighter engine nacelles as blade turbines on Sparrow needle spars; R35 bell pistons as nozzles.",
+  "blend": "mockups/JP02_KiteNeedle.blend",
+  "renders": {
+   "rear34": "renders/JP02_KiteNeedle_rear34.png",
+   "rear": "renders/JP02_KiteNeedle_rear.png",
+   "side": "renders/JP02_KiteNeedle_side.png",
+   "hero": "renders/JP02_KiteNeedle_hero.png",
+   "top": "renders/JP02_KiteNeedle_top.png",
+   "sheet": "renders/JP02_KiteNeedle_sheet.png"
+  },
+  "parts": [
+   {
+    "part": "R35_p009",
+    "object": "R35_p009_back plate (R35 hatch)",
+    "role": "back plate (R35 hatch)",
+    "material": "Armor",
+    "loc": [
+     0,
+     0.02,
+     0.03
+    ],
+    "uniform_scale": 0.08591,
+    "fit": [
+     "long",
+     0.26
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "primitive_cube",
+    "object": "Seam",
+    "role": "energy seam",
+    "material": "Signal",
+    "loc": [
+     0,
+     0.05,
+     0.03
+    ],
+    "size": [
+     0.01,
+     0.006,
+     0.22
+    ]
+   },
+   {
+    "part": "SPW_p015",
+    "object": "Wing_UL",
+    "role": "wing",
+    "material": "Actuator",
+    "loc": [
+     -0.1426,
+     0.0608,
+     0.1441
+    ],
+    "uniform_scale": 0.05891,
+    "fit": [
+     "long",
+     0.18
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p045",
+    "object": "Socket_UL",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     -0.06,
+     0.05,
+     0.11
+    ],
+    "uniform_scale": 0.08221,
+    "fit": [
+     "long",
+     0.07
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SFF_p005",
+    "object": "Pod_UL",
+    "role": "turbine pod (SFF nacelle)",
+    "material": "Armor",
+    "loc": [
+     -0.2286,
+     0.0904,
+     0.1726
+    ],
+    "uniform_scale": 0.03518,
+    "fit": [
+     "long",
+     0.24
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p041",
+    "object": "Bell_UL",
+    "role": "nozzle bell",
+    "material": "Mechanical",
+    "loc": [
+     -0.249,
+     0.2037,
+     0.1386
+    ],
+    "uniform_scale": 0.59122,
+    "fit": [
+     "mid",
+     0.06820000000000001
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p015",
+    "object": "Wing_UR",
+    "role": "wing",
+    "material": "Actuator",
+    "loc": [
+     0.1426,
+     0.0608,
+     0.1441
+    ],
+    "uniform_scale": 0.05891,
+    "fit": [
+     "long",
+     0.18
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p045",
+    "object": "Socket_UR",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     0.06,
+     0.05,
+     0.11
+    ],
+    "uniform_scale": 0.08221,
+    "fit": [
+     "long",
+     0.07
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SFF_p005",
+    "object": "Pod_UR",
+    "role": "turbine pod (SFF nacelle)",
+    "material": "Armor",
+    "loc": [
+     0.2286,
+     0.0904,
+     0.1726
+    ],
+    "uniform_scale": 0.03518,
+    "fit": [
+     "long",
+     0.24
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p041",
+    "object": "Bell_UR",
+    "role": "nozzle bell",
+    "material": "Mechanical",
+    "loc": [
+     0.249,
+     0.2037,
+     0.1386
+    ],
+    "uniform_scale": 0.59122,
+    "fit": [
+     "mid",
+     0.06820000000000001
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p015",
+    "object": "Wing_LL",
+    "role": "wing",
+    "material": "Actuator",
+    "loc": [
+     -0.1449,
+     0.0611,
+     -0.0877
+    ],
+    "uniform_scale": 0.05891,
+    "fit": [
+     "long",
+     0.18
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p045",
+    "object": "Socket_LL",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     -0.06,
+     0.05,
+     -0.06
+    ],
+    "uniform_scale": 0.08221,
+    "fit": [
+     "long",
+     0.07
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SFF_p005",
+    "object": "Pod_LL",
+    "role": "turbine pod (SFF nacelle)",
+    "material": "Armor",
+    "loc": [
+     -0.2332,
+     0.091,
+     -0.121
+    ],
+    "uniform_scale": 0.03518,
+    "fit": [
+     "long",
+     0.24
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p041",
+    "object": "Bell_LL",
+    "role": "nozzle bell",
+    "material": "Mechanical",
+    "loc": [
+     -0.2536,
+     0.2043,
+     -0.155
+    ],
+    "uniform_scale": 0.59122,
+    "fit": [
+     "mid",
+     0.06820000000000001
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p015",
+    "object": "Wing_LR",
+    "role": "wing",
+    "material": "Actuator",
+    "loc": [
+     0.1449,
+     0.0611,
+     -0.0877
+    ],
+    "uniform_scale": 0.05891,
+    "fit": [
+     "long",
+     0.18
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p045",
+    "object": "Socket_LR",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     0.06,
+     0.05,
+     -0.06
+    ],
+    "uniform_scale": 0.08221,
+    "fit": [
+     "long",
+     0.07
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SFF_p005",
+    "object": "Pod_LR",
+    "role": "turbine pod (SFF nacelle)",
+    "material": "Armor",
+    "loc": [
+     0.2332,
+     0.091,
+     -0.121
+    ],
+    "uniform_scale": 0.03518,
+    "fit": [
+     "long",
+     0.24
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p041",
+    "object": "Bell_LR",
+    "role": "nozzle bell",
+    "material": "Mechanical",
+    "loc": [
+     0.2536,
+     0.2043,
+     -0.155
+    ],
+    "uniform_scale": 0.59122,
+    "fit": [
+     "mid",
+     0.06820000000000001
+    ],
+    "mirrored": false
+   }
+  ],
+  "emitters": [
+   {
+    "name": "JetEmitter_UL",
+    "pos": [
+     -0.2269,
+     0.081,
+     0.1754
+    ],
+    "dir": [
+     -0.1699,
+     0.9439,
+     -0.2832
+    ],
+    "nozzle_radius": 0.031
+   },
+   {
+    "name": "JetEmitter_UR",
+    "pos": [
+     0.2269,
+     0.081,
+     0.1754
+    ],
+    "dir": [
+     0.1699,
+     0.9439,
+     -0.2832
+    ],
+    "nozzle_radius": 0.031
+   },
+   {
+    "name": "JetEmitter_LL",
+    "pos": [
+     -0.2315,
+     0.0816,
+     -0.1182
+    ],
+    "dir": [
+     -0.1699,
+     0.9439,
+     -0.2832
+    ],
+    "nozzle_radius": 0.031
+   },
+   {
+    "name": "JetEmitter_LR",
+    "pos": [
+     0.2315,
+     0.0816,
+     -0.1182
+    ],
+    "dir": [
+     0.1699,
+     0.9439,
+     -0.2832
+    ],
+    "nozzle_radius": 0.031
+   }
+  ],
+  "envelope": {
+   "width": 0.612,
+   "depth": 0.35,
+   "height": 0.454,
+   "min": [
+    -0.306,
+    0.163,
+    1.13
+   ],
+   "max": [
+    0.306,
+    0.513,
+    1.584
+   ]
+  },
+  "triangles": 3270
+ },
+ "JP03": {
+  "name": "KiteGill",
+  "class": "Light",
+  "blurb": "Kite Gill \u2014 four Sparrow fin blades with R35 tapered square ducts as nozzles; SF-Fighter louvre slats as heat gills on the spine.",
+  "blend": "mockups/JP03_KiteGill.blend",
+  "renders": {
+   "rear34": "renders/JP03_KiteGill_rear34.png",
+   "rear": "renders/JP03_KiteGill_rear.png",
+   "side": "renders/JP03_KiteGill_side.png",
+   "hero": "renders/JP03_KiteGill_hero.png",
+   "top": "renders/JP03_KiteGill_top.png",
+   "sheet": "renders/JP03_KiteGill_sheet.png"
+  },
+  "parts": [
+   {
+    "part": "SPW_p034",
+    "object": "SPW_p034_spine block",
+    "role": "spine block",
+    "material": "Mechanical",
+    "loc": [
+     0,
+     0.03,
+     0.03
+    ],
+    "uniform_scale": 0.08709,
+    "fit": [
+     "long",
+     0.22
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SFF_p032",
+    "object": "Gill_0",
+    "role": "heat gill (SFF louvre)",
+    "material": "Key",
+    "loc": [
+     0,
+     0.095,
+     0.1
+    ],
+    "uniform_scale": 0.06315,
+    "fit": [
+     "long",
+     0.11
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SFF_p032",
+    "object": "Gill_1",
+    "role": "heat gill (SFF louvre)",
+    "material": "Key",
+    "loc": [
+     0,
+     0.095,
+     0.065
+    ],
+    "uniform_scale": 0.06315,
+    "fit": [
+     "long",
+     0.11
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SFF_p032",
+    "object": "Gill_2",
+    "role": "heat gill (SFF louvre)",
+    "material": "Key",
+    "loc": [
+     0,
+     0.095,
+     0.03
+    ],
+    "uniform_scale": 0.06315,
+    "fit": [
+     "long",
+     0.11
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SFF_p032",
+    "object": "Gill_3",
+    "role": "heat gill (SFF louvre)",
+    "material": "Key",
+    "loc": [
+     0,
+     0.095,
+     -0.005
+    ],
+    "uniform_scale": 0.06315,
+    "fit": [
+     "long",
+     0.11
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SFF_p032",
+    "object": "Gill_4",
+    "role": "heat gill (SFF louvre)",
+    "material": "Key",
+    "loc": [
+     0,
+     0.095,
+     -0.04
+    ],
+    "uniform_scale": 0.06315,
+    "fit": [
+     "long",
+     0.11
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "primitive_cube",
+    "object": "Seam",
+    "role": "energy seam",
+    "material": "Signal",
+    "loc": [
+     0,
+     0.075,
+     0.13
+    ],
+    "size": [
+     0.006,
+     0.006,
+     0.1
+    ]
+   },
+   {
+    "part": "SPW_p019",
+    "object": "Wing_UL",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     -0.1468,
+     0.0547,
+     0.2002
+    ],
+    "uniform_scale": 0.03879,
+    "fit": [
+     "long",
+     0.24
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p035",
+    "object": "Nozzle_UL",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     -0.2154,
+     0.0615,
+     0.2499
+    ],
+    "uniform_scale": 0.32179,
+    "fit": [
+     "mid",
+     0.0775
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p022",
+    "object": "Socket_UL",
+    "role": "socket/actuator",
+    "material": "Mechanical",
+    "loc": [
+     -0.05,
+     0.045,
+     0.13
+    ],
+    "uniform_scale": 0.0947,
+    "fit": [
+     "long",
+     0.06
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p019",
+    "object": "Wing_UR",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     0.1468,
+     0.0547,
+     0.2002
+    ],
+    "uniform_scale": 0.03879,
+    "fit": [
+     "long",
+     0.24
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p035",
+    "object": "Nozzle_UR",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     0.2154,
+     0.0615,
+     0.2499
+    ],
+    "uniform_scale": 0.32179,
+    "fit": [
+     "mid",
+     0.0775
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p022",
+    "object": "Socket_UR",
+    "role": "socket/actuator",
+    "material": "Mechanical",
+    "loc": [
+     0.05,
+     0.045,
+     0.13
+    ],
+    "uniform_scale": 0.0947,
+    "fit": [
+     "long",
+     0.06
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p019",
+    "object": "Wing_LL",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     -0.1514,
+     0.0551,
+     -0.1034
+    ],
+    "uniform_scale": 0.03879,
+    "fit": [
+     "long",
+     0.24
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p035",
+    "object": "Nozzle_LL",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     -0.2232,
+     0.0623,
+     -0.1483
+    ],
+    "uniform_scale": 0.32179,
+    "fit": [
+     "mid",
+     0.0775
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p022",
+    "object": "Socket_LL",
+    "role": "socket/actuator",
+    "material": "Mechanical",
+    "loc": [
+     -0.05,
+     0.045,
+     -0.04
+    ],
+    "uniform_scale": 0.0947,
+    "fit": [
+     "long",
+     0.06
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p019",
+    "object": "Wing_LR",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     0.1514,
+     0.0551,
+     -0.1034
+    ],
+    "uniform_scale": 0.03879,
+    "fit": [
+     "long",
+     0.24
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p035",
+    "object": "Nozzle_LR",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     0.2232,
+     0.0623,
+     -0.1483
+    ],
+    "uniform_scale": 0.32179,
+    "fit": [
+     "mid",
+     0.0775
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p022",
+    "object": "Socket_LR",
+    "role": "socket/actuator",
+    "material": "Mechanical",
+    "loc": [
+     0.05,
+     0.045,
+     -0.04
+    ],
+    "uniform_scale": 0.0947,
+    "fit": [
+     "long",
+     0.06
+    ],
+    "mirrored": false
+   }
+  ],
+  "emitters": [
+   {
+    "name": "JetEmitter_UL",
+    "pos": [
+     -0.2624,
+     0.2494,
+     0.1936
+    ],
+    "dir": [
+     -0.2329,
+     0.9315,
+     -0.2794
+    ],
+    "nozzle_radius": 0.031
+   },
+   {
+    "name": "JetEmitter_UR",
+    "pos": [
+     0.2624,
+     0.2494,
+     0.1936
+    ],
+    "dir": [
+     0.2329,
+     0.9315,
+     -0.2794
+    ],
+    "nozzle_radius": 0.031
+   },
+   {
+    "name": "JetEmitter_LL",
+    "pos": [
+     -0.2702,
+     0.2501,
+     -0.2046
+    ],
+    "dir": [
+     -0.2329,
+     0.9315,
+     -0.2794
+    ],
+    "nozzle_radius": 0.031
+   },
+   {
+    "name": "JetEmitter_LR",
+    "pos": [
+     0.2702,
+     0.2501,
+     -0.2046
+    ],
+    "dir": [
+     0.2329,
+     0.9315,
+     -0.2794
+    ],
+    "nozzle_radius": 0.031
+   }
+  ],
+  "envelope": {
+   "width": 0.616,
+   "depth": 0.313,
+   "height": 0.558,
+   "min": [
+    -0.308,
+    0.145,
+    1.11
+   ],
+   "max": [
+    0.308,
+    0.458,
+    1.668
+   ]
+  },
+  "triangles": 2984
+ },
+ "JP04": {
+  "name": "RoamerDelta",
+  "class": "Medium",
+  "blurb": "Roamer Delta \u2014 four R35 wing strakes as delta foils with F3 octagonal bells; Sparrow rear blocks as the segmented spine.",
+  "blend": "mockups/JP04_RoamerDelta.blend",
+  "renders": {
+   "rear34": "renders/JP04_RoamerDelta_rear34.png",
+   "rear": "renders/JP04_RoamerDelta_rear.png",
+   "side": "renders/JP04_RoamerDelta_side.png",
+   "hero": "renders/JP04_RoamerDelta_hero.png",
+   "top": "renders/JP04_RoamerDelta_top.png",
+   "sheet": "renders/JP04_RoamerDelta_sheet.png"
+  },
+  "parts": [
+   {
+    "part": "SPW_p009",
+    "object": "Vertebra_0",
+    "role": "segmented spine",
+    "material": "Mechanical",
+    "loc": [
+     0,
+     0.05,
+     0.13
+    ],
+    "uniform_scale": 0.04904,
+    "fit": [
+     "long",
+     0.095
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p009",
+    "object": "Vertebra_1",
+    "role": "segmented spine",
+    "material": "Mechanical",
+    "loc": [
+     0,
+     0.05,
+     0.03
+    ],
+    "uniform_scale": 0.04904,
+    "fit": [
+     "long",
+     0.095
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p009",
+    "object": "Vertebra_2",
+    "role": "segmented spine",
+    "material": "Mechanical",
+    "loc": [
+     0,
+     0.05,
+     -0.07
+    ],
+    "uniform_scale": 0.04904,
+    "fit": [
+     "long",
+     0.095
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p020",
+    "object": "Scapula_L",
+    "role": "scapular shell",
+    "material": "Armor",
+    "loc": [
+     0.12,
+     0.02,
+     0.09
+    ],
+    "uniform_scale": 0.05782,
+    "fit": [
+     "long",
+     0.2
+    ],
+    "mirrored": true
+   },
+   {
+    "part": "primitive_cube",
+    "object": "Seam",
+    "role": "energy seam",
+    "material": "Signal",
+    "loc": [
+     0,
+     0.095,
+     0.03
+    ],
+    "size": [
+     0.01,
+     0.006,
+     0.3
+    ]
+   },
+   {
+    "part": "R35_p005",
+    "object": "Wing_UL",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     -0.1855,
+     0.0679,
+     0.1791
+    ],
+    "uniform_scale": 0.03799,
+    "fit": [
+     "long",
+     0.26
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "F3_p017",
+    "object": "Nozzle_UL",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     -0.27,
+     0.0736,
+     0.2223
+    ],
+    "uniform_scale": 0.04546,
+    "fit": [
+     "mid",
+     0.108
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p003",
+    "object": "Socket_UL",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     -0.07,
+     0.06,
+     0.12
+    ],
+    "uniform_scale": 0.03628,
+    "fit": [
+     "long",
+     0.09
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p005",
+    "object": "Wing_UR",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     0.1855,
+     0.0679,
+     0.1791
+    ],
+    "uniform_scale": 0.03799,
+    "fit": [
+     "long",
+     0.26
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "F3_p017",
+    "object": "Nozzle_UR",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     0.27,
+     0.0736,
+     0.2223
+    ],
+    "uniform_scale": 0.04546,
+    "fit": [
+     "mid",
+     0.108
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p003",
+    "object": "Socket_UR",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     0.07,
+     0.06,
+     0.12
+    ],
+    "uniform_scale": 0.03628,
+    "fit": [
+     "long",
+     0.09
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p005",
+    "object": "Wing_LL",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     -0.1881,
+     0.0681,
+     -0.1037
+    ],
+    "uniform_scale": 0.03799,
+    "fit": [
+     "long",
+     0.26
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "F3_p017",
+    "object": "Nozzle_LL",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     -0.2744,
+     0.0739,
+     -0.1429
+    ],
+    "uniform_scale": 0.04546,
+    "fit": [
+     "mid",
+     0.108
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p003",
+    "object": "Socket_LL",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     -0.07,
+     0.06,
+     -0.05
+    ],
+    "uniform_scale": 0.03628,
+    "fit": [
+     "long",
+     0.09
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p005",
+    "object": "Wing_LR",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     0.1881,
+     0.0681,
+     -0.1037
+    ],
+    "uniform_scale": 0.03799,
+    "fit": [
+     "long",
+     0.26
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "F3_p017",
+    "object": "Nozzle_LR",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     0.2744,
+     0.0739,
+     -0.1429
+    ],
+    "uniform_scale": 0.04546,
+    "fit": [
+     "mid",
+     0.108
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p003",
+    "object": "Socket_LR",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     0.07,
+     0.06,
+     -0.05
+    ],
+    "uniform_scale": 0.03628,
+    "fit": [
+     "long",
+     0.09
+    ],
+    "mirrored": false
+   }
+  ],
+  "emitters": [
+   {
+    "name": "JetEmitter_UL",
+    "pos": [
+     -0.288,
+     0.1557,
+     0.196
+    ],
+    "dir": [
+     -0.2051,
+     0.9322,
+     -0.2983
+    ],
+    "nozzle_radius": 0.045
+   },
+   {
+    "name": "JetEmitter_UR",
+    "pos": [
+     0.288,
+     0.1557,
+     0.196
+    ],
+    "dir": [
+     0.2051,
+     0.9322,
+     -0.2983
+    ],
+    "nozzle_radius": 0.045
+   },
+   {
+    "name": "JetEmitter_LL",
+    "pos": [
+     -0.2925,
+     0.156,
+     -0.1692
+    ],
+    "dir": [
+     -0.2051,
+     0.9322,
+     -0.2983
+    ],
+    "nozzle_radius": 0.045
+   },
+   {
+    "name": "JetEmitter_LR",
+    "pos": [
+     0.2925,
+     0.156,
+     -0.1692
+    ],
+    "dir": [
+     0.2051,
+     0.9322,
+     -0.2983
+    ],
+    "nozzle_radius": 0.045
+   }
+  ],
+  "envelope": {
+   "width": 0.693,
+   "depth": 0.175,
+   "height": 0.504,
+   "min": [
+    -0.347,
+    0.259,
+    1.117
+   ],
+   "max": [
+    0.347,
+    0.434,
+    1.621
+   ]
+  },
+  "triangles": 6098
+ },
+ "JP05": {
+  "name": "RoamerNacelle",
+  "class": "Medium",
+  "blurb": "Roamer Nacelle \u2014 four Sparrow engine nacelles as foil pods with real intakes; R35 hatch back plate, Sparrow coolant pipes.",
+  "blend": "mockups/JP05_RoamerNacelle.blend",
+  "renders": {
+   "rear34": "renders/JP05_RoamerNacelle_rear34.png",
+   "rear": "renders/JP05_RoamerNacelle_rear.png",
+   "side": "renders/JP05_RoamerNacelle_side.png",
+   "hero": "renders/JP05_RoamerNacelle_hero.png",
+   "top": "renders/JP05_RoamerNacelle_top.png",
+   "sheet": "renders/JP05_RoamerNacelle_sheet.png"
+  },
+  "parts": [
+   {
+    "part": "R35_p009",
+    "object": "R35_p009_back plate (R35 hatch)",
+    "role": "back plate (R35 hatch)",
+    "material": "Armor",
+    "loc": [
+     0,
+     0.025,
+     0.04
+    ],
+    "uniform_scale": 0.09252,
+    "fit": [
+     "long",
+     0.28
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p012",
+    "object": "Pipe_L",
+    "role": "coolant pipe",
+    "material": "Actuator",
+    "loc": [
+     0.06,
+     0.075,
+     0.02
+    ],
+    "uniform_scale": 0.09603,
+    "fit": [
+     "long",
+     0.22
+    ],
+    "mirrored": true
+   },
+   {
+    "part": "primitive_cube",
+    "object": "Seam",
+    "role": "energy seam",
+    "material": "Signal",
+    "loc": [
+     0,
+     0.062,
+     0.04
+    ],
+    "size": [
+     0.01,
+     0.006,
+     0.24
+    ]
+   },
+   {
+    "part": "SPW_p016",
+    "object": "Wing_UL",
+    "role": "wing",
+    "material": "Actuator",
+    "loc": [
+     -0.1386,
+     0.0665,
+     0.1473
+    ],
+    "uniform_scale": 0.04254,
+    "fit": [
+     "long",
+     0.13
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p001",
+    "object": "Nozzle_UL",
+    "role": "nozzle",
+    "material": "Armor",
+    "loc": [
+     -0.1657,
+     0.0695,
+     0.16
+    ],
+    "uniform_scale": 0.04743,
+    "fit": [
+     "long",
+     0.24
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p028",
+    "object": "Socket_UL",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     -0.08,
+     0.06,
+     0.12
+    ],
+    "uniform_scale": 0.04866,
+    "fit": [
+     "long",
+     0.09
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p016",
+    "object": "Wing_UR",
+    "role": "wing",
+    "material": "Actuator",
+    "loc": [
+     0.1386,
+     0.0665,
+     0.1473
+    ],
+    "uniform_scale": 0.04254,
+    "fit": [
+     "long",
+     0.13
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p001",
+    "object": "Nozzle_UR",
+    "role": "nozzle",
+    "material": "Armor",
+    "loc": [
+     0.1657,
+     0.0695,
+     0.16
+    ],
+    "uniform_scale": 0.04743,
+    "fit": [
+     "long",
+     0.24
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p028",
+    "object": "Socket_UR",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     0.08,
+     0.06,
+     0.12
+    ],
+    "uniform_scale": 0.04866,
+    "fit": [
+     "long",
+     0.09
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p016",
+    "object": "Wing_LL",
+    "role": "wing",
+    "material": "Actuator",
+    "loc": [
+     -0.14,
+     0.0667,
+     -0.084
+    ],
+    "uniform_scale": 0.04254,
+    "fit": [
+     "long",
+     0.13
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p001",
+    "object": "Nozzle_LL",
+    "role": "nozzle",
+    "material": "Armor",
+    "loc": [
+     -0.1677,
+     0.0697,
+     -0.0951
+    ],
+    "uniform_scale": 0.04743,
+    "fit": [
+     "long",
+     0.24
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p028",
+    "object": "Socket_LL",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     -0.08,
+     0.06,
+     -0.06
+    ],
+    "uniform_scale": 0.04866,
+    "fit": [
+     "long",
+     0.09
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p016",
+    "object": "Wing_LR",
+    "role": "wing",
+    "material": "Actuator",
+    "loc": [
+     0.14,
+     0.0667,
+     -0.084
+    ],
+    "uniform_scale": 0.04254,
+    "fit": [
+     "long",
+     0.13
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p001",
+    "object": "Nozzle_LR",
+    "role": "nozzle",
+    "material": "Armor",
+    "loc": [
+     0.1677,
+     0.0697,
+     -0.0951
+    ],
+    "uniform_scale": 0.04743,
+    "fit": [
+     "long",
+     0.24
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p028",
+    "object": "Socket_LR",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     0.08,
+     0.06,
+     -0.06
+    ],
+    "uniform_scale": 0.04866,
+    "fit": [
+     "long",
+     0.09
+    ],
+    "mirrored": false
+   }
+  ],
+  "emitters": [
+   {
+    "name": "JetEmitter_UL",
+    "pos": [
+     -0.1879,
+     0.1805,
+     0.1267
+    ],
+    "dir": [
+     -0.1881,
+     0.9407,
+     -0.2822
+    ],
+    "nozzle_radius": 0.045
+   },
+   {
+    "name": "JetEmitter_UR",
+    "pos": [
+     0.1879,
+     0.1805,
+     0.1267
+    ],
+    "dir": [
+     0.1881,
+     0.9407,
+     -0.2822
+    ],
+    "nozzle_radius": 0.045
+   },
+   {
+    "name": "JetEmitter_LL",
+    "pos": [
+     -0.1899,
+     0.1808,
+     -0.1284
+    ],
+    "dir": [
+     -0.1881,
+     0.9407,
+     -0.2822
+    ],
+    "nozzle_radius": 0.045
+   },
+   {
+    "name": "JetEmitter_LR",
+    "pos": [
+     0.1899,
+     0.1808,
+     -0.1284
+    ],
+    "dir": [
+     0.1881,
+     0.9407,
+     -0.2822
+    ],
+    "nozzle_radius": 0.045
+   }
+  ],
+  "envelope": {
+   "width": 0.46,
+   "depth": 0.263,
+   "height": 0.398,
+   "min": [
+    -0.23,
+    0.187,
+    1.171
+   ],
+   "max": [
+    0.23,
+    0.45,
+    1.569
+   ]
+  },
+  "triangles": 7982
+ },
+ "JP06": {
+  "name": "RoamerTwinStack",
+  "class": "Medium",
+  "blurb": "Roamer Twin-Stack \u2014 F3 corvette wing slabs cut to foils, tiled in two stacks per side; R35 engine rings as throats.",
+  "blend": "mockups/JP06_RoamerTwinStack.blend",
+  "renders": {
+   "rear34": "renders/JP06_RoamerTwinStack_rear34.png",
+   "rear": "renders/JP06_RoamerTwinStack_rear.png",
+   "side": "renders/JP06_RoamerTwinStack_side.png",
+   "hero": "renders/JP06_RoamerTwinStack_hero.png",
+   "top": "renders/JP06_RoamerTwinStack_top.png",
+   "sheet": "renders/JP06_RoamerTwinStack_sheet.png"
+  },
+  "parts": [
+   {
+    "part": "R35_p011",
+    "object": "R35_p011_spine dish",
+    "role": "spine dish",
+    "material": "Mechanical",
+    "loc": [
+     0,
+     0.04,
+     0.03
+    ],
+    "uniform_scale": 0.14238,
+    "fit": [
+     "long",
+     0.2
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p046",
+    "object": "Socket_L",
+    "role": "scapular socket pad",
+    "material": "Key",
+    "loc": [
+     0.1,
+     0.015,
+     0.11
+    ],
+    "uniform_scale": 0.14093,
+    "fit": [
+     "long",
+     0.12
+    ],
+    "mirrored": true
+   },
+   {
+    "part": "primitive_cube",
+    "object": "Seam",
+    "role": "energy seam",
+    "material": "Signal",
+    "loc": [
+     0,
+     0.075,
+     0.03
+    ],
+    "size": [
+     0.01,
+     0.006,
+     0.26
+    ]
+   },
+   {
+    "part": "F3_p003",
+    "object": "Wing_UL",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     -0.1937,
+     0.0599,
+     0.1371
+    ],
+    "uniform_scale": 0.00646,
+    "fit": [
+     "long",
+     0.24
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p022",
+    "object": "Nozzle_UL",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     -0.2742,
+     0.0669,
+     0.1633
+    ],
+    "uniform_scale": 0.18941,
+    "fit": [
+     "mid",
+     0.11699999999999999
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p031",
+    "object": "Socket_UL",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     -0.08,
+     0.05,
+     0.1
+    ],
+    "uniform_scale": 0.15041,
+    "fit": [
+     "long",
+     0.08
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "F3_p003",
+    "object": "Wing_UR",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     0.1937,
+     0.0599,
+     0.1371
+    ],
+    "uniform_scale": 0.00646,
+    "fit": [
+     "long",
+     0.24
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p022",
+    "object": "Nozzle_UR",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     0.2742,
+     0.0669,
+     0.1633
+    ],
+    "uniform_scale": 0.18941,
+    "fit": [
+     "mid",
+     0.11699999999999999
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p031",
+    "object": "Socket_UR",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     0.08,
+     0.05,
+     0.1
+    ],
+    "uniform_scale": 0.15041,
+    "fit": [
+     "long",
+     0.08
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "F3_p003",
+    "object": "Wing_LL",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     -0.1944,
+     0.0599,
+     -0.0648
+    ],
+    "uniform_scale": 0.00646,
+    "fit": [
+     "long",
+     0.24
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p022",
+    "object": "Nozzle_LL",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     -0.2754,
+     0.067,
+     -0.0895
+    ],
+    "uniform_scale": 0.18941,
+    "fit": [
+     "mid",
+     0.11699999999999999
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p031",
+    "object": "Socket_LL",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     -0.08,
+     0.05,
+     -0.03
+    ],
+    "uniform_scale": 0.15041,
+    "fit": [
+     "long",
+     0.08
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "F3_p003",
+    "object": "Wing_LR",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     0.1944,
+     0.0599,
+     -0.0648
+    ],
+    "uniform_scale": 0.00646,
+    "fit": [
+     "long",
+     0.24
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p022",
+    "object": "Nozzle_LR",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     0.2754,
+     0.067,
+     -0.0895
+    ],
+    "uniform_scale": 0.18941,
+    "fit": [
+     "mid",
+     0.11699999999999999
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p031",
+    "object": "Socket_LR",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     0.08,
+     0.05,
+     -0.03
+    ],
+    "uniform_scale": 0.15041,
+    "fit": [
+     "long",
+     0.08
+    ],
+    "mirrored": false
+   }
+  ],
+  "emitters": [
+   {
+    "name": "JetEmitter_UL",
+    "pos": [
+     -0.2861,
+     0.133,
+     0.1435
+    ],
+    "dir": [
+     -0.1699,
+     0.9439,
+     -0.2832
+    ],
+    "nozzle_radius": 0.045
+   },
+   {
+    "name": "JetEmitter_UR",
+    "pos": [
+     0.2861,
+     0.133,
+     0.1435
+    ],
+    "dir": [
+     0.1699,
+     0.9439,
+     -0.2832
+    ],
+    "nozzle_radius": 0.045
+   },
+   {
+    "name": "JetEmitter_LL",
+    "pos": [
+     -0.2873,
+     0.1331,
+     -0.1093
+    ],
+    "dir": [
+     -0.1699,
+     0.9439,
+     -0.2832
+    ],
+    "nozzle_radius": 0.045
+   },
+   {
+    "name": "JetEmitter_LR",
+    "pos": [
+     0.2873,
+     0.1331,
+     -0.1093
+    ],
+    "dir": [
+     0.1699,
+     0.9439,
+     -0.2832
+    ],
+    "nozzle_radius": 0.045
+   }
+  ],
+  "envelope": {
+   "width": 0.689,
+   "depth": 0.168,
+   "height": 0.401,
+   "min": [
+    -0.345,
+    0.236,
+    1.172
+   ],
+   "max": [
+    0.345,
+    0.404,
+    1.573
+   ]
+  },
+  "triangles": 2768
+ },
+ "JP07": {
+  "name": "RoamerIntake",
+  "class": "Medium",
+  "blurb": "Roamer Intake \u2014 SF-Fighter intake ducts as foil bodies with slot vents, Sparrow flared nozzles; F3 gussets as actuator triangle.",
+  "blend": "mockups/JP07_RoamerIntake.blend",
+  "renders": {
+   "rear34": "renders/JP07_RoamerIntake_rear34.png",
+   "rear": "renders/JP07_RoamerIntake_rear.png",
+   "side": "renders/JP07_RoamerIntake_side.png",
+   "hero": "renders/JP07_RoamerIntake_hero.png",
+   "top": "renders/JP07_RoamerIntake_top.png",
+   "sheet": "renders/JP07_RoamerIntake_sheet.png"
+  },
+  "parts": [
+   {
+    "part": "F3_p026",
+    "object": "F3_p026_spine spar (F3)",
+    "role": "spine spar (F3)",
+    "material": "Mechanical",
+    "loc": [
+     0,
+     0.05,
+     0.03
+    ],
+    "uniform_scale": 0.02891,
+    "fit": [
+     "long",
+     0.34
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "F3_p042",
+    "object": "Gusset_L",
+    "role": "actuator gusset",
+    "material": "Actuator",
+    "loc": [
+     0.09,
+     0.03,
+     0.1
+    ],
+    "uniform_scale": 0.02827,
+    "fit": [
+     "long",
+     0.1
+    ],
+    "mirrored": true
+   },
+   {
+    "part": "primitive_cube",
+    "object": "Seam",
+    "role": "energy seam",
+    "material": "Signal",
+    "loc": [
+     0,
+     0.085,
+     0.03
+    ],
+    "size": [
+     0.01,
+     0.006,
+     0.3
+    ]
+   },
+   {
+    "part": "SFF_p014",
+    "object": "Wing_UL",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     -0.1882,
+     0.0681,
+     0.1725
+    ],
+    "uniform_scale": 0.04923,
+    "fit": [
+     "long",
+     0.26
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p018",
+    "object": "Nozzle_UL",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     -0.2746,
+     0.0777,
+     0.2109
+    ],
+    "uniform_scale": 0.30806,
+    "fit": [
+     "mid",
+     0.1035
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p022",
+    "object": "Socket_UL",
+    "role": "socket/actuator",
+    "material": "Mechanical",
+    "loc": [
+     -0.07,
+     0.055,
+     0.12
+    ],
+    "uniform_scale": 0.11048,
+    "fit": [
+     "long",
+     0.07
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SFF_p014",
+    "object": "Wing_UR",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     0.1882,
+     0.0681,
+     0.1725
+    ],
+    "uniform_scale": 0.04923,
+    "fit": [
+     "long",
+     0.26
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p018",
+    "object": "Nozzle_UR",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     0.2746,
+     0.0777,
+     0.2109
+    ],
+    "uniform_scale": 0.30806,
+    "fit": [
+     "mid",
+     0.1035
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p022",
+    "object": "Socket_UR",
+    "role": "socket/actuator",
+    "material": "Mechanical",
+    "loc": [
+     0.07,
+     0.055,
+     0.12
+    ],
+    "uniform_scale": 0.11048,
+    "fit": [
+     "long",
+     0.07
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SFF_p014",
+    "object": "Wing_LL",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     -0.1901,
+     0.0683,
+     -0.098
+    ],
+    "uniform_scale": 0.04923,
+    "fit": [
+     "long",
+     0.26
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p018",
+    "object": "Nozzle_LL",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     -0.2778,
+     0.0781,
+     -0.1331
+    ],
+    "uniform_scale": 0.30806,
+    "fit": [
+     "mid",
+     0.1035
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p022",
+    "object": "Socket_LL",
+    "role": "socket/actuator",
+    "material": "Mechanical",
+    "loc": [
+     -0.07,
+     0.055,
+     -0.05
+    ],
+    "uniform_scale": 0.11048,
+    "fit": [
+     "long",
+     0.07
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SFF_p014",
+    "object": "Wing_LR",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     0.1901,
+     0.0683,
+     -0.098
+    ],
+    "uniform_scale": 0.04923,
+    "fit": [
+     "long",
+     0.26
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SPW_p018",
+    "object": "Nozzle_LR",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     0.2778,
+     0.0781,
+     -0.1331
+    ],
+    "uniform_scale": 0.30806,
+    "fit": [
+     "mid",
+     0.1035
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p022",
+    "object": "Socket_LR",
+    "role": "socket/actuator",
+    "material": "Mechanical",
+    "loc": [
+     0.07,
+     0.055,
+     -0.05
+    ],
+    "uniform_scale": 0.11048,
+    "fit": [
+     "long",
+     0.07
+    ],
+    "mirrored": false
+   }
+  ],
+  "emitters": [
+   {
+    "name": "JetEmitter_UL",
+    "pos": [
+     -0.3186,
+     0.2778,
+     0.1469
+    ],
+    "dir": [
+     -0.2051,
+     0.9322,
+     -0.2983
+    ],
+    "nozzle_radius": 0.045
+   },
+   {
+    "name": "JetEmitter_UR",
+    "pos": [
+     0.3186,
+     0.2778,
+     0.1469
+    ],
+    "dir": [
+     0.2051,
+     0.9322,
+     -0.2983
+    ],
+    "nozzle_radius": 0.045
+   },
+   {
+    "name": "JetEmitter_LL",
+    "pos": [
+     -0.3218,
+     0.2782,
+     -0.1972
+    ],
+    "dir": [
+     -0.2051,
+     0.9322,
+     -0.2983
+    ],
+    "nozzle_radius": 0.045
+   },
+   {
+    "name": "JetEmitter_LR",
+    "pos": [
+     0.3218,
+     0.2782,
+     -0.1972
+    ],
+    "dir": [
+     0.2051,
+     0.9322,
+     -0.2983
+    ],
+    "nozzle_radius": 0.045
+   }
+  ],
+  "envelope": {
+   "width": 0.747,
+   "depth": 0.346,
+   "height": 0.535,
+   "min": [
+    -0.374,
+    0.209,
+    1.092
+   ],
+   "max": [
+    0.374,
+    0.555,
+    1.627
+   ]
+  },
+  "triangles": 2580
+ },
+ "JP08": {
+  "name": "BreakerBroadside",
+  "class": "Heavy",
+  "blurb": "Breaker Broadside \u2014 two R35 engine pods as macro-wing bodies, F3 octagonal cups as heavy nozzles, R35 fork yokes as actuators.",
+  "blend": "mockups/JP08_BreakerBroadside.blend",
+  "renders": {
+   "rear34": "renders/JP08_BreakerBroadside_rear34.png",
+   "rear": "renders/JP08_BreakerBroadside_rear.png",
+   "side": "renders/JP08_BreakerBroadside_side.png",
+   "hero": "renders/JP08_BreakerBroadside_hero.png",
+   "top": "renders/JP08_BreakerBroadside_top.png",
+   "sheet": "renders/JP08_BreakerBroadside_sheet.png"
+  },
+  "parts": [
+   {
+    "part": "R35_p009",
+    "object": "R35_p009_back plate (R35 hatch)",
+    "role": "back plate (R35 hatch)",
+    "material": "Armor",
+    "loc": [
+     0,
+     0.05,
+     0.02
+    ],
+    "uniform_scale": 0.13217,
+    "fit": [
+     "long",
+     0.4
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p003",
+    "object": "Yoke_L",
+    "role": "fork yoke actuator",
+    "material": "Actuator",
+    "loc": [
+     0.13,
+     0.05,
+     0.05
+    ],
+    "uniform_scale": 0.06451,
+    "fit": [
+     "long",
+     0.16
+    ],
+    "mirrored": true
+   },
+   {
+    "part": "primitive_cube",
+    "object": "Seam",
+    "role": "energy seam",
+    "material": "Signal",
+    "loc": [
+     0,
+     0.11,
+     0.02
+    ],
+    "size": [
+     0.014,
+     0.006,
+     0.34
+    ]
+   },
+   {
+    "part": "R35_p001",
+    "object": "Wing_L",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     -0.2399,
+     0.06,
+     0.055
+    ],
+    "uniform_scale": 0.07521,
+    "fit": [
+     "long",
+     0.42
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "F3_p011",
+    "object": "Nozzle_L",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     -0.3048,
+     0.06,
+     0.0582
+    ],
+    "uniform_scale": 0.03671,
+    "fit": [
+     "mid",
+     0.16559999999999997
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p001",
+    "object": "Wing_R",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     0.2399,
+     0.06,
+     0.055
+    ],
+    "uniform_scale": 0.07521,
+    "fit": [
+     "long",
+     0.42
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "F3_p011",
+    "object": "Nozzle_R",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     0.3048,
+     0.06,
+     0.0582
+    ],
+    "uniform_scale": 0.03671,
+    "fit": [
+     "mid",
+     0.16559999999999997
+    ],
+    "mirrored": false
+   }
+  ],
+  "emitters": [
+   {
+    "name": "JetEmitter_L",
+    "pos": [
+     -0.3169,
+     0.1605,
+     0.0281
+    ],
+    "dir": [
+     -0.1142,
+     0.9516,
+     -0.2855
+    ],
+    "nozzle_radius": 0.072
+   },
+   {
+    "name": "JetEmitter_R",
+    "pos": [
+     0.3169,
+     0.1605,
+     0.0281
+    ],
+    "dir": [
+     0.1142,
+     0.9516,
+     -0.2855
+    ],
+    "nozzle_radius": 0.072
+   }
+  ],
+  "envelope": {
+   "width": 0.906,
+   "depth": 0.242,
+   "height": 0.4,
+   "min": [
+    -0.453,
+    0.264,
+    1.15
+   ],
+   "max": [
+    0.453,
+    0.506,
+    1.55
+   ]
+  },
+  "triangles": 3442
+ },
+ "JP09": {
+  "name": "BreakerSlab",
+  "class": "Heavy",
+  "blurb": "Breaker Slab \u2014 two F3 corvette wing slabs as macro wings carrying F3 engine blocks; SF-Fighter louvres as heat gills.",
+  "blend": "mockups/JP09_BreakerSlab.blend",
+  "renders": {
+   "rear34": "renders/JP09_BreakerSlab_rear34.png",
+   "rear": "renders/JP09_BreakerSlab_rear.png",
+   "side": "renders/JP09_BreakerSlab_side.png",
+   "hero": "renders/JP09_BreakerSlab_hero.png",
+   "top": "renders/JP09_BreakerSlab_top.png",
+   "sheet": "renders/JP09_BreakerSlab_sheet.png"
+  },
+  "parts": [
+   {
+    "part": "F3_p039",
+    "object": "F3_p039_spine T-block (F3)",
+    "role": "spine T-block (F3)",
+    "material": "Mechanical",
+    "loc": [
+     0,
+     0.03,
+     0.02
+    ],
+    "uniform_scale": 0.02224,
+    "fit": [
+     "long",
+     0.24
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SFF_p033",
+    "object": "Gill_0_L",
+    "role": "heat gill (SFF louvre)",
+    "material": "Key",
+    "loc": [
+     0.05,
+     0.09,
+     0.12
+    ],
+    "uniform_scale": 0.05741,
+    "fit": [
+     "long",
+     0.1
+    ],
+    "mirrored": true
+   },
+   {
+    "part": "SFF_p033",
+    "object": "Gill_1_L",
+    "role": "heat gill (SFF louvre)",
+    "material": "Key",
+    "loc": [
+     0.09,
+     0.09,
+     0.12
+    ],
+    "uniform_scale": 0.05741,
+    "fit": [
+     "long",
+     0.1
+    ],
+    "mirrored": true
+   },
+   {
+    "part": "SFF_p033",
+    "object": "Gill_2_L",
+    "role": "heat gill (SFF louvre)",
+    "material": "Key",
+    "loc": [
+     0.13,
+     0.09,
+     0.12
+    ],
+    "uniform_scale": 0.05741,
+    "fit": [
+     "long",
+     0.1
+    ],
+    "mirrored": true
+   },
+   {
+    "part": "primitive_cube",
+    "object": "Seam",
+    "role": "energy seam",
+    "material": "Signal",
+    "loc": [
+     0,
+     0.085,
+     0.0
+    ],
+    "size": [
+     0.014,
+     0.006,
+     0.26
+    ]
+   },
+   {
+    "part": "F3_p003",
+    "object": "Wing_L",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     -0.2492,
+     0.0665,
+     0.0529
+    ],
+    "uniform_scale": 0.00915,
+    "fit": [
+     "long",
+     0.34
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "F3_p009",
+    "object": "Nozzle_L",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     -0.3436,
+     0.0712,
+     0.0624
+    ],
+    "uniform_scale": 0.03325,
+    "fit": [
+     "long",
+     0.2
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p003",
+    "object": "Socket_L",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     -0.12,
+     0.06,
+     0.04
+    ],
+    "uniform_scale": 0.04838,
+    "fit": [
+     "long",
+     0.12
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "F3_p003",
+    "object": "Wing_R",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     0.2492,
+     0.0665,
+     0.0529
+    ],
+    "uniform_scale": 0.00915,
+    "fit": [
+     "long",
+     0.34
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "F3_p009",
+    "object": "Nozzle_R",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     0.3436,
+     0.0712,
+     0.0624
+    ],
+    "uniform_scale": 0.03325,
+    "fit": [
+     "long",
+     0.2
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p003",
+    "object": "Socket_R",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     0.12,
+     0.06,
+     0.04
+    ],
+    "uniform_scale": 0.04838,
+    "fit": [
+     "long",
+     0.12
+    ],
+    "mirrored": false
+   }
+  ],
+  "emitters": [
+   {
+    "name": "JetEmitter_L",
+    "pos": [
+     -0.3542,
+     0.1766,
+     0.0328
+    ],
+    "dir": [
+     -0.0959,
+     0.9585,
+     -0.2684
+    ],
+    "nozzle_radius": 0.072
+   },
+   {
+    "name": "JetEmitter_R",
+    "pos": [
+     0.3542,
+     0.1766,
+     0.0328
+    ],
+    "dir": [
+     0.0959,
+     0.9585,
+     -0.2684
+    ],
+    "nozzle_radius": 0.072
+   }
+  ],
+  "envelope": {
+   "width": 0.855,
+   "depth": 0.25,
+   "height": 0.316,
+   "min": [
+    -0.427,
+    0.267,
+    1.2
+   ],
+   "max": [
+    0.427,
+    0.516,
+    1.516
+   ]
+  },
+  "triangles": 2094
+ },
+ "JP10": {
+  "name": "BreakerDropship",
+  "class": "Heavy",
+  "blurb": "Breaker Dropship \u2014 two SF-Fighter nacelles scaled up as macro wings with R35 drum tanks and F3 bells; Sparrow canopy shell as the scapular hood.",
+  "blend": "mockups/JP10_BreakerDropship.blend",
+  "renders": {
+   "rear34": "renders/JP10_BreakerDropship_rear34.png",
+   "rear": "renders/JP10_BreakerDropship_rear.png",
+   "side": "renders/JP10_BreakerDropship_side.png",
+   "hero": "renders/JP10_BreakerDropship_hero.png",
+   "top": "renders/JP10_BreakerDropship_top.png",
+   "sheet": "renders/JP10_BreakerDropship_sheet.png"
+  },
+  "parts": [
+   {
+    "part": "SPW_p006",
+    "object": "SPW_p006_scapular hood (Sparrow canopy)",
+    "role": "scapular hood (Sparrow canopy)",
+    "material": "Armor",
+    "loc": [
+     0,
+     0.03,
+     0.07
+    ],
+    "uniform_scale": 0.12649,
+    "fit": [
+     "long",
+     0.24
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p018",
+    "object": "Drum_L",
+    "role": "drum tank",
+    "material": "Mechanical",
+    "loc": [
+     0.07,
+     0.07,
+     -0.07
+    ],
+    "uniform_scale": 0.2835,
+    "fit": [
+     "long",
+     0.14
+    ],
+    "mirrored": true
+   },
+   {
+    "part": "primitive_cube",
+    "object": "Seam",
+    "role": "energy seam",
+    "material": "Signal",
+    "loc": [
+     0,
+     0.085,
+     0.07
+    ],
+    "size": [
+     0.014,
+     0.006,
+     0.2
+    ]
+   },
+   {
+    "part": "SFF_p005",
+    "object": "Wing_L",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     -0.2395,
+     0.066,
+     0.0596
+    ],
+    "uniform_scale": 0.06156,
+    "fit": [
+     "long",
+     0.42
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "F3_p017",
+    "object": "Nozzle_L",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     -0.3241,
+     0.0702,
+     0.0663
+    ],
+    "uniform_scale": 0.07273,
+    "fit": [
+     "mid",
+     0.17279999999999998
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p030",
+    "object": "Socket_L",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     -0.12,
+     0.06,
+     0.05
+    ],
+    "uniform_scale": 0.16024,
+    "fit": [
+     "long",
+     0.12
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "SFF_p005",
+    "object": "Wing_R",
+    "role": "wing",
+    "material": "Armor",
+    "loc": [
+     0.2395,
+     0.066,
+     0.0596
+    ],
+    "uniform_scale": 0.06156,
+    "fit": [
+     "long",
+     0.42
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "F3_p017",
+    "object": "Nozzle_R",
+    "role": "nozzle",
+    "material": "Mechanical",
+    "loc": [
+     0.3241,
+     0.0702,
+     0.0663
+    ],
+    "uniform_scale": 0.07273,
+    "fit": [
+     "mid",
+     0.17279999999999998
+    ],
+    "mirrored": false
+   },
+   {
+    "part": "R35_p030",
+    "object": "Socket_R",
+    "role": "socket/actuator",
+    "material": "Actuator",
+    "loc": [
+     0.12,
+     0.06,
+     0.05
+    ],
+    "uniform_scale": 0.16024,
+    "fit": [
+     "long",
+     0.12
+    ],
+    "mirrored": false
+   }
+  ],
+  "emitters": [
+   {
+    "name": "JetEmitter_L",
+    "pos": [
+     -0.3384,
+     0.1893,
+     0.0306
+    ],
+    "dir": [
+     -0.1142,
+     0.9516,
+     -0.2855
+    ],
+    "nozzle_radius": 0.072
+   },
+   {
+    "name": "JetEmitter_R",
+    "pos": [
+     0.3384,
+     0.1893,
+     0.0306
+    ],
+    "dir": [
+     0.1142,
+     0.9516,
+     -0.2855
+    ],
+    "nozzle_radius": 0.072
+   }
+  ],
+  "envelope": {
+   "width": 0.912,
+   "depth": 0.286,
+   "height": 0.33,
+   "min": [
+    -0.456,
+    0.254,
+    1.19
+   ],
+   "max": [
+    0.456,
+    0.54,
+    1.52
+   ]
+  },
+  "triangles": 1564
+ }
+}
