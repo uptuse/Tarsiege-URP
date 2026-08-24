@@ -62,7 +62,8 @@ namespace Tarsiege.EditorBuild
             CreateCinematicCameras();
             CreateFeatureSystems(); // after terrain + sun (wires both)
             CreateSkyRig();
-            BuildMountainRing(); // after the rig: SkyDirector drives its horizon anchor
+            // MountainRing retired 2026-08-24 (owner call): the photographic panorama
+            // skybox IS the horizon now; ring geometry would draw in front of it.
             BuildAlphaBase();
             BuildBetaBase();
             BuildComplexC();     // additive Site C; samples terrain, never writes it
@@ -241,8 +242,23 @@ namespace Tarsiege.EditorBuild
         static void SetDisplayName(GameObject go, string display)
         {
             var h = go.GetComponent<Health>();
-            if (h != null) h.displayName = display;
+            if (h != null) h.displayName = BrandDisplayName(display);
             go.name = display;
+        }
+
+        static string BrandDisplayName(string display)
+        {
+            if (string.IsNullOrEmpty(display)) return display;
+            return display.Replace("Alpha", "Gale").Replace("Beta", "Forge")
+                .Replace("Inventory Station", "Armory")
+                .Replace("Vehicle Station", "Hangar")
+                .Replace("AA Turret", "AA Sentry")
+                .Replace("Plasma Turret", "Plasma Sentry")
+                .Replace("Mortar Turret", "Mortar Sentry")
+                .Replace("Missile Turret", "Missile Sentry")
+                .Replace("Base Turret", "Sentry")
+                .Replace("Force Field", "Field Gate")
+                .Replace("Gate Field", "Field Gate");
         }
 
         /// <summary>Static decorative mesh with an optional MeshCollider (bunkers, walls, pads).</summary>
@@ -496,7 +512,7 @@ namespace Tarsiege.EditorBuild
 
             var marker = Group("Flag Marker", area.transform);
             marker.transform.localPosition = new Vector3(0f, 6.9f, 0f);
-            marker.AddComponent<Waypoint>().label = team + " Flag";
+            marker.AddComponent<Waypoint>().label = TeamUtil.DisplayName(team) + " Key";
             // F0029: the waypoint label carries the lock state ("[LOCKED]" while the
             // owner's power still shields the flag).
             var lockStatus = marker.AddComponent<FlagLockStatus>();
@@ -1115,8 +1131,7 @@ namespace Tarsiege.EditorBuild
             // at all in a player build. Left unwired (as it was), a build that ever loses the
             // skybox reference never gets it back. Serialize it here so the fallback exists
             // wherever the scene does.
-            director.skyboxSource = AssetDatabase.LoadAssetAtPath<Material>(
-                "Assets/Settings/TarsiegeSky.mat");
+            director.skyboxSource = SkyboxMaterial();
             director.flybyMesh = AssetDatabase.LoadAssetAtPath<Mesh>(
                 "Assets/Meshes/havoc_hull.asset");
             director.flybyMaterial = AssetDatabase.LoadAssetAtPath<Material>(
@@ -1884,7 +1899,7 @@ namespace Tarsiege.EditorBuild
             var root = Group("AlphaBase");
             var label = root.AddComponent<BaseLabel>();
             label.team = Team.Alpha;
-            label.baseName = "Alpha Base";
+            label.baseName = "Gale Station";
 
             // v2 enterable BunkerHall (ArchitectureForge, parallel-authored) with its
             // anchor transforms driving gameplay placement; degrades to the v1 solid
@@ -1919,7 +1934,7 @@ namespace Tarsiege.EditorBuild
             if (doorAnchor != null && !hasLargeField)
                 ff.transform.localScale = new Vector3(2.4f, 1.77f, 1f);
             SetTeam(ff, Team.Alpha);
-            SetDisplayName(ff, "Alpha Force Field");
+            SetDisplayName(ff, "Gale Field Gate");
 
             // Inventory stations: out in the open yard, in front of the hall with the
             // other props. The hall side-room anchors (Anchor_Inv*) are deliberately
@@ -1931,7 +1946,7 @@ namespace Tarsiege.EditorBuild
                 var inv = Place("Prefabs/BaseObjects/InventoryStation", f.At(rx, -20f),
                     f.YawOf(i == 0 ? 90f : -90f), root.transform);
                 SetTeam(inv, Team.Alpha);
-                SetDisplayName(inv, "Alpha Inventory Station " + (i + 1));
+                SetDisplayName(inv, "Gale Armory " + (i + 1));
             }
 
             // Vehicle station + pad. The v2 hall is 96 m wide (48 m half-width),
@@ -1941,7 +1956,7 @@ namespace Tarsiege.EditorBuild
             var vsGo = Place("Prefabs/BaseObjects/VehicleStation",
                 f.At(v2 ? 55f : 30f, v2 ? -16f : -8f), f.YawOf(0f), root.transform);
             SetTeam(vsGo, Team.Alpha);
-            SetDisplayName(vsGo, "Alpha Vehicle Station");
+            SetDisplayName(vsGo, "Gale Hangar");
 
             // Sentries.
             float turretX = v2 ? 62f : 32f, turretZ = v2 ? -55f : -26f;
@@ -1956,7 +1971,7 @@ namespace Tarsiege.EditorBuild
                 roofAnchor != null ? roofAnchor.position : f.At(0f, 22f), f.YawOf(0f),
                 root.transform);
             SetTeam(mast, Team.Alpha);
-            SetDisplayName(mast, "Alpha Pulse Sensor");
+            SetDisplayName(mast, "Gale Pulse Sensor");
 
             // Spawn points around the vehicle pad edge.
             BuildSpawnPoints(f, root.transform, Team.Alpha, v2
@@ -2034,7 +2049,7 @@ namespace Tarsiege.EditorBuild
             var root = Group("BetaBase");
             var label = root.AddComponent<BaseLabel>();
             label.team = Team.Beta;
-            label.baseName = "Beta Base";
+            label.baseName = "Forge Station";
 
             // v2: one enterable BunkerHall + two Bastion outposts (ArchitectureForge,
             // parallel-authored); v1 fallback: two small solid bunkers.
@@ -2084,7 +2099,7 @@ namespace Tarsiege.EditorBuild
                 var mast = Place("Prefabs/BaseObjects/PulseSensorMast",
                     f.At(0f, i == 0 ? sensorZ : -sensorZ), f.YawOf(0f), root.transform);
                 SetTeam(mast, Team.Beta);
-                SetDisplayName(mast, "Beta Pulse Sensor " + (i + 1));
+                SetDisplayName(mast, "Forge Pulse Sensor " + (i + 1));
                 ApplyTeamMaterials(mast, Team.Beta);
             }
 
@@ -2092,7 +2107,7 @@ namespace Tarsiege.EditorBuild
             var ff = Place("Prefabs/BaseObjects/ForceField", f.At(0f, -45f), f.YawOf(0f),
                 root.transform, "Beta Gate Field");
             SetTeam(ff, Team.Beta);
-            SetDisplayName(ff, "Beta Gate Field");
+            SetDisplayName(ff, "Forge Field Gate");
             var walls = Group("Walls", root.transform);
             string gateWallMesh = WallMeshName(out float gateTrim);
             var gwL = StaticMesh(gateWallMesh, "M_HullBeta", f.At(-6.5f, -45f), f.YawOf(90f),
@@ -2114,7 +2129,7 @@ namespace Tarsiege.EditorBuild
             var inv = Place("Prefabs/BaseObjects/InventoryStation", invPos, invYaw,
                 root.transform);
             SetTeam(inv, Team.Beta);
-            SetDisplayName(inv, "Beta Inventory Station");
+            SetDisplayName(inv, "Forge Armory");
             ApplyTeamMaterials(inv, Team.Beta);
 
             // Spawn points behind the hall, away from the Alpha approach. Beta had none at
@@ -2223,7 +2238,7 @@ namespace Tarsiege.EditorBuild
 
             var wp = Place("Prefabs/Sandbox/WaypointMarker",
                 OnGround(site.x, site.y), 0f, root.transform, "Waypoint Forge Complex");
-            wp.GetComponent<Waypoint>().label = "Forge Complex";
+            wp.GetComponent<Waypoint>().label = "Rim Gate";
 
             Forge.Ok("ComplexC at " + position.ToString("F1") + " yaw " +
                      BaseComplexForge.SiteYaw + " (deck " + BaseComplexForge.PlinthSink +
@@ -2231,7 +2246,7 @@ namespace Tarsiege.EditorBuild
         }
 
         /// <summary>
-        /// Fable 5 / The Carved Broadside. The terrain below this 460 x 380 m footprint
+        /// Crown Relay. The terrain below this 460 x 380 m footprint
         /// varies by roughly 45 m, so the prefab carries a 60 m carved plinth and is
         /// seated at the highest footprint sample. This keeps every interior route
         /// clear without changing one heightmap sample; the low side reads as a
@@ -2239,7 +2254,7 @@ namespace Tarsiege.EditorBuild
         /// </summary>
         static void BuildReliquary()
         {
-            var root = Group("CarvedBroadside");
+            var root = Group("CrownRelay");
             Vector2 site = ReliquaryBaseForge.Site;
             float deckY = MaxGroundY(site.x, site.y,
                 Mathf.Max(ReliquaryBaseForge.FootprintHalfX,
@@ -2252,21 +2267,21 @@ namespace Tarsiege.EditorBuild
             if (reliquary == null)
             {
                 Debug.LogWarning("[SceneForge] " + ReliquaryBaseForge.PrefabName +
-                    " missing — The Carved Broadside skipped. Run ForgeReliquary.");
+                    " missing — Crown Relay skipped. Run ForgeReliquary.");
                 return;
             }
 
-            CreateReflectionProbe("Carved Broadside Heart Reflection Probe",
+            CreateReflectionProbe("Crown Relay Heart Reflection Probe",
                 reliquary.transform.TransformPoint(new Vector3(0f, 36f, 0f)),
                 ReliquaryBaseForge.SiteYaw, new Vector3(360f, 112f, 310f),
                 reliquary.transform, 10f);
 
             var wp = Place("Prefabs/Sandbox/WaypointMarker",
                 OnGround(site.x, site.y), 0f, root.transform,
-                "Waypoint The Carved Broadside");
-            wp.GetComponent<Waypoint>().label = "The Carved Broadside";
+                "Waypoint Crown Relay");
+            wp.GetComponent<Waypoint>().label = "Crown Relay";
 
-            Forge.Ok("The Carved Broadside at " + position.ToString("F1") +
+            Forge.Ok("Crown Relay at " + position.ToString("F1") +
                 " — one visible heart, split approaches, open shoulders and crown");
         }
 
@@ -2479,7 +2494,7 @@ namespace Tarsiege.EditorBuild
             // bases already use exactly this marker for findability.
             var wp = Place("Prefabs/Sandbox/WaypointMarker",
                 gates[0].position, 0f, root.transform, "Waypoint Ski Course");
-            wp.GetComponent<Waypoint>().label = "Ski Course";
+            wp.GetComponent<Waypoint>().label = "Lines";
 
             Forge.Ok("SkiCourse (6 gates + waypoint)");
         }
@@ -2611,9 +2626,9 @@ namespace Tarsiege.EditorBuild
             var root = Group("Waypoints");
             (string label, Vector2 pos)[] wps =
             {
-                ("Alpha Base", SiteA),
-                ("Beta Base", SiteB),
-                ("Ski Bowl", new Vector2(1600f, 1800f)),
+                ("Gale Station", SiteA),
+                ("Forge Station", SiteB),
+                ("Bowl", new Vector2(1600f, 1800f)),
                 ("North Ridge", new Vector2(1200f, 2200f)),
                 ("East Ridge", new Vector2(2800f, 2000f)),
             };
@@ -2671,6 +2686,20 @@ namespace Tarsiege.EditorBuild
 
         // ==================================================================== lighting
 
+        /// <summary>
+        /// The shipping sky. The photographic horizon panorama outranks the forged
+        /// procedural blend sky (owner look call 2026-08-24 — the panorama, not the
+        /// MountainRing geometry, is the horizon). Its 8K texture is fetched heavy
+        /// content, so a fresh clone falls back to TarsiegeSky until it exists.
+        /// </summary>
+        static Material SkyboxMaterial()
+        {
+            var pano = AssetDatabase.LoadAssetAtPath<Material>(
+                "Assets/Materials/Sky/M_MountainPanorama.mat");
+            return pano != null ? pano
+                : AssetDatabase.LoadAssetAtPath<Material>("Assets/Settings/TarsiegeSky.mat");
+        }
+
         static void ConfigureLighting()
         {
             // Skybox + environment are SCENE RenderSettings, so they only persist if written into
@@ -2682,7 +2711,7 @@ namespace Tarsiege.EditorBuild
             // so nobody noticed the scene never actually referenced our material until it became a
             // photographic HDRI and the built-in gradient showed through instead. This is the
             // wipe-rule fix: the forge that owns the scene assigns the environment.
-            var sky = AssetDatabase.LoadAssetAtPath<Material>("Assets/Settings/TarsiegeSky.mat");
+            var sky = SkyboxMaterial();
             if (sky != null)
             {
                 RenderSettings.skybox = sky;
@@ -2694,7 +2723,7 @@ namespace Tarsiege.EditorBuild
                 // both doubles the haze (same reason UrpSetup.CreateSkybox sets it).
                 RenderSettings.fog = false;
                 DynamicGI.UpdateEnvironment();
-                Forge.Ok("RenderSettings.skybox → TarsiegeSky.mat");
+                Forge.Ok("RenderSettings.skybox → " + sky.name);
             }
             else
             {

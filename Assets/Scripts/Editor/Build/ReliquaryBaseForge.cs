@@ -7,9 +7,9 @@ using UnityEngine.Rendering;
 namespace Tarsiege.EditorBuild
 {
     /// <summary>
-    /// Fable 5 / The Carved Broadside: a building-scale movement battlefield cut from
+    /// Crown Relay: a building-scale movement battlefield cut from
     /// one monumental mass. The historical class name is retained because ForgeReliquary
-    /// is already a stable pipeline entry point; the emitted asset is a new base type.
+    /// is already a stable pipeline entry point; the emitted asset is a new Station type.
     ///
     /// Broadside supplies the spatial grammar (huge open volume, long speed halls,
     /// mutually visible elevations). Fable 5 supplies the discipline: no stacked
@@ -28,14 +28,17 @@ namespace Tarsiege.EditorBuild
 
         internal const string PrefabName = "ForgeCarvedBroadside_Fable5";
         internal const string PrefabPath = PrefabDir + PrefabName + ".prefab";
-        internal const string SceneInstanceName = "The Carved Broadside";
+        internal const string SceneInstanceName = "Crown Relay";
 
         // A plateau well clear of Alpha, Beta and Complex C. SceneForge seats the
         // monolithic plinth at the highest sample under the footprint.
         internal static readonly Vector2 Site = new Vector2(2300f, 700f);
         internal const float SiteYaw = 0f;
         internal const float FootprintHalfX = 230f;
-        internal const float FootprintHalfZ = 190f;
+        // The south-side roller loop reaches to z=-264 (centre -250, plus its
+        // 12 m trough and shell). Keep the terrain seating sample honest about the
+        // full authored footprint instead of treating the exterior route as scenery.
+        internal const float FootprintHalfZ = 265f;
 
         const int SkiLayer = GameLayers.InteriorSkiable;
         const int BaseLayer = GameLayers.BaseObject;
@@ -249,6 +252,39 @@ namespace Tarsiege.EditorBuild
             // They release at the bowl perimeter; the solid prow owns the final split.
             foreach (SkiRouteBuilder.RouteSpec approach in PrimaryApproaches())
                 yield return approach;
+
+            // Roller-coaster-scale exterior looping ramp across the south face. The 30 m
+            // centreline radius gives the upright capsule a very generous vertical
+            // turn, while the 24 m trough keeps a 12 m lateral fillet everywhere —
+            // exactly the production minimum validated below. A literal 360-degree
+            // return makes this deep U-trough overlap its own entry near the bottom
+            // (thin coaster rails can merge there; a 15 m-deep ski corridor cannot),
+            // so the final 45 degrees remain open as a momentum-preserving launch. Long flat leads make
+            // the feature readable, give the player room to enter glue above 8 m/s,
+            // and preserve a clean momentum exit after the crown.
+            yield return new SkiRouteBuilder.RouteSpec
+            {
+                name = "CarvedBroadside_Exterior_WallLoop",
+                primitive = RoutePrimitive.WallLoop,
+                center = new Vector3(0f, 50f, -250f),
+                radius = 30f,
+                startDeg = -90f,
+                sweepDeg = -315f,
+                loopNormal = Vector3.forward,
+                leadIn = new[]
+                {
+                    new Vector3(150f, 20f, -250f),
+                    new Vector3(110f, 20f, -250f),
+                    new Vector3(70f, 20f, -250f),
+                    new Vector3(40f, 20f, -250f),
+                },
+                width = 24f,
+                wallExtra = 3f,
+                thickness = 1.8f,
+                renderSegments = 36,
+                collisionSegments = 18,
+                smoothPasses = 2,
+            };
 
             // Broadside's long halls become two low speed canyons and two mutually
             // visible shoulder bands. They are long enough to matter at 100+ mph.
@@ -490,6 +526,10 @@ namespace Tarsiege.EditorBuild
             AddBoost(pads, new Vector3(112f, 5.25f, 108f), 180f, 16f);
             AddBoost(pads, new Vector3(-132f, 36.25f, 82f), 180f, 16f);
             AddBoost(pads, new Vector3(132f, 36.25f, -82f), 0f, 16f);
+            // Run-up for the exterior loop. The boost only fires after
+            // ski glue has latched, so it rewards a committed line rather than
+            // pulling a walking player onto the structure.
+            AddBoost(pads, new Vector3(105f, 20.25f, -250f), 0f, 22f);
         }
 
         static void AddBoost(Transform parent, Vector3 pos, float yaw, float width)
@@ -523,6 +563,9 @@ namespace Tarsiege.EditorBuild
             Anchor(anchors, "Inventory_Reserved_South", new Vector3(-88f, 6f, -106f));
             Anchor(anchors, "High_Breach_North", new Vector3(0f, 52f, 206f));
             Anchor(anchors, "High_Breach_South", new Vector3(0f, 52f, -206f));
+            Anchor(anchors, "Exterior_Loop_East_Entry", new Vector3(150f, 20f, -250f));
+            Anchor(anchors, "Exterior_Loop_Launch_Exit", new Vector3(21.21f, 28.79f, -250f));
+            Anchor(anchors, "Camera_Hero_Exterior_Loop", new Vector3(0f, 62f, -302f));
         }
 
         static void Anchor(Transform parent, string name, Vector3 position)

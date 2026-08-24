@@ -39,14 +39,13 @@ namespace Tarsiege
         ///
         /// CALIBRATED: with the post stack finally running (the renderer had no PostProcessData,
         /// so ACES tonemapping and all grading were being skipped entirely), the tonemapper pulls
-        /// the mids down and the whole set measured ~0.79x HDRP. Settled at +0.92 stops after
-        /// re-measuring with SkyDirector applied on every bookmark.
-        /// Raised by a further half-stop after the July 2026 gameplay review found terrain and
-        /// shadow-side architecture consistently too dark in the shipped Game view.
+        /// the mids down and the whole set measured ~0.79x HDRP. Keep the daylight mapping neutral:
+        /// day EV 12.3 contributes +0.07 here, so this bias cancels it. Weapon readability is handled
+        /// by FirstPersonWeaponLighting, not by lifting the entire world into highlight compression.
         /// Every previous constant in this file and in UrpLightUnits was tuned against an
         /// untonemapped image, so they are all suspect until re-measured.
         /// </summary>
-        public const float Bias = 1.42f;
+        public const float Bias = -0.07f;
 
         /// <summary>HDRP EV100 → URP postExposure offset in stops.</summary>
         public static float ToPostExposure(float ev) =>

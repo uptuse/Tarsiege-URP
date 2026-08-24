@@ -209,6 +209,11 @@ public override void Create()
                 _material = material;
                 _name = name;
                 profilingSampler = new ProfilingSampler(name);
+
+                // Standalone players can render directly into the backbuffer. This pass samples
+                // the current camera colour, so force URP to provide a sampleable intermediate
+                // target just as its official BlitAndSwapColor Render Graph sample does.
+                requiresIntermediateTexture = true;
             }
 
             public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)

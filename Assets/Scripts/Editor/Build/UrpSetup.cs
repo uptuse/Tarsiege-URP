@@ -243,7 +243,9 @@ namespace Tarsiege.EditorBuild
             asset.colorGradingMode = tier.name == "Showcase"
                 ? ColorGradingMode.HighDynamicRange
                 : ColorGradingMode.LowDynamicRange;
-            asset.colorGradingLutSize = tier.name == "Showcase" ? 65 : 32;
+            // External ColorLookup LUTs are authored at 32^3 and the shared VolumeProfile
+            // must validate under every quality tier, including Showcase.
+            asset.colorGradingLutSize = 32;
             asset.renderScale = tier.renderScale;
             asset.shadowDistance = tier.shadowDistance;
             asset.shadowCascadeCount = tier.cascades;

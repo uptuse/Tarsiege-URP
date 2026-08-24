@@ -81,10 +81,19 @@ namespace Tarsiege
         [Tooltip("Source skybox asset. Auto-captured on first apply; survives domain " +
                  "reloads (the DontSave runtime instance does not).")]
         public Material skyboxSource;
+        [Tooltip("Per-scene multiplier applied after the day/night sky exposure curve. " +
+                 "Use this to normalize LDR panoramas without retuning the global lighting curve.")]
+        [Range(0f, 2f)] public float skyExposureMultiplier = 1f;
+        [Tooltip("Base panoramic/cubemap yaw in degrees before the existing slow sky drift.")]
+        public float skyboxRotationOffset = ForgedSkyboxRotation;
 
         [Header("Sky Rig (SkyRig.prefab instance)")]
         [Tooltip("SkyRig root; repositioned to the camera every frame (no parallax).")]
         public Transform skyAnchor;
+
+        [Tooltip("MountainRing root; follows the camera in XZ at a fixed altitude (never Y). " +
+                 "Optional — leave empty and the ring simply stays parked at map centre.")]
+        public Transform horizonAnchor;
 
         [Tooltip("Star dome on the SkyRig. Found by name if left empty.")]
         public Renderer starDome;
@@ -251,25 +260,14 @@ namespace Tarsiege
         const float NightSkyExposureHdri = 0.45f;
         // Keep enough sky fill for combat readability without erasing the key-light
         // modeling that gives terrain, armor, and architecture their material read.
-        const float DayAmbient = 0.94f;
+        const float DayAmbient = 0.68f;
         const float NightAmbient = 0.06f;
         /// <summary>
-        /// Multiplier on the AUTHORED sky-fill intensity, for daylight readability.
-        ///
-        /// The playtest report was that too much of the map is unreadably dark during the
-        /// day — you cannot see your own weapon in shadow. The fill is the correct lever
-        /// and ambient is not: ambient is a uniform term that flattens AO, terrain relief
-        /// and material read (exactly the "don't kill our 3D effect" constraint), and
-        /// DayAmbient is already 0.94, so there is almost nothing left to give there.
-        /// The fill is a shadowless directional from opposite the sun, so raising it
-        /// lifts shadow-side surfaces while leaving key-light modelling, sun direction
-        /// and shadow shape intact.
-        ///
-        /// 1.7x takes the authored 6500 lux (0.0551 at SunLux 118000) to ~0.094, still
-        /// under 10% of key. Deliberately NOT a bake: BakeApv is GPU-only and its
-        /// LightingData ambient probe permanently overrides this dynamic day/night path.
+        /// Multiplier on the authored sky-fill intensity. Keep the world fill at its authored
+        /// value; the local first-person weapon has its own Player-layer lighting rig. Raising
+        /// this to solve a viewmodel problem washes out terrain relief, architecture, and haze.
         /// </summary>
-        const float DaylightFillBoost = 1.7f;
+        const float DaylightFillBoost = 1f;
         // Atmosphere. HDRP fog albedo was (0.86,0.90,1.0) clear / (0.62,0.68,0.80) storm; base
         // height 260 m with the layer thinning out by 700 m, which is what keeps the peaks clear.
         static readonly Color DayFogColor = new Color(0.86f, 0.90f, 1.0f);
@@ -277,6 +275,11 @@ namespace Tarsiege
         static readonly Color StormFogColor = new Color(0.62f, 0.68f, 0.80f);
         static readonly Color DayScatter = new Color(1.0f, 0.98f, 0.92f);
         static readonly Color SunsetScatter = new Color(1.0f, 0.72f, 0.45f);
+        /// <summary>World altitude the mountain ring is pinned to. 0 keeps the bands at the
+        /// height MountainRingForge authored them against — the terrain floor, not the
+        /// viewer.</summary>
+        const float HorizonAnchorY = 0f;
+
         const float FogBaseHeight = 260f;
         const float FogFalloff = 440f;        // (maximumHeight 700 - baseHeight 260)
         const float FogSkyStrength = 0.14f;
@@ -463,9 +466,22 @@ namespace Tarsiege
 
         void AnchorToCamera()
         {
-            if (skyAnchor == null) return;
+            if (skyAnchor == null && horizonAnchor == null) return;
             Camera cam = ResolveViewCamera();
-            if (cam != null) skyAnchor.position = cam.transform.position;
+            if (cam == null) return;
+
+            if (skyAnchor != null) skyAnchor.position = cam.transform.position;
+
+            // The horizon ring follows in XZ ONLY. Copying Y as well (as the sky rig does)
+            // would carry the mountains upward with a jetting player, which reads instantly
+            // as fake — celestial bodies belong at infinity, a mountain range does not.
+            // Holding Y also keeps the bands' authored altitudes meaningful: they are set
+            // against the terrain rim they have to clear, not against the viewer.
+            if (horizonAnchor != null)
+            {
+                Vector3 p = cam.transform.position;
+                horizonAnchor.position = new Vector3(p.x, HorizonAnchorY, p.z);
+            }
         }
 
         /// <summary>
@@ -608,9 +624,11 @@ namespace Tarsiege
             // `exposure`, because every one of those constants was calibrated against it;
             // re-pointing them at a 13x brighter night value would light the clouds at
             // midnight, not fix the sky.
+
             float skyExposure = blendSky
                 ? Mathf.Lerp(exposure, NightSkyExposureHdri * stormDim * cloudSkyDim, nightBlend)
                 : exposure;
+            skyExposure *= Mathf.Max(0f, skyExposureMultiplier);
 
             if (_skyboxInstance.HasProperty(SkyExposureId))
                 _skyboxInstance.SetFloat(SkyExposureId, skyExposure);
@@ -637,7 +655,7 @@ namespace Tarsiege
             if (_skyboxInstance.HasProperty(SkyAtmosphereId))
                 _skyboxInstance.SetFloat(SkyAtmosphereId, Mathf.Lerp(0.4f, 1.0f, day01));
             if (_skyboxInstance.HasProperty(SkyRotationId))
-                _skyboxInstance.SetFloat(SkyRotationId, ForgedSkyboxRotation + _skyDriftDeg);
+                _skyboxInstance.SetFloat(SkyRotationId, skyboxRotationOffset + _skyDriftDeg);
 
             float ambient = Mathf.Lerp(NightAmbient, DayAmbient, day01) * stormDim * cloudSkyDim;
             // Realtime probes capture the bases' cyan emissive strips. At full strength
@@ -993,7 +1011,7 @@ namespace Tarsiege
 
         void ApplyMoon(float sunElev)
         {
-            if (moonLight == null || !_sunDriven) return;
+            if (moonLight == null) return;
             float fade = Mathf.Clamp01((5f - sunElev) / 10f);
             bool on = fade > 0.001f;
             moonLight.enabled = on;

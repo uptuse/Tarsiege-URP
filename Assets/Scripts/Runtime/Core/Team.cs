@@ -21,9 +21,20 @@ namespace Tarsiege
         {
             switch (t)
             {
-                case Team.Alpha: return new Color(0.25f, 0.85f, 1f);   // cyan
-                case Team.Beta: return new Color(1f, 0.62f, 0.12f);    // amber
+                case Team.Alpha: return new Color32(0x25, 0xD9, 0x82, 0xFF); // Gale velocity green
+                case Team.Beta: return new Color32(0xFF, 0x6B, 0x2C, 0xFF);  // Forge signal orange
                 default: return new Color(0.7f, 0.7f, 0.7f);
+            }
+        }
+
+        /// <summary>Player-facing faction name; serialized and network identifiers stay stable.</summary>
+        public static string DisplayName(Team t)
+        {
+            switch (t)
+            {
+                case Team.Alpha: return "Gale";
+                case Team.Beta: return "Forge";
+                default: return "Neutral";
             }
         }
 
@@ -44,8 +55,8 @@ namespace Tarsiege
         {
             switch (t)
             {
-                case Team.Alpha: return new Color(0.129f, 0.310f, 0.471f);  // faded navy
-                case Team.Beta: return new Color(0.478f, 0.157f, 0.133f);   // oxidized red
+                case Team.Alpha: return new Color32(0x07, 0x3D, 0x2A, 0xFF); // deep pine
+                case Team.Beta: return new Color32(0x51, 0x23, 0x14, 0xFF);  // burnt umber
                 default: return new Color(0.690f, 0.690f, 0.690f);          // pack "BareMetal"
             }
         }
@@ -55,8 +66,8 @@ namespace Tarsiege
         {
             switch (t)
             {
-                case Team.Alpha: return new Color(0.659f, 0.702f, 0.714f);  // cool off-white
-                case Team.Beta: return new Color(0.200f, 0.125f, 0.169f);   // dark plum steel
+                case Team.Alpha: return new Color32(0xE8, 0xEF, 0xE7, 0xFF); // mineral white
+                case Team.Beta: return new Color32(0xFF, 0xF1, 0xD5, 0xFF);  // hot ivory
                 default: return new Color(0.420f, 0.440f, 0.450f);
             }
         }
@@ -66,8 +77,8 @@ namespace Tarsiege
         {
             switch (t)
             {
-                case Team.Alpha: return new Color(0f, 0.710f, 1f);
-                case Team.Beta: return new Color(1f, 0.361f, 0f);
+                case Team.Alpha: return new Color32(0x25, 0xD9, 0x82, 0xFF);
+                case Team.Beta: return new Color32(0xFF, 0x6B, 0x2C, 0xFF);
                 default: return Color.white;
             }
         }

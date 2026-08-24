@@ -4,7 +4,7 @@ using UnityEngine.Rendering.Universal;
 
 namespace Tarsiege
 {
-    [CreateAssetMenu(menuName = "Tarsiege/Presentation/Visual Quality Profile")]
+    [CreateAssetMenu(menuName = "Let Gravity Wait/Presentation/Visual Quality Profile")]
     public sealed class VisualQualityProfile : ScriptableObject
     {
         public VisualQualityTier tier;
@@ -46,7 +46,12 @@ namespace Tarsiege
                  "switch.")]
         public bool contactShadows;
 
-        [Min(500f)] public float cameraFarClip = 3500f;
+        [Tooltip("Applied to EVERY camera by Apply(), so this — not the value SceneForge " +
+                 "authors on the camera — is the far clip that ships. It must clear the " +
+                 "terrain, not the play corridor: the map spans 0..4096 and the sites sit " +
+                 "~1500 m from centre, so the far corner is up to ~4400 m away. Below that " +
+                 "the terrain's own far edge clips and the horizon reads as a hard cutoff.")]
+        [Min(500f)] public float cameraFarClip = 6000f;
         [Tooltip("URP render scale for this tier. URP resolves at renderScale and upscales " +
                  "with the asset's upscaling filter, so unlike HDRP DRS this is a direct " +
                  "asset setting rather than a per-frame scaler.")]

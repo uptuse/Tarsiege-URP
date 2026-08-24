@@ -126,6 +126,10 @@ namespace Tarsiege
             {
                 _material = material;
                 profilingSampler = new ProfilingSampler("Tarsiege Night Vision");
+
+                // The fullscreen effect reads camera colour. Player builds may otherwise render
+                // straight to the backbuffer, which cannot be used as this blit's source texture.
+                requiresIntermediateTexture = true;
             }
 
             public override void RecordRenderGraph(RenderGraph renderGraph,
