@@ -217,9 +217,12 @@ class Build:
         self.col.objects.link(ob)
         self._smooth(ob)
         out = [ob]
+        rel = M  # root-relative placement (translation @ rotation @ scale)
         self.parts.append({"part": part, "object": ob.name, "role": role or material, "material": material,
                            "loc": [round(v, 4) for v in loc], "uniform_scale": round(s, 5), "fit": list(fit),
-                           "mirrored": mirror})
+                           "mirrored": mirror,
+                           "rot_euler_deg": [round(math.degrees(a), 3) for a in rel.to_euler()],
+                           "scale": [round(v, 5) for v in rel.to_scale()]})
         if mirror:
             mob = ob.copy(); mob.data = ob.data.copy()
             mob.name = ob.name + "_R" if not name else name.replace("_L", "_R") if "_L" in name else name + "_R"

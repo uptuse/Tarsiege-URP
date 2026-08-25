@@ -64,6 +64,34 @@ V5 substrate bias (cool graphite / burnished ochre / plum-copper). Deployed widt
 `ExhaustFxForge`-style scalar profiles (rate/size/speed), throat shape masks, and scorch/emissive vertex channels,
 never from a class-specific particle system. See `INVENTORY.md` §8.
 
+## Kitbash Bench — the phone app (`app/`)
+A self-contained web workbench (three.js inlined; no network needed) for snapping the same parts together on a
+phone: `app/kitbash_bench.html` (also published as a private Artifact — link in the session report).
+* **Frame**: class chip top-left loads the decimated approved armor, the root at the bible mount, the wire
+  envelope band and throat-radius reference.
+* **Parts** tab: filter by ship/role, tap to add (auto-fit by role: nozzles to the class throat Ø, wings 0.25 m…);
+  "Load mockup…" loads any of JP01–JP10 from `mockups/manifest.json`.
+* **Gestures**: one finger drags the selected part in the active mode (Move / Rotate / Scale; Free or X/Y/Z
+  axis chips in Blender axes — Y is backward, Z is up); two fingers orbit, pinch zooms (pinch scales in Scale
+  mode); tap selects, tap empty deselects.
+* **Shape** tab: fit-to-size by long/mid/short axis, orient long axis (wide end first), 5 mm nudges, 15° turns,
+  live Mirror across the root plane, duplicate, delete, V5 palette swatches.
+* **Snap** tab: 5 mm / 5° snapping, Drop-onto-surface (raycast along an axis onto parts or armor, aligned to
+  the normal), Attach-to-nearest-part, review-angle cameras, visibility toggles.
+* **Emit** tab: JetEmitter_<tag> at the selected nozzle's wide end + Validate 4/4/2 (emitter set, band, tris).
+* **Save** tab: named slots + autosave (this browser only), Export/Copy/Import layout JSON — **the JSON is the
+  same Blender-space, root-relative shape as `mockups/manifest.json`**, so a phone layout can be pasted into
+  a preset or loaded by the Blender add-on — and a screenshot you long-press to save.
+Rebuild: `blender -b --python app/export_web_parts.py -- --out app/parts.json` →
+`python3 app/assemble_app.py app/app_template.html app/vendor/three-0.170-classic.js app/parts.json mockups/manifest.json app/kitbash_bench.html`.
+
+## Blender add-on (`tools/tarsiege_kitbash_addon.py`)
+Desktop companion with the same vocabulary: Preferences ▸ Add-ons ▸ Install, then the **Kitbash** tab in the
+3D viewport sidebar — Load Frame, parts browser (appends from the library, recentres, fits, parents to the
+root), Fit/Orient/Origin/Aim, live Mirror + Bake, Face-snap preset, Drop onto surface, Attach to active,
+emitters + Validate, palette, manifest/FBX(Unity axes)/snapshot export. Headless test:
+`blender -b --python tools/addon_smoke.py -- tools/tarsiege_kitbash_addon.py library/ship_parts_library.blend /tmp/kb`.
+
 ## Rebuild
 ```bash
 # 1. part library + sheets (≈1 min; reads the packs from the primary tree, writes only here)

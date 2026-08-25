@@ -1,0 +1,396 @@
+<title>Kitbash Bench</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+:root{
+  --ground:#070C16; --panel:#111A28; --panel-2:#182437; --line:#22304A; --ink:#E8EFE7; --muted:#8A9AB3;
+  --accent:#38C8FF; --accent-ink:#06121C; --pass:#25D982; --warn:#FF6B2C; --shadow:0 -8px 30px rgba(0,0,0,.45);
+  --display:'Barlow Condensed',Impact,'Arial Narrow',sans-serif; --body:'IBM Plex Sans',system-ui,-apple-system,Segoe UI,sans-serif;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){ --ground:#070C16; --panel:#111A28; --panel-2:#182437; --line:#22304A; --ink:#E8EFE7; --muted:#8A9AB3; } }
+:root[data-theme="dark"]{ --ground:#070C16; --panel:#111A28; --panel-2:#182437; --line:#22304A; --ink:#E8EFE7; --muted:#8A9AB3; }
+:root[data-theme="light"]{ --ground:#0B1220; --panel:#F3F6FA; --panel-2:#E4EAF3; --line:#C7D1E0; --ink:#0E1626; --muted:#4E5D75; --accent:#0E8FC7; --accent-ink:#FFFFFF; --pass:#118A55; --warn:#C24A12; }
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--ground);color:var(--ink);font-family:var(--body);font-size:14px;overflow:hidden;overscroll-behavior:none}
+#app{position:fixed;inset:0;display:flex;flex-direction:column}
+#gl{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+.hud{position:absolute;top:calc(env(safe-area-inset-top) + 8px);left:8px;right:8px;display:flex;gap:6px;align-items:center;pointer-events:none;flex-wrap:wrap}
+.hud > *{pointer-events:auto}
+.chip{font-family:var(--display);text-transform:uppercase;letter-spacing:.06em;font-weight:600;font-size:13px;line-height:1;padding:7px 10px;border-radius:4px;background:color-mix(in srgb,var(--panel) 82%,transparent);color:var(--ink);border:1px solid var(--line);backdrop-filter:blur(6px);display:inline-flex;gap:6px;align-items:center;font-variant-numeric:tabular-nums}
+.chip.pass{border-color:var(--pass);color:var(--pass)} .chip.warn{border-color:var(--warn);color:var(--warn)} .chip.acc{border-color:var(--accent);color:var(--accent)}
+.chip select{appearance:none;background:transparent;border:0;color:inherit;font:inherit;padding:0;text-transform:inherit;letter-spacing:inherit}
+.chip button{all:unset;cursor:pointer}
+.sel{position:absolute;left:8px;right:8px;top:calc(env(safe-area-inset-top) + 48px);pointer-events:none;display:flex;gap:6px;flex-wrap:wrap}
+.sel .chip{font-family:var(--body);text-transform:none;letter-spacing:0;font-weight:500;font-size:12px}
+.modes{position:absolute;left:8px;right:8px;bottom:calc(var(--sheet-h,44vh) + 10px);display:flex;gap:6px;align-items:center;justify-content:center;flex-wrap:wrap;transition:bottom .2s ease;z-index:3;pointer-events:none}
+.modes > *{pointer-events:auto}
+.seg{display:inline-flex;background:color-mix(in srgb,var(--panel) 88%,transparent);border:1px solid var(--line);border-radius:6px;overflow:hidden;backdrop-filter:blur(6px)}
+.seg button{all:unset;cursor:pointer;font-family:var(--display);text-transform:uppercase;letter-spacing:.05em;font-weight:600;font-size:14px;padding:10px 9px;color:var(--muted);min-width:40px;text-align:center}
+.seg button.on{background:var(--accent);color:var(--accent-ink)}
+.seg.axes button{min-width:30px;padding:10px 7px}
+.sheet{position:absolute;left:0;right:0;bottom:0;height:var(--sheet-h,44vh);background:var(--panel);border-top:1px solid var(--line);box-shadow:var(--shadow);display:flex;flex-direction:column;transition:height .2s ease;z-index:4;padding-bottom:env(safe-area-inset-bottom)}
+.sheet.collapsed{--sheet-h:52px}
+.grip{height:20px;display:flex;justify-content:center;align-items:center;cursor:pointer}
+.grip i{width:44px;height:4px;border-radius:2px;background:var(--line)}
+.tabs{display:flex;padding:0 8px;gap:2px;border-bottom:1px solid var(--line)}
+.tabs button{all:unset;cursor:pointer;flex:1;text-align:center;font-family:var(--display);text-transform:uppercase;letter-spacing:.08em;font-weight:600;font-size:14px;padding:6px 0 8px;color:var(--muted);border-bottom:2px solid transparent}
+.tabs button.on{color:var(--accent);border-bottom-color:var(--accent)}
+.panes{flex:1;overflow:hidden;position:relative}
+.pane{position:absolute;inset:0;overflow-y:auto;padding:10px 12px;display:none;-webkit-overflow-scrolling:touch}
+.pane.on{display:block}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 10px}
+.row.tight{gap:4px}
+label.l{font-family:var(--display);text-transform:uppercase;letter-spacing:.08em;font-size:12px;color:var(--muted);min-width:58px}
+select,input[type=text],textarea{background:var(--panel-2);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:8px 10px;font:inherit;min-height:38px}
+select{appearance:none;padding-right:26px;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 14px) 16px,calc(100% - 9px) 16px;background-size:5px 5px;background-repeat:no-repeat}
+textarea{width:100%;min-height:96px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px}
+.btn{all:unset;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;background:var(--panel-2);border:1px solid var(--line);color:var(--ink);border-radius:4px;padding:0 12px;min-height:40px;font-family:var(--display);text-transform:uppercase;letter-spacing:.06em;font-weight:600;font-size:14px;white-space:nowrap}
+.btn:active{transform:translateY(1px)} .btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.btn.acc{background:var(--accent);color:var(--accent-ink);border-color:transparent} .btn.warn{border-color:var(--warn);color:var(--warn)} .btn.sm{min-height:34px;padding:0 9px;font-size:13px}
+.btn:disabled{opacity:.4;pointer-events:none}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
+.part{all:unset;cursor:pointer;display:flex;flex-direction:column;gap:2px;background:var(--panel-2);border:1px solid var(--line);border-radius:4px;padding:8px 10px;min-height:52px}
+.part:active{border-color:var(--accent)}
+.part b{font-family:var(--display);font-weight:600;font-size:15px;letter-spacing:.02em}
+.part span{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.part em{font-style:normal;font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--accent)}
+.stepper{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden;background:var(--panel-2)}
+.stepper button{all:unset;cursor:pointer;width:40px;min-height:38px;text-align:center;font-weight:600;color:var(--ink);font-size:18px}
+.stepper output{min-width:74px;text-align:center;line-height:38px;font-variant-numeric:tabular-nums;font-weight:500;border-left:1px solid var(--line);border-right:1px solid var(--line)}
+.swatches{display:flex;gap:6px;flex-wrap:wrap}
+.sw{all:unset;cursor:pointer;width:38px;height:38px;border-radius:4px;border:2px solid var(--line);box-sizing:border-box}
+.sw:focus-visible,.sw.on{border-color:var(--accent)}
+.hint{color:var(--muted);font-size:12px;line-height:1.45;margin:4px 0 10px}
+h4{font-family:var(--display);text-transform:uppercase;letter-spacing:.1em;font-size:12px;color:var(--muted);margin:12px 0 6px;font-weight:600}
+.toast{position:absolute;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 90px);background:var(--panel);border:1px solid var(--line);color:var(--ink);padding:8px 12px;border-radius:4px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:5;max-width:90vw;text-align:center}
+.toast.show{opacity:1}
+#shot{max-width:100%;border:1px solid var(--line);border-radius:4px;display:none}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font-size:12px;font-variant-numeric:tabular-nums}
+.kv dt{color:var(--muted)} .kv dd{margin:0}
+@media (min-width:900px){ .sheet{left:auto;width:420px;top:0;height:auto!important;border-top:0;border-left:1px solid var(--line)} .modes{left:calc((100vw - 420px)/2);bottom:20px} .hud,.sel{right:436px} .grip{display:none} }
+@media (prefers-reduced-motion: reduce){ .sheet,.modes,.toast{transition:none} }
+</style>
+
+<div id="app">
+  <canvas id="gl"></canvas>
+  <div class="hud">
+    <span class="chip acc"><select id="cls" aria-label="Frame class"><option value="Light">Light · Kite</option><option value="Medium" selected>Medium · Roamer</option><option value="Heavy">Heavy · Breaker</option></select></span>
+    <span class="chip" id="chipEmit">0/4 emitters</span>
+    <span class="chip" id="chipEnv">— m wide</span>
+    <span class="chip"><button id="undo" aria-label="Undo">↶ undo</button></span>
+    <span class="chip"><button id="theme" aria-label="Toggle theme">◐</button></span>
+  </div>
+  <div class="sel" id="selrow"></div>
+  <div class="modes">
+    <div class="seg" id="modeSeg">
+      <button data-m="move" class="on">Move</button><button data-m="rotate">Rotate</button><button data-m="scale">Scale</button><button data-m="orbit">Orbit</button>
+    </div>
+    <div class="seg axes" id="axisSeg">
+      <button data-a="free" class="on">Free</button><button data-a="X">X</button><button data-a="Y">Y</button><button data-a="Z">Z</button>
+    </div>
+  </div>
+  <div class="sheet" id="sheet">
+    <div class="grip" id="grip"><i></i></div>
+    <div class="tabs" id="tabs">
+      <button data-t="parts" class="on">Parts</button><button data-t="shape">Shape</button><button data-t="snap">Snap</button><button data-t="emit">Emit</button><button data-t="save">Save</button>
+    </div>
+    <div class="panes">
+      <div class="pane on" data-p="parts">
+        <div class="row">
+          <select id="fShip" aria-label="Ship"><option value="ALL">All ships</option><option value="R35">R35 Caravan</option><option value="SPW">Sparrow Kestrel</option><option value="F3">F3 Havoc</option><option value="SFF">SF-Fighter Shrike</option></select>
+          <select id="fRole" aria-label="Role"><option value="ALL">All roles</option><option value="nozzle">Nozzle</option><option value="pod">Pod</option><option value="wing">Wing</option><option value="socket">Socket</option><option value="spine">Spine</option><option value="vent">Vent</option><option value="pipe">Pipe</option></select>
+          <select id="preset" aria-label="Load mockup"><option value="">Load mockup…</option></select>
+        </div>
+        <p class="hint">Tap a part to add it beside the root. One finger drags the selected part in the current mode; two fingers orbit and pinch. Tap empty space to deselect.</p>
+        <div class="grid" id="partGrid"></div>
+      </div>
+      <div class="pane" data-p="shape">
+        <div class="row"><label class="l">Fit</label>
+          <select id="fitAxis"><option value="long">Long axis</option><option value="mid">Mid axis</option><option value="short">Short axis</option></select>
+          <span class="stepper"><button id="fitDn">−</button><output id="fitVal">0.250 m</output><button id="fitUp">+</button></span>
+          <button class="btn sm" id="fitGo">Apply</button></div>
+        <div class="row"><label class="l">Orient</label><span class="hint" style="margin:0">long axis → wide end first</span></div>
+        <div class="row tight" id="orientRow">
+          <button class="btn sm" data-o="+X">+X</button><button class="btn sm" data-o="-X">−X</button><button class="btn sm" data-o="+Y">+Y back</button><button class="btn sm" data-o="-Y">−Y</button><button class="btn sm" data-o="+Z">+Z up</button><button class="btn sm" data-o="-Z">−Z</button>
+        </div>
+        <div class="row"><label class="l">Nudge</label>
+          <span class="stepper"><button data-n="X,-1">−X</button><output>5 mm</output><button data-n="X,1">+X</button></span>
+          <span class="stepper"><button data-n="Y,-1">−Y</button><output>5 mm</output><button data-n="Y,1">+Y</button></span>
+          <span class="stepper"><button data-n="Z,-1">−Z</button><output>5 mm</output><button data-n="Z,1">+Z</button></span></div>
+        <div class="row"><label class="l">Turn</label>
+          <span class="stepper"><button data-r="X,-1">−X</button><output>15°</output><button data-r="X,1">+X</button></span>
+          <span class="stepper"><button data-r="Y,-1">−Y</button><output>15°</output><button data-r="Y,1">+Y</button></span>
+          <span class="stepper"><button data-r="Z,-1">−Z</button><output>15°</output><button data-r="Z,1">+Z</button></span></div>
+        <div class="row"><label class="l">Part</label>
+          <button class="btn sm" id="mirror">Mirror ⇄</button><button class="btn sm" id="dup">Duplicate</button><button class="btn sm" id="flipWide">Flip end</button><button class="btn sm warn" id="del">Delete</button></div>
+        <h4>Material</h4>
+        <div class="swatches" id="swatches"></div>
+      </div>
+      <div class="pane" data-p="snap">
+        <div class="row"><label class="l">Grid</label><button class="btn sm" id="gridBtn">Snap 5 mm · off</button><button class="btn sm" id="angBtn">Snap 5° · off</button></div>
+        <div class="row"><label class="l">Drop</label>
+          <select id="dropAxis"><option value="-Y">toward body (−Y)</option><option value="+Y">backward (+Y)</option><option value="-Z">down (−Z)</option><option value="+Z">up (+Z)</option><option value="-X">inboard (−X)</option><option value="+X">outboard (+X)</option></select>
+          <button class="btn sm acc" id="dropGo">Drop onto surface</button></div>
+        <p class="hint">Drop casts from the part along the chosen axis and lands it on the first surface (another part or the armor). The axis is aligned to the surface normal.</p>
+        <div class="row"><label class="l">Attach</label><button class="btn sm" id="attachGo">Attach to nearest part</button></div>
+        <p class="hint">Attach moves the selected part so its origin sits on the closest face-centre of the nearest other part — then nudge or drag with grid snap.</p>
+        <div class="row"><label class="l">View</label><button class="btn sm" data-v="rear34">Rear ¾</button><button class="btn sm" data-v="rear">Rear</button><button class="btn sm" data-v="side">Side</button><button class="btn sm" data-v="top">Top</button><button class="btn sm" id="frame">Frame</button></div>
+        <div class="row"><label class="l">Show</label><button class="btn sm" id="tgMan">Armor · on</button><button class="btn sm" id="tgEnv">Envelope · on</button><button class="btn sm" id="tgFx">FX · on</button></div>
+      </div>
+      <div class="pane" data-p="emit">
+        <p class="hint">Every nozzle needs one real emitter. Select a nozzle, pick its tag, and the emitter lands at the wide end pointing out. Light/Medium own UL·UR·LL·LR, Heavy owns L·R.</p>
+        <div class="row"><label class="l">Tag</label><select id="emitTag"><option>UL</option><option>UR</option><option>LL</option><option>LR</option><option>L</option><option>R</option></select><button class="btn sm acc" id="emitGo">Add emitter</button><button class="btn sm" id="emitDel">Remove</button></div>
+        <div class="row"><button class="btn sm" id="validate">Validate 4/4/2</button></div>
+        <dl class="kv" id="validOut"></dl>
+      </div>
+      <div class="pane" data-p="save">
+        <div class="row"><input type="text" id="layoutName" value="JPxx_MyLayout" aria-label="Layout name" style="flex:1"><button class="btn sm acc" id="saveLocal">Save here</button></div>
+        <div class="row" id="slots"></div>
+        <div class="row"><button class="btn sm" id="exportBtn">Export JSON</button><button class="btn sm" id="copyBtn">Copy</button><button class="btn sm" id="importBtn">Import pasted</button><button class="btn sm" id="shotBtn">Screenshot</button><button class="btn sm warn" id="clearBtn">Clear layout</button></div>
+        <textarea id="json" aria-label="Layout JSON" placeholder="Export writes the layout here (Blender-space, root-relative — the same shape as mockups/manifest.json). Paste a layout and tap Import to load it."></textarea>
+        <p class="hint">Long-press the screenshot to save it to your phone. Layouts saved here live in this browser only.</p>
+        <img id="shot" alt="Layout screenshot">
+      </div>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+</div>
+
+<script>/*THREE*/{{THREE}}</script>
+<script id="parts-data" type="application/json">{{PARTS}}</script>
+<script id="presets-data" type="application/json">{{PRESETS}}</script>
+<script>
+(function(){
+'use strict';
+const T = window.THREE;
+const DATA = JSON.parse(document.getElementById('parts-data').textContent);
+const PRESETS = JSON.parse(document.getElementById('presets-data').textContent);
+// ---------- constants (mirror build_jetpack_mockups.py) ----------
+const MOUNT = {Light:[0,0.198,1.345], Medium:[0,0.260,1.335], Heavy:[0,0.325,1.330]};
+const NOZ_R = {Light:0.031, Medium:0.045, Heavy:0.072};
+const ENV = {Light:[0.52,0.56], Medium:[0.58,0.58], Heavy:[0.72,0.52]};
+const TAGS = {Light:['UL','UR','LL','LR'], Medium:['UL','UR','LL','LR'], Heavy:['L','R']};
+const FIT_DEFAULT = {nozzle:['mid',0.10], pod:['long',0.26], wing:['long',0.25], socket:['long',0.08], spine:['long',0.28], vent:['long',0.10], pipe:['long',0.20], other:['long',0.15]};
+const PAL = {
+  Armor:{Light:0x2e4258, Medium:0x4a3418, Heavy:0x4a1418}, Key:{Light:0x4f8899, Medium:0x7a3a16, Heavy:0x7d4d16},
+  Paint:0x2f6a54, Mechanical:0x1a222c, Actuator:0x6b757f, Dark:0x0a0d12, Throat:0x05070a, Signal:0x25d982, Mannequin:0x2a2f38
+};
+const SWATCH = ['Armor','Key','Paint','Mechanical','Actuator','Dark','Throat','Signal'];
+// Blender (Z-up) <-> three (Y-up):  x'=x, y'=z, z'=-y
+const C = new T.Matrix4().set(1,0,0,0, 0,0,1,0, 0,-1,0,0, 0,0,0,1);
+const Ci = C.clone().transpose();
+const bl2th = v => new T.Vector3(v[0], v[2], -v[1]);
+const th2bl = v => [v.x, -v.z, v.y];
+const AX = {X:new T.Vector3(1,0,0), Y:new T.Vector3(0,0,-1), Z:new T.Vector3(0,1,0)};   // Blender axes in three space
+// ---------- scene ----------
+const canvas = document.getElementById('gl');
+const renderer = new T.WebGLRenderer({canvas, antialias:true, preserveDrawingBuffer:true, alpha:false});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = T.SRGBColorSpace; renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+const scene = new T.Scene(); scene.background = new T.Color(0x070c16);
+const camera = new T.PerspectiveCamera(42, 1, 0.02, 60);
+const hemi = new T.HemisphereLight(0x9cc0ff, 0x2a2f3a, 1.6); scene.add(hemi);
+function dlight(c, i, p){ const l = new T.DirectionalLight(c, i); l.position.copy(p); scene.add(l); return l; }
+const key = dlight(0xffd6ad, 4.2, new T.Vector3(1.6,1.6,-2.2)), fill = dlight(0x6199ff, 1.8, new T.Vector3(-2.4,0.4,-1.4)), rim = dlight(0x4ce0ff, 2.6, new T.Vector3(-0.6,1.2,2.4));
+const lightTarget = new T.Object3D(); scene.add(lightTarget); [key,fill,rim].forEach(l=>l.target=lightTarget);
+const root = new T.Group(); root.name='JetpackRoot'; scene.add(root);
+const axes = new T.AxesHelper(0.08); root.add(axes);
+const manGroup = new T.Group(); scene.add(manGroup);
+const envBox = new T.LineSegments(new T.EdgesGeometry(new T.BoxGeometry(1,1,1)), new T.LineBasicMaterial({color:0x38c8ff, transparent:true, opacity:0.35})); root.add(envBox);
+const fxGroup = new T.Group(); scene.add(fxGroup);
+const mats = {}; function mat(name, cls){ const k=name+(PAL[name].Light!==undefined?cls:''); if(mats[k]) return mats[k];
+  const col = PAL[name].Light!==undefined ? PAL[name][cls] : PAL[name];
+  const m = new T.MeshStandardMaterial({color:col, metalness:['Mechanical','Actuator'].includes(name)?0.9:(name==='Paint'?0.1:0.5), roughness:['Mechanical','Actuator'].includes(name)?0.22:0.55, flatShading:true});
+  if(name==='Signal'){ m.emissive=new T.Color(0x25d982); m.emissiveIntensity=2.2; }
+  mats[k]=m; return m; }
+const fxMat = {core:new T.MeshBasicMaterial({color:0xd8f4ff, transparent:true, opacity:0.45, depthWrite:false}), wake:new T.MeshBasicMaterial({color:0x8fa4ff, transparent:true, opacity:0.10, depthWrite:false})};
+const selMat = new T.MeshBasicMaterial({color:0x38c8ff, wireframe:true, transparent:true, opacity:0.5});
+// ---------- geometry decode ----------
+const geoCache = {}; const shapeCache = {};
+function b64(s){ const bin=atob(s); const u=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i); return u.buffer; }
+function decode(d, centred){ const q=new Int16Array(b64(d.p)); const idx = d.i16? new Uint16Array(b64(d.i)) : new Uint32Array(b64(d.i));
+  const pos=new Float32Array(q.length); const s=d.s/32767; for(let i=0;i<q.length;i+=3){ const x=q[i]*s, y=q[i+1]*s, z=q[i+2]*s; // blender coords
+    const bx = centred? x : x+d.c[0], by = centred? y : y+d.c[1], bz = centred? z : z+d.c[2]; pos[i]=bx; pos[i+1]=bz; pos[i+2]=-by; }
+  const g=new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(pos,3)); g.setIndex(new T.BufferAttribute(idx,1));
+  const ng = g.toNonIndexed(); ng.computeVertexNormals(); ng.computeBoundingBox(); return ng; }
+function partGeo(name){ if(!geoCache[name]) geoCache[name]=decode(DATA.parts[name], true); return geoCache[name]; }
+function partShape(name){ // principal axes in *three local* space of the centred geometry + wide sign
+  if(shapeCache[name]) return shapeCache[name];
+  const g=partGeo(name); const bb=g.boundingBox; const dims=[bb.max.x-bb.min.x, bb.max.y-bb.min.y, bb.max.z-bb.min.z];
+  const order=[0,1,2].sort((a,b)=>dims[b]-dims[a]); const ax=order[0]; const p=g.attributes.position.array; const n=p.length/3;
+  const lo=bb.min.getComponent(ax), hi=bb.max.getComponent(ax), L=Math.max(hi-lo,1e-6); const o=[0,1,2].filter(i=>i!==ax);
+  function spread(test){ let mn=[1e9,1e9], mx=[-1e9,-1e9], c=0; for(let i=0;i<n;i++){ const v=p[i*3+ax]; if(!test(v)) continue; c++; for(let k=0;k<2;k++){ const w=p[i*3+o[k]]; if(w<mn[k])mn[k]=w; if(w>mx[k])mx[k]=w; } } return c<3?0:Math.max(mx[0]-mn[0],mx[1]-mn[1]); }
+  const sign = spread(v=>v>hi-0.22*L) >= spread(v=>v<lo+0.22*L) ? 1 : -1;
+  shapeCache[name]={dims, order, ax, sign, end: sign>0?hi:lo}; return shapeCache[name]; }
+// ---------- state ----------
+const S = { cls:'Medium', parts:[], emitters:[], selected:null, mode:'move', axis:'free', grid:false, ang:false, fitAxis:'long', fitVal:0.25, showMan:true, showEnv:true, showFx:true, undo:[] };
+const MIRROR = new T.Matrix4().makeScale(-1,1,1);
+function makePart(name, matName){ const g=partGeo(name); const m=new T.Mesh(g, mat(matName, S.cls)); m.userData={part:name, matName, twin:null, flip:1, kind:'part', role:DATA.roles[name]||'other'}; root.add(m); S.parts.push(m); return m; }
+function makeBox(size, matName){ const g=new T.BoxGeometry(size[0],size[2],size[1]); const m=new T.Mesh(g, mat(matName,S.cls)); m.userData={part:'primitive_cube', size, matName, twin:null, kind:'part', role:'seam'}; root.add(m); S.parts.push(m); return m; }
+function setMirror(m, on){ if(on && !m.userData.twin){ const t=new T.Mesh(m.geometry, m.material); t.matrixAutoUpdate=false; t.userData={kind:'twin', of:m}; root.add(t); m.userData.twin=t; }
+  else if(!on && m.userData.twin){ root.remove(m.userData.twin); m.userData.twin=null; } syncTwin(m); }
+function syncTwin(m){ const t=m.userData.twin; if(!t) return; m.updateMatrix(); t.matrix.copy(MIRROR).multiply(m.matrix); t.matrixWorldNeedsUpdate=true; }
+function removePart(m){ setMirror(m,false); root.remove(m); S.parts=S.parts.filter(p=>p!==m); if(S.selected===m) select(null); }
+function makeEmitter(tag, pos, dir){ const old=S.emitters.find(e=>e.userData.tag===tag); if(old) removeEmitter(old);
+  const r=NOZ_R[S.cls]; const grp=new T.Group(); grp.userData={kind:'emitter', tag};
+  const cone=new T.Mesh(new T.ConeGeometry(r*0.45, r*1.3, 16), new T.MeshBasicMaterial({color:0x38c8ff})); cone.rotation.x=Math.PI/2; cone.position.z=r*0.7; grp.add(cone);
+  const ring=new T.Mesh(new T.TorusGeometry(r*1.05, r*0.08, 8, 24), new T.MeshBasicMaterial({color:0x38c8ff})); grp.add(ring);
+  const core=new T.Mesh(new T.ConeGeometry(r*0.8, 0.28, 20, 1, true), fxMat.core); core.rotation.x=-Math.PI/2; core.position.z=0.14; core.userData.fx=true; grp.add(core);
+  const wake=new T.Mesh(new T.CylinderGeometry(r*1.9, r*0.95, 0.55, 20, 1, true), fxMat.wake); wake.rotation.x=Math.PI/2; wake.position.z=0.29; wake.userData.fx=true; grp.add(wake);
+  grp.position.copy(pos); grp.quaternion.setFromUnitVectors(new T.Vector3(0,0,1), dir.clone().normalize()); root.add(grp); S.emitters.push(grp); applyFxVis(); return grp; }
+function removeEmitter(e){ root.remove(e); S.emitters=S.emitters.filter(x=>x!==e); if(S.selected===e) select(null); }
+function applyFxVis(){ S.emitters.forEach(e=>e.children.forEach(c=>{ if(c.userData.fx) c.visible=S.showFx; })); }
+// ---------- mannequin / class ----------
+function loadClass(cls){ S.cls=cls; root.position.copy(bl2th(MOUNT[cls])); lightTarget.position.copy(root.position);
+  while(manGroup.children.length) manGroup.remove(manGroup.children[0]);
+  const mm = new T.MeshStandardMaterial({color:PAL.Mannequin, metalness:0.25, roughness:0.7, flatShading:true});
+  (DATA.mannequins[cls]||[]).forEach(d=>{ manGroup.add(new T.Mesh(decode(d,false), mm)); });
+  const [w,h]=ENV[cls]; envBox.scale.set(w,h,0.30); envBox.position.set(0,0,-0.12);
+  S.parts.forEach(p=>{ p.material=mat(p.userData.matName, cls); if(p.userData.twin) p.userData.twin.material=p.material; });
+  document.getElementById('cls').value=cls; updateHud(); }
+// ---------- camera ----------
+const cam = {target:new T.Vector3(), theta:0.55, phi:1.15, dist:1.6};
+function camUpdate(){ const t=cam.target; camera.position.set(t.x+cam.dist*Math.sin(cam.phi)*Math.sin(cam.theta), t.y+cam.dist*Math.cos(cam.phi), t.z+cam.dist*Math.sin(cam.phi)*Math.cos(cam.theta)); camera.lookAt(t); }
+// behind the rider is three -z (Blender +Y), so rear views sit at theta ≈ π
+function view(name){ cam.target.copy(root.position).add(new T.Vector3(0,0,-0.05)); const v={rear34:[Math.PI-0.6,1.2,1.5], rear:[Math.PI,1.35,1.7], side:[Math.PI/2,1.45,1.7], top:[Math.PI,0.12,1.7]}[name]||[Math.PI-0.6,1.2,1.5]; cam.theta=v[0]; cam.phi=v[1]; cam.dist=v[2]; camUpdate(); }
+function frameAll(){ const b=layoutBox(); if(!b) return view('rear34'); b.getCenter(cam.target); cam.theta=Math.PI-0.6; cam.phi=1.2; cam.dist=Math.max(1.3, b.getSize(new T.Vector3()).length()*2.1); camUpdate(); }
+function resize(){ const w=canvas.clientWidth, h=canvas.clientHeight; renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize);
+// ---------- selection ----------
+const selHelper = new T.Mesh(new T.BoxGeometry(1,1,1), selMat); selHelper.visible=false; scene.add(selHelper);
+function select(o){ S.selected=o; renderSelRow(); }
+function updateSelHelper(){ const o=S.selected; if(!o){ selHelper.visible=false; return; } const b=new T.Box3().setFromObject(o); if(b.isEmpty()){selHelper.visible=false;return;} b.getCenter(selHelper.position); b.getSize(selHelper.scale); selHelper.scale.multiplyScalar(1.04); selHelper.visible=true; }
+function renderSelRow(){ const row=document.getElementById('selrow'); row.innerHTML=''; const o=S.selected; if(!o) return;
+  const add=(t,cls)=>{ const s=document.createElement('span'); s.className='chip '+(cls||''); s.textContent=t; row.appendChild(s); };
+  if(o.userData.kind==='emitter'){ add('JetEmitter_'+o.userData.tag,'acc'); return; }
+  add(o.userData.part+' · '+o.userData.role,'acc'); const b=new T.Box3().setFromObject(o); const s=b.getSize(new T.Vector3()); add(`${s.x.toFixed(3)} × ${(-0+s.z).toFixed(3)} × ${s.y.toFixed(3)} m`); add(o.userData.matName + (o.userData.twin?' · mirrored':'')); }
+// ---------- layout metrics ----------
+function layoutBox(){ scene.updateMatrixWorld(true); const b=new T.Box3(); let any=false; S.parts.forEach(p=>{ b.expandByObject(p); any=true; if(p.userData.twin){ p.userData.twin.updateMatrixWorld(true); b.expandByObject(p.userData.twin);} }); return any?b:null; }
+function updateHud(){ const want=TAGS[S.cls]; const have=S.emitters.map(e=>e.userData.tag); const ok=want.every(t=>have.includes(t)) && have.length===want.length && have.every(t=>want.includes(t));
+  const ce=document.getElementById('chipEmit'); ce.textContent=`${have.length}/${want.length} emitters`; ce.className='chip '+(ok?'pass':(have.length?'warn':''));
+  const b=layoutBox(); const cw=document.getElementById('chipEnv'); if(!b){ cw.textContent='— m wide'; cw.className='chip'; return; } const s=b.getSize(new T.Vector3()); const [W,H]=ENV[S.cls];
+  cw.textContent=`${s.x.toFixed(2)} × ${s.y.toFixed(2)} m · band ${W} × ${H}`; cw.className='chip '+((s.x<=W*1.05&&s.y<=H*1.05)?'pass':'warn'); }
+// ---------- undo ----------
+function snapshot(){ S.undo.push(JSON.stringify(serialize())); if(S.undo.length>40) S.undo.shift(); }
+function undo(){ const j=S.undo.pop(); if(!j) return toast('Nothing to undo'); deserialize(JSON.parse(j), true); toast('Undone'); }
+// ---------- serialize (Blender-space, root-relative — same shape as manifest.json) ----------
+function serialize(){ const rows=S.parts.map(p=>{ p.updateMatrix(); const M=Ci.clone().multiply(p.matrix).multiply(C); const pos=new T.Vector3(), q=new T.Quaternion(), sc=new T.Vector3(); M.decompose(pos,q,sc); const e=new T.Euler().setFromQuaternion(q,'ZYX');
+    const r={part:p.userData.part, material:p.userData.matName, loc:[pos.x,pos.y,pos.z].map(v=>+v.toFixed(4)), rot_euler_deg:[e.x,e.y,e.z].map(v=>+(v*180/Math.PI).toFixed(3)), scale:[sc.x,sc.y,sc.z].map(v=>+v.toFixed(5)), mirrored:!!p.userData.twin, flip:p.userData.flip||1}; if(p.userData.size) r.size=p.userData.size; return r; });
+  const ems=S.emitters.map(e=>{ const d=new T.Vector3(0,0,1).applyQuaternion(e.quaternion); return {name:'JetEmitter_'+e.userData.tag, pos:th2bl(e.position).map(v=>+v.toFixed(4)), dir:th2bl(d).map(v=>+v.toFixed(4)), nozzle_radius:NOZ_R[S.cls]}; });
+  const b=layoutBox(); const env=b?{width:+b.getSize(new T.Vector3()).x.toFixed(3), height:+b.getSize(new T.Vector3()).y.toFixed(3), depth:+b.getSize(new T.Vector3()).z.toFixed(3)}:{};
+  return {layout:document.getElementById('layoutName').value, class:S.cls, mount:MOUNT[S.cls], parts:rows, emitters:ems, envelope:env}; }
+function clearLayout(){ [...S.parts].forEach(removePart); [...S.emitters].forEach(removeEmitter); select(null); }
+function deserialize(d, silent){ clearLayout(); if(d.class && d.class!==S.cls) loadClass(d.class);
+  (d.parts||[]).forEach(r=>{ let m; if(r.part==='primitive_cube'){ m=makeBox(r.size||[0.01,0.006,0.3], r.material||'Signal'); } else { if(!DATA.parts[r.part]) return; m=makePart(r.part, r.material||'Mechanical'); }
+    const e=(r.rot_euler_deg||[0,0,0]).map(v=>v*Math.PI/180); const Mb=new T.Matrix4().compose(new T.Vector3(...r.loc), new T.Quaternion().setFromEuler(new T.Euler(e[0],e[1],e[2],'ZYX')), new T.Vector3(...(r.scale||[r.uniform_scale||1,r.uniform_scale||1,r.uniform_scale||1])));
+    const Mt=C.clone().multiply(Mb).multiply(Ci); Mt.decompose(m.position, m.quaternion, m.scale); m.userData.flip=r.flip||1; if(r.mirrored) setMirror(m,true); });
+  (d.emitters||[]).forEach(e=>{ const tag=e.name.replace('JetEmitter_',''); makeEmitter(tag, bl2th(e.pos), bl2th(e.dir)); });
+  if(d.layout) document.getElementById('layoutName').value=d.layout; updateHud(); if(!silent) toast(`Loaded ${d.layout||'layout'} · ${S.parts.length} parts`); }
+// ---------- actions ----------
+function toast(t){ const el=document.getElementById('toast'); el.textContent=t; el.classList.add('show'); clearTimeout(el._t); el._t=setTimeout(()=>el.classList.remove('show'), 1800); }
+function addPart(name){ snapshot(); const role=DATA.roles[name]||'other'; const m=makePart(name, {nozzle:'Mechanical',pod:'Armor',wing:'Armor',socket:'Actuator',spine:'Mechanical',vent:'Key',pipe:'Actuator'}[role]||'Mechanical');
+  const [fa,fv]=FIT_DEFAULT[role]; fit(m, fa, role==='nozzle'? NOZ_R[S.cls]*2*1.15 : fv); m.position.set(0.15, 0.06, -0.06); select(m); updateHud(); toast(`Added ${name}`); }
+function fit(m, axisName, val){ const sh=partShape(m.userData.part); if(!sh) return; const idx={long:sh.order[0],mid:sh.order[1],short:sh.order[2]}[axisName]; const s=val/Math.max(sh.dims[idx],1e-6); m.scale.setScalar(s); syncTwin(m); }
+function orient(m, token){ const sh=partShape(m.userData.part); if(!sh) return; const target=AX[token[1]].clone().multiplyScalar(token[0]==='-'?-1:1); const src=new T.Vector3(); src.setComponent(sh.ax, sh.sign*(m.userData.flip||1));
+  m.quaternion.setFromUnitVectors(src.normalize(), target); syncTwin(m); }
+function mouth(m){ const sh=partShape(m.userData.part); const local=new T.Vector3(); local.setComponent(sh.ax, sh.end*(m.userData.flip||1)===sh.end? sh.end : -sh.end); if((m.userData.flip||1)<0) local.setComponent(sh.ax, sh.sign>0? partGeo(m.userData.part).boundingBox.min.getComponent(sh.ax) : partGeo(m.userData.part).boundingBox.max.getComponent(sh.ax));
+  const dirL=new T.Vector3(); dirL.setComponent(sh.ax, sh.sign*(m.userData.flip||1)); m.updateMatrix(); const pos=local.clone().applyMatrix4(m.matrix); const dir=dirL.transformDirection(m.matrix); return {pos, dir}; }
+function rayTargets(exclude){ const list=[]; S.parts.forEach(p=>{ if(p!==exclude) list.push(p); if(p.userData.twin && p!==exclude) list.push(p.userData.twin); }); if(S.showMan) list.push(...manGroup.children); return list; }
+function drop(m, token){ const dirW=AX[token[1]].clone().multiplyScalar(token[0]==='-'?-1:1); const b=new T.Box3().setFromObject(m); const origin=b.getCenter(new T.Vector3()); const half=b.getSize(new T.Vector3()).length()*0.5;
+  const rc=new T.Raycaster(); rc.set(origin.clone().add(dirW.clone().multiplyScalar(half+0.002)), dirW); rc.far=5; let hits=rc.intersectObjects(rayTargets(m), false);
+  if(!hits.length){ rc.set(origin.clone().sub(dirW.clone().multiplyScalar(half+0.002)), dirW); hits=rc.intersectObjects(rayTargets(m), false); }
+  if(!hits.length) return toast('Nothing along that axis');
+  const h=hits[0]; const n=h.face.normal.clone().transformDirection(h.object.matrixWorld); let ext=0; [b.min,b.max].forEach(()=>{}); // extent of the part along dirW
+  const corners=[]; for(let i=0;i<8;i++) corners.push(new T.Vector3(i&1?b.max.x:b.min.x, i&2?b.max.y:b.min.y, i&4?b.max.z:b.min.z)); corners.forEach(c=>{ ext=Math.max(ext, c.clone().sub(origin).dot(dirW)); });
+  const delta=h.point.clone().sub(dirW.clone().multiplyScalar(ext)).sub(origin); m.position.add(delta);   // root is unrotated/unscaled: world delta == local delta
+  const q=new T.Quaternion().setFromUnitVectors(dirW, n.clone().negate()); m.quaternion.premultiply(q);
+  syncTwin(m); toast(`Dropped onto ${h.object.userData.part||'armor'}`); }
+function attach(m){ const o=new T.Box3().setFromObject(m).getCenter(new T.Vector3()); let best=null, bd=1e9; S.parts.forEach(p=>{ if(p===m) return; const b=new T.Box3().setFromObject(p); const c=b.getCenter(new T.Vector3()); const faces=[[b.max.x,c.y,c.z],[b.min.x,c.y,c.z],[c.x,b.max.y,c.z],[c.x,b.min.y,c.z],[c.x,c.y,b.max.z],[c.x,c.y,b.min.z]];
+  faces.forEach(f=>{ const v=new T.Vector3(...f); const d=v.distanceTo(o); if(d<bd){bd=d;best=v;} }); }); if(!best) return toast('No other part to attach to');
+  const delta=best.clone().sub(o); m.position.add(delta); syncTwin(m); toast('Attached'); }
+// ---------- pointer / touch ----------
+const ptrs=new Map(); let gesture=null; const rc=new T.Raycaster(); const ndc=new T.Vector2();
+function pick(x,y){ const r=canvas.getBoundingClientRect(); ndc.set(((x-r.left)/r.width)*2-1, -((y-r.top)/r.height)*2+1); rc.setFromCamera(ndc, camera); const objs=[]; S.parts.forEach(p=>{objs.push(p); if(p.userData.twin) objs.push(p.userData.twin);}); S.emitters.forEach(e=>e.children.forEach(c=>{ if(!c.userData.fx) objs.push(c); }));
+  const h=rc.intersectObjects(objs,false)[0]; if(!h) return null; let o=h.object; if(o.userData.kind==='twin') o=o.userData.of; if(o.parent && o.parent.userData.kind==='emitter') o=o.parent; return o; }
+function planePoint(x,y,at){ const r=canvas.getBoundingClientRect(); ndc.set(((x-r.left)/r.width)*2-1, -((y-r.top)/r.height)*2+1); rc.setFromCamera(ndc, camera); const n=camera.getWorldDirection(new T.Vector3()); const pl=new T.Plane().setFromNormalAndCoplanarPoint(n, at); const p=new T.Vector3(); return rc.ray.intersectPlane(pl,p)?p:null; }
+canvas.addEventListener('pointerdown', e=>{ canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY,sx:e.clientX,sy:e.clientY});
+  if(ptrs.size===1){ gesture={type:'single', moved:false, obj:S.selected, start:S.selected? S.selected.getWorldPosition(new T.Vector3()) : null, lastP:null, snapped:false}; if(gesture.obj) { gesture.p0=planePoint(e.clientX,e.clientY, gesture.start); gesture.pos0=gesture.obj.position.clone(); gesture.q0=gesture.obj.quaternion.clone(); gesture.s0=gesture.obj.scale.clone(); gesture.acc=0; } }
+  else if(ptrs.size===2){ const [a,b]=[...ptrs.values()]; gesture={type:'pinch', d0:Math.hypot(a.x-b.x,a.y-b.y), mx:(a.x+b.x)/2, my:(a.y+b.y)/2, dist0:cam.dist, s0:S.selected&&S.mode==='scale'?S.selected.scale.clone():null}; } });
+canvas.addEventListener('pointermove', e=>{ const p=ptrs.get(e.pointerId); if(!p) return; const dx=e.clientX-p.x, dy=e.clientY-p.y; p.x=e.clientX; p.y=e.clientY; if(!gesture) return;
+  if(gesture.type==='single'){ if(Math.hypot(e.clientX-p.sx,e.clientY-p.sy)>6) gesture.moved=true; if(!gesture.moved) return;
+    const o=gesture.obj; if(!o || S.mode==='orbit'){ cam.theta-=dx*0.008; cam.phi=Math.min(2.9,Math.max(0.2,cam.phi-dy*0.008)); camUpdate(); return; }
+    if(!gesture.snapped){ snapshot(); gesture.snapped=true; }
+    if(S.mode==='move'){ const pp=planePoint(e.clientX,e.clientY,gesture.start); if(!pp||!gesture.p0) return; let d=pp.clone().sub(gesture.p0); if(S.axis!=='free'){ const a=AX[S.axis]; d=a.clone().multiplyScalar(d.dot(a)); }
+      const np=gesture.pos0.clone().add(d); if(S.grid) np.set(Math.round(np.x/0.005)*0.005, Math.round(np.y/0.005)*0.005, Math.round(np.z/0.005)*0.005); o.position.copy(np); }
+    else if(S.mode==='rotate'){ gesture.acc+=dx*0.6; let ang=gesture.acc; if(S.ang) ang=Math.round(ang/5)*5; const axis=S.axis==='free'? camera.getWorldDirection(new T.Vector3()).negate() : AX[S.axis]; const q=new T.Quaternion().setFromAxisAngle(axis, ang*Math.PI/180); o.quaternion.copy(q).multiply(gesture.q0); }
+    else if(S.mode==='scale'){ gesture.acc-=dy; const f=Math.exp(gesture.acc*0.006); o.scale.copy(gesture.s0).multiplyScalar(f); }
+    if(o.userData.kind==='part') syncTwin(o); }
+  else if(gesture.type==='pinch' && ptrs.size===2){ const [a,b]=[...ptrs.values()]; const d=Math.hypot(a.x-b.x,a.y-b.y); const mx=(a.x+b.x)/2, my=(a.y+b.y)/2;
+    if(gesture.s0 && S.selected){ S.selected.scale.copy(gesture.s0).multiplyScalar(d/gesture.d0); syncTwin(S.selected); } else { cam.dist=Math.min(8,Math.max(0.25, gesture.dist0*gesture.d0/d)); }
+    const right=new T.Vector3().setFromMatrixColumn(camera.matrix,0), up=new T.Vector3().setFromMatrixColumn(camera.matrix,1); cam.target.add(right.multiplyScalar(-(mx-gesture.mx)*0.0015*cam.dist)).add(up.multiplyScalar((my-gesture.my)*0.0015*cam.dist)); gesture.mx=mx; gesture.my=my; camUpdate(); } });
+function endPtr(e){ const p=ptrs.get(e.pointerId); ptrs.delete(e.pointerId); if(!p) return;
+  if(gesture && gesture.type==='single' && !gesture.moved){ const o=pick(e.clientX,e.clientY); select(o); if(o) toast(o.userData.kind==='emitter'?('JetEmitter_'+o.userData.tag):o.userData.part); }
+  if(gesture && gesture.moved) updateHud(); gesture=null; if(ptrs.size===1){ const [k]=[...ptrs.keys()]; const q=ptrs.get(k); q.sx=q.x; q.sy=q.y; gesture={type:'single',moved:true,obj:null}; } }
+canvas.addEventListener('pointerup', endPtr); canvas.addEventListener('pointercancel', endPtr);
+// ---------- UI wiring ----------
+const $=id=>document.getElementById(id);
+document.querySelectorAll('#modeSeg button').forEach(b=>b.onclick=()=>{ S.mode=b.dataset.m; document.querySelectorAll('#modeSeg button').forEach(x=>x.classList.toggle('on',x===b)); });
+document.querySelectorAll('#axisSeg button').forEach(b=>b.onclick=()=>{ S.axis=b.dataset.a; document.querySelectorAll('#axisSeg button').forEach(x=>x.classList.toggle('on',x===b)); });
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{ document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on',x===b)); document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.dataset.p===b.dataset.t)); $('sheet').classList.remove('collapsed'); syncSheet(); });
+function syncSheet(){ const c=$('sheet').classList.contains('collapsed'); document.documentElement.style.setProperty('--sheet-h', c?'52px':'44vh'); }
+$('grip').onclick=()=>{ $('sheet').classList.toggle('collapsed'); syncSheet(); };
+$('cls').onchange=e=>{ snapshot(); loadClass(e.target.value); S.emitters.forEach(x=>x.children[0].geometry=new T.ConeGeometry(NOZ_R[S.cls]*0.9, NOZ_R[S.cls]*2.2,16)); updateHud(); toast(`${S.cls} frame`); };
+$('undo').onclick=undo;
+$('theme').onclick=()=>{ const r=document.documentElement; const cur=r.getAttribute('data-theme'); const next=cur==='light'?'dark':'light'; r.setAttribute('data-theme',next); try{localStorage.setItem('kb.theme',next);}catch(e){} };
+try{ const th=localStorage.getItem('kb.theme'); if(th) document.documentElement.setAttribute('data-theme',th); }catch(e){}
+function renderParts(){ const ship=$('fShip').value, role=$('fRole').value; const g=$('partGrid'); g.innerHTML=''; Object.keys(DATA.parts).sort().forEach(n=>{ const d=DATA.parts[n]; if(ship!=='ALL'&&d.ship!==ship) return; if(role!=='ALL'&&d.role!==role) return;
+  const b=document.createElement('button'); b.className='part'; b.innerHTML=`<b>${n}</b><em>${d.role} · ${d.ship}</em><span>${d.dims.map(v=>v.toFixed(2)).join(' × ')} u · ${d.t} tris</span>`; b.onclick=()=>addPart(n); g.appendChild(b); }); }
+$('fShip').onchange=renderParts; $('fRole').onchange=renderParts;
+Object.keys(PRESETS).forEach(k=>{ const o=document.createElement('option'); o.value=k; o.textContent=`${k} ${PRESETS[k].name} (${PRESETS[k].class})`; $('preset').appendChild(o); });
+$('preset').onchange=e=>{ const k=e.target.value; if(!k) return; snapshot(); const p=PRESETS[k]; deserialize({layout:k+'_'+p.name, class:p.class, parts:p.parts, emitters:p.emitters}); frameAll(); e.target.value=''; };
+function withSel(fn){ const o=S.selected; if(!o||o.userData.kind!=='part') return toast('Select a part first'); snapshot(); fn(o); syncTwin(o); updateHud(); }
+function fmtFit(){ $('fitVal').textContent=S.fitVal.toFixed(3)+' m'; }
+$('fitAxis').onchange=e=>S.fitAxis=e.target.value; $('fitDn').onclick=()=>{S.fitVal=Math.max(0.01,S.fitVal-0.01);fmtFit();}; $('fitUp').onclick=()=>{S.fitVal+=0.01;fmtFit();}; $('fitGo').onclick=()=>withSel(o=>fit(o,S.fitAxis,S.fitVal));
+document.querySelectorAll('#orientRow button').forEach(b=>b.onclick=()=>withSel(o=>orient(o,b.dataset.o)));
+document.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>{ const [a,s]=b.dataset.n.split(','); const o=S.selected; if(!o) return toast('Select something first'); snapshot(); o.position.add(AX[a].clone().multiplyScalar(0.005*+s)); if(o.userData.kind==='part') syncTwin(o); updateHud(); });
+document.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{ const [a,s]=b.dataset.r.split(','); const o=S.selected; if(!o) return toast('Select something first'); snapshot(); o.quaternion.premultiply(new T.Quaternion().setFromAxisAngle(AX[a], 15*Math.PI/180*+s)); if(o.userData.kind==='part') syncTwin(o); updateHud(); });
+$('mirror').onclick=()=>withSel(o=>{ setMirror(o,!o.userData.twin); renderSelRow(); });
+$('dup').onclick=()=>withSel(o=>{ const m=o.userData.part==='primitive_cube'? makeBox(o.userData.size,o.userData.matName) : makePart(o.userData.part,o.userData.matName); m.position.copy(o.position).add(new T.Vector3(0.02,0.02,0)); m.quaternion.copy(o.quaternion); m.scale.copy(o.scale); m.userData.flip=o.userData.flip; select(m); });
+$('flipWide').onclick=()=>withSel(o=>{ o.userData.flip=-(o.userData.flip||1); toast('Wide end flipped for orient/emitter'); });
+$('del').onclick=()=>{ const o=S.selected; if(!o) return; snapshot(); if(o.userData.kind==='emitter') removeEmitter(o); else removePart(o); updateHud(); };
+SWATCH.forEach(n=>{ const b=document.createElement('button'); b.className='sw'; b.title=n; b.setAttribute('aria-label',n); const c=PAL[n].Light!==undefined?PAL[n][S.cls]:PAL[n]; b.style.background='#'+c.toString(16).padStart(6,'0'); b.onclick=()=>withSel(o=>{ o.userData.matName=n; o.material=mat(n,S.cls); if(o.userData.twin) o.userData.twin.material=o.material; renderSelRow(); }); $('swatches').appendChild(b); });
+$('gridBtn').onclick=e=>{ S.grid=!S.grid; e.target.textContent='Snap 5 mm · '+(S.grid?'on':'off'); }; $('angBtn').onclick=e=>{ S.ang=!S.ang; e.target.textContent='Snap 5° · '+(S.ang?'on':'off'); };
+$('dropGo').onclick=()=>withSel(o=>drop(o,$('dropAxis').value)); $('attachGo').onclick=()=>withSel(o=>attach(o));
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>view(b.dataset.v)); $('frame').onclick=frameAll;
+$('tgMan').onclick=e=>{ S.showMan=!S.showMan; manGroup.visible=S.showMan; e.target.textContent='Armor · '+(S.showMan?'on':'off'); };
+$('tgEnv').onclick=e=>{ S.showEnv=!S.showEnv; envBox.visible=S.showEnv; e.target.textContent='Envelope · '+(S.showEnv?'on':'off'); };
+$('tgFx').onclick=e=>{ S.showFx=!S.showFx; applyFxVis(); e.target.textContent='FX · '+(S.showFx?'on':'off'); };
+$('emitGo').onclick=()=>{ const o=S.selected; snapshot(); const tag=$('emitTag').value; if(o && o.userData.kind==='part'){ const {pos,dir}=mouth(o); makeEmitter(tag, pos.add(dir.clone().multiplyScalar(0.01)), dir); } else { makeEmitter(tag, new T.Vector3(0.2,0.05,-0.25), new T.Vector3(0.2,-0.3,-1)); toast('No nozzle selected — emitter placed at a default spot'); } updateHud(); };
+$('emitDel').onclick=()=>{ const tag=$('emitTag').value; const e=S.emitters.find(x=>x.userData.tag===tag); if(e){ snapshot(); removeEmitter(e); updateHud(); } };
+$('validate').onclick=()=>{ const want=TAGS[S.cls]; const have=S.emitters.map(e=>e.userData.tag); const probs=[]; want.forEach(t=>{ if(!have.includes(t)) probs.push('missing '+t); }); have.forEach(t=>{ if(!want.includes(t)) probs.push(t+' is not a '+S.cls+' tag'); });
+  const b=layoutBox(); const out=$('validOut'); out.innerHTML=''; const kv=(k,v)=>{ out.insertAdjacentHTML('beforeend', `<dt>${k}</dt><dd>${v}</dd>`); };
+  kv('class', S.cls); kv('emitters', `${have.length}/${want.length}`); kv('parts', S.parts.length + ' (+' + S.parts.filter(p=>p.userData.twin).length + ' mirrored)');
+  if(b){ const s=b.getSize(new T.Vector3()); const [W,H]=ENV[S.cls]; kv('envelope', `${s.x.toFixed(3)} × ${s.y.toFixed(3)} m`); kv('bible band', `${W} × ${H} m`); if(s.x>W*1.05) probs.push(`too wide (${s.x.toFixed(2)} > ${W})`); if(s.y>H*1.05) probs.push(`too tall (${s.y.toFixed(2)} > ${H})`); }
+  let tris=0; S.parts.forEach(p=>{ tris+=p.geometry.attributes.position.count/3*(p.userData.twin?2:1); }); kv('triangles', Math.round(tris).toLocaleString());
+  kv('verdict', probs.length? `<span style="color:var(--warn)">${probs.join('; ')}</span>` : '<span style="color:var(--pass)">PASS — 4/4/2 satisfied, inside band</span>'); updateHud(); };
+function slotsRender(){ const row=$('slots'); row.innerHTML=''; let keys=[]; try{ keys=Object.keys(localStorage).filter(k=>k.startsWith('kb.layout.')); }catch(e){} keys.sort().forEach(k=>{ const b=document.createElement('button'); b.className='btn sm'; b.textContent=k.replace('kb.layout.',''); b.onclick=()=>{ try{ snapshot(); deserialize(JSON.parse(localStorage.getItem(k))); frameAll(); }catch(e){ toast('Could not load'); } };
+  const x=document.createElement('button'); x.className='btn sm warn'; x.textContent='×'; x.setAttribute('aria-label','Delete '+k); x.onclick=()=>{ try{localStorage.removeItem(k);}catch(e){} slotsRender(); }; row.appendChild(b); row.appendChild(x); }); }
+$('saveLocal').onclick=()=>{ const n=$('layoutName').value||'layout'; try{ localStorage.setItem('kb.layout.'+n, JSON.stringify(serialize())); toast('Saved '+n); }catch(e){ toast('Storage unavailable here'); } slotsRender(); };
+$('exportBtn').onclick=()=>{ $('json').value=JSON.stringify(serialize(), null, 1); toast('Layout JSON written below'); };
+$('copyBtn').onclick=async()=>{ const t=$('json').value||JSON.stringify(serialize(),null,1); $('json').value=t; try{ await navigator.clipboard.writeText(t); toast('Copied'); }catch(e){ $('json').select(); toast('Select-all and copy'); } };
+$('importBtn').onclick=()=>{ try{ snapshot(); deserialize(JSON.parse($('json').value)); frameAll(); }catch(e){ toast('Paste a valid layout JSON first'); } };
+$('shotBtn').onclick=()=>{ render(); const img=$('shot'); img.src=renderer.domElement.toDataURL('image/png'); img.style.display='block'; toast('Screenshot below — long-press to save'); };
+$('clearBtn').onclick=()=>{ snapshot(); clearLayout(); updateHud(); toast('Cleared'); };
+// autosave
+function autosave(){ try{ localStorage.setItem('kb.autosave', JSON.stringify(serialize())); }catch(e){} }
+setInterval(autosave, 5000);
+// ---------- boot ----------
+renderParts(); fmtFit(); slotsRender(); loadClass('Medium'); resize(); view('rear34');
+let restored=false; try{ const a=localStorage.getItem('kb.autosave'); if(a){ const d=JSON.parse(a); if(d.parts && d.parts.length){ deserialize(d, true); restored=true; } } }catch(e){}
+if(!restored){ const first=Object.keys(PRESETS)[3]; if(first){ const p=PRESETS[first]; deserialize({layout:first+'_'+p.name, class:p.class, parts:p.parts, emitters:p.emitters}, true); } }
+frameAll(); updateHud(); syncSheet();
+try{ const mb=new T.Box3().setFromObject(manGroup), lb=layoutBox(); console.log('kb boot', JSON.stringify({man:[mb.min.toArray(),mb.max.toArray()], layout:lb?[lb.min.toArray(),lb.max.toArray()]:null, cam:camera.position.toArray(), target:cam.target.toArray(), dist:cam.dist, canvas:[canvas.clientWidth,canvas.clientHeight]})); }catch(e){ console.log('kb boot diag failed', e.message); }
+function render(){ updateSelHelper(); renderer.render(scene, camera); }
+(function loop(){ render(); requestAnimationFrame(loop); })();
+})();
+</script>
