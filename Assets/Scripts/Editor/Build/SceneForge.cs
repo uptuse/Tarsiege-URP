@@ -2687,17 +2687,13 @@ namespace Tarsiege.EditorBuild
         // ==================================================================== lighting
 
         /// <summary>
-        /// The shipping sky. The photographic horizon panorama outranks the forged
-        /// procedural blend sky (owner look call 2026-08-24 — the panorama, not the
-        /// MountainRing geometry, is the horizon). Its 8K texture is fetched heavy
-        /// content, so a fresh clone falls back to TarsiegeSky until it exists.
+        /// The shipping sky. The forged procedural TarsiegeSky is the horizon
+        /// (owner look call 2026-09-01 — the photographic mountain panorama is
+        /// retired; M_MountainPanorama stays on disk, unbound, for reference).
         /// </summary>
         static Material SkyboxMaterial()
         {
-            var pano = AssetDatabase.LoadAssetAtPath<Material>(
-                "Assets/Materials/Sky/M_MountainPanorama.mat");
-            return pano != null ? pano
-                : AssetDatabase.LoadAssetAtPath<Material>("Assets/Settings/TarsiegeSky.mat");
+            return AssetDatabase.LoadAssetAtPath<Material>("Assets/Settings/TarsiegeSky.mat");
         }
 
         static void ConfigureLighting()
