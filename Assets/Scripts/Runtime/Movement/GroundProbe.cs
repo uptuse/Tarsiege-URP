@@ -28,8 +28,19 @@ public float probeDistance = 0.55f;
 public float normalSmoothing = 12f;
 
         [SimField(SimFieldClass.SimConfig)]
-        
+
 public float normalSampleRadius = 0.7f;
+
+        // The armor's authored stepOffset, pushed by PlayerMotor.ApplyArmor. The reach
+        // must derive from this and never from the live controller value: the motor
+        // zeroes controller.stepOffset while skiing, and deriving reach from that made
+        // the first ski press SHRINK the reach under a capsule still floating at its
+        // walk height — reported airborne on the spot, a ~0.3 s fall and a thud on the
+        // key whose whole promise is smooth ground contact (F0062). The capsule can
+        // rest anywhere up to the authored float regardless of what the controller's
+        // step setting is this tick, so the authored value is the honest reach basis.
+        [SimField(SimFieldClass.SimConfig)]
+        public float restStepOffset;
 
         [SimField(SimFieldClass.DerivedCache)]
         readonly SimQueryHit[] _sphereHits = new SimQueryHit[QueryResultLimit];
@@ -163,8 +174,10 @@ public float normalSampleRadius = 0.7f;
         /// </summary>
         float GroundedReach(float castRadius)
         {
-            // How high the controller can come to rest above what it stands on.
-            float restFloat = _controller.stepOffset + _controller.skinWidth;
+            // How high the controller can come to rest above what it stands on. Uses
+            // the larger of the authored and live step offsets — see restStepOffset.
+            float restFloat = Mathf.Max(_controller.stepOffset, restStepOffset) +
+                              _controller.skinWidth;
             // How far the sphere's lowest point starts above the feet, read off the
             // same origin expression Probe uses rather than assumed.
             float sphereLead = _controller.center.y -

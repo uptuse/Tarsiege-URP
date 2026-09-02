@@ -11,9 +11,9 @@ namespace Tarsiege
         public static NetworkPrefabRevisionEntry[] Entries() =>
             new[]
             {
-                new NetworkPrefabRevisionEntry(7001U, new ContentHash256(0xc27a711ce51cced1UL, 0xb5ef864f1b67f839UL, 0xa54fc4f6ca62a287UL, 0x1d48895bf652c240UL)), // Assets/Resources/Prefabs/Player/Player.prefab
-                new NetworkPrefabRevisionEntry(7002U, new ContentHash256(0xb1ec1c1485b046acUL, 0xa078a0c2085d0ba5UL, 0x992641fdda9dd06aUL, 0xd809bf4efc0b2985UL)), // Assets/Resources/Prefabs/Vehicles/Vehicle_R35.prefab
-                new NetworkPrefabRevisionEntry(7003U, new ContentHash256(0xa94988d80ba77f94UL, 0xe0e559849e66f804UL, 0xa7153a3d0c8e38afUL, 0xf2ba01fc3c0139c8UL)), // Assets/Resources/Prefabs/Vehicles/Vehicle_Sparrow.prefab
+                new NetworkPrefabRevisionEntry(7001U, new ContentHash256(0x49ff97c8e5bb1046UL, 0xd19a76efe0b82ec6UL, 0xf00ec4a46f2c9618UL, 0xc7a44a824e597ea1UL)), // Assets/Resources/Prefabs/Player/Player.prefab
+                new NetworkPrefabRevisionEntry(7002U, new ContentHash256(0xa9ee50201f0fb6c0UL, 0xe9ca1ecf156598b3UL, 0x649d0904434082bdUL, 0x6976f066649da624UL)), // Assets/Resources/Prefabs/Vehicles/Vehicle_R35.prefab
+                new NetworkPrefabRevisionEntry(7003U, new ContentHash256(0x9cb811c857e68e54UL, 0xa3d93d4d72026306UL, 0x80a9a250d0ac541aUL, 0x325204c280b3311fUL)), // Assets/Resources/Prefabs/Vehicles/Vehicle_Sparrow.prefab
                 new NetworkPrefabRevisionEntry(7004U, new ContentHash256(0x6050a044163ee590UL, 0x147a872dd7a083e3UL, 0xbd170567bcc867cbUL, 0xbe6adc0218988c6dUL)), // Assets/Resources/Prefabs/Projectiles/Proj_Disc.prefab
                 new NetworkPrefabRevisionEntry(7005U, new ContentHash256(0xef4cef43b2f69d21UL, 0x9a20db496a1fbd4bUL, 0xd3923d8b0b8b8253UL, 0x7ec34d1172c3ecfeUL)), // Assets/Resources/Prefabs/Projectiles/Proj_Blaster.prefab
                 new NetworkPrefabRevisionEntry(7006U, new ContentHash256(0xe720376b289e85e4UL, 0x5f515cbc293496f2UL, 0x2394d1143e238c8dUL, 0xefc8722a7b1314e6UL)), // Assets/Resources/Prefabs/Projectiles/Proj_Plasma.prefab

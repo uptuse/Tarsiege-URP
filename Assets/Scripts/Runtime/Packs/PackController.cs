@@ -556,6 +556,7 @@ public void RestoreSimulationState(in PackControllerState state)
         /// it (local-player check, throttle, HUD toast) is the subscriber's business
         /// (HudScreen), which is what keeps SIM004 quiet about this class.
         /// </summary>
+        [field: SimField(SimFieldClass.Presentation)]
         public event Action<string> DeployBlocked;
 
         void NotifyDeployBlocked(string reason) => DeployBlocked?.Invoke(reason);

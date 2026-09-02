@@ -120,9 +120,12 @@ namespace Tarsiege.Tests.Lifecycle
             // 58 -> 68: the ski-glue prototype added experimentalSkiGlue + nine
             // glue tunables, all SimConfig on the Player network prefab (their
             // digests regenerate via ForgeNetworkPrefabContent in the same change).
+            // 68 -> 73: glue thrust pair + ski low-speed assist pair (2026-08 feel
+            // lanes), then surfaceSnapMaxRate (2026-09-02 ski-engage settle cap).
+            // Digests re-stamped via ForgeNetworkPrefabContent in the same change.
             Assert.That(Array.FindAll(fields,
                 name => name.StartsWith("Tarsiege.PlayerMotor.", StringComparison.Ordinal)).Length,
-                Is.EqualTo(68));
+                Is.EqualTo(73));
 
             foreach (FieldInfo field in SerializedSimConfigFields(typeof(PlayerMotor)))
             {
@@ -156,11 +159,15 @@ namespace Tarsiege.Tests.Lifecycle
             GameObject root = CreatePlayerSurface();
             GroundProbe probe = root.GetComponent<GroundProbe>();
             string[] fields = NetworkPrefabCanonicalizer.SerializedSimConfigFieldNames(root);
+            // 2 -> 3: restStepOffset (2026-09-02) — the armor-authored reach basis
+            // that decouples grounded reach from the ski key's stepOffset zeroing
+            // (F0062). It decides Grounded, so it is sim-sensitive by definition.
             Assert.That(Array.FindAll(fields,
                 name => name.StartsWith("Tarsiege.GroundProbe.", StringComparison.Ordinal)).Length,
-                Is.EqualTo(2));
+                Is.EqualTo(3));
             Assert.That(fields, Does.Contain("Tarsiege.GroundProbe.probeDistance"));
             Assert.That(fields, Does.Contain("Tarsiege.GroundProbe.normalSampleRadius"));
+            Assert.That(fields, Does.Contain("Tarsiege.GroundProbe.restStepOffset"));
             Assert.That(fields, Does.Not.Contain("Tarsiege.GroundProbe.normalSmoothing"));
 
             ContentHash256 baseline = Digest(root);

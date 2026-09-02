@@ -24,6 +24,35 @@ namespace Tarsiege
             DestroyAll<CameraDirector>(bot);
             DestroyAll<CameraModeController>(bot);
             DestroyAll<CinemachineCamera>(bot);
+
+            // A bot never looks through its own eyes. Its first-person rig — arms,
+            // viewmodels, weapon light rig, both animation-rigging solvers — otherwise
+            // renders and evaluates for every bot on the field: 72 renderers / 1.1M
+            // vertices each, measured 2026-09-02 as a third of the sandbox frame.
+            foreach (Transform t in bot.GetComponentsInChildren<Transform>(true))
+                if (t.name == "FirstPersonRig")
+                {
+                    t.gameObject.SetActive(false);
+                    break;
+                }
+
+            // The visible body still costs ~170 renderers with LODs only on the armor
+            // skin. Small greebles' shadows are sub-pixel at any range a shadow map
+            // resolves, and a body past half a kilometre is a couple of pixels.
+            Transform body = bot.transform.Find("ThirdPersonBody");
+            if (body != null)
+            {
+                foreach (Renderer r in body.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (r is SkinnedMeshRenderer) continue; // armor keeps its silhouette shadow
+                    if (r.bounds.size.sqrMagnitude < 0.25f)
+                        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                }
+
+                DistantAvatarBodyCuller culler = bot.GetComponent<DistantAvatarBodyCuller>();
+                if (culler == null) culler = bot.AddComponent<DistantAvatarBodyCuller>();
+                culler.Bind(body.gameObject);
+            }
         }
 
         static void GroundPoundImpulse(PlayerMotor motor, Vector3 velocity)
@@ -88,10 +117,25 @@ namespace Tarsiege
         static void SetCombatMusic(float seconds) =>
             Object.FindAnyObjectByType<MusicDirector>()?.SetCombat(seconds);
 
+        // Presentation-only randomness; never touches sim state.
+        static readonly System.Random ShotRng = new System.Random(9241);
+
         static void PlayWeaponAudio(WeaponController controller, WeaponDefinition definition)
         {
-            if (controller == null || !(definition?.fireSound is AudioClip clip)) return;
-            controller.GetComponent<AudioSource>()?.PlayOneShot(clip);
+            if (controller == null || definition == null) return;
+            AudioClip clip = definition.fireSound as AudioClip;
+            var variants = definition.fireSoundVariants;
+            if (variants != null && variants.Length > 0)
+                clip = variants[ShotRng.Next(variants.Length)] as AudioClip ?? clip;
+            if (clip == null) return;
+            var source = controller.GetComponent<AudioSource>();
+            if (source == null) return;
+            // ±4% pitch per shot: the cheap half of what stops rapid fire reading as
+            // one looped sample (the other half is the variant pool above). The pitch
+            // rides the shared source, shifting any still-ringing tail with it —
+            // acceptable, and it reads as mechanical character rather than a bug.
+            source.pitch = 1f + ((float)ShotRng.NextDouble() * 2f - 1f) * 0.04f;
+            source.PlayOneShot(clip);
         }
 
         static void PlayWeaponFireFeedback(
