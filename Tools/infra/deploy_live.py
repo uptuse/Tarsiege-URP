@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stand up (and keep) the LIVE Tarsiege community server on one small Linux box.
+"""Stand up (and keep) the LIVE Let Gravity Wait community server on one small Linux box.
 
 This is the automation of `docs/SERVER_OPS_RUNBOOK.md`. Where the two disagree,
 the runbook is the authority and this file is the bug -- with one deliberate
@@ -795,12 +795,12 @@ def build_firewall_steps(cfg: dict[str, str]) -> list[Step]:
         "consoles default to TCP)",
         ["gcloud", "compute", "firewall-rules", "create", names["game"]] + common
         + [f"--allow=udp:{cfg['GAME_PORT']}", "--source-ranges=0.0.0.0/0",
-           "--description=Tarsiege game traffic"],
+           "--description=Let Gravity Wait game traffic"],
     ), Step(
         f"open TCP 22 from {cfg['SSH_SOURCE_RANGES']}, scoped to tag {tag}",
         ["gcloud", "compute", "firewall-rules", "create", names["ssh"]] + common
         + ["--allow=tcp:22", f"--source-ranges={cfg['SSH_SOURCE_RANGES']}",
-           "--description=Tarsiege admin SSH"],
+           "--description=Let Gravity Wait admin SSH"],
     )]
     if cfg["ENABLE_REGISTRY"] == "1":
         steps.append(Step(
@@ -810,7 +810,7 @@ def build_firewall_steps(cfg: dict[str, str]) -> list[Step]:
             f"face the internet",
             ["gcloud", "compute", "firewall-rules", "create", names["registry"]] + common
             + [f"--allow=tcp:{cfg['REGISTRY_PUBLIC_PORT']}", "--source-ranges=0.0.0.0/0",
-               "--description=Tarsiege server list (nginx)"],
+               "--description=Let Gravity Wait server list (nginx)"],
         ))
     return steps
 
@@ -969,9 +969,9 @@ def build_push_steps(cfg: dict[str, str], *, tarball: Path,
             f"sudo mkdir -p {install}; "
             f'sudo chown -R "$USER":{user} {install} 2>/dev/null || sudo chown -R "$USER" {install}; '
             f"tar -xzf {remote_tarball} -C {install}; "
-            f"chmod +x {install}/TarsiegeServer; "
+            f"chmod +x {install}/LetGravityWaitServer; "
             f"sudo chmod -R g+rwX {install} || true; "
-            f"ls -l {install}/TarsiegeServer"
+            f"ls -l {install}/LetGravityWaitServer"
         )),
     ))
     return steps
@@ -1496,12 +1496,12 @@ def resolve_tarball(args: argparse.Namespace) -> tuple[Path, Path | None]:
             raise UsageError(
                 f"{build_dir} does not exist -- build it first with "
                 f"PlayerBuilder.BuildLinuxServer (Tools/build-multiplayer.sh)")
-        if not (build_dir / "TarsiegeServer").is_file():
-            raise UsageError(f"{build_dir} has no TarsiegeServer in it")
+        if not (build_dir / "LetGravityWaitServer").is_file():
+            raise UsageError(f"{build_dir} has no LetGravityWaitServer in it")
     out_dir = REPO_ROOT / "Artifacts" / "deploy"
     if not args.dry_run:
         out_dir.mkdir(parents=True, exist_ok=True)
-    return out_dir / f"TarsiegeServer-{utc_stamp()}.tar.gz", build_dir
+    return out_dir / f"LetGravityWaitServer-{utc_stamp()}.tar.gz", build_dir
 
 
 def dispatch(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
@@ -1622,7 +1622,7 @@ Description=Broken on purpose
 [Service]
 Type=simple
 StartLimitBurst=5
-ExecStart=TarsiegeServer -role=server -autoQuitSeconds=600
+ExecStart=LetGravityWaitServer -role=server -autoQuitSeconds=600
 Restart=sometimes
 WorkingDirectory=opt/tarsiege
 Restart=on-failure
@@ -1698,7 +1698,7 @@ def self_test() -> int:
         # PLANTED: a template that smuggles a forbidden flag past the env scan.
         smuggler = tmp / "smuggler.service"
         smuggler.write_text(
-            "[Service]\nExecStart=${INSTALL_DIR}/TarsiegeServer -tracePath=/tmp/t.ndjson\n",
+            "[Service]\nExecStart=${INSTALL_DIR}/LetGravityWaitServer -tracePath=/tmp/t.ndjson\n",
             encoding="utf-8")
         TEMPLATES["_fixture_smuggle"] = smuggler.name
         try:
@@ -1863,7 +1863,7 @@ def self_test() -> int:
         # because a test that reads prose breaks when the prose is improved.
         record("ExecStart is the runbook's production launch line, verbatim",
                exec_start.startswith(
-                   "ExecStart=/opt/tarsiege/TarsiegeServer -role=server "
+                   "ExecStart=/opt/tarsiege/LetGravityWaitServer -role=server "
                    "-listen=0.0.0.0 -port=7979 -logFile /var/log/tarsiege/server.log"),
                exec_start)
         record("ExecStart carries no forbidden flag",

@@ -23,7 +23,7 @@ namespace Tarsiege.EditorBuild
         static Material _mechanical;
         static Material _glow;
 
-        [MenuItem("Tarsiege/Jetpack/Reference Prototype/Forge Piece 1 - Chassis")]
+        [MenuItem("Let Gravity Wait/Frame Flight/Reference Prototype/Forge Piece 1 - Chassis")]
         internal static void RunPiece1()
         {
             LoadMaterials();
@@ -80,7 +80,7 @@ namespace Tarsiege.EditorBuild
             Forge.Ok(PrefabPath);
         }
 
-        [MenuItem("Tarsiege/Jetpack/Reference Prototype/Forge Piece 2 - Prototype Vane")]
+        [MenuItem("Let Gravity Wait/Frame Flight/Reference Prototype/Forge Piece 2 - Prototype Vane")]
         internal static void RunPiece2()
         {
             // Piece 2 is deterministic and always starts from the clean Piece 1

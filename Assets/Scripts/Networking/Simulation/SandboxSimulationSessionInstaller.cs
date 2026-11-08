@@ -27,7 +27,7 @@ namespace Tarsiege.Networking
     /// player fields, step 5) and gates nothing.</para>
     /// </summary>
     [DisallowMultipleComponent]
-    [AddComponentMenu("Tarsiege/Simulation/Sandbox Session Installer")]
+    [AddComponentMenu("Let Gravity Wait/Simulation/Sandbox Session Installer")]
     public sealed class SandboxSimulationSessionInstaller : MonoBehaviour
     {
         /// <summary>
@@ -66,6 +66,16 @@ namespace Tarsiege.Networking
         public const ushort DistanceQuantumMillimetres = 1;
 
         [SerializeField] ulong matchSeed = 1337UL;
+
+        /// <summary>
+        /// The authored seed, mirrored off the scene component so a composition triggered by
+        /// the SESSION rather than by this component's own <see cref="Start"/> seeds
+        /// identically. Captured in <c>Awake</c> — a plain field read with no dependency on
+        /// sibling order — and reset with every other static, because a seed surviving one
+        /// play session into the next is the same class of leak
+        /// <see cref="PredictionController"/>'s note describes.
+        /// </summary>
+        static ulong _sessionMatchSeed = 1337UL;
 
         public static SimulationHostBootstrap Bootstrap { get; private set; }
         public static string LastRefusal { get; private set; }
@@ -183,6 +193,73 @@ namespace Tarsiege.Networking
             CorrectionSender = null;
             BaselineApplier = null;
             BaselineSender = null;
+            _sessionMatchSeed = 1337UL;
+        }
+
+        void Awake() => _sessionMatchSeed = matchSeed;
+
+        /// <summary>
+        /// THE SESSION, NOT ARGV, DECIDES WHETHER THIS PROCESS PREDICTS.
+        ///
+        /// <para><b>The defect this closes.</b> <see cref="Start"/> composes once, at scene
+        /// load, from <c>LaunchConfigProvider.Current.Role</c> — which is parsed from argv
+        /// ONCE and is immutable for the process. A player who launches the shipped build by
+        /// double-clicking it and joins from the MULTIPLAYER screen therefore carries
+        /// <see cref="LaunchRole.None"/> forever, <see cref="AuthorityForRole"/> maps that to
+        /// <see cref="SimulationAuthority.Server"/>, and the process composes
+        /// <see cref="Install"/> — which sets <see cref="PredictionController"/> AND
+        /// <see cref="BaselineApplier"/> to null by design, because an authority has neither.
+        /// Nothing ever re-composed, because nothing could: the only other caller of
+        /// <see cref="InstallPredictingOwner"/> was <see cref="Start"/>, which had already
+        /// run.</para>
+        ///
+        /// <para><b>What that cost, measured against the live server.</b>
+        /// <c>NetworkPlayerOwnership.OnNetworkSpawn</c> reads all three handles. A null
+        /// prediction path makes <c>predictsOwnMovement</c> false, which DISABLES the owner's
+        /// motor; <c>placesSelf</c> is server-only, so the client never places itself; and
+        /// <c>BaselineApplier?.Register(this)</c> against a null applier registers the owner
+        /// with nothing, so the authoritative transform is never applied. The avatar keeps the
+        /// position NGO instantiated the prefab at — the world origin — at 0 m/s, for the whole
+        /// session, while commands, corrections and baselines all flow perfectly. That is the
+        /// "spawned outside the map, 1.3–4.4 km from both bases" playtest report: 1.3 km and
+        /// 4.4 km are exactly the distances from the origin to the authored Alpha and Beta
+        /// spawn markers. A <c>-role client</c> launch never saw it, because argv agreed with
+        /// the session.</para>
+        ///
+        /// <para><b>Why here and why only the Client role.</b> A menu HOST and every
+        /// command-line role already compose the authority §C11 assigns them; the pure
+        /// menu-joined client is the one case where argv and the session disagree, so it is
+        /// the only case that recomposes. Called at <c>Starting</c> — before NGO has spawned
+        /// any player object and after <c>RespawnManager</c> has retired the offline avatar on
+        /// the <see cref="MatchAuthority"/> transition — so no avatar is registered with the
+        /// host being replaced. Idempotent: a process already composed as
+        /// <see cref="SimulationAuthority.PredictingOwner"/> (the <c>-role client</c> path,
+        /// which reaches the same seam) returns false and touches nothing.</para>
+        ///
+        /// <para><see cref="SessionContentSnapshot.GetOrFreeze"/> is idempotent and returns
+        /// the same frozen instance, so the replacement session binds the manifest the
+        /// approval payload was built from rather than a second build of it. Zero protocol
+        /// atoms: no message, no enum member, no <c>SimulationConfig</c> field.</para>
+        /// </summary>
+        /// <returns>True when a composition was actually replaced.</returns>
+        public static bool EnsureComposedAsPredictingOwner()
+        {
+            // Bootstrap-or-Instance, the same idiom Teardown uses: the static handle and the
+            // singleton are set by different paths, and the question here is whether a
+            // correctly composed host is LIVE, not which handle happens to name it.
+            SimulationHostBootstrap live =
+                Bootstrap != null ? Bootstrap : SimulationHostBootstrap.Instance;
+            if (live != null &&
+                live.SessionAuthority == SimulationAuthority.PredictingOwner)
+            {
+                Bootstrap = live;
+                return false;
+            }
+
+            Teardown();
+            Bootstrap = InstallPredictingOwner(_sessionMatchSeed);
+            LastRefusal = null;
+            return true;
         }
 
         /// <summary>

@@ -50,6 +50,8 @@ namespace Tarsiege.EditorBuild
             ("FX_Explosion_S", Tarsiege.ExplosionVfxController.Scale.Small),
             ("FX_Explosion_M", Tarsiege.ExplosionVfxController.Scale.Medium),
             ("FX_Explosion_L", Tarsiege.ExplosionVfxController.Scale.Large),
+            ("FX_Explosion_Grenade", Tarsiege.ExplosionVfxController.Scale.Medium),
+            ("FX_Explosion_Mortar", Tarsiege.ExplosionVfxController.Scale.Mortar),
             // Style variants (ExplosionFxForge.BuildVariant, styleIndex baked).
             ("FX_Explosion_M_Solar", Tarsiege.ExplosionVfxController.Scale.Medium),
             ("FX_Explosion_M_Volt", Tarsiege.ExplosionVfxController.Scale.Medium),

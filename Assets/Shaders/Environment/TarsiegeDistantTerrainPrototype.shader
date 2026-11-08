@@ -4,6 +4,16 @@ Shader "Tarsiege/DistantTerrainPrototype"
     {
         _MacroTex("Aerial Macro Albedo", 2D) = "gray" {}
         _RockTex("Rock Face Albedo", 2D) = "gray" {}
+        _TerrainOlive("Panorama Olive Earth", Color) = (0.245, 0.245, 0.175, 1)
+        _RockTaupe("Panorama Warm Rock", Color) = (0.365, 0.335, 0.305, 1)
+        _HighRock("Panorama High Rock", Color) = (0.335, 0.355, 0.395, 1)
+        _ShadowBlue("Panorama Cool Shadow", Color) = (0.49, 0.60, 0.73, 1)
+        _HazeColor("Panorama Distance Haze", Color) = (0.41, 0.50, 0.61, 1)
+        _BoundaryFogColor("Boundary Transition Fog", Color) = (0.40, 0.47, 0.56, 1)
+        _PaletteStrength("Panorama Palette Strength", Range(0, 1)) = 0.78
+        _ShadowStrength("Cool Shadow Strength", Range(0, 1)) = 0.42
+        _AerialStrength("Distance Haze Strength", Range(0, 1)) = 0.72
+        _BoundaryFogStrength("Boundary Fog Strength", Range(0, 1)) = 0.32
     }
 
     SubShader
@@ -39,6 +49,19 @@ Shader "Tarsiege/DistantTerrainPrototype"
             SAMPLER(sampler_MacroTex);
             TEXTURE2D(_RockTex);
             SAMPLER(sampler_RockTex);
+
+            CBUFFER_START(UnityPerMaterial)
+                float4 _TerrainOlive;
+                float4 _RockTaupe;
+                float4 _HighRock;
+                float4 _ShadowBlue;
+                float4 _HazeColor;
+                float4 _BoundaryFogColor;
+                float _PaletteStrength;
+                float _ShadowStrength;
+                float _AerialStrength;
+                float _BoundaryFogStrength;
+            CBUFFER_END
 
             struct Attributes
             {
@@ -76,7 +99,6 @@ Shader "Tarsiege/DistantTerrainPrototype"
             {
                 half3 n = normalize(input.normalWS);
                 Light sun = GetMainLight();
-                half nDotL = saturate(dot(n, sun.direction));
                 // One aerial macro-albedo lookup keeps the coarse LOD from reading as a
                 // smooth plastic sheet. A second lookup uses the dominant world axis for
                 // rock faces: one sample rather than full three-sample triplanar blending.
@@ -109,17 +131,49 @@ Shader "Tarsiege/DistantTerrainPrototype"
                                                      input.positionWS.z * 0.00083h);
                 surface *= lerp(macroTone.xxx, half3(macroTone * 0.94h, macroTone,
                                                      macroTone * 1.055h), region * 0.35h);
-                // Distant ranges must retain readable mass on their unlit faces. The scene's
-                // fullscreen aerial perspective supplies the depth cue after this pass.
-                half3 lighting = 0.74h + sun.color * (0.08h + 0.26h * nDotL);
+
+                // Rebuild the albedo around the restrained palette of the photographic
+                // panorama. Source textures still supply all of the fine luminance detail,
+                // but no longer push the collar into saturated game-terrain orange/green.
+                half sourceLuma = dot(surface, half3(0.2126h, 0.7152h, 0.0722h));
+                half rockMask = smoothstep(0.12h, 0.72h, slope);
+                half heightMask = smoothstep(720.0h, 1760.0h, input.positionWS.y);
+                half3 panoramaPalette = lerp(_TerrainOlive.rgb, _RockTaupe.rgb, rockMask);
+                panoramaPalette = lerp(panoramaPalette, _HighRock.rgb,
+                                       heightMask * (0.34h + rockMask * 0.50h));
+                half tonalDetail = lerp(0.62h, 1.34h, saturate(sourceLuma * 1.42h));
+                half3 gradedSurface = panoramaPalette * tonalDetail;
+                surface = lerp(surface, gradedSurface, _PaletteStrength);
+
+                // The photographed range is lit through broad, soft daylight rather than a
+                // hard game-light terminator. Wrapped diffuse retains ravine detail, while a
+                // restrained blue shadow wash matches the panorama's ambient sky response.
+                half wrappedLight = saturate((dot(n, sun.direction) + 0.32h) / 1.32h);
+                half3 lighting = 0.72h + sun.color * (0.08h + 0.25h * wrappedLight);
                 half3 lit = surface * lighting;
-                // A cheap material-side aerial bias gives high peaks the cool rear-range
-                // separation that height fog intentionally preserves. Low valleys still flow
-                // through the fullscreen fog, while summits no longer read as tan foreground.
+                half shadowWash = (1.0h - wrappedLight) * _ShadowStrength;
+                lit = lerp(lit, lit * _ShadowBlue.rgb, shadowWash);
+
+                // A world-stable fog stage begins just beyond the playable terrain seam and
+                // grows through the 3D collar. Unlike camera-distance haze, this transition
+                // does not slide across the mountains as the player skis or jets. It pools in
+                // the low connecting valleys while leaving enough upper-ridge contrast for the
+                // parallax silhouette to remain legible against the photographic panorama.
+                float2 outsideDelta = max(abs(input.positionWS.xz - 2048.0) - 2048.0, 0.0);
+                float outsideTerrain = length(outsideDelta);
+                half boundaryBand = smoothstep(140.0, 1480.0, outsideTerrain);
+                half valleyRetention = lerp(0.92h, 0.26h,
+                    smoothstep(260.0h, 1580.0h, input.positionWS.y));
+                half boundaryFog = boundaryBand * valleyRetention * _BoundaryFogStrength;
+                lit = lerp(lit, _BoundaryFogColor.rgb, boundaryFog);
+
+                // Start the photographic aerial grade inside the collar, before the global
+                // fog takes over, so its last 3D ridges transition into the flat panorama
+                // instead of forming a second unrelated colour band.
                 float distanceToCamera = distance(input.positionWS, GetCameraPositionWS());
-                half aerial = smoothstep(1800.0, 5200.0, distanceToCamera) *
-                              lerp(0.38h, 0.66h, saturate(input.positionWS.y / 1500.0));
-                lit = lerp(lit, half3(0.39h, 0.53h, 0.72h), aerial);
+                half aerial = smoothstep(1250.0, 4850.0, distanceToCamera) *
+                              lerp(0.36h, 0.70h, saturate(input.positionWS.y / 1750.0));
+                lit = lerp(lit, _HazeColor.rgb, aerial * _AerialStrength);
                 return half4(lit, 1.0h);
             }
             ENDHLSL

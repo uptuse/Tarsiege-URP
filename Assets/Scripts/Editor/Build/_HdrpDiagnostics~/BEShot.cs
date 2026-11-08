@@ -33,7 +33,7 @@ namespace Tarsiege.EditorBuild
             }
         }
 
-        [MenuItem("Tarsiege/Render Blood Eagle Shots")]
+        [MenuItem("Let Gravity Wait/Weapons/Render Disc Launcher Variant Shots")]
         public static void Run()
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);

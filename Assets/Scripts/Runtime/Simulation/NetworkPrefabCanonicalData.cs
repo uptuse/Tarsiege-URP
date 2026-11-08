@@ -107,6 +107,11 @@ namespace Tarsiege
                 "Tarsiege.CameraDirector",
                 "Tarsiege.CameraModeController",
                 "Tarsiege.FirstPersonArmPresentation",
+                // Camera-space key/fill/rim rig for the held 1P weapon: local-only
+                // lights on the Player layer, no networked state — a build without it
+                // renders differently and simulates identically.
+                "Tarsiege.FirstPersonWeaponLighting",
+                "Tarsiege.FirstPersonWeaponMotion",
                 "Tarsiege.JetpackMotionState",
                 "Tarsiege.JetpackSkiElectricField",
                 "Tarsiege.JetpackThrowAction",
@@ -123,14 +128,23 @@ namespace Tarsiege
                 // same sense ArmorVisualController is, and it does not move the digest.
                 "Tarsiege.Networking.ReplicatedImpactCue",
                 "Tarsiege.PlayerAnimationDriver",
+                "Tarsiege.ProjectileFlightFx",
                 "Tarsiege.RibbonTrail",
                 "Tarsiege.SfxSourceTag",
                 "Tarsiege.ViewmodelController",
                 "Tarsiege.WeaponFeelController",
-                "Tarsiege.WeaponMechanicalAnimator",                "Tarsiege.VehicleJetRig",
+                "Tarsiege.WeaponMechanicalAnimator",
+                // Pooled casing ejection — flight/tumble/lifetime of a visible shell,
+                // nothing a peer could disagree with.
+                "Tarsiege.WeaponShellEjector",
+                "Tarsiege.VehicleJetRig",
 
                 "Tarsiege.WeaponPresentation",
                 "Unity.Cinemachine.CinemachineCamera",
+                // Camera-collision helpers from the legacy 3P framing restore —
+                // local view plumbing, nothing replicated.
+                "Unity.Cinemachine.CinemachineDecollider",
+                "Unity.Cinemachine.CinemachineDeoccluder",
                 "Unity.Cinemachine.CinemachineFollow",
                 "Unity.Cinemachine.CinemachineHardLookAt",
                 "Unity.Cinemachine.CinemachineImpulseListener",
@@ -140,7 +154,9 @@ namespace Tarsiege
                 "UnityEngine.Animations.Rigging.TwoBoneIKConstraint",
                 "UnityEngine.Animator",
                 "UnityEngine.AudioSource",
+                "UnityEngine.Light",
                 "UnityEngine.LODGroup",
+                "UnityEngine.LineRenderer",
                 "UnityEngine.MeshFilter",
                 "UnityEngine.MeshRenderer",
                 "UnityEngine.ParticleSystem",

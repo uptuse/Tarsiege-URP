@@ -22,6 +22,7 @@ namespace Tarsiege
 
         AudioSource _wind;
         PlayerAvatar _boundAvatar;
+        JetpackMotionState _boundMotion;
         Vignette _vignette;
         float _baseVignette = -1f;
         float _kick;
@@ -65,6 +66,9 @@ namespace Tarsiege
                 _wind = null;
             }
             _boundAvatar = avatar;
+            _boundMotion = avatar != null
+                ? avatar.GetComponent<JetpackMotionState>()
+                : null;
             if (avatar == null || windLoop == null) return;
 
             var go = new GameObject("WindLoop");
@@ -102,7 +106,24 @@ namespace Tarsiege
             float pulse = speedT > 0f
                 ? speedT * (0.5f + 0.5f * Mathf.Sin(Time.time * 9f)) * 0.17f
                 : 0f;
-            float target = Mathf.Clamp01(_baseVignette + speedT * 0.12f + pulse + _kick * 0.3f);
+            // Low-tank strain: a distinct slow throb (deliberately off-beat from
+            // the 9 Hz speed shimmer) while thrusting on a near-empty tank, so
+            // the player feels the gauge without reading it.
+            float strainPulse = 0f;
+            if (_boundMotion != null)
+            {
+                JetpackMotionState.Snapshot snap = _boundMotion.Current;
+                if (snap.flyActive &&
+                    snap.energy01 < JetpackMotionState.LowTankThreshold)
+                {
+                    float strain = JetpackMotionState.LowTankStrain01(
+                        snap.energy01, JetpackMotionState.LowTankThreshold);
+                    strainPulse = strain *
+                        Mathf.Max(0f, Mathf.Sin(Time.time * 5.2f)) * 0.14f;
+                }
+            }
+            float target = Mathf.Clamp01(
+                _baseVignette + speedT * 0.12f + pulse + strainPulse + _kick * 0.3f);
             _vignette.intensity.value = target;
         }
 

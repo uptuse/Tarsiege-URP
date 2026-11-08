@@ -54,7 +54,9 @@ namespace Tarsiege
                 weapons = weaponNames,
                 pack = preserved.pack,
                 grenades = preserved.grenades,
-                mines = preserved.mines
+                mines = preserved.mines,
+                spinfusorChassis = preserved.spinfusorChassis,
+                spinfusorColorway = preserved.spinfusorColorway
             };
             return true;
         }

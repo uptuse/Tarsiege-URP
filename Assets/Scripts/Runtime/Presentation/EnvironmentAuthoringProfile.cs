@@ -25,7 +25,7 @@ namespace Tarsiege
         public Color macroTint = Color.white;
     }
 
-    [CreateAssetMenu(menuName = "Tarsiege/Presentation/Environment Authoring Profile")]
+    [CreateAssetMenu(menuName = "Let Gravity Wait/Presentation/Environment Authoring Profile")]
     public sealed class EnvironmentAuthoringProfile : ScriptableObject
     {
         public TraversalRoute[] routes;

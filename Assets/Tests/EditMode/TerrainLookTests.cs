@@ -169,5 +169,14 @@ namespace Tarsiege.Tests
             Assert.IsTrue(importer.mipmapEnabled, "Aerial views must not shimmer.");
             Assert.AreEqual(TextureWrapMode.Clamp, importer.wrapMode);
         }
+
+        [Test]
+        public void GrassGeometry_IsDisabled()
+        {
+            var terrain = AssetDatabase.LoadAssetAtPath<TerrainData>(TerrainForge.TerrainPath);
+            Assert.NotNull(terrain, "Run ForgeTerrain before grass validation.");
+            Assert.AreEqual(0, terrain.detailPrototypes.Length,
+                "Geometry grass is disabled; terrain must not retain detail prototypes.");
+        }
     }
 }

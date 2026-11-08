@@ -475,7 +475,7 @@ def golden_bytes() -> bytes:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="validate or synthesize Tarsiege replays")
+    parser = argparse.ArgumentParser(description="validate or synthesize Let Gravity Wait replays")
     sub = parser.add_subparsers(dest="command", required=True)
     validate = sub.add_parser("validate", help="strictly validate a replay")
     validate.add_argument("path")

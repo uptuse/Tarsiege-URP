@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: bb271b0bfac1040c697ebe57c04ddde5, type: 3}
   m_Name: R35
   m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.VehicleDefinition
-  displayName: Dropship R35
+  displayName: Caravan R-35
   vehicleId: R35
   prefabName: Vehicle_R35
   locomotionMode: 0

@@ -122,7 +122,7 @@ namespace Tarsiege.Networking
                 case "DISCOVERY_FIELD_OUT_OF_BOUNDS":
                     return "The registry refused the query (" + reason + ").";
                 case "DISCOVERY_ENDPOINT_UNKNOWN":
-                    return "That address answered, but it is not a Tarsiege registry.";
+                    return "That address answered, but it is not a Let Gravity Wait registry.";
                 default:
                     return reason;
             }

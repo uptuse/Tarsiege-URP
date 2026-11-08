@@ -220,7 +220,7 @@ namespace Tarsiege
             _panel.style.width = 520f;
             _rootLayer.Add(_panel);
 
-            _panel.Add(Styles.Header(_mode == Mode.Results ? "RAID COMPLETE" : "RAID"));
+            _panel.Add(Styles.Header(_mode == Mode.Results ? "CLAIM COMPLETE" : "CLAIM"));
 
             _statusLine = Styles.Label("", 17, Styles.Accent, true);
             _statusLine.style.marginBottom = 2f;
@@ -260,7 +260,7 @@ namespace Tarsiege
             var capRow = Styles.Row();
             capRow.style.alignItems = Align.Center;
             capRow.style.marginBottom = 6f;
-            var capName = Styles.Label("Captures to win", 12, Styles.Text);
+            var capName = Styles.Label("Claims to win", 12, Styles.Text);
             capName.style.width = 190f;
             capRow.Add(capName);
             if (editable) capRow.Add(Styles.Button("-", () => StepCaps(-1)));
@@ -325,7 +325,7 @@ namespace Tarsiege
             else
             {
                 if (canControl)
-                    row.Add(Styles.Button(_mode == Mode.Results ? "RUN IT BACK" : "START RAID",
+                    row.Add(Styles.Button(_mode == Mode.Results ? "RUN IT BACK" : "START CLAIM",
                                           Restart));
                 row.Add(Styles.Button("CLOSE", Close));
             }
@@ -464,8 +464,8 @@ namespace Tarsiege
 
             if (core.State != MatchState.Active)
             {
-                _statusLine.text = "No raid in progress";
-                _detailLine.text = "Start one to put an objective on the board.";
+                _statusLine.text = "No Claim in progress";
+                _detailLine.text = "Start Claim to put the Key in play.";
                 return;
             }
 
@@ -473,8 +473,8 @@ namespace Tarsiege
                 core.StageFor(view), MatchCore.Opponent(view));
 
             string caps = core.Rules.HasCapTarget
-                ? "Captures " + stats.captures + " / " + core.Rules.capTarget
-                : "Captures " + stats.captures;
+                ? "Claims " + stats.captures + " / " + core.Rules.capTarget
+                : "Claims " + stats.captures;
             string clock = core.Rules.HasTimeLimit
                 ? "   Time left " + MatchCore.FormatTime(core.Remaining)
                 : "";
@@ -492,11 +492,11 @@ namespace Tarsiege
 
         static string ResultsDetail(MatchCore core, Team view, TeamStats stats)
         {
-            string line = "Captures " + stats.captures +
+            string line = "Claims " + stats.captures +
                           "   Time " + MatchCore.FormatTime(core.EffectiveTime(view)) +
                           "   Deaths " + stats.deaths +
                           "\nGenerators " + stats.generatorsDestroyed +
-                          "   Turrets " + stats.turretsDestroyed +
+                          "   Sentries " + stats.turretsDestroyed +
                           "   Score " + core.Score(view);
 
             if (core.TryGrade(view, out RaidGrade grade))

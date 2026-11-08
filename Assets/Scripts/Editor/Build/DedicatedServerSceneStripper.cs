@@ -65,6 +65,7 @@ namespace Tarsiege.Editor
                 Remove<SkiTrailController>(root);
                 Remove<PhotoMode>(root);
                 Remove<TeamMarkers>(root);
+                Remove<HostileHighlighter>(root);
                 // SpotHud is pure HUD. SpotSystem goes too: spots are a client-side
                 // designation aid with no authoritative state behind them.
                 Remove<SpotHud>(root);

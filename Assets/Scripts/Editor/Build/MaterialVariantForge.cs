@@ -29,7 +29,7 @@ namespace Tarsiege.EditorBuild
 
         static readonly string[] WeaponMaterials =
         {
-            "M_WF_TeamPaint", "M_WF_Ceramic", "M_WF_PanelNavy",
+            "M_WF_FieldPaint", "M_WF_Ceramic", "M_WF_PanelNavy",
             "M_WF_FieldOlive", "M_WF_Graphite", "M_WF_Metal",
             "M_WF_HeatMetal", "M_WF_Copper", "M_WF_DiscOrange",
             "M_WF_AccentOchre", "M_WF_GlowCyan", "M_WF_GlowTarget",
@@ -39,44 +39,32 @@ namespace Tarsiege.EditorBuild
         static readonly (string Id, string Label)[] Weapons =
         {
             ("gun_spinfusor", "Spinfusor"),
-            ("gun_grenade", "GrenadeLauncher"),
             ("gun_plasma", "PlasmaGun"),
             ("gun_laser", "LaserRifle"),
-            ("gun_mortar", "Mortar"),
-            ("gun_chaingun", "Chaingun"),
             ("gun_blaster", "Blaster"),
             ("gun_repair", "RepairGun"),
             ("gun_targeting", "TargetingLaser"),
         };
 
+        // Deliberately excluded: gun_grenade, gun_mortar, and gun_chaingun.
+        // Their detached material-variant clones drifted away from the equipped
+        // in-game prefabs and produced authoritative-looking but incorrect previews.
+        // Review these weapons only from the live equipped presentation until this
+        // forge renders the runtime source of truth instead of cloned prefab copies.
+
         static readonly string[] WingSets = { "Light", "Medium", "Heavy" };
 
-        [MenuItem("Tarsiege/Presentation/Forge Material Variants")]
+        [MenuItem("Let Gravity Wait/Presentation/Forge Material Variants")]
         public static void Run()
         {
-            EnsureFolders();
-            var weaponVariants = BuildWeaponMaterials();
-            var wingVariants = BuildWingMaterials();
-            ApplyProductionDefaults(weaponVariants, wingVariants);
-            AssetDatabase.SaveAssets();
-
-            GameObject player = AssetDatabase.LoadAssetAtPath<GameObject>(PlayerPrefabPath);
-            if (player == null)
-                throw new InvalidOperationException("Player prefab not found: " + PlayerPrefabPath);
-
-            var weaponPrefabs = BuildWeaponPrefabs(player, weaponVariants);
-            var wingPrefabs = BuildWingPrefabs(player, wingVariants);
-            AssetDatabase.SaveAssets();
-            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
-
-            RenderPreviews(weaponPrefabs.Concat(wingPrefabs).ToArray());
-            WriteManifest();
-            AssetDatabase.SaveAssets();
-            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
-            Debug.Log("[MaterialVariants] Built 27 weapon options, 12 wing options, and preview renders.");
+            // Gun finishes are now authored directly on the equipped source-of-truth
+            // prefabs. Detached Armory/Field/Aegis clones encouraged random bands,
+            // faction-adjacent colourways, and misleading previews, so this entry point
+            // intentionally maintains wing variants only.
+            RunWingsOnly();
         }
 
-        [MenuItem("Tarsiege/Presentation/Forge Dark Wing Materials")]
+        [MenuItem("Let Gravity Wait/Presentation/Forge Dark Flight Assembly Materials")]
         public static void RunWingsOnly()
         {
             EnsureFolders();
@@ -261,7 +249,7 @@ static void ConfigureAegisWeaponMaterial(Material material, string baseName)
 
 static Color GetAegisWeaponColor(Material material, string baseName)
         {
-            if (baseName.EndsWith("TeamPaint", StringComparison.Ordinal))
+            if (baseName.EndsWith("FieldPaint", StringComparison.Ordinal))
                 return new Color(.045f, .19f, .72f, 1f);
             if (baseName.EndsWith("Ceramic", StringComparison.Ordinal))
                 return new Color(.46f, .72f, .95f, 1f);
@@ -641,9 +629,9 @@ static Color GetAegisWeaponColor(Material material, string baseName)
 static void WriteManifest()
         {
             string text =
-                "TARSIEGE MATERIAL VARIANTS\n\n" +
+                "LET GRAVITY WAIT MATERIAL VARIANTS\n\n" +
                 "Weapons: Armory (clean manufactured), Field (worn service), and Aegis (high-energy sci-fi prototype).\n" +
-                "Wings: Clean, Field, Veteran, and Aegis for Light, Medium, and Heavy rigs.\n" +
+                "Wings: Clean, Field, Veteran, and Aegis for Kite, Roamer, and Breaker Frames.\n" +
                 "Default gameplay finish: Field weapons and Field wings.\n\n" +
                 "Wing material rationale:\n" +
                 "- Near-black textured composite is the primary skin on every tier.\n" +

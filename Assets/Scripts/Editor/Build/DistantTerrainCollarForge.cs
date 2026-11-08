@@ -65,7 +65,7 @@ namespace Tarsiege.EditorBuild
             new Sector { name="SouthWest", x0=-CollarDepth,x1=0,                    z0=-CollarDepth, z1=0 },
         };
 
-        [MenuItem("Tarsiege/World/Prototype Distant Terrain Collar")]
+        [MenuItem("Let Gravity Wait/World/Prototype Distant Terrain Collar")]
         internal static void Run()
         {
             TerrainData terrain = AssetDatabase.LoadAssetAtPath<TerrainData>(TerrainPath);
@@ -80,6 +80,7 @@ namespace Tarsiege.EditorBuild
             for (int l = 0; l < LodResolution.Length; l++)
             {
                 Mesh generated = BuildSector(terrain, Sectors[s], LodResolution[l]);
+                generated.name = "distant_" + Sectors[s].name.ToLowerInvariant() + "_lod" + l;
                 string path = MeshDir + "distant_" + Sectors[s].name.ToLowerInvariant() +
                               "_lod" + l + ".asset";
                 Mesh mainAsset = Forge.CreateAsset(generated, path);
@@ -123,6 +124,20 @@ namespace Tarsiege.EditorBuild
             TerrainLayer rockLayer = AssetDatabase.LoadAssetAtPath<TerrainLayer>(RockLayerPath);
             if (rockLayer != null && rockLayer.diffuseTexture != null)
                 material.SetTexture("_RockTex", rockLayer.diffuseTexture);
+
+            // Keep the 3D collar in the photographic panorama's restrained colour language.
+            // These values are authored here as well as on the checked-in material so a future
+            // re-forge cannot silently return the front range to saturated orange/green.
+            material.SetColor("_TerrainOlive", new Color(0.205f, 0.215f, 0.155f, 1f));
+            material.SetColor("_RockTaupe", new Color(0.34f, 0.315f, 0.29f, 1f));
+            material.SetColor("_HighRock", new Color(0.31f, 0.335f, 0.385f, 1f));
+            material.SetColor("_ShadowBlue", new Color(0.48f, 0.58f, 0.70f, 1f));
+            material.SetColor("_HazeColor", new Color(0.40f, 0.485f, 0.585f, 1f));
+            material.SetColor("_BoundaryFogColor", new Color(0.40f, 0.47f, 0.56f, 1f));
+            material.SetFloat("_PaletteStrength", 0.90f);
+            material.SetFloat("_ShadowStrength", 0.44f);
+            material.SetFloat("_AerialStrength", 0.78f);
+            material.SetFloat("_BoundaryFogStrength", 0.32f);
             return Forge.CreateAsset(material, MaterialPath);
         }
 
@@ -359,9 +374,10 @@ namespace Tarsiege.EditorBuild
 
             Color grass = new Color(0.27f, 0.31f, 0.23f);
             Color stone = new Color(0.39f, 0.37f, 0.34f);
-            Color snow = new Color(0.66f, 0.69f, 0.71f);
+            Color highStone = new Color(0.34f, 0.40f, 0.43f);
             Color c = Color.Lerp(grass, stone, rock);
-            c = Color.Lerp(c, snow, high);
+            // High elevations stay bare, cool stone: no snow on this temperate map.
+            c = Color.Lerp(c, highStone, high * 0.72f);
             c *= 1f + variation * 0.20f;
             // Cool, directional baked relief lines. This remains restrained enough that the
             // live sun still owns the large light read, but the far mesh no longer looks flat.
@@ -378,8 +394,7 @@ namespace Tarsiege.EditorBuild
             // prior collar in the scene; delete every matching root so a re-forge never stacks
             // duplicate sectors or serializes a hidden copy.
             var staleRoots = new System.Collections.Generic.List<GameObject>();
-            foreach (Transform candidate in UnityEngine.Object.FindObjectsByType<Transform>(
-                         FindObjectsInactive.Include, FindObjectsSortMode.None))
+            foreach (Transform candidate in UnityEngine.Object.FindObjectsByType<Transform>(FindObjectsInactive.Include))
                 if (candidate.name == RootName && candidate.parent == null)
                     staleRoots.Add(candidate.gameObject);
             foreach (GameObject staleRoot in staleRoots)

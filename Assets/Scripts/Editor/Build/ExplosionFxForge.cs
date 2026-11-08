@@ -46,6 +46,9 @@ namespace Tarsiege.EditorBuild
             public string distortion;  // Vefects distortion twin
             public float shockScale;   // measured Vefects multipliers (see VfxSwapForge note)
             public float decalSize;    // metres across
+            public Tarsiege.ExplosionVfxController.Scale controllerScale;
+            public int styleIndex;
+            public float aftermath = 1f;
         }
 
         static readonly SizeClass[] Sizes =
@@ -53,19 +56,34 @@ namespace Tarsiege.EditorBuild
             new SizeClass { fx = "FX_Explosion_S", scale = 0.62f,
                 shockwave = VFX_SW + "Shockwaves/Particles/VFX_Shockwave_01_White_Small_500ms.prefab",
                 distortion = VFX_SW + "Shockwaves Distortion/Particles/VFX_Shockwave_01_Distortion_Small_500ms.prefab",
-                shockScale = 3f, decalSize = 2.2f },
+                shockScale = 3f, decalSize = 2.2f,
+                controllerScale = Tarsiege.ExplosionVfxController.Scale.Small },
             new SizeClass { fx = "FX_Explosion_M", scale = 1f,
                 shockwave = VFX_SW + "Shockwaves/Particles/VFX_Shockwave_01_White_500ms.prefab",
                 distortion = VFX_SW + "Shockwaves Distortion/Particles/VFX_Shockwave_01_Distortion_500ms.prefab",
-                shockScale = 5f, decalSize = 3.6f },
+                shockScale = 5f, decalSize = 3.6f,
+                controllerScale = Tarsiege.ExplosionVfxController.Scale.Medium },
             new SizeClass { fx = "FX_Explosion_L", scale = 1.55f,
                 shockwave = VFX_SW + "Shockwaves/Particles/VFX_Shockwave_01_White_Big_500ms.prefab",
                 distortion = VFX_SW + "Shockwaves Distortion/Particles/VFX_Shockwave_01_Distortion_Big_500ms.prefab",
-                shockScale = 7.5f, decalSize = 5.5f },
+                shockScale = 7.5f, decalSize = 5.5f, styleIndex = 1,
+                controllerScale = Tarsiege.ExplosionVfxController.Scale.Large },
+            new SizeClass { fx = "FX_Explosion_Grenade", scale = 1f,
+                shockwave = VFX_SW + "Shockwaves/Particles/VFX_Shockwave_01_White_500ms.prefab",
+                distortion = VFX_SW + "Shockwaves Distortion/Particles/VFX_Shockwave_01_Distortion_500ms.prefab",
+                shockScale = 5f, decalSize = 3.6f, aftermath = 2.25f,
+                controllerScale = Tarsiege.ExplosionVfxController.Scale.Medium },
+            new SizeClass { fx = "FX_Explosion_Mortar", scale = 6.8f,
+                shockwave = VFX_SW + "Shockwaves/Particles/VFX_Shockwave_01_White_Big_500ms.prefab",
+                distortion = VFX_SW + "Shockwaves Distortion/Particles/VFX_Shockwave_01_Distortion_Big_500ms.prefab",
+                shockScale = 32f, decalSize = 24f, styleIndex = 1, aftermath = 1.35f,
+                controllerScale = Tarsiege.ExplosionVfxController.Scale.Mortar },
         };
 
         internal static void Run()
         {
+            EnsureDerivedPrefab("FX_Explosion_Grenade", "FX_Explosion_M");
+            EnsureDerivedPrefab("FX_Explosion_Mortar", "FX_Explosion_L");
             Material flashMat = ParticleMat("M_ExplosionFlash", "star_burst", null, additive: true);
             Material tendrilMat = ParticleMat("M_ExplosionTendril", "spark", null, additive: true);
             Material ringMat = ParticleMat("M_ExplosionRing", "boom_ring", null, additive: true);
@@ -136,7 +154,9 @@ namespace Tarsiege.EditorBuild
                     controller = root.AddComponent<Tarsiege.ExplosionVfxController>();
                 // Production weapon-class mapping: plasma/disc impacts retain the
                 // cool Ion family; mortar/bomb scale uses the heavier Solar family.
-                controller.styleIndex = size.fx.EndsWith("_L", StringComparison.Ordinal) ? 1 : 0;
+                controller.styleIndex = size.styleIndex;
+                controller.aftermathDurationMultiplier = size.aftermath;
+                controller.Configure(size.controllerScale);
 
                 AddLayers(root, size, flashMat, billowMats, arcsMat, tendrilMat,
                     ringMat, sparkMat, smokeMats, chunkMats, decalMat);
@@ -147,6 +167,16 @@ namespace Tarsiege.EditorBuild
                 return ok;
             }
             finally { PrefabUtility.UnloadPrefabContents(root); }
+        }
+
+        static void EnsureDerivedPrefab(string name, string source)
+        {
+            string destination = FxDir + name + ".prefab";
+            if (AssetDatabase.LoadAssetAtPath<GameObject>(destination) != null) return;
+            if (!AssetDatabase.CopyAsset(FxDir + source + ".prefab", destination))
+                throw new InvalidOperationException(
+                    "[ExplosionFx] could not derive " + name + " from " + source);
+            AssetDatabase.ImportAsset(destination, ImportAssetOptions.ForceSynchronousImport);
         }
 
         /// <summary>The template body: the seven layers, shared by the S/M/L

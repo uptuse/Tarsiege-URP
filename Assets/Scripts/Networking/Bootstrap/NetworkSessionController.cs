@@ -214,7 +214,7 @@ _manager.NetworkConfig.ProtocolVersion = TarsiegeProtocol.Version;
             var simulator = GetComponent<NetworkSimulator>();
             if (simulator == null) simulator = gameObject.AddComponent<NetworkSimulator>();
             var preset = NetworkSimulatorPreset.Create(
-                "Tarsiege command line",
+                "Let Gravity Wait command line",
                 "Deterministic Phase A1 evidence condition",
                 _launchConfig.SimulatedDelayMs,
                 _launchConfig.SimulatedJitterMs,

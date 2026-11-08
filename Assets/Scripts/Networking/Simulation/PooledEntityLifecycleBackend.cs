@@ -146,6 +146,17 @@ namespace Tarsiege.Networking
             _lifecycleOrdering = lifecycleOrdering;
         }
 
+        /// <summary>
+        /// How many instances this backend can track AT ONCE — the length of its own slot
+        /// array, and therefore an exact, code-enforced ceiling on the concurrently-live
+        /// pooled population. Exposed because the D-8 ordering table has to be sized to
+        /// cover it: every authoritative spawn takes an ordering slot and holds it until
+        /// despawn, so a table smaller than this one refuses legitimate spawns, and a table
+        /// sized by an estimate is a table sized by whoever last did the arithmetic. Reading
+        /// it here makes the ordering capacity follow a pool resize on its own.
+        /// </summary>
+        public int TrackedCapacity => _slots.Length;
+
         public int TrackedCount
         {
             get

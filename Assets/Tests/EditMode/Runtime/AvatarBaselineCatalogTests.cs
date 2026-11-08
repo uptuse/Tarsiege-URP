@@ -16,7 +16,9 @@ namespace Tarsiege.Tests
                 armor = "Light",
                 pack = "ShieldPack",
                 grenades = 7,
-                mines = 2
+                mines = 2,
+                spinfusorChassis = 7,
+                spinfusorColorway = 9
             };
 
             Assert.That(AvatarBaselineCatalog.TryBuildLoadout(
@@ -31,6 +33,8 @@ namespace Tarsiege.Tests
                 Is.EqualTo(new[] { "Spinfusor", "Chaingun", "RepairTool" }));
             Assert.That(resolved.pack, Is.EqualTo("ShieldPack"));
             Assert.That(resolved.grenades, Is.EqualTo(7));
+            Assert.That(resolved.spinfusorChassis, Is.EqualTo(7));
+            Assert.That(resolved.spinfusorColorway, Is.EqualTo(9));
             Assert.That(current.armor, Is.EqualTo("Light"));
         }
 

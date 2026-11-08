@@ -13,7 +13,7 @@ namespace Tarsiege
     /// </summary>
     [DisallowMultipleComponent]
     [RequireComponent(typeof(SimulationHost))]
-    [AddComponentMenu("Tarsiege/Simulation Host Bootstrap")]
+    [AddComponentMenu("Let Gravity Wait/Simulation Host Bootstrap")]
     public sealed class SimulationHostBootstrap : MonoBehaviour
     {
         public const uint MovementSubstep1SystemId = 1;
@@ -800,6 +800,15 @@ namespace Tarsiege
             _projectiles != null ? _projectiles.SteppedProjectileCount : -1L;
 
         /// <summary>
+        /// Runtime avatars are lifecycle-owned even when they already exist at session bind.
+        /// Their colliders must enter through RegisterAvatarColliders, never through the
+        /// permanent scene-furniture adoption pass.
+        /// </summary>
+        internal static bool IsLifecycleOwnedAvatarCollider(Collider collider) =>
+            collider != null &&
+            collider.GetComponentInParent<PlayerAvatar>(true) != null;
+
+        /// <summary>
         /// Builds the collider registry in the one order that is honest about what the
         /// world contains (ADR-0007 R2/R3):
         ///
@@ -832,6 +841,11 @@ namespace Tarsiege
             {
                 Collider collider = loaded[i];
                 if (collider == null) continue;
+                // GameBootstrap may spawn the offline player before the session binds.
+                // It is still a lifecycle entity, not permanent scene furniture; adopting
+                // it here would pre-register its collider under a scene-derived id and make
+                // the real avatar registration throw every frame.
+                if (IsLifecycleOwnedAvatarCollider(collider)) continue;
                 if ((simulationQueryLayerMask & (1u << collider.gameObject.layer)) == 0)
                 {
                     authored.Add(collider);
@@ -1014,6 +1028,25 @@ namespace Tarsiege
             return _commands.TryEnqueue(command);
         }
 
+        /// <summary>
+        /// Registers one avatar with this session. ALL OR NOTHING, and the reason is the
+        /// caller: this runs inside <c>NetworkBehaviour.OnNetworkSpawn</c>, and Netcode
+        /// LOGS-AND-SWALLOWS anything thrown out of a spawn callback. So a throw partway
+        /// down this method used to leave an avatar that was half-registered and looked
+        /// alive — collider identity and health identity in place, no command route — and
+        /// the very next input packet for it reached <c>PlayerAvatarCommandApplier</c> with
+        /// no route to apply to and latched the host fatal FOR EVERY PLAYER IN THE MATCH.
+        /// One client's failed spawn, everybody's match (2026-08-17, entity 106).
+        ///
+        /// <para><b>The unwind is a <c>finally</c>, never a <c>catch</c>.</b> The exception
+        /// is not observed, not softened and not counted as handled — it propagates exactly
+        /// as it did before. What changes is only what it leaves behind: nothing registered,
+        /// and the identity RETIRED in the command applier, so a command that arrives for an
+        /// avatar this session refused is dropped-and-counted (the existing answer for "the
+        /// route is deliberately gone") instead of read as "the transport named someone who
+        /// does not exist" and killing the host. The blast radius was the defect; the throw
+        /// was correct and stays.</para>
+        /// </summary>
         public bool RegisterAvatar(EntityId entity, PlayerAvatar avatar)
         {
             EnsureBound();
@@ -1024,6 +1057,27 @@ namespace Tarsiege
                 throw new InvalidOperationException(
                     "A registered motor requires GroundProbe.");
 
+            bool completed = false;
+            try
+            {
+                bool registered = RegisterAvatarUnguarded(entity, avatar, probe);
+                completed = true;
+                return registered;
+            }
+            finally
+            {
+                if (!completed) AbandonAvatarRegistration(entity, avatar);
+            }
+        }
+
+        /// <summary>
+        /// The registration itself. Split out so the guarded entry point above owns the
+        /// unwind and this body stays a straight-line sequence of registrations — a
+        /// try/finally wrapped around fifty lines of commentary hides which statements are
+        /// inside it.
+        /// </summary>
+        bool RegisterAvatarUnguarded(EntityId entity, PlayerAvatar avatar, GroundProbe probe)
+        {
             probe.BindWorldQuery(_world);
             RegisterAvatarColliders(entity, avatar);
             BindPackLifecycle(entity, avatar);
@@ -1068,6 +1122,42 @@ namespace Tarsiege
             bool driven = _actors.Add(entity, avatar.motor);
             bool gameplay = _gameplayActors.Register(entity, avatar);
             return routed || driven || gameplay;
+        }
+
+        /// <summary>
+        /// Undoes a registration that threw partway, then gets out of the exception's way.
+        ///
+        /// <para>Every call here is a no-op on something that was never registered, which
+        /// is what lets one unwind serve a failure at any point in the sequence. It runs
+        /// with an exception in flight, so it deliberately contains nothing that can throw
+        /// on its own — no allocation, no component lookup on a possibly-destroyed avatar —
+        /// because an exception raised inside a <c>finally</c> REPLACES the real one and
+        /// the real one is the diagnosis.</para>
+        ///
+        /// <para><see cref="PlayerAvatarCommandApplier.RetireEntity"/> is the load-bearing
+        /// line and it is last: the applier's own <c>Unregister</c> retires the id only if
+        /// the route had been added, and the failure this exists for happens BEFORE that.
+        /// Retiring explicitly is what makes a command for this avatar a counted drop
+        /// instead of a host-wide fatal.</para>
+        ///
+        /// <para>Two things are deliberately NOT undone. <c>GroundProbe.BindWorldQuery</c>
+        /// has no unbind that is safe to call from here — the probe refuses rebinding to a
+        /// foreign live world on purpose, and teardown owns that. Pack lifecycle binding
+        /// lives on the avatar and dies with it. Neither is host state: neither can be
+        /// walked by a tick, so neither can corrupt a session the way a routeless avatar
+        /// in the command applier does.</para>
+        /// </summary>
+        void AbandonAvatarRegistration(EntityId entity, PlayerAvatar avatar)
+        {
+            if (avatar != null)
+            {
+                UnregisterAvatarColliders(avatar);
+                _applier?.Unregister(avatar);
+                if (avatar.motor != null) _actors?.Remove(avatar.motor);
+                _gameplayActors?.Unregister(avatar);
+            }
+
+            _applier?.RetireEntity(entity);
         }
 
         /// <summary>
@@ -1449,10 +1539,36 @@ namespace Tarsiege
                 entity);
         }
 
+        /// <summary>
+        /// The avatar leaves the session — a disconnect, or the despawn half of a recycle.
+        ///
+        /// <para><b>The identity is released FIRST, and that line is the whole fix for the
+        /// disconnect leak.</b> Everything below it drops something the session can rebuild:
+        /// collider registrations, a command route, actor membership. The D-8 ordering slot
+        /// is the one thing that could not be rebuilt, because a LIVE generation is never
+        /// evictable — that is what makes reclaim safe — so an avatar that left without ever
+        /// completing its chain held a slot for the life of the process. Death already
+        /// completed the chain and reused the slot at the next generation; disconnect
+        /// completed nothing, and every disconnected player cost one slot permanently.</para>
+        ///
+        /// <para>It is a synthetic despawn rather than a "forget this identity" door, for
+        /// the reason <c>SimulationDamageEgress.ReleaseBoundIdentity</c> sets out at length:
+        /// a player who disconnected genuinely HAS left the world, so walking their lifecycle
+        /// to its declared end describes what happened, while a forget-door would be able to
+        /// erase an ordering violation in flight.</para>
+        ///
+        /// <para><b>It cannot double-fire.</b> The release is idempotent twice over — the
+        /// egress drops the binding before it completes anything, so a second call finds no
+        /// binding, and the guard's walk is empty on an identity already at <c>Despawn</c>.
+        /// A player who disconnects in the same tick they die therefore takes the death
+        /// chain, and this call changes nothing.</para>
+        /// </summary>
         public bool UnregisterAvatar(PlayerAvatar avatar)
         {
             EnsureBound();
             if (avatar == null) throw new ArgumentNullException(nameof(avatar));
+            if (_damageEgress != null && avatar.health != null)
+                _damageEgress.ReleaseBoundIdentity(avatar.health);
             UnregisterAvatarColliders(avatar);
             bool routed = _applier.Unregister(avatar);
             bool driven = avatar.motor != null && _actors.Remove(avatar.motor);

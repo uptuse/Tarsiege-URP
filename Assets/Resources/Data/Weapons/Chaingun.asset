@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 307f9f1f02fe9438ea37449d112d6dfe, type: 3}
   m_Name: Chaingun
   m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.HitscanWeaponDef
-  displayName: Chaingun
+  displayName: Chain Cannon
   weaponId: Chaingun
   reticleId: chain
   fireInterval: 0.083333336
@@ -24,6 +24,11 @@ MonoBehaviour:
   inheritFactor: 0
   muzzleFlashPrefab: {fileID: 592782685164605521, guid: f1a1171a16d3c4dba9423af925ea6917, type: 3}
   fireSound: {fileID: 8300000, guid: c598d0dc9af2742ef9bd349fcf4301b4, type: 3}
+  fireSoundVariants:
+  - {fileID: 8300000, guid: c598d0dc9af2742ef9bd349fcf4301b4, type: 3}
+  - {fileID: 8300000, guid: 6b50ef09200d8459e8f1269baca4c740, type: 3}
+  - {fileID: 8300000, guid: 52a6e48840bd34784b6c76f7d826bc24, type: 3}
+  - {fileID: 8300000, guid: 95846216647974d3aab5df4141e18e8d, type: 3}
   damage: 11
   damageType: 0
   impulseNs: 30

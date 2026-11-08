@@ -67,10 +67,10 @@ namespace Tarsiege
 
         static string UnlockLabel(UnlockId unlock) => unlock switch
         {
-            UnlockId.SkiTrailCyan => "Cyan ski trail",
-            UnlockId.ArmorTints => "Armor tints",
+            UnlockId.SkiTrailCyan => "Cyan Wake",
+            UnlockId.ArmorTints => "Frame tints",
             UnlockId.ExtraPresetSlot => "Extra loadout preset slot",
-            UnlockId.SkiTrailGold => "Gold ski trail",
+            UnlockId.SkiTrailGold => "Gold Wake",
             UnlockId.DroneSkins => "Drone skins",
             _ => unlock.ToString()
         };
@@ -84,17 +84,19 @@ namespace Tarsiege
             string name = victim.displayName ?? "";
             if (victim.category == HealthCategory.BaseObject)
             {
-                if (name.IndexOf("Turret", System.StringComparison.OrdinalIgnoreCase) >= 0)
-                    AwardXp(50, "Turret destroyed");
+                if (name.IndexOf("Turret", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    name.IndexOf("Sentry", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                    AwardXp(50, "Sentry destroyed");
                 else if (name.IndexOf("Generator", System.StringComparison.OrdinalIgnoreCase) >= 0)
-                    AwardXp(100, "Generator destroyed");
+                    AwardXp(100, "Power down");
                 else if (name.IndexOf("Sensor", System.StringComparison.OrdinalIgnoreCase) >= 0)
                     AwardXp(25, "Sensor destroyed");
             }
             else if (victim.category == HealthCategory.Vehicle &&
-                     name.IndexOf("Shrike", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                    (name.IndexOf("Shrike", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     name.IndexOf("Dart", System.StringComparison.OrdinalIgnoreCase) >= 0))
             {
-                AwardXp(75, "Patrol Shrike destroyed");
+                AwardXp(75, "Patrol Dart destroyed");
             }
         }
 
@@ -122,7 +124,7 @@ namespace Tarsiege
             // for is not a raid this profile did.
             if (LocalPlayerContext.Avatar == null) return;
             _raidAwardedThisSession = true;
-            AwardXp(150, "Beta base raided");
+            AwardXp(150, "Forge Station power cut");
         }
     }
 }

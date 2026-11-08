@@ -4949,7 +4949,7 @@ GameObject:
   - component: {fileID: 5861088379346732444}
   - component: {fileID: 8230580890221369306}
   - component: {fileID: 4022964946319400718}
-  - component: {fileID: 2225651780755565453}
+  - component: {fileID: 5937883790949595191}
   m_Layer: 8
   m_Name: Proj_Grenade
   m_TagString: Untagged
@@ -4987,7 +4987,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: acd4757fe8d094f198edd1050200f421, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.Projectile
-  explosionFxName: FX_Explosion_M
+  explosionFxName: FX_Explosion_Grenade
 --- !u!114 &6318963216367650055
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -5003,12 +5003,14 @@ MonoBehaviour:
   spinTarget: {fileID: 0}
   spinAxis: {x: 0, y: 0, z: 1}
   spinDegreesPerSecond: 0
+  stableSpinPlane: 1
   tumbleTarget: {fileID: 1121677507032335140}
   tumbleAxis: {x: 0.71, y: 0.43, z: 0.55}
   tumbleDegreesPerSecond: 620
   pulseTarget: {fileID: 0}
   pulseAmount: 0
   pulseFrequency: 8
+  visualOriginBlendSeconds: 0.075
 --- !u!114 &5861088379346732444
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -5021,7 +5023,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Unity.Netcode.Runtime::Unity.Netcode.NetworkObject
-  GlobalObjectIdHash: 481604593
+  GlobalObjectIdHash: 1127836078
   InScenePlacedSourceGlobalObjectIdHash: 0
   DeferredDespawnTick: 0
   Ownership: 1
@@ -5093,7 +5095,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Tarsiege.Networking::Tarsiege.Networking.ReplicatedImpactCue
   ShowTopMostFoldoutHeaderGroup: 1
---- !u!114 &2225651780755565453
+--- !u!114 &5937883790949595191
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}

@@ -1,4 +1,4 @@
-# Playing Tarsiege with friends
+# Playing Let Gravity Wait with friends
 
 Four steps: download, open, type in an address, press JOIN. That's the whole thing.
 
@@ -11,8 +11,8 @@ instead — this page is for everyone else.
 
 Whoever is running the server will send you a link to one of two files:
 
-- **Tarsiege-Mac.zip** — for a Mac
-- **Tarsiege-Windows.zip** — for a Windows PC
+- **Let-Gravity-Wait-Mac.zip** — for a Mac
+- **Let-Gravity-Wait-Windows.zip** — for a Windows PC
 
 They're about a gigabyte each, so start the download before you need it — not five
 minutes before everyone's meant to be playing.
@@ -26,13 +26,14 @@ If your friend sends you a new link, take it, even if you already have the game.
 
 ## 2. Open it
 
-**On Windows:** double-click **Tarsiege.exe**.
+**On Windows:** double-click **LetGravityWait.exe**.
 
 Windows may show a blue "Windows protected your PC" box the first time. That appears for
 any program that isn't from a big company, and it's expected here. Click **More info**,
 then **Run anyway**.
 
-**On a Mac:** the first time only, **right-click** (or Control-click) **Tarsiege** and
+**On a Mac:** the first time only, **right-click** (or Control-click) the
+**Let Gravity Wait** app and
 choose **Open**, then click **Open** in the box that appears. Plain double-clicking won't
 offer that choice — the right-click is the trick. After that, double-clicking works
 normally forever.
@@ -42,7 +43,7 @@ that's a label macOS puts on things downloaded from the internet. Open the **Ter
 app, paste this line, and press Return:
 
 ```
-xattr -dc ~/Downloads/Tarsiege.app
+xattr -dc ~/Downloads/Let\ Gravity\ Wait.app
 ```
 
 (Change the path if you unzipped it somewhere other than Downloads.) Then open it again.
@@ -125,10 +126,10 @@ instead of a raw address, the first problem sorts itself out.
 **Your firewall.**
 Usually only a problem for the person *hosting*, not for joining. But if you're the host:
 
-- **Windows:** the first time you host, Windows asks whether to allow Tarsiege through the
-  firewall. Say yes, and tick **Private networks**.
+- **Windows:** the first time you host, Windows asks whether to allow **Let Gravity Wait**
+  through the firewall. Say yes, and tick **Private networks**.
 - **Mac:** System Settings → Network → Firewall → Options → allow incoming connections for
-  Tarsiege. If the firewall is switched off, skip this.
+  **Let Gravity Wait**. If the firewall is switched off, skip this.
 
 **Friends on your Wi-Fi can join, friends elsewhere can't.**
 That's a hosting problem, not a you problem. Whoever is hosting needs to read

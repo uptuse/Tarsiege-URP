@@ -417,7 +417,7 @@ def rule_prereq_matches_class(ledger: Ledger) -> list[Finding]:
     """`local-provable` carries no prerequisite; `local-linux` names its Linux one.
 
     The precision demanded here is deliberate. "Needs Linux" is not something a person
-    can act on. "Linux ELF at Builds/Linux64/TarsiegeServer; readelf or llvm-readelf" is.
+    can act on. "Linux ELF at Builds/Linux64/LetGravityWaitServer; readelf or llvm-readelf" is.
     """
     out: list[Finding] = []
     for g in ledger.gates:

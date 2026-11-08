@@ -474,7 +474,7 @@ namespace Tarsiege.Tests
             }
         }
 
-        [UnityTest]
+[UnityTest]
         public IEnumerator ThirdPersonChaseFraming_UsesThirtyPercentSpeedPinch()
         {
             BuildRamp(0f);
@@ -493,6 +493,8 @@ namespace Tarsiege.Tests
 
             var cameraMode = _player.GetComponent<CameraModeController>();
             Assert.IsNotNull(cameraMode);
+            Assert.AreEqual(4.05f, cameraMode.chaseDistance, 0.0001f,
+                "3P rest distance must stay 50% farther than the prior 2.7 m framing.");
             Assert.AreEqual(0.105f, cameraMode.chaseHeightBoost, 0.0001f,
                 "3P speed height pinch must stay at 30% of the old value.");
             Assert.AreEqual(0.075f, cameraMode.chaseSpeedPullIn, 0.0001f,
@@ -506,7 +508,31 @@ namespace Tarsiege.Tests
             for (int frame = 0; frame < 10; frame++) yield return null;
 
             var follow = _player.GetComponentInChildren<CinemachineFollow>(true);
+            var deoccluder = _player.GetComponentInChildren<CinemachineDeoccluder>(true);
+            var decollider = _player.GetComponentInChildren<CinemachineDecollider>(true);
             Assert.IsNotNull(follow, "PlayerChaseCam has no CinemachineFollow.");
+            Assert.IsNotNull(deoccluder, "PlayerChaseCam has no CinemachineDeoccluder.");
+            Assert.IsNotNull(decollider, "PlayerChaseCam has no CinemachineDecollider.");
+            // Occlusion handling as playtested 2026-09-02: PullCameraForward dollies IN
+            // along the boom so the player never leaves frame (PreserveCameraDistance
+            // orbited the camera sideways into boulder fields), with the gentler
+            // trigger/smoothing that strategy wants.
+            Assert.AreEqual(CinemachineDeoccluder.ObstacleAvoidance.ResolutionStrategy.PullCameraForward,
+                deoccluder.AvoidObstacles.Strategy,
+                "Occlusion must pull the boom in along its axis, not orbit around the obstacle.");
+            Assert.AreEqual(0.15f, deoccluder.AvoidObstacles.MinimumOcclusionTime, 0.0001f);
+            Assert.AreEqual(0.25f, deoccluder.AvoidObstacles.SmoothingTime, 0.0001f);
+            Assert.AreEqual(0.35f, deoccluder.AvoidObstacles.DampingWhenOccluded, 0.0001f);
+            Assert.AreEqual(0.20f, decollider.Decollision.SmoothingTime, 0.0001f);
+            Assert.AreEqual(0.85f, decollider.TerrainResolution.Damping, 0.0001f,
+                "terrain push-up damping must stay heavy or carving a bowl pumps the boom");
+            // Follow tuning is authored by PrefabForge and ships SERIALIZED — there is
+            // no runtime override any more, so these read the prefab, not a Start()
+            // stamp. LockToTarget (not ...WithWorldUp) is what lets the boom swing
+            // with mouse pitch.
+            Assert.AreEqual(Unity.Cinemachine.TargetTracking.BindingMode.LockToTarget,
+                follow.TrackerSettings.BindingMode,
+                "PlayerChaseCam must bind LockToTarget so the boom follows aim pitch.");
             Assert.That(follow.TrackerSettings.PositionDamping,
                 Is.EqualTo(new Vector3(0.09f, 0.15f, 0.09f)),
                 "3P chase position damping must stay at 30% of the old value.");
@@ -516,6 +542,7 @@ namespace Tarsiege.Tests
             Assert.AreEqual(0.3f, follow.TrackerSettings.QuaternionDamping, 0.0001f,
                 "3P chase quaternion damping must stay at 30% of the old value.");
             Vector3 offsetAtRest = follow.FollowOffset;
+            Assert.That(offsetAtRest.z, Is.EqualTo(-4.05f).Within(0.0001f));
 
             _motor.enabled = false;
             _motor.SetVelocity(new Vector3(120f, 35f, 0f));
@@ -588,6 +615,116 @@ namespace Tarsiege.Tests
             }
         }
 
+        [UnityTest]
+        public IEnumerator ApprovedHeavyWakeIsOneLongBraidedPairFromTwoOpenWings()
+        {
+            var prefab = Resources.Load<GameObject>("Prefabs/Player/Player");
+            Assert.IsNotNull(prefab, "forged Player prefab missing");
+
+            Terrain terrain = Terrain.activeTerrain;
+            Vector3 launch = new Vector3(0f, StageY + 35f, 0f);
+            if (terrain != null)
+            {
+                Vector3 terrainPosition = terrain.transform.position;
+                Vector3 terrainSize = terrain.terrainData.size;
+                launch.x = terrainPosition.x + terrainSize.x * 0.48f;
+                launch.z = terrainPosition.z + terrainSize.z * 0.42f;
+                launch.y = terrain.SampleHeight(launch) + terrainPosition.y + 55f;
+            }
+
+            _player = Object.Instantiate(prefab, launch, Quaternion.identity);
+            _motor = _player.GetComponent<PlayerMotor>();
+            _energy = _player.GetComponent<EnergyPool>();
+            var probe = _player.GetComponent<GroundProbe>();
+            if (probe != null) probe.BindWorldQuery(new OfflineWorldQuery());
+            var relay = _player.GetComponent<PlayerInputRelay>();
+            if (relay != null) Object.Destroy(relay);
+
+            ArmorDefinition heavy = LoadArmor("Heavy");
+            _motor.ApplyArmor(heavy);
+            _energy.SetFull();
+            var controller = _player.GetComponent<JetpackVisualController>();
+            Assert.IsNotNull(controller);
+            controller.ApplyArmorProfile(heavy);
+            controller.RefreshTeamMaterials();
+            var cameraMode = _player.GetComponent<CameraModeController>();
+            Assert.IsNotNull(cameraMode);
+            cameraMode.SetMode(true);
+
+            // Presentation culls Wake work beyond 90 m from its view camera. The
+            // shared PlayMode scene's MainCamera can be kilometres from this rig, so
+            // bind a tiny tracking camera exactly where a real local player camera is.
+            var rangeCameraGo = new GameObject("ApprovedWakeRangeCamera");
+            rangeCameraGo.transform.SetParent(_player.transform, false);
+            var rangeCamera = rangeCameraGo.AddComponent<Camera>();
+            rangeCamera.enabled = false;
+            typeof(JetpackVisualController)
+                .GetField("_viewCamera", System.Reflection.BindingFlags.Instance |
+                    System.Reflection.BindingFlags.NonPublic)
+                .SetValue(controller, rangeCamera);
+            var ribbonViewField = typeof(RibbonTrail).GetField("_viewCamera",
+                System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic);
+            foreach (RibbonTrail ribbon in controller.JetpackRoot
+                         .GetComponentsInChildren<RibbonTrail>(true))
+                ribbonViewField.SetValue(ribbon, rangeCamera);
+
+            _player.transform.rotation = Quaternion.LookRotation(Vector3.forward, Vector3.up);
+            _motor.SetVelocity(Vector3.forward * 38f + Vector3.up * 2f);
+            _motor.moveInput = Vector2.up;
+            _motor.spaceHeld = true;
+
+            // Let the solver fully open the two Heavy wings and lay down enough route
+            // to show the approved 4.8-second Wake instead of a short exhaust puff.
+            for (int frame = 0; frame < 150; frame++) yield return null;
+            cameraMode.SetMode(true); // Start may restore first person after our setup call.
+            yield return null;
+
+            RibbonTrail[] live = controller.JetpackRoot
+                .GetComponentsInChildren<RibbonTrail>(true);
+            int mainCount = 0;
+            int emittingCount = 0;
+            foreach (RibbonTrail ribbon in live)
+            {
+                if (ribbon.VortexMode || !ribbon.gameObject.activeInHierarchy) continue;
+                mainCount++;
+                if (ribbon.Emitting && ribbon.LivePointCount > 0) emittingCount++;
+                Assert.Greater(ribbon.LivePointCount, 24,
+                    "The Heavy Wake must contain a visibly long route.");
+                Assert.Greater(ribbon.EnvelopeMesh.vertexCount, 100,
+                    "The Heavy Wake envelope mesh must be renderable.");
+                Assert.That(ribbon.Lifetime, Is.EqualTo(4.8f).Within(0.0001f));
+                Assert.That(ribbon.EnvelopeWidth, Is.EqualTo(1.15f).Within(0.0001f));
+            }
+            Assert.AreEqual(2, controller.PodCount,
+                "Heavy must have exactly two physical wings.");
+            Assert.AreEqual(2, mainCount,
+                "Heavy must have exactly one paired Wake, not four strands.");
+            Assert.AreEqual(2, emittingCount,
+                "Both Heavy back-jet ribbons must remain live in flight.");
+
+            CaptureJetpack(_player.transform, "approved_heavy_rig_close.png");
+            // The wide proof camera must step outside the runtime 90 m budget to fit
+            // the whole route. Raise only this test instance's cull budget so moving
+            // the proof camera cannot clear the very mesh it is about to validate.
+            typeof(JetpackVisualController)
+                .GetField("maxRibbonDistance", System.Reflection.BindingFlags.Instance |
+                    System.Reflection.BindingFlags.NonPublic)
+                .SetValue(controller, 10000f);
+            rangeCameraGo.transform.SetParent(null, true);
+            rangeCamera.enabled = true;
+            rangeCameraGo.AddComponent<AudioListener>();
+            PositionHeavyWakeCamera(rangeCamera, _player.transform, true);
+            yield return null; // rebuild every ribbon billboard toward this view
+            AssertPlayerIsInCapture(rangeCamera, _player.transform, "wide");
+            CaptureHeavyWake(rangeCamera, "heavy_braided_wake_wide.png");
+            PositionHeavyWakeCamera(rangeCamera, _player.transform, false);
+            yield return null;
+            AssertPlayerIsInCapture(rangeCamera, _player.transform, "close");
+            CaptureHeavyWake(rangeCamera, "heavy_braided_wake_close.png");
+            Object.Destroy(rangeCameraGo);
+        }
+
         static void CaptureJetpack(Transform player, string fileName)
         {
             string folder = Path.Combine(Application.dataPath,
@@ -617,6 +754,89 @@ namespace Tarsiege.Tests
             Object.DestroyImmediate(image);
             Object.DestroyImmediate(target);
             Object.DestroyImmediate(cameraGo);
+        }
+
+        static void PositionHeavyWakeCamera(Camera camera, Transform player, bool wide)
+        {
+            Vector3 travel = Vector3.ProjectOnPlane(
+                player.GetComponent<PlayerMotor>().Velocity, Vector3.up).normalized;
+            if (travel.sqrMagnitude < 0.01f) travel = player.forward;
+            Vector3 side = Vector3.Cross(Vector3.up, travel).normalized;
+            camera.fieldOfView = wide ? 52f : 43f;
+            camera.aspect = 16f / 9f;
+
+
+            if (!wide)
+            {
+                Vector3 closeTarget = player.position - travel * 15f + Vector3.up * 1.5f;
+                camera.transform.position = closeTarget + side * 31f + Vector3.up * 8f;
+                camera.transform.LookAt(closeTarget, Vector3.up);
+                return;
+            }
+
+            bool hasBounds = false;
+            Bounds liveBounds = new Bounds(player.position, Vector3.zero);
+            foreach (Renderer renderer in player.GetComponentsInChildren<Renderer>(true))
+            {
+                if (!renderer.enabled || !renderer.gameObject.activeInHierarchy ||
+                    renderer is ParticleSystemRenderer)
+                    continue;
+                Bounds candidate = renderer.bounds;
+                if (!float.IsFinite(candidate.center.x) ||
+                    !float.IsFinite(candidate.extents.magnitude) ||
+                    candidate.extents.magnitude > 500f)
+                    continue;
+                if (!hasBounds)
+                {
+                    liveBounds = candidate;
+                    hasBounds = true;
+                }
+                else liveBounds.Encapsulate(candidate);
+            }
+
+            float radius = Mathf.Max(12f, liveBounds.extents.magnitude);
+            float distance = radius / Mathf.Tan(camera.fieldOfView * 0.5f * Mathf.Deg2Rad)
+                * 1.18f;
+            Vector3 target = liveBounds.center;
+            camera.transform.position = target + side * distance +
+                Vector3.up * Mathf.Min(radius * 0.24f, 26f);
+            camera.transform.LookAt(target, Vector3.up);
+        }
+
+        static void AssertPlayerIsInCapture(Camera camera, Transform player, string framing)
+        {
+            Vector3 viewport = camera.WorldToViewportPoint(
+                player.position + Vector3.up * 1.2f);
+            Assert.Greater(viewport.z, 0f, framing + " camera points behind the Heavy.");
+            Assert.That(viewport.x, Is.InRange(0.02f, 0.98f),
+                framing + " camera misses the Heavy horizontally: " + viewport);
+            Assert.That(viewport.y, Is.InRange(0.02f, 0.98f),
+                framing + " camera misses the Heavy vertically: " + viewport);
+        }
+
+        static void CaptureHeavyWake(Camera camera, string fileName)
+        {
+            string folder = Path.Combine(Application.dataPath,
+                "Screenshots", "ApprovedWake");
+            Directory.CreateDirectory(folder);
+            var target = new RenderTexture(1920, 1080, 24,
+                RenderTextureFormat.ARGB32);
+            var image = new Texture2D(1920, 1080, TextureFormat.RGB24, false);
+            camera.clearFlags = CameraClearFlags.Skybox;
+            camera.nearClipPlane = 0.1f;
+            camera.farClipPlane = 5000f;
+            camera.targetTexture = target;
+            camera.Render();
+            RenderTexture previous = RenderTexture.active;
+            RenderTexture.active = target;
+            image.ReadPixels(new Rect(0f, 0f, 1920f, 1080f), 0, 0, false);
+            image.Apply(false, false);
+            File.WriteAllBytes(Path.Combine(folder, fileName), image.EncodeToPNG());
+            RenderTexture.active = previous;
+            camera.targetTexture = null;
+            target.Release();
+            Object.DestroyImmediate(image);
+            Object.DestroyImmediate(target);
         }
 
         static bool IsFinite(Vector3 value) =>

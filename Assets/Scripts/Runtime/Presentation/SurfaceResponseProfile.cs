@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace Tarsiege
 {
-    [CreateAssetMenu(menuName = "Tarsiege/Presentation/Surface Response Profile")]
+    [CreateAssetMenu(menuName = "Let Gravity Wait/Presentation/Surface Response Profile")]
     public sealed class SurfaceResponseProfile : ScriptableObject
     {
         public SurfaceEffectSet[] effects;

@@ -78,7 +78,10 @@ namespace Tarsiege.EditorBuild
             90f,   // 16 lichen_rock        cliff-scale
             110f,  // 17 rock_06            cliff-scale, near rock_face_03 so the swap is subtle
             80f,   // 18 mossy_rock         cliff-scale
-            20f,   // 19 gray_rocks         scree
+            33f,   // 19 gray_rocks         scree. 33, not 20 (2026-09-01): at 20 m its repeat
+                   //    sat right at the valley floor's legible-grid scale and measured as a
+                   //    0.54-correlation lattice; 33 m is non-harmonic with every other tile
+                   //    (26/38/45/24) and renders the scree stones at believable talus scale.
             24f,   // 20 dry_ground_rocks   cracked earth
         };
 

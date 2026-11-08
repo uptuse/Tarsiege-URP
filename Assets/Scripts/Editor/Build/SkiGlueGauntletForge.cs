@@ -8,10 +8,9 @@ namespace Tarsiege.EditorBuild
     /// <summary>
     /// Feel-test gauntlet for SKI GLUE, in the same disposable spirit as
     /// <see cref="GunGauntletForge"/>: six interior-ski pieces the owner can actually
-    /// ride, emitted as ONE prefab under a gitignored Resources folder, wired into
-    /// nothing. No scene contact, no content tables, no network prefabs — it is a
-    /// judgment rig, and when the base generator lands with real interiors this whole
-    /// folder is deleted without a trace.
+    /// ride, placed as INACTIVE scene children so <see cref="ColliderIdentityForge"/>
+    /// can stamp them. <see cref="SkiGlueGauntletDirector"/> activates them at runtime
+    /// behind a marker file; nothing touches them otherwise.
     ///
     /// <para><b>Every piece is a CLOSED SOLID SHELL, emitted TWICE with opposite
     /// winding.</b> That is the one non-obvious decision in this file and it is worth
@@ -31,16 +30,20 @@ namespace Tarsiege.EditorBuild
     /// fight the surface. Every radius here is 8 m or more, and the base generator
     /// inherits the same rule.</para>
     ///
-    /// <para>Output: Assets/ThirdParty/SkiGlueGauntlet/ (gitignored) — recipe committed,
-    /// geometry reproducible. <c>SkiGlueGauntletDirector</c> instantiates the prefab at
-    /// runtime behind a marker file; nothing loads it otherwise.</para>
+    /// <para>Meshes: Assets/ThirdParty/SkiGlueGauntlet/ (gitignored) — recipe committed,
+    /// geometry reproducible. Scene placement: <see cref="PlaceInScene"/> is called from
+    /// <see cref="SceneForge.Run"/>, and the pieces sit inactive until the director
+    /// activates them.</para>
     /// </summary>
     internal static class SkiGlueGauntletForge
     {
         const string Root = "Assets/ThirdParty/SkiGlueGauntlet";
         const string MeshDir = Root + "/Meshes/";
-        const string PrefabPath = Root + "/Resources/SkiGlueGauntlet.prefab";
         const string MaterialPath = "Assets/Materials/M_Floor.mat";
+
+        /// <summary>The name SceneForge gives the placed gauntlet root; scene-inventory
+        /// row <c>ski_glue_gauntlet</c> matches it.</summary>
+        internal const string SceneRootName = "SkiGlueGauntlet";
 
         /// <summary>
         /// Interior radius shared by the pipe family. 10 m: comfortably over the
@@ -66,13 +69,43 @@ namespace Tarsiege.EditorBuild
             ("dome", 320f),
         };
 
-        [MenuItem("Tarsiege/Movement/Forge Ski-Glue Gauntlet")]
+        [MenuItem("Let Gravity Wait/Movement/Forge Drift Surface Gauntlet")]
         internal static void RunFromMenu() => Run();
 
         internal static void Run()
         {
             Forge.EnsureFolder(MeshDir.TrimEnd('/'));
-            Forge.EnsureFolder(Root + "/Resources");
+
+            foreach ((string name, float x) piece in PieceOrigins)
+                BuildPiece(piece.name);
+
+            AssetDatabase.SaveAssets();
+            Forge.Ok(MeshDir + " (" + PieceOrigins.Length + " piece meshes, layer " +
+                     GameLayers.InteriorSkiable + ")");
+        }
+
+        /// <summary>
+        /// Place the gauntlet as INACTIVE scene children under <paramref name="parent"/>.
+        /// Called from <see cref="SceneForge.Run"/> during the scene build, so
+        /// <see cref="ColliderIdentityForge"/> (which runs later in the chain) can stamp
+        /// the colliders with permanent ids. The pieces start inactive and are activated
+        /// at runtime by <see cref="SkiGlueGauntletDirector"/>.
+        ///
+        /// <para>Degrades gracefully if the meshes have not been built yet (fresh clone
+        /// before ForgeSkiGlueGauntlet) — logs a warning and returns null.</para>
+        /// </summary>
+        /// <returns>The gauntlet root GameObject, or null if meshes are absent.</returns>
+        internal static GameObject PlaceInScene(Transform parent)
+        {
+            // Check that the meshes exist — they are gitignored and require
+            // ForgeSkiGlueGauntlet to have been run first.
+            string firstMeshPath = MeshDir + "skiglue_" + PieceOrigins[0].name + ".asset";
+            if (AssetDatabase.LoadAssetAtPath<Mesh>(firstMeshPath) == null)
+            {
+                Debug.LogWarning("[SkiGlueGauntlet] meshes missing — gauntlet skipped. " +
+                                 "Run ForgeSkiGlueGauntlet first (its output is gitignored).");
+                return null;
+            }
 
             Material material = AssetDatabase.LoadAssetAtPath<Material>(MaterialPath);
             if (material == null)
@@ -80,51 +113,47 @@ namespace Tarsiege.EditorBuild
                                  "will render with the default material. Run ForgeMaterials " +
                                  "for the intended look; the geometry is unaffected.");
 
-            var root = new GameObject("SkiGlueGauntlet");
+            var root = new GameObject(SceneRootName);
+            root.transform.SetParent(parent, false);
+
             var anchors = new GameObject("Anchors");
             anchors.transform.SetParent(root.transform, false);
 
-            try
+            foreach ((string name, float x) piece in PieceOrigins)
             {
-                foreach ((string name, float x) piece in PieceOrigins)
+                string meshPath = MeshDir + "skiglue_" + piece.name + ".asset";
+                Mesh mesh = AssetDatabase.LoadAssetAtPath<Mesh>(meshPath);
+                if (mesh == null)
                 {
-                    Mesh mesh = BuildPiece(piece.name);
-                    var go = new GameObject("Piece_" + piece.name);
-                    go.transform.SetParent(root.transform, false);
-                    go.transform.localPosition = new Vector3(piece.x, 0f, 0f);
-                    go.AddComponent<MeshFilter>().sharedMesh = mesh;
-                    var mr = go.AddComponent<MeshRenderer>();
-                    if (material != null) mr.sharedMaterial = material;
-                    var mc = go.AddComponent<MeshCollider>();
-                    mc.sharedMesh = mesh;
-                    mc.convex = false;
-
-                    // A start pad on the flat apron of each piece: where the feel script
-                    // drops the player in, one piece at a time.
-                    var anchor = new GameObject("Start_" + piece.name);
-                    anchor.transform.SetParent(anchors.transform, false);
-                    anchor.transform.localPosition = new Vector3(piece.x, 2f, -18f);
+                    Debug.LogWarning("[SkiGlueGauntlet] mesh missing: " + meshPath);
+                    continue;
                 }
 
-                SetLayerRecursive(root, GameLayers.InteriorSkiable);
-                // Anchors are markers, not geometry: keeping them off the ski layer stops
-                // a glue cast from ever resolving one.
-                SetLayerRecursive(anchors, 0);
+                var go = new GameObject("Piece_" + piece.name);
+                go.transform.SetParent(root.transform, false);
+                go.transform.localPosition = new Vector3(piece.x, 0f, 0f);
+                go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var mr = go.AddComponent<MeshRenderer>();
+                if (material != null) mr.sharedMaterial = material;
+                var mc = go.AddComponent<MeshCollider>();
+                mc.sharedMesh = mesh;
+                mc.convex = false;
 
-                GameObject asset = PrefabUtility.SaveAsPrefabAsset(
-                    root, PrefabPath, out bool ok);
-                if (!ok || asset == null)
-                    throw new InvalidOperationException(
-                        "[SkiGlueGauntlet] Failed saving " + PrefabPath);
-                Forge.Ok(PrefabPath + " (" + PieceOrigins.Length + " pieces, layer " +
-                         GameLayers.InteriorSkiable + ")");
-            }
-            finally
-            {
-                UnityEngine.Object.DestroyImmediate(root);
+                var anchor = new GameObject("Start_" + piece.name);
+                anchor.transform.SetParent(anchors.transform, false);
+                anchor.transform.localPosition = new Vector3(piece.x, 2f, -18f);
             }
 
-            AssetDatabase.SaveAssets();
+            SetLayerRecursive(root, GameLayers.InteriorSkiable);
+            // Anchors are markers, not geometry: keeping them off the ski layer stops
+            // a glue cast from ever resolving one.
+            SetLayerRecursive(anchors, 0);
+
+            // INACTIVE: the gauntlet must not interfere with normal gameplay. The
+            // director activates it at runtime behind the marker file gate.
+            root.SetActive(false);
+
+            return root;
         }
 
         // ------------------------------------------------------------------- pieces

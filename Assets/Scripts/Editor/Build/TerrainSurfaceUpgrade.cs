@@ -16,7 +16,7 @@ namespace Tarsiege.EditorBuild
     /// </summary>
     internal static class TerrainSurfaceUpgrade
     {
-        [MenuItem("Tarsiege/Pipeline/Upgrade Terrain Surfaces")]
+        [MenuItem("Let Gravity Wait/Pipeline/Upgrade Terrain Surfaces")]
         public static void Run()
         {
             int upgraded = 0, missing = 0;

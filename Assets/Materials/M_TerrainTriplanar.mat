@@ -140,7 +140,7 @@ Material:
     - _TarsiegeIndexBlend: 1
     - _TarsiegeIndexTexel: 0.0009765625
     - _TarsiegeMacroStrength: 0.22
-    - _TarsiegeTileWarp: 10
+    - _TarsiegeTileWarp: 17
     - _TriplanarScale: 0.008928572
     - _TriplanarSharpness: 5
     - _TriplanarSlopeEnd: 0.55

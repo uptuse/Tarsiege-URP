@@ -31,6 +31,14 @@ namespace Tarsiege
         static void Migrate(Loadout loadout)
         {
             bool changed = false;
+            int chassis = SpinfusorCustomizationCatalog.ClampChassis(loadout.spinfusorChassis);
+            int colorway = SpinfusorCustomizationCatalog.ClampColorway(loadout.spinfusorColorway);
+            if (chassis != loadout.spinfusorChassis || colorway != loadout.spinfusorColorway)
+            {
+                loadout.spinfusorChassis = chassis;
+                loadout.spinfusorColorway = colorway;
+                changed = true;
+            }
             for (int i = loadout.weapons.Count - 1; i >= 0; i--)
             {
                 string name = loadout.weapons[i];

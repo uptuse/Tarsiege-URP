@@ -34,8 +34,31 @@ public static SimulationSessionCapabilities Build(
             if (backend == null) throw new ArgumentNullException(nameof(backend));
             if (cueSink == null) throw new ArgumentNullException(nameof(cueSink));
 
+            // THE ORDERING TABLE IS SIZED, NOT INHERITED — and this is the one line in the
+            // C4 bundle that is deliberately NOT `CommittedEventProtocol.<something>`.
+            //
+            // It used to be MaxLifecycleJournalEntries, and that number is 2048, and so is
+            // the backend's own instance array (SandboxSimulationSessionInstaller passes the
+            // same constant). So the guard was asked to hold one slot for every pooled
+            // instance the backend can hold AND one for every avatar AND one for every
+            // scene-authored health, out of a table exactly the size of the first term
+            // alone. 2048 pooled + 64 avatars + 31 scene healths = 2143 concurrently-live
+            // identities against 2048 slots: exhaustion was structural, reachable by a
+            // saturated 64-player server rather than by bad luck, and the refusal it
+            // produces can land on a JOINING AVATAR.
+            //
+            // The journal constant is not the fix. It is a PROTOCOL ATOM — it appears in the
+            // A2-006 surface as `const CommittedEventProtocol.MaxLifecycleJournalEntries` and
+            // changing it bumps the wire version — and it means something else besides:
+            // spawn/despawn journal depth for late join and replay, which is why it is still
+            // the value handed to EntityLifecycleServiceConfig below. How many identities one
+            // process may ORDER at once is a composition question with no wire visibility,
+            // and it belongs here, derived from the thing it actually has to cover.
+            int orderingCapacity =
+                backend.TrackedCapacity + LifecycleOrderingPolicy.ReservedIdentityCapacity;
             var ordering = new LifecycleOrderingPolicy(
-                CommittedEventProtocol.MaxLifecycleJournalEntries);
+                orderingCapacity,
+                LifecycleOrderingPolicy.ReservedIdentityCapacity);
             backend.BindLifecycleOrdering(ordering);
 
             var handlers = new ICommittedEventHandler[]

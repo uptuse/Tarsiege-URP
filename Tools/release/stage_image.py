@@ -69,7 +69,7 @@ def validate_strip_receipts(buildreport_path: Path, elf_path: Path,
     if elf.get("execution", {}).get("forbidden_library_findings") != 0:
         raise CannotRun("ELF receipt does not prove zero forbidden dependency")
 
-    server = server_root / "TarsiegeServer"
+    server = server_root / "LetGravityWaitServer"
     if not server.is_file():
         raise CannotRun(f"server executable is missing: {server}")
     actual_server_sha = digest(server)

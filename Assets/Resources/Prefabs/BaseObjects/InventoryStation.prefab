@@ -146,7 +146,7 @@ MonoBehaviour:
   maxHealth: 150
   team: 1
   category: 1
-  displayName: Inventory Station
+  displayName: Armory
   destroyOnDeath: 0
 --- !u!114 &7880667391413182423
 MonoBehaviour:

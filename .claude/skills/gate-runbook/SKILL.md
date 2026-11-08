@@ -20,6 +20,7 @@ its pass counts (`--self-test` first when in doubt).
 | Protocol surface (messages, enums, `SimulationConfig` layout, codec sizes) | A2-006 fires: version bump + new goldens required. Goldens are **human-blessed** (deny-listed) — produce a staged apply script, see *Blessing ritual* below |
 | Trace events / reason codes (`Runtime/Net`) | `python3 Tools/evidence/registry.py` (fail-closed over `trace-events.tsv`, `reason-codes.tsv`, `bandwidth-budget.tsv`) + `NdjsonTraceTests` |
 | a2 TSV inventories | Append-only via `python3 Tools/content/id_alloc.py`; then `tsv_lint.py`; never renumber existing rows |
+| Movement tunables (`Runtime/Movement/**` public fields, armor rows) | `python3 Tools/movement/unused_tunables.py` — exit 1 names any knob the GAME no longer reads. A `severity: regression` row means a field only a TEST still reads: the behaviour was deleted and the test was blessed red for it. Ran against `HEAD 9bfd0342` it names `jetVerticalSoftCap`, which is exactly how the glide-jet clamps went missing for two weeks (F0060) |
 | Anything with generated docs/numbers | `Tools/generate-status.sh --check` |
 | Test expectations | reddiff must be `SAME`/`IMPROVED`; new red ⇒ `expected-failures.tsv` row with reason + expiry in the same change |
 
@@ -33,6 +34,7 @@ python3 Tools/release/gate_ledger.py     # 63-gate release rollup
 Tools/generate-status.sh --check         # STATUS.generated.md drift
 python3 Tools/content/tsv_lint.py        # governed TSV schemas
 python3 Tools/content/sync_doctor.py     # weapon touchpoint consistency
+python3 Tools/movement/unused_tunables.py  # movement knobs the game stopped reading
 python3 Tools/testledger/reddiff.py --mode EditMode   # red-set verdict
 ```
 

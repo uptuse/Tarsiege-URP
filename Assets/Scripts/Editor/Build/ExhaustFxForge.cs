@@ -26,6 +26,10 @@ namespace Tarsiege.EditorBuild
             public float rate = 1f;
             public float size = 1f;
             public float speed = 1f;
+            public float plumeWidth = 1f;
+            public float plumeSpread = 1f;
+            public float plumeOffset = 0f;
+            public bool rearFacingLight;
             public float trailTime = 0.14f;
             public float trailWidth = 0.34f;
             public Color coreCool;
@@ -74,11 +78,15 @@ namespace Tarsiege.EditorBuild
                             135f * profile.rate, 15f * profile.speed, 26f * profile.speed,
                             0.38f * profile.size, 0.72f * profile.size,
                             0.10f, 0.22f, 3.5f);
-                        Retune(payload.Find("FirePlume"), additive,
+                        Transform firePlume = payload.Find("FirePlume");
+                        Retune(firePlume, additive,
                             profile.plumeHot, profile.plumeCool,
                             82f * profile.rate, 10f * profile.speed, 18f * profile.speed,
-                            0.86f * profile.size, 1.80f * profile.size,
-                            0.22f, 0.52f, 8f);
+                            0.86f * profile.size * profile.plumeWidth,
+                            1.80f * profile.size * profile.plumeWidth,
+                            0.22f, 0.52f, 8f * profile.plumeSpread);
+                        if (firePlume != null)
+                            firePlume.localPosition = Vector3.forward * profile.plumeOffset;
                         Retune(payload.Find("HeatSmoke"), smoke,
                             new Color(0.42f, 0.46f, 0.62f, 0.12f),
                             new Color(0.20f, 0.21f, 0.28f, 0.015f),
@@ -106,8 +114,20 @@ namespace Tarsiege.EditorBuild
                             28f * profile.rate, 5f * profile.speed, 10f * profile.speed,
                             0.60f * profile.size, 1.36f * profile.size,
                             0.42f, 0.82f, 6f);
+                        Transform engineHalo = payload.Find("EngineHalo");
+                        if (engineHalo != null)
+                            engineHalo.localPosition = Vector3.forward * (profile.plumeOffset * 0.45f);
+                        Transform heatSmoke = payload.Find("HeatSmoke");
+                        if (heatSmoke != null)
+                            heatSmoke.localPosition = Vector3.forward * (profile.plumeOffset * 0.65f);
+                        Transform ionTrail = payload.Find("IonSmokeTrail");
+                        if (ionTrail != null)
+                            ionTrail.localPosition = Vector3.forward * (profile.plumeOffset * 0.75f);
+
                         AddEngineLight(payload, profile);
                         AddBoostTrail(payload, additive, profile);
+                        if (vehicle == "Vehicle_R35")
+                            SplitR35Payload(root, thrust, payload);
                         rebuilt++;
                     }
 
@@ -122,9 +142,140 @@ namespace Tarsiege.EditorBuild
                 finally { PrefabUtility.UnloadPrefabContents(root); }
             }
 
+            rebuilt += RebuildSupplyFlyover(additive, smoke);
             AssetDatabase.SaveAssets();
             Forge.Ok("ExhaustFx: " + rebuilt + " ion thrust stacks rebuilt");
         }
+
+static int RebuildSupplyFlyover(Material additive, Material smoke)
+        {
+            const string path = "Assets/Resources/Prefabs/Sandbox/SupplyFlyover.prefab";
+            if (AssetDatabase.LoadAssetAtPath<GameObject>(path) == null) return 0;
+
+            var profile = new FxProfile
+            {
+                rate = 1.05f, size = 1.05f, speed = 1.10f,
+                plumeWidth = 1.6f, plumeSpread = 1.5f, plumeOffset = 1.25f,
+                rearFacingLight = true,
+                coreCool = new Color(0.55f, 2.5f, 3.6f, 0.82f),
+                plumeHot = new Color(0.35f, 2.1f, 3.8f, 0.9f),
+                plumeCool = new Color(0.10f, 0.62f, 2.2f, 0.24f),
+                lightColor = new Color(0.15f, 0.72f, 1f),
+                lightIntensity = 4.2f, lightRange = 6.5f
+            };
+
+            int rebuilt = 0;
+            GameObject root = PrefabUtility.LoadPrefabContents(path);
+            try
+            {
+                ConfigureSupplyThrustRoots(root);
+                var thrustNodes = new List<Transform>();
+                foreach (Transform tr in root.GetComponentsInChildren<Transform>(true))
+                    if (tr.name.StartsWith("FX_Thrust")) thrustNodes.Add(tr);
+
+                foreach (Transform payload in thrustNodes)
+                {
+                    Retune(payload.Find("FlameCore"), additive,
+                        new Color(3.2f, 3.25f, 3.4f, 1f), profile.coreCool,
+                        135f * profile.rate, 15f * profile.speed, 26f * profile.speed,
+                        0.38f * profile.size, 0.72f * profile.size,
+                        0.10f, 0.22f, 3.5f);
+
+                    Transform firePlume = payload.Find("FirePlume");
+                    Retune(firePlume, additive,
+                        profile.plumeHot, profile.plumeCool,
+                        82f * profile.rate, 10f * profile.speed, 18f * profile.speed,
+                        0.86f * profile.size * profile.plumeWidth,
+                        1.80f * profile.size * profile.plumeWidth,
+                        0.22f, 0.52f, 8f * profile.plumeSpread);
+                    if (firePlume != null)
+                        firePlume.localPosition = Vector3.forward * profile.plumeOffset;
+
+                    Retune(payload.Find("HeatSmoke"), smoke,
+                        new Color(0.42f, 0.46f, 0.62f, 0.12f),
+                        new Color(0.20f, 0.21f, 0.28f, 0.015f),
+                        10f * profile.rate, 3f * profile.speed, 7f * profile.speed,
+                        0.52f * profile.size, 1.44f * profile.size,
+                        0.45f, 0.90f, 10f);
+
+                    AddLayer(payload, "EngineHalo", additive,
+                        profile.plumeHot, profile.plumeCool,
+                        58f * profile.rate, 2f * profile.speed, 5f * profile.speed,
+                        1.40f * profile.size, 2.55f * profile.size,
+                        0.10f, 0.28f, 12f);
+                    AddLayer(payload, "NozzleBloom", additive,
+                        new Color(3.0f, 3.1f, 3.4f, 0.92f), profile.coreCool,
+                        72f * profile.rate, 0.2f, 0.8f,
+                        0.75f * profile.size, 1.35f * profile.size,
+                        0.045f, 0.10f, 5f);
+                    AddLayer(payload, "IonSmokeTrail", smoke,
+                        new Color(0.55f, 0.62f, 0.82f, 0.10f),
+                        new Color(0.25f, 0.26f, 0.34f, 0.01f),
+                        28f * profile.rate, 5f * profile.speed, 10f * profile.speed,
+                        0.60f * profile.size, 1.36f * profile.size,
+                        0.42f, 0.82f, 6f);
+
+                    Transform engineHalo = payload.Find("EngineHalo");
+                    if (engineHalo != null)
+                        engineHalo.localPosition = Vector3.forward * (profile.plumeOffset * 0.45f);
+                    Transform heatSmoke = payload.Find("HeatSmoke");
+                    if (heatSmoke != null)
+                        heatSmoke.localPosition = Vector3.forward * (profile.plumeOffset * 0.65f);
+                    Transform ionTrail = payload.Find("IonSmokeTrail");
+                    if (ionTrail != null)
+                        ionTrail.localPosition = Vector3.forward * (profile.plumeOffset * 0.75f);
+
+                    AddEngineLight(payload, profile);
+                    rebuilt++;
+                }
+
+                PrefabUtility.SaveAsPrefabAsset(root, path, out _);
+            }
+            finally
+            {
+                PrefabUtility.UnloadPrefabContents(root);
+            }
+
+            return rebuilt;
+        }
+
+static void ConfigureSupplyThrustRoots(GameObject root)
+        {
+            Transform rearLeft = root.transform.Find("FX_ThrustRL");
+            if (rearLeft == null) rearLeft = root.transform.Find("FX_ThrustL");
+            Transform rearRight = root.transform.Find("FX_ThrustRR");
+            if (rearRight == null) rearRight = root.transform.Find("FX_ThrustR");
+            if (rearLeft == null || rearRight == null) return;
+
+            rearLeft.name = "FX_ThrustRL";
+            rearRight.name = "FX_ThrustRR";
+            rearLeft.localPosition = new Vector3(-3.6f, 0f, -4.8f);
+            rearRight.localPosition = new Vector3(3.6f, 0f, -4.8f);
+            rearLeft.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            rearRight.localRotation = Quaternion.Euler(90f, 0f, 0f);
+
+            Transform frontLeft = root.transform.Find("FX_ThrustFL");
+            if (frontLeft == null)
+            {
+                GameObject frontLeftGo = Object.Instantiate(rearLeft.gameObject, root.transform);
+                frontLeftGo.name = "FX_ThrustFL";
+                frontLeft = frontLeftGo.transform;
+            }
+            frontLeft.localPosition = new Vector3(-3.6f, 0f, 4.8f);
+            frontLeft.localRotation = Quaternion.Euler(90f, 0f, 0f);
+
+            Transform frontRight = root.transform.Find("FX_ThrustFR");
+            if (frontRight == null)
+            {
+                GameObject frontRightGo = Object.Instantiate(rearRight.gameObject, root.transform);
+                frontRightGo.name = "FX_ThrustFR";
+                frontRight = frontRightGo.transform;
+            }
+            frontRight.localPosition = new Vector3(3.6f, 0f, 4.8f);
+            frontRight.localRotation = Quaternion.Euler(90f, 0f, 0f);
+        }
+
+
 
         static void ConfigureArticulatedMechanisms(GameObject root, string vehicle)
         {
@@ -147,7 +298,7 @@ namespace Tarsiege.EditorBuild
                 : System.Array.Empty<Transform>();
         }
 
-        static Transform ConfigureThrustPayload(GameObject root, string vehicle, Transform thrust)
+static Transform ConfigureThrustPayload(GameObject root, string vehicle, Transform thrust)
         {
             if (vehicle != "Vehicle_R35") return thrust;
 
@@ -167,13 +318,19 @@ namespace Tarsiege.EditorBuild
                 return thrust;
             }
 
-            // Gimbal around the imported pod's authored pivot, then offset the particle
-            // payload to the physical rear outlet. This keeps exhaust out of the troop
-            // bay while allowing both the pod and its plume to articulate together.
             thrust.localPosition = root.transform.InverseTransformPoint(engine.position);
             thrust.localRotation = Quaternion.identity;
 
             Transform socket = thrust.Find("NozzleSocket");
+            Transform oldOuter = thrust.Find("NozzleSocketOuter");
+            Transform oldInner = thrust.Find("NozzleSocketInner");
+            if (socket == null && oldOuter != null)
+            {
+                socket = oldOuter;
+                socket.name = "NozzleSocket";
+            }
+            if (oldInner != null) Object.DestroyImmediate(oldInner.gameObject);
+
             if (socket == null)
             {
                 var socketGo = new GameObject("NozzleSocket") { layer = thrust.gameObject.layer };
@@ -188,12 +345,10 @@ namespace Tarsiege.EditorBuild
             }
 
             Bounds bounds = engineRenderer.bounds;
-            Vector3 outlet = new Vector3(bounds.center.x, bounds.center.y, bounds.min.z + 0.18f);
+            Vector3 outlet = new Vector3(bounds.center.x, bounds.center.y, bounds.min.z + 0.38f);
             socket.localPosition = thrust.InverseTransformPoint(outlet);
             socket.localRotation = Quaternion.Euler(0f, 180f, 0f);
 
-            // R35 already has a detailed imported pod. Hide the generic generated bell
-            // so it cannot overlap the source art; Havoc intentionally keeps all four.
             Transform generatedNozzle = socket.Find("GimballedNozzle");
             if (generatedNozzle != null)
                 foreach (Renderer renderer in generatedNozzle.GetComponentsInChildren<Renderer>(true))
@@ -202,12 +357,51 @@ namespace Tarsiege.EditorBuild
             return socket;
         }
 
+static void SplitR35Payload(GameObject root, Transform thrust, Transform payload)
+        {
+            if (payload == null || !thrust.name.StartsWith("FX_Thrust"))
+                return;
+
+            bool left = thrust.name.EndsWith("L", System.StringComparison.Ordinal);
+            string engineName = left ? "Dropship_R35-Engine1" : "Dropship_R35-Engine2";
+            Transform engine = root.transform.Find("ShipVisual/" + engineName);
+            Renderer engineRenderer = engine != null
+                ? engine.GetComponentInChildren<Renderer>(true)
+                : null;
+            if (engineRenderer == null) return;
+
+            Transform staleInner = thrust.Find("NozzleSocketInner");
+            if (staleInner != null) Object.DestroyImmediate(staleInner.gameObject);
+
+            Bounds bounds = engineRenderer.bounds;
+            float lateral = bounds.extents.x * 0.63f;
+            float outletY = bounds.center.y + bounds.extents.y * 0.057f;
+            float outletZ = bounds.min.z + 0.38f;
+            float outerX = bounds.center.x + (left ? -lateral : lateral);
+            float innerX = bounds.center.x + (left ? lateral : -lateral);
+
+            payload.name = "NozzleSocketOuter";
+            payload.localPosition = thrust.InverseTransformPoint(
+                new Vector3(outerX, outletY, outletZ));
+            payload.localRotation = Quaternion.Euler(0f, 180f, 0f);
+
+            GameObject innerGo = Object.Instantiate(payload.gameObject, thrust);
+            innerGo.name = "NozzleSocketInner";
+            Transform inner = innerGo.transform;
+            inner.localPosition = thrust.InverseTransformPoint(
+                new Vector3(innerX, outletY, outletZ));
+            inner.localRotation = Quaternion.Euler(0f, 180f, 0f);
+        }
+
+
         static FxProfile ProfileFor(string vehicle)
         {
             if (vehicle == "Vehicle_Sparrow")
                 return new FxProfile
                 {
                     rate = 1.18f, size = 0.72f, speed = 1.34f,
+                    plumeWidth = 1.8f, plumeSpread = 1.5f, plumeOffset = 1.1f,
+                    rearFacingLight = true,
                     trailTime = 0.25f, trailWidth = 0.24f,
                     coreCool = new Color(0.55f, 2.5f, 3.6f, 0.82f),
                     plumeHot = new Color(0.35f, 2.1f, 3.8f, 0.9f),
@@ -221,6 +415,8 @@ namespace Tarsiege.EditorBuild
                     // Four nozzles already sell the Havoc's weight; keeping each plume
                     // compact avoids merging them into one overexposed white curtain.
                     rate = 0.78f, size = 0.86f, speed = 0.66f,
+                    plumeWidth = 1.55f, plumeSpread = 1.4f, plumeOffset = 1.1f,
+                    rearFacingLight = true,
                     trailTime = 0.10f, trailWidth = 0.58f,
                     coreCool = new Color(1.35f, 1.85f, 3.1f, 0.8f),
                     plumeHot = new Color(1.2f, 1.45f, 3.2f, 0.9f),
@@ -232,6 +428,8 @@ namespace Tarsiege.EditorBuild
                 return new FxProfile
                 {
                     rate = 1.04f, size = 1.24f, speed = 0.88f,
+                    plumeWidth = 1.35f, plumeSpread = 1.5f, plumeOffset = 1.35f,
+                    rearFacingLight = true,
                     trailTime = 0.15f, trailWidth = 0.48f,
                     coreCool = new Color(0.55f, 2.2f, 2.85f, 0.8f),
                     plumeHot = new Color(0.38f, 1.65f, 2.8f, 0.9f),
@@ -242,6 +440,8 @@ namespace Tarsiege.EditorBuild
             return new FxProfile
             {
                 rate = 1f, size = 1f, speed = 1f,
+                plumeWidth = 1.7f, plumeSpread = 1.5f, plumeOffset = 1.3f,
+                rearFacingLight = true,
                 trailTime = 0.17f, trailWidth = 0.34f,
                 coreCool = new Color(1f, 1.65f, 3.2f, 0.75f),
                 plumeHot = new Color(1.45f, 1.7f, 3.6f, 0.9f),
@@ -258,11 +458,21 @@ namespace Tarsiege.EditorBuild
             var go = new GameObject("EngineLight") { layer = thrust.gameObject.layer };
             go.transform.SetParent(thrust, false);
             var light = go.AddComponent<Light>();
-            light.type = LightType.Point;
+            light.type = profile.rearFacingLight ? LightType.Spot : LightType.Point;
+            if (profile.rearFacingLight)
+            {
+                go.transform.localPosition = Vector3.forward * 0.35f;
+                light.spotAngle = 72f;
+                light.innerSpotAngle = 38f;
+            }
             light.color = profile.lightColor;
             light.intensity = profile.lightIntensity;
             light.range = profile.lightRange;
             light.shadows = LightShadows.None;
+            // Authored OFF: a parked, empty vehicle must not beam (24 always-on engine
+            // lights were most of the scene light-budget overage). VehicleJetRig enables
+            // the light while a pilot is aboard.
+            light.enabled = false;
         }
 
         static void AddBoostTrail(Transform thrust, Material material, FxProfile profile)

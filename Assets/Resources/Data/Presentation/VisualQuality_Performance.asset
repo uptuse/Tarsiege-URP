@@ -11,7 +11,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 76218c4037fb54842be7d7c672361a28, type: 3}
   m_Name: VisualQuality_Performance
-  m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.VisualQualityProfile
+  m_EditorClassIdentifier: Tarsiege.Presentation::Tarsiege.VisualQualityProfile
   tier: 0
   unityQualityLevel: 2
   targetFrameRate: 120
@@ -31,5 +31,5 @@ MonoBehaviour:
   screenSpaceReflections: 0
   screenSpaceGlobalIllumination: 0
   contactShadows: 0
-  cameraFarClip: 2200
+  cameraFarClip: 4600
   renderScale: 1

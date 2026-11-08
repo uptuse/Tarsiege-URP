@@ -13,6 +13,9 @@ namespace Tarsiege.EditorBuild
             Forge.CreateAsset(ScriptableObject.CreateInstance<ArtDirectionProfile>(),
                 DataDir + "ArtDirection.asset");
 
+            ForgeWakePresentation();
+
+
             CreateQuality("VisualQuality_Performance", VisualQualityTier.Performance,
                 60f, 0.8f, 0f, 0f, 64, 1f, false);
             CreateQuality("VisualQuality_High", VisualQualityTier.High,
@@ -108,8 +111,16 @@ namespace Tarsiege.EditorBuild
             p.maxTransientLights = tier == VisualQualityTier.Showcase ? 48 : 24;
             p.maxPersistentDecals = tier == VisualQualityTier.Showcase ? 256 : 128;
             p.renderScale = scale;
-            p.cameraFarClip = tier == VisualQualityTier.Performance ? 2200f
-                : tier == VisualQualityTier.High ? 3500f : 6000f;
+            // Far clip must clear the terrain, not the play corridor. The map spans
+            // 0..4096 and the sites sit ~1500 m from centre, so the far corner is up to
+            // ~4400 m from a player: at the old High 3500 the terrain's OWN far edge was
+            // being clipped, which reads in game as "the map ends" — the hard horizon
+            // cutoff this change exists to fix. Performance was worse still at 2200.
+            // Note SceneForge authors 6000 on the camera but VisualQualityProfile.Apply
+            // stamps this value over every camera each time a profile applies, so this
+            // is the number that actually ships.
+            // Performance keeps the tightest clip that still clears the terrain.
+            p.cameraFarClip = tier == VisualQualityTier.Performance ? 4600f : 6000f;
             p.highQualityReflections = reflections;
             p.volumetrics = tier != VisualQualityTier.Performance;
             // High gets clouds too, not just Showcase. High is the tier the game and
@@ -134,6 +145,15 @@ namespace Tarsiege.EditorBuild
             p.viewmodelRecoil = recoil;
             p.nearMissRadius = nearMiss;
             Forge.CreateAsset(p, DataDir + "WeaponPresentation_" + id + ".asset");
+        }
+
+
+        internal static void ForgeWakePresentation()
+        {
+            var profile = ScriptableObject.CreateInstance<WakePresentationProfile>();
+            profile.name = "WakePresentation";
+            Forge.CreateAsset(
+                profile, DataDir + "WakePresentation.asset");
         }
     }
 }

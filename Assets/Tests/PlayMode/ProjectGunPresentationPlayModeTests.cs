@@ -85,7 +85,8 @@ namespace Tarsiege.Tests
                 Transform tpTier = ActiveTier(FindDeep(_player.transform, "ThirdPersonBody"));
                 Assert.AreEqual("TIER_Light", fpTier.name,
                     armor + " uses the shared Light first-person arm rig");
-                Assert.AreEqual("TIER_" + armor, tpTier.name);
+                Assert.AreEqual("TIER_Heavy", tpTier.name,
+                    armor + " uses the shared Heavy/Breaker third-person body");
                 Assert.IsTrue(viewmodels.viewmodelSocket.IsChildOf(fpTier));
                 Assert.IsTrue(viewmodels.weaponSocket3P.IsChildOf(tpTier));
                 Assert.IsTrue(animation.firstPersonAnimator.transform.IsChildOf(fpTier));

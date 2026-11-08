@@ -36,7 +36,7 @@ namespace Tarsiege
 
         [SimField(SimFieldClass.SimConfig)]
         public HealthCategory category = HealthCategory.Player;
-        [Tooltip("Label used by the kill feed, e.g. 'Beta Sentry Turret'.")]
+        [Tooltip("Label used by the kill feed, e.g. 'Forge Sentry'.")]
         [SimField(SimFieldClass.Presentation)]
         public string displayName = "";
         [Tooltip("If false, object stays in scene at 0 hp (disabled-repairable pattern).")]

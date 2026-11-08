@@ -55,7 +55,7 @@ FORBIDDEN_TSV = HERE / "forbidden-log-lines.tsv"
 ALLOWLIST_TSV = HERE / "console-allowlist.tsv"
 A2_EVIDENCE_BASELINE = REPO_ROOT / "Tools" / "boundary" / "a2" / "evidence-baseline.tsv"
 
-DEFAULT_APP = REPO_ROOT / "Builds" / "Mac" / "Tarsiege.app"
+DEFAULT_APP = REPO_ROOT / "Builds" / "Mac" / "Let Gravity Wait.app"
 DEFAULT_PORT = 7979
 DEFAULT_SECONDS = 20
 

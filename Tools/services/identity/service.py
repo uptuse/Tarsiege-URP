@@ -336,7 +336,7 @@ def serve(authority: FakeAuthority, host: str, port: int) -> HTTPServer:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="identity",
-        description="Tarsiege FAKE local identity authority. Forgeable tokens, no authentication.",
+        description="Let Gravity Wait FAKE local identity authority. Forgeable tokens, no authentication.",
     )
     parser.add_argument("--host", default="127.0.0.1", help="loopback only (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8478)

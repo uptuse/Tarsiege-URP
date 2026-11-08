@@ -30,7 +30,7 @@ namespace Tarsiege.EditorBuild
         static readonly string[] DiscCategories =
             { "DiscPaint", "DiscMetal", "DiscGlow" };
 
-        [MenuItem("Tarsiege/Forge Photoreal Spinfusors")]
+        [MenuItem("Let Gravity Wait/Weapons/Forge Disc Launchers")]
         public static void RunMenu() => Run();
 
         internal static void Run()

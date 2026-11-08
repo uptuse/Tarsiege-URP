@@ -245,6 +245,8 @@ namespace Tarsiege.Tests
 
             string[] classes = { "Light", "Medium", "Heavy" };
             float[] expectedEye = { 1.70f, 1.80f, 1.95f };
+            Team[] teams = { Team.Alpha, Team.Beta };
+            string[] teamNames = { "gale", "forge" };
             (string name, Vector3 offset)[] views =
             {
                 ("front", new Vector3(0.9f, 1.5f, 2.6f)),
@@ -269,50 +271,60 @@ namespace Tarsiege.Tests
 
             try
             {
-                for (int c = 0; c < classes.Length; c++)
+                var armorVisual = _avatar.GetComponent<ArmorVisualController>();
+                for (int teamIndex = 0; teamIndex < teams.Length; teamIndex++)
                 {
-                    string cls = classes[c];
-
-                    // Equip through the real path.
-                    Loadout lo = _avatar.CurrentLoadout.Clone();
-                    lo.armor = cls;
-                    _avatar.ApplyLoadout(lo);
+                    _avatar.team = teams[teamIndex];
+                    if (armorVisual != null) armorVisual.ApplyTeamPaint();
                     yield return RealSeconds(SettleSeconds);
 
-                    LogArmorState(cls, expectedEye[c]);
-
-                    // --- 3P orbit shots (brain off, camera driven directly) ---
-                    _mode.SetMode(true);
-                    yield return RealSeconds(SettleSeconds);
-                    if (_brain != null) _brain.enabled = false;
-                    Transform player = _avatar.transform;
-                    foreach (var view in views)
+                    for (int c = 0; c < classes.Length; c++)
                     {
-                        Vector3 pos = player.position + player.rotation * view.offset;
-                        cam.transform.position = pos;
-                        cam.transform.rotation = Quaternion.LookRotation(
-                            (player.position + Vector3.up * 1.3f) - pos, Vector3.up);
-                        fillGo.transform.rotation = cam.transform.rotation;
-                        yield return null;
-                        yield return Capture(
-                            "armor_" + cls.ToLowerInvariant() + "_" + view.name + ".png",
-                            "armor_" + cls + "_" + view.name);
+                        string cls = classes[c];
+                        string capturePrefix = "armor_" + teamNames[teamIndex] + "_" +
+                                               cls.ToLowerInvariant();
+
+                        // Equip through the real path.
+                        Loadout lo = _avatar.CurrentLoadout.Clone();
+                        lo.armor = cls;
+                        _avatar.ApplyLoadout(lo);
+                        yield return RealSeconds(SettleSeconds);
+
+                        LogArmorState(cls, expectedEye[c]);
+
+                        // --- 3P orbit shots (brain off, camera driven directly) ---
+                        _mode.SetMode(true);
+                        yield return RealSeconds(SettleSeconds);
+                        if (_brain != null) _brain.enabled = false;
+                        Transform player = _avatar.transform;
+                        foreach (var view in views)
+                        {
+                            Vector3 pos = player.position + player.rotation * view.offset;
+                            cam.transform.position = pos;
+                            cam.transform.rotation = Quaternion.LookRotation(
+                                (player.position + Vector3.up * 1.3f) - pos, Vector3.up);
+                            fillGo.transform.rotation = cam.transform.rotation;
+                            yield return null;
+                            yield return Capture(
+                                capturePrefix + "_" + view.name + ".png",
+                                capturePrefix + "_" + view.name);
+                        }
+                        if (_brain != null) _brain.enabled = true;
+
+                        // --- 1P proof: zero camera-visible body/armor renderers ---
+                        _mode.SetMode(false);
+                        yield return RealSeconds(SettleSeconds + 0.3f);
+                        int visible = CountCameraVisibleBodyRenderers(out string names);
+                        Debug.Log(Prefix + capturePrefix +
+                                  "_1p cameraVisibleBodyRenderers=" + visible +
+                                  (visible == 0 ? " (good)" : " -> " + names));
+                        yield return Capture(capturePrefix + "_1p.png", capturePrefix + "_1p");
+                        Assert.AreEqual(0, visible,
+                            cls + " 1P shows body/armor renderers: " + names);
+
+                        _mode.SetMode(true);
+                        yield return RealSeconds(SettleSeconds);
                     }
-                    if (_brain != null) _brain.enabled = true;
-
-                    // --- 1P proof: zero camera-visible body/armor renderers ---
-                    _mode.SetMode(false);
-                    yield return RealSeconds(SettleSeconds + 0.3f);
-                    int visible = CountCameraVisibleBodyRenderers(out string names);
-                    Debug.Log(Prefix + "armor_" + cls + "_1p cameraVisibleBodyRenderers=" +
-                              visible + (visible == 0 ? " (good)" : " -> " + names));
-                    yield return Capture(
-                        "armor_" + cls.ToLowerInvariant() + "_1p.png", "armor_" + cls + "_1p");
-                    Assert.AreEqual(0, visible,
-                        cls + " 1P shows body/armor renderers: " + names);
-
-                    _mode.SetMode(true);
-                    yield return RealSeconds(SettleSeconds);
                 }
 
                 // --- tint frame: L3 unlock + Crimson on Medium ---------------
@@ -324,8 +336,7 @@ namespace Tarsiege.Tests
                 int prevTint = ProfileStore.Current.armorTintIndex;
                 ProfileStore.Current.xp = Mathf.Max(prevXp, 400); // L3 = ArmorTints
                 ProfileStore.Current.armorTintIndex = 1;          // Crimson
-                var visual = _avatar.GetComponent<ArmorVisualController>();
-                if (visual != null) visual.ReapplyTint();
+                if (armorVisual != null) armorVisual.ReapplyTint();
                 if (_brain != null) _brain.enabled = false;
                 Transform p2 = _avatar.transform;
                 Vector3 tpos = p2.position + p2.rotation * views[0].offset;
@@ -337,7 +348,7 @@ namespace Tarsiege.Tests
                 yield return Capture("armor_medium_tint.png", "armor_Medium_tint");
                 ProfileStore.Current.xp = prevXp;
                 ProfileStore.Current.armorTintIndex = prevTint;
-                if (visual != null) visual.ReapplyTint();
+                if (armorVisual != null) armorVisual.ReapplyTint();
             }
             finally
             {

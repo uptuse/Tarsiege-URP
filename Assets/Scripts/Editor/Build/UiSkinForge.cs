@@ -292,7 +292,7 @@ namespace Tarsiege.EditorBuild
                 "Required credit, verbatim: SunGraphica\n" +
                 "\n" +
                 "The PNGs in this folder are derived from that pack (White variants only;\n" +
-                "Tarsiege tints them to its own accent colour at runtime). They are committed\n" +
+                "Let Gravity Wait tints them to its own accent colour at runtime). They are committed\n" +
                 "rather than gitignored because the source is a manual download with no\n" +
                 "scriptable URL and cannot be re-fetched by the forge. See THIRD_PARTY.md.\n" +
                 "\n" +

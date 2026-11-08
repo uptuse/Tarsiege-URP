@@ -23,7 +23,7 @@ namespace Tarsiege
         InnerSkiRail
     }
 
-    [CreateAssetMenu(menuName = "Tarsiege/Presentation/Jetpack Posture Set")]
+    [CreateAssetMenu(menuName = "Let Gravity Wait/Presentation/Frame Flight Posture Set")]
     public sealed class JetpackPostureSet : ScriptableObject
     {
         public const int PostureCount = 5;

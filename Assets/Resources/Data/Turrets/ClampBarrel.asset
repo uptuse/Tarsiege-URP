@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 3cf08a948fd9244f385a629671441ed0, type: 3}
   m_Name: ClampBarrel
   m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.TurretBarrelDef
-  displayName: Clamp Turret
+  displayName: Clamp Sentry
   barrelId: ClampBarrel
   projectile: {fileID: 11400000, guid: c5749fe5a8c1b44d1b7f530946669ba8, type: 2}
   range: 75

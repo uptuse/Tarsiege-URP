@@ -22,10 +22,10 @@ namespace Tarsiege
     /// (repair/jammer/cloak), and deployables (inv station, turret, sensors, satchel).
     /// param1/param2 are effect-specific (e.g. regen mult 1.35 / cap bonus 15).
     /// </summary>
-    [CreateAssetMenu(menuName = "Tarsiege/Pack Definition")]
+    [CreateAssetMenu(menuName = "Let Gravity Wait/Rig Definition")]
     public class PackDefinition : ScriptableObject
     {
-        public string displayName = "Pack";
+        public string displayName = "Rig";
         [Tooltip("Resources asset name, e.g. 'EnergyPack'. Also keys behaviours (Repair/Cloak/Jammer/Satchel).")]
         public string packId = "";
         public PackKind kind = PackKind.Passive;

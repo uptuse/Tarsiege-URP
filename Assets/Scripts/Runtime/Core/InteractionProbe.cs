@@ -5,7 +5,7 @@ namespace Tarsiege
 {
     public interface IInteractable
     {
-        /// <summary>Short HUD prompt, e.g. "Enter Shrike".</summary>
+        /// <summary>Short HUD prompt, e.g. "Enter Dart".</summary>
         string Prompt { get; }
         bool CanInteract(GameObject interactor);
         void Interact(GameObject interactor);

@@ -18,7 +18,13 @@ namespace Tarsiege.EditorBuild
         const string Res = "Assets/Resources/";
         const string MeshDir = "Assets/Meshes/";
         const string MatDir = "Assets/Materials/";
+        const string ArmorFamilyMatDir =
+            "Assets/Content/Weapons/FamilyMaterials/Materials/";
         const string AudioDir = "Assets/Audio/Generated/";
+        const string JetHardwareV3Dir = "Assets/Meshes/JetHardwareV3/";
+        // Explicit visual-version seam. Runtime motion, particles and emitter
+        // ownership remain unchanged on either side of this switch.
+        static readonly bool UseApprovedJetHardwareV3 = true;
 
         // SmokeRunner's reusable drive-through clearance contract. The 8.6 m width
         // covers the Shrike's 8.2 m wing collider with margin; the bay itself keeps
@@ -36,6 +42,8 @@ namespace Tarsiege.EditorBuild
         internal static void Run()
         {
             PrimitiveCache.Clear();
+            ConfigureJetHardwareV3Importers();
+            AestheticForge.ForgeWakePresentation();
             ForgeParticleMaterials();
             ForgeFx();
             ForgeProjectiles();
@@ -78,7 +86,7 @@ namespace Tarsiege.EditorBuild
             NetworkPolicyForge.Run();
         }
 
-        [MenuItem("Tarsiege/VFX/Forge Projectile Flight FX")]
+        [MenuItem("Let Gravity Wait/VFX/Forge Projectile Flight FX")]
         internal static void ForgeProjectileFlightFx()
         {
             PrimitiveCache.Clear();
@@ -92,7 +100,7 @@ namespace Tarsiege.EditorBuild
             Debug.Log("[PrefabForge] Distinct projectile flight FX forged.");
         }
 
-        [MenuItem("Tarsiege/VFX/Forge Weapon Fire Feedback")]
+        [MenuItem("Let Gravity Wait/VFX/Forge Weapon Fire Feedback")]
         internal static void ForgeWeaponFireFeedback()
         {
             PrimitiveCache.Clear();
@@ -103,7 +111,7 @@ namespace Tarsiege.EditorBuild
             Debug.Log("[PrefabForge] Weapon muzzle smoke, sparks and ion FX forged.");
         }
 
-        [MenuItem("Tarsiege/Jetpack/Forge Approved Production Jetpack")]
+        [MenuItem("Let Gravity Wait/Frame Flight/Forge Approved Flight Assembly")]
         internal static void ForgeApprovedProductionJetpack()
         {
             // Targeted production pass: update only the shared jetpack materials,
@@ -113,6 +121,8 @@ namespace Tarsiege.EditorBuild
             // are intentionally preserved: their dedicated forge owns the additive
             // throw layer, while this pass keeps its runtime binding on the Player.
             PrimitiveCache.Clear();
+            ConfigureJetHardwareV3Importers();
+            AestheticForge.ForgeWakePresentation();
             AssetForge.ForgeJetpackPostures();
             ForgeJetpackMaterials();
             ForgePlayer();
@@ -122,7 +132,24 @@ namespace Tarsiege.EditorBuild
             Debug.Log("[PrefabForge] Approved two-stage X-jet integrated into Player.prefab.");
         }
 
-        [MenuItem("Tarsiege/Jetpack/Forge Light Turbine Variant")]
+[MenuItem("Let Gravity Wait/Armor/Wire Hunter Light Into Player")]
+        internal static void ForgeHunterLightIntoPlayer()
+        {
+            // Targeted armor integration: CharacterForge owns the nested body prefab;
+            // this refreshes only Player.prefab so ArmorVisualController receives the
+            // Gale/Forge control and tattoo-normal maps without rebuilding unrelated
+            // vehicles, structures, projectiles, or world content.  Project-wide
+            // validation is intentionally not invoked here because it includes
+            // independently owned vehicle prefabs.
+            PrimitiveCache.Clear();
+            ForgePlayer();
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+            Debug.Log("[PrefabForge] Human Hunter Light and team PBR maps wired into Player.prefab.");
+        }
+
+
+        [MenuItem("Let Gravity Wait/Frame Flight/Forge Light Turbine Variant")]
         internal static void ForgeLightTurbineVariant()
         {
             const string prefabPath =
@@ -201,6 +228,17 @@ namespace Tarsiege.EditorBuild
             return m;
         }
 
+        static Material LoadArmorFamilyMat(string matName)
+        {
+            var m = AssetDatabase.LoadAssetAtPath<Material>(
+                ArmorFamilyMatDir + matName + ".mat");
+            if (m == null)
+                throw new InvalidOperationException(
+                    "[PrefabForge] Missing armor-family material " +
+                    ArmorFamilyMatDir + matName + ".mat.");
+            return m;
+        }
+
         static AudioClip LoadClip(string clipName)
         {
             var c = AssetDatabase.LoadAssetAtPath<AudioClip>(AudioDir + clipName + ".wav");
@@ -250,6 +288,65 @@ namespace Tarsiege.EditorBuild
             return mr;
         }
 
+        static MeshRenderer AddMesh(GameObject go, Mesh mesh, Material[] materials)
+        {
+            var mf = go.AddComponent<MeshFilter>();
+            mf.sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterials = materials;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            return mr;
+        }
+
+        static string JetHardwareV3Path(string tier) =>
+            JetHardwareV3Dir + "JetHardwareV3_" + tier + ".fbx";
+
+        static Mesh LoadJetHardwareV3Mesh(string tier, string meshName)
+        {
+            string path = JetHardwareV3Path(tier);
+            foreach (UnityEngine.Object asset in AssetDatabase.LoadAllAssetsAtPath(path))
+                if (asset is Mesh mesh && mesh.name == meshName)
+                    return mesh;
+            throw new InvalidOperationException(
+                "[PrefabForge] Authored jet hardware mesh missing: " +
+                path + " :: " + meshName);
+        }
+
+        static void ConfigureJetHardwareV3Importers()
+        {
+            if (!UseApprovedJetHardwareV3) return;
+            foreach (string tier in new[] { "Light", "Medium", "Heavy" })
+            {
+                string path = JetHardwareV3Path(tier);
+                if (!(AssetImporter.GetAtPath(path) is ModelImporter importer))
+                    throw new InvalidOperationException(
+                        "[PrefabForge] Missing authored jet hardware FBX: " + path);
+                bool dirty = false;
+                if (importer.materialImportMode != ModelImporterMaterialImportMode.None)
+                { importer.materialImportMode = ModelImporterMaterialImportMode.None; dirty = true; }
+                if (importer.animationType != ModelImporterAnimationType.None)
+                { importer.animationType = ModelImporterAnimationType.None; dirty = true; }
+                if (importer.importNormals != ModelImporterNormals.Import)
+                { importer.importNormals = ModelImporterNormals.Import; dirty = true; }
+                if (importer.importTangents != ModelImporterTangents.CalculateMikk)
+                { importer.importTangents = ModelImporterTangents.CalculateMikk; dirty = true; }
+                if (importer.meshCompression != ModelImporterMeshCompression.Off)
+                { importer.meshCompression = ModelImporterMeshCompression.Off; dirty = true; }
+                if (importer.importBlendShapes)
+                { importer.importBlendShapes = false; dirty = true; }
+                if (importer.importCameras)
+                { importer.importCameras = false; dirty = true; }
+                if (importer.importLights)
+                { importer.importLights = false; dirty = true; }
+                // The presentation validation suite reads imported triangle/UV data
+                // directly. Keep CPU access deterministic for forge-time audits.
+                if (!importer.isReadable)
+                { importer.isReadable = true; dirty = true; }
+                if (!dirty) continue;
+                importer.SaveAndReimport();
+            }
+        }
+
         static GameObject MeshChild(GameObject parent, string childName, string meshName, string matName,
             Vector3 localPos, Vector3? localEuler = null, Vector3? localScale = null)
         {
@@ -267,7 +364,8 @@ namespace Tarsiege.EditorBuild
         }
 
         static AudioSource Audio(GameObject go, string clipName, bool loop, bool playOnAwake,
-            float spatialBlend = 1f, float volume = 1f, float maxDistance = 250f)
+            float spatialBlend = 1f, float volume = 1f, float maxDistance = 250f,
+            bool sfxTag = true)
         {
             var src = go.AddComponent<AudioSource>();
             src.clip = LoadClip(clipName);
@@ -280,9 +378,30 @@ namespace Tarsiege.EditorBuild
             src.dopplerLevel = 0.3f;
             // Every forge-baked source registers on the SFX bucket at runtime, so the
             // SFX volume slider actually reaches weapons/explosions/vehicles/turrets.
-            if (go.GetComponent<SfxSourceTag>() == null) go.AddComponent<SfxSourceTag>();
+            // Sources driven per-spawn by OneShotVariants opt OUT (sfxTag: false):
+            // they recompute volume every spawn and fold the slider in themselves.
+            if (sfxTag && go.GetComponent<SfxSourceTag>() == null)
+                go.AddComponent<SfxSourceTag>();
             return src;
         }
+
+        /// <summary>AudioForge base clip plus its _v1.._v3 variants (quiet on missing variants).</summary>
+        static AudioClip[] LoadClipVariants(string clipName)
+        {
+            var list = new System.Collections.Generic.List<AudioClip>();
+            var baseClip = LoadClip(clipName);
+            if (baseClip != null) list.Add(baseClip);
+            for (int i = 1; i <= 3; i++)
+            {
+                var v = AssetDatabase.LoadAssetAtPath<AudioClip>(
+                    AudioDir + clipName + "_v" + i + ".wav");
+                if (v != null) list.Add(v);
+            }
+            return list.ToArray();
+        }
+
+        static AudioClip LoadClipQuiet(string clipName) =>
+            AssetDatabase.LoadAssetAtPath<AudioClip>(AudioDir + clipName + ".wav");
 
         static void SetLayerRecursive(GameObject go, int layer)
         {
@@ -358,7 +477,7 @@ namespace Tarsiege.EditorBuild
                     "[PrefabForge] Tarsiege/Ribbon shader not found.");
             var mat = new Material(shader) { name = matName };
             mat.SetColor("_BaseColor", Color.white);
-            mat.SetFloat("_EmissionBoost", additive ? 6.5f : 2f);
+            mat.SetFloat("_EmissionBoost", additive ? 6.5f : 0.85f);
             mat.SetFloat("_RimStrength", additive ? 0.45f : 0.8f);
             mat.SetFloat("_RimPower", additive ? 2.8f : 1.8f);
             mat.SetFloat("_SoftParticleDistance", additive ? 0.32f : 0.85f);
@@ -444,37 +563,35 @@ namespace Tarsiege.EditorBuild
 
         static void ForgeJetpackMaterials()
         {
-            DeleteAssetsOfType<Texture2D>("Assets/Textures/Jetpack/Generated");
             ForgeJetpackTierMaterial(
-                "Light", "M_Tactical_Body", 17,
-                new Color(0.045f, 0.060f, 0.105f), 0.43f, 0.48f);
+                "Light",
+                new Color(0.110f, 0.160f, 0.220f));
             ForgeJetpackTierMaterial(
-                "Medium", "M_Hunter_Body", 43,
-                new Color(0.045f, 0.060f, 0.105f), 0.40f, 0.52f);
+                "Medium",
+                new Color(0.170f, 0.120f, 0.060f));
             ForgeJetpackTierMaterial(
-                "Heavy", "M_Exterminator_Body", 79,
-                new Color(0.038f, 0.052f, 0.092f), 0.38f, 0.58f);
+                "Heavy",
+                new Color(0.150f, 0.070f, 0.180f));
 
             // Compatibility aliases remain stable for older generated props. The
             // production jetpack rigs bind the class-specific materials above.
+            // Their meshes carry no bake channels, so the vertex-history response
+            // is explicitly zeroed on the alias copies.
             var armor = new Material(LoadMat("M_JetpackMediumArmor"))
                 { name = "M_JetpackArmor" };
+            ZeroSurfaceHistory(armor);
             Forge.CreateAsset(armor, MatDir + "M_JetpackArmor.mat");
             var trim = new Material(LoadMat("M_JetpackMediumTrim"))
                 { name = "M_JetpackArmorTrim" };
+            ZeroSurfaceHistory(trim);
             Forge.CreateAsset(trim, MatDir + "M_JetpackArmorTrim.mat");
 
-            Material mechanicalSource = LoadMat("M_VehicleTribalDark");
-
-            var mechanical = new Material(mechanicalSource)
+            // The visible armor kits already establish the project's surface
+            // language through the WeaponFamily projected materials. Reusing those
+            // sources keeps scale, grain and lighting response continuous across the
+            // body/jetpack seam and avoids exposing UV packing on the hardware.
+            var mechanical = new Material(LoadArmorFamilyMat("M_WF_Graphite"))
                 { name = "M_JetpackMechanical" };
-            mechanical.SetColor("_BaseColor", new Color(0.045f, 0.052f, 0.058f));
-            mechanical.SetFloat("_Metallic", 0.94f);
-            mechanical.SetFloat("_Smoothness", 0.36f);
-            mechanical.SetFloat("_BumpScale", 1.24f);
-            mechanical.SetFloat("_DetailNormalMapScale", 0.46f);
-            mechanical.SetTextureScale("_BaseMap", new Vector2(1.65f, 1.65f));
-            mechanical.SetTextureScale("_BumpMap", new Vector2(1.65f, 1.65f));
             mechanical.enableInstancing = true;
             MaterialForge.Validate(mechanical);
             Forge.CreateAsset(mechanical, MatDir + "M_JetpackMechanical.mat");
@@ -482,13 +599,9 @@ namespace Tarsiege.EditorBuild
             // Primary wing skin: the near-black textured surface is the visual basis
             // of every tier. Armor and trim variants clone this or the restrained
             // mechanical material instead of exposing the bright authored alloy.
-            var dark = new Material(LoadMat("M_Dark"))
+            var dark = new Material(LoadArmorFamilyMat("M_WF_Graphite"))
                 { name = "M_JetpackDark" };
-            SetJetpackColor(dark, "_BaseColor", new Color(.009f, .012f, .016f, 1f));
-            SetJetpackColor(dark, "_Color", new Color(.009f, .012f, .016f, 1f));
-            SetJetpackFloat(dark, "_Metallic", .18f);
-            SetJetpackFloat(dark, "_Smoothness", .30f);
-            SetJetpackFloat(dark, "_BumpScale", .62f);
+            SetJetpackColor(dark, "_BaseColor", new Color(.018f, .022f, .027f, 1f));
             dark.enableInstancing = true;
             MaterialForge.Validate(dark);
             Forge.CreateAsset(dark, MatDir + "M_JetpackDark.mat");
@@ -496,85 +609,217 @@ namespace Tarsiege.EditorBuild
             // Wing-only powered-system material. Keeping this separate from the
             // global cyan emissive prevents props and weapons from inheriting the
             // restrained, low-luminance jetpack signal treatment.
-            var signal = new Material(LoadMat("M_Emissive_Alpha"))
+            var signal = new Material(LoadArmorFamilyMat("M_WF_GlowCyan"))
                 { name = "M_JetpackSignal" };
-            SetJetpackColor(signal, "_BaseColor", new Color(0.040f, 0.055f, 0.082f, 1f));
-            SetJetpackColor(signal, "_Color", new Color(0.040f, 0.055f, 0.082f, 1f));
-            SetJetpackColor(signal, "_EmissionColor", new Color(0.14f, 0.20f, 0.30f, 1f));
-            SetJetpackFloat(signal, "_Metallic", 0.32f);
-            SetJetpackFloat(signal, "_Smoothness", 0.48f);
-            signal.EnableKeyword("_EMISSION");
+            SetJetpackColor(signal, "_BaseColor", new Color(0.026f, 0.042f, 0.062f, 1f));
+            SetJetpackColor(signal, "_EmissionColor", new Color(0.14f, 0.24f, 0.38f, 1f));
+            SetJetpackFloat(signal, "_EmissionStrength", 0.72f);
             signal.globalIlluminationFlags =
                 UnityEngine.MaterialGlobalIlluminationFlags.None;
             signal.enableInstancing = true;
             MaterialForge.Validate(signal);
             Forge.CreateAsset(signal, MatDir + "M_JetpackSignal.mat");
+
+            // V3-only clones with the surface-history vertex response enabled.
+            // The base materials above stay untouched: MaterialVariantForge and
+            // ReferenceJetpackForge derive from them onto meshes that carry no
+            // bake channels, so the response must never ride the shared assets.
+            // Clone from the saved assets — Forge.CreateAsset copy-serializes and
+            // destroys the in-memory source object it was handed.
+            var mechanicalV3 = new Material(LoadMat("M_JetpackMechanical"))
+                { name = "M_JetpackMechanicalV3" };
+            SetSurfaceHistory(mechanicalV3, .9f, .85f, .7f, .5f);
+            // The greeble parts are 3-6 cm; at the inherited tiling the projected
+            // texture's features are larger than the parts and everything read as
+            // one flat gray. Densify, deepen the normal, and let the procedural
+            // machining band segment small cylinders for free.
+            SetJetpackFloat(mechanicalV3, "_Tiling", 20f);
+            SetJetpackFloat(mechanicalV3, "_NormalScale", .85f);
+            SetJetpackFloat(mechanicalV3, "_BandStrength", .30f);
+            MaterialForge.Validate(mechanicalV3);
+            Forge.CreateAsset(mechanicalV3, MatDir + "M_JetpackMechanicalV3.mat");
+            var darkV3 = new Material(LoadMat("M_JetpackDark"))
+                { name = "M_JetpackDarkV3" };
+            SetSurfaceHistory(darkV3, .9f, .85f, .7f, .5f);
+            SetJetpackFloat(darkV3, "_Tiling", 16f);
+            SetJetpackFloat(darkV3, "_NormalScale", .9f);
+            MaterialForge.Validate(darkV3);
+            Forge.CreateAsset(darkV3, MatDir + "M_JetpackDarkV3.mat");
+            // Machined copper for collars, keys, and the nozzle lip — the warm
+            // metal accent that breaks the graphite monotone, straight from the
+            // armor family so wear and scorch response stay continuous.
+            var copperV3 = new Material(LoadArmorFamilyMat("M_WF_Copper"))
+                { name = "M_JetpackCopperV3" };
+            SetSurfaceHistory(copperV3, .9f, .9f, .75f, .45f);
+            SetJetpackFloat(copperV3, "_Tiling", 16f);
+            copperV3.enableInstancing = true;
+            MaterialForge.Validate(copperV3);
+            Forge.CreateAsset(copperV3, MatDir + "M_JetpackCopperV3.mat");
+            // The signal clone additionally reads the baked alpha as an emission
+            // gain: the nozzle throat glows hottest at core and falls off toward
+            // the rim, while flat running-light strips keep gain 1 and are
+            // unchanged. Scorch/wear stay off — the plume is not weathered metal.
+            var signalV3 = new Material(LoadMat("M_JetpackSignal"))
+                { name = "M_JetpackSignalV3" };
+            SetJetpackFloat(signalV3, "_VertexBakeStrength", .55f);
+            SetJetpackFloat(signalV3, "_EmissionVertexGain", 1f);
+            // The recessed throat receives no bounce light; it needs more
+            // absolute energy than the surface strips to cross bloom threshold
+            // under the runtime glow multiplier.
+            SetJetpackFloat(signalV3, "_EmissionStrength", 1.5f);
+            // Uniform emitter: the inherited projected glow pattern can land a
+            // dark cell on the recessed throat disc. V3 signal shapes its glow
+            // with the baked radial vertex gain instead of the triplanar map.
+            // Must be a saved asset — Texture2D.whiteTexture serializes to None,
+            // and this shader's _EmissionMap default is black (emission dies).
+            const string whitePath = "Assets/Textures/T_JetpackSignalFlat.png";
+            var flatWhite = AssetDatabase.LoadAssetAtPath<Texture2D>(whitePath);
+            if (flatWhite == null)
+            {
+                Forge.WritePngAndImport(whitePath, Forge.SolidTexture(Color.white, 8));
+                flatWhite = AssetDatabase.LoadAssetAtPath<Texture2D>(whitePath);
+            }
+            SetJetpackTexture(signalV3, "_EmissionMap", flatWhite);
+            MaterialForge.Validate(signalV3);
+            Forge.CreateAsset(signalV3, MatDir + "M_JetpackSignalV3.mat");
+
+            // Actuator piston rods: polished hydraulic steel. Chrome pistons are
+            // the one place the pack is allowed a mirror finish — it is what
+            // sells the actuators as machines rather than painted sticks.
+            var piston = new Material(LoadArmorFamilyMat("M_WF_Metal"))
+                { name = "M_JetpackPiston" };
+            SetJetpackColor(piston, "_BaseColor", new Color(.62f, .65f, .70f, 1f));
+            SetJetpackFloat(piston, "_Metallic", 1f);
+            SetJetpackFloat(piston, "_Smoothness", .86f);
+            piston.enableInstancing = true;
+            MaterialForge.Validate(piston);
+            Forge.CreateAsset(piston, MatDir + "M_JetpackPiston.mat");
+
+            // Rotor-blur surface for the ski board: an additive streak disc the
+            // electric field drives between the spinning rails and the ground.
+            // Two rails alone can never read as a platform at any frame rate.
+            Texture2D streak = WriteSkiRotorStreakTexture();
+            Material rotorDisc = ParticleMaterial(
+                "M_SkiRotorDisc", Color.white, additive: true);
+            SetJetpackTexture(rotorDisc, "_BaseMap", streak);
+            SetJetpackTexture(rotorDisc, "_MainTex", streak);
+
+            // V2 geometry uses freely packed production UVs, not the panel-layout UV
+            // authored for the retired procedural shells. Bind a restrained, flat
+            // PBR field so silhouette and material ownership remain readable instead
+            // of sampling the old atlas as high-frequency stained-glass noise.
+            Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+            if (lit == null)
+                throw new InvalidOperationException("Missing URP/Lit shader for V2 hardware.");
+            foreach (string tier in new[] { "Light", "Medium", "Heavy" })
+            {
+                Color neutral = tier == "Light"
+                    ? new Color(.075f, .105f, .145f, 1f)
+                    : tier == "Medium"
+                        ? new Color(.115f, .095f, .060f, 1f)
+                        : new Color(.105f, .060f, .120f, 1f);
+                var authored = new Material(lit)
+                    { name = "M_JetpackV2" + tier + "Armor" };
+                authored.SetColor("_BaseColor", neutral);
+                authored.SetFloat("_Metallic", tier == "Heavy" ? .72f : .58f);
+                authored.SetFloat("_Smoothness", tier == "Light" ? .42f : .34f);
+                authored.enableInstancing = true;
+                MaterialForge.Validate(authored);
+                Forge.CreateAsset(authored, MatDir + authored.name + ".mat");
+            }
         }
 
         static void ForgeJetpackTierMaterial(
             string tier,
-            string armorBodyMaterial,
-            int seed,
-            Color neutral,
-            float roughness,
-            float metallic)
+            Color neutral)
         {
-            // The production material family is authored from the accepted 1024px
-            // image-generation surface boards.  Never replace these maps with the
-            // former 128px Perlin placeholders during a deterministic forge.
-            const string textureDir = "Assets/Textures/Jetpack/Authored/";
-            string prefix = textureDir + "T_Jetpack_" + tier + "_Authored_";
-            Texture2D albedo = LoadJetpackAuthoredTexture(prefix + "Albedo.png", false, true);
-            Texture2D normal = LoadJetpackAuthoredTexture(prefix + "Normal.png", true, false);
-            Texture2D rma = LoadJetpackAuthoredTexture(prefix + "RoughMetAO.png", false, false);
-            Texture2D paintMask = LoadJetpackAuthoredTexture(prefix + "PaintMask.png", false, false);
-            Texture2D emissive = LoadJetpackAuthoredTexture(prefix + "Emissive.png", false, true);
-            Texture2D control = LoadJetpackAuthoredTexture(prefix + "ArmorControl.png", false, false);
-
-            Material body = AssetDatabase.LoadAssetAtPath<Material>(
-                "Assets/Materials/Character/" + armorBodyMaterial + ".mat");
-            if (body == null)
-                throw new InvalidOperationException(
-                    "[PrefabForge] Missing armor body material for jetpack: " +
-                    armorBodyMaterial);
-
-            var armor = new Material(body) { name = "M_Jetpack" + tier + "Armor" };
-            SetJetpackTexture(armor, "_BaseColorMap", albedo);
-            SetJetpackTexture(armor, "_Normal", normal);
-            SetJetpackTexture(armor, "_RoughMetAO", rma);
-            SetJetpackTexture(armor, "_PaintMask", paintMask);
-            SetJetpackTexture(armor, "_Emissive", emissive);
-            SetJetpackTexture(armor, "_ArmorControl", control);
-            SetJetpackColor(armor, "_BaseColor", Color.white);
-            SetJetpackColor(armor, "_PaintColor", neutral);
-            SetJetpackColor(armor, "_SecondaryPaintColor",
-                Color.Lerp(neutral, Color.black, 0.62f));
-            SetJetpackColor(armor, "_MarkingColor",
-                new Color(0.18f, 0.24f, 0.34f, 1f));
-            SetJetpackColor(armor, "_EmissiveColor",
-                new Color(0.14f, 0.20f, 0.30f, 1f));
-            SetJetpackFloat(armor, "_EmissiveStrength", 0.85f);
-            SetJetpackFloat(armor, "_PaintMetallic", metallic);
-            SetJetpackFloat(armor, "_PaintRoughness", roughness);
-            SetJetpackFloat(armor, "_WearAmount", tier == "Heavy" ? 0.38f : 0.28f);
-            SetJetpackFloat(armor, "_DirtAmount", tier == "Light" ? 0.16f : 0.24f);
+            // Clone the exact field-paint material that is already visible on the
+            // armor kits. Its projected texture stack is intentionally left intact:
+            // no jetpack atlas, box UVs, or procedural texture scaling is introduced.
+            var armor = new Material(LoadArmorFamilyMat("M_WF_FieldPaint"))
+                { name = "M_Jetpack" + tier + "Armor" };
+            SetJetpackColor(armor, "_BaseColor", neutral);
+            // Preserve the armor family's projected normal/mask stack, but match the
+            // character shell's authored 0.58 paint roughness. The weapon default is
+            // mirror-smooth and blows broad back panels into white marbling.
+            SetJetpackFloat(armor, "_Tiling", 12f);
+            SetJetpackFloat(armor, "_Metallic", .52f);
+            SetJetpackFloat(armor, "_Smoothness", .42f);
+            SetJetpackFloat(armor, "_NormalScale", .56f);
+            SetJetpackFloat(armor, "_BandStrength", 0f);
+            // Surface-history response: the V3 FBX hardware carries baked vertex
+            // channels; the Unity-side backplate loft carries neutral channels
+            // from MeshBuilder, so enabling these on the shared tier material is
+            // safe for every mesh that binds it.
+            SetJetpackFloat(armor, "_VertexBakeStrength", .9f);
+            SetJetpackFloat(armor, "_ScorchStrength", .85f);
+            SetJetpackFloat(armor, "_WearStrength", .6f);
+            SetJetpackFloat(armor, "_GrimeStrength", .45f);
             armor.enableInstancing = true;
             MaterialForge.Validate(armor);
             armor = Forge.CreateAsset(
                 armor, MatDir + armor.name + ".mat");
 
-            var tierTrim = new Material(armor) { name = "M_Jetpack" + tier + "Trim" };
-            SetJetpackColor(tierTrim, "_PaintColor",
-                tier == "Heavy"
-                    ? new Color(.105f, .080f, .052f, 1f)
-                    : new Color(.110f, .084f, .054f, 1f));
-            SetJetpackColor(tierTrim, "_SecondaryPaintColor",
-                new Color(.052f, .043f, .034f, 1f));
-            SetJetpackFloat(tierTrim, "_PaintMetallic", metallic * 0.72f);
-            SetJetpackFloat(tierTrim, "_PaintRoughness", roughness * 0.88f);
-            SetJetpackFloat(tierTrim, "_WearAmount", 0.20f);
+            var tierTrim = new Material(LoadArmorFamilyMat("M_WF_Ceramic"))
+                { name = "M_Jetpack" + tier + "Trim" };
+            SetJetpackColor(tierTrim, "_BaseColor",
+                tier == "Heavy" ? new Color(.095f, .070f, .045f, 1f)
+                                : new Color(.105f, .080f, .050f, 1f));
+            tierTrim.enableInstancing = true;
             MaterialForge.Validate(tierTrim);
             Forge.CreateAsset(tierTrim, MatDir + tierTrim.name + ".mat");
+        }
+
+        /// <summary>
+        /// Tangential motion-blur streaks in polar space: u is the angle (the
+        /// disc mesh wraps it three times, so the u seam is cross-faded), v is
+        /// the radius with a bright band toward the rim. Grayscale in both color
+        /// and alpha for the additive particle shader.
+        /// </summary>
+        static Texture2D WriteSkiRotorStreakTexture()
+        {
+            const string path = "Assets/Textures/T_SkiRotorStreak.png";
+            const int size = 128;
+            const int seamFade = 20;
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false, true);
+            var pixels = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float v = y / (float)(size - 1);
+                float rim = Mathf.Exp(-Mathf.Pow((v - 0.86f) / 0.09f, 2f));
+                float body = Mathf.SmoothStep(0f, 1f, Mathf.Min(1f, v * 1.6f)) * 0.5f;
+                for (int x = 0; x < size; x++)
+                {
+                    float streakSample = Mathf.PerlinNoise(x * 0.045f, y * 0.5f);
+                    if (x >= size - seamFade)
+                    {
+                        float t = (x - (size - seamFade)) / (float)seamFade;
+                        streakSample = Mathf.Lerp(
+                            streakSample,
+                            Mathf.PerlinNoise((x - size) * 0.045f, y * 0.5f), t);
+                    }
+                    float value = Mathf.Clamp01(
+                        (body + rim) * (0.42f + 0.58f * streakSample));
+                    byte b = (byte)(value * 255f);
+                    pixels[y * size + x] = new Color32(b, b, b, b);
+                }
+            }
+            texture.SetPixels32(pixels);
+            texture.Apply(false, false);
+            Forge.WritePngAndImport(path, texture);
+            UnityEngine.Object.DestroyImmediate(texture);
+            var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+            if (importer != null)
+            {
+                importer.textureType = TextureImporterType.Default;
+                importer.sRGBTexture = true;
+                importer.alphaSource = TextureImporterAlphaSource.FromInput;
+                importer.wrapMode = TextureWrapMode.Repeat;
+                importer.filterMode = FilterMode.Trilinear;
+                importer.mipmapEnabled = true;
+                importer.SaveAndReimport();
+            }
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
         }
 
         static Texture2D LoadJetpackAuthoredTexture(
@@ -598,6 +843,57 @@ namespace Tarsiege.EditorBuild
                 throw new InvalidOperationException(
                     "[PrefabForge] Failed to import authored jetpack PBR map: " + path);
             return texture;
+        }
+
+        static Texture2D WriteIntegratedJetpackMap(
+            string sourcePath,
+            string outputPath,
+            Color substrate,
+            bool invertMask,
+            bool sRgb)
+        {
+            if (!System.IO.File.Exists(sourcePath))
+                throw new InvalidOperationException(
+                    "[PrefabForge] Missing authored jetpack source map: " + sourcePath);
+
+            byte[] sourceBytes = System.IO.File.ReadAllBytes(sourcePath);
+            var source = new Texture2D(2, 2, TextureFormat.RGBA32, false, !sRgb);
+            if (!ImageConversion.LoadImage(source, sourceBytes, false))
+                throw new InvalidOperationException(
+                    "[PrefabForge] Could not decode authored jetpack map: " + sourcePath);
+            Color32[] input = source.GetPixels32();
+            var output = new Texture2D(
+                source.width, source.height, TextureFormat.RGBA32, false, !sRgb);
+            var pixels = new Color32[input.Length];
+            for (int i = 0; i < input.Length; i++)
+            {
+                Color sample = input[i];
+                float luminance = sample.r * .2126f + sample.g * .7152f + sample.b * .0722f;
+                Color value;
+                if (invertMask)
+                {
+                    // The authored board marked recesses as paint. The armor model's
+                    // convention is the opposite: broad shell faces own team paint.
+                    float mask = 1f - Mathf.SmoothStep(.24f, .76f, luminance);
+                    value = new Color(mask, mask, mask, 1f);
+                }
+                else
+                {
+                    float panel = Mathf.Lerp(.56f, 1.32f,
+                        Mathf.SmoothStep(.18f, .92f, luminance));
+                    value = substrate * panel;
+                    value.a = 1f;
+                }
+                pixels[i] = value;
+            }
+            output.SetPixels32(pixels);
+            output.Apply(false, false);
+            Forge.EnsureFolder(System.IO.Path.GetDirectoryName(outputPath)?.Replace('\\', '/'));
+            System.IO.File.WriteAllBytes(outputPath, output.EncodeToPNG());
+            UnityEngine.Object.DestroyImmediate(source);
+            UnityEngine.Object.DestroyImmediate(output);
+            AssetDatabase.ImportAsset(outputPath, ImportAssetOptions.ForceSynchronousImport);
+            return LoadJetpackAuthoredTexture(outputPath, false, sRgb);
         }
 
         static Texture2D WriteJetpackTexture(
@@ -684,6 +980,21 @@ namespace Tarsiege.EditorBuild
                 importer.SaveAndReimport();
             }
             return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        }
+
+        static void SetSurfaceHistory(
+            Material material, float bake, float scorch, float wear, float grime)
+        {
+            SetJetpackFloat(material, "_VertexBakeStrength", bake);
+            SetJetpackFloat(material, "_ScorchStrength", scorch);
+            SetJetpackFloat(material, "_WearStrength", wear);
+            SetJetpackFloat(material, "_GrimeStrength", grime);
+        }
+
+        static void ZeroSurfaceHistory(Material material)
+        {
+            SetSurfaceHistory(material, 0f, 0f, 0f, 0f);
+            SetJetpackFloat(material, "_EmissionVertexGain", 0f);
         }
 
         static void SetJetpackTexture(Material material, string property, Texture value)
@@ -1014,8 +1325,13 @@ namespace Tarsiege.EditorBuild
             light.range = lightRange;
             light.shadows = LightShadows.None;
 
-            Audio(go, clip, loop: false, playOnAwake: true, spatialBlend: 1f, volume: 1f,
-                maxDistance: 400f);
+            // Spawn-time variant pick + near/far timbre crossfade lives in
+            // OneShotVariants (it also plays the source, hence playOnAwake: false).
+            Audio(go, clip, loop: false, playOnAwake: false, spatialBlend: 1f, volume: 1f,
+                maxDistance: 400f, sfxTag: false);
+            var oneShot = go.AddComponent<OneShotVariants>();
+            oneShot.clips = LoadClipVariants(clip);
+            oneShot.farClip = LoadClipQuiet(clip + "_far");
             Save(go, TarsiegePaths.FxPrefabDir, fxName);
         }
 
@@ -1501,7 +1817,7 @@ namespace Tarsiege.EditorBuild
             health.maxHealth = 150f;
             health.team = Team.Alpha;
             health.category = HealthCategory.Player;
-            health.displayName = "Player";
+            health.displayName = "Rider";
             health.destroyOnDeath = false; // RespawnManager keeps the corpse then respawns
 
             var motor = go.AddComponent<PlayerMotor>();
@@ -1577,6 +1893,10 @@ namespace Tarsiege.EditorBuild
 
             BuildCharacterVisuals(go, rig, capsuleBody);
             BuildJetpackVisuals(go);
+            // First-person flight feel (lean / burn rumble / energy sputter)
+            // reads the same motion snapshot the jetpack presentation uses —
+            // wired here because BuildJetpackVisuals owns the component.
+            director.motionState = go.GetComponent<JetpackMotionState>();
             AddNetworkComponents(go);
 
             var saved = Save(go, TarsiegePaths.PlayerPrefabDir, "Player");
@@ -1684,13 +2004,16 @@ namespace Tarsiege.EditorBuild
                 new[] { light.binding, medium.binding, heavy.binding },
                 motionState, postures,
                 AssetDatabase.LoadAssetAtPath<ArtDirectionProfile>(
-                    "Assets/Resources/Data/Presentation/ArtDirection.asset"));
+                    "Assets/Resources/Data/Presentation/ArtDirection.asset"),
+                AssetDatabase.LoadAssetAtPath<WakePresentationProfile>(
+                    "Assets/Resources/Data/Presentation/WakePresentation.asset"));
             controller.SetVaporSnap(snapPs);
             if (player.GetComponent<JetpackThrowAction>() == null)
                 player.AddComponent<JetpackThrowAction>();
             var electricFieldGo = Child(player, "SkiElectricField", Vector3.zero);
             var electricField = electricFieldGo.AddComponent<JetpackSkiElectricField>();
-            electricField.Configure(controller, LoadMat("M_JetRibbon_Core"));
+            electricField.Configure(controller, LoadMat("M_JetRibbon_Core"),
+                LoadMat("M_SkiRotorDisc"));
         }
 
         static void DeleteAssetsOfType<T>(string folder) where T : UnityEngine.Object
@@ -1727,13 +2050,13 @@ namespace Tarsiege.EditorBuild
                 new[] { "UL", "UR", "LL", "LR" },
                 new[]
                 {
-                    new Vector3(-0.108f, 0.135f, -0.038f),
-                    new Vector3( 0.108f, 0.135f, -0.038f),
-                    new Vector3(-0.086f,-0.025f, -0.035f),
-                    new Vector3( 0.086f,-0.025f, -0.035f),
+                    new Vector3(-0.125f, 0.100f, -0.035f),
+                    new Vector3( 0.125f, 0.100f, -0.035f),
+                    new Vector3(-0.135f,-0.040f, -0.035f),
+                    new Vector3( 0.135f,-0.040f, -0.035f),
                 },
-                new[] { 8f, -8f, 3f, -3f },
-                new[] { 0.54f, 0.54f, 0.50f, 0.50f },
+                new[] { 5f, -5f, -8f, 8f },
+                new[] { 0.347f, 0.347f, 0.298f, 0.298f },
                 new[] { false, false, true, true },
                 lightTurbineStyle: true);
 
@@ -1743,13 +2066,13 @@ namespace Tarsiege.EditorBuild
                 new[] { "UL", "UR", "LL", "LR" },
                 new[]
                 {
-                    new Vector3(-0.108f, 0.135f, -0.038f),
-                    new Vector3( 0.108f, 0.135f, -0.038f),
-                    new Vector3(-0.086f,-0.025f, -0.035f),
-                    new Vector3( 0.086f,-0.025f, -0.035f),
+                    new Vector3(-0.150f, 0.120f, -0.035f),
+                    new Vector3( 0.150f, 0.120f, -0.035f),
+                    new Vector3(-0.145f,-0.040f, -0.035f),
+                    new Vector3( 0.145f,-0.040f, -0.035f),
                 },
-                new[] { 7f, -7f, 4f, -4f },
-                new[] { 0.56f, 0.56f, 0.49f, 0.49f },
+                new[] { 1f, -1f, -8f, 8f },
+                new[] { 0.255f, 0.255f, 0.332f, 0.332f },
                 new[] { false, false, true, true });
 
         static JetpackRigBuild BuildHeavyJetpackRig(GameObject root) =>
@@ -1758,11 +2081,11 @@ namespace Tarsiege.EditorBuild
                 new[] { "L", "R" },
                 new[]
                 {
-                    new Vector3(-0.106f, 0.055f, -0.046f),
-                    new Vector3( 0.106f, 0.055f, -0.046f),
+                    new Vector3(-0.205f, 0.175f, -0.035f),
+                    new Vector3( 0.205f, 0.175f, -0.035f),
                 },
-                new[] { 4f, -4f },
-                new[] { 0.41f, 0.41f },
+                new[] { -7f, 7f },
+                new[] { 0.566f, 0.566f },
                 new[] { true, true });
 
         static JetpackRigBuild AssembleJetpackTierRig(
@@ -1780,6 +2103,7 @@ namespace Tarsiege.EditorBuild
             rigRoot.SetActive(tier == JetpackArmorTier.Medium);
             int count = names.Length;
             var pivots = new Transform[count];
+            var wingRolls = new Transform[count];
             var nozzles = new Transform[count];
             var telescopingStages = new Transform[count];
             var smoke = new ParticleSystem[count];
@@ -1803,14 +2127,43 @@ namespace Tarsiege.EditorBuild
 
             for (int i = 0; i < count; i++)
             {
-                var pivot = Child(rigRoot, "JetPivot_" + tierName + "_" + names[i],
-                    pivotPositions[i], new Vector3(0f, 0f, stowedAngles[i]));
+                // Conform each pod to the curved back shell: the torso is not a
+                // flat plane, so laterally-offset pods are pushed forward onto a
+                // vertical cylinder (radius in pack-local metres) and yawed to
+                // face along its surface normal. The wrap lives on this STATIC
+                // parent — the runtime pole solver owns the pivot's rotation and
+                // would stomp a yaw authored there.
+                const float backWrapRadius = 0.34f;
+                float px = pivotPositions[i].x;
+                float clamped = Mathf.Clamp(px, -backWrapRadius * 0.9f,
+                    backWrapRadius * 0.9f);
+                float wrapZ = backWrapRadius - Mathf.Sqrt(
+                    backWrapRadius * backWrapRadius - clamped * clamped);
+                float wrapYaw = -Mathf.Asin(clamped / backWrapRadius) *
+                    Mathf.Rad2Deg;
+                var conform = Child(rigRoot,
+                    "Conform_" + tierName + "_" + names[i],
+                    pivotPositions[i] + new Vector3(0f, 0f, wrapZ),
+                    new Vector3(0f, wrapYaw, 0f));
+                var pivot = Child(conform, "JetPivot_" + tierName + "_" + names[i],
+                    Vector3.zero, new Vector3(0f, 0f, stowedAngles[i]));
                 pivots[i] = pivot.transform;
                 GameObject deployment;
                 Transform tip;
                 float emitterY;
                 float emitterZ;
-                if (tier == JetpackArmorTier.Heavy)
+                if (UseApprovedJetHardwareV3)
+                {
+                    var roll = Child(pivot,
+                        "WingRoll_" + tierName + "_" + names[i], Vector3.zero);
+                    wingRolls[i] = roll.transform;
+                    deployment = Child(roll, "SkiDeploy_" + names[i], Vector3.zero);
+                    BuildApprovedJetHardwareV3Pod(
+                        deployment, tierName, names[i], railLengths[i],
+                        paint, accents, glows, attachesByKey,
+                        out tip, out emitterY, out emitterZ);
+                }
+                else if (tier == JetpackArmorTier.Heavy)
                 {
                     BuildHeavyMacroPodModel(
                         pivot, names[i], railLengths[i], paint, accents, glows,
@@ -1870,6 +2223,7 @@ namespace Tarsiege.EditorBuild
                     tier = tier,
                     rigRoot = rigRoot.transform,
                     podPivots = pivots,
+                    wingRolls = wingRolls,
                     nozzleTransforms = nozzles,
                     telescopingStages = telescopingStages,
                     skiElements = skiElements.ToArray(),
@@ -1905,6 +2259,434 @@ namespace Tarsiege.EditorBuild
             return ring;
         }
 
+        static Material[] JetHardwareV3RestMaterials(string tier, Mesh mesh)
+        {
+            // Submesh slots authored by the exporter: 0 graphite structure,
+            // 1 dark rubber/utility, 2 machined copper collars and keys.
+            var source = new[]
+            {
+                LoadMat("M_JetpackMechanicalV3"),
+                LoadMat("M_JetpackDarkV3"),
+                LoadMat("M_JetpackCopperV3"),
+            };
+            var result = new Material[Mathf.Max(1, mesh.subMeshCount)];
+            for (int i = 0; i < result.Length; i++)
+                result[i] = source[Mathf.Min(i, source.Length - 1)];
+            return result;
+        }
+
+        static Renderer[] AddJetHardwareV3Section(
+            GameObject parent, string tier, string section, int lod,
+            List<Renderer> paint, List<Renderer> accents,
+            List<Renderer> nozzleGlows, bool stage)
+        {
+            string prefix = tier + "_" + section;
+            Mesh armorMesh = LoadJetHardwareV3Mesh(
+                tier, prefix + "Armor_LOD" + lod);
+            Mesh restMesh = LoadJetHardwareV3Mesh(
+                tier, prefix + "Rest_LOD" + lod);
+            Mesh signalMesh = LoadJetHardwareV3Mesh(
+                tier, prefix + "Signal_LOD" + lod);
+
+            var armorGo = Child(parent, section + "Armor_LOD" + lod, Vector3.zero);
+            Renderer armor = AddMesh(
+                armorGo, armorMesh, LoadMat(ApprovedJetHardwareArmorMaterial(tier)));
+            paint.Add(armor);
+
+            var restGo = Child(parent, section + "Rest_LOD" + lod, Vector3.zero);
+            Renderer rest = AddMesh(
+                restGo, restMesh, JetHardwareV3RestMaterials(tier, restMesh));
+
+            var signalGo = Child(parent, section + "Signal_LOD" + lod, Vector3.zero);
+            Renderer signal = AddMesh(signalGo, signalMesh, LoadMat("M_JetpackSignalV3"));
+            accents.Add(signal);
+            // Runtime and tests require exactly one authoritative nozzle-glow renderer
+            // per physical wing. Near LOD owns the glow pulse; all LOD signals still
+            // receive the shared team-accent property block.
+            if (stage && lod == 0 && nozzleGlows != null)
+                nozzleGlows.Add(signal);
+            return new[] { armor, rest, signal };
+        }
+
+        static void ConfigureJetHardwareV3Lods(
+            GameObject owner, Renderer[][] renderers)
+        {
+            var group = owner.AddComponent<LODGroup>();
+            group.fadeMode = LODFadeMode.CrossFade;
+            group.animateCrossFading = true;
+            group.SetLODs(new[]
+            {
+                new LOD(0.56f, renderers[0]),
+                new LOD(0.24f, renderers[1]),
+                new LOD(0.075f, renderers[2]),
+            });
+            group.RecalculateBounds();
+        }
+
+        static void BuildApprovedJetHardwareV3Base(
+            GameObject root, string tier, string[] corners,
+            Vector3[] pivotPositions, List<Renderer> paint,
+            Dictionary<string, Transform> actuatorAnchors,
+            Dictionary<string, Transform> actuatorBarrels,
+            Dictionary<string, Transform> actuatorPistons)
+        {
+            var model = Child(root, "JetVisual_" + tier + "_Base_V3", Vector3.zero);
+            // Preserve the semantic Heavy rail landmark used by ski recovery and
+            // prefab audits. It owns no extra visual ribbon or arbitrary hardware.
+            if (tier == "Heavy")
+                Child(model, "HeavyInnerRail", new Vector3(0f, -0.045f, -0.012f));
+            var lodRenderers = new Renderer[3][];
+            for (int lod = 0; lod < 3; lod++)
+            {
+                var lodRoot = Child(model, "Base_LOD" + lod, Vector3.zero);
+                lodRenderers[lod] = AddIntegratedJetHardwareV3BaseSection(
+                    lodRoot, tier, lod, paint);
+            }
+            ConfigureJetHardwareV3Lods(model, lodRenderers);
+
+            float cupRadius = tier == "Light" ? 0.043f :
+                tier == "Heavy" ? 0.058f : 0.049f;
+            Mesh barrelMesh = BuildActuatorSegmentMesh(
+                "jetpack_v2_" + tier.ToLowerInvariant() + "_actuator_barrel",
+                0.0085f, 8);
+            Mesh pistonMesh = BuildActuatorSegmentMesh(
+                "jetpack_v2_" + tier.ToLowerInvariant() + "_actuator_piston",
+                0.0052f, 8);
+            for (int i = 0; i < corners.Length; i++)
+            {
+                for (int rail = 0; rail < 2; rail++)
+                {
+                    string suffix = rail == 0 ? "A" : "B";
+                    string key = tier + "_" + corners[i] + "_" + suffix;
+                    float side = rail == 0 ? -1f : 1f;
+                    Vector3 anchorPosition = new Vector3(
+                        pivotPositions[i].x + side * cupRadius * 0.82f,
+                        pivotPositions[i].y + (i < 2 ? 0.032f : -0.026f),
+                        -0.018f);
+                    var anchor = Child(model,
+                        tier + "ActuatorAnchor_" + corners[i] + "_" + suffix,
+                        anchorPosition);
+                    var barrel = Child(anchor,
+                        tier + "ActuatorBarrel_" + corners[i] + "_" + suffix,
+                        Vector3.zero);
+                    AddMesh(barrel, barrelMesh, LoadMat("M_JetpackMechanicalV3"));
+                    var piston = Child(anchor,
+                        tier + "ActuatorPiston_" + corners[i] + "_" + suffix,
+                        Vector3.zero);
+                    AddMesh(piston, pistonMesh, LoadMat("M_JetpackPiston"));
+                    actuatorAnchors.Add(key, anchor.transform);
+                    actuatorBarrels.Add(key, barrel.transform);
+                    actuatorPistons.Add(key, piston.transform);
+                }
+            }
+        }
+
+        static Renderer[] AddIntegratedJetHardwareV3BaseSection(
+            GameObject parent, string tier, int lod, List<Renderer> paint)
+        {
+            // The imported V3 base shell was an assembly of disconnected beveled
+            // boxes. Keep its genuine sockets, actuators and signal hardware, but
+            // replace the cosmetic slab with two thin formed scapular panels that
+            // follow the back and preserve a central service channel.
+            Mesh armorMesh = BuildIntegratedJetHardwareBackplateMesh(tier, lod);
+            Mesh restMesh = LoadJetHardwareV3Mesh(
+                tier, tier + "_BaseRest_LOD" + lod);
+            Mesh signalMesh = LoadJetHardwareV3Mesh(
+                tier, tier + "_BaseSignal_LOD" + lod);
+
+            var armorGo = Child(parent, "BaseArmor_LOD" + lod, Vector3.zero);
+            Renderer armor = AddMesh(
+                armorGo, armorMesh, LoadMat(ApprovedJetHardwareArmorMaterial(tier)));
+            paint.Add(armor);
+
+            // Backplate greeble: the loft predates the hardware detail pass and
+            // was the plainest surface left on the pack. Each scapular spine
+            // gets a recessed louver vent and a copper intake lip; LOD2 skips
+            // them (subpixel at that range).
+            Renderer vents = null;
+            Renderer intakes = null;
+            if (lod < 2)
+            {
+                var ventGo = Child(parent, "BaseVents_LOD" + lod, Vector3.zero);
+                vents = AddMesh(ventGo,
+                    BuildBackplateVentMesh(tier, lod, false),
+                    LoadMat("M_JetpackMechanicalV3"));
+                var intakeGo = Child(parent, "BaseIntakes_LOD" + lod, Vector3.zero);
+                intakes = AddMesh(intakeGo,
+                    BuildBackplateVentMesh(tier, lod, true),
+                    LoadMat("M_JetpackCopperV3"));
+            }
+
+            var restGo = Child(parent, "BaseRest_LOD" + lod, Vector3.zero);
+            float depthScale = tier == "Light" ? 0.68f :
+                tier == "Heavy" ? 0.80f : 0.74f;
+            restGo.transform.localScale = new Vector3(1f, 1f, depthScale);
+            restGo.transform.localPosition = new Vector3(0f, 0f, 0.004f);
+            Renderer rest = AddMesh(
+                restGo, restMesh, JetHardwareV3RestMaterials(tier, restMesh));
+
+            var signalGo = Child(parent, "BaseSignal_LOD" + lod, Vector3.zero);
+            Renderer signal = AddMesh(
+                signalGo, signalMesh, LoadMat("M_JetpackSignalV3"));
+            // Every renderer must ride the LODGroup list — an unlisted renderer
+            // draws at every LOD simultaneously and z-fights its own copies.
+            return vents != null
+                ? new[] { armor, rest, signal, vents, intakes }
+                : new[] { armor, rest, signal };
+        }
+
+        static Mesh BuildIntegratedJetHardwareBackplateMesh(string tier, int lod)
+        {
+            float halfHeight;
+            float profileX;
+            float profileZ;
+            Vector2[] stations;
+            float[] z;
+            float[] scaleX;
+            float[] scaleZ;
+            float[] roll;
+
+            if (tier == "Light")
+            {
+                halfHeight = 0.125f;
+                profileX = 0.052f;
+                profileZ = 0.012f;
+                stations = new[]
+                {
+                    new Vector2(.070f,  1.00f),
+                    new Vector2(.077f,  .73f),
+                    new Vector2(.091f,  .38f),
+                    new Vector2(.105f,  .00f),
+                    new Vector2(.100f, -.36f),
+                    new Vector2(.084f, -.72f),
+                    new Vector2(.065f, -1.00f),
+                };
+                z = new[] { .008f, .005f, .003f, .002f, .004f, .007f, .010f };
+                scaleX = new[] { .34f, .58f, .84f, 1.00f, .88f, .62f, .28f };
+                scaleZ = new[] { .55f, .74f, .92f, 1.00f, .90f, .70f, .42f };
+                roll = new[] { -10f, -8f, -4f, 0f, 3f, 7f, 12f };
+            }
+            else if (tier == "Heavy")
+            {
+                halfHeight = 0.170f;
+                profileX = 0.090f;
+                profileZ = 0.019f;
+                stations = new[]
+                {
+                    // Keep the opening tangent nearly vertical so the transported
+                    // loft frame stays aligned to the back plane on this broad tier.
+                    new Vector2(.135f,  1.00f),
+                    new Vector2(.145f,  .75f),
+                    new Vector2(.158f,  .40f),
+                    new Vector2(.170f,  .00f),
+                    new Vector2(.163f, -.36f),
+                    new Vector2(.135f, -.72f),
+                    new Vector2(.100f, -1.00f),
+                };
+                z = new[] { .012f, .008f, .003f, .000f, .003f, .008f, .014f };
+                scaleX = new[] { .42f, .66f, .90f, 1.00f, .91f, .68f, .36f };
+                scaleZ = new[] { .72f, .84f, .96f, 1.00f, .94f, .78f, .58f };
+                roll = new[] { -5f, -4f, -2f, 0f, 2f, 4f, 7f };
+            }
+            else
+            {
+                halfHeight = 0.145f;
+                profileX = 0.062f;
+                profileZ = 0.015f;
+                stations = new[]
+                {
+                    new Vector2(.078f,  1.00f),
+                    new Vector2(.090f,  .73f),
+                    new Vector2(.112f,  .38f),
+                    new Vector2(.130f,  .00f),
+                    new Vector2(.122f, -.36f),
+                    new Vector2(.100f, -.72f),
+                    new Vector2(.075f, -1.00f),
+                };
+                z = new[] { .010f, .006f, .003f, .001f, .003f, .007f, .012f };
+                scaleX = new[] { .38f, .62f, .86f, 1.00f, .89f, .64f, .32f };
+                scaleZ = new[] { .64f, .78f, .94f, 1.00f, .91f, .74f, .50f };
+                roll = new[] { -7f, -5f, -3f, 0f, 2f, 5f, 9f };
+            }
+
+            var b = new MeshBuilder();
+            for (int side = -1; side <= 1; side += 2)
+            {
+                var spine = new Vector3[stations.Length];
+                var sideRoll = new float[roll.Length];
+                for (int i = 0; i < stations.Length; i++)
+                {
+                    spine[i] = new Vector3(
+                        side * stations[i].x,
+                        halfHeight * stations[i].y,
+                        z[i]);
+                    sideRoll[i] = side * roll[i];
+                }
+                b.LoftRolledEnds(
+                    spine,
+                    ChamferedBackplateProfile(profileX, profileZ),
+                    lod == 0 ? .0030f : .0020f,
+                    scaleX, scaleZ, sideRoll);
+            }
+
+            string assetName = "jetpack_v3_" + tier.ToLowerInvariant() +
+                               "_integrated_backplate_lod" + lod;
+            return Forge.CreateAsset(
+                b.Build(assetName, 24f),
+                MeshDir + "Jetpack/" + assetName + ".asset");
+        }
+
+        /// <summary>
+        /// Louver vents (mechanical) or intake lips (copper) mounted on the
+        /// rear face of both scapular spines. Sized from the same tier tables
+        /// as the backplate loft so they sit on the shell across classes.
+        /// </summary>
+        static Mesh BuildBackplateVentMesh(string tier, int lod, bool intakes)
+        {
+            float halfHeight = tier == "Light" ? 0.125f :
+                tier == "Heavy" ? 0.170f : 0.145f;
+            float spineX = tier == "Light" ? 0.105f :
+                tier == "Heavy" ? 0.170f : 0.130f;
+            float profileZ = tier == "Light" ? 0.012f :
+                tier == "Heavy" ? 0.019f : 0.015f;
+            float rearZ = -(profileZ + 0.004f);
+            float unit = tier == "Heavy" ? 1.25f : tier == "Light" ? 0.95f : 1f;
+
+            var builder = new MeshBuilder();
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float x = side * spineX * 0.92f;
+                if (intakes)
+                {
+                    // Forward-raked intake lip near the shoulder line.
+                    Matrix4x4 lip = Matrix4x4.TRS(
+                        new Vector3(x, halfHeight * 0.62f, rearZ - 0.006f),
+                        Quaternion.Euler(24f, 0f, side * 6f),
+                        Vector3.one);
+                    builder.ChamferBox(lip,
+                        new Vector3(0.040f, 0.016f, 0.014f) * unit, 0.003f);
+                    continue;
+                }
+
+                // Recessed louver frame with three angled slats mid-spine.
+                Matrix4x4 frame = Matrix4x4.TRS(
+                    new Vector3(x, halfHeight * 0.08f, rearZ),
+                    Quaternion.Euler(0f, 0f, side * 4f),
+                    Vector3.one);
+                builder.ChamferBox(frame,
+                    new Vector3(0.046f, 0.058f, 0.008f) * unit, 0.002f);
+                int slats = lod == 0 ? 3 : 2;
+                for (int slat = 0; slat < slats; slat++)
+                {
+                    float y = halfHeight * 0.08f +
+                        (slat - (slats - 1) * 0.5f) * 0.017f * unit;
+                    Matrix4x4 louver = Matrix4x4.TRS(
+                        new Vector3(x, y, rearZ - 0.006f),
+                        Quaternion.Euler(38f, 0f, side * 4f),
+                        Vector3.one);
+                    builder.Box(louver,
+                        new Vector3(0.040f, 0.012f, 0.0025f) * unit);
+                }
+            }
+            string assetName = "jetpack_v3_" + tier.ToLowerInvariant() +
+                (intakes ? "_backplate_intakes_lod" : "_backplate_vents_lod") + lod;
+            return Forge.CreateAsset(
+                builder.Build(assetName, 40f),
+                MeshDir + "Jetpack/" + assetName + ".asset");
+        }
+
+        static Vector2[] ChamferedBackplateProfile(
+            float halfWidth, float halfDepth)
+        {
+            float widthBevel = halfWidth * .14f;
+            float depthBevel = halfDepth * .46f;
+            return new[]
+            {
+                new Vector2(-halfWidth + widthBevel, -halfDepth),
+                new Vector2( halfWidth - widthBevel, -halfDepth),
+                new Vector2( halfWidth, -halfDepth + depthBevel),
+                new Vector2( halfWidth,  halfDepth - depthBevel),
+                new Vector2( halfWidth - widthBevel,  halfDepth),
+                new Vector2(-halfWidth + widthBevel,  halfDepth),
+                new Vector2(-halfWidth,  halfDepth - depthBevel),
+                new Vector2(-halfWidth, -halfDepth + depthBevel),
+            };
+        }
+
+        static void BuildApprovedJetHardwareV3Pod(
+            GameObject deployment, string tier, string corner, float length,
+            List<Renderer> paint, List<Renderer> accents,
+            List<Renderer> nozzleGlows,
+            Dictionary<string, Transform> actuatorAttaches,
+            out Transform tip, out float emitterY, out float emitterZ)
+        {
+            string section = tier == "Heavy"
+                ? "Wing"
+                : corner.StartsWith("U", StringComparison.Ordinal)
+                    ? "WingUpper"
+                    : "WingLower";
+            var model = Child(deployment,
+                "JetVisual_" + tier + "_WingV3_" + corner, Vector3.zero);
+            var stage = Child(model, tier + "TelescopingStage",
+                Vector3.zero);
+            var lodRenderers = new Renderer[3][];
+            for (int lod = 0; lod < 3; lod++)
+            {
+                var lodRoot = Child(stage, section + "_LOD" + lod, Vector3.zero);
+                lodRenderers[lod] = AddJetHardwareV3Section(
+                    lodRoot, tier, section, lod,
+                    paint, accents, nozzleGlows, true);
+            }
+            ConfigureJetHardwareV3Lods(model, lodRenderers);
+
+            float rootHalf = tier == "Light" ? 0.052f :
+                tier == "Heavy" ? 0.142f : 0.082f;
+            for (int rail = 0; rail < 2; rail++)
+            {
+                string suffix = rail == 0 ? "A" : "B";
+                float side = rail == 0 ? -1f : 1f;
+                var attach = Child(model,
+                    tier + "ActuatorAttach_" + corner + "_" + suffix,
+                    new Vector3(side * rootHalf * 0.78f,
+                        -length * 0.18f, -0.006f));
+                actuatorAttaches.Add(
+                    tier + "_" + corner + "_" + suffix, attach.transform);
+            }
+
+            var tipObject = Child(stage, "RetractableTip_" + corner,
+                new Vector3(0f, -length, 0f));
+            tip = tipObject.transform;
+            emitterY = -length;
+            emitterZ = 0f;
+        }
+
+        [MenuItem("Let Gravity Wait/Frame Flight/Validate Approved V3 Mesh Library")]
+        internal static void ValidateApprovedJetHardwareV3Library()
+        {
+            ConfigureJetHardwareV3Importers();
+            foreach (string tier in new[] { "Light", "Medium", "Heavy" })
+            {
+                int[] triangles = new int[3];
+                string[] sections = tier == "Heavy"
+                    ? new[] { "Base", "Wing" }
+                    : new[] { "Base", "WingUpper", "WingLower" };
+                foreach (string section in sections)
+                    foreach (string zone in new[] { "Armor", "Rest", "Signal" })
+                        for (int lod = 0; lod < 3; lod++)
+                        {
+                            Mesh mesh = LoadJetHardwareV3Mesh(
+                                tier, tier + "_" + section + zone + "_LOD" + lod);
+                            if (mesh.uv == null || mesh.uv.Length != mesh.vertexCount)
+                                throw new InvalidOperationException(
+                                    "[JetHardwareV3] Missing UV0: " + mesh.name);
+                            triangles[lod] += mesh.triangles.Length / 3;
+                        }
+                Debug.Log("[JetHardwareV3] " + tier +
+                    " approved library triangles LOD0/1/2 = " +
+                    triangles[0] + "/" + triangles[1] + "/" + triangles[2]);
+            }
+        }
+
         static void BuildJetpackBaseModel(
             GameObject root, string tier, string[] corners,
             Vector3[] pivotPositions, List<Renderer> paint,
@@ -1912,6 +2694,13 @@ namespace Tarsiege.EditorBuild
             Dictionary<string, Transform> actuatorBarrels,
             Dictionary<string, Transform> actuatorPistons)
         {
+            if (UseApprovedJetHardwareV3)
+            {
+                BuildApprovedJetHardwareV3Base(
+                    root, tier, corners, pivotPositions, paint,
+                    actuatorAnchors, actuatorBarrels, actuatorPistons);
+                return;
+            }
             var model = Child(root, "JetVisual_" + tier + "_Base", Vector3.zero);
 
             // Compound-curved scapular chassis copied from the accepted reference
@@ -2003,11 +2792,11 @@ namespace Tarsiege.EditorBuild
                     var barrel = Child(anchor,
                         tier + "ActuatorBarrel_" + corners[i] + "_" + suffix,
                         Vector3.zero);
-                    AddMesh(barrel, barrelMesh, LoadMat("M_JetpackMechanical"));
+                    AddMesh(barrel, barrelMesh, LoadMat("M_JetpackMechanicalV3"));
                     var piston = Child(anchor,
                         tier + "ActuatorPiston_" + corners[i] + "_" + suffix,
                         Vector3.zero);
-                    AddMesh(piston, pistonMesh, LoadMat("M_ArmorPlate"));
+                    AddMesh(piston, pistonMesh, LoadMat("M_JetpackPiston"));
                     actuatorAnchors.Add(key, anchor.transform);
                     actuatorBarrels.Add(key, barrel.transform);
                     actuatorPistons.Add(key, piston.transform);
@@ -2036,6 +2825,13 @@ namespace Tarsiege.EditorBuild
         }
 
         static string JetpackArmorMaterial(string tier) =>
+            "M_Jetpack" + tier + "Armor";
+
+        static string ApprovedJetHardwareArmorMaterial(string tier) =>
+            // The formed hardware uses the same armor-family shader, authored PBR
+            // maps, paint mask, wear, roughness, and team property-block contract as
+            // the class model. The retired V2 flat URP coating is intentionally not
+            // part of the production path.
             "M_Jetpack" + tier + "Armor";
 
         static string JetpackTrimMaterial(string tier) =>
@@ -3017,13 +3813,15 @@ namespace Tarsiege.EditorBuild
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.maxParticles = smoke ? 480 : 160;
             main.startLifetime = smoke
-                ? new ParticleSystem.MinMaxCurve(3.1f, 4.2f)
+                ? new ParticleSystem.MinMaxCurve(2.2f, 3.4f)
                 : new ParticleSystem.MinMaxCurve(0.10f, 0.20f);
+            // Real exhaust: ejected FAST, then drag-braked into a billowing
+            // cone (limit-velocity below) instead of drifting out lazily.
             main.startSpeed = smoke
-                ? new ParticleSystem.MinMaxCurve(0.6f, 1.45f)
+                ? new ParticleSystem.MinMaxCurve(2.6f, 4.8f)
                 : new ParticleSystem.MinMaxCurve(3.5f, 6.5f);
             main.startSize = smoke
-                ? new ParticleSystem.MinMaxCurve(0.28f, 0.64f)
+                ? new ParticleSystem.MinMaxCurve(0.20f, 0.46f)
                 : new ParticleSystem.MinMaxCurve(0.055f, 0.095f);
             main.startRotation = new ParticleSystem.MinMaxCurve(-Mathf.PI, Mathf.PI);
 
@@ -3033,8 +3831,8 @@ namespace Tarsiege.EditorBuild
             var shape = ps.shape;
             shape.enabled = true;
             shape.shapeType = ParticleSystemShapeType.Cone;
-            shape.angle = smoke ? 9f : 4f;
-            shape.radius = smoke ? 0.045f : 0.025f;
+            shape.angle = smoke ? 13f : 4f;
+            shape.radius = smoke ? 0.04f : 0.025f;
 
             var color = ps.colorOverLifetime;
             color.enabled = true;
@@ -3055,9 +3853,9 @@ namespace Tarsiege.EditorBuild
                 var noise = ps.noise;
                 noise.enabled = true;
                 noise.quality = ParticleSystemNoiseQuality.High;
-                noise.strength = new ParticleSystem.MinMaxCurve(0.34f, 0.92f);
-                noise.frequency = 0.38f;
-                noise.scrollSpeed = 0.18f;
+                noise.strength = new ParticleSystem.MinMaxCurve(0.42f, 1.05f);
+                noise.frequency = 0.44f;
+                noise.scrollSpeed = 0.22f;
                 noise.damping = true;
 
                 var velocity = ps.velocityOverLifetime;
@@ -3067,6 +3865,19 @@ namespace Tarsiege.EditorBuild
                 velocity.x = new ParticleSystem.MinMaxCurve(0f, 0f);
                 velocity.y = new ParticleSystem.MinMaxCurve(0.08f, 0.38f);
                 velocity.z = new ParticleSystem.MinMaxCurve(0f, 0f);
+
+                // The drag that turns a fast jet into a billowing column: high
+                // ejection speed dies within the first third of the lifetime.
+                var limit = ps.limitVelocityOverLifetime;
+                limit.enabled = true;
+                limit.drag = 2.4f;
+                limit.multiplyDragByParticleSize = false;
+                limit.multiplyDragByParticleVelocity = true;
+
+                var rotation = ps.rotationOverLifetime;
+                rotation.enabled = true;
+                rotation.z = new ParticleSystem.MinMaxCurve(
+                    -0.7f, 0.7f);
             }
 
             var renderer = go.GetComponent<ParticleSystemRenderer>();
@@ -3278,7 +4089,15 @@ namespace Tarsiege.EditorBuild
                 AssetDatabase.LoadAssetAtPath<Texture2D>(
                     "Assets/Textures/Character/T_Tactical_ArmorControl.png"),
                 AssetDatabase.LoadAssetAtPath<Texture2D>(
-                    "Assets/Textures/Character/T_Exterminator_ArmorControl.png"));
+                    "Assets/Textures/Character/T_Exterminator_ArmorControl.png"),
+                AssetDatabase.LoadAssetAtPath<Texture2D>(
+                    "Assets/Textures/Character/T_Hunter_ArmorControl_Gale.png"),
+                AssetDatabase.LoadAssetAtPath<Texture2D>(
+                    "Assets/Textures/Character/T_Hunter_ArmorControl_Forge.png"),
+                AssetDatabase.LoadAssetAtPath<Texture2D>(
+                    "Assets/Textures/Character/T_Hunter_NormalGL_GaleTattoo.png"),
+                AssetDatabase.LoadAssetAtPath<Texture2D>(
+                    "Assets/Textures/Character/T_Hunter_NormalGL_ForgeTattoo.png"));
 
             // --- 3P body (nested prefab instance so CharacterForge updates propagate).
             var bodyPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(CharacterForge.BodyPrefabPath);
@@ -3368,7 +4187,7 @@ namespace Tarsiege.EditorBuild
             // CameraModeController alone silently does nothing. Set every tuned value
             // explicitly here, or it does not ship.
             camMode.chaseHeight = 1.85f;
-            camMode.chaseDistance = 2f;      // half of T1's CAM_MAX_DIST 4.0; tighter framing
+            camMode.chaseDistance = 4.05f;   // 50% farther than the prior 2.7 m framing
             camMode.chaseHeightBoost = 0.105f; // 30% of the old speed-height pinch
             camMode.chaseHeightBoostSpeed = 80f;
             camMode.chaseHeightBoostDamping = 4f;
@@ -3383,12 +4202,70 @@ namespace Tarsiege.EditorBuild
             {
                 playerChaseFollow.TrackerSettings.BindingMode =
                     Unity.Cinemachine.TargetTracking.BindingMode.LockToTarget;
+                // Ski terrain-follow feeds every bump straight into the boom at
+                // near-zero damping and the 3P view jittered at speed. Y gets the
+                // most smoothing (vertical chatter); XZ stay tight enough that aim
+                // doesn't lag the body.
+                //
+                // THESE ARE THE ONLY damping numbers now. Until 2026-09-03 this
+                // helper wrote (0.18, 0.40, 0.18) / (0, 0.15, 0) and
+                // CameraModeController.Resolve() overwrote them on every spawn with
+                // the values below, so the forge tuning never shipped — the
+                // ThirdPersonChaseFraming PlayMode test pins what actually plays.
                 playerChaseFollow.TrackerSettings.PositionDamping =
                     new Vector3(0.09f, 0.15f, 0.09f);
                 playerChaseFollow.TrackerSettings.RotationDamping =
                     new Vector3(0f, 0.075f, 0f);
                 playerChaseFollow.TrackerSettings.QuaternionDamping = 0.3f;
             }
+
+            // Tight carved interiors need both line-of-sight correction and a final
+            // overlap escape. Without these, a 2 m chase boom can sit through a wall or
+            // leave the building while the player follows a concave ski surface.
+            int cameraObstacleMask = GameLayers.GroundMask |
+                                     (1 << GameLayers.ForceField);
+            var deoccluder = camMode.chaseCam.gameObject.AddComponent<CinemachineDeoccluder>();
+            deoccluder.CollideAgainst = cameraObstacleMask;
+            deoccluder.MinimumDistanceFromTarget = 0.25f;
+            deoccluder.AvoidObstacles = new CinemachineDeoccluder.ObstacleAvoidance
+            {
+                Enabled = true,
+                DistanceLimit = 0f,
+                // PreserveCameraDistance ORBITED the boom around obstacles: ski
+                // past a boulder field and the camera swung sideways into the
+                // rocks with the player nowhere on screen (playtested 2026-09-02).
+                // PullCameraForward instead dollies IN along the boom, so the
+                // player never leaves frame — the shot just gets briefly closer.
+                // With that gentler correction a quick 0.15 s trigger feels
+                // right; terrain lips still mostly self-resolve under it.
+                MinimumOcclusionTime = 0.15f,
+                CameraRadius = 0.3f,
+                Strategy = CinemachineDeoccluder.ObstacleAvoidance.ResolutionStrategy.PullCameraForward,
+                MaximumEffort = 6,
+                SmoothingTime = 0.25f,
+                Damping = 0.7f,
+                DampingWhenOccluded = 0.35f
+            };
+
+            var decollider = camMode.chaseCam.gameObject.AddComponent<CinemachineDecollider>();
+            decollider.CameraRadius = 0.3f;
+            decollider.Decollision = new CinemachineDecollider.DecollisionSettings
+            {
+                Enabled = true,
+                ObstacleLayers = cameraObstacleMask,
+                Damping = 0.7f,
+                SmoothingTime = 0.2f
+            };
+            decollider.TerrainResolution = new CinemachineDecollider.TerrainSettings
+            {
+                Enabled = true,
+                TerrainLayers = 1 << GameLayers.Terrain,
+                MaximumRaycast = 12f,
+                // Heavier than the old 0.50: while carving a bowl the terrain
+                // push-up fired every frame and pumped the boom — part of the
+                // 3P ski jitter.
+                Damping = 0.85f
+            };
 
             // --- Ski trail (progression cosmetic; SkiTrailController finds it by name).
             // Must be unable to render at spawn: emitting=false serializes as
@@ -3414,7 +4291,7 @@ namespace Tarsiege.EditorBuild
             // --- Mini inventory station.
             var inv = new GameObject("Dep_InvStation") { layer = GameLayers.Deployable };
             var invHealth = AddHealth(inv, 120f, HealthCategory.Deployable, Team.Alpha,
-                "Deployed Inventory Station", destroyOnDeath: true);
+                "Field Cache", destroyOnDeath: true);
             var invStation = inv.AddComponent<InventoryStation>();
             invStation.team = Team.Alpha;
             AddTargetable(inv, TargetKind.Deployable, Team.Alpha, Vector3.up);
@@ -3434,7 +4311,7 @@ namespace Tarsiege.EditorBuild
             // --- Clamp turret: standalone BaseTurret+TurretBrain, no PoweredObject
             // (BaseTurret null-guards power/switch, so it runs on its own EnergyPool).
             var turret = new GameObject("Dep_Turret") { layer = GameLayers.Deployable };
-            AddHealth(turret, 80f, HealthCategory.Deployable, Team.Alpha, "Clamp Turret", true);
+            AddHealth(turret, 80f, HealthCategory.Deployable, Team.Alpha, "Field Sentry", true);
             var tEnergy = turret.AddComponent<EnergyPool>();
             tEnergy.capacity = 40f;
             tEnergy.regenPerSecond = 8f;
@@ -3462,7 +4339,7 @@ namespace Tarsiege.EditorBuild
 
             // --- Pulse sensor.
             var pulse = new GameObject("Dep_PulseSensor") { layer = GameLayers.Deployable };
-            AddHealth(pulse, 60f, HealthCategory.Deployable, Team.Alpha, "Deployed Pulse Sensor", true);
+            AddHealth(pulse, 60f, HealthCategory.Deployable, Team.Alpha, "Pulse Beacon", true);
             var pulseSensor = pulse.AddComponent<PulseSensor>();
             pulseSensor.radius = 120f;
             pulseSensor.team = Team.Alpha;
@@ -3480,7 +4357,7 @@ namespace Tarsiege.EditorBuild
 
             // --- Motion sensor: sees fast movers, even cloaked.
             var motion = new GameObject("Dep_MotionSensor") { layer = GameLayers.Deployable };
-            AddHealth(motion, 60f, HealthCategory.Deployable, Team.Alpha, "Motion Sensor", true);
+            AddHealth(motion, 60f, HealthCategory.Deployable, Team.Alpha, "Trip Sensor", true);
             var motionSensor = motion.AddComponent<PulseSensor>();
             motionSensor.radius = 30f;
             motionSensor.team = Team.Alpha;
@@ -3498,7 +4375,7 @@ namespace Tarsiege.EditorBuild
 
             // --- Satchel charge: PackController tracks the instance and detonates it.
             var satchel = new GameObject("Dep_Satchel") { layer = GameLayers.Deployable };
-            AddHealth(satchel, 40f, HealthCategory.Deployable, Team.Alpha, "Satchel Charge", true);
+            AddHealth(satchel, 40f, HealthCategory.Deployable, Team.Alpha, "Breach Charge", true);
             AddTargetable(satchel, TargetKind.Deployable, Team.Alpha, Vector3.up * 0.15f);
             PrimChild(satchel, "Body", PrimitiveType.Cube, "M_Dark",
                 new Vector3(0f, 0.15f, 0f), new Vector3(0.5f, 0.3f, 0.5f));
@@ -3511,7 +4388,7 @@ namespace Tarsiege.EditorBuild
 
             // --- Proximity mine.
             var mine = new GameObject("Dep_Mine") { layer = GameLayers.Deployable };
-            AddHealth(mine, 40f, HealthCategory.Deployable, Team.Alpha, "Mine", true);
+            AddHealth(mine, 40f, HealthCategory.Deployable, Team.Alpha, "Grip Mine", true);
             var mineComp = mine.AddComponent<DeployableMine>();
             mineComp.armSeconds = 2f;
             mineComp.triggerRadius = 2.5f;
@@ -3629,7 +4506,7 @@ namespace Tarsiege.EditorBuild
 
             // --- Inventory station.
             var inv = new GameObject("InventoryStation") { layer = GameLayers.BaseObject };
-            AddHealth(inv, 150f, HealthCategory.BaseObject, Team.Alpha, "Inventory Station", false);
+            AddHealth(inv, 150f, HealthCategory.BaseObject, Team.Alpha, "Armory", false);
             var invStation = inv.AddComponent<InventoryStation>();
             invStation.team = Team.Alpha;
             inv.AddComponent<PoweredObject>();
@@ -3662,7 +4539,7 @@ namespace Tarsiege.EditorBuild
 
             // --- Base turret (barrel def + visible barrel picked per-instance by SceneForge).
             var turret = new GameObject("BaseTurret") { layer = GameLayers.BaseObject };
-            AddHealth(turret, 250f, HealthCategory.BaseObject, Team.Beta, "Base Turret", false);
+            AddHealth(turret, 250f, HealthCategory.BaseObject, Team.Beta, "Sentry", false);
             var tEnergy = turret.AddComponent<EnergyPool>();
             tEnergy.capacity = 40f;
             tEnergy.regenPerSecond = 10f;
@@ -3718,7 +4595,7 @@ namespace Tarsiege.EditorBuild
             // for friendly projectile pass-through (field itself is on the ForceField
             // layer, outside DamageableMask, so only direct-fire chips it).
             var ff = new GameObject("ForceField") { layer = GameLayers.ForceField };
-            AddHealth(ff, 1000f, HealthCategory.BaseObject, Team.Alpha, "Force Field", false);
+            AddHealth(ff, 1000f, HealthCategory.BaseObject, Team.Alpha, "Field Gate", false);
             var field = ff.AddComponent<ForceField>();
             field.team = Team.Alpha;
             field.pushSpeed = 8f;
@@ -3742,7 +4619,7 @@ namespace Tarsiege.EditorBuild
         static void ForgeVehicleStation()
         {
             var vs = new GameObject("VehicleStation") { layer = GameLayers.BaseObject };
-            AddHealth(vs, 200f, HealthCategory.BaseObject, Team.Alpha, "Vehicle Station", false);
+            AddHealth(vs, 200f, HealthCategory.BaseObject, Team.Alpha, "Hangar", false);
             var vStation = vs.AddComponent<VehicleStation>();
             vStation.team = Team.Alpha;
             vs.AddComponent<PoweredObject>();
@@ -3834,7 +4711,7 @@ namespace Tarsiege.EditorBuild
             Box(shrike, new Vector3(0f, 0.1f, -0.6f), new Vector3(8.2f, 0.3f, 1.9f)); // wings
             Box(shrike, new Vector3(0f, 0.9f, -3f), new Vector3(0.25f, 1.2f, 1.3f)); // tail
 
-            AddHealth(shrike, 300f, HealthCategory.Vehicle, Team.Alpha, "Shrike",
+            AddHealth(shrike, 300f, HealthCategory.Vehicle, Team.Alpha, "Dart",
                 destroyOnDeath: true);
             var sEnergy = shrike.AddComponent<EnergyPool>();
             sEnergy.capacity = 100f;
@@ -3900,7 +4777,7 @@ namespace Tarsiege.EditorBuild
             Box(havoc, new Vector3(-3.6f, 0.7f, 0f), new Vector3(1.5f, 1.5f, 11f));  // nacelles L
             Box(havoc, new Vector3(3.6f, 0.7f, 0f), new Vector3(1.5f, 1.5f, 11f));   // nacelles R
 
-            AddHealth(havoc, 900f, HealthCategory.Vehicle, Team.Alpha, "Havoc",
+            AddHealth(havoc, 900f, HealthCategory.Vehicle, Team.Alpha, "Rook",
                 destroyOnDeath: true);
             var hEnergy = havoc.AddComponent<EnergyPool>();
             hEnergy.capacity = 100f;

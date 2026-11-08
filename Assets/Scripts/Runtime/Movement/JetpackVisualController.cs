@@ -10,6 +10,7 @@ namespace Tarsiege
         public JetpackArmorTier tier;
         public Transform rigRoot;
         public Transform[] podPivots = new Transform[0];
+        public Transform[] wingRolls = new Transform[0];
         public Transform[] nozzleTransforms = new Transform[0];
         public Transform[] telescopingStages = new Transform[0];
         public Transform[] skiElements = new Transform[0];
@@ -35,7 +36,8 @@ namespace Tarsiege
     /// toward the requested exhaust vector with a small per-corner differential, so
     /// strafes, forward acceleration and braking remain readable from third person.
     /// World-space particles and custom ribbons deliberately stop emitting without
-    /// clearing: the team-coloured exhaust hangs in the air and advects naturally.
+    /// clearing: the class-coloured Wake hangs in the air and advects naturally.
+    /// Particle techniques and particle colors are universal across teams and classes.
     /// </summary>
     [DefaultExecutionOrder(150)]
     [DisallowMultipleComponent]
@@ -55,6 +57,7 @@ namespace Tarsiege
         [SerializeField] Transform jetpackRoot;
         [SerializeField] JetpackRigBinding[] armorRigs = new JetpackRigBinding[0];
         Transform[] podPivots = new Transform[0];
+        Transform[] wingRolls = new Transform[0];
         ParticleSystem[] smokeParticles = new ParticleSystem[0];
         ParticleSystem[] heatParticles = new ParticleSystem[0];
         ParticleSystem[] groundWashParticles = new ParticleSystem[0];
@@ -65,6 +68,8 @@ namespace Tarsiege
         Renderer[] teamPaint = new Renderer[0];
         Renderer[] teamAccents = new Renderer[0];
         Renderer[] nozzleGlows = new Renderer[0];
+        [SerializeField] WakePresentationProfile wakeProfile;
+
         [SerializeField] ArtDirectionProfile artDirection;
         Transform[] actuatorAnchors = new Transform[0];
         Transform[] actuatorAttaches = new Transform[0];
@@ -74,13 +79,34 @@ namespace Tarsiege
         [Header("Armor fit")]
         [SerializeField, Range(0.5f, 0.9f)] float shoulderBladeHeight = 0.70f;
         // (absolute rear depth, absolute root scale, motion character). These are
-        // the locked production-viewer fits, including its 0.88 base scale.
-        [SerializeField] Vector3 lightFit = new Vector3(0.252f, 0.8888f, 1.18f);
-        [SerializeField] Vector3 mediumFit = new Vector3(0.212f, 0.88f, 1.00f);
-        [SerializeField] Vector3 heavyFit = new Vector3(0.322f, 1.452f, 0.82f);
-        [SerializeField] float lightVerticalOffset = -0.20f;
-        [SerializeField] float mediumVerticalOffset = -0.09f;
-        [SerializeField] float heavyVerticalOffset = 0.25f;
+        // Rear depth re-measured in the live game (2026-09-01): the shared third-
+        // person shell's backplate reaches ~0.31 m behind the body axis, and the
+        // V2 proof-board depths (0.16-0.24) parked the whole stowed pack INSIDE
+        // it — invisible while running and skiing, only the deployed wingtips
+        // ever surfaced. Depth must clear the backplate plus the stowed pack's
+        // half-thickness per tier; tuned against live ski-crouch captures
+        // (Artifacts/jp-probe/tune*).
+        // Scale and raise are set for THIRD-PERSON prominence (owner call,
+        // 2026-09-01): from the chase cam the torso occludes anything that stays
+        // inside the silhouette, so the pack is sized and lifted until its pods
+        // crest the shoulder line in static idle and its booms break the torso
+        // outline in run/ski/jet. Validated through the real 3P chase camera
+        // (Artifacts/jp-probe/3p/**), not authoring-side viewers.
+        [SerializeField] Vector3 lightFit = new Vector3(0.330f, 1.75f, 1.18f);
+        [SerializeField] Vector3 mediumFit = new Vector3(0.360f, 1.75f, 1.00f);
+        [SerializeField] Vector3 heavyFit = new Vector3(0.440f, 1.65f, 0.82f);
+        [SerializeField] float lightVerticalOffset = 0.120f;
+        [SerializeField] float mediumVerticalOffset = 0.140f;
+        [SerializeField] float heavyVerticalOffset = 0.170f;
+        // Pitch the enlarged backplate into the sloped shoulder shell while the
+        // humanoid chest frame continues to provide yaw/roll in locomotion.
+        [SerializeField] Vector3 mountEulerOffset = new Vector3(6f, 0f, 0f);
+        // 3P prominence: how strongly the pack's rotation is pulled from
+        // chest-rigid toward body-upright each frame. Fully chest-rigid (0) makes
+        // the pack pitch flat with the running/skiing lean and vanish behind the
+        // torso from the chase cam; fully upright (1) detaches it from dives.
+        // Position always stays glued to the chest mount point.
+        [SerializeField, Range(0f, 1f)] float uprightFollow = 0.65f;
         [SerializeField, Min(0f)] float heavySkiUpperLift = 0.13f;
         // Ski board radius, per tier. This used to be one dead branch —
         // `elements.Length >= 4 ? 0.36f : 0.22f` — but every tier ships exactly two
@@ -102,6 +128,10 @@ namespace Tarsiege
         // underside clear while leaving the CharacterController root visibly above
         // the electrical board instead of embedding the ankles in it.
         [SerializeField, Min(0.01f)] float skiSurfaceClearance = 0.04f;
+        // Visual bank of the board plane into a carve, like a leaned snowboard
+        // edge. Presentation only: the clearance fit runs on the tilted plane so
+        // the board never enters terrain, and ride height stays untouched.
+        [SerializeField, Range(0f, 20f)] float skiCarveTilt = 11f;
         [SerializeField, Min(0.1f)] float skiProbeRadius = 0.52f;
         [SerializeField, Min(0.1f)] float skiProbeUp = 0.85f;
         [SerializeField, Min(0.2f)] float skiProbeDown = 2.25f;
@@ -111,7 +141,13 @@ namespace Tarsiege
         // trail the player laterally during a strafe or carve. The board is bolted to the
         // character, not towed by it — it should track hard and only smooth terrain.
         [SerializeField, Min(0.1f)] float skiTerrainFollow = 55f;
-        [SerializeField, Min(0.05f)] float skiFallbackBelowFeet = 0.34f;
+        [SerializeField, Min(0.05f)] float skiFallbackBelowFeet = 0.20f;
+        // Measured 2026-08-26: the clearance fit parks the board plane 4 cm ABOVE
+        // the character root while the visual feet sit 14 cm below it — an 18 cm
+        // gap that read as a board at the knees. The fiction is boots ON the
+        // runners ON the ground, so the fitted plane sinks by this much; the
+        // additive energy film may kiss terrain, ankles may not be sliced.
+        [SerializeField, Range(0f, 0.3f)] float skiBoardSink = 0.17f;
 
         [Header("Ski magnetic recovery")]
         [SerializeField, Min(0.1f)] float skiReturnDuration = 0.88f;
@@ -121,13 +157,13 @@ namespace Tarsiege
         [Header("Beauty smoke")]
         [SerializeField, Min(0.1f)] float smokeLifetime = 5f;
         [SerializeField, Range(0.05f, 1f)] float smokeOpacity = 0.88f;
-        [SerializeField, Min(0f)] float smokeRate = 42f;
 
         [Header("Ribbon performance")]
-        [SerializeField, Min(10f)] float maxRibbonDistance = 90f;
+        [SerializeField, Min(10f)] float maxRibbonDistance = 180f;
 
         PlayerMotor _motor;
         PlayerAvatar _avatar;
+        Animator _torsoAnimator;
         Transform _torsoChest;
         Transform _torsoNeck;
         Transform _torsoLeftArm;
@@ -156,7 +192,12 @@ namespace Tarsiege
         Vector3[] _telescopingNozzleRestLocalPositions = new Vector3[0];
         float[] _telescopingCollapseDistances = new float[0];
         float _skiBlend;
-        float _skiSpinAngle;
+        Vector3 _skiTravelPlanar = Vector3.forward;
+        float _energyGaugeFlash;
+        float _lastEnergy01 = 1f;
+        float _energyGaugeLevel = 1f;
+        float _appliedGaugeLevel = -1f;
+        bool _wakeProfileLoadTried;
         float _skiReturnElapsed;
         float _skiReturnStartBlend;
         Vector3 _skiBoardCenter;
@@ -174,7 +215,13 @@ namespace Tarsiege
         Color _displayAccent = new Color(0.04f, 0.75f, 1f, 1f);
         float _vaporSnapCooldown;
         bool _wasAboveSnapThreshold;
+        bool _wakeEmitting;
+        bool _wasDrifting;
+        WakeMovementState _wakeState = WakeMovementState.Idle;
+        WakeQualityTier _wakeQuality = WakeQualityTier.Culled;
+
         float _afterburnerBlend;
+        float _launchPulse;
 
         public int PodCount => podPivots != null ? podPivots.Length : 0;
         public float SmokeLifetime => smokeLifetime;
@@ -190,6 +237,11 @@ namespace Tarsiege
         public int WingtipVortexCount => wingtipVortices != null
             ? wingtipVortices.Length : 0;
         public int NozzleGlowCount => nozzleGlows != null ? nozzleGlows.Length : 0;
+        public WakeMovementState CurrentWakeState => _wakeState;
+        public WakeQualityTier CurrentWakeQuality => _wakeQuality;
+        public bool WakeEmitting => _wakeEmitting;
+        public WakePresentationProfile WakeProfile => wakeProfile;
+
         public float MaxRibbonDistance => maxRibbonDistance;
         public float ArmorDepth => _armorDepth;
         public float ArmorScale => _armorScale;
@@ -201,6 +253,10 @@ namespace Tarsiege
             _activeRig.telescopingStages != null
                 ? _activeRig.telescopingStages.Length : 0;
         public float SkiDeployment01 => _skiBlend;
+        /// <summary>Planar direction the ski runners are aligned to.</summary>
+        public Vector3 SkiTravelPlanar => _skiTravelPlanar;
+        public float SkiSpeed01 => motionState != null
+            ? motionState.Current.speed01 : 0f;
         public bool SkiDeployed => _skiBlend >= 0.999f;
         public Vector3 SkiBoardCenter => _skiBoardCenter;
         public Vector3 SkiBoardNormal => _skiBoardNormal;
@@ -231,13 +287,15 @@ namespace Tarsiege
             JetpackRigBinding[] rigs,
             JetpackMotionState state,
             JetpackPostureSet postures,
-            ArtDirectionProfile profile)
+            ArtDirectionProfile profile,
+            WakePresentationProfile wake = null)
         {
             jetpackRoot = root;
             armorRigs = rigs;
             motionState = state;
             postureSet = postures;
             artDirection = profile;
+            wakeProfile = wake;
             BindRig(JetpackArmorTier.Medium);
         }
 
@@ -249,9 +307,13 @@ namespace Tarsiege
             _motor = GetComponent<PlayerMotor>();
             _avatar = GetComponent<PlayerAvatar>();
             _propertyBlock = new MaterialPropertyBlock();
+            CacheChestRestFrames();
             if (artDirection == null)
                 artDirection = Resources.Load<ArtDirectionProfile>(
                     "Data/Presentation/ArtDirection");
+            if (wakeProfile == null)
+                wakeProfile = Resources.Load<WakePresentationProfile>(
+                    "Data/Presentation/WakePresentation");
             BindRig(_activeTier);
             CacheRestPose();
             CacheGroundEffectBindings();
@@ -261,6 +323,11 @@ namespace Tarsiege
         void OnEnable()
         {
             Subscribe();
+            _wakeEmitting = false;
+            _wakeState = WakeMovementState.Idle;
+            _wakeQuality = WakeQualityTier.Culled;
+            _wasDrifting = false;
+            _launchPulse = 0f;
             SetEmission(false, true);
             ApplyTeamColor(true);
         }
@@ -274,7 +341,43 @@ namespace Tarsiege
         void OnDisable()
         {
             if (_motor != null) _motor.ArmorChanged -= ApplyArmorProfile;
-            SetEmission(false, false);
+            StopWakePresentation(false);
+        }
+
+        void StopWakePresentation(bool clear)
+        {
+            _wakeEmitting = false;
+            _wakeState = WakeMovementState.Idle;
+            _launchPulse = 0f;
+            if (ribbons != null)
+                for (int i = 0; i < ribbons.Length; i++)
+                    if (ribbons[i] != null)
+                        ribbons[i].SetEmitting(false, clear);
+            if (wingtipVortices != null)
+                for (int i = 0; i < wingtipVortices.Length; i++)
+                    if (wingtipVortices[i] != null)
+                        wingtipVortices[i].SetEmitting(false, clear);
+            // Smoke/heat/wash are normally driven from LateUpdate; when the
+            // component is disabled mid-burn that drive stops, so they must be
+            // stopped here or they pour forever on a still-active GameObject.
+            StopParticleSet(smokeParticles, clear);
+            StopParticleSet(heatParticles, clear);
+            StopParticleSet(groundWashParticles, clear);
+        }
+
+        static void StopParticleSet(ParticleSystem[] set, bool clear)
+        {
+            if (set == null) return;
+            for (int i = 0; i < set.Length; i++)
+            {
+                ParticleSystem ps = set[i];
+                if (ps == null) continue;
+                var emission = ps.emission;
+                emission.rateOverTime = 0f;
+                if (ps.isPlaying)
+                    ps.Stop(false, ParticleSystemStopBehavior.StopEmitting);
+                if (clear) ps.Clear(false);
+            }
         }
 
         void Subscribe()
@@ -300,6 +403,7 @@ namespace Tarsiege
             }
 
             podPivots = _activeRig != null ? _activeRig.podPivots : new Transform[0];
+            wingRolls = _activeRig != null ? _activeRig.wingRolls : new Transform[0];
             smokeParticles = _activeRig != null
                 ? _activeRig.smokeParticles : new ParticleSystem[0];
             heatParticles = _activeRig != null
@@ -321,12 +425,44 @@ namespace Tarsiege
             actuatorPistons = _activeRig != null
                 ? _activeRig.actuatorPistons : new Transform[0];
 
+            BindExhaustStreamsToNozzles();
             CacheRestPose();
             CacheSkiBindings();
             CacheTelescopingBindings();
             CacheGroundEffectBindings();
             _appliedTeam = (Team)(-1);
             EnsureSolver();
+        }
+
+        /// <summary>
+        /// Keeps every visible stream rooted at the physical exhaust that owns it.
+        /// Rig swaps and prefab overrides can otherwise preserve a stream in world
+        /// space, leaving a beautiful wake disconnected from its articulated nozzle.
+        /// </summary>
+        void BindExhaustStreamsToNozzles()
+        {
+            if (_activeRig == null || _activeRig.nozzleTransforms == null) return;
+            BindStreamSetToNozzles(_activeRig.ribbons, _activeRig.nozzleTransforms);
+            BindStreamSetToNozzles(
+                _activeRig.wingtipVortices, _activeRig.nozzleTransforms);
+        }
+
+        static void BindStreamSetToNozzles(
+            RibbonTrail[] streams, Transform[] nozzles)
+        {
+            if (streams == null || nozzles == null) return;
+            int count = Mathf.Min(streams.Length, nozzles.Length);
+            for (int i = 0; i < count; i++)
+            {
+                RibbonTrail stream = streams[i];
+                Transform nozzle = nozzles[i];
+                if (stream == null || nozzle == null) continue;
+                if (stream.transform.parent != nozzle)
+                    stream.transform.SetParent(nozzle, false);
+                stream.transform.localPosition = Vector3.zero;
+                stream.transform.localRotation = Quaternion.identity;
+                stream.transform.localScale = Vector3.one;
+            }
         }
 
         void CacheRestPose()
@@ -368,7 +504,7 @@ namespace Tarsiege
             for (int i = 0; i < tips.Length; i++)
                 if (tips[i] != null) _tipRestScales[i] = tips[i].localScale;
             _skiBlend = 0f;
-            _skiSpinAngle = 0f;
+            _skiTravelPlanar = Vector3.forward;
             _skiBoardInitialized = false;
             _skiSurfaceContact = false;
             _skiBoardCenterVelocity = Vector3.zero;
@@ -396,11 +532,14 @@ namespace Tarsiege
                 if (i >= nozzles.Length || nozzles[i] == null) continue;
 
                 _telescopingNozzleRestLocalPositions[i] = nozzles[i].localPosition;
-                // The nozzle is the authored end of the lower rail. Moving it inward
-                // by half that extension makes the parked silhouette half as long,
-                // while leaving the fixed receiver and joint hardware untouched.
+                // The accepted hardware stows by a short rootward telescope plus
+                // spar roll. Preserve most of each physical wing; it must never
+                // collapse into the disconnected half-slabs of the failed V2 export.
+                float collapseRatio = _activeTier == JetpackArmorTier.Heavy
+                    ? 0.20f
+                    : 0.27f;
                 _telescopingCollapseDistances[i] =
-                    Mathf.Abs(nozzles[i].localPosition.y) * 0.5f;
+                    Mathf.Abs(nozzles[i].localPosition.y) * collapseRatio;
             }
         }
 
@@ -463,6 +602,76 @@ namespace Tarsiege
             }
         }
 
+        /// <summary>
+        /// Compound approved deployment rolls each authored lifting surface around its
+        /// physical spar. This is deliberately independent of the pole solver's
+        /// vectoring rotation: the pivot aims the exhaust, while this child transform
+        /// changes projected area and lets the surface stow edge-on.
+        /// </summary>
+        void DriveWingRoll()
+        {
+            if (wingRolls == null || wingRolls.Length == 0) return;
+            float deployed = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(_deployment));
+            for (int i = 0; i < wingRolls.Length; i++)
+            {
+                Transform roll = wingRolls[i];
+                if (roll == null) continue;
+                float stowed;
+                float flight;
+                if (_activeTier == JetpackArmorTier.Light)
+                {
+                    stowed = 76f;
+                    flight = 12f;
+                }
+                else if (_activeTier == JetpackArmorTier.Medium)
+                {
+                    stowed = i < 2 ? 18f : 68f;
+                    flight = 9f;
+                }
+                else
+                {
+                    stowed = 48f;
+                    flight = 7f;
+                }
+                float side = (i & 1) == 0 ? -1f : 1f;
+                roll.localRotation = Quaternion.Euler(
+                    0f, Mathf.Lerp(stowed, flight, deployed) * side, 0f);
+            }
+        }
+
+
+        /// <summary>
+        /// Procedural ski stance: the chest crouches forward and leans into the
+        /// carve, the neck counter-rotates so the head stays level. Applied after
+        /// the animator (LateUpdate) as a bone-space additive — no controller or
+        /// clip changes, so it composes with whatever locomotion is playing.
+        /// </summary>
+        void DriveSkiStance(float dt)
+        {
+            if (_skiBlend <= 0.001f || _torsoChest == null) return;
+            // Additive Rotate assumes the Animator rewrote these bones this
+            // frame; if it stopped evaluating (disabled, culled) the rotation
+            // would integrate and corkscrew the torso — so skip instead.
+            if (_torsoAnimator == null || !_torsoAnimator.isActiveAndEnabled)
+                return;
+            float carve01 = motionState != null
+                ? Mathf.Clamp(motionState.Current.carve / 40f, -1f, 1f)
+                : 0f;
+            float crouch = 11f * _skiBlend;
+            float lean = -carve01 * 13f * _skiBlend;
+            Vector3 planarForward = Vector3.ProjectOnPlane(
+                transform.forward, Vector3.up);
+            if (planarForward.sqrMagnitude < 0.0001f) return;
+            planarForward.Normalize();
+            Vector3 planarRight = Vector3.Cross(Vector3.up, planarForward);
+            _torsoChest.Rotate(planarRight, crouch, Space.World);
+            _torsoChest.Rotate(planarForward, lean, Space.World);
+            if (_torsoNeck != null)
+            {
+                _torsoNeck.Rotate(planarRight, -crouch * 0.65f, Space.World);
+                _torsoNeck.Rotate(planarForward, -lean * 0.55f, Space.World);
+            }
+        }
 
         void DriveSkiDeployment(float dt)
         {
@@ -518,30 +727,30 @@ namespace Tarsiege
             Transform[] elements = _activeRig != null ? _activeRig.skiElements : null;
             if (elements == null || elements.Length == 0) return;
             float release = Smoothstep01(0.24f, 0.68f, _skiBlend);
-            float spin = Smoothstep01(0.58f, 1f, _skiBlend);
-            if (spin > 0f)
-            {
-                // Fast enough to read as a SURFACE rather than two visible arms — the
-                // rails are supposed to spin up into a platform the character stands on.
-                // Playtest at 2880: "I can still see the wing / spindles."
-                //
-                // The ceiling is an ALIAS limit, not a taste one, and it is frame-rate
-                // dependent: two rails 180 degrees apart repeat their silhouette every
-                // half turn, so once per-frame rotation approaches 90 degrees the spin
-                // starts reading slow or reversed. That bound is now computed from the
-                // actual frame time rather than assumed at 60 fps — at 30 fps a fixed
-                // 4320 would alias, at 120 fps it leaves speed unused.
-                float aliasCeiling = dt > 0.0001f ? 75f / dt : 4500f;
-                _skiSpinAngle = Mathf.Repeat(
-                    _skiSpinAngle +
-                    dt * Mathf.Min(Mathf.Lerp(2160f, 4320f, spin), aliasCeiling), 360f);
-            }
 
             UpdateSkiSurface(dt);
             Vector3 up = _skiBoardNormal;
             Vector3 forward = Vector3.ProjectOnPlane(transform.forward, up).normalized;
             if (forward.sqrMagnitude < 0.5f) forward = Vector3.forward;
             Vector3 center = _skiBoardCenter;
+
+            // OWNER RULING (2026-08-26): the spin-rotor board is retired — at any
+            // frame rate two rails half-repeat their silhouette and the spin never
+            // read as a surface ("the spinning just isn't working for me"). The
+            // rails now lock as TWIN RUNNER BLADES under the feet, long axis
+            // aligned to planar travel, and the energy film + rim crackle carry
+            // the anti-friction fiction instead of rotation.
+            Vector3 travel = motionState != null
+                ? Vector3.ProjectOnPlane(motionState.Current.worldVelocity, up)
+                : Vector3.zero;
+            travel = travel.sqrMagnitude > 4f ? travel.normalized : forward;
+            // Antiparallel Slerp picks an arbitrary rotation plane and swings the
+            // runners sideways; on a hard reversal snap through instead.
+            if (Vector3.Dot(_skiTravelPlanar, travel) < -0.98f)
+                _skiTravelPlanar = travel;
+            _skiTravelPlanar = Vector3.Slerp(
+                _skiTravelPlanar, travel,
+                MathsUtil.ExpDamp(9f, Mathf.Max(0f, dt))).normalized;
 
             float radius = _skiBoardRadius;
             for (int i = 0; i < elements.Length; i++)
@@ -584,40 +793,23 @@ namespace Tarsiege
                     continue;
                 }
 
-                // One rigid board: every rail carries the SAME spin angle and sits in
-                // the SAME plane, so the deployed rotor holds its 180 degree spacing
-                // and reads as one disc under the feet.
+                // Twin runner blades: one rail under each boot, long axis along
+                // travel, like sled runners. Rail geometry hangs along the deploy
+                // node's local -Y, and LookRotation(up, travel) maps local +Y to
+                // `travel`, so each blade extends rearward from a lead point —
+                // centred under the foot with a slight nose lead.
                 //
-                // This used to be `spinDirection = (i & 1) == 0 ? 1f : -1f` plus a
-                // `up * ((i & 1) * 0.018f)` stagger. With exactly two rails on every
-                // tier that made them counter-rotate and scissor past each other twice
-                // per revolution, 1.8 cm out of plane — the board visibly came apart
-                // and flapped. Do not reintroduce a per-element spin sign here.
-                float baseAngle = 45f + i * (360f / elements.Length);
-                Vector3 direction = Quaternion.AngleAxis(
-                    baseAngle + _skiSpinAngle, up) * forward;
-
-                // Pivots sit on the RIM at _skiBoardRadius and the rails point INWARD,
-                // spanning rim-to-centre. Two rails 180 degrees apart sweeping that span
-                // at speed is what makes the platform: the swept area is the whole disc,
-                // not an annulus, so there is a surface to stand on rather than a
-                // propeller with a hole in the middle.
-                //
-                // Rail geometry hangs along the deploy node's local -Y. LookRotation's
-                // first argument is +Z and its second is +Y, so LookRotation(up, direction)
-                // maps local +Y to `direction` and therefore local -Y to -direction:
-                // inward. The previous LookRotation(up, -direction) pointed every rail
-                // radially outward, which put the mass outside the disc and left the
-                // middle empty.
-                //
-                // DESIGN RULING (2026-08-10): the board does NOT hover, and the player
-                // does NOT ride higher on it. The fiction is that the spin generates an
-                // anti-friction cushion, but that is sold by the EFFECT — the electric
-                // rim and ground contact — never by moving the character. Ride height
-                // during ski is a server-authoritative movement property and changing it
-                // is a feel change, not a presentation one. Do not add a hover gap here.
-                Vector3 targetPosition = center + direction * radius;
-                Quaternion targetRotation = Quaternion.LookRotation(up, direction);
+                // DESIGN RULING (2026-08-10, still binding): the board does NOT
+                // hover and the player does NOT ride higher on it. Ride height
+                // during ski is a server-authoritative movement property. The
+                // runners and film are presentation only.
+                float stanceSide = (i & 1) == 0 ? -1f : 1f;
+                Vector3 stanceRight = Vector3.Cross(up, _skiTravelPlanar).normalized;
+                Vector3 targetPosition = center +
+                    stanceRight * (stanceSide * radius * 0.40f) +
+                    _skiTravelPlanar * (radius * 0.55f);
+                Quaternion targetRotation =
+                    Quaternion.LookRotation(up, _skiTravelPlanar);
 
                 // The release travels down the clear space behind the avatar before
                 // moving under the feet. It never cuts through the torso or legs.
@@ -630,8 +822,13 @@ namespace Tarsiege
                         Smoothstep01(0f, 0.48f, release))
                     : Vector3.Lerp(launchTrail, targetPosition,
                         Smoothstep01(0.48f, 1f, release));
+                // The pods corkscrew through the throw and ease into the lock —
+                // a released mechanism tumbling into place, not an interpolation.
+                float tumble = (1f - release) * (1f - release) * 300f *
+                    ((i & 1) == 0 ? 1f : -1f);
                 Quaternion launchRotation = Quaternion.Slerp(
-                    restRotation, targetRotation, release);
+                    restRotation, targetRotation, release) *
+                    Quaternion.AngleAxis(tumble, Vector3.up);
                 element.SetPositionAndRotation(
                     launchPosition, launchRotation);
             }
@@ -711,10 +908,24 @@ namespace Tarsiege
                 ? normalSum.normalized : Vector3.up;
             targetNormal = ConstrainSurfaceNormal(
                 targetNormal, skiMaxTerrainTilt);
+            // Carve bank: lean the board plane into the turn (same signal and
+            // sign convention as the solver's root roll), then fit clearance
+            // against the tilted plane so the leaned edge never clips terrain.
+            float carve01 = motionState != null
+                ? Mathf.Clamp(motionState.Current.carve / 40f, -1f, 1f)
+                : 0f;
+            if (Mathf.Abs(carve01) > 0.001f)
+                targetNormal = Quaternion.AngleAxis(
+                    -carve01 * skiCarveTilt, planarForward) * targetNormal;
+            // The sink rides inside the clearance contract (a negative effective
+            // clearance lets the plane sit below the contact points): subtracting
+            // it after the fit was undone every frame by the post-smooth
+            // clearance guard, which pushes the plane back above the contacts.
+            float effectiveClearance = skiSurfaceClearance - skiBoardSink;
             Vector3 targetCenter = hitCount > 0
                 ? FitSkiBoardCenter(
                     baseCenter, targetNormal, _skiContactPoints,
-                    hitCount, skiSurfaceClearance)
+                    hitCount, effectiveClearance)
                 : baseCenter;
 
             if (!_skiBoardInitialized)
@@ -736,7 +947,7 @@ namespace Tarsiege
             if (hitCount > 0)
                 _skiBoardCenter = EnsureSkiBoardClearance(
                     _skiBoardCenter, _skiBoardNormal, _skiContactPoints,
-                    hitCount, skiSurfaceClearance);
+                    hitCount, effectiveClearance);
         }
 
         public static Vector3 ConstrainSurfaceNormal(
@@ -768,7 +979,9 @@ namespace Tarsiege
                 highestPlane = Mathf.Max(
                     highestPlane, Vector3.Dot(contactPoints[i], normal));
             float denominator = Mathf.Max(0.15f, Vector3.Dot(Vector3.up, normal));
-            float lift = (highestPlane + Mathf.Max(0f, clearance) -
+            // Clearance is signed: the visual board sink passes a negative value
+            // so the energy film can sit below the contact plane at the boots.
+            float lift = (highestPlane + clearance -
                           Vector3.Dot(baseCenter, normal)) / denominator;
             return baseCenter + Vector3.up * lift;
         }
@@ -855,12 +1068,16 @@ namespace Tarsiege
             Vector3 fit;
             if (_armorTier.Equals("Light", System.StringComparison.OrdinalIgnoreCase))
             {
+                // Canonicalize: everything downstream (TIER_ lookup, class
+                // palette branches) compares case-sensitively.
+                _armorTier = "Light";
                 fit = lightFit;
                 _skiBoardRadius = lightSkiBoardRadius;
                 BindRig(JetpackArmorTier.Light);
             }
             else if (_armorTier.Equals("Heavy", System.StringComparison.OrdinalIgnoreCase))
             {
+                _armorTier = "Heavy";
                 fit = heavyFit;
                 _skiBoardRadius = heavySkiBoardRadius;
                 BindRig(JetpackArmorTier.Heavy);
@@ -890,16 +1107,65 @@ namespace Tarsiege
                 _solver.SetRootRestRotation(jetpackRoot.localRotation);
         }
 
+        // Chest-bone rest frames in ThirdPersonBody space, captured at Awake while
+        // the skeleton still holds the authored bind pose (the Animator has not
+        // evaluated yet). BindUpperBackMount converts the calibrated body-frame
+        // mount through THESE frames rather than the live animated pose: armor is
+        // assigned a few frames into a match, so a live-pose conversion baked that
+        // frame's animation error into the rigid chest mount — every avatar wore
+        // the pack skewed differently (through a shoulder, into the helmet).
+        readonly System.Collections.Generic.Dictionary<Transform, Matrix4x4>
+            _chestRestInBody =
+                new System.Collections.Generic.Dictionary<Transform, Matrix4x4>();
+
+        void CacheChestRestFrames()
+        {
+            _chestRestInBody.Clear();
+            Transform body = FindDeep(transform, "ThirdPersonBody");
+            if (body == null) return;
+            foreach (Transform child in body)
+            {
+                if (!child.name.StartsWith(
+                        "TIER_", System.StringComparison.Ordinal))
+                    continue;
+                Animator animator = child.GetComponentInChildren<Animator>(true);
+                if (animator == null || !animator.isHuman) continue;
+                Transform chest =
+                    animator.GetBoneTransform(HumanBodyBones.UpperChest) ??
+                    animator.GetBoneTransform(HumanBodyBones.Chest);
+                if (chest == null) continue;
+                _chestRestInBody[chest] =
+                    body.worldToLocalMatrix * chest.localToWorldMatrix;
+            }
+        }
+
         void ResolveUpperBackBones()
         {
+            _torsoAnimator = null;
             _torsoChest = _torsoNeck = _torsoLeftArm = _torsoRightArm = null;
             Transform tierRoot = null;
+            Transform requestedTierRoot = null;
             Transform body = FindDeep(transform, "ThirdPersonBody");
             if (body != null)
             {
                 string want = "TIER_" + _armorTier;
                 foreach (Transform child in body)
-                    if (child.name == want) { tierRoot = child; break; }
+                {
+                    if (!child.name.StartsWith(
+                            "TIER_", System.StringComparison.Ordinal))
+                        continue;
+                    if (child.name == want)
+                        requestedTierRoot = child;
+                    if (child.gameObject.activeSelf)
+                        tierRoot = child;
+                }
+
+                // Presentation may deliberately share one visible body across several
+                // gameplay armor definitions. Mount to what is actually on screen;
+                // otherwise the pack becomes a child of an inactive gameplay-tier
+                // skeleton and disappears with it.
+                if (tierRoot == null)
+                    tierRoot = requestedTierRoot;
             }
 
             Animator animator = tierRoot != null
@@ -907,6 +1173,7 @@ namespace Tarsiege
                 : null;
             if (animator == null || !animator.isHuman) return;
 
+            _torsoAnimator = animator;
             _torsoChest = animator.GetBoneTransform(HumanBodyBones.UpperChest) ??
                           animator.GetBoneTransform(HumanBodyBones.Chest);
             _torsoNeck = animator.GetBoneTransform(HumanBodyBones.Neck);
@@ -927,8 +1194,7 @@ namespace Tarsiege
 
         void ApplyProfileGeometry()
         {
-            if (jetpackRoot != null)
-                jetpackRoot.localScale = Vector3.one * _armorScale;
+            ApplyRootWorldScale();
             if (_solver != null)
                 _solver.SetSkiUpperLift(
                     _armorTier == "Heavy" ? heavySkiUpperLift : 0f);
@@ -967,31 +1233,110 @@ namespace Tarsiege
                 float y = 1.442f + _armorVerticalOffset;
                 jetpackRoot.localPosition = new Vector3(0f, y, -_armorDepth);
                 jetpackRoot.localRotation = Quaternion.identity;
+                _mountStabilized = false;   // already body-mounted: never leans
+                ApplyRootWorldScale();
                 return;
             }
 
+            // Calibrated body-frame mount: the reviewed centimetre offsets, on the
+            // body's own axes. This must land on the chest bone as if the skeleton
+            // were in its bind pose, whatever animation frame is playing right now.
+            Vector3 mountBodyPos =
+                new Vector3(0f, 1.442f + _armorVerticalOffset, -_armorDepth);
+            Quaternion mountBodyRot = Quaternion.Euler(mountEulerOffset);
+
+            Matrix4x4 chestRest;
+            if (_chestRestInBody.TryGetValue(_torsoChest, out chestRest))
+            {
+                // Convert through the chest's CAPTURED rest frame, never the live
+                // pose: armor arrives a few frames into a match, mid-animation,
+                // and a live-pose conversion baked that frame's error into the
+                // rigid mount (packs slung over a shoulder / into the helmet).
+                Matrix4x4 restInverse = chestRest.inverse;
+                if (jetpackRoot.parent != _torsoChest)
+                    jetpackRoot.SetParent(_torsoChest, false);
+                jetpackRoot.localPosition =
+                    restInverse.MultiplyPoint3x4(mountBodyPos);
+                jetpackRoot.localRotation =
+                    Quaternion.Inverse(chestRest.rotation) * mountBodyRot;
+                _mountLocalRot = jetpackRoot.localRotation;
+                _mountBodyRot = mountBodyRot;
+                _mountBodyFrame = FindDeep(transform, "ThirdPersonBody");
+                _mountStabilized = _mountBodyFrame != null;
+                ApplyRootWorldScale();
+                return;
+            }
+
+            // No captured rest frame (editor tooling instantiates without Awake):
+            // fall back to converting through the live pose, correct there because
+            // the skeleton still holds the authored bind pose.
             Vector3 up = (_torsoNeck.position - _torsoChest.position).normalized;
             Vector3 right = (_torsoRightArm.position - _torsoLeftArm.position).normalized;
             Vector3 forward = Vector3.Cross(right, up).normalized;
             if (Vector3.Dot(forward, transform.forward) < 0f) forward = -forward;
             if (up.sqrMagnitude < 0.5f || forward.sqrMagnitude < 0.5f) return;
 
-            // Calibrate in the ThirdPersonBody frame so the reviewed centimetre
-            // offsets remain exact across FBXs with very different humanoid bone
-            // proportions. Reparenting this world point to UpperChest afterwards
-            // makes it inherit every locomotion/fly animation without frame chasing.
             Transform bodyFrame = FindDeep(transform, "ThirdPersonBody");
             Vector3 mountPosition = bodyFrame != null
-                ? bodyFrame.TransformPoint(new Vector3(
-                    0f, 1.442f + _armorVerticalOffset, -_armorDepth))
+                ? bodyFrame.TransformPoint(mountBodyPos)
                 : Vector3.Lerp(_torsoChest.position, _torsoNeck.position,
                     shoulderBladeHeight) + up * _armorVerticalOffset -
                   forward * _armorDepth;
-            Quaternion mountRotation = Quaternion.LookRotation(forward, up);
+            Quaternion mountRotation = Quaternion.LookRotation(forward, up) *
+                Quaternion.Euler(mountEulerOffset);
             if (jetpackRoot.parent != _torsoChest)
                 jetpackRoot.SetParent(_torsoChest, true);
             jetpackRoot.SetPositionAndRotation(
                 mountPosition, mountRotation);
+            _mountLocalRot = jetpackRoot.localRotation;
+            _mountBodyRot = bodyFrame != null
+                ? Quaternion.Inverse(bodyFrame.rotation) * mountRotation
+                : Quaternion.Euler(mountEulerOffset);
+            _mountBodyFrame = bodyFrame;
+            _mountStabilized = bodyFrame != null;
+            ApplyRootWorldScale();
+        }
+
+        // Rotation stabilization state, captured at bind time. LateUpdate blends
+        // the pack from chest-rigid toward this body-upright frame so it stays
+        // readable over the shoulders while the torso leans into locomotion.
+        Quaternion _mountLocalRot = Quaternion.identity;
+        Quaternion _mountBodyRot = Quaternion.identity;
+        Transform _mountBodyFrame;
+        bool _mountStabilized;
+
+        void StabilizeMountRotation()
+        {
+            if (!_mountStabilized || uprightFollow <= 0f || jetpackRoot == null ||
+                jetpackRoot.parent == null || _mountBodyFrame == null)
+                return;
+            // Both ends recomputed fresh each frame from bind-time constants —
+            // never from last frame's blended result, which would drift.
+            Quaternion chestRigid = jetpackRoot.parent.rotation * _mountLocalRot;
+            Quaternion bodyUpright = _mountBodyFrame.rotation * _mountBodyRot;
+            jetpackRoot.rotation =
+                Quaternion.Slerp(chestRigid, bodyUpright, uprightFollow);
+        }
+
+        /// <summary>
+        /// Express the armor scale in avatar-world terms against whatever parent
+        /// the pack currently has. The pack lives under skeleton bones whose FBX
+        /// import scale is 0.01; a raw local write left it at 1% world scale after
+        /// tier swaps, so the world target is always divided back through the
+        /// parent's lossy scale. Runs after every reparent.
+        /// </summary>
+        void ApplyRootWorldScale()
+        {
+            if (jetpackRoot == null) return;
+            Vector3 parentLossy = jetpackRoot.parent != null
+                ? jetpackRoot.parent.lossyScale
+                : Vector3.one;
+            float target = _armorScale * Mathf.Max(0.0001f,
+                transform.lossyScale.y);
+            jetpackRoot.localScale = new Vector3(
+                target / Mathf.Max(0.0001f, Mathf.Abs(parentLossy.x)),
+                target / Mathf.Max(0.0001f, Mathf.Abs(parentLossy.y)),
+                target / Mathf.Max(0.0001f, Mathf.Abs(parentLossy.z)));
         }
 
         void LateUpdate()
@@ -1004,6 +1349,8 @@ namespace Tarsiege
                 return;
 
             ApplyTeamColor(false);
+            StabilizeMountRotation();
+            DriveSkiStance(Time.deltaTime);
             _solver.Step(
                 motionState.Current,
                 _motionCharacter,
@@ -1011,11 +1358,13 @@ namespace Tarsiege
                 Time.deltaTime);
             _deployment = _solver.Deployment;
             DriveTelescopingDeployment();
+            DriveWingRoll();
             DriveSkiDeployment(Time.deltaTime);
 
             bool thrusting = _motor.Jetting;
             bool airBraking = !thrusting && _motor.Diving;
             SetEmission(thrusting || airBraking, false);
+            DriveEnergyGauge();
             DriveGroundEffect(thrusting || _motor.Skiing || airBraking);
         }
 
@@ -1027,29 +1376,135 @@ namespace Tarsiege
             return null;
         }
 
-        void SetEmission(bool emitting, bool clear)
+        void SetEmission(bool hardwareEmitting, bool clear)
         {
-            float intensity = Mathf.Lerp(0.65f, 1f,
-                Mathf.Clamp01(_motor != null ? _motor.Speed / 35f : 0f));
+            // One retry only: on a fresh clone the asset legitimately doesn't
+            // exist yet, and a per-frame failing Resources.Load per avatar is a
+            // frame-time sinkhole. The null-profile fallbacks below carry it.
+            if (wakeProfile == null && !_wakeProfileLoadTried)
+            {
+                _wakeProfileLoadTried = true;
+                wakeProfile = Resources.Load<WakePresentationProfile>(
+                    "Data/Presentation/WakePresentation");
+            }
 
-            DriveParticles(smokeParticles, emitting, clear, smokeRate * intensity);
-            DriveParticles(heatParticles, emitting, clear, 52f * intensity);
-            if (ribbons == null) return;
-            float speed01 = motionState != null ? motionState.Current.speed01 : 0f;
-            Vector3 velocity = _motor != null ? _motor.Velocity : Vector3.zero;
-            float jerkMag = motionState != null ? motionState.Current.jerk.magnitude : 0f;
+            JetpackMotionState.Snapshot motion = motionState != null
+                ? motionState.Current
+                : default;
+            float speed01 = motionState != null ? motion.speed01 : 0f;
+            Vector3 velocity = motionState != null
+                ? motion.worldVelocity
+                : _motor != null ? _motor.Velocity : Vector3.zero;
+            float speed = motionState != null ? motion.speed : velocity.magnitude;
+            float jerkMag = motionState != null ? motion.jerk.magnitude : 0f;
 
-            // Vapor snap: expanding smoke-ring shockwave on threshold crossing
+            WakeMovementState movement = wakeProfile != null
+                ? wakeProfile.ResolveState(
+                    motion.diveActive, motion.driftActive, motion.flyActive)
+                : hardwareEmitting ? WakeMovementState.Fly : WakeMovementState.Coast;
+            bool keyCarrier = motionState != null && motion.keyCarrier &&
+                motion.isAlive && !motion.inVehicle;
+            bool localRider = _avatar != null &&
+                ReferenceEquals(_avatar, LocalPlayerContext.Avatar);
+            if (_viewCamera == null) _viewCamera = Camera.main;
+            float distance = _viewCamera != null
+                ? Vector3.Distance(_viewCamera.transform.position, transform.position)
+                : 0f;
+            WakeQualityTier qualityTier = wakeProfile != null
+                ? wakeProfile.ResolveQuality(localRider, keyCarrier, distance)
+                : distance <= maxRibbonDistance
+                    ? WakeQualityTier.Near
+                    : WakeQualityTier.Culled;
+
+            bool discontinuity = wakeProfile != null && motionState != null &&
+                wakeProfile.IsDiscontinuity(
+                    motion.frameDisplacement.magnitude, speed, Time.deltaTime);
+            bool presentationEligible = motionState == null ||
+                (motion.isAlive && !motion.inVehicle);
+            bool atmosphericWake = wakeProfile != null &&
+                wakeProfile.ResolveEmission(_wakeEmitting, speed, movement);
+            // A firing nozzle always owns a visible stream, even before the Rider
+            // crosses the atmospheric-wake speed threshold. This keeps hover and
+            // launch thrust readable from the player's third-person camera.
+            bool wantsWake = hardwareEmitting || atmosphericWake ||
+                (wakeProfile == null && _motor != null && _motor.Skiing);
+            bool wasWakeEmitting = _wakeEmitting;
+            _wakeEmitting = presentationEligible &&
+                qualityTier != WakeQualityTier.Culled && wantsWake;
+            if (_wakeEmitting && !wasWakeEmitting)
+                _launchPulse = 1f;
+            else if (!_wakeEmitting)
+                _launchPulse = 0f;
+            else
+                _launchPulse = Mathf.MoveTowards(
+                    _launchPulse, 0f, Time.deltaTime /
+                    Mathf.Max(0.05f, wakeProfile != null
+                        ? wakeProfile.launchPulseDuration : 0.72f));
+            _wakeState = _wakeEmitting ? movement : WakeMovementState.Idle;
+            _wakeQuality = qualityTier;
+
+            WakeStateStyle style = wakeProfile != null
+                ? wakeProfile.GetStateStyle(_wakeState)
+                : default;
+            WakeQualitySettings quality = wakeProfile != null
+                ? wakeProfile.GetQuality(qualityTier)
+                : default;
+            float frameWidth = wakeProfile != null
+                ? wakeProfile.WidthFor(_activeTier)
+                : 1f;
+            float keyPulse = keyCarrier && wakeProfile != null
+                ? wakeProfile.KeyPulse(Time.time) * wakeProfile.keyCoreBlend
+                : 0f;
+            Color keyColor = wakeProfile != null
+                ? wakeProfile.keyCoreColor
+                : new Color(0.82f, 0.74f, 1f, 1f);
+
+            bool particlesAllowed = quality.particles &&
+                qualityTier != WakeQualityTier.Culled;
+            float intensity = Mathf.Lerp(0.65f, 1f, speed01);
+            // Exhaust smoke rides the burn: idling engines wisp, the afterburner
+            // pours. The systems eject fast and drag-brake into a billowing cone
+            // (owner: "real smoke cone", not a geometric one).
+            DriveParticles(
+                smokeParticles,
+                hardwareEmitting && particlesAllowed,
+                clear || discontinuity,
+                (10f + 36f * _afterburnerBlend) * intensity *
+                Mathf.Max(0.25f, style.heat));
+            DriveParticles(
+                heatParticles,
+                hardwareEmitting && particlesAllowed,
+                clear || discontinuity,
+                52f * intensity * Mathf.Max(0.25f, style.heat));
+
+            // Landing beat: impact flares the wings against the springs, fires
+            // the vapour ring at the boots, and kicks a dust burst.
+            if (motion.landingImpulse > 0.22f && _solver != null)
+            {
+                _solver.NotifyLanding(motion.landingImpulse);
+                Vector3 planar = Vector3.ProjectOnPlane(velocity, Vector3.up);
+                Vector3 travelDir = planar.sqrMagnitude > 0.25f
+                    ? planar.normalized : transform.forward;
+                if (vaporRing != null && motion.landingImpulse > 0.45f)
+                    vaporRing.Trigger(
+                        transform.position + Vector3.up * 0.12f, travelDir);
+                if (particlesAllowed && groundWashParticles != null)
+                {
+                    int burst = Mathf.RoundToInt(
+                        Mathf.Lerp(4f, 14f, motion.landingImpulse));
+                    for (int i = 0; i < groundWashParticles.Length; i++)
+                        if (groundWashParticles[i] != null)
+                            groundWashParticles[i].Emit(burst);
+                }
+            }
+
             const float snapThreshold = 0.42f;
             bool aboveThreshold = speed01 >= snapThreshold;
-            if (aboveThreshold && !_wasAboveSnapThreshold && _vaporSnapCooldown <= 0f)
+            if (particlesAllowed && aboveThreshold && !_wasAboveSnapThreshold &&
+                _vaporSnapCooldown <= 0f)
             {
                 Vector3 travel = velocity.sqrMagnitude > 0.01f
                     ? velocity.normalized : transform.forward;
-                // VaporRing (the procedural cone) is retired in favour of the Vefects
-                // shockwave below: at peakAlpha 0.85 the hard-edged 4.8 m shell read as
-                // solid plastic rather than condensation. Component and SetVaporRing
-                // are left in place so this is a one-line revert.
                 if (vaporSnap != null)
                 {
                     vaporSnap.transform.position = transform.position;
@@ -1057,50 +1512,145 @@ namespace Tarsiege
                     vaporSnap.Play(true);
                 }
                 FxUtil.Spawn("FX_SonicBoom", transform.position,
-                    Quaternion.LookRotation(travel), 1f);
+                    Quaternion.LookRotation(travel), 0.72f);
                 for (int i = 0; i < ribbons.Length; i++)
-                    if (ribbons[i] != null) ribbons[i].SetJerk(200f);
+                    if (ribbons[i] != null) ribbons[i].SetJerk(160f);
                 _vaporSnapCooldown = 3f;
             }
             _wasAboveSnapThreshold = aboveThreshold;
             _vaporSnapCooldown = Mathf.Max(0f, _vaporSnapCooldown - Time.deltaTime);
 
-            // Afterburner: continuous ramp at high speed
-            float afterburnerTarget = Smoothstep01(0.32f, 0.62f, speed01);
+            bool driftToFly = _wasDrifting && movement == WakeMovementState.Fly;
+            _wasDrifting = movement == WakeMovementState.Drift;
+            if (driftToFly)
+            {
+                _launchPulse = Mathf.Max(_launchPulse, 0.72f);
+                for (int i = 0; i < ribbons.Length; i++)
+                    if (ribbons[i] != null) ribbons[i].SetJerk(180f);
+                if (particlesAllowed && groundWashParticles != null)
+                    for (int i = 0; i < groundWashParticles.Length; i++)
+                        if (groundWashParticles[i] != null)
+                            groundWashParticles[i].Emit(2);
+            }
+
+            float afterburnerTarget = Smoothstep01(0.32f, 0.62f, speed01) *
+                Mathf.Clamp01(style.heat);
             _afterburnerBlend = Mathf.MoveTowards(
                 _afterburnerBlend, afterburnerTarget, Time.deltaTime * 4f);
 
-            bool ribbonsInRange = RibbonsInRange();
-            bool ribbonEmission = ribbonsInRange &&
-                (emitting || (_motor != null && _motor.Skiing));
-            for (int i = 0; i < ribbons.Length; i++)
+            Vector3 wakeDirection = velocity.sqrMagnitude > 0.01f
+                ? -velocity.normalized
+                : -transform.forward;
+            WakeClassStyle classStyle = wakeProfile != null
+                ? wakeProfile.GetClassStyle(_activeTier)
+                : default;
+            float signedTurn = wakeProfile != null
+                ? Mathf.Clamp(motion.localAccel.x /
+                    Mathf.Max(0.1f, wakeProfile.fullTurnLoad), -1f, 1f)
+                : 0f;
+            float brakingLoad = motion.localVelocity.sqrMagnitude > 0.01f
+                ? Mathf.Max(0f, -Vector3.Dot(
+                    motion.localAccel, motion.localVelocity.normalized))
+                : 0f;
+            float braking = wakeProfile != null
+                ? Mathf.Clamp01(brakingLoad /
+                    Mathf.Max(0.1f, wakeProfile.fullBrakingLoad))
+                : 0f;
+            if (movement == WakeMovementState.Dive && !hardwareEmitting)
+                braking = Mathf.Max(braking, 0.38f);
+            float energy01 = motionState != null
+                ? Mathf.Clamp01(motion.energy01) : 1f;
+            float health01 = motionState != null
+                ? Mathf.Clamp01(motion.health01) : 1f;
+            float damage = wakeProfile != null
+                ? 1f - Smoothstep01(0f,
+                    Mathf.Max(0.01f, wakeProfile.criticalHealthThreshold), health01)
+                : 0f;
+            WakeExpression expression = new WakeExpression
             {
-                RibbonTrail ribbon = ribbons[i];
-                if (ribbon == null) continue;
-                ribbon.SetMotion(speed01, velocity, PodExhaustDirection(i));
-                ribbon.SetJerk(jerkMag);
-                ribbon.SetAfterburner(_afterburnerBlend);
-                ribbon.SetEmitting(ribbonEmission, clear || !ribbonsInRange);
+                signedTurn = signedTurn,
+                braking = braking,
+                launch = _launchPulse,
+                energy = energy01,
+                damage = damage,
+                interference = 0f
+            };
+            int strandBudget = wakeProfile != null
+                ? wakeProfile.StrandBudgetFor(
+                    _activeTier, qualityTier, ribbons != null ? ribbons.Length : 0)
+                : ribbons != null ? ribbons.Length : 0;
+            if (ribbons != null)
+            {
+                for (int i = 0; i < ribbons.Length; i++)
+                {
+                    RibbonTrail ribbon = ribbons[i];
+                    if (ribbon == null) continue;
+                    Vector3 direction = Vector3.Slerp(
+                        PodExhaustDirection(i), wakeDirection,
+                        Mathf.Lerp(0.72f, 0.96f, speed01));
+                    ribbon.SetMotion(speed01, velocity, direction);
+                    ribbon.SetJerk(jerkMag);
+                    ribbon.SetAfterburner(_afterburnerBlend);
+                    ribbon.SetFrameCharacter(classStyle);
+                    float lateralSign = 0f;
+                    if (jetpackRoot != null)
+                    {
+                        float lateral = jetpackRoot.InverseTransformPoint(
+                            ribbon.transform.position).x;
+                        if (Mathf.Abs(lateral) > 0.001f)
+                            lateralSign = Mathf.Sign(lateral);
+                    }
+                    ribbon.SetEmitterSignature(i, ribbons.Length, lateralSign);
+                    ribbon.SetExpression(
+                        expression,
+                        wakeProfile != null ? wakeProfile.interactionRadius : 1.35f,
+                        wakeProfile != null ? wakeProfile.interactionStrength : 0.72f);
+                    ribbon.SetPresentation(
+                        style, quality, frameWidth,
+                        keyCarrier, keyColor, keyPulse);
+                    bool surface = movement == WakeMovementState.Drift &&
+                        motion.driftSurfaceValid && quality.surfaceResponse;
+                    Vector3 surfacePoint = motion.driftSurfacePoint;
+                    Vector3 surfaceNormal = motion.driftSurfaceNormal;
+                    Transform surfaceTransform = motion.driftSurfaceTransform;
+                    bool lowPass = !surface && quality.surfaceResponse &&
+                        motion.nozzleGroundHits != null &&
+                        motion.nozzleGroundProx != null &&
+                        motion.nozzleGroundPoints != null &&
+                        motion.nozzleGroundNormals != null &&
+                        i < motion.nozzleGroundHits.Length &&
+                        i < motion.nozzleGroundProx.Length &&
+                        i < motion.nozzleGroundPoints.Length &&
+                        i < motion.nozzleGroundNormals.Length &&
+                        motion.nozzleGroundHits[i] &&
+                        motion.nozzleGroundProx[i] >= (wakeProfile != null
+                            ? wakeProfile.lowPassSurfaceThreshold : 0.58f);
+                    if (lowPass)
+                    {
+                        surface = true;
+                        surfacePoint = motion.nozzleGroundPoints[i];
+                        surfaceNormal = motion.nozzleGroundNormals[i];
+                        surfaceTransform = null;
+                    }
+                    ribbon.SetSurfaceContact(
+                        surface, surfacePoint, surfaceNormal, surfaceTransform);
+                    bool strandEmitting = _wakeEmitting &&
+                        PhysicalStrandSelected(i, ribbons.Length, strandBudget);
+                    ribbon.SetEmitting(
+                        strandEmitting,
+                        clear || discontinuity ||
+                        qualityTier == WakeQualityTier.Culled);
+                }
             }
 
             if (wingtipVortices == null) return;
-            // Wingtip vortices are OFF. They only ever emitted in Ski posture above
-            // speed01 0.40, and that is exactly the "strings coming out of the wings"
-            // in the playtest report: two trails per pod (Light 4, Medium 4, Heavy 2)
-            // streaming off rails that are supposed to be a solid board under the feet.
-            // Plumbing and the authored RibbonTrail children stay so this is a one-line
-            // revert, matching how VaporRing was retired above.
-            const bool vortexEmission = false;
-            Vector3 wake = -velocity;
-            if (wake.sqrMagnitude < 0.01f) wake = -transform.forward;
-            wake.Normalize();
             for (int i = 0; i < wingtipVortices.Length; i++)
             {
                 RibbonTrail vortex = wingtipVortices[i];
                 if (vortex == null) continue;
-                vortex.SetMotion(speed01, velocity, wake);
+                vortex.SetMotion(speed01, velocity, wakeDirection);
                 vortex.SetRollPhaseOffset(i * 90f);
-                vortex.SetEmitting(vortexEmission, clear);
+                vortex.SetEmitting(false, clear || discontinuity);
             }
         }
 
@@ -1108,6 +1658,16 @@ namespace Tarsiege
         {
             float t = Mathf.Clamp01((x - edge0) / (edge1 - edge0));
             return t * t * (3f - 2f * t);
+        }
+
+        static bool PhysicalStrandSelected(int index, int available, int budget)
+        {
+            if (budget <= 0 || index < 0 || index >= available) return false;
+            if (budget >= available) return true;
+            // The forged Light/Medium order is UL, UR, LL, LR. The first two are a
+            // symmetric real pair; Heavy has only L/R and therefore never fabricates
+            // a center strand. Far keeps UL/L as one genuine emitter origin.
+            return index < budget;
         }
 
         /// <summary>
@@ -1161,11 +1721,17 @@ namespace Tarsiege
             float[] proximity = motion.nozzleGroundProx;
             if (proximity == null || proximity.Length == 0) return;
 
+            bool driftPlane = motion.driftActive && motion.driftSurfaceValid &&
+                motion.driftSurfaceNormal.sqrMagnitude > 0.000001f;
+            bool particlesAllowed = wakeProfile == null ||
+                wakeProfile.GetQuality(_wakeQuality).particles;
+
             if (ribbons != null)
                 for (int i = 0; i < ribbons.Length; i++)
                     if (ribbons[i] != null)
-                        ribbons[i].SetGroundEffect(i < proximity.Length
-                            ? proximity[i] : 0f);
+                        ribbons[i].SetGroundEffect(driftPlane
+                            ? 1f
+                            : i < proximity.Length ? proximity[i] : 0f);
 
             if (groundWashParticles != null)
             {
@@ -1173,26 +1739,72 @@ namespace Tarsiege
                 {
                     ParticleSystem wash = groundWashParticles[i];
                     if (wash == null) continue;
-                    float ground = i < proximity.Length ? proximity[i] : 0f;
-                    bool hit = motion.nozzleGroundHits != null &&
-                        i < motion.nozzleGroundHits.Length &&
-                        motion.nozzleGroundHits[i];
-                    if (hit && motion.nozzleGroundPoints != null &&
-                        motion.nozzleGroundNormals != null)
+                    float ground = driftPlane
+                        ? 1f
+                        : i < proximity.Length ? proximity[i] : 0f;
+                    bool hit = driftPlane ||
+                        (motion.nozzleGroundHits != null &&
+                         i < motion.nozzleGroundHits.Length &&
+                         motion.nozzleGroundHits[i]);
+                    if (hit)
                     {
-                        Vector3 normal = motion.nozzleGroundNormals[i].normalized;
-                        wash.transform.position = motion.nozzleGroundPoints[i] +
-                            normal * 0.025f;
-                        Vector3 up = Mathf.Abs(Vector3.Dot(normal, Vector3.forward)) > 0.95f
-                            ? Vector3.right : Vector3.forward;
-                        wash.transform.rotation = Quaternion.LookRotation(normal, up);
+                        Vector3 normal;
+                        Vector3 point;
+                        if (driftPlane)
+                        {
+                            normal = motion.driftSurfaceNormal.normalized;
+                            Vector3 origin = wash.transform.parent != null
+                                ? wash.transform.parent.position
+                                : wash.transform.position;
+                            point = origin - normal * Vector3.Dot(
+                                origin - motion.driftSurfacePoint, normal);
+                        }
+                        else if (motion.nozzleGroundPoints != null &&
+                                 motion.nozzleGroundNormals != null &&
+                                 i < motion.nozzleGroundPoints.Length &&
+                                 i < motion.nozzleGroundNormals.Length)
+                        {
+                            normal = motion.nozzleGroundNormals[i].normalized;
+                            point = motion.nozzleGroundPoints[i];
+                        }
+                        else
+                        {
+                            normal = Vector3.up;
+                            point = wash.transform.position;
+                        }
+
+                        wash.transform.position = point + normal * 0.025f;
+                        // Roost: a hard carve throws the spray off the outside
+                        // edge like a snowboard cut instead of straight down.
+                        Vector3 sprayNormal = normal;
+                        float washCarve = motion.posture == JetpackPosture.Ski
+                            ? Mathf.Clamp(motion.carve / 40f, -1f, 1f)
+                            : 0f;
+                        if (Mathf.Abs(washCarve) > 0.05f)
+                        {
+                            Vector3 planarTravel = Vector3.ProjectOnPlane(
+                                motion.worldVelocity, normal);
+                            if (planarTravel.sqrMagnitude > 0.25f)
+                                sprayNormal = Quaternion.AngleAxis(
+                                    -washCarve * 48f,
+                                    planarTravel.normalized) * normal;
+                        }
+                        Vector3 up = Mathf.Abs(
+                            Vector3.Dot(sprayNormal, Vector3.forward)) > 0.95f
+                                ? Vector3.right : Vector3.forward;
+                        wash.transform.rotation =
+                            Quaternion.LookRotation(sprayNormal, up);
                     }
 
                     var emission = wash.emission;
-                    emission.rateOverTime = active && hit
-                        ? 72f * ground * ground * Mathf.Lerp(0.55f, 1.25f, motion.speed01)
+                    float roost = motion.posture == JetpackPosture.Ski
+                        ? 1f + Mathf.Abs(Mathf.Clamp(motion.carve / 40f, -1f, 1f)) * 2.2f
+                        : 1f;
+                    emission.rateOverTime = active && hit && particlesAllowed
+                        ? 48f * ground * ground * roost *
+                          Mathf.Lerp(0.55f, 1.15f, motion.speed01)
                         : 0f;
-                    if (active && hit && ground > 0.02f)
+                    if (active && hit && particlesAllowed && ground > 0.02f)
                     {
                         if (!wash.isPlaying) wash.Play(false);
                     }
@@ -1212,13 +1824,72 @@ namespace Tarsiege
                     ? _nozzleGlowPodIndices[i] : -1;
                 if (glow == null || pod < 0 || pod >= proximity.Length) continue;
                 float multiplier = GroundGlowMultiplier(
-                    proximity[pod], carve01, pod);
+                    driftPlane ? 1f : proximity[pod], carve01, pod);
                 multiplier += _afterburnerBlend * 8f;
+                multiplier *= Mathf.Lerp(0.4f, 1f, _energyGaugeLevel);
                 glow.GetPropertyBlock(_propertyBlock);
                 _propertyBlock.SetColor("_BaseColor", _displayAccent);
                 _propertyBlock.SetColor("_EmissionColor", _accentHdr * multiplier);
                 glow.SetPropertyBlock(_propertyBlock);
             }
+        }
+
+        static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
+        static readonly int EmissiveColorId = Shader.PropertyToID("_EmissiveColor");
+        static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+
+        /// <summary>
+        /// The pack IS the energy gauge (for the wearer: it rides the local 1P
+        /// periphery and the death cam): full jet energy holds the authored
+        /// glow, a draining tank dims it, near-empty flickers, and recovering
+        /// past the ignition threshold fires a brief re-light flash. Runs
+        /// unconditionally from LateUpdate — it must not depend on the
+        /// ground-proximity feed, which remote rigs may not populate.
+        /// </summary>
+        void DriveEnergyGauge()
+        {
+            if (motionState == null) return;
+            JetpackMotionState.Snapshot motion = motionState.Current;
+            float gauge = EnergyGauge01(motion.energy01, Time.time);
+            if (motion.energy01 >= 0.35f && _lastEnergy01 < 0.35f)
+                _energyGaugeFlash = 0.45f;
+            _energyGaugeFlash = Mathf.MoveTowards(
+                _energyGaugeFlash, 0f, Time.deltaTime);
+            gauge += Mathf.Clamp01(_energyGaugeFlash / 0.45f) * 0.9f;
+            _lastEnergy01 = motion.energy01;
+
+            _energyGaugeLevel = gauge;
+            if (Mathf.Abs(gauge - _appliedGaugeLevel) < 0.004f) return;
+            _appliedGaugeLevel = gauge;
+
+            if (teamAccents != null)
+                for (int i = 0; i < teamAccents.Length; i++)
+                {
+                    Renderer accent = teamAccents[i];
+                    if (accent == null || !accent.gameObject.activeInHierarchy)
+                        continue;
+                    accent.GetPropertyBlock(_propertyBlock);
+                    _propertyBlock.SetColor(EmissionColorId, _armorEmissive * gauge);
+                    _propertyBlock.SetColor(EmissiveColorId, _armorEmissive * gauge);
+                    accent.SetPropertyBlock(_propertyBlock);
+                }
+        }
+
+        /// <summary>
+        /// Emission scale for the pack's signal channels from jet energy: 1 at
+        /// full, dimming below half, flickering near empty.
+        /// </summary>
+        public static float EnergyGauge01(float energy01, float time)
+        {
+            float level = Mathf.Lerp(0.30f, 1f,
+                Mathf.InverseLerp(0.08f, 0.55f, energy01));
+            if (energy01 < 0.22f)
+            {
+                float strain = 1f - Mathf.InverseLerp(0.02f, 0.22f, energy01);
+                float flicker = Mathf.PerlinNoise(time * 9f, 0.37f);
+                level *= Mathf.Lerp(1f, 0.35f + 0.65f * flicker, strain);
+            }
+            return level;
         }
 
         public static float GroundGlowMultiplier(
@@ -1257,16 +1928,30 @@ namespace Tarsiege
             Team team = _avatar != null ? _avatar.team : Team.Alpha;
             if (!force && team == _appliedTeam) return;
             _appliedTeam = team;
+            // A repaint stomps the accents' emission; make the gauge rewrite it.
+            _appliedGaugeLevel = -1f;
 
             Color paint = artDirection != null
                 ? artDirection.ArmorPrimary(team)
                 : TeamUtil.BodyPaintColor(team);
+            Color secondary = artDirection != null
+                ? artDirection.ArmorSecondary(team)
+                : TeamUtil.BodySecondaryPaintColor(team);
+            Color marking = artDirection != null
+                ? artDirection.ArmorMarking(team)
+                : secondary;
             Color accent = team == Team.Neutral
                 ? TeamUtil.AccentColor(team)
                 : artDirection != null
-                    ? artDirection.TeamAccent(team)
+                    ? artDirection.ArmorEmissive(team)
                     : TeamUtil.AccentColor(team);
             Color displayAccent = AdultJetpackAccent(accent);
+            Color classAccent = _armorTier == "Light"
+                ? new Color(.16f, .78f, 1f, 1f)
+                : _armorTier == "Heavy"
+                    ? new Color(.82f, .24f, 1f, 1f)
+                    : new Color(1f, .58f, .14f, 1f);
+            displayAccent = Color.Lerp(displayAccent, classAccent, .24f);
             _accentHdr = displayAccent * 0.68f;
             _accentHdr.a = 1f;
             _displayAccent = displayAccent;
@@ -1282,9 +1967,6 @@ namespace Tarsiege
             _armorEmissive = ScaleToPeak(_accentHdr, artDirection != null
                 ? artDirection.armorAccentEmissive
                 : ArtDirectionProfile.DefaultArmorAccentEmissive);
-            Color hot = Color.Lerp(displayAccent, new Color(.72f, .78f, .76f), 0.34f);
-            Color smoke = Color.Lerp(displayAccent, new Color(.30f, .34f, .34f), 0.28f);
-
             // Broad wing armor was pinned to the midnight-navy field coating with team paint
             // lerped in at 3.5%, on the principle that identity belongs to the sparse
             // marking/signal channels. That holds for a hero shot and fails for a shooter:
@@ -1296,15 +1978,63 @@ namespace Tarsiege
                 ? artDirection.teamPaintCoverage
                 : 0.60f;
             Color normalizedPaint = NormalizeHdrColor(paint);
-            Color armorNavy = Color.Lerp(
+            Color fieldPaint = Color.Lerp(
                 new Color(.045f, .060f, .105f, 1f), normalizedPaint, coverage);
-            armorNavy.a = 1f;
-            // The marking channel scales with coverage too, staying ahead of the field so
-            // the trim still reads as trim rather than disappearing into the new paint.
-            Color teamMark = Color.Lerp(
-                new Color(.18f, .24f, .34f, 1f), normalizedPaint,
-                Mathf.Clamp01(0.16f + coverage * 0.55f));
-            teamMark.a = 1f;
+            Color classField = _armorTier == "Light"
+                ? new Color(.095f, .125f, .115f, 1f)
+                : _armorTier == "Heavy"
+                    ? new Color(.155f, .065f, .185f, 1f)
+                    : new Color(.175f, .125f, .055f, 1f);
+            fieldPaint = Color.Lerp(fieldPaint, classField, .18f);
+            fieldPaint.a = 1f;
+            // The projected WeaponFamily skins are literal extensions of the
+            // protective armor shell, so they inherit its broad ceramic color rather
+            // than the old midnight-biased jetpack field coating. The restrained
+            // class blend differentiates silhouettes without breaking faction read.
+            Color armorShell = Color.Lerp(normalizedPaint, secondary, .50f);
+            Color armorFamilyPaint = Color.Lerp(armorShell, classField, .08f);
+            if (_armorTier == "Light")
+            {
+                // Match the shipped Kite helmet shell families (Gale pale sage /
+                // Forge graphite-bronze, per the light-original-head-reference-
+                // palette handoff) — the generic jade/umber blend reads a full
+                // saturation step hotter than the approved atlases.
+                armorFamilyPaint = team == Team.Beta
+                    ? new Color(.085f, .065f, .045f, 1f)
+                    : new Color(.105f, .150f, .120f, 1f);
+            }
+            else if (_armorTier == "Medium")
+            {
+                // Match the approved Roamer's dominant plate category exactly.
+                armorFamilyPaint = team == Team.Beta
+                    ? new Color(.40f, .075f, .020f, 1f)
+                    : new Color(.055f, .22f, .10f, 1f);
+            }
+            else if (_armorTier == "Heavy")
+            {
+                // Breaker uses faction-baked shell atlases rather than the generic
+                // palette. These are the broad shell values seen beside the pack.
+                armorFamilyPaint = team == Team.Beta
+                    ? new Color(.67f, .20f, .055f, 1f)
+                    : new Color(.36f, .61f, .30f, 1f);
+            }
+            armorFamilyPaint.a = 1f;
+            // The jet hardware uses the same masked PBR shader contract as its host
+            // armour, but its tileable authored albedo is deliberately UV-agnostic.
+            // Leaving that pale alloy at a white multiplier made the pack read as a
+            // separate chrome prop.  A class-biased substrate keeps the normal,
+            // roughness, wear, dirt, and mask response intact while bringing the
+            // unpainted surface into the value family of the body it mounts to.
+            // Light's substrate follows the Kite faction shells (cool sage for
+            // Gale, warm graphite for Forge) — a single cool steel-blue clashed
+            // against Forge's warm bronze the moment the approved body shipped.
+            Color maskedSubstrate = _armorTier == "Light"
+                ? (team == Team.Beta
+                    ? new Color(.42f, .37f, .31f, 1f)
+                    : new Color(.36f, .40f, .37f, 1f))
+                : _armorTier == "Heavy"
+                    ? new Color(.29f, .24f, .34f, 1f)
+                    : new Color(.36f, .32f, .24f, 1f);
 
             if (teamPaint != null)
             {
@@ -1312,12 +2042,30 @@ namespace Tarsiege
                 {
                     if (renderer == null) continue;
                     renderer.GetPropertyBlock(_propertyBlock);
-                    _propertyBlock.SetColor("_BaseColor", armorNavy);
-                    _propertyBlock.SetColor("_Color", armorNavy);
-                    _propertyBlock.SetColor("_PaintColor", armorNavy);
-                    _propertyBlock.SetColor("_SecondaryPaintColor",
-                        new Color(.028f, .032f, .038f, 1f));
-                    _propertyBlock.SetColor("_MarkingColor", teamMark);
+                    Material material = renderer.sharedMaterial;
+                    bool maskedArmor = material != null &&
+                        material.HasProperty("_PaintColor");
+                    bool armorFamily = material != null &&
+                        material.shader != null &&
+                        material.shader.name == "Tarsiege/WeaponFamily";
+                    Color surfaceColor = maskedArmor ? maskedSubstrate :
+                        armorFamily ? armorFamilyPaint : fieldPaint;
+                    _propertyBlock.SetColor("_BaseColor",
+                        surfaceColor);
+                    _propertyBlock.SetColor("_Color",
+                        surfaceColor);
+                    _propertyBlock.SetColor("_PaintColor", fieldPaint);
+                    _propertyBlock.SetColor("_SecondaryPaintColor", secondary);
+                    _propertyBlock.SetColor("_MarkingColor", marking);
+                    if (maskedArmor && artDirection != null)
+                    {
+                        _propertyBlock.SetFloat("_WearAmount",
+                            artDirection.ArmorWear(team));
+                        _propertyBlock.SetFloat("_DirtAmount",
+                            artDirection.ArmorDirt(team));
+                        _propertyBlock.SetFloat("_PaintRoughness",
+                            artDirection.ArmorPaintRoughness(team));
+                    }
                     renderer.SetPropertyBlock(_propertyBlock);
                 }
             }
@@ -1340,15 +2088,33 @@ namespace Tarsiege
                 }
             }
 
-            TintParticles(smokeParticles, smoke, smokeOpacity, smokeLifetime);
-            TintParticles(heatParticles, hot, 1f, 0f);
-            TintParticles(groundWashParticles, displayAccent, 0.58f, 0f);
+            // Particles describe physical response, not faction identity. All teams and
+            // all armor classes use the same neutral field palette and the same systems.
+            Color particleSmoke = wakeProfile != null
+                ? wakeProfile.particleSmoke : new Color32(0x7B, 0x83, 0x91, 0xFF);
+            Color particleHeat = wakeProfile != null
+                ? wakeProfile.particleHeat : new Color32(0xE8, 0xE2, 0xFF, 0xFF);
+            Color particleWash = wakeProfile != null
+                ? wakeProfile.particleSurfaceWash :
+                new Color32(0xB8, 0xD8, 0xE8, 0xFF);
+            TintParticles(smokeParticles, particleSmoke, smokeOpacity, smokeLifetime);
+            TintParticles(heatParticles, particleHeat, 1f, 0f);
+            TintParticles(groundWashParticles, particleWash, 0.58f, 0f);
+
+            Color wakeColor = wakeProfile != null
+                ? wakeProfile.ColorFor(team, _activeTier)
+                : TeamUtil.AccentColor(team);
+            Color wakeAccent = wakeProfile != null
+                ? wakeProfile.AccentFor(team, _activeTier)
+                : Color.Lerp(wakeColor, Color.white, 0.56f);
             if (ribbons != null)
                 foreach (RibbonTrail ribbon in ribbons)
-                    if (ribbon != null) ribbon.SetTeamColor(displayAccent * 1.35f);
+                    if (ribbon != null)
+                        ribbon.SetWakePalette(wakeColor, wakeAccent);
             if (wingtipVortices != null)
                 foreach (RibbonTrail vortex in wingtipVortices)
-                    if (vortex != null) vortex.SetTeamColor(displayAccent * 1.35f);
+                    if (vortex != null)
+                        vortex.SetWakePalette(wakeColor, wakeAccent);
         }
 
         static void TintParticles(

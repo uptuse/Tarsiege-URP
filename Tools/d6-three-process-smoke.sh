@@ -9,7 +9,7 @@ usage() {
 
 script_dir="$(cd "$(dirname "$0")" && pwd -P)"
 project_root="$(cd "$script_dir/.." && pwd -P)"
-app_path="$project_root/Builds/Mac-D6/Tarsiege.app"
+app_path="$project_root/Builds/Mac-D6/Let Gravity Wait.app"
 out_dir="$project_root/Artifacts/d6-three-process-smoke"
 port="17980"
 seconds="15"

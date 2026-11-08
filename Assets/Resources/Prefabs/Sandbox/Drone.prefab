@@ -200,7 +200,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: b3a1ded4edcef43cb8d5f159ea59c5fa, type: 3}
   m_Name: 
-  m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.SfxSourceTag
+  m_EditorClassIdentifier: Tarsiege.Presentation::Tarsiege.SfxSourceTag
 --- !u!114 &4162620256583977642
 MonoBehaviour:
   m_ObjectHideFlags: 0

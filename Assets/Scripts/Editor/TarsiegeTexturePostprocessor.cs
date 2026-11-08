@@ -122,6 +122,22 @@ namespace Tarsiege.EditorBuild
                 return true;
             }
 
+            // Final-color equirectangular mountain panoramas. Keep the source at 4K and
+            // uncompressed: block compression is conspicuous in the smooth sky and haze.
+            if (lower.Contains("/textures/sky/") && lower.Contains("mountainpanorama"))
+            {
+                importer.textureType = TextureImporterType.Default;
+                importer.sRGBTexture = true;
+                importer.wrapModeU = UnityEngine.TextureWrapMode.Repeat;
+                importer.wrapModeV = UnityEngine.TextureWrapMode.Clamp;
+                importer.filterMode = UnityEngine.FilterMode.Trilinear;
+                importer.mipmapEnabled = true;
+                importer.anisoLevel = 1;
+                importer.maxTextureSize = 4096;
+                importer.textureCompression = TextureImporterCompression.Uncompressed;
+                return true;
+            }
+
             // Sci-Fi Trooper naming: "<base>_n" normal, "<base>_RGBA" packed
             // metal/AO/smoothness (already in HDRP mask-map channel order),
             // "<base>_a" albedo, "<base>_emissive" emissive.

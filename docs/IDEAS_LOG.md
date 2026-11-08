@@ -139,3 +139,16 @@ near approach. Soft push-back + "return to battlefield" timer rather than a hard
   best-lap ghost for the circuit (self-motivating feel tests + free telemetry);
   grind-rail glue lines between rooms; vertical drop shaft with boost rings;
   APV bake so interiors read without a reel light rig.
+
+## 2026-08-18 — Terrain shader has no shading LOD (scribe finding, during mountain-ring discussion)
+- `[ ]` **I-008** — `SceneForge.cs:1288` sets `basemapDistance = 4000f` on the 4096 m terrain
+  ("far hills keep splat texture"), which disables Unity's cheap-basemap shading fallback across
+  effectively the whole map. `TarsiegeTerrainTriplanar.shader` runs its full triplanar + array +
+  parallax-adjacent cost on every terrain pixel regardless of distance — geometric LOD
+  (`heightmapPixelError = 3`) exists, shading-cost LOD does not. Parallax already has its own
+  35–70 m fade for the same reason (comment at `TarsiegeTerrainTriplanar.shader:29` calls this
+  out explicitly). Surfaced while scoping the mountain-ring backdrop (the ring intentionally
+  avoids this by using its own cheap shader, not the terrain shader). Deliberate historically —
+  the plain Unity basemap fallback is visibly blurry/flat, so nobody wanted the pop. Candidate
+  fix is a proper distance-tiered material swap instead of Unity's default fallback. Not costed,
+  not scheduled.

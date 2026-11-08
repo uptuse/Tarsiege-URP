@@ -44,8 +44,12 @@ namespace Tarsiege
         /// by FirstPersonWeaponLighting, not by lifting the entire world into highlight compression.
         /// Every previous constant in this file and in UrpLightUnits was tuned against an
         /// untonemapped image, so they are all suspect until re-measured.
+        ///
+        /// 2026-09-02 lighting pass: -0.07 (HDRP-neutral) -> +0.18. Matching the HDRP
+        /// reference exactly still read as underexposed to the owner in playtest; this is
+        /// a deliberate quarter-stop lift above reference, applied world-wide.
         /// </summary>
-        public const float Bias = -0.07f;
+        public const float Bias = 0.18f;
 
         /// <summary>HDRP EV100 → URP postExposure offset in stops.</summary>
         public static float ToPostExposure(float ev) =>

@@ -62,13 +62,13 @@ namespace Tarsiege
         void OnDied(Health health, DamageInfo info)
         {
             PowerNetwork.RaiseChanged(Team);
-            GameEvents.Notify($"{health.displayName} destroyed");
+            GameEvents.Notify(TeamUtil.DisplayName(Team) + " POWER DOWN — RELAY BLOCKED");
         }
 
         void OnRevived(Health health)
         {
             PowerNetwork.RaiseChanged(Team);
-            GameEvents.Notify($"{health.displayName} back online");
+            GameEvents.Notify(TeamUtil.DisplayName(Team) + " POWER RESTORED — RELAY ONLINE");
         }
     }
 }

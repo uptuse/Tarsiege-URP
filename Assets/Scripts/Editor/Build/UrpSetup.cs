@@ -228,6 +228,7 @@ namespace Tarsiege.EditorBuild
             AddDecals(rendererData);
             AddAtmosphere(rendererData, tier);
             AddNightVision(rendererData);
+            AddHostileHighlight(rendererData);
             if (tier.ssao)
                 AddSsao(rendererData);
             if (tier.name == "Showcase")
@@ -399,6 +400,26 @@ namespace Tarsiege.EditorBuild
 
             var so = new SerializedObject(nvg);
             AssignShader(so, "shader", "Tarsiege/NightVision");
+            so.ApplyModifiedPropertiesWithoutUndo();
+            EditorUtility.SetDirty(rendererData);
+        }
+
+        /// <summary>
+        /// Hostile silhouette rim, every tier: the pass draws only renderers HostileHighlighter
+        /// has tagged and is not enqueued while none are, so it costs nothing in an empty
+        /// world — and a player who drops a quality tier must not lose the ability to see the
+        /// enemy. Look tuning is the feature's serialised defaults.
+        /// </summary>
+        static void AddHostileHighlight(UniversalRendererData rendererData)
+        {
+            var rim = ScriptableObject.CreateInstance<TarsiegeHostileHighlightFeature>();
+            rim.name = "TarsiegeHostileHighlight";
+            rim.hideFlags = HideFlags.HideInHierarchy;
+            AssetDatabase.AddObjectToAsset(rim, rendererData);
+            rendererData.rendererFeatures.Add(rim);
+
+            var so = new SerializedObject(rim);
+            AssignShader(so, "shader", "Tarsiege/HostileRim");
             so.ApplyModifiedPropertiesWithoutUndo();
             EditorUtility.SetDirty(rendererData);
         }

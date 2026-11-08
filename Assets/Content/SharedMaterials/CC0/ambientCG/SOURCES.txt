@@ -1,0 +1,7 @@
+CC0 material sources from ambientCG
+Metal031: https://ambientcg.com/view?id=Metal031
+Metal046B: https://ambientcg.com/view?id=Metal046B
+PaintedMetal007: https://ambientcg.com/view?id=PaintedMetal007
+Rubber004: https://ambientcg.com/view?id=Rubber004
+License: CC0 1.0 (https://ambientcg.com/license)
+Downloaded as 1K JPG sets. Runtime neutral albedo and MAHS masks derived for Tarsiege's triplanar shader.

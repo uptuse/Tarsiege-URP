@@ -1,4 +1,4 @@
-# Pre-ship checklist — Tarsiege community playtest
+# Pre-ship checklist — Let Gravity Wait community playtest
 
 **Purpose: stop shipping a build that passes every gate and cannot be played.**
 
@@ -97,7 +97,7 @@ That is the developer-side mirror of the same hazard.
 | 1.4 | The build actually contains the scene it should | `EditorBuildSettings` lists exactly `Assets/Scenes/TarsiegeSandbox.unity`, enabled | `python3 Tools/content/content_invariants.py` → rule `scene_not_in_build` | **[A]** |
 | 1.5 | Server ELF is a real Linux binary with the expected strip level | Server builds have twice stranded the editor or shipped unstripped | `Tools/release/verify-server-elf.sh`; `Tools/release/check-server-strip.sh` (R2 ratchet, 13 accepted) | **[A]** |
 | 1.6 | The Linux server build has a render pipeline assigned | Known: server builds leave URP unassigned; `PlayerBuilder` restores stripping but **not** URP | **manual** — no gate. Build servers via `PlayerBuilder.Build`, never MCP `manage_build` (§7.2 — strands the editor in Server subtarget behind an unclickable Safe Mode modal). | **[G]** |
-| 1.7 | First-run with no config/prefs works | Devs always have prefs; players never do | **manual** — delete `~/Library/Preferences/unity.*Tarsiege*` (and the Windows registry equivalent) before the clean-machine test | **[G]** |
+| 1.7 | First-run with no config/prefs works | Devs always have prefs; players never do | **manual** — delete `~/Library/Preferences/unity.*Tarsiege*` (the current legacy application identifier, plus the Windows registry equivalent) before the clean-machine test | **[G]** |
 
 > **1.1–1.3 and 1.7 are the least-covered cluster in this document and the cheapest to fix:** one
 > borrowed laptop, one browser download, thirty minutes. For a *community* playtest, a Gatekeeper
@@ -308,7 +308,7 @@ themselves are under NDA and I cannot cite their specific requirements — and n
 repo.** What is safely sayable is the *categories* they are known to cover: controller
 disconnect/reconnect handling, suspend/resume, storage-full and storage-removed behaviour, network
 loss and reconnection, correct platform naming and terminology, age-rating display, and account /
-sign-out transitions. Tarsiege is PC-only and under no obligation here — but several categories map
+sign-out transitions. Let Gravity Wait is PC-only and under no obligation here — but several categories map
 onto §5 and §6 and are worth stealing: **network loss mid-match, reconnect, and a readable refusal**
 are cert-shaped concerns this checklist marks as gaps.
 
@@ -316,7 +316,7 @@ are cert-shaped concerns this checklist marks as gaps.
 documentation that a title must work through before release (store page assets, build depots,
 pricing, review process, launch dates). ⚠ **I am confident this exists and is public; I have not
 verified its current contents or section names and have not cited any specific requirement from
-it.** If Tarsiege ever ships on Steam, read it directly — it is the authoritative source and it
+it.** If Let Gravity Wait ever ships on Steam, read it directly — it is the authoritative source and it
 changes.
 
 **Soak / endurance testing.** Running for hours to surface leaks, drift, counter overflow and

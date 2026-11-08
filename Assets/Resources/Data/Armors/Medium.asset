@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 59b8e48e0fc974723910e887f038e366, type: 3}
   m_Name: Medium
   m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.ArmorDefinition
-  displayName: Medium
+  displayName: "Medium \u2014 Roamer"
   mass: 100
   maxHealth: 150
   capsuleRadius: 0.45

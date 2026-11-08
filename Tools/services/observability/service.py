@@ -111,7 +111,7 @@ def _policy(args: argparse.Namespace) -> RetentionPolicy:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="local-only Tarsiege observability ingest; not a production service")
+        description="local-only Let Gravity Wait observability ingest; not a production service")
     parser.add_argument("--store", required=True)
     parser.add_argument("--max-age-ms", type=int, default=DEFAULT_MAX_AGE_MS)
     parser.add_argument("--max-events", type=int, default=DEFAULT_MAX_EVENTS)

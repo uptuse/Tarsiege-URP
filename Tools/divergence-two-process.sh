@@ -36,7 +36,7 @@ usage() {
 
 script_dir="$(cd "$(dirname "$0")" && pwd -P)"
 project_root="$(cd "$script_dir/.." && pwd -P)"
-app_path="$project_root/Builds/mac/Tarsiege.app"
+app_path="$project_root/Builds/mac/Let Gravity Wait.app"
 out_dir="$project_root/Artifacts/divergence"
 ticks="3600"
 process_timeout=600

@@ -14,7 +14,7 @@ namespace Tarsiege
     /// Data for one base-turret barrel type (AA / Plasma / Mortar / Missile).
     /// Shared yaw/pitch mount behaviour lives in BaseTurret; targeting in TurretBrain.
     /// </summary>
-    [CreateAssetMenu(menuName = "Tarsiege/Turret Barrel Definition")]
+    [CreateAssetMenu(menuName = "Let Gravity Wait/Sentry Barrel Definition")]
     public class TurretBarrelDef : ScriptableObject
     {
         [Header("Identity")]

@@ -12,7 +12,7 @@ namespace Tarsiege
     /// Tuning data for one vehicle type (Shrike, Havoc). Created by AssetForge under
     /// Resources/Data/Vehicles/; loaded by vehicle stations and PrefabForge.
     /// </summary>
-    [CreateAssetMenu(menuName = "Tarsiege/Vehicle Definition")]
+    [CreateAssetMenu(menuName = "Let Gravity Wait/Vehicle Definition")]
     public class VehicleDefinition : ScriptableObject
     {
         public string displayName;

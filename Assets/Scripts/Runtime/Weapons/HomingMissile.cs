@@ -54,6 +54,10 @@ namespace Tarsiege
 
             if (_trail == null) _trail = GetComponentInChildren<TrailRenderer>();
             if (_trail != null) _trail.Clear();
+
+            ProjectileFlightFx flightFx = GetComponent<ProjectileFlightFx>();
+            if (flightFx != null && ctx.HasVisualOrigin)
+                flightFx.BeginAtVisualOrigin(ctx.VisualOrigin);
         }
 
         void Update()

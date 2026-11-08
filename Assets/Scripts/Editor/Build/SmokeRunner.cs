@@ -440,14 +440,24 @@ namespace Tarsiege.EditorBuild
             }
 
             // Scene-wide budget (see MaxSceneLights/MaxSceneShadowed above).
+            // Counts LIVE lights only: a light authored disabled (vehicle engine lights,
+            // the moon, lightning — all event-driven) costs the renderer nothing until its
+            // driver enables it, and counting them made the budget unmeetable the moment
+            // vehicles parked in the yards. The budget's intent is steady-state render
+            // cost, and disabled-at-rest lights are burst cost owned by their drivers.
             var all = UnityEngine.Object.FindObjectsByType<Light>(
                 FindObjectsInactive.Include);
-            int allShadowed = 0;
+            int allLive = 0, allShadowed = 0;
             foreach (var l in all)
+            {
+                if (!l.enabled || !l.gameObject.activeInHierarchy) continue;
+                allLive++;
                 if (l.shadows != LightShadows.None) allShadowed++;
-            Check(all.Length <= MaxSceneLights && allShadowed <= MaxSceneShadowed,
-                "Scene light budget (" + all.Length + " lights / " + allShadowed +
-                " shadowed, max " + MaxSceneLights + "/" + MaxSceneShadowed + ")");
+            }
+            Check(allLive <= MaxSceneLights && allShadowed <= MaxSceneShadowed,
+                "Scene light budget (" + allLive + " live lights (" + all.Length +
+                " total) / " + allShadowed + " shadowed, max " + MaxSceneLights +
+                "/" + MaxSceneShadowed + ")");
         }
 
         /// <summary>

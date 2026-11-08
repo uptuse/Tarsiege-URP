@@ -12,7 +12,7 @@ namespace Tarsiege.EditorBuild
     {
         const string ScenePath = "Assets/Scenes/TarsiegeSandbox.unity";
 
-        [MenuItem("Tarsiege/Pipeline/Apply Quality Upgrades")]
+        [MenuItem("Let Gravity Wait/Pipeline/Apply Quality Upgrades")]
         public static void Run()
         {
             Scene scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);

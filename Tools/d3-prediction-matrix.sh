@@ -27,7 +27,7 @@ usage() {
 
 script_dir="$(cd "$(dirname "$0")" && pwd -P)"
 project_root="$(cd "$script_dir/.." && pwd -P)"
-app_path="$project_root/Builds/Mac/Tarsiege.app"
+app_path="$project_root/Builds/Mac/Let Gravity Wait.app"
 out_dir="$project_root/Artifacts/d-3-prediction-matrix"
 repetitions=3
 debug=false

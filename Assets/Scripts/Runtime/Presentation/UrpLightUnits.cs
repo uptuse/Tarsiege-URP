@@ -25,8 +25,11 @@ namespace Tarsiege
         /// HDRP lux representing full daylight, mapped to URP intensity 1.
         /// CALIBRATED: measured URP daylight at 1.18x HDRP across 7 bookmarks, so the
         /// divisor was raised 100000 -> 118000 to bring the sun down ~15%.
+        /// 2026-09-02 lighting pass: lowered to 95000 (sun 0.85 -> 1.05) — the owner's
+        /// playtest read the whole world as underexposed; terrain midtones were muddy
+        /// even at midday elevation 46.
         /// </summary>
-        public const float SunLux = 118000f;
+        public const float SunLux = 95000f;
 
         /// <summary>
         /// Scales physical candela (see <see cref="Punctual"/>) to URP intensity.
@@ -53,7 +56,7 @@ namespace Tarsiege
         /// black. Night key lights are instead given an absolute floor and the mood is carried by
         /// UrpExposure's postExposure offset. NEEDS ART DIRECTION.
         /// </summary>
-        public const float NightKeyMinimum = 0.06f;
+        public const float NightKeyMinimum = 0.09f;
 
         /// <summary>Directional light: HDRP lux → URP intensity.</summary>
         public static float Directional(float lux) => Mathf.Max(0f, lux / SunLux);

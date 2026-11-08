@@ -27,8 +27,8 @@ RUN apt-get update \
 
 WORKDIR /opt/tarsiege
 COPY --chown=tarsiege:tarsiege server/ ./
-RUN test -x ./TarsiegeServer
+RUN test -x ./LetGravityWaitServer
 
 USER 10001:10001
 EXPOSE 7979/udp
-ENTRYPOINT ["/opt/tarsiege/TarsiegeServer", "-batchmode", "-nographics", "-role", "server", "-listen", "0.0.0.0"]
+ENTRYPOINT ["/opt/tarsiege/LetGravityWaitServer", "-batchmode", "-nographics", "-role", "server", "-listen", "0.0.0.0"]

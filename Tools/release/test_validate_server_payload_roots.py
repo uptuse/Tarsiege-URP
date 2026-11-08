@@ -36,10 +36,10 @@ class ValidateServerPayloadRootsTests(unittest.TestCase):
         unpinned_path.parent.mkdir(parents=True)
         unpinned_path.write_text("UNPINNED_ROOT\n", encoding="utf-8")
 
-        self.output = self.root / "Builds/Linux64/TarsiegeServer"
+        self.output = self.root / "Builds/Linux64/LetGravityWaitServer"
         self.output.parent.mkdir(parents=True)
         self.output.write_bytes(b"ELF")
-        self.managed = self.output.parent / "TarsiegeServer_Data/Managed"
+        self.managed = self.output.parent / "LetGravityWaitServer_Data/Managed"
         self.managed.mkdir(parents=True)
         self.report = self.root / "Builds/Logs/linux-server-buildreport.tsv"
         self.report.parent.mkdir(parents=True)

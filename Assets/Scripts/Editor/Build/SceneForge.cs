@@ -68,6 +68,8 @@ namespace Tarsiege.EditorBuild
             BuildBetaBase();
             BuildComplexC();     // additive Site C; samples terrain, never writes it
             BuildReliquary();    // Fable 5; monumental self-grounding interior landscape
+            BuildCitadelGate();  // carved mountain-base entrance behind the Alpha yard
+            CloseQuartersArenaForge.PlaceInScene(); // Furnace Nine: compact multi-lane CQC arena
             BuildSkiCourse();
             BuildDummies();
             BuildSkiGlueGauntlet(); // inactive feel-test gauntlet; stamps come from ColliderIdentityForge
@@ -519,7 +521,9 @@ namespace Tarsiege.EditorBuild
             lockStatus.team = team;
             // The "you cannot take this yet" sting. Left null by the first pass, which
             // is half of why touching a locked flag felt like touching nothing.
-            lockStatus.shieldDeniedSound = OptionalClip("lock_warn");
+            // Owner call 2026-09-01: no beepy feedback sounds. The "KEY SEALED" HUD
+            // alert carries the message; the lock_warn beep stays unwired.
+            lockStatus.shieldDeniedSound = null;
 
             // The lock made visible (F0029): a team-colored energy shield over the
             // stand while this team's generators keep it powered. Presentation only —
@@ -774,6 +778,21 @@ namespace Tarsiege.EditorBuild
 
         // ============================================================ feature systems
 
+        /// <summary>Base clip + AudioForge _v1.._v3 siblings; missing files skipped.</summary>
+        static AudioClip[] OptionalClipVariants(string clipName)
+        {
+            var list = new System.Collections.Generic.List<AudioClip>();
+            var baseClip = OptionalClip(clipName);
+            if (baseClip != null) list.Add(baseClip);
+            for (int i = 1; i <= 3; i++)
+            {
+                var v = AssetDatabase.LoadAssetAtPath<AudioClip>(
+                    GeneratedAudioDir + clipName + "_v" + i + ".wav");
+                if (v != null) list.Add(v);
+            }
+            return list.ToArray();
+        }
+
         static AudioClip OptionalClip(string clipName)
         {
             var clip = AssetDatabase.LoadAssetAtPath<AudioClip>(GeneratedAudioDir + clipName + ".wav");
@@ -869,6 +888,22 @@ namespace Tarsiege.EditorBuild
                 flow.windLoop = OptionalClip("wind_loop");
             });
 
+            // Local-player body audio: ski slide loop, landing thumps, the audio
+            // hitmarker pair, damage-taken thud. Clips degrade to silent when absent.
+            AddFeature("LocalPlayerSfx", () =>
+            {
+                var body = m.AddComponent<LocalPlayerSfx>();
+                body.skiLoop = OptionalClip("ski_loop");
+                body.landThumps = OptionalClipVariants("land_thump");
+                // Owner call 2026-09-01: the audio hitmarker was cut wholesale —
+                // even scoped to local hits, a tick per landed shot reads as "annoying
+                // pings". The reticle flash is the hit confirm. Clips stay forged;
+                // rewire here if the call is ever reversed.
+                body.hitConfirm = null;
+                body.hitConfirmKill = null;
+                body.damageTaken = OptionalClipVariants("damage_taken");
+            });
+
             AddFeature("GhostRecorder", () =>
             {
                 var ghost = m.AddComponent<GhostRecorder>();
@@ -890,6 +925,7 @@ namespace Tarsiege.EditorBuild
                 var music = m.AddComponent<MusicDirector>();
                 music.menuLoop = OptionalClip("music_menu");
                 music.calmLoop = OptionalClip("music_calm");
+                music.tensionLayer = OptionalClip("music_tension_layer");
                 music.combatLayer = OptionalClip("music_combat_layer");
                 music.stingVictory = OptionalClip("sting_victory");
                 music.stingDefeat = OptionalClip("sting_defeat");
@@ -909,6 +945,7 @@ namespace Tarsiege.EditorBuild
                 flagFx.hornDropped = OptionalClip("horn_flag_dropped");
                 flagFx.hornReturned = OptionalClip("horn_flag_returned");
                 flagFx.hornCaptured = OptionalClip("horn_flag_captured");
+                flagFx.carrierLoop = OptionalClip("flag_carrier_loop");
             });
 
             AddFeature("AccoladeTracker", () => m.AddComponent<AccoladeTracker>());
@@ -928,6 +965,9 @@ namespace Tarsiege.EditorBuild
             AddFeature("SkiTrailController", () => m.AddComponent<SkiTrailController>());
             AddFeature("PhotoMode", () => m.AddComponent<PhotoMode>());
             AddFeature("TeamMarkers", () => m.AddComponent<TeamMarkers>());
+            // Hostile silhouette rim: tags enemy bodies for TarsiegeHostileHighlightFeature
+            // (SetupUrp puts the pass on every tier renderer).
+            AddFeature("HostileHighlighter", () => m.AddComponent<HostileHighlighter>());
 
             // Night: the goggles (N) and the settings-driven glide to midnight. Both drive
             // presentation-only state (a renderer feature and SkyDirector.TimeOfDay01).
@@ -1026,7 +1066,10 @@ namespace Tarsiege.EditorBuild
             fillGo.transform.rotation = Quaternion.Euler(50f, 226.42f, 0f);
             var fill = fillGo.AddComponent<Light>();
             fill.type = LightType.Directional;
-            fill.intensity = UrpLightUnits.Directional(2925f); // neutral, restrained shadow-side wrap
+            // 2026-09-02 lighting pass: 2925 lux (~3% of key, the HDRP ratio) produced a URP
+            // intensity of 0.02 — nothing. Shadow sides crushed to black. ~9% of key reads as
+            // sky bounce under ACES without flattening the sun's modelling.
+            fill.intensity = UrpLightUnits.Directional(8500f);
             fill.useColorTemperature = true;
             fill.colorTemperature = 6500f;
             fill.shadows = LightShadows.None;
@@ -2332,6 +2375,51 @@ namespace Tarsiege.EditorBuild
                                   "follow the camera.");
 
             Forge.Ok("MountainRing (" + ring.transform.childCount + " bands, no colliders)");
+        }
+
+        /// <summary>
+        /// The Obsidian Citadel gate: the carved-in entrance of the future mountain
+        /// base, embedded in the cliff wall NW of the Alpha yard. The prefab is the
+        /// Meshy→clean-retopo build under Content/Stations; this owns WORLD placement
+        /// only. The entrance recess is a facade marker (~3.4 m deep at this scale) —
+        /// the interior arrives with the base it will front. The entrance faces local +Z
+        /// and the placement constants live on <see cref="CitadelCarveForge"/> (single
+        /// source shared with the terrain collar). The back mass buries into the 60°+
+        /// wall and the collar laps the flanks — that burial is the composition, not an
+        /// accident: do not "fix" it by pulling the pivot out.
+        /// </summary>
+        static void BuildCitadelGate()
+        {
+            // P_ObsidianCitadel_Final wraps the Blender clean-retopo trace (15K), NOT the
+            // decimated Meshy blob in P_ObsidianCitadel_FeelTest — the trace is the owner's
+            // base. It is authored at world scale (125 x 75 x 124 m) with the entrance on
+            // local +Z, and its FBX node carries a 270 X axis correction the prefab must
+            // keep: mount the MODEL root, never the raw mesh sub-asset, or it lies on its
+            // back (2026-08-26).
+            const string PrefabPath =
+                "Assets/Content/Stations/ObsidianCitadel/Prefabs/P_ObsidianCitadel_Final.prefab";
+            var root = Group("CitadelGate");
+            // Placement constants live on CitadelCarveForge — the terrain collar and the
+            // building must agree on the site, so there is exactly one source for it.
+            GameObject gate = PlaceAsset(PrefabPath,
+                new Vector3(CitadelCarveForge.SiteX, CitadelCarveForge.SiteY, CitadelCarveForge.SiteZ),
+                CitadelCarveForge.SiteYaw, root.transform, "Citadel Gate");
+            if (gate == null)
+            {
+                Debug.LogWarning("[SceneForge] ObsidianCitadel prefab missing — Citadel Gate " +
+                    "skipped (fresh clone before the station content exists).");
+                return;
+            }
+            gate.transform.localScale = Vector3.one * CitadelCarveForge.SiteScale;
+            CitadelInteriorForge.PlaceInScene(gate, root.transform);
+
+            // Waypoint at the portal mouth (on the yard plain), not the pivot (in rock).
+            var wp = Place("Prefabs/Sandbox/WaypointMarker", OnGround(818f, 848f), 0f,
+                root.transform, "Waypoint Citadel Gate");
+            wp.GetComponent<Waypoint>().label = "Citadel Gate";
+
+            Forge.Ok("Citadel Gate at (784, 213, 794) yaw 122 scale 135 — portal on the yard, " +
+                     "wings and back buried in the wall");
         }
 
         /// <summary>Highest terrain sample over a disc (rings + center) — used to

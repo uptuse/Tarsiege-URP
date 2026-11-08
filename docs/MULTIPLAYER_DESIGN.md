@@ -1,4 +1,4 @@
-# Tarsiege — Multiplayer Technical Contract
+# Let Gravity Wait — Multiplayer Technical Contract
 
 **This is the stable technical contract.** It states invariants that hold regardless of what phase
 the project is in, what is currently installed, or what is currently broken. It contains no

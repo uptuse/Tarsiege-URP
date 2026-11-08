@@ -222,7 +222,9 @@ namespace Tarsiege
                 {
                     Light light = jet.lights[i];
                     if (light == null) continue;
-                    light.enabled = lightLoad > 0.08f;
+                    // Engine lights are authored disabled (ExhaustFxForge) so a parked,
+                    // empty vehicle stays dark and off the scene light budget.
+                    light.enabled = _motor.PilotPresent && lightLoad > 0.08f;
                     light.intensity = jet.lightIntensities[i] *
                                       Mathf.Lerp(0.35f, 1.25f, lightLoad) * flicker;
                 }

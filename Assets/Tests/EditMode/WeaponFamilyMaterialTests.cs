@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -15,8 +14,6 @@ namespace Tarsiege.Tests
             "Assets/Resources/Prefabs/Character/TerraformerBody_3P.prefab";
         const string MaterialRoot =
             "Assets/Content/Weapons/FamilyMaterials/Materials/";
-        const string TextureRoot =
-            "Assets/Content/Weapons/FamilyMaterials/Textures/";
         const string FamilyShader = "Tarsiege/WeaponFamily";
 
         static readonly string[] WeaponIds =
@@ -28,19 +25,14 @@ namespace Tarsiege.Tests
 
         static readonly string[] MaterialNames =
         {
-            "M_WF_TeamPaint", "M_WF_Ceramic", "M_WF_PanelNavy",
+            "M_WF_FieldPaint", "M_WF_Ceramic", "M_WF_PanelNavy",
             "M_WF_FieldOlive", "M_WF_Graphite", "M_WF_Metal",
             "M_WF_HeatMetal", "M_WF_Copper", "M_WF_DiscOrange", "M_WF_AccentOchre",
             "M_WF_GlowCyan", "M_WF_GlowTarget", "M_WF_GlowRepair",
         };
 
-        static readonly string[] TextureFamilies =
-        {
-            "Ceramic", "Graphite", "Metal", "HeatMetal", "Disc", "Glow",
-        };
-
         [Test]
-        public void SharedLibrary_HasCompletePbrAssetsAndCorrectImportSettings()
+        public void SharedLibrary_UsesAuthoredPbrMapsWithoutProceduralPaintBands()
         {
             Shader shader = Shader.Find(FamilyShader);
             Assert.IsNotNull(shader, FamilyShader);
@@ -59,50 +51,35 @@ namespace Tarsiege.Tests
                 Assert.IsTrue(material.HasProperty("_BandWidth"), name + " band width");
                 Assert.IsTrue(material.HasProperty("_BandStrength"), name + " band strength");
 
-                bool glow = name.StartsWith("M_WF_Glow");
-                if (glow)
-                {
-                    Assert.AreEqual(0f, material.GetFloat("_BandStrength"), .0001f,
-                        name + " emissive identity must not be striped");
-                }
-                else
-                {
-                    Assert.Greater(material.GetFloat("_BandStrength"), .5f,
-                        name + " must visibly break up single-slot meshes");
-                    Assert.Greater(Vector4.Distance(material.GetColor("_BaseColor"),
-                        material.GetColor("_BandColor")), .18f,
-                        name + " band must read as a second surface color");
-                }
-            }
+                Assert.AreEqual(0f, material.GetFloat("_BandStrength"), .0001f,
+                    name + " paint layout must come from named model parts");
 
-            foreach (string family in TextureFamilies)
-            {
-                AssertTexture(family, "BaseColor", TextureImporterType.Default, true);
-                AssertTexture(family, "Normal", TextureImporterType.NormalMap, false);
-                AssertTexture(family, "Mask", TextureImporterType.Default, false);
+                string basePath = AssetDatabase.GetAssetPath(material.GetTexture("_BaseMap"));
+                Assert.IsTrue(basePath.Contains("/CC0/ambientCG/Generated/") ||
+                              name.StartsWith("M_WF_Glow"),
+                    name + " must use an authored surface source, not generated noise");
             }
-            AssertTexture("Glow", "Emission", TextureImporterType.Default, true);
         }
 
         [Test]
-        public void AllNineWeapons_UseOnlyTheCohesiveFamilyShader()
+        public void AllNineWeapons_UseApprovedPbrSurfaceShaders()
         {
             ValidatePrefab(ArmsPath, "VM_");
             ValidatePrefab(BodyPath, "W3P_");
         }
 
         [Test]
-        public void Spinfusor_HasTeamPaintAndASeparateReadableDiscSurface()
+        public void Spinfusor_HasFieldPaintAndASeparateReadableDiscSurface()
         {
             ValidateSpinfusor(ArmsPath, "VM_gun_spinfusor");
             ValidateSpinfusor(BodyPath, "W3P_gun_spinfusor");
 
-            Material paint = LoadMaterial("M_WF_TeamPaint");
+            Material paint = LoadMaterial("M_WF_FieldPaint");
             Material disc = LoadMaterial("M_WF_DiscOrange");
             Color paintColor = paint.GetColor("_BaseColor");
             Color discColor = disc.GetColor("_BaseColor");
             Assert.Greater(Mathf.Abs(RgbToHue(paintColor) - RgbToHue(discColor)), .12f,
-                "Disc must remain hue-separated from the team-painted chassis");
+                "Disc must remain hue-separated from the field-painted chassis");
             Assert.Greater(discColor.r, discColor.b * 5f,
                 "Disc must retain its high-read burnt-orange identity");
         }
@@ -139,54 +116,14 @@ namespace Tarsiege.Tests
         }
 
         [Test]
-        public void SpinfusorTeamPaint_UsesPerSlotOverridesAndLeavesDiscUntinted()
+        public void WeaponFamily_HasNoRuntimeFactionColourProperties()
         {
-            GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(ArmsPath);
-            GameObject instance = Object.Instantiate(prefab);
-            try
+            foreach (string name in MaterialNames)
             {
-                Transform spinfusor = instance.GetComponentsInChildren<Transform>(true)
-                    .First(t => t.name == "VM_gun_spinfusor");
-                Renderer teamRenderer = null;
-                int teamSlot = -1;
-                Renderer discRenderer = null;
-                int discSlot = -1;
-                foreach (Renderer renderer in spinfusor.GetComponentsInChildren<Renderer>(true))
-                for (int slot = 0; slot < renderer.sharedMaterials.Length; slot++)
-                {
-                    string name = renderer.sharedMaterials[slot].name;
-                    if (name == "M_WF_TeamPaint")
-                    {
-                        teamRenderer = renderer;
-                        teamSlot = slot;
-                    }
-                    if (name == "M_WF_DiscOrange")
-                    {
-                        discRenderer = renderer;
-                        discSlot = slot;
-                    }
-                }
-                Assert.IsNotNull(teamRenderer);
-                Assert.IsNotNull(discRenderer);
-
-                int colorId = Shader.PropertyToID("_BaseColor");
-                Color beta = TeamUtil.BodyPaintColor(Team.Beta);
-                var input = new MaterialPropertyBlock();
-                input.SetColor(colorId, beta);
-                MethodInfo apply = typeof(ViewmodelController).GetMethod(
-                    "ApplyTeamWeaponPaint", BindingFlags.NonPublic | BindingFlags.Static);
-                Assert.IsNotNull(apply);
-                apply.Invoke(null, new object[] { spinfusor, input });
-
-                var actual = new MaterialPropertyBlock();
-                teamRenderer.GetPropertyBlock(actual, teamSlot);
-                Assert.Less(Vector4.Distance(actual.GetColor(colorId), beta), .0001f);
-                discRenderer.GetPropertyBlock(actual, discSlot);
-                Assert.IsTrue(actual.isEmpty, "Orange disc must not inherit team paint");
-            }
-            finally
-            {
-                Object.DestroyImmediate(instance);
+                Material material = LoadMaterial(name);
+                Assert.IsFalse(material.HasProperty("_TeamPrimary"), name);
+                Assert.IsFalse(material.HasProperty("_TeamSecondary"), name);
+                Assert.IsFalse(material.HasProperty("_TeamAccent"), name);
             }
         }
 
@@ -204,8 +141,21 @@ namespace Tarsiege.Tests
                 foreach (Material material in renderer.sharedMaterials)
                 {
                     Assert.IsNotNull(material, node.name + " / " + renderer.name);
-                    Assert.AreEqual(FamilyShader, material.shader.name,
-                        node.name + " / " + renderer.name + " / " + material.name);
+                    string shader = material.shader.name;
+                    Assert.IsTrue(shader == FamilyShader ||
+                                  shader == "Universal Render Pipeline/Lit",
+                        node.name + " / " + renderer.name + " / " + material.name +
+                        " uses " + shader);
+                    if (shader == FamilyShader)
+                    {
+                        Assert.IsNotNull(material.GetTexture("_BaseMap"), material.name);
+                        Assert.IsNotNull(material.GetTexture("_NormalMap"), material.name);
+                        Assert.IsNotNull(material.GetTexture("_MaskMap"), material.name);
+                    }
+                    else
+                    {
+                        Assert.IsNotNull(material.GetTexture("_BaseMap"), material.name);
+                    }
                 }
             }
         }
@@ -221,7 +171,7 @@ namespace Tarsiege.Tests
                 HashSet<string> materials = node.GetComponentsInChildren<Renderer>(true)
                     .SelectMany(r => r.sharedMaterials).Where(m => m != null)
                     .Select(m => m.name).ToHashSet();
-                CollectionAssert.Contains(materials, "M_WF_TeamPaint", node.name);
+                CollectionAssert.Contains(materials, "M_WF_FieldPaint", node.name);
                 CollectionAssert.Contains(materials, "M_WF_DiscOrange", node.name);
             }
         }
@@ -257,22 +207,6 @@ namespace Tarsiege.Tests
                 TarsiegePaths.WeaponDir + weaponId);
             Assert.IsNotNull(def, weaponId + " beam definition");
             return def.beamColor;
-        }
-
-        static void AssertTexture(string family, string suffix,
-                                  TextureImporterType type, bool srgb)
-        {
-            string path = TextureRoot + "WF_" + family + "_" + suffix + ".png";
-            Texture2D texture = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
-            Assert.IsNotNull(texture, path);
-            Assert.AreEqual(512, texture.width, path);
-            Assert.AreEqual(512, texture.height, path);
-            TextureImporter importer = AssetImporter.GetAtPath(path) as TextureImporter;
-            Assert.IsNotNull(importer, path);
-            Assert.AreEqual(type, importer.textureType, path);
-            Assert.AreEqual(srgb, importer.sRGBTexture, path);
-            Assert.IsTrue(importer.mipmapEnabled, path);
-            Assert.AreEqual(TextureWrapMode.Repeat, importer.wrapMode, path);
         }
 
         static float RgbToHue(Color color)

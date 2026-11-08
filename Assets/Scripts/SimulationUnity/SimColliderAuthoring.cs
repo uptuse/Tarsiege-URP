@@ -7,7 +7,7 @@ namespace Tarsiege.SimulationUnity
 {
     [DisallowMultipleComponent]
     [RequireComponent(typeof(Collider))]
-    [AddComponentMenu("Tarsiege/Simulation/Stable Collider")]
+    [AddComponentMenu("Let Gravity Wait/Simulation/Stable Collider")]
     public sealed class SimColliderAuthoring : MonoBehaviour
     {
         [SerializeField] uint stableColliderId;

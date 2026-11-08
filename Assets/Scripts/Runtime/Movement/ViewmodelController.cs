@@ -29,7 +29,6 @@ namespace Tarsiege
         public string CurrentViewmodelId { get; private set; } = "";
 
         static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
-        const string TeamWeaponMaterial = "M_WF_TeamPaint";
 
         // Fallback mapping used when WeaponDefinition.viewmodelId is empty.
         static readonly Dictionary<string, string> DefaultViewmodels =
@@ -56,7 +55,6 @@ namespace Tarsiege
         WeaponPresentation _activeFirstPerson;
         WeaponPresentation _activeThirdPerson;
         bool _subscribed;
-        Team _lastWeaponPaintTeam = (Team)(-1);
 
         void Awake() => _weapons = GetComponent<WeaponController>();
 
@@ -83,7 +81,6 @@ namespace Tarsiege
         {
             BindLeftHandTarget(viewmodelSocket, _activeFirstPerson);
             BindLeftHandTarget(weaponSocket3P, _activeThirdPerson);
-            RefreshTeamWeaponPaint(false);
         }
 
         void Subscribe()
@@ -193,41 +190,6 @@ namespace Tarsiege
 
             if (id == "weapon_generic" && def != null)
                 TintGeneric(def);
-            RefreshTeamWeaponPaint(true);
-        }
-
-        /// <summary>
-        /// The Spinfusor is faction equipment, but its disc remains common ammunition.
-        /// Only slots using M_WF_TeamPaint receive the armor palette through a
-        /// per-material-index property block; graphite, steel, glow and the orange disc
-        /// are deliberately untouched.
-        /// </summary>
-        void RefreshTeamWeaponPaint(bool force)
-        {
-            if (CurrentViewmodelId != "gun_spinfusor") return;
-            PlayerAvatar avatar = GetComponent<PlayerAvatar>();
-            Team team = avatar != null ? avatar.team : Team.Alpha;
-            if (!force && team == _lastWeaponPaintTeam) return;
-            _lastWeaponPaintTeam = team;
-
-            var block = new MaterialPropertyBlock();
-            block.SetColor(BaseColorId, TeamUtil.BodyPaintColor(team));
-            ApplyTeamWeaponPaint(viewmodelSocket != null
-                ? viewmodelSocket.Find("VM_gun_spinfusor") : null, block);
-            ApplyTeamWeaponPaint(weaponSocket3P != null
-                ? weaponSocket3P.Find("W3P_gun_spinfusor") : null, block);
-        }
-
-        static void ApplyTeamWeaponPaint(Transform weapon, MaterialPropertyBlock block)
-        {
-            if (weapon == null) return;
-            foreach (Renderer renderer in weapon.GetComponentsInChildren<Renderer>(true))
-            {
-                Material[] materials = renderer.sharedMaterials;
-                for (int i = 0; i < materials.Length; i++)
-                    if (materials[i] != null && materials[i].name.StartsWith(TeamWeaponMaterial, System.StringComparison.Ordinal))
-                        renderer.SetPropertyBlock(block, i);
-            }
         }
 
         void OnFired(WeaponDefinition def)

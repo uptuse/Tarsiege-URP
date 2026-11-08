@@ -42,7 +42,7 @@ namespace Tarsiege.EditorBuild
 
         static bool _running;
 
-        [MenuItem("Tarsiege/Weapons/Export Project Gun Web Viewer")]
+        [MenuItem("Let Gravity Wait/Weapons/Export Project Gun Web Viewer")]
         internal static async void RunFromMenu()
         {
             if (_running)

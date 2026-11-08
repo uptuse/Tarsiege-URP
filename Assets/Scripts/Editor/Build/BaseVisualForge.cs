@@ -85,7 +85,7 @@ namespace Tarsiege.EditorBuild
                 art = "Turrets/TurretRocket", fit = Fit.Length },
         };
 
-        [MenuItem("Tarsiege/Structures/Forge Base Visuals")]
+        [MenuItem("Let Gravity Wait/Structures/Forge Station Visuals")]
         internal static void RunFromMenu()
         {
             Run();

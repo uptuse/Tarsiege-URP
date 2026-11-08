@@ -76,7 +76,8 @@ namespace Tarsiege
                 {
                     _warnedMissingAssets = true;
                     Debug.LogWarning("[BESViewmodelWatcher] Canonical visual missing at Resources/" +
-                                     CanonicalPrefab + " — run Tarsiege/Forge Photoreal Spinfusors.");
+                                     CanonicalPrefab +
+                                     " — run Let Gravity Wait/Weapons/Forge Disc Launchers.");
                 }
                 return null;
             }

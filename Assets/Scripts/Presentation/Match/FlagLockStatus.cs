@@ -25,7 +25,7 @@ namespace Tarsiege
     [RequireComponent(typeof(Waypoint))]
     public class FlagLockStatus : MonoBehaviour
     {
-        const string LockedSuffix = " [LOCKED]";
+        const string LockedSuffix = " [SEALED]";
         /// <summary>Seconds between shield-denied toasts (the poll fires every frame).</summary>
         const float DeniedFeedbackCooldown = 3f;
 
@@ -98,8 +98,8 @@ namespace Tarsiege
             _nextDeniedFeedback = Time.time + DeniedFeedbackCooldown;
             DeniedFeedbackCount++;
             UIRouter.Instance?.Hud?.ShowAlert(
-                "FLAG SHIELDED — DESTROY THE " + team.ToString().ToUpperInvariant() +
-                " GENERATORS", 2.5f, Styles.Warn);
+                "KEY SEALED — CUT " + TeamUtil.DisplayName(team).ToUpperInvariant() +
+                " POWER", 2.5f, Styles.Warn);
             if (shieldDeniedSound != null && _flag != null)
                 AudioSource.PlayClipAtPoint(shieldDeniedSound, _flag.transform.position);
         }

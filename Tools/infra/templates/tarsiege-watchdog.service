@@ -1,5 +1,5 @@
 [Unit]
-Description=Tarsiege liveness check (writes the file nginx serves at /health)
+Description=Let Gravity Wait liveness check (writes the file nginx serves at /health)
 After=network-online.target
 Wants=network-online.target
 

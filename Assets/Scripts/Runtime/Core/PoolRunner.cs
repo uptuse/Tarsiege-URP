@@ -30,7 +30,13 @@ namespace Tarsiege
                 if (_instance == null)
                 {
                     var go = new GameObject("~PoolRunner");
-                    DontDestroyOnLoad(go);
+                    // DontDestroyOnLoad throws outside play mode; editor capture
+                    // harnesses drive the FX path too, and their runner should be
+                    // an ordinary transient object instead of a crash.
+                    if (Application.isPlaying)
+                        DontDestroyOnLoad(go);
+                    else
+                        go.hideFlags = HideFlags.HideAndDontSave;
                     _instance = go.AddComponent<PoolRunner>();
                 }
                 return _instance;

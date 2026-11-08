@@ -62,6 +62,7 @@ namespace Tarsiege.Tests
                 var ribbon = root.AddComponent<RibbonTrail>();
                 ribbon.Configure(
                     envelopeFilter, envelopeRenderer, coreFilter, coreRenderer);
+                ribbon.ConfigureMainExhaust();
                 // Displacement off: this test pins the raw spine->mesh pipeline
                 // (registration, subdivision, colors); turbulence has its own test.
                 SetFloat(ribbon, "turbulenceAmplitude", 0f);
@@ -131,7 +132,7 @@ namespace Tarsiege.Tests
                 Assert.That(ColorDistance(lowSpeed[0], lowSpeed[lowSpeed.Length - 2]),
                     Is.LessThan(0.001f));
                 ribbon.SetMotion(1f, Vector3.zero);
-                Invoke(ribbon, "BuildMeshes", 2.25f);
+                Invoke(ribbon, "BuildMeshes", 4.25f);
                 Color[] highSpeed = ribbon.EnvelopeMesh.colors;
                 Assert.That(ColorDistance(highSpeed[0], highSpeed[1]), Is.GreaterThan(0.01f));
                 Assert.That(ColorDistance(
@@ -168,6 +169,7 @@ namespace Tarsiege.Tests
                 var ribbon = root.AddComponent<RibbonTrail>();
                 ribbon.Configure(
                     envelopeFilter, envelopeRenderer, coreFilter, coreRenderer);
+                ribbon.ConfigureMainExhaust();
 
                 Vector3 inheritedVelocity = new Vector3(2f, -3f, 5f);
                 Vector3 flatRearward = new Vector3(-0.6f, 0f, -0.8f);
@@ -185,12 +187,44 @@ namespace Tarsiege.Tests
                     Is.EqualTo(0f).Within(0.001f));
                 Assert.That(nozzleRelativeVelocity.y, Is.EqualTo(0f).Within(0.0001f));
                 Assert.That(ribbon.Buoyancy, Is.EqualTo(0f).Within(0.0001f));
-                Assert.That(ribbon.EnvelopeWidth, Is.EqualTo(0.51f).Within(0.0001f));
-                Assert.That(ribbon.CoreWidth, Is.EqualTo(0.0825f).Within(0.0001f));
+                Assert.That(ribbon.Lifetime, Is.EqualTo(4.8f).Within(0.0001f));
+                Assert.That(ribbon.EnvelopeWidth, Is.EqualTo(1.15f).Within(0.0001f));
+                Assert.That(ribbon.CoreWidth, Is.EqualTo(0.18f).Within(0.0001f));
             }
             finally
             {
                 Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void MainWakePairsUseOpposedHelixPhasesForFourFourTwoRigs()
+        {
+            var expected = new[]
+            {
+                ("RibbonTrail_UL", 0f),
+                ("RibbonTrail_UR", 180f),
+                ("RibbonTrail_LL", 90f),
+                ("RibbonTrail_LR", 270f),
+                ("RibbonTrail_L", 0f),
+                ("RibbonTrail_R", 180f),
+            };
+            foreach (var row in expected)
+            {
+                var root = new GameObject(row.Item1);
+                try
+                {
+                    var ribbon = root.AddComponent<RibbonTrail>();
+                    ribbon.ConfigureMainExhaust();
+                    Assert.That(ribbon.BraidPhaseDegrees,
+                        Is.EqualTo(row.Item2).Within(0.001f), row.Item1);
+                    Assert.That(ribbon.Lifetime, Is.GreaterThanOrEqualTo(4.5f),
+                        row.Item1 + " must retain the approved long Wake.");
+                }
+                finally
+                {
+                    Object.DestroyImmediate(root);
+                }
             }
         }
 
@@ -270,6 +304,7 @@ namespace Tarsiege.Tests
                 var ribbon = root.AddComponent<RibbonTrail>();
                 ribbon.Configure(
                     envelopeFilter, envelopeRenderer, coreFilter, coreRenderer, 7u);
+                ribbon.ConfigureMainExhaust();
 
                 Invoke(ribbon, "EnsureMeshes");
                 ribbon.SetMotion(0f, Vector3.zero, Vector3.forward);
@@ -352,4 +387,3 @@ namespace Tarsiege.Tests
         }
     }
 }
-

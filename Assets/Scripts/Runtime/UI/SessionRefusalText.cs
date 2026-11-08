@@ -86,14 +86,14 @@ namespace Tarsiege
 
             // LateJoinAdmission -> the acknowledgement deadline ran out.
             ["late_join_not_ready"] = new Refusal(
-                "The server is busy admitting players.",
+                "The server is busy admitting Riders.",
                 "It ran out of time getting you into the match — nothing is wrong with your "
                 + "copy. Wait a few seconds and press JOIN again.",
                 "late_join_not_ready", true),
 
             // ServerOverrunTerminalPolicy -> the ladder is refusing admissions.
             ["server_overrun_refused_admission"] = new Refusal(
-                "The server is overloaded and isn't taking new players right now.",
+                "The server is overloaded and isn't taking new Riders right now.",
                 "Nothing is wrong with your copy. Wait a minute and press JOIN again — it "
                 + "reopens by itself once the server catches up.",
                 "server_overrun_refused_admission", true),

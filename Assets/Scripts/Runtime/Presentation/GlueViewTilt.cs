@@ -30,6 +30,13 @@ namespace Tarsiege
         /// </summary>
         public const float DampRate = 10f;
 
+        /// <summary>
+        /// Maximum first-person departure from the ordinary world-stable frame. The
+        /// surface still reads, but a wall cannot rotate the display ninety degrees and
+        /// a ceiling can never invert it. Combat aim remains the dominant visual frame.
+        /// </summary>
+        public const float MaxTiltDegrees = 25f;
+
         /// <summary>Below this the tilt is identity, exactly. Degrees.</summary>
         public const float SnapDegrees = 0.05f;
 
@@ -39,15 +46,22 @@ namespace Tarsiege
         /// </summary>
         public static Quaternion Advance(Quaternion current, Vector3 localUp)
         {
-            Quaternion target = localUp.sqrMagnitude > 0.0001f
-                ? Quaternion.FromToRotation(Vector3.up, localUp.normalized)
-                : Quaternion.identity;
+            Quaternion target = TargetFor(localUp);
 
             Quaternion next = Quaternion.Slerp(
                 current, target, MathsUtil.ExpDamp(DampRate, Time.deltaTime));
             return Quaternion.Angle(next, Quaternion.identity) < SnapDegrees
                 ? Quaternion.identity
                 : next;
+        }
+
+        /// <summary>Pure target calculation, split out so the comfort bound is testable.</summary>
+        public static Quaternion TargetFor(Vector3 localUp)
+        {
+            if (localUp.sqrMagnitude <= 0.0001f) return Quaternion.identity;
+            Quaternion physical = Quaternion.FromToRotation(Vector3.up, localUp.normalized);
+            return Quaternion.RotateTowards(
+                Quaternion.identity, physical, MaxTiltDegrees);
         }
     }
 }

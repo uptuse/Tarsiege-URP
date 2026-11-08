@@ -109,16 +109,16 @@ namespace Tarsiege.EditorBuild
             // unfocused, so a play-mode capture returns frame 2). An earlier pass "raised
             // nits 3x" off such a measurement, changed nothing measurable, and shipped
             // wall trims that clipped harder than before.
-            CreateEmissive("M_Emissive_Alpha", new Color(0.0f, 0.85f, 1.0f), 5000f, 1.0f);
-            CreateEmissive("M_Emissive_Beta", new Color(1.0f, 0.62f, 0.08f), 5000f, 1.0f);
+            CreateEmissive("M_Emissive_Alpha", new Color(0.145f, 0.851f, 0.510f), 5000f, 1.0f);
+            CreateEmissive("M_Emissive_Beta", new Color(1.0f, 0.420f, 0.173f), 5000f, 1.0f);
             // Dim "powered display" panels (station screens).
-            CreateEmissive("M_Screen_Alpha", new Color(0.0f, 0.85f, 1.0f), 3500f, 1.0f);
-            CreateEmissive("M_Screen_Beta", new Color(1.0f, 0.62f, 0.08f), 3500f, 1.0f);
+            CreateEmissive("M_Screen_Alpha", new Color(0.145f, 0.851f, 0.510f), 3500f, 1.0f);
+            CreateEmissive("M_Screen_Beta", new Color(1.0f, 0.420f, 0.173f), 3500f, 1.0f);
             // Wall-top / door-frame light strips: restrained navigation accents, not light sources. These are
             // the Wall_*_Trim strips that ring the bases — the ones that read as a row of
             // evenly spaced white orbs across the horizon when they clip.
-            CreateEmissive("M_Trim_Alpha", new Color(0.0f, 0.85f, 1.0f), 4000f, 1.0f);
-            CreateEmissive("M_Trim_Beta", new Color(1.0f, 0.62f, 0.08f), 4000f, 1.0f);
+            CreateEmissive("M_Trim_Alpha", new Color(0.145f, 0.851f, 0.510f), 4000f, 1.0f);
+            CreateEmissive("M_Trim_Beta", new Color(1.0f, 0.420f, 0.173f), 4000f, 1.0f);
             // Interior liners (ArchitectureForge): lighter dielectric plate so rooms
             // lit by the 8-light budget don't read as caves.
             CreateLit("M_Interior_Alpha", MetalTexDir + "metal_plate/metal_plate",
@@ -129,8 +129,8 @@ namespace Tarsiege.EditorBuild
                       0.25f, 0.4f, uvScale: 1.2f);
             // Interior light strips: 2200 nits (vs 5k exterior) — indoor-bright
             // under auto exposure without blowing out the interior EV range.
-            CreateEmissive("M_TrimInterior_Alpha", new Color(0.55f, 0.9f, 1.0f), 2200f, 1.0f);
-            CreateEmissive("M_TrimInterior_Beta", new Color(1.0f, 0.78f, 0.45f), 2200f, 1.0f);
+            CreateEmissive("M_TrimInterior_Alpha", new Color(0.145f, 0.851f, 0.510f), 2200f, 1.0f);
+            CreateEmissive("M_TrimInterior_Beta", new Color(1.0f, 0.420f, 0.173f), 2200f, 1.0f);
             // Projectiles keep exposureWeight 0 ON PURPOSE, unlike the panels above: a
             // bolt has to read identically whether it crosses bright sky or a shadowed
             // interior, and exposure-independence is what guarantees that. Weight 1 was
@@ -658,8 +658,13 @@ namespace Tarsiege.EditorBuild
         /// implies rather than by taste: the warp's steepest term is amplitude * 0.0173 rad/m,
         /// so 10 m stretches the texture by at most ~17% — about a quarter of a mip, which is
         /// why the sampling derivatives deliberately ignore it.
+        ///
+        /// 17 m (2026-09-01): 10 m broke tiling only at range — locally it is near a pure
+        /// translation, and the 26 m base-cover lattice stayed legible from a hover over the
+        /// valley basin (measured as a 0.35-correlation autocorr peak at one tile). 17 m is
+        /// ~29% peak stretch, still under half a mip; past ~18 m the stretch starts to read.
         /// </summary>
-        const float TerrainTileWarpMetres = 10f;
+        const float TerrainTileWarpMetres = 17f;
 
         /// <summary>
         /// How hard the baked macro-variation field modulates terrain albedo. It rides in the
@@ -775,25 +780,27 @@ namespace Tarsiege.EditorBuild
         }
 
         /// <summary>
-        /// The five surface buckets BaseComplexForge assembles Site C from. One
+        /// The six surface buckets BaseComplexForge assembles Site C from. One
         /// material per bucket, not per room: a generated interior reads as generated
         /// the moment its surfaces stop being classifiable.
         ///
         /// The value split is deliberate and is the whole look: LIGHT panels outside
         /// (hull, uvScale 0.30 so one texture field spans ~3 m of a 200 m facade),
         /// DARK grid inside (uvScale 0.9, near-black so the emissive strips have
-        /// something to read against), a mid-grey ride FLOOR that also skins every ski
-        /// ribbon, a brighter machined TRIM for the thick portal reveals and parapets,
-        /// and one emissive.
+        /// something to read against), a WARM dim ride FLOOR (500 nits amber) that
+        /// also skins every ski ribbon, a bright cool CEILING (1600 nits) that
+        /// simulates overhead light, a brighter machined TRIM for the thick portal
+        /// reveals and parapets, and one emissive glow strip.
         ///
-        /// The glow strip carries the interior. Its nits are set through
-        /// <c>UrpMaterialCompat.SetEmissive</c>, the one door that converts nits to
-        /// URP's linear _EmissionColor — a raw SetColor on _EmissionColor writes an
-        /// LDR value the shader then treats as HDR and the strip renders black (the
-        /// exact bug CreateFlagShield documents). 2600 nits sits between the 2200-nit
-        /// interior trim and the 4000-nit exterior trim: brighter than a corridor
-        /// strip because these light whole rooms, still below the clip point at the
-        /// profile's fixed EV.
+        /// The floor/wall/ceiling emissive gradient (500 / 900 / 1600 nits, warm →
+        /// cool) is the depth cue: without APV or punctual lights, this temperature
+        /// and value split is all the interior has. The glow strips (5200 nits cyan)
+        /// remain the brightest accent.
+        ///
+        /// All emissive nits are set through <c>UrpMaterialCompat.SetEmissive</c>,
+        /// the one door that converts nits to URP's linear _EmissionColor — a raw
+        /// SetColor on _EmissionColor writes an LDR value the shader then treats as
+        /// HDR and the strip renders black (the exact bug CreateFlagShield documents).
         /// </summary>
         static void CreateComplexSurfaces()
         {
@@ -834,28 +841,53 @@ namespace Tarsiege.EditorBuild
                       metallic: 0.70f, smoothness: 0.55f, uvScale: 1.4f);
 
             // Interior self-illumination: with ZERO punctual lights (scene budget)
-            // and no APV coverage yet, unlit interiors rendered near-black in the
-            // first tour reel. A faint cool emissive floor on the interior walls
-            // and floor keeps every room readable — Broadside's interiors are
-            // dark but never black.
+            // and no APV coverage yet, emissive wash is the ONLY depth cue. The
+            // old values (walls 1300, floor 950, same cool-grey hue) read as one
+            // flat shade with no spatial orientation — the owner literally could
+            // not test ski-glue routes because the interior was all gray.
+            //
+            // Fix: a three-tier value + temperature gradient, floor → wall → ceiling.
+            //   Floor   500 nits, WARM amber  — darkest, grounds the room
+            //   Walls   900 nits, COOL blue   — medium, the "room" itself
+            //   Ceiling 1600 nits, COOL white — brightest, simulates overhead light
+            //
+            // The 3.2:1 ceiling-to-floor luminance ratio plus the warm→cool shift
+            // gives immediate depth without any punctual lights or APV. The glow
+            // strips (5200 nits cyan) remain the brightest accent.
             var interiorMat = AssetDatabase.LoadAssetAtPath<Material>(
                 MatDir + "M_ComplexInterior.mat");
             if (interiorMat != null)
             {
                 SafeSetFloat(interiorMat, "_UseEmissiveIntensity", 1f);
-                SafeSetFloat(interiorMat, "_EmissiveIntensity", 1300f);
-                // Parvum-style: the walls themselves carry the room light.
+                SafeSetFloat(interiorMat, "_EmissiveIntensity", 900f);
                 UrpMaterialCompat.SetEmissive(interiorMat,
-                    new Color(0.5f, 0.58f, 0.7f), 1300f);
+                    new Color(0.48f, 0.55f, 0.68f), 900f);
             }
             var floorMat = AssetDatabase.LoadAssetAtPath<Material>(
                 MatDir + "M_ComplexFloor.mat");
             if (floorMat != null)
             {
                 SafeSetFloat(floorMat, "_UseEmissiveIntensity", 1f);
-                SafeSetFloat(floorMat, "_EmissiveIntensity", 950f);
+                SafeSetFloat(floorMat, "_EmissiveIntensity", 500f);
                 UrpMaterialCompat.SetEmissive(floorMat,
-                    new Color(0.48f, 0.53f, 0.6f), 950f);
+                    new Color(0.62f, 0.50f, 0.36f), 500f);
+            }
+
+            // Ceiling: separated from the floor bucket so overhead planes read as
+            // the brightest surface — the architectural "sky". Same metal_plate
+            // family as interior walls, lighter base so it picks up more of the
+            // glow-strip bounce once APV lands.
+            CreateLit("M_ComplexCeiling", PlateTex,
+                      new Color(0.44f, 0.46f, 0.50f), new Color(0.34f, 0.35f, 0.38f),
+                      metallic: 0.25f, smoothness: 0.36f, uvScale: 0.75f);
+            var ceilingMat = AssetDatabase.LoadAssetAtPath<Material>(
+                MatDir + "M_ComplexCeiling.mat");
+            if (ceilingMat != null)
+            {
+                SafeSetFloat(ceilingMat, "_UseEmissiveIntensity", 1f);
+                SafeSetFloat(ceilingMat, "_EmissiveIntensity", 1600f);
+                UrpMaterialCompat.SetEmissive(ceilingMat,
+                    new Color(0.56f, 0.64f, 0.76f), 1600f);
             }
 
             // Boost strips: AMBER against the complex's cyan seam glow, so a pad

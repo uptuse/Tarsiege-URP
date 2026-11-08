@@ -260,14 +260,22 @@ namespace Tarsiege
         const float NightSkyExposureHdri = 0.45f;
         // Keep enough sky fill for combat readability without erasing the key-light
         // modeling that gives terrain, armor, and architecture their material read.
-        const float DayAmbient = 0.68f;
-        const float NightAmbient = 0.06f;
+        // 2026-09-02 lighting pass: 0.68 -> 0.85 with the matching sun raise (UrpLightUnits
+        // SunLux 118000 -> 95000) — the owner's playtest read the world as underexposed.
+        const float DayAmbient = 0.85f;
+        const float NightAmbient = 0.10f;
+        // Full storms retain half of the authored key/ambient energy for gameplay readability.
+        const float StormLightFloor = 0.50f;
         /// <summary>
         /// Multiplier on the authored sky-fill intensity. Keep the world fill at its authored
         /// value; the local first-person weapon has its own Player-layer lighting rig. Raising
         /// this to solve a viewmodel problem washes out terrain relief, architecture, and haze.
         /// </summary>
         const float DaylightFillBoost = 1f;
+        // Absolute night fill in URP intensity units. The authored daytime fill is deliberately
+        // subtle, so a percentage of it is still effectively black after sunset.
+        // Blend back to the authored value by day to preserve the daytime key/fill ratio.
+        const float NightFillIntensity = 0.05f;
         // Atmosphere. HDRP fog albedo was (0.86,0.90,1.0) clear / (0.62,0.68,0.80) storm; base
         // height 260 m with the layer thinning out by 700 m, which is what keeps the peaks clear.
         static readonly Color DayFogColor = new Color(0.86f, 0.90f, 1.0f);
@@ -519,13 +527,19 @@ namespace Tarsiege
             float t = TimeOfDay01;
             float sunElev = SunElevationDeg(t);
             CurrentSunElevationDeg = sunElev;
-            float stormDim = Mathf.Lerp(1f, 0.35f, _storm);
+            float stormDim = Mathf.Lerp(1f, StormLightFloor, _storm);
             float cloudSunDim = CloudLightingDim(CloudSunDimStrength);
 
             if (sunLight != null)
             {
                 if (_baseSunIntensity < 0f) _baseSunIntensity = sunLight.intensity;
-                if (_sunDriven)
+                // With the clock frozen the boot-time curve IS the forged pose
+                // (elevation 46.1, yaw 29.7 at 0.638), so drive the sun from it
+                // rather than trusting the scene's saved rotation: a play session
+                // that ran the clock and then saved bakes a sunset pose into the
+                // scene, and every later boot would ship near-horizon shadows
+                // under a rig whose ambient/exposure still assume midday.
+                if (_sunDriven || dayLengthMinutes <= 0.01f)
                 {
                     sunLight.transform.rotation = Quaternion.Euler(sunElev, SunYawDeg(t), 0f);
                     if (sunLight.useColorTemperature)
@@ -815,7 +829,7 @@ namespace Tarsiege
                         { profile = v.sharedProfile; break; }
                 if (profile == null || !profile.TryGet(out _apvOptions)) return;
             }
-            float stormDim = Mathf.Lerp(1f, 0.35f, _storm);
+            float stormDim = Mathf.Lerp(1f, StormLightFloor, _storm);
             _apvOptions.intensityMultiplier.value = DayApvIntensity * day01 * stormDim;
         }
 
@@ -992,7 +1006,7 @@ namespace Tarsiege
             // silhouettes readable without flattening clear-day key/fill contrast.
             float weatherFill = Mathf.Lerp(1f, 0.65f, _storm);
             fillLight.intensity =
-                _baseFillIntensity * Mathf.Max(0.01f, day) * weatherFill * cloudDim;
+                Mathf.Lerp(NightFillIntensity, _baseFillIntensity, day) * weatherFill * cloudDim;
         }
 
         /// <summary>

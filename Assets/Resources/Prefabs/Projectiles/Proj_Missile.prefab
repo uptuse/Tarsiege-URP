@@ -5125,12 +5125,14 @@ MonoBehaviour:
   spinTarget: {fileID: 0}
   spinAxis: {x: 0, y: 0, z: 1}
   spinDegreesPerSecond: 0
+  stableSpinPlane: 1
   tumbleTarget: {fileID: 0}
   tumbleAxis: {x: 0.71, y: 0.43, z: 0.55}
   tumbleDegreesPerSecond: 0
   pulseTarget: {fileID: 0}
   pulseAmount: 0
   pulseFrequency: 8
+  visualOriginBlendSeconds: 0.075
 --- !u!1 &5302000761860360131
 GameObject:
   m_ObjectHideFlags: 0

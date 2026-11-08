@@ -1,0 +1,174 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8c9f29abf99e84d1787af5c8d85810dc, type: 3}
+  m_Name: WakePresentation
+  m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.WakePresentationProfile
+  movementStartSpeed: 7.5
+  coastStartSpeed: 12
+  stopSpeed: 6
+  discontinuityDistance: 12
+  discontinuityVelocityAllowance: 2.5
+  nearDistance: 35
+  midDistance: 90
+  farDistance: 180
+  keyCoreColor: {r: 0.82, g: 0.74, b: 1, a: 1}
+  keyPulseHz: 2.2
+  keyCoreBlend: 0.72
+  lightWidth: 0.88
+  mediumWidth: 1
+  heavyWidth: 1.18
+  classStyles:
+  - tier: 0
+    physicalWingCount: 4
+    elasticity: 1.28
+    persistence: 0.86
+    compression: 0.72
+    eventPulse: 1.08
+  - tier: 1
+    physicalWingCount: 4
+    elasticity: 1
+    persistence: 1
+    compression: 1
+    eventPulse: 1
+  - tier: 2
+    physicalWingCount: 2
+    elasticity: 0.68
+    persistence: 1.3
+    compression: 1.42
+    eventPulse: 1.24
+  fullTurnLoad: 18
+  fullBrakingLoad: 14
+  launchPulseDuration: 0.72
+  lowEnergyThreshold: 0.3
+  criticalHealthThreshold: 0.34
+  interactionRadius: 1.35
+  interactionStrength: 0.72
+  lowPassSurfaceThreshold: 0.58
+  galeLight: {r: 0.2901961, g: 0.9490196, b: 0.70980394, a: 1}
+  galeMedium: {r: 0.14509805, g: 0.8509804, b: 0.50980395, a: 1}
+  galeHeavy: {r: 0.09411765, g: 0.7176471, b: 0.6901961, a: 1}
+  galeLightAccent: {r: 0.8392157, g: 1, b: 0.6745098, a: 1}
+  galeMediumAccent: {r: 0.65882355, g: 1, b: 0.88235295, a: 1}
+  galeHeavyAccent: {r: 0.47058824, g: 0.9372549, b: 1, a: 1}
+  forgeLight: {r: 1, g: 0.6039216, b: 0.23529412, a: 1}
+  forgeMedium: {r: 1, g: 0.41960785, b: 0.17254902, a: 1}
+  forgeHeavy: {r: 0.9098039, g: 0.2784314, b: 0.18039216, a: 1}
+  forgeLightAccent: {r: 1, g: 0.88235295, b: 0.6392157, a: 1}
+  forgeMediumAccent: {r: 1, g: 0.7529412, b: 0.627451, a: 1}
+  forgeHeavyAccent: {r: 1, g: 0.4862745, b: 0.5568628, a: 1}
+  neutralWake: {r: 0.84313726, g: 0.88235295, b: 0.93333334, a: 1}
+  neutralWakeAccent: {r: 0.7372549, g: 0.65882355, b: 1, a: 1}
+  particleSmoke: {r: 0.48235294, g: 0.5137255, b: 0.5686275, a: 1}
+  particleHeat: {r: 0.9098039, g: 0.8862745, b: 1, a: 1}
+  particleSurfaceWash: {r: 0.72156864, g: 0.84705883, b: 0.9098039, a: 1}
+  stateStyles:
+  - state: 0
+    envelopeWidth: 0
+    coreWidth: 0
+    turbulence: 0
+    lifetime: 0.5
+    heat: 0
+  - state: 1
+    envelopeWidth: 1
+    coreWidth: 1
+    turbulence: 0.34
+    lifetime: 0.92
+    heat: 0.62
+  - state: 2
+    envelopeWidth: 0.74
+    coreWidth: 1.24
+    turbulence: 0.22
+    lifetime: 0.92
+    heat: 0.96
+  - state: 3
+    envelopeWidth: 1.18
+    coreWidth: 0.94
+    turbulence: 0.3
+    lifetime: 0.9
+    heat: 0.68
+  - state: 4
+    envelopeWidth: 1.08
+    coreWidth: 1.16
+    turbulence: 0.42
+    lifetime: 0.9
+    heat: 1
+  qualitySettings:
+  - tier: 4
+    maxDistance: 0
+    subdivisions: 6
+    meshHz: 60
+    pointDistanceScale: 1
+    intervalScale: 1
+    lifetimeScale: 1
+    braidScale: 0.75
+    widthScale: 1
+    lightMediumStrands: 4
+    heavyStrands: 2
+    surfaceResponse: 1
+    particles: 1
+    distortion: 1
+  - tier: 3
+    maxDistance: 35
+    subdivisions: 5
+    meshHz: 30
+    pointDistanceScale: 1.15
+    intervalScale: 1.15
+    lifetimeScale: 0.72
+    braidScale: 0.52
+    widthScale: 0.82
+    lightMediumStrands: 4
+    heavyStrands: 2
+    surfaceResponse: 1
+    particles: 1
+    distortion: 1
+  - tier: 2
+    maxDistance: 90
+    subdivisions: 3
+    meshHz: 20
+    pointDistanceScale: 1.8
+    intervalScale: 1.7
+    lifetimeScale: 0.48
+    braidScale: 0.24
+    widthScale: 0.72
+    lightMediumStrands: 2
+    heavyStrands: 2
+    surfaceResponse: 0
+    particles: 1
+    distortion: 0
+  - tier: 1
+    maxDistance: 180
+    subdivisions: 2
+    meshHz: 10
+    pointDistanceScale: 3.2
+    intervalScale: 2.8
+    lifetimeScale: 0.28
+    braidScale: 0
+    widthScale: 0.62
+    lightMediumStrands: 1
+    heavyStrands: 1
+    surfaceResponse: 0
+    particles: 0
+    distortion: 0
+  - tier: 0
+    maxDistance: 0
+    subdivisions: 2
+    meshHz: 1
+    pointDistanceScale: 4
+    intervalScale: 4
+    lifetimeScale: 0.2
+    braidScale: 0
+    widthScale: 0.5
+    lightMediumStrands: 0
+    heavyStrands: 0
+    surfaceResponse: 0
+    particles: 0
+    distortion: 0

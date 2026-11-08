@@ -233,7 +233,8 @@ namespace Tarsiege
         {
             if (!_resolved) ResolveAnimators();
             LocomotionSource source = CurrentLocomotionSource();
-            if (source == LocomotionSource.None || (_avatar != null && _avatar.InVehicle))
+            if (source == LocomotionSource.None ||
+                (_avatar != null && _avatar.VehicleCameraActive))
             {
                 // Nothing is driving this body: drop the flying pose rather than leaving the last
                 // one latched into LateUpdate.

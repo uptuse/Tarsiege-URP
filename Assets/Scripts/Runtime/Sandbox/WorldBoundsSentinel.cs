@@ -152,7 +152,7 @@ namespace Tarsiege
             }
             avatar.motor.Teleport(target, Vector3.zero);
             if (avatar == LocalPlayerContext.Avatar)
-                GameEvents.Notify("Recovered from the void — returned to base");
+                GameEvents.Notify("Recovered from the void — returned to Station");
         }
     }
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bash 3.2 entry point for the LIVE Tarsiege community server.
+# Bash 3.2 entry point for the LIVE Let Gravity Wait community server.
 # All logic lives in deploy_live.py (stdlib-only); this just dispatches.
 #
 # This is the automation of docs/SERVER_OPS_RUNBOOK.md. It is NOT gcp-vm.sh --

@@ -11,7 +11,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 73aaf6de590b340eb90bb3cf0e79b691, type: 3}
   m_Name: 
-  m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.WeaponPresentationProfile
+  m_EditorClassIdentifier: Tarsiege.Presentation::Tarsiege.WeaponPresentationProfile
   weaponId: Chaingun
   muzzleFx: FX_MuzzleFlash
   tracerFx: FX_Tracer

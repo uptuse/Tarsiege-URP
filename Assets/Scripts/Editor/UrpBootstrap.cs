@@ -87,13 +87,13 @@ namespace Tarsiege.EditorBuild
                 PlayerSettings.enableFrameTimingStats = true;
                 PlayerSettings.colorSpace = ColorSpace.Linear;
                 PlayerSettings.companyName = "Uptuse";
-                PlayerSettings.productName = "TarsiegeURP";
+                PlayerSettings.productName = "Let Gravity Wait";
                 AssetDatabase.SaveAssets();
 
                 var options = new BuildPlayerOptions
                 {
                     scenes = new[] { ScenePath },
-                    locationPathName = "Builds/TarsiegeURP.app",
+                    locationPathName = "Builds/LetGravityWait.app",
                     target = BuildTarget.StandaloneOSX,
                     options = BuildOptions.None
                 };
@@ -105,7 +105,7 @@ namespace Tarsiege.EditorBuild
                     EditorApplication.Exit(1);
                     return;
                 }
-                Debug.Log($"[UrpBootstrap] OK Builds/TarsiegeURP.app " +
+                Debug.Log($"[UrpBootstrap] OK Builds/LetGravityWait.app " +
                           $"({report.summary.totalSize / (1024 * 1024)} MB)");
                 EditorApplication.Exit(0);
             }

@@ -45,6 +45,13 @@ namespace Tarsiege.EditorBuild
             {
                 BuildWithSmoothingAngle(mesh, smoothingAngleDeg);
             }
+            // Neutral surface-history channels (R=AO 1, G=scorch 0, B=wear 0,
+            // A=emission gain 1) so composed meshes can share materials with the
+            // vertex-baked FBX hardware without inheriting scorch or wear.
+            var neutral = new Color32(255, 0, 0, 255);
+            var bakeColors = new Color32[mesh.vertexCount];
+            for (int i = 0; i < bakeColors.Length; i++) bakeColors[i] = neutral;
+            mesh.colors32 = bakeColors;
             mesh.RecalculateTangents();
             mesh.RecalculateBounds();
             return mesh;

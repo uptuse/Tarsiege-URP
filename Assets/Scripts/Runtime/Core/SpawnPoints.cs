@@ -17,9 +17,11 @@ namespace Tarsiege
     public static class SpawnPoints
     {
         /// <summary>
-        /// Pick a spawn point for <paramref name="team"/>. Returns false (with
-        /// <see cref="SpawnAllocator.FallbackPosition"/>) when the team has no markers —
-        /// the case in unit tests and in a bare scene.
+        /// Pick a spawn point for <paramref name="team"/>. Returns false when the team has
+        /// no markers. Before returning, the composition layer raises the selected or fallback
+        /// position above the active Terrain; the allocator itself stays deterministic and
+        /// engine-query-free, while a stale marker or the legacy (0,2,0) fallback can no longer
+        /// instantiate a live player hundreds of metres under a reforged map.
         ///
         /// Callers that want to know *how good* the placement was, or that need to supply
         /// their own clock, should use <see cref="SpawnAllocator.TryAllocate"/> directly.
@@ -29,9 +31,26 @@ namespace Tarsiege
         public static bool TryPick(Team team, out Vector3 position, out Quaternion rotation)
         {
             bool found = SpawnAllocator.TryAllocate(team, Time.time, out SpawnPlacement placement);
-            position = placement.Position;
+            position = EnsureAboveActiveTerrain(placement.Position);
             rotation = placement.Rotation;
             return found;
+        }
+
+        static Vector3 EnsureAboveActiveTerrain(Vector3 position)
+        {
+            Terrain terrain = Terrain.activeTerrain;
+            TerrainData data = terrain != null ? terrain.terrainData : null;
+            if (data == null) return position;
+
+            Vector3 local = position - terrain.transform.position;
+            Vector3 size = data.size;
+            if (local.x < 0f || local.z < 0f || local.x > size.x || local.z > size.z)
+                return position;
+
+            float surfaceY = terrain.SampleHeight(position) + terrain.transform.position.y;
+            float minimumY = surfaceY + SpawnAllocator.GroundLift;
+            if (position.y < minimumY) position.y = minimumY;
+            return position;
         }
     }
 }

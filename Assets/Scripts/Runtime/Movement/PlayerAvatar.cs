@@ -363,6 +363,17 @@ void Update()
         }
 
         /// <summary>
+        /// Makes the local corpse a valid subject for the scene-root death camera without
+        /// coupling Runtime to the Presentation assembly. The view-mode implementation
+        /// owns which renderer roots and cameras correspond to third person.
+        /// </summary>
+        public void PrepareForDeathCamera()
+        {
+            if (_cameraMode == null) _cameraMode = GetComponent<IAvatarViewModeState>();
+            _cameraMode?.PrepareForDeathCamera();
+        }
+
+        /// <summary>
         /// THE BODY HALF OF THE SAME SEAM — what a player this peer does not drive is DOING, as
         /// opposed to where they are looking.
         ///
@@ -440,7 +451,7 @@ void Update()
         Quaternion _visualTilt = Quaternion.identity;
 
         /// <summary>
-        /// Rolls the view with the surface the motor is glued to. The rig's local frame is
+        /// Cues the view toward the surface the motor is glued to. The rig's local frame is
         /// the ROOT's, so the glue normal is converted into root space first — otherwise
         /// the tilt would fight body yaw and read as a spin.
         ///
@@ -450,10 +461,9 @@ void Update()
         /// the clock belongs on the presentation side of that boundary rather than being
         /// argued past it here.</para>
         ///
-        /// <para>Deliberately not wired: the 3P chase camera and the animation driver.
-        /// Both have their own up-axis assumptions, and a half-converted body reads worse
-        /// than an untilted one. They are the next glue presentation phase, not this one.
-        /// </para>
+        /// <para>The first-person comfort cap lives in <see cref="GlueViewTilt"/>. The
+        /// third-person chase camera owns a smaller independent bank in
+        /// <see cref="CameraModeController"/>; the two modes never share accumulated state.</para>
         /// </summary>
         Quaternion UpdateGlueVisualTilt()
         {
@@ -611,6 +621,74 @@ public void SetExternalInput(
                 if (health != null) health.SetHealth(health.maxHealth);
                 if (energy != null) energy.SetFull();
             }
+
+            var cosmetics = GetComponent<SpinfusorCosmeticController>();
+            if (cosmetics == null) cosmetics = gameObject.AddComponent<SpinfusorCosmeticController>();
+            cosmetics.Apply(CurrentLoadout);
+            GetComponent<ViewmodelController>()?.RefreshViewmodel();
+        }
+
+        /// <summary>
+        /// Equips a weapon earned from a world drop without making it available at an
+        /// inventory station. A free armor slot is filled first; otherwise the currently
+        /// held slot is replaced. The runtime loadout mirror is updated so later systems
+        /// see the weapon, but station filtering remains the authority for station stock.
+        /// </summary>
+        public bool TryEquipDroppedWeapon(string weaponName, out string equippedDisplayName,
+            out string replacedDisplayName)
+        {
+            equippedDisplayName = string.Empty;
+            replacedDisplayName = string.Empty;
+            if (weapons == null || string.IsNullOrEmpty(weaponName)) return false;
+
+            WeaponDefinition dropped = Resources.Load<WeaponDefinition>(
+                TarsiegePaths.WeaponDir + weaponName);
+            if (dropped == null) return false;
+
+            ArmorDefinition armorDef = Resources.Load<ArmorDefinition>(
+                TarsiegePaths.ArmorDir + CurrentLoadout.armor);
+            if (armorDef != null && !armorDef.AllowsWeapon(dropped.name)) return false;
+
+            var defs = new List<WeaponDefinition>();
+            foreach (WeaponDefinition existing in weapons.Slots)
+            {
+                if (existing == null) continue;
+                if (existing.name == dropped.name) return false;
+                defs.Add(existing);
+            }
+
+            int capacity = armorDef != null ? armorDef.weaponSlots : 4;
+            int selectedSlot;
+            if (defs.Count < capacity)
+            {
+                defs.Add(dropped);
+                selectedSlot = defs.Count - 1;
+            }
+            else if (defs.Count > 0)
+            {
+                selectedSlot = Mathf.Clamp(weapons.CurrentSlot, 0, defs.Count - 1);
+                replacedDisplayName = string.IsNullOrEmpty(defs[selectedSlot].displayName)
+                    ? defs[selectedSlot].name
+                    : defs[selectedSlot].displayName;
+                defs[selectedSlot] = dropped;
+            }
+            else
+            {
+                defs.Add(dropped);
+                selectedSlot = 0;
+            }
+
+            weapons.SetLoadout(defs);
+            if (selectedSlot > 0) weapons.SelectSlot(selectedSlot);
+
+            CurrentLoadout.weapons.Clear();
+            foreach (WeaponDefinition def in defs) CurrentLoadout.weapons.Add(def.name);
+            if (ammo != null) ammo.RestockFull();
+
+            equippedDisplayName = string.IsNullOrEmpty(dropped.displayName)
+                ? dropped.name
+                : dropped.displayName;
+            return true;
         }
 
         /// <summary>

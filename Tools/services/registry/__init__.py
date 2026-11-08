@@ -1,4 +1,4 @@
-"""Tarsiege server registry — the G1 discovery service core.
+"""Let Gravity Wait server registry — the G1 discovery service core.
 
 `docs/MULTIPLAYER_E_G_EXECUTION_MAP.md` §6/G1 and §14/N3. This package is the
 provider-independent, Unity-free half of discovery: heartbeat ingest, TTL eviction,

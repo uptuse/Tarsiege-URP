@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Publish the client zips where players can pull them WITHOUT fighting the match.
 
-`Tools/release/package-clients.sh` writes `Artifacts/dist/<sha>/Tarsiege-Mac.zip`
-and `Tarsiege-Windows.zip` -- about 1 GB each. This publishes both and prints the
+`Tools/release/package-clients.sh` writes `Artifacts/dist/<sha>/Let-Gravity-Wait-Mac.zip`
+and `Let-Gravity-Wait-Windows.zip` -- about 1 GB each. This publishes both and prints the
 URLs you paste into a message for your players
 (`docs/HOWTO_PLAY_WITH_FRIENDS.md` step 1).
 
@@ -61,7 +61,7 @@ from deploy_live import (  # noqa: E402
     execute_steps, gcloud_scp_argv, gcloud_ssh_argv, load_config,
 )
 
-ZIP_NAMES = ("Tarsiege-Mac.zip", "Tarsiege-Windows.zip")
+ZIP_NAMES = ("Let-Gravity-Wait-Mac.zip", "Let-Gravity-Wait-Windows.zip")
 DEFAULT_DIST = REPO_ROOT / "Artifacts" / "dist"
 
 # The public read path for a GCS object. Not a signed URL and not a CDN mapping:
@@ -324,9 +324,9 @@ def build_server_list_steps(cfg: dict[str, str]) -> list[Step]:
 def player_message(cfg: dict[str, str], urls: dict[str, str]) -> str:
     address = cfg.get("PUBLIC_ADDRESS", "").strip()
     lines = [
-        "Tarsiege is up. Grab the one for your computer:",
-        f"  Mac:     {urls['Tarsiege-Mac.zip']}",
-        f"  Windows: {urls['Tarsiege-Windows.zip']}",
+        "Let Gravity Wait is up. Grab the one for your computer:",
+        f"  Mac:     {urls['Let-Gravity-Wait-Mac.zip']}",
+        f"  Windows: {urls['Let-Gravity-Wait-Windows.zip']}",
         "",
     ]
     if cfg.get("REGISTRY_URL", "").strip() and address:
@@ -465,15 +465,15 @@ def self_test() -> int:
             record("an empty build directory refuses", "missing" in str(exc), str(exc)[:100])
 
         # PLANTED: the classic go-live mistake -- one platform only.
-        (dist / "aaaaaaaaaaaa" / "Tarsiege-Mac.zip").write_bytes(b"zip")
+        (dist / "aaaaaaaaaaaa" / "Let-Gravity-Wait-Mac.zip").write_bytes(b"zip")
         try:
             find_dist(dist, None)
             record("Mac zip without the Windows zip REFUSED", False, "accepted")
         except UsageError as exc:
             record("Mac zip without the Windows zip REFUSED",
-                   "Tarsiege-Windows.zip" in str(exc), str(exc)[:140])
+                   "Let-Gravity-Wait-Windows.zip" in str(exc), str(exc)[:140])
 
-        (dist / "aaaaaaaaaaaa" / "Tarsiege-Windows.zip").write_bytes(b"zip")
+        (dist / "aaaaaaaaaaaa" / "Let-Gravity-Wait-Windows.zip").write_bytes(b"zip")
 
         try:
             find_dist(dist, "bbbbbbbbbbbb")

@@ -12,6 +12,10 @@ namespace Tarsiege
     public class VehicleRoot : MonoBehaviour
     {        [SimField(SimFieldClass.SimConfig)] public VehicleDefinition def; // forge-set
 
+        static readonly int TeamPrimaryId = Shader.PropertyToID("_TeamPrimary");
+        static readonly int TeamSecondaryId = Shader.PropertyToID("_TeamSecondary");
+        static readonly int TeamAccentId = Shader.PropertyToID("_TeamAccent");
+
         /// <summary>True for 1 s after a missile lock warning targeted this vehicle. VehicleHud reads this.</summary>
         [HideInInspector] public bool IncomingLock;
 
@@ -24,6 +28,7 @@ namespace Tarsiege
         VehicleSeat[] _seats;
         float _lockWarnUntil;
         bool _exploded;
+        Team _lastVisualTeam = (Team)(-1);
 
         void Awake()
         {
@@ -52,6 +57,7 @@ namespace Tarsiege
                     _energy.regenPerSecond = def.energyRegen;
                 }
             }
+            RefreshTeamVisual(true);
         }
 
         void OnEnable()
@@ -70,6 +76,45 @@ namespace Tarsiege
         {
             if (IncomingLock && Time.time >= _lockWarnUntil)
                 IncomingLock = false;
+            RefreshTeamVisual(false);
+        }
+
+        /// <summary>
+        /// Recolours only materials that opt into Tarsiege/TeamRecolor. The shader
+        /// performs keyed replacement inside the authored albedo, so hull scratches,
+        /// decals, normals and roughness survive instead of becoming a flat tint.
+        /// VehicleStation assigns Health.team immediately after Instantiate; polling
+        /// that tiny value lets the visual catch that post-Awake handoff and vehicle
+        /// theft/team reassignment without adding simulation state.
+        /// </summary>
+        void RefreshTeamVisual(bool force)
+        {
+            // Awake normally caches this, but keeping the presentation hook
+            // self-healing also covers editor prefab previews and unusual enable order.
+            if (_health == null)
+                _health = GetComponent<Health>();
+            Team team = _health != null ? _health.team : Team.Neutral;
+            if (!force && team == _lastVisualTeam) return;
+            _lastVisualTeam = team;
+
+            Color primary = TeamUtil.BodyPaintColor(team);
+            Color secondary = TeamUtil.BodySecondaryPaintColor(team);
+            Color accent = TeamUtil.AccentColor(team);
+            foreach (Renderer renderer in GetComponentsInChildren<Renderer>(true))
+            {
+                Material[] materials = renderer.sharedMaterials;
+                for (int i = 0; i < materials.Length; i++)
+                {
+                    Material material = materials[i];
+                    if (material == null || !material.HasProperty(TeamPrimaryId)) continue;
+                    var block = new MaterialPropertyBlock();
+                    renderer.GetPropertyBlock(block, i);
+                    block.SetColor(TeamPrimaryId, primary);
+                    block.SetColor(TeamSecondaryId, secondary);
+                    block.SetColor(TeamAccentId, accent);
+                    renderer.SetPropertyBlock(block, i);
+                }
+            }
         }
 
         void OnLockWarning(TargetableEntity target)

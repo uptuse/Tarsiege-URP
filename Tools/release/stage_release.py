@@ -47,7 +47,7 @@ def sha256(path: Path) -> str:
 def server_files(root: Path) -> list[Path]:
     if not root.is_dir():
         raise StageError(f"server root is not a directory: {root}")
-    executable = root / "TarsiegeServer"
+    executable = root / "LetGravityWaitServer"
     if not executable.is_file() or not os.access(executable, os.X_OK):
         raise StageError(f"missing executable server: {executable}")
     files: list[Path] = []

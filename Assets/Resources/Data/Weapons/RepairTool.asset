@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 105726b991b21404bb03be466cc7a5df, type: 3}
   m_Name: RepairTool
   m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.BeamWeaponDef
-  displayName: Repair Tool
+  displayName: Mender
   weaponId: RepairTool
   reticleId: beam
   fireInterval: 0.1
@@ -24,6 +24,8 @@ MonoBehaviour:
   inheritFactor: 0
   muzzleFlashPrefab: {fileID: 0}
   fireSound: {fileID: 8300000, guid: b6e883280b35f432f8e6cee20c498ef5, type: 3}
+  fireSoundVariants:
+  - {fileID: 8300000, guid: b6e883280b35f432f8e6cee20c498ef5, type: 3}
   mode: 0
   range: 15
   energyDrainPerSecond: 8

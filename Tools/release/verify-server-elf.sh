@@ -16,7 +16,7 @@
 #     below could in principle run on a Mac against an ELF file. The DYNAMIC-LINK check
 #     could not, because resolving a shared-object dependency chain requires the target
 #     system's loader and its library paths.
-#   * Builds/Linux64/TarsiegeServer does not exist in this tree and cannot be produced
+#   * Builds/Linux64/LetGravityWaitServer does not exist in this tree and cannot be produced
 #     without the macOS runner and a licensed Unity 6000.5.3f1 in batchmode
 #     (execution map §10.2).
 #
@@ -50,7 +50,7 @@
 #
 # Usage:
 #   verify-server-elf.sh [options]
-#     --server PATH    ELF to inspect (default: Builds/Linux64/TarsiegeServer)
+#     --server PATH    ELF to inspect (default: Builds/Linux64/LetGravityWaitServer)
 #     --policy FILE    policy table (default: alongside this script)
 #     --format text|tsv|github
 #     --allow-static   accept a statically linked binary. Off by default: a static
@@ -66,7 +66,7 @@ usage() {
 
 script_dir="$(cd "$(dirname "$0")" && pwd -P)"
 project_root="$(cd "$script_dir/../.." && pwd -P)"
-server_path="$project_root/Builds/Linux64/TarsiegeServer"
+server_path="$project_root/Builds/Linux64/LetGravityWaitServer"
 policy="$script_dir/server-strip-policy.tsv"
 format="text"
 allow_static=false
@@ -160,7 +160,7 @@ if [[ -z "$ldd_bin" ]]; then
       echo
       echo "  Run it where the artifact runs:"
       echo "    docker run --rm -v \"\$PWD:/w\" -w /w ubuntu:24.04 \\"
-      echo "      /w/Tools/release/verify-server-elf.sh --server /w/Builds/Linux64/TarsiegeServer"
+      echo "      /w/Tools/release/verify-server-elf.sh --server /w/Builds/Linux64/LetGravityWaitServer"
       echo
       echo "  or in the smoke job of .github/workflows/multiplayer.yml, which already"
       echo "  downloads the artifact and already runs ldd on it without asserting anything."

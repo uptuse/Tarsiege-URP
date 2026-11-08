@@ -4,9 +4,8 @@ using UnityEngine;
 namespace Tarsiege
 {
     /// <summary>
-    /// Swaps the bone-attached armor kit (ARM_Light/ARM_Medium/ARM_Heavy holders
-    /// under ArmorSocket_* transforms, forged by ArmorKitForge) when the motor's
-    /// armor changes, moves the camera rig to the armor's eye height, and applies
+    /// Keeps the approved Heavy/Breaker body for every gameplay armor class, moves
+    /// the camera rig to the selected armor's eye height, and applies
     /// the L3 armor-tint unlock as a MaterialPropertyBlock over M_ArmorPlate
     /// renderers + the 1P arms. All lookups are null-tolerant: a capsule-fallback
     /// player (no character prefabs) simply no-ops.
@@ -17,6 +16,8 @@ namespace Tarsiege
         const string HolderPrefix = "ARM_";
 
         static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        static readonly int BaseMapId = Shader.PropertyToID("_BaseMap");
+        static readonly int RobotBaseColorMapId = Shader.PropertyToID("_BaseColorMap");
 
         // Index 0 = default (no tint). Order matters: SettingsScreen cycles by index.
         // Expressed as pure lookups rather than a static array so no mutable static
@@ -42,6 +43,9 @@ namespace Tarsiege
         };
 
         const string TierPrefix = "TIER_";
+        // Shared 3P art policy: Light, Medium, and Heavy retain their gameplay
+        // definitions but all present with the approved Heavy/Breaker body.
+        const string SharedThirdPersonTier = TierPrefix + "Heavy";
         // Temporary 1P policy: every armor class uses the approved Light skeleton.
         // Hand recipes are authored in one bone space until per-tier retargeting is
         // deliberately reintroduced. Third-person bodies still follow the loadout.
@@ -66,18 +70,53 @@ namespace Tarsiege
         [Header("Photoreal two-tone armor")]
         [SerializeField] ArtDirectionProfile _artDirection;
         [SerializeField] Texture2D _hunterArmorControl;
+        [SerializeField] Texture2D _hunterGaleArmorControl;
+        [SerializeField] Texture2D _hunterForgeArmorControl;
+        [SerializeField] Texture2D _hunterGaleTattooNormal;
+        [SerializeField] Texture2D _hunterForgeTattooNormal;
         [SerializeField] Texture2D _tacticalArmorControl;
         [SerializeField] Texture2D _exterminatorArmorControl;
+        Texture2D _trooperAlphaTopPaint;
+        Texture2D _trooperBetaTopPaint;
+        Texture2D _hunterAlphaBasePaint;
+
+        Texture2D _hunterDonorGaleBasePaint;
+        Texture2D _hunterDonorForgeBasePaint;
+        Texture2D _hunterDonorGaleControl;
+        Texture2D _hunterDonorForgeControl;
+        Texture2D _hunterDonorGaleNormal;
+        Texture2D _hunterDonorForgeNormal;
+        Texture2D _hunterBetaBasePaint;
+        Texture2D _hunterAlphaPanelBase;
+        Texture2D _hunterBetaPanelBase;
+        Texture2D _hunterAlphaPanelNormal;
+        Texture2D _hunterBetaPanelNormal;
+        Texture2D _hunterAlphaPanelMetallicSmoothness;
+        Texture2D _hunterBetaPanelMetallicSmoothness;
+        Texture2D _hunterAlphaPanelOcclusion;
+        Texture2D _hunterBetaPanelOcclusion;
+        Texture2D _tacticalAlphaBasePaint;
+        Texture2D _tacticalBetaBasePaint;
+        Texture2D _exterminatorAlphaBasePaint;
+        Texture2D _exterminatorBetaBasePaint;
 
         /// <summary>Editor-forge hook; runtime callers normally use the serialized data.</summary>
         public void ConfigureArmorPresentation(
             ArtDirectionProfile profile,
             Texture2D hunterControl,
             Texture2D tacticalControl,
-            Texture2D exterminatorControl)
+            Texture2D exterminatorControl,
+            Texture2D hunterGaleControl = null,
+            Texture2D hunterForgeControl = null,
+            Texture2D hunterGaleNormal = null,
+            Texture2D hunterForgeNormal = null)
         {
             _artDirection = profile;
             _hunterArmorControl = hunterControl;
+            _hunterGaleArmorControl = hunterGaleControl;
+            _hunterForgeArmorControl = hunterForgeControl;
+            _hunterGaleTattooNormal = hunterGaleNormal;
+            _hunterForgeTattooNormal = hunterForgeNormal;
             _tacticalArmorControl = tacticalControl;
             _exterminatorArmorControl = exterminatorControl;
         }
@@ -156,8 +195,7 @@ namespace Tarsiege
         {
             if (_tiers.Count == 0) return;   // capsule fallback build: nothing to swap
 
-            string want = TierPrefix +
-                (def != null && !string.IsNullOrEmpty(def.name) ? def.name : "Medium");
+            string want = SharedThirdPersonTier;
             Transform target = null, fallback = null;
             foreach (Transform t in _tiers)
             {
@@ -221,9 +259,31 @@ namespace Tarsiege
         static readonly int LitEmissionColorId = Shader.PropertyToID("_EmissionColor");
         static readonly int MarkingColorId = Shader.PropertyToID("_MarkingColor");
         static readonly int ArmorControlId = Shader.PropertyToID("_ArmorControl");
+        static readonly int RobotNormalId = Shader.PropertyToID("_Normal");
         static readonly int WearAmountId = Shader.PropertyToID("_WearAmount");
         static readonly int DirtAmountId = Shader.PropertyToID("_DirtAmount");
         static readonly int PaintRoughnessId = Shader.PropertyToID("_PaintRoughness");
+        static readonly int BumpMapId = Shader.PropertyToID("_BumpMap");
+        static readonly int MetallicGlossMapId =
+            Shader.PropertyToID("_MetallicGlossMap");
+        static readonly int OcclusionMapId = Shader.PropertyToID("_OcclusionMap");
+        static readonly int MetallicId = Shader.PropertyToID("_Metallic");
+        static readonly int SmoothnessId = Shader.PropertyToID("_Smoothness");
+        static readonly int EmissionMapId = Shader.PropertyToID("_EmissionMap");
+        static readonly int LiveryPrimaryId = Shader.PropertyToID("_Primary");
+        static readonly int LiverySecondaryId = Shader.PropertyToID("_Secondary");
+        static readonly int LiveryTertiaryId = Shader.PropertyToID("_Tertiary");
+        static readonly int LiveryAccentId = Shader.PropertyToID("_Accent");
+        static readonly int LiveryPatternId = Shader.PropertyToID("_Pattern");
+        static readonly int LiveryMarkingId = Shader.PropertyToID("_Marking");
+        static readonly int LiveryMirrorId = Shader.PropertyToID("_Mirror");
+        static readonly int LiveryRoleId = Shader.PropertyToID("_Role");
+        static readonly int LiverySecondaryMetallicId =
+            Shader.PropertyToID("_SecondaryMetallic");
+        static readonly int LiverySecondarySmoothnessId =
+            Shader.PropertyToID("_SecondarySmoothness");
+        static readonly int LiveryPartMinId = Shader.PropertyToID("_PartMin");
+        static readonly int LiveryPartMaxId = Shader.PropertyToID("_PartMax");
 
         /// <summary>
         /// Paints every tier body in this player's faction colours. Applied to ALL
@@ -236,6 +296,11 @@ namespace Tarsiege
         /// </summary>
         public void ApplyTeamPaint()
         {
+            if (_avatar == null)
+                _avatar = GetComponent<PlayerAvatar>();
+            if (_artDirection == null)
+                _artDirection = Resources.Load<ArtDirectionProfile>(
+                    "Data/Presentation/ArtDirection");
             Resolve();
             if (_tiers.Count == 0 || _avatar == null) return;
 
@@ -255,20 +320,19 @@ namespace Tarsiege
                 ? _artDirection.ArmorMarking(team)
                 : secondary;
             float wear = _artDirection != null
-                ? _artDirection.fieldMaintainedWear : 0.32f;
+                ? _artDirection.ArmorWear(team) : 0.36f;
             float dirt = _artDirection != null
-                ? _artDirection.fieldMaintainedDirt : 0.26f;
+                ? _artDirection.ArmorDirt(team) : 0.24f;
             float paintRoughness = _artDirection != null
-                ? _artDirection.armorPaintRoughness : 0.58f;
+                ? _artDirection.ArmorPaintRoughness(team) : 0.62f;
 
-            // _PaintColor is the robot shadergraph's masked paint channel; _BaseColor
-            // covers the Sci-Fi Trooper tier, which is plain HDRP/Lit and has no paint
-            // mask. The two blocks must stay SEPARATE: the robot graph also feeds
-            // _BaseColor into its albedo, so pushing the (dark) team colour there
-            // multiplied the whole suit toward black — the body read as a silhouette
-            // with glowing trim. Robots get paint-channel only; the Trooper tints its
-            // whole albedo because that is all it has.
-            foreach (Transform tier in _tiers)
+            // Robot bodies use the RGBA control atlas (R secondary ceramic, G service
+            // marking, B/A weather channels). Kite's Trooper source is intentionally
+            // left on URP/Lit so its vendor metallic/AO/smoothness packing remains
+            // untouched; only its base-map is swapped to a hand-directed team albedo.
+            // This avoids the old whole-suit multiply that crushed every value toward
+            // black and made Light feel unrelated to Medium/Heavy.
+            foreach (Transform tier in PaintedTiers())
                 foreach (var r in tier.GetComponentsInChildren<Renderer>(true))
                 {
                     // Weapons hang off WeaponSocket_R inside the tier and keep their
@@ -284,7 +348,149 @@ namespace Tarsiege
                         bool isRobot = material != null &&
                                        material.HasProperty(PaintColorId);
                         var block = new MaterialPropertyBlock();
-                        if (isRobot)
+                        if (IsHunterBelt(material))
+                        {
+                            // The concept's utility webbing is equipment, not armor
+                            // ceramic.  An empty indexed block clears any prior team
+                            // override while retaining the authored dark-brown PBR mat.
+                        }
+                        else if (IsHunterShoulderPanel(material))
+                        {
+                            block.SetColor(BaseColorId,
+                                Color.Lerp(Color.white, primary, .55f));
+                            block.SetTexture(BaseMapId, HunterPanelTexture(
+                                team, "BaseColor"));
+                            block.SetTexture(MetallicGlossMapId, HunterPanelTexture(
+                                team, "MetallicSmoothness"));
+                            block.SetTexture(OcclusionMapId, HunterPanelTexture(
+                                team, "Occlusion"));
+                        }
+                        else if (IsHunterPanel(material))
+                        {
+                            block.SetColor(BaseColorId, Color.white);
+                            block.SetTexture(BaseMapId, HunterPanelTexture(
+                                team, "BaseColor"));
+                            block.SetTexture(BumpMapId, HunterPanelTexture(
+                                team, "NormalGL"));
+                            block.SetTexture(MetallicGlossMapId, HunterPanelTexture(
+                                team, "MetallicSmoothness"));
+                            block.SetTexture(OcclusionMapId, HunterPanelTexture(
+                                team, "Occlusion"));
+                        }
+                        else if (IsHunterSeam(material))
+                        {
+                            block.SetColor(BaseColorId,
+                                new Color(.022f, .030f, .036f, 1f));
+                        }
+                        else if (IsKiteLightPredatorHead(material))
+                        {
+                            block.SetColor(BaseColorId,
+                                KiteLightPredatorColor(team, material));
+                            block.SetColor(LitEmissionColorId,
+                                IsKiteLightPredatorVisor(material)
+                                    ? KiteLightPredatorEmission(team)
+                                    : Color.black);
+                        }
+                        else if (IsApprovedKiteLight(material))
+                        {
+                            // The approved faction atlases contain the signed-off
+                            // body and segmented helmet palettes. Keep them neutral
+                            // here so runtime tinting cannot distort their values.
+                            block.SetColor(BaseColorId, Color.white);
+                            Texture2D approvedBase = ApprovedKiteLightBase(
+                                team, material);
+                            if (approvedBase != null)
+                                block.SetTexture(BaseMapId, approvedBase);
+                            Texture2D approvedNormal = ApprovedKiteLightNormal(
+                                team, material);
+                            if (approvedNormal != null)
+                                block.SetTexture(BumpMapId, approvedNormal);
+                            // Light's visor is smoked optical glass, not a
+                            // faction-colored lamp. Faction identity stays on
+                            // the armor panels while the eye line remains sober.
+                            block.SetColor(LitEmissionColorId, Color.black);
+                        }
+                        else if (IsApprovedRoamerMediumHead(material))
+                        {
+                            block.SetColor(BaseColorId, Color.white);
+                            Texture2D baseMap = ApprovedRoamerMediumHeadTexture(
+                                team, "BaseColor");
+                            Texture2D normal = ApprovedRoamerMediumHeadTexture(
+                                team, "NormalGL");
+                            Texture2D metallicSmoothness =
+                                ApprovedRoamerMediumHeadTexture(
+                                    team, "MetallicSmoothness");
+                            Texture2D occlusion = ApprovedRoamerMediumHeadTexture(
+                                team, "AO");
+                            Texture2D emissionMap =
+                                ApprovedRoamerMediumHeadTexture(
+                                    team, "Emissive");
+                            if (baseMap != null)
+                                block.SetTexture(BaseMapId, baseMap);
+                            if (normal != null)
+                                block.SetTexture(BumpMapId, normal);
+                            if (metallicSmoothness != null)
+                                block.SetTexture(
+                                    MetallicGlossMapId, metallicSmoothness);
+                            if (occlusion != null)
+                                block.SetTexture(OcclusionMapId, occlusion);
+                            if (emissionMap != null)
+                                block.SetTexture(EmissionMapId, emissionMap);
+                            block.SetColor(LitEmissionColorId, Color.white);
+                            block.SetFloat(MetallicId, 1f);
+                            block.SetFloat(SmoothnessId, 1f);
+                        }
+                        else if (IsApprovedRoamerMedium(material))
+                        {
+                            if (material.HasProperty(LiveryPatternId))
+                            {
+                                ApplyApprovedRoamerMediumLivery(
+                                    block, team, r);
+                            }
+                            else
+                            {
+                                // The emissive Line remains URP/Lit; all physical
+                                // plates use the production livery shader above.
+                                block.SetColor(BaseColorId,
+                                    ApprovedRoamerMediumColor(team, material));
+                                block.SetColor(LitEmissionColorId,
+                                    material.name.IndexOf("_Line",
+                                        System.StringComparison.OrdinalIgnoreCase) >= 0
+                                        ? emissive * .55f
+                                        : Color.black);
+                            }
+                        }
+                        else if (IsApprovedBreakerHeavy(material))
+                        {
+                            block.SetColor(BaseColorId, Color.white);
+                            string faction = team == Team.Beta ? "Forge" : "Gale";
+                            const string root =
+                                "Textures/Character/BreakerHeavyApproved/";
+                            Texture2D baseMap = Resources.Load<Texture2D>(root +
+                                "T_Breaker_" + faction + "_BaseColor");
+                            Texture2D normal = Resources.Load<Texture2D>(root +
+                                "T_Breaker_NormalGL");
+                            Texture2D metallicSmoothness = Resources.Load<Texture2D>(
+                                root + "T_Breaker_" + faction +
+                                "_MetallicSmoothness");
+                            Texture2D occlusion = Resources.Load<Texture2D>(root +
+                                "T_Breaker_AO");
+                            Texture2D emissionMap = Resources.Load<Texture2D>(root +
+                                "T_Breaker_" + faction + "_Emissive");
+                            if (baseMap != null) block.SetTexture(BaseMapId, baseMap);
+                            if (normal != null) block.SetTexture(BumpMapId, normal);
+                            if (metallicSmoothness != null)
+                                block.SetTexture(MetallicGlossMapId,
+                                    metallicSmoothness);
+                            if (occlusion != null)
+                                block.SetTexture(OcclusionMapId, occlusion);
+                            if (emissionMap != null)
+                                block.SetTexture(EmissionMapId, emissionMap);
+                            block.SetColor(LitEmissionColorId, Color.white);
+                            block.SetFloat(MetallicId, 1f);
+                            block.SetFloat(SmoothnessId, 1f);
+                        }
+                        else if (isRobot)
                         {
                             block.SetColor(PaintColorId, primary);
                             block.SetColor(SecondaryPaintColorId, secondary);
@@ -292,14 +498,39 @@ namespace Tarsiege
                             block.SetColor(RobotEmissiveColorId, emissive);
                             block.SetTexture(
                                 ArmorControlId,
-                                ControlFor(tier, material));
+                                ControlFor(tier, material, team));
+                            Texture2D tattooNormal = NormalFor(tier, material, team);
+                            if (tattooNormal != null)
+                                block.SetTexture(RobotNormalId, tattooNormal);
+                            Texture2D robotBasePaint = RobotBasePaint(tier, material, team);
+                            if (robotBasePaint != null)
+                                block.SetTexture(RobotBaseColorMapId, robotBasePaint);
                             block.SetFloat(WearAmountId, wear);
                             block.SetFloat(DirtAmountId, dirt);
                             block.SetFloat(PaintRoughnessId, paintRoughness);
                         }
                         else
                         {
-                            block.SetColor(BaseColorId, primary);
+                            Texture2D trooperPaint = IsTrooperTop(material)
+                                ? TrooperTopPaint(team)
+                                : null;
+                            if (trooperPaint != null)
+                            {
+                                block.SetTexture(BaseMapId, trooperPaint);
+                                block.SetColor(BaseColorId, Color.white);
+                            }
+                            else
+                            {
+                                // The Trooper bottom atlas is the graphite undersuit,
+                                // not a team-colour surface. Other legacy Lit pieces keep
+                                // their previous conservative tint fallback.
+                                bool trooperBottom = material != null &&
+                                    material.name.IndexOf("Trooper", System.StringComparison.OrdinalIgnoreCase) >= 0 &&
+                                    material.name.IndexOf("Bottom", System.StringComparison.OrdinalIgnoreCase) >= 0;
+                                block.SetColor(BaseColorId, trooperBottom
+                                    ? new Color(0.72f, 0.74f, 0.76f, 1f)
+                                    : primary);
+                            }
                             block.SetColor(LitEmissionColorId, emissive);
                         }
                         // Indexed blocks let Hunter's Tactical-UV donor slot use
@@ -309,25 +540,476 @@ namespace Tarsiege
                 }
         }
 
-        Texture2D ControlFor(Transform tier, Material material)
+        IEnumerable<Transform> PaintedTiers()
         {
-            if (material != null &&
-                material.name.IndexOf(
-                    "Hunter_Donor", System.StringComparison.OrdinalIgnoreCase) >= 0)
-                return _tacticalArmorControl;
+            foreach (Transform tier in _tiers) yield return tier;
+            foreach (Transform tier in _firstPersonTiers) yield return tier;
+        }
+
+        static bool IsTrooperTop(Material material)
+        {
+            if (material == null) return false;
+            string name = material.name;
+            return name.IndexOf("Trooper", System.StringComparison.OrdinalIgnoreCase) >= 0 &&
+                   name.IndexOf("Top", System.StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        static bool IsHunterBelt(Material material)
+        {
+            return material != null && material.name.IndexOf(
+                "Hunter_Belt", System.StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        static bool IsHunterPanel(Material material)
+        {
+            return material != null && material.name.IndexOf(
+                "Hunter_Panel", System.StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        static bool IsHunterShoulderPanel(Material material)
+        {
+            return material != null && material.name.IndexOf(
+                "Hunter_ShoulderPanel",
+                System.StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        static bool IsHunterSeam(Material material)
+        {
+            return material != null && material.name.IndexOf(
+                "Hunter_Seam", System.StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        static bool IsApprovedKiteLight(Material material)
+        {
+            return material != null && material.name.StartsWith(
+                "M_Kite_Light_", System.StringComparison.OrdinalIgnoreCase);
+        }
+
+        static bool IsKiteLightPredatorHead(Material material)
+        {
+            return material != null && material.name.StartsWith(
+                "M_Kite_Light_Predator_",
+                System.StringComparison.OrdinalIgnoreCase);
+        }
+
+        static bool IsKiteLightPredatorVisor(Material material)
+        {
+            return IsKiteLightPredatorHead(material) && material.name.IndexOf(
+                "_Visor_", System.StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        static Color KiteLightPredatorColor(Team team, Material material)
+        {
+            bool forge = team == Team.Beta;
+            string name = material.name;
+            if (name.IndexOf("_Brow_",
+                    System.StringComparison.OrdinalIgnoreCase) >= 0)
+                return forge
+                    ? new Color(.013f, .010f, .009f, 1f)
+                    : new Color(.010f, .014f, .017f, 1f);
+            if (name.IndexOf("_Face_",
+                    System.StringComparison.OrdinalIgnoreCase) >= 0)
+                return forge
+                    ? new Color(.175f, .100f, .045f, 1f)
+                    : new Color(.125f, .150f, .160f, 1f);
+            if (name.IndexOf("_Visor_",
+                    System.StringComparison.OrdinalIgnoreCase) >= 0)
+                return forge
+                    ? new Color(.95f, .16f, .018f, 1f)
+                    : new Color(.025f, .68f, .19f, 1f);
+            return forge
+                ? new Color(.060f, .055f, .050f, 1f)
+                : new Color(.055f, .072f, .080f, 1f);
+        }
+
+        static Color KiteLightPredatorEmission(Team team)
+        {
+            return team == Team.Beta
+                ? new Color(2.0f, .22f, .015f, 1f)
+                : new Color(.03f, 1.6f, .28f, 1f);
+        }
+
+        static bool IsApprovedRoamerMedium(Material material)
+        {
+            return material != null && material.name.StartsWith(
+                "M_Roamer_Medium_", System.StringComparison.OrdinalIgnoreCase);
+        }
+
+static bool IsApprovedRoamerMediumHead(Material material)
+        {
+            return material != null && material.name.Equals(
+                "M_Roamer_Medium_Head",
+                System.StringComparison.OrdinalIgnoreCase);
+        }
+
+
+        static bool IsApprovedBreakerHeavy(Material material)
+        {
+            return material != null && material.name.StartsWith(
+                "M_Breaker_Heavy_", System.StringComparison.OrdinalIgnoreCase);
+        }
+
+        static Color ApprovedRoamerMediumColor(Team team, Material material)
+        {
+            string name = material.name;
+            bool forge = team == Team.Beta;
+            if (name.IndexOf("_Base", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                return forge
+                    ? new Color(.035f, .038f, .042f, 1f)
+                    : new Color(.035f, .040f, .045f, 1f);
+            if (name.IndexOf("_Intake", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                return forge
+                    ? new Color(.008f, .010f, .012f, 1f)
+                    : new Color(.008f, .010f, .012f, 1f);
+            if (name.IndexOf("_Line", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                return forge
+                    ? new Color(.52f, .12f, .018f, 1f)
+                    : new Color(.045f, .30f, .12f, 1f);
+            if (name.IndexOf("_Secondary", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                return forge
+                    ? new Color(.11f, .12f, .13f, 1f)
+                    : new Color(.07f, .085f, .095f, 1f);
+            if (name.IndexOf("_Accent", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                return forge
+                    ? new Color(.20f, .10f, .045f, 1f)
+                    : new Color(.08f, .18f, .12f, 1f);
+            if (name.IndexOf("_Keel", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                return forge
+                    ? new Color(.13f, .075f, .038f, 1f)
+                    : new Color(.09f, .10f, .105f, 1f);
+            return forge
+                ? new Color(.16f, .17f, .18f, 1f)
+                : new Color(.72f, .62f, .54f, 1f);
+        }
+
+        static void ApplyApprovedRoamerMediumLivery(
+            MaterialPropertyBlock block, Team team, Renderer renderer)
+        {
+            bool forge = team == Team.Beta;
+            int role = ApprovedRoamerMediumRole(renderer.name);
+            Color body = forge
+                ? new Color(.006f, .008f, .011f, 1f)
+                : new Color(.022f, .030f, .040f, 1f);
+            Color primary = forge
+                ? new Color(.083f, .090f, .098f, 1f)
+                : new Color(.67f, .63f, .54f, 1f);
+            Color secondary = forge
+                ? new Color(.012f, .016f, .021f, 1f)
+                : new Color(.055f, .066f, .076f, 1f);
+            Color tertiary = forge
+                ? new Color(.16f, .085f, .032f, 1f)
+                : new Color(.020f, .072f, .085f, 1f);
+            Color accent = forge
+                ? new Color(.31f, .075f, .020f, 1f)
+                : new Color(.030f, .085f, .048f, 1f);
+            float metallic = forge ? .42f : .16f;
+            float smoothness = forge ? .54f : .34f;
+            int pattern = role == 0 ? 0 : forge
+                ? WardenPattern(role)
+                : VanguardPattern(role);
+            bool marked = role == 1 || role == 2 || role == 3 || role == 5;
+            bool mirror = renderer.name.EndsWith(
+                "_R", System.StringComparison.Ordinal);
+            Bounds bounds = renderer.bounds;
+
+            block.SetColor(LiveryPrimaryId, role == 0 ? body : primary);
+            block.SetColor(LiverySecondaryId, role == 0 ? body : secondary);
+            block.SetColor(LiveryTertiaryId, role == 0 ? body : tertiary);
+            block.SetColor(LiveryAccentId, accent);
+            block.SetFloat(LiveryPatternId, pattern);
+            block.SetFloat(LiveryMarkingId, marked ? (forge ? 4f : 5f) : 0f);
+            block.SetFloat(LiveryMirrorId, mirror ? 1f : 0f);
+            block.SetFloat(LiveryRoleId, role);
+            block.SetFloat(MetallicId, role == 0 ? .07f : metallic);
+            block.SetFloat(LiverySecondaryMetallicId,
+                role == 0 ? .10f : Mathf.Clamp01(metallic + .18f));
+            block.SetFloat(SmoothnessId, role == 0 ? .22f : smoothness);
+            block.SetFloat(LiverySecondarySmoothnessId,
+                role == 0 ? .26f : Mathf.Clamp01(smoothness + .09f));
+            block.SetVector(LiveryPartMinId, new Vector4(
+                bounds.min.x, bounds.min.y, bounds.min.z, 0f));
+            block.SetVector(LiveryPartMaxId, new Vector4(
+                bounds.max.x, bounds.max.y, bounds.max.z, 0f));
+        }
+
+        static int ApprovedRoamerMediumRole(string name)
+        {
+            if (name == "MEDIUM_BaseBody") return 0;
+            if (name.IndexOf("ChestPlate", System.StringComparison.Ordinal) >= 0)
+                return 1;
+            if (name.IndexOf("ShoulderShell", System.StringComparison.Ordinal) >= 0)
+                return 2;
+            if (name.IndexOf("SideShell", System.StringComparison.Ordinal) >= 0)
+                return 3;
+            if (name.IndexOf("HipShell", System.StringComparison.Ordinal) >= 0 ||
+                name.IndexOf("AbdomenShell", System.StringComparison.Ordinal) >= 0)
+                return 4;
+            if (name.IndexOf("ThighShell", System.StringComparison.Ordinal) >= 0)
+                return 5;
+            if (name.IndexOf("KneeGuard", System.StringComparison.Ordinal) >= 0)
+                return 6;
+            if (name.IndexOf("ShinFront", System.StringComparison.Ordinal) >= 0)
+                return 7;
+            return 3;
+        }
+
+        static int VanguardPattern(int role) => role switch
+        {
+            1 => 18,
+            2 => 2,
+            3 => 13,
+            4 => 19,
+            5 => 23,
+            6 => 14,
+            7 => 6,
+            _ => 0,
+        };
+
+        static int WardenPattern(int role) => role switch
+        {
+            1 => 19,
+            2 => 27,
+            3 => 26,
+            4 => 22,
+            5 => 25,
+            6 => 18,
+            7 => 17,
+            _ => 0,
+        };
+
+static Texture2D ApprovedRoamerMediumHeadTexture(
+            Team team, string role)
+        {
+            const string root =
+                "Textures/Character/RoamerMediumApproved/";
+            if (role == "NormalGL" || role == "AO")
+                return Resources.Load<Texture2D>(
+                    root + "T_Roamer_Medium_Head_" + role);
+            string faction = team == Team.Beta ? "Forge" : "Gale";
+            return Resources.Load<Texture2D>(
+                root + "T_Roamer_Medium_Head_" +
+                faction + "_" + role);
+        }
+
+
+        static Texture2D ApprovedKiteLightBase(Team team, Material material)
+        {
+            if (!IsApprovedKiteLight(material)) return null;
+            const string root =
+                "Textures/Character/KiteLightApproved/";
+            string faction = team == Team.Beta ? "Forge" : "Gale";
+            if (material.name.IndexOf(
+                    "Body_", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                return Resources.Load<Texture2D>(root +
+                    "T_Kite_Light_" + faction + "_Body_BaseColor");
+
+            string category = null;
+            if (material.name.IndexOf("Helmet_Lower",
+                    System.StringComparison.OrdinalIgnoreCase) >= 0)
+                category = "Lower";
+            else if (material.name.IndexOf("Helmet_Snout",
+                    System.StringComparison.OrdinalIgnoreCase) >= 0)
+                category = "Snout";
+            else if (material.name.IndexOf("Helmet_Face",
+                    System.StringComparison.OrdinalIgnoreCase) >= 0)
+                category = "Face";
+            else if (material.name.IndexOf("Helmet_Crown",
+                    System.StringComparison.OrdinalIgnoreCase) >= 0)
+                category = "Crown";
+            else if (material.name.IndexOf("Helmet_Temple",
+                    System.StringComparison.OrdinalIgnoreCase) >= 0)
+                category = "Temple";
+            else if (material.name.IndexOf("Helmet_Visor",
+                    System.StringComparison.OrdinalIgnoreCase) >= 0)
+                category = "Visor";
+            return category == null ? null : Resources.Load<Texture2D>(root +
+                "T_Kite_Light_" + faction + "_Helmet_" + category +
+                "_BaseColor");
+        }
+
+        static Texture2D ApprovedKiteLightNormal(
+            Team team, Material material)
+        {
+            if (!IsApprovedKiteLight(material)) return null;
+            const string root =
+                "Textures/Character/KiteLightApproved/";
+            if (material.name.IndexOf(
+                    "Body_", System.StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                string faction = team == Team.Beta ? "Forge" : "Gale";
+                return Resources.Load<Texture2D>(root +
+                    "T_Kite_Light_" + faction + "_Body_NormalGL");
+            }
+            return Resources.Load<Texture2D>(root +
+                "T_Kite_Light_Helmet_NormalGL");
+        }
+
+        static bool IsHunterDonor(Material material)
+        {
+            return material != null && material.name.IndexOf(
+                "Hunter_Donor", System.StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+
+        Texture2D HunterPanelTexture(Team team, string channel)
+        {
+            const string root = "Textures/Character/TeamArmor/T_Hunter_Panels_";
+            bool beta = team == Team.Beta;
+            string faction = beta ? "Forge" : "Gale";
+            switch (channel)
+            {
+                case "BaseColor":
+                    if (beta)
+                        return _hunterBetaPanelBase ??= Resources.Load<Texture2D>(
+                            root + faction + "_BaseColor");
+                    return _hunterAlphaPanelBase ??= Resources.Load<Texture2D>(
+                        root + faction + "_BaseColor");
+                case "NormalGL":
+                    if (beta)
+                        return _hunterBetaPanelNormal ??= Resources.Load<Texture2D>(
+                            root + faction + "_NormalGL");
+                    return _hunterAlphaPanelNormal ??= Resources.Load<Texture2D>(
+                        root + faction + "_NormalGL");
+                case "MetallicSmoothness":
+                    if (beta)
+                        return _hunterBetaPanelMetallicSmoothness ??=
+                            Resources.Load<Texture2D>(
+                                root + faction + "_MetallicSmoothness");
+                    return _hunterAlphaPanelMetallicSmoothness ??=
+                        Resources.Load<Texture2D>(
+                            root + faction + "_MetallicSmoothness");
+                default:
+                    if (beta)
+                        return _hunterBetaPanelOcclusion ??= Resources.Load<Texture2D>(
+                            root + faction + "_Occlusion");
+                    return _hunterAlphaPanelOcclusion ??= Resources.Load<Texture2D>(
+                        root + faction + "_Occlusion");
+            }
+        }
+
+        Texture2D TrooperTopPaint(Team team)
+        {
+            const string root = "Textures/Character/TeamArmor/";
+            if (team == Team.Beta)
+            {
+                if (_trooperBetaTopPaint == null)
+                    _trooperBetaTopPaint = Resources.Load<Texture2D>(
+                        root + "T_Trooper_Top_ForgePaint");
+                return _trooperBetaTopPaint;
+            }
+            if (_trooperAlphaTopPaint == null)
+                _trooperAlphaTopPaint = Resources.Load<Texture2D>(
+                    root + "T_Trooper_Top_GalePaint");
+            return _trooperAlphaTopPaint;
+        }
+
+        Texture2D RobotBasePaint(Transform tier, Material material, Team team)
+        {
+            if (tier == null) return null;
+            const string root = "Textures/Character/TeamArmor/";
+            bool beta = team == Team.Beta;
+            if (tier.name.EndsWith("Light", System.StringComparison.Ordinal))
+            {
+                if (IsHunterDonor(material))
+                {
+                    if (beta)
+                        return _hunterDonorForgeBasePaint ??= Resources.Load<Texture2D>(
+                            root + "T_TacticalHunter_BaseColor_ForgePaint");
+                    return _hunterDonorGaleBasePaint ??= Resources.Load<Texture2D>(
+                        root + "T_TacticalHunter_BaseColor_GalePaint");
+                }
+                if (beta)
+                {
+                    if (_hunterBetaBasePaint == null)
+                        _hunterBetaBasePaint = Resources.Load<Texture2D>(
+                            root + "T_Hunter_BaseColor_ForgePaint_AuthoredV2");
+                    return _hunterBetaBasePaint;
+                }
+                if (_hunterAlphaBasePaint == null)
+                    _hunterAlphaBasePaint = Resources.Load<Texture2D>(
+                        root + "T_Hunter_BaseColor_GalePaint_AuthoredV2");
+                return _hunterAlphaBasePaint;
+            }
+            if (tier.name.EndsWith("Heavy", System.StringComparison.Ordinal))
+            {
+                if (beta)
+                {
+                    if (_exterminatorBetaBasePaint == null)
+                        _exterminatorBetaBasePaint = Resources.Load<Texture2D>(
+                            root + "T_Exterminator_BaseColor_ForgePaint");
+                    return _exterminatorBetaBasePaint;
+                }
+                if (_exterminatorAlphaBasePaint == null)
+                    _exterminatorAlphaBasePaint = Resources.Load<Texture2D>(
+                        root + "T_Exterminator_BaseColor_GalePaint");
+                return _exterminatorAlphaBasePaint;
+            }
+            if (tier.name.EndsWith("Medium", System.StringComparison.Ordinal))
+            {
+                if (beta)
+                {
+                    if (_tacticalBetaBasePaint == null)
+                        _tacticalBetaBasePaint = Resources.Load<Texture2D>(
+                            root + "T_Tactical_BaseColor_ForgePaint");
+                    return _tacticalBetaBasePaint;
+                }
+                if (_tacticalAlphaBasePaint == null)
+                    _tacticalAlphaBasePaint = Resources.Load<Texture2D>(
+                        root + "T_Tactical_BaseColor_GalePaint");
+                return _tacticalAlphaBasePaint;
+            }
+            return null;
+        }
+
+        Texture2D ControlFor(Transform tier, Material material, Team team)
+        {
+            if (IsHunterDonor(material))
+            {
+                const string root = "Textures/Character/TeamArmor/";
+                if (team == Team.Beta)
+                    return _hunterDonorForgeControl ??= Resources.Load<Texture2D>(
+                        root + "T_TacticalHunter_Forge_ArmorControl");
+                return _hunterDonorGaleControl ??= Resources.Load<Texture2D>(
+                    root + "T_TacticalHunter_Gale_ArmorControl");
+            }
             if (tier != null && tier.name.EndsWith(
                     "Light", System.StringComparison.Ordinal))
+            {
+                if (team == Team.Alpha && _hunterGaleArmorControl != null)
+                    return _hunterGaleArmorControl;
+                if (team == Team.Beta && _hunterForgeArmorControl != null)
+                    return _hunterForgeArmorControl;
                 return _hunterArmorControl;
+            }
             if (tier != null && tier.name.EndsWith(
                     "Heavy", System.StringComparison.Ordinal))
                 return _exterminatorArmorControl;
             return _tacticalArmorControl;
         }
 
+        Texture2D NormalFor(Transform tier, Material material, Team team)
+        {
+            if (tier == null || !tier.name.EndsWith(
+                    "Light", System.StringComparison.Ordinal))
+                return null;
+            if (IsHunterDonor(material))
+            {
+                const string root = "Textures/Character/TeamArmor/";
+                if (team == Team.Beta)
+                    return _hunterDonorForgeNormal ??= Resources.Load<Texture2D>(
+                        root + "T_TacticalHunter_Forge_NormalGL");
+                return _hunterDonorGaleNormal ??= Resources.Load<Texture2D>(
+                    root + "T_TacticalHunter_Gale_NormalGL");
+            }
+            if (team == Team.Alpha) return _hunterGaleTattooNormal;
+            if (team == Team.Beta) return _hunterForgeTattooNormal;
+            return null;
+        }
+
         static bool IsUnderWeaponSocket(Transform t)
         {
             for (Transform p = t; p != null; p = p.parent)
-                if (p.name == "WeaponSocket_R") return true;
+                if (p.name == "WeaponSocket_R" || p.name == "ViewmodelSocket") return true;
             return false;
         }
 

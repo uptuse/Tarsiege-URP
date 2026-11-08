@@ -391,7 +391,7 @@ namespace Tarsiege
 
             _serversStatus = Styles.Label(
                 "Server names come from the servers themselves and are not verified. " +
-                "A row is a claim; joining is the proof.", 11, Styles.TextDim);
+                "Joining confirms compatibility.", 11, Styles.TextDim);
             _serversStatus.style.whiteSpace = WhiteSpace.Normal;
             parent.Add(_serversStatus);
 
@@ -477,7 +477,7 @@ namespace Tarsiege
             }
 
             SetServersStatus(rows.Count + " listed, " + joinable + " joinable by this build. " +
-                             "Listings are unverified — joining is the proof.");
+                             "Listings are unverified — joining confirms compatibility.");
         }
 
         void JoinListed(DiscoveryServerRow server)

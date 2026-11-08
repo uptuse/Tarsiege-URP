@@ -55,6 +55,7 @@ namespace Tarsiege
         /// </summary>
         public static GameObject Spawn(Vector3 from, Vector3 to, string fxName)
         {
+            if (string.IsNullOrEmpty(fxName)) return null;
             Vector3 delta = to - from;
             float dist = delta.magnitude;
             if (dist < MinimumTracerMetres) return null;

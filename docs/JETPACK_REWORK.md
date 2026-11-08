@@ -1,5 +1,11 @@
 # Project Jetpack — Pole Motion, Ribbons, Detail, Skiing
 
+> **Status:** historical mechanical-jetpack exploration. This document is not the
+> product or implementation authority for player movement ribbons. Use
+> `docs/LET_GRAVITY_WAIT_WAKE_IMPLEMENTATION_PLAYBOOK.md` for the approved Wake system.
+> Pole articulation, actuators, socket travel, backpack remodeling, outriggers, and
+> wingtip vortices remain unapproved unless separately directed by the owner.
+
 ## Context
 
 The four-pole "X-jet" pack (`Jetpack_X`) is well-built structurally — bone-mounted to the chest,

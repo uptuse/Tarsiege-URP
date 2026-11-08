@@ -39,7 +39,7 @@ namespace Tarsiege.EditorBuild
         static readonly HashSet<string> Emissive = new() { "Glow", "DiscGlow" };
         static readonly HashSet<string> Transparent = new() { "Glass" };
 
-        [MenuItem("Tarsiege/Forge Generated Weapons")]
+        [MenuItem("Let Gravity Wait/Forge Generated Weapons")]
         public static void Forge()
         {
             var repo = Directory.GetParent(Application.dataPath)!.FullName;

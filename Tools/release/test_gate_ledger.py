@@ -186,7 +186,7 @@ class RuleTests(LedgerFixture):
             row(evidence_class=gl.LOCAL_LINUX, prereq="a fast machine")))
         self.assertEqual(self.check(
             row(evidence_class=gl.LOCAL_LINUX,
-                prereq="Linux ELF at Builds/Linux64/TarsiegeServer; readelf")), set())
+                prereq="Linux ELF at Builds/Linux64/LetGravityWaitServer; readelf")), set())
 
     def test_runner_required_unless_external(self):
         self.assertIn("R1-006", self.check(row(runner="-")))

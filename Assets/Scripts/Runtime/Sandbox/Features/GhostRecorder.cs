@@ -108,8 +108,8 @@ namespace Tarsiege
                     var profile = ProfileStore.Current;
                     profile.bestCourseTime = elapsed;
                     ProfileStore.Save(profile);
-                    GameEvents.Notify($"COURSE PB — {elapsed:0.00}s ghost saved");
-                    ProgressionHooks.Award(100, "Ski course PB");
+                    GameEvents.Notify($"LINES PB — {elapsed:0.00}s ghost saved");
+                    ProgressionHooks.Award(100, "Lines PB");
                 }
             }
             StopRun();

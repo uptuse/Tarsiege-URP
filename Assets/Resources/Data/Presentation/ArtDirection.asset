@@ -18,20 +18,31 @@ MonoBehaviour:
   screenEmissiveNits: 12000
   emissiveExposureWeight: 1
   armorAccentEmissive: 1.6
-  alphaArmorPrimary: {r: 0.129, g: 0.31, b: 0.471, a: 1}
-  alphaArmorSecondary: {r: 0.659, g: 0.702, b: 0.714, a: 1}
-  alphaArmorMarking: {r: 0.784, g: 0.843, b: 0.847, a: 1}
-  alphaArmorEmissive: {r: 0, g: 0.71, b: 1, a: 1}
-  betaArmorPrimary: {r: 0.478, g: 0.157, b: 0.133, a: 1}
-  betaArmorSecondary: {r: 0.2, g: 0.125, b: 0.169, a: 1}
-  betaArmorMarking: {r: 0.725, g: 0.533, b: 0.388, a: 1}
-  betaArmorEmissive: {r: 1, g: 0.361, b: 0, a: 1}
+  alphaArmorBase: {r: 0.72, g: 0.73, b: 0.7, a: 1}
+  alphaArmorFrame: {r: 0.05, g: 0.06, b: 0.065, a: 1}
+  alphaArmorTeamPanel: {r: 0.1, g: 0.36, b: 0.27, a: 1}
+  alphaArmorAccent: {r: 0.1, g: 0.92, b: 0.5, a: 1}
+  betaArmorBase: {r: 0.16, g: 0.15, b: 0.14, a: 1}
+  betaArmorFrame: {r: 0.085, g: 0.06, b: 0.042, a: 1}
+  betaArmorTeamPanel: {r: 0.48, g: 0.25, b: 0.08, a: 1}
+  betaArmorAccent: {r: 1, g: 0.36, b: 0.07, a: 1}
+  alphaArmorPrimary: {r: 0.14, g: 0.29, b: 0.245, a: 1}
+  alphaArmorSecondary: {r: 0.455, g: 0.592, b: 0.518, a: 1}
+  alphaArmorMarking: {r: 0.57, g: 0.66, b: 0.47, a: 1}
+  alphaArmorEmissive: {r: 0.145, g: 0.851, b: 0.51, a: 1}
+  betaArmorPrimary: {r: 0.38, g: 0.23, b: 0.14, a: 1}
+  betaArmorSecondary: {r: 0.8, g: 0.57, b: 0.36, a: 1}
+  betaArmorMarking: {r: 0.9, g: 0.58, b: 0.28, a: 1}
+  betaArmorEmissive: {r: 1, g: 0.42, b: 0.173, a: 1}
   neutralArmorPrimary: {r: 0.69, g: 0.69, b: 0.69, a: 1}
   neutralArmorSecondary: {r: 0.42, g: 0.44, b: 0.45, a: 1}
   teamPaintCoverage: 0.6
-  fieldMaintainedWear: 0.32
-  fieldMaintainedDirt: 0.26
-  armorPaintRoughness: 0.58
+  fieldMaintainedWear: 0.36
+  fieldMaintainedDirt: 0.24
+  armorPaintRoughness: 0.62
+  forgeCalibratedWear: 0.16
+  forgeCalibratedDirt: 0.1
+  forgePaintRoughness: 0.48
   paintedArmorMetallic: {x: 0, y: 0.15}
   paintedArmorSmoothness: {x: 0.3, y: 0.55}
   exposedMetalMetallic: {x: 0.75, y: 1}

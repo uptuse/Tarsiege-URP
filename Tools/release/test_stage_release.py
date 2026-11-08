@@ -20,10 +20,10 @@ class StageFixture(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.server = self.root / "server"
         self.server.mkdir()
-        executable = self.server / "TarsiegeServer"
+        executable = self.server / "LetGravityWaitServer"
         executable.write_bytes(b"ELF fixture")
         executable.chmod(0o755)
-        data = self.server / "TarsiegeServer_Data"
+        data = self.server / "LetGravityWaitServer_Data"
         data.mkdir()
         (data / "globalgamemanagers").write_bytes(b"data")
         self.dockerfile = self.root / "Dockerfile"
@@ -73,7 +73,7 @@ class StageFixture(unittest.TestCase):
         with tarfile.open(self.output / "server.tar.gz", "r:gz") as archive:
             self.assertEqual(
                 archive.getnames(),
-                ["server/TarsiegeServer", "server/TarsiegeServer_Data/globalgamemanagers"])
+                ["server/LetGravityWaitServer", "server/LetGravityWaitServer_Data/globalgamemanagers"])
 
     def test_archive_is_reproducible(self):
         first = self.stage()["server_archive_sha256"]
@@ -89,12 +89,12 @@ class StageFixture(unittest.TestCase):
             self.stage()
 
     def test_refuses_non_executable_server(self):
-        (self.server / "TarsiegeServer").chmod(0o644)
+        (self.server / "LetGravityWaitServer").chmod(0o644)
         with self.assertRaisesRegex(sr.StageError, "executable"):
             self.stage()
 
     def test_refuses_symlink_in_bundle(self):
-        os.symlink(self.server / "TarsiegeServer", self.server / "alias")
+        os.symlink(self.server / "LetGravityWaitServer", self.server / "alias")
         with self.assertRaisesRegex(sr.StageError, "symlink"):
             self.stage()
 

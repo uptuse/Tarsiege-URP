@@ -17,7 +17,7 @@ namespace Tarsiege
         public Transform[] patrolRoute;
         public float lifetime = 240f;
 
-        public string DisplayName => "Beta Patrol";
+        public string DisplayName => "Forge Patrol";
         public bool Running { get; private set; }
         public bool PlayerParticipated { get; private set; }
 
@@ -83,7 +83,7 @@ namespace Tarsiege
                     _shrikes.RemoveAt(i);
                     if (info.sourceTeam == Team.Alpha)
                         PlayerParticipated = true; // kill XP itself comes from ProgressionHooks
-                    GameEvents.Notify("Patrol Shrike down");
+                    GameEvents.Notify("Patrol Dart down");
                 }
             }
         }
@@ -155,7 +155,7 @@ namespace Tarsiege
             if (health != null)
             {
                 health.team = Team.Beta;
-                health.displayName = "Beta Patrol Shrike";
+                health.displayName = "Forge Patrol Dart";
             }
             var targetable = go.GetComponent<TargetableEntity>();
             if (targetable != null) targetable.team = Team.Beta;

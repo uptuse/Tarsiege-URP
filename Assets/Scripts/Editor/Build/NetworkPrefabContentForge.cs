@@ -15,7 +15,7 @@ namespace Tarsiege.Editor
         const string OutputPath =
             "Assets/Scripts/Runtime/Simulation/NetworkPrefabRevision.g.cs";
 
-        [MenuItem("Tarsiege/Build/Forge Network Prefab Content")]
+        [MenuItem("Let Gravity Wait/Build/Forge Network Prefab Content")]
         internal static void Run()
         {
             var rows = new List<Row>();

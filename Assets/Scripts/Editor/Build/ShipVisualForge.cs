@@ -50,7 +50,7 @@ namespace Tarsiege.EditorBuild
             new Job { vehicle = "Vehicle_Sparrow", cloneOf = "Vehicle_Shrike",
                 shipPrefab = "Assets/Sparrow_Fighter/Prefabs/Sparrow_blue Variant.prefab",
                 targetLength = 7.5f, lift = 0.1f,
-                defName = "Sparrow", displayName = "Sparrow",
+                defName = "Sparrow", displayName = "Kestrel",
                 tune = d => { d.locomotionMode = Tarsiege.VehicleLocomotionMode.GroundSkimmer;
                               d.maxSpeed = 125f; d.boostMaxSpeed = 165f; d.thrustAccel = 55f;
                               d.boostAccel = 90f; d.maxHealth = 150f; d.mass = 450f;
@@ -62,7 +62,7 @@ namespace Tarsiege.EditorBuild
             new Job { vehicle = "Vehicle_R35", cloneOf = "Vehicle_Shrike",
                 shipPrefab = "Assets/R35/Dropship_R35.prefab",
                 targetLength = 18f, lift = 0.45f,
-                defName = "R35", displayName = "Dropship R35",
+                defName = "R35", displayName = "Caravan R-35",
                 tune = d => { d.maxSpeed = 60f; d.boostMaxSpeed = 80f; d.thrustAccel = 22f;
                               d.boostAccel = 38f; d.boostEnergyPerSecond = 30f;
                               d.maxHealth = 1100f; d.mass = 3400f; d.pitchYawSpeed = 65f;

@@ -7,10 +7,12 @@ using UnityEngine;
 namespace Tarsiege
 {
     /// <summary>
-    /// Owner feel-test rig for SKI GLUE: drops the forged gauntlet into a live sandbox
-    /// session, turns the experimental flag on for the local player, and puts them on
-    /// the first piece. Self-installing and code-only — no scene contact, no forge
-    /// chain, nothing to un-wire when glue graduates or gets deleted.
+    /// Owner feel-test rig for SKI GLUE: activates the forge-authored gauntlet that
+    /// sits inactive in the scene, turns the experimental flag on for the local player,
+    /// and puts them on the first piece. The gauntlet pieces are placed by
+    /// <c>SkiGlueGauntletForge.PlaceInScene</c> during the scene build, so
+    /// <c>ColliderIdentityForge</c> stamps their colliders — no runtime-spawned
+    /// colliders on layer 16.
     ///
     /// <para>Armed ONLY by the marker file <c>Tools/playtest/SKI_GLUE_ENABLE</c>, the
     /// same pattern as <see cref="FxShowcaseDirector"/> and PlayBridge. Offline-only
@@ -28,16 +30,8 @@ namespace Tarsiege
     public sealed class SkiGlueGauntletDirector : MonoBehaviour
     {
         const string MarkerPath = "Tools/playtest/SKI_GLUE_ENABLE";
-        const string PrefabResource = "SkiGlueGauntlet";
+        const string SceneRootName = "SkiGlueGauntlet";
         const string AnchorsPath = "Artifacts/skiglue/anchors.json";
-
-        /// <summary>
-        /// Open valley floor east of the sandbox base, lifted well clear of the terrain.
-        /// The course is a prop in the sky on purpose: interiors are the thing under
-        /// test, and terrain leaking into a glue cast would confuse every reading.
-        /// </summary>
-        static readonly Vector3 SiteXZ = new Vector3(1250f, 0f, 1600f);
-        const float SiteAltitude = 150f;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Install()
@@ -52,7 +46,7 @@ namespace Tarsiege
             var go = new GameObject("__SkiGlueGauntletDirector");
             DontDestroyOnLoad(go);
             go.AddComponent<SkiGlueGauntletDirector>();
-            Debug.Log("[SkiGlue] armed — installing the gauntlet at " + SiteXZ);
+            Debug.Log("[SkiGlue] armed — activating the forge-authored gauntlet");
         }
 
         GameObject _course;
@@ -79,26 +73,23 @@ namespace Tarsiege
                 yield return null;
             }
 
-            var prefab = Resources.Load<GameObject>(PrefabResource);
-            if (prefab == null)
+            // The gauntlet is forge-authored as inactive scene children (placed by
+            // SkiGlueGauntletForge.PlaceInScene during ForgeScene). Find and activate
+            // it instead of spawning raw colliders at runtime — runtime-spawned
+            // colliders on layer 16 bypass ColliderIdentityForge and latch the
+            // SimulationHost fatal.
+            _course = FindInactiveByName(SceneRootName);
+            if (_course == null)
             {
-                // Gitignored output: a fresh clone legitimately has no gauntlet. Degrade
-                // with an actionable line rather than throwing into the owner's session.
-                Debug.LogWarning("[SkiGlue] gauntlet prefab missing — run " +
-                                 "Tools/forge.sh ForgeSkiGlueGauntlet (its output lives " +
-                                 "under the gitignored Assets/ThirdParty/).");
+                Debug.LogWarning("[SkiGlue] gauntlet not found in scene — run " +
+                                 "Tools/forge.sh ForgeSkiGlueGauntlet ForgeScene " +
+                                 "(the gauntlet is placed as inactive scene children " +
+                                 "during the scene build).");
                 enabled = false;
                 yield break;
             }
 
-            Vector3 origin = SiteXZ;
-            var terrain = Terrain.activeTerrain;
-            origin.y = terrain != null
-                ? terrain.SampleHeight(SiteXZ) + terrain.GetPosition().y + SiteAltitude
-                : SiteAltitude;
-
-            _course = Instantiate(prefab, origin, Quaternion.identity);
-            _course.name = "SkiGlueGauntlet";
+            _course.SetActive(true);
             WriteAnchors(_course);
 
             // The avatar is spawned by the sandbox session, which may not have run yet.
@@ -120,8 +111,35 @@ namespace Tarsiege
             if (start != null)
                 avatar.motor.Teleport(start.position, Vector3.zero);
 
-            Debug.Log("[SkiGlue] glue ON for the local player; course at " + origin +
-                      "; anchors -> " + AnchorsPath);
+            Debug.Log("[SkiGlue] glue ON for the local player; course at " +
+                      _course.transform.position + "; anchors -> " + AnchorsPath);
+        }
+
+        /// <summary>
+        /// Find an inactive root GameObject by name in the active scene. The gauntlet
+        /// is placed inactive by the forge, so <c>FindFirstObjectByType</c> (which
+        /// skips inactive by default) cannot reach it; a manual root-walk is needed.
+        /// </summary>
+        static GameObject FindInactiveByName(string objectName)
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            foreach (GameObject root in scene.GetRootGameObjects())
+            {
+                GameObject found = SearchChildren(root.transform, objectName);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        static GameObject SearchChildren(Transform t, string objectName)
+        {
+            if (t.name == objectName) return t.gameObject;
+            for (int i = 0; i < t.childCount; i++)
+            {
+                GameObject found = SearchChildren(t.GetChild(i), objectName);
+                if (found != null) return found;
+            }
+            return null;
         }
 
         static Transform FindAnchor(Transform root, string anchorName)

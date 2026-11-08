@@ -215,9 +215,10 @@ namespace Tarsiege
 
             _rootLayer = Styles.FullScreen();
             _rootLayer.pickingMode = PickingMode.Position;
-            _rootLayer.style.backgroundColor = new Color(0f, 0f, 0f, 0.72f);
+            _rootLayer.style.backgroundColor = new Color(0f, 0f, 0f, 0.25f);
             _rootLayer.style.justifyContent = Justify.Center;
-            _rootLayer.style.alignItems = Align.Center;
+            _rootLayer.style.alignItems = Align.FlexStart;
+            _rootLayer.style.paddingLeft = Length.Percent(6f);
             root.Add(_rootLayer);
 
             _panel = Styles.Column();
@@ -237,17 +238,24 @@ namespace Tarsiege
 
         void BuildBranding(VisualElement parent)
         {
-            var title = Styles.Label("TARSIEGE", 42, Styles.Accent, true);
+            var title = Styles.Label("LET GRAVITY WAIT", 32, Styles.Accent, true);
             title.style.unityTextAlign = TextAnchor.MiddleCenter;
-            title.style.letterSpacing = 8f;
+            title.style.letterSpacing = 3.5f;
             Styles.Shadow(title);
             parent.Add(title);
 
-            var subtitle = Styles.Label("JETPACK SKIRMISH", 11, Styles.TextDim);
+            var subtitle = Styles.Label("EVERY SURFACE IS MOVEMENT.", 11, Styles.TextDim, true);
             subtitle.style.unityTextAlign = TextAnchor.MiddleCenter;
-            subtitle.style.letterSpacing = 4f;
-            subtitle.style.marginBottom = 16f;
+            subtitle.style.letterSpacing = 2.5f;
+            subtitle.style.marginTop = 5f;
             parent.Add(subtitle);
+
+            var movementLine = Styles.Label("DIVE.  DRIFT.  FLY.", 10, Styles.Accent);
+            movementLine.style.unityTextAlign = TextAnchor.MiddleCenter;
+            movementLine.style.letterSpacing = 2f;
+            movementLine.style.marginTop = 4f;
+            movementLine.style.marginBottom = 16f;
+            parent.Add(movementLine);
 
             var rule = new VisualElement();
             rule.style.height = 1f;

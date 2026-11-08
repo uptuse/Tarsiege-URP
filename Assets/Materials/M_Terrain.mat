@@ -99,9 +99,9 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _EnableHeightBlend: 0
+    - _EnableHeightBlend: 1
     - _EnableInstancedPerPixelNormal: 1
-    - _HeightTransition: 0
+    - _HeightTransition: 0.06
     - _Metallic0: 0
     - _Metallic1: 0
     - _Metallic2: 0

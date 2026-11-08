@@ -24,6 +24,11 @@ MonoBehaviour:
   inheritFactor: 0
   muzzleFlashPrefab: {fileID: 2641233577360727392, guid: 97b2e3ea4b7004294a61d4aa0fa5e27c, type: 3}
   fireSound: {fileID: 8300000, guid: 42eb894f08ddb4c4bb1be612e9d1efab, type: 3}
+  fireSoundVariants:
+  - {fileID: 8300000, guid: 42eb894f08ddb4c4bb1be612e9d1efab, type: 3}
+  - {fileID: 8300000, guid: efbb1f33470b54c7e90986a46d5a47a0, type: 3}
+  - {fileID: 8300000, guid: cee45c545b8a24a89b770e7d2af0d3fd, type: 3}
+  - {fileID: 8300000, guid: 925d541a40119416fa100a7ececfdfdf, type: 3}
   damage: 20
   damageType: 2
   impulseNs: 100

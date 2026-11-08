@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 59b8e48e0fc974723910e887f038e366, type: 3}
   m_Name: Heavy
   m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.ArmorDefinition
-  displayName: Heavy
+  displayName: "Heavy \u2014 Breaker"
   mass: 130
   maxHealth: 220
   capsuleRadius: 0.55

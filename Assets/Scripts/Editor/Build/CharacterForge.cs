@@ -90,29 +90,38 @@ namespace Tarsiege.EditorBuild
 
         const string DerivedModelDir = "Assets/Meshes/Character/";
 
+        static string ApprovedBodyPrefab(string tier) =>
+            PrefabDir + "Approved/" + tier + "/PF_" +
+            (tier == "Light" ? "Kite_Light" :
+             tier == "Medium" ? "Roamer_Medium" : "Breaker_Heavy") +
+            "_Runtime_v1.prefab";
+
+        static float ApprovedBodyLocalScale(string tier) => tier switch
+        {
+            "Medium" => 1.026f,
+            "Heavy" => .902f,
+            _ => 1f,
+        };
+
         internal static readonly BodyTier[] BodyTiers =
         {
-            // Sci-Fi Trooper de-glossed to match the robot pack's satin industrial
-            // finish via MatchRobotFinish + neutral body materials. The Trooper's
-            // geometry reads as armored soldier out of the box (built-in chest plates,
-            // structured limbs) — unlike the Hunter robot, whose body/legs/midsection
-            // still read alien even after the humanize pass. The prior rejection was
-            // on art direction ("glossy Halo-hero look"), addressed here by clamping
-            // smoothness/metallic into the robot pack's range and neutralizing the
-            // albedo tint. 0.94 preserves the previous Light tier's height delta.
-            //
-            // Path C (Tools/blender/humanize_hunter.py) is the parallel track for
-            // fixing the Hunter body proportions directly; if the Hunter passes art
-            // review, swap this back.
-            new BodyTier("Light",  "Trooper", TrooperPaths.CharacterFbx, 0.94f),
-            new BodyTier("Medium", "Tactical", null, 1.000f),   // the reference height
+            // Approved pelvis-parity derivative: conformal mint yoke, continuous
+            // undersuit crotch, and a low-profile graphite belt. The PBR gate
+            // remains intact as the rollback asset.
+            new BodyTier("Light",  "Hunter",
+                DerivedModelDir + "SK_Kite_Roamer80_SurfaceAuthoredV11.fbx", 1.000f),
+            // Gate-0 torso derivative: retains Tactical's complete body and atlas,
+            // adding paintable abdomen segmentation plus jetpack-safe scapular
+            // plates.  The source pack remains the one-click rollback asset.
+            new BodyTier("Medium", "Tactical",
+                DerivedModelDir + "Candidates/SK_Tactical_MediumTorsoV1.fbx", 1.000f),
             // 1.818 m raw -> 2.145 m: about 17% taller than Medium, with the
             // Exterminator's much broader native frame making the visual jump
             // intentionally stronger. It still fits Heavy's 2.2 m capsule.
             new BodyTier("Heavy",  "Exterminator", null, 1.180f),
         };
 
-        [MenuItem("Tarsiege/Pipeline/Forge Character")]
+        [MenuItem("Let Gravity Wait/Pipeline/Forge Character")]
         internal static void Run()
         {
             var charModel = AssetDatabase.LoadAssetAtPath<GameObject>(CharacterPaths.CharacterFbx);
@@ -1452,6 +1461,66 @@ namespace Tarsiege.EditorBuild
         }
 
         /// <summary>
+        /// Installs the approved armor prefab while rebuilding the gameplay-facing
+        /// weapon socket and foregrip rig that used to live inside the superseded
+        /// vendor body. Keeping this in CharacterForge prevents a later pipeline run
+        /// from silently restoring Hunter/Tactical/Exterminator as the production 3P
+        /// bodies.
+        /// </summary>
+        static bool BuildApprovedTierUnder(Transform tierRoot, BodyTier tier,
+            AnimatorController ac3p, AnimatorController weapon3p)
+        {
+            string prefabPath = ApprovedBodyPrefab(tier.Tier);
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+            if (prefab == null) return false;
+
+            var body = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+            body.name = tier.Tier == "Light" ? "KiteLightApproved" :
+                        tier.Tier == "Medium" ? "RoamerMediumApproved" :
+                        "BreakerHeavyApproved";
+            body.transform.SetParent(tierRoot, false);
+            body.transform.localScale = Vector3.one * ApprovedBodyLocalScale(tier.Tier);
+
+            var animator = body.GetComponentInChildren<Animator>();
+            if (animator == null) animator = body.AddComponent<Animator>();
+            animator.runtimeAnimatorController = ac3p;
+            animator.applyRootMotion = false;
+            animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+            if (animator.avatar == null || !animator.avatar.isValid || !animator.avatar.isHuman)
+                throw new InvalidOperationException(
+                    "[Forge] Approved " + tier.Tier + " body needs a valid Humanoid avatar: " +
+                    prefabPath);
+
+            Transform rightHand = animator.GetBoneTransform(HumanBodyBones.RightHand) ??
+                                  FindDeep(body.transform, "hand.r") ??
+                                  FindDeep(body.transform, "hand_r");
+            Transform socketParent = rightHand != null ? rightHand : body.transform;
+            if (rightHand == null)
+                Debug.LogWarning("[Forge] Approved " + tier.Tier +
+                                 " body has no right hand — weapon socket uses model root.");
+
+            var socket = new GameObject("WeaponSocket_R");
+            socket.transform.SetParent(socketParent, false);
+            if (rightHand != null)
+            {
+                socket.transform.localRotation = CalibrateGripRotation(
+                    body, animator, ThirdPersonArmPose);
+                socket.transform.localPosition = GripLocalPos;
+            }
+
+            AddModelViewmodel(socket, "W3P_tf_weapon_a", CharacterPaths.WeaponA3P,
+                active: true, muzzleLocal: new Vector3(0f, 0.05f, 0.8f),
+                controller: weapon3p);
+            AddModelViewmodel(socket, "W3P_tf_sniper_a", CharacterPaths.Sniper3P,
+                active: false, muzzleLocal: new Vector3(0f, 0.05f, 1.0f));
+            AddMeshViewmodel(socket, "W3P_weapon_generic", "weapon_generic",
+                Vector3.zero, new Vector3(0f, 0f, 0.55f));
+            AddForegripIK(animator.gameObject, animator, socket.transform,
+                ThirdPersonArmPose);
+            return true;
+        }
+
+        /// <summary>
         /// One body prefab holding all three armor tiers as TIER_&lt;Light|Medium|Heavy&gt;
         /// children, exactly one active. ArmorVisualController activates
         /// "TIER_" + ArmorDefinition.name at runtime, so the child names must track the
@@ -1471,6 +1540,14 @@ namespace Tarsiege.EditorBuild
                 {
                     var tierRoot = new GameObject("TIER_" + t.Tier);
                     tierRoot.transform.SetParent(root.transform, false);
+
+                    if (BuildApprovedTierUnder(tierRoot.transform, t, ac3p, weapon3p))
+                    {
+                        if (!Mathf.Approximately(t.VisualScale, 1f))
+                            tierRoot.transform.localScale = Vector3.one * t.VisualScale;
+                        tierRoot.SetActive(t.Tier == "Medium");
+                        continue;
+                    }
 
                     string ch = t.Character;
                     string fbx = t.FbxPath;
@@ -1585,9 +1662,11 @@ namespace Tarsiege.EditorBuild
                     "_EmissiveStrength", source.GetFloat("_EmissiveStrength"));
         }
 
-        static Material HunterDonorMaterial()
+static Material HunterDonorMaterial()
         {
             const string matPath = "Assets/Materials/Character/M_Hunter_Donor.mat";
+            const string family =
+                "Assets/Resources/Textures/Character/TeamArmor/";
             var existing = AssetDatabase.LoadAssetAtPath<Material>(matPath);
             var src = BrightBodyMaterial("Tactical");
             if (src == null) return null;
@@ -1597,10 +1676,148 @@ namespace Tarsiege.EditorBuild
                 AssetDatabase.CreateAsset(mat, matPath);
             mat.CopyPropertiesFromMaterial(src);
             mat.shader = src.shader;
+            mat.SetTexture("_BaseColorMap", AssetDatabase.LoadAssetAtPath<Texture2D>(
+                family + "T_TacticalHunter_BaseColor_GalePaint.png"));
             mat.SetTexture("_ArmorControl", AssetDatabase.LoadAssetAtPath<Texture2D>(
-                ArmorTextureDir + "T_Tactical_ArmorControl.png"));
+                family + "T_TacticalHunter_Gale_ArmorControl.png"));
+            mat.SetTexture("_Normal", AssetDatabase.LoadAssetAtPath<Texture2D>(
+                family + "T_TacticalHunter_Gale_NormalGL.png"));
+            mat.SetTexture("_RoughMetAO", AssetDatabase.LoadAssetAtPath<Texture2D>(
+                family + "T_TacticalHunter_RoughMetAO.png"));
+            mat.SetTexture("_Emissive", AssetDatabase.LoadAssetAtPath<Texture2D>(
+                family + "T_TacticalHunter_Emissive.png"));
             EditorUtility.SetDirty(mat);
-            Forge.Ok(matPath + " (Tactical UV/PBR donor, runtime Hunter palette)");
+            Forge.Ok(matPath +
+                " (Tactical UV donor re-authored in Hunter material language)");
+            return mat;
+        }
+
+        static Material HunterBeltMaterial()
+        {
+            const string matPath = "Assets/Materials/Character/M_Hunter_Belt.mat";
+            var existing = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+            Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+            if (shader == null)
+            {
+                Debug.LogWarning("[Forge] URP/Lit missing for Hunter belt material.");
+                return existing;
+            }
+
+            Material mat = existing != null ? existing : new Material(shader);
+            if (existing == null)
+                AssetDatabase.CreateAsset(mat, matPath);
+            mat.shader = shader;
+            mat.SetColor("_BaseColor", new Color(.055f, .075f, .085f, 1f));
+            mat.SetFloat("_Metallic", .42f);
+            mat.SetFloat("_Smoothness", .48f);
+            EditorUtility.SetDirty(mat);
+            Forge.Ok(matPath + " (Hunter seamless graphite waist belt)");
+            return mat;
+        }
+
+        static Material HunterPanelMaterial()
+        {
+            const string matPath = "Assets/Materials/Character/M_Hunter_Panel.mat";
+            const string textureRoot =
+                "Assets/Resources/Textures/Character/TeamArmor/T_Hunter_Panels_";
+            var existing = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+            Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+            if (shader == null)
+            {
+                Debug.LogWarning("[Forge] URP/Lit missing for Hunter panel material.");
+                return existing;
+            }
+
+            Material mat = existing != null ? existing : new Material(shader);
+            if (existing == null)
+                AssetDatabase.CreateAsset(mat, matPath);
+            mat.name = "M_Hunter_Panel";
+            mat.shader = shader;
+            mat.SetColor("_BaseColor", Color.white);
+            mat.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>(
+                textureRoot + "Gale_BaseColor.png"));
+            mat.SetTexture("_BumpMap", AssetDatabase.LoadAssetAtPath<Texture2D>(
+                textureRoot + "Gale_NormalGL.png"));
+            mat.SetTexture("_MetallicGlossMap", AssetDatabase.LoadAssetAtPath<Texture2D>(
+                textureRoot + "Gale_MetallicSmoothness.png"));
+            mat.SetTexture("_OcclusionMap", AssetDatabase.LoadAssetAtPath<Texture2D>(
+                textureRoot + "Gale_Occlusion.png"));
+            mat.SetFloat("_BumpScale", 1f);
+            mat.SetFloat("_OcclusionStrength", 1f);
+            mat.SetFloat("_Metallic", .08f);
+            mat.SetFloat("_Smoothness", .38f);
+            mat.EnableKeyword("_NORMALMAP");
+            mat.EnableKeyword("_METALLICSPECGLOSSMAP");
+            mat.EnableKeyword("_OCCLUSIONMAP");
+            EditorUtility.SetDirty(mat);
+            Forge.Ok(matPath + " (Hunter authored conformal-panel PBR)");
+            return mat;
+        }
+
+        static Material HunterShoulderPanelMaterial()
+        {
+            const string matPath =
+                "Assets/Materials/Character/M_Hunter_ShoulderPanel.mat";
+            const string textureRoot =
+                "Assets/Resources/Textures/Character/TeamArmor/T_Hunter_Panels_";
+            var existing = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+            Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+            if (shader == null)
+            {
+                Debug.LogWarning(
+                    "[Forge] URP/Lit missing for Hunter shoulder panel material.");
+                return existing;
+            }
+
+            Material mat = existing != null ? existing : new Material(shader);
+            if (existing == null)
+                AssetDatabase.CreateAsset(mat, matPath);
+            mat.name = "M_Hunter_ShoulderPanel";
+            mat.shader = shader;
+            mat.SetColor("_BaseColor", Color.white);
+            mat.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>(
+                textureRoot + "Gale_BaseColor.png"));
+            // The shoulder UVs wrap a doubly-curved shell.  Applying the planar
+            // panel tangent-space normal atlas rotates light into the wrong team
+            // hue, so this material uses the production mesh normals instead.
+            mat.SetTexture("_BumpMap", null);
+            mat.SetTexture("_MetallicGlossMap",
+                AssetDatabase.LoadAssetAtPath<Texture2D>(
+                    textureRoot + "Gale_MetallicSmoothness.png"));
+            mat.SetTexture("_OcclusionMap", AssetDatabase.LoadAssetAtPath<Texture2D>(
+                textureRoot + "Gale_Occlusion.png"));
+            mat.SetFloat("_OcclusionStrength", 1f);
+            mat.SetFloat("_Metallic", .08f);
+            mat.SetFloat("_Smoothness", .38f);
+            mat.DisableKeyword("_NORMALMAP");
+            mat.EnableKeyword("_METALLICSPECGLOSSMAP");
+            mat.EnableKeyword("_OCCLUSIONMAP");
+            EditorUtility.SetDirty(mat);
+            Forge.Ok(matPath + " (curved Hunter shoulder-panel PBR)");
+            return mat;
+        }
+
+        static Material HunterSeamMaterial()
+        {
+            const string matPath = "Assets/Materials/Character/M_Hunter_Seam.mat";
+            var existing = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+            Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+            if (shader == null)
+            {
+                Debug.LogWarning("[Forge] URP/Lit missing for Hunter seam material.");
+                return existing;
+            }
+
+            Material mat = existing != null ? existing : new Material(shader);
+            if (existing == null)
+                AssetDatabase.CreateAsset(mat, matPath);
+            mat.name = "M_Hunter_Seam";
+            mat.shader = shader;
+            mat.SetColor("_BaseColor", new Color(.022f, .030f, .036f, 1f));
+            mat.SetFloat("_Metallic", .18f);
+            mat.SetFloat("_Smoothness", .27f);
+            EditorUtility.SetDirty(mat);
+            Forge.Ok(matPath + " (Hunter recessed flexure seams)");
             return mat;
         }
 
@@ -1621,13 +1838,37 @@ namespace Tarsiege.EditorBuild
                 var mats = r.sharedMaterials;
                 for (int i = 0; i < mats.Length; i++)
                 {
+                    bool hunterBelt = character == "Hunter" &&
+                        mats[i] != null &&
+                        mats[i].name.IndexOf("HunterBelt",
+                            StringComparison.OrdinalIgnoreCase) >= 0;
+                    bool hunterPanel = character == "Hunter" &&
+                        mats[i] != null &&
+                        mats[i].name.IndexOf("HunterPanel",
+                            StringComparison.OrdinalIgnoreCase) >= 0;
+                    bool hunterShoulderPanel = character == "Hunter" &&
+                        mats[i] != null &&
+                        mats[i].name.IndexOf("HunterShoulderPanel",
+                            StringComparison.OrdinalIgnoreCase) >= 0;
+                    bool hunterSeam = character == "Hunter" &&
+                        mats[i] != null &&
+                        mats[i].name.IndexOf("HunterSeam",
+                            StringComparison.OrdinalIgnoreCase) >= 0;
                     // Tactical glove/boot geometry keeps Tactical UVs. Preserve
                     // that atlas rather than sampling unrelated Hunter texels.
                     bool hunterDonor = character == "Hunter" &&
                         mats[i] != null &&
                         mats[i].name.IndexOf("HunterDonor",
                             StringComparison.OrdinalIgnoreCase) >= 0;
-                    mats[i] = hunterDonor
+                    mats[i] = hunterBelt
+                        ? (HunterBeltMaterial() ?? mat)
+                        : hunterShoulderPanel
+                        ? (HunterShoulderPanelMaterial() ?? mat)
+                        : hunterPanel
+                        ? (HunterPanelMaterial() ?? mat)
+                        : hunterSeam
+                        ? (HunterSeamMaterial() ?? mat)
+                        : hunterDonor
                         ? (HunterDonorMaterial() ?? mat)
                         : mat;
                 }

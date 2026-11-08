@@ -447,8 +447,8 @@ def build_parser() -> argparse.ArgumentParser:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--build-dir", type=Path,
-                        help="expects <dir>/Linux64/TarsiegeServer and "
-                             "<dir>/Linux64Client/TarsiegeClient "
+                        help="expects <dir>/Linux64/LetGravityWaitServer and "
+                             "<dir>/Linux64Client/LetGravityWaitClient "
                              "(Tools/build-multiplayer.sh's layout)")
     parser.add_argument("--topology", type=Path, default=DEFAULT_TOPOLOGY)
     parser.add_argument("--load-driver", type=Path, default=DEFAULT_LOAD_DRIVER)
@@ -480,8 +480,8 @@ def resolve_and_run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     build_dir = args.build_dir
     if not build_dir.is_dir():
         raise LadderError(f"--build-dir does not exist: {build_dir}")
-    server = build_dir / "Linux64" / "TarsiegeServer"
-    client = build_dir / "Linux64Client" / "TarsiegeClient"
+    server = build_dir / "Linux64" / "LetGravityWaitServer"
+    client = build_dir / "Linux64Client" / "LetGravityWaitClient"
     if not args.dry_run:
         for label, path in (("server", server), ("client", client)):
             if not path.is_file():
@@ -628,8 +628,8 @@ def self_test() -> int:
         prereg_sha = contract.sha256_file(prereg)
         common = dict(
             rtt="50", topology_rows=rows, driver=DEFAULT_LOAD_DRIVER,
-            server=Path("/nonexistent/TarsiegeServer"),
-            client=Path("/nonexistent/TarsiegeClient"),
+            server=Path("/nonexistent/LetGravityWaitServer"),
+            client=Path("/nonexistent/LetGravityWaitClient"),
             base_port=9500, seconds_override=5, repetitions=1,
             build_attestation=attestation, prereg_sha256=prereg_sha,
             topology_sha256=topology_sha, dry_run=False,
@@ -704,8 +704,8 @@ def self_test() -> int:
         prereg_sha = contract.sha256_file(prereg)
         dry_payload = run_ladder(
             rungs=["c08", "c16", "c64"], rtt="50", topology_rows=rows,
-            driver=DEFAULT_LOAD_DRIVER, server=Path("/nonexistent/TarsiegeServer"),
-            client=Path("/nonexistent/TarsiegeClient"), out_dir=tmp / "dry",
+            driver=DEFAULT_LOAD_DRIVER, server=Path("/nonexistent/LetGravityWaitServer"),
+            client=Path("/nonexistent/LetGravityWaitClient"), out_dir=tmp / "dry",
             base_port=9500, seconds_override=None, repetitions=1,
             build_attestation=attestation, prereg_sha256=prereg_sha,
             topology_sha256=topology_sha, keep_going=False, dry_run=True,
@@ -728,8 +728,8 @@ def self_test() -> int:
         # without it native_load_driver.py refuses the condition outright.
         ceiling_payload = run_ladder(
             rungs=["c96", "c128"], rtt="50", topology_rows=rows,
-            driver=DEFAULT_LOAD_DRIVER, server=Path("/nonexistent/TarsiegeServer"),
-            client=Path("/nonexistent/TarsiegeClient"), out_dir=tmp / "ceiling",
+            driver=DEFAULT_LOAD_DRIVER, server=Path("/nonexistent/LetGravityWaitServer"),
+            client=Path("/nonexistent/LetGravityWaitClient"), out_dir=tmp / "ceiling",
             base_port=9600, seconds_override=None, repetitions=1,
             build_attestation=attestation, prereg_sha256=prereg_sha,
             topology_sha256=topology_sha, keep_going=False, dry_run=True,
@@ -754,8 +754,8 @@ def self_test() -> int:
         prereg_sha = contract.sha256_file(prereg)
         green = run_ladder(
             rungs=["c08", "c16", "c64"], rtt="50", topology_rows=rows,
-            driver=DEFAULT_LOAD_DRIVER, server=Path("/nonexistent/TarsiegeServer"),
-            client=Path("/nonexistent/TarsiegeClient"), out_dir=tmp / "green",
+            driver=DEFAULT_LOAD_DRIVER, server=Path("/nonexistent/LetGravityWaitServer"),
+            client=Path("/nonexistent/LetGravityWaitClient"), out_dir=tmp / "green",
             base_port=9500, seconds_override=3, repetitions=1,
             build_attestation=attestation, prereg_sha256=prereg_sha,
             topology_sha256=topology_sha, keep_going=False, dry_run=False,

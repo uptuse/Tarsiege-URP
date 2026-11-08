@@ -8,7 +8,7 @@ namespace Tarsiege.EditorBuild
 {
     public class MaterialVariantViewerWindow : EditorWindow
     {
-        const string WindowPath = "Tarsiege/Presentation/Material Variant Lighting Viewer";
+        const string WindowPath = "Let Gravity Wait/Presentation/Material Variant Lighting Viewer";
         const string WeaponRoot = "Assets/Content/MaterialVariants/Weapons/Prefabs";
         const string WingRoot = "Assets/Content/MaterialVariants/Wings/Prefabs";
         const float MouseRotateSpeed = 0.4f;

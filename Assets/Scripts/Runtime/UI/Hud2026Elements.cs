@@ -10,6 +10,18 @@ namespace Tarsiege
         public const float SafeMargin = 36f;
         public const float CornerInstrumentSize = 176f;
         public const float CornerOpticalTop = 34f;
+        public const float SideRailWidth = 74f;
+        public const float SideRailEdge = 20f;
+        public const float SideRailTopPercent = 18f;
+        public const float SideRailHeightPercent = 64f;
+        public const float SideRailActiveAlpha = 0.72f;
+        public const float HealthLowThreshold = 0.30f;
+        public const float EnergyLowThreshold = 0.18f;
+        public const float WarningRecoverMargin = 0.08f;
+        public const int WarningFlashCount = 3;
+        public const float WarningFlashDuration = 1.20f;
+        public const float SpeedInstrumentWidth = 252f;
+        public const float SpeedInstrumentHeight = 80f;
         public const float Stroke = 2f;
         public const float GlassAlpha = 0.12f;
 
@@ -17,62 +29,246 @@ namespace Tarsiege
         public static readonly Color Cyan = new Color32(0x32, 0xD7, 0xFF, 0xFF);
         public static readonly Color Mint = new Color32(0x67, 0xED, 0xC1, 0xFF);
         public static readonly Color Amber = new Color32(0xFF, 0xBE, 0x63, 0xFF);
+        /// <summary>Hostile marker face: hot red-orange, kin to Beta's signal orange but unmistakably "enemy".</summary>
+        public static readonly Color Hostile = new Color32(0xFF, 0x3D, 0x2E, 0xFF);
         public static readonly Color Glass = new Color(0.012f, 0.035f, 0.052f, GlassAlpha);
         public static readonly Color Track = new Color(0.30f, 0.48f, 0.56f, 0.28f);
         public static readonly Color Halo = new Color(0f, 0f, 0f, 0.82f);
     }
 
     /// <summary>
-    /// Symmetrical player instrument: speed in the centre, segmented speed ring,
-    /// health on the left outer arc and energy on the right outer arc.
+    /// One half of the mirrored player-status instrument. Both screen edges repeat
+    /// health (outer/mint) and energy (inner/cyan) for peripheral readability.
     /// </summary>
-    public sealed class PlayerStatusDialElement : VisualElement
+    public sealed class PlayerStatusRailElement : VisualElement
     {
-        const int SpeedSegments = 28;
-        const int SideSegments = 12;
-        readonly Label _speed;
+        const int SegmentCount = 24;
+        const float VerticalPadding = 13f;
+        const float CurveBulge = 22f;
+        const float CellWidth = 9.5f;
+        const float OuterOffset = 4f;
+        const float InnerOffset = 16f;
+
+        readonly bool _rightSide;
         float _health = 1f;
         float _energy = 1f;
-        float _speed01;
         float _time;
+        float _healthFlashStartedAt = -999f;
+        float _energyFlashStartedAt = -999f;
+        bool _healthWarning;
+        bool _energyWarning;
 
-        public PlayerStatusDialElement()
+        public bool RightSide => _rightSide;
+
+        public PlayerStatusRailElement(bool rightSide)
         {
-            name = "hud-player-instrument";
+            _rightSide = rightSide;
+            name = rightSide ? "hud-status-rail-right" : "hud-status-rail-left";
             pickingMode = PickingMode.Ignore;
-            style.width = Hud2026Layout.CornerInstrumentSize;
-            style.height = Hud2026Layout.CornerInstrumentSize;
-            style.backgroundColor = Hud2026Layout.Glass;
-            Styles.Border(this, 1f, new Color(0.45f, 0.82f, 0.92f, 0.18f),
-                Hud2026Layout.CornerInstrumentSize * 0.5f);
-
-            _speed = Styles.HudText("0", 42, Hud2026Layout.Ice, true);
-            _speed.style.position = Position.Absolute;
-            _speed.style.left = 0f;
-            _speed.style.right = 0f;
-            _speed.style.top = 0f;
-            _speed.style.bottom = 0f;
-            _speed.style.unityTextAlign = TextAnchor.MiddleCenter;
-            _speed.style.letterSpacing = -0.6f;
-            Add(_speed);
+            style.width = Hud2026Layout.SideRailWidth;
             generateVisualContent += Draw;
         }
 
-        public void SetState(float health01, float energy01, float speed, float speedCap, float time)
+        public void SetState(float health01, float energy01, float time)
         {
             float nextHealth = Mathf.Clamp01(health01);
             float nextEnergy = Mathf.Clamp01(energy01);
-            float nextSpeed = Mathf.Clamp01(speed / Mathf.Max(1f, speedCap));
+
+            if (!_healthWarning && nextHealth <= Hud2026Layout.HealthLowThreshold)
+            {
+                _healthWarning = true;
+                _healthFlashStartedAt = time;
+            }
+            else if (_healthWarning && nextHealth >= Hud2026Layout.HealthLowThreshold +
+                     Hud2026Layout.WarningRecoverMargin)
+            {
+                _healthWarning = false;
+            }
+
+            if (!_energyWarning && nextEnergy <= Hud2026Layout.EnergyLowThreshold)
+            {
+                _energyWarning = true;
+                _energyFlashStartedAt = time;
+            }
+            else if (_energyWarning && nextEnergy >= Hud2026Layout.EnergyLowThreshold +
+                     Hud2026Layout.WarningRecoverMargin)
+            {
+                _energyWarning = false;
+            }
+
+            bool healthFlashing = IsFlashing(time, _healthFlashStartedAt);
+            bool energyFlashing = IsFlashing(time, _energyFlashStartedAt);
             bool dirty = Mathf.Abs(nextHealth - _health) > 0.001f ||
                          Mathf.Abs(nextEnergy - _energy) > 0.001f ||
-                         Mathf.Abs(nextSpeed - _speed01) > 0.001f ||
-                         nextHealth < 0.30f;
+                         healthFlashing || energyFlashing;
             _health = nextHealth;
             _energy = nextEnergy;
-            _speed01 = nextSpeed;
             _time = time;
+            if (dirty) MarkDirtyRepaint();
+        }
+
+        void Draw(MeshGenerationContext ctx)
+        {
+            Rect rect = contentRect;
+            if (rect.width < 2f || rect.height < 2f) return;
+            Painter2D p = ctx.painter2D;
+
+            bool healthFlashing = IsFlashing(_time, _healthFlashStartedAt);
+            bool energyFlashing = IsFlashing(_time, _energyFlashStartedAt);
+            Color health = _healthWarning || healthFlashing
+                ? new Color(1f, 0.16f, 0.12f, 0.82f)
+                : Muted(Hud2026Layout.Mint, Hud2026Layout.SideRailActiveAlpha);
+            Color energy = _energyWarning || energyFlashing
+                ? new Color(0.94f, 0.98f, 1f, 0.88f)
+                : Muted(Hud2026Layout.Cyan, Hud2026Layout.SideRailActiveAlpha);
+            health = ApplyThreeFlash(health, _time, _healthFlashStartedAt);
+            energy = ApplyThreeFlash(energy, _time, _energyFlashStartedAt);
+
+            // Fine graphite spine gives the two close bands one deliberate silhouette.
+            StrokeGuide(p, rect, 10f, new Color(0.02f, 0.07f, 0.09f, 0.46f), 2.2f);
+            StrokeGuide(p, rect, 10f, new Color(0.52f, 0.78f, 0.84f, 0.18f), 0.8f);
+            DrawBand(p, rect, OuterOffset, _health, health);
+            DrawBand(p, rect, InnerOffset, _energy, energy);
+            DrawCalibrationTicks(p, rect);
+        }
+
+        void DrawBand(Painter2D p, Rect rect, float offset, float fill, Color active)
+        {
+            int lit = Mathf.CeilToInt(Mathf.Clamp01(fill) * SegmentCount);
+            for (int i = 0; i < SegmentCount; i++)
+            {
+                float gap = 0.18f / SegmentCount;
+                float t0 = i / (float)SegmentCount + gap * 0.5f;
+                float t1 = (i + 1f) / SegmentCount - gap * 0.5f;
+                Vector2 a = Point(rect, t0, offset);
+                Vector2 b = Point(rect, t1, offset);
+                bool isActive = i >= SegmentCount - lit;
+                Color cell = isActive ? active : new Color(0.18f, 0.31f, 0.35f, 0.27f);
+                FillCell(p, a, b, CellWidth + 2f, new Color(0.004f, 0.012f, 0.017f, 0.78f));
+                FillCell(p, a, b, CellWidth, cell);
+            }
+        }
+
+        void StrokeGuide(Painter2D p, Rect rect, float offset, Color color, float width)
+        {
+            const int steps = 28;
+            p.BeginPath();
+            p.MoveTo(Point(rect, 0f, offset));
+            for (int i = 1; i <= steps; i++)
+                p.LineTo(Point(rect, i / (float)steps, offset));
+            p.strokeColor = color;
+            p.lineWidth = width;
+            p.Stroke();
+        }
+
+        void DrawCalibrationTicks(Painter2D p, Rect rect)
+        {
+            Color tick = new Color(0.62f, 0.85f, 0.90f, 0.24f);
+            for (int i = 0; i < 5; i++)
+            {
+                float t = i * 0.25f;
+                Vector2 a = Point(rect, t, 25f);
+                float direction = _rightSide ? -1f : 1f;
+                Vector2 b = a + new Vector2(direction * (i == 0 || i == 4 ? 7f : 4f), 0f);
+                p.BeginPath();
+                p.MoveTo(a);
+                p.LineTo(b);
+                p.strokeColor = Hud2026Layout.Halo;
+                p.lineWidth = 2.4f;
+                p.Stroke();
+                p.BeginPath();
+                p.MoveTo(a);
+                p.LineTo(b);
+                p.strokeColor = tick;
+                p.lineWidth = 1f;
+                p.Stroke();
+            }
+        }
+
+        Vector2 Point(Rect rect, float t, float offset)
+        {
+            float direction = _rightSide ? -1f : 1f;
+            float edge = _rightSide ? rect.xMax - 8f : rect.xMin + 8f;
+            float x = edge + direction * (offset + Mathf.Sin(t * Mathf.PI) * CurveBulge);
+            float y = Mathf.Lerp(rect.yMin + VerticalPadding, rect.yMax - VerticalPadding, t);
+            return new Vector2(x, y);
+        }
+
+        static void FillCell(Painter2D p, Vector2 a, Vector2 b, float width, Color color)
+        {
+            Vector2 tangent = b - a;
+            if (tangent.sqrMagnitude < 0.001f) return;
+            Vector2 normal = new Vector2(-tangent.y, tangent.x).normalized * (width * 0.5f);
+            p.fillColor = color;
+            p.BeginPath();
+            p.MoveTo(a - normal);
+            p.LineTo(a + normal);
+            p.LineTo(b + normal);
+            p.LineTo(b - normal);
+            p.ClosePath();
+            p.Fill();
+        }
+
+        static Color Muted(Color source, float alpha)
+        {
+            Color graphite = new Color(0.05f, 0.12f, 0.14f, 1f);
+            Color result = Color.Lerp(source, graphite, 0.14f);
+            result.a = alpha;
+            return result;
+        }
+
+        static bool IsFlashing(float time, float startedAt)
+        {
+            float elapsed = time - startedAt;
+            return elapsed >= 0f && elapsed < Hud2026Layout.WarningFlashDuration;
+        }
+
+        static Color ApplyThreeFlash(Color color, float time, float startedAt)
+        {
+            float elapsed = time - startedAt;
+            if (elapsed < 0f || elapsed >= Hud2026Layout.WarningFlashDuration) return color;
+
+            float progress = elapsed / Hud2026Layout.WarningFlashDuration;
+            float wave = 0.5f + 0.5f * Mathf.Cos(progress *
+                Hud2026Layout.WarningFlashCount * Mathf.PI * 2f);
+            color.a = Mathf.Lerp(0.24f, 1f, wave);
+            return color;
+        }
+    }
+
+    /// <summary>Standalone bottom-centre ski speed: number plus symmetric fill cells.</summary>
+    public sealed class TraversalSpeedElement : VisualElement
+    {
+        const int SegmentsPerSide = 10;
+        readonly Label _number;
+        float _speed01;
+
+        public TraversalSpeedElement()
+        {
+            name = "hud-traversal-speed";
+            pickingMode = PickingMode.Ignore;
+            style.width = Hud2026Layout.SpeedInstrumentWidth;
+            style.height = Hud2026Layout.SpeedInstrumentHeight;
+
+            _number = Styles.HudText("0", 42, Hud2026Layout.Ice, true);
+            _number.style.position = Position.Absolute;
+            _number.style.left = 0f;
+            _number.style.right = 0f;
+            _number.style.top = 0f;
+            _number.style.height = 52f;
+            _number.style.unityTextAlign = TextAnchor.MiddleCenter;
+            _number.style.letterSpacing = -0.5f;
+            Add(_number);
+            generateVisualContent += Draw;
+        }
+
+        public void SetState(float speed, float speedCap)
+        {
+            float next = Mathf.Clamp01(speed / Mathf.Max(1f, speedCap));
+            bool dirty = Mathf.Abs(next - _speed01) > 0.001f;
+            _speed01 = next;
             string number = Mathf.RoundToInt(Mathf.Max(0f, speed)).ToString();
-            if (_speed.text != number) _speed.text = number;
+            if (_number.text != number) _number.text = number;
             if (dirty) MarkDirtyRepaint();
         }
 
@@ -80,60 +276,70 @@ namespace Tarsiege
         {
             Painter2D p = ctx.painter2D;
             Rect rect = contentRect;
-            Vector2 c = rect.center;
-            float r = Mathf.Min(rect.width, rect.height) * 0.5f;
+            float center = rect.center.x;
+            const float y = 62f;
+            const float halfGap = 7f;
+            const float cellGap = 3f;
+            float available = (rect.width - 24f) * 0.5f - halfGap;
+            float cell = (available - cellGap * (SegmentsPerSide - 1)) / SegmentsPerSide;
+            int lit = Mathf.CeilToInt(_speed01 * SegmentsPerSide);
+            Color active = Color.Lerp(Hud2026Layout.Cyan,
+                new Color(0.05f, 0.12f, 0.14f, 1f), 0.14f);
+            active.a = Hud2026Layout.SideRailActiveAlpha;
 
-            // Quiet enamel interior and a precise inner keyline.
-            p.fillColor = new Color(0.012f, 0.028f, 0.040f, 0.72f);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                for (int i = 0; i < SegmentsPerSide; i++)
+                {
+                    float near = center + side * (halfGap + i * (cell + cellGap));
+                    float far = near + side * cell;
+                    float x0 = Mathf.Min(near, far);
+                    float x1 = Mathf.Max(near, far);
+                    Color fill = i < lit ? active : new Color(0.18f, 0.31f, 0.35f, 0.25f);
+                    FillSpeedCell(p, new Rect(x0, y, x1 - x0, 7f), side, fill);
+                }
+            }
+
+            // Empty centre notch is the visual hinge shared by both halves.
+            p.fillColor = new Color(0.62f, 0.86f, 0.92f, 0.30f);
             p.BeginPath();
-            p.Arc(c, r - 27f, 0f, 360f);
+            p.MoveTo(new Vector2(center, y - 2f));
+            p.LineTo(new Vector2(center + 3f, y + 3.5f));
+            p.LineTo(new Vector2(center, y + 9f));
+            p.LineTo(new Vector2(center - 3f, y + 3.5f));
+            p.ClosePath();
             p.Fill();
-            StrokeArc(p, c, r - 29f, 0f, 360f,
-                new Color(0.78f, 0.92f, 0.98f, 0.54f), 1.25f);
-
-            // Speed is a complete segmented ring hugging the number.
-            DrawSegments(p, c, r - 20f, -90f, 270f, SpeedSegments, _speed01,
-                Hud2026Layout.Ice, Hud2026Layout.Track, 3.2f, 2.4f);
-
-            // Side arcs deliberately leave top/bottom breathing points. Stable left/right
-            // placement makes health and energy distinguishable without labels or red.
-            Color health = Hud2026Layout.Mint;
-            if (_health < 0.30f)
-            {
-                float pulse = 0.55f + 0.45f * Mathf.Sin(_time * 8f);
-                health = Color.Lerp(Hud2026Layout.Mint, Color.white, pulse);
-            }
-            DrawSegments(p, c, r - 7f, 112f, 248f, SideSegments, _health,
-                health, Hud2026Layout.Track, 6f, 3.2f);
-            DrawSegments(p, c, r - 7f, -68f, 68f, SideSegments, _energy,
-                Hud2026Layout.Cyan, Hud2026Layout.Track, 6f, 3.2f);
         }
 
-        static void DrawSegments(Painter2D p, Vector2 c, float radius,
-            float start, float end, int count, float fill, Color active,
-            Color inactive, float width, float gapDegrees)
+        static void FillSpeedCell(Painter2D p, Rect r, int direction, Color color)
         {
-            int lit = Mathf.CeilToInt(Mathf.Clamp01(fill) * count);
-            float step = (end - start) / count;
-            for (int i = 0; i < count; i++)
-            {
-                float a0 = start + i * step + gapDegrees * 0.5f;
-                float a1 = start + (i + 1) * step - gapDegrees * 0.5f;
-                StrokeArc(p, c, radius, a0, a1, i < lit ? active : inactive, width);
-            }
+            const float taper = 2f;
+            p.fillColor = new Color(0.004f, 0.012f, 0.017f, 0.78f);
+            SpeedCellPath(p, new Rect(r.xMin - 1f, r.yMin - 1f, r.width + 2f, r.height + 2f), direction, taper);
+            p.Fill();
+            p.fillColor = color;
+            SpeedCellPath(p, r, direction, taper);
+            p.Fill();
         }
 
-        static void StrokeArc(Painter2D p, Vector2 c, float radius,
-            float start, float end, Color color, float width)
+        static void SpeedCellPath(Painter2D p, Rect r, int direction, float taper)
         {
             p.BeginPath();
-            p.Arc(c, radius, start, end);
-            p.strokeColor = Hud2026Layout.Halo;
-            p.lineWidth = width + 2f;
-            p.Stroke();
-            p.strokeColor = color;
-            p.lineWidth = width;
-            p.Stroke();
+            if (direction < 0)
+            {
+                p.MoveTo(new Vector2(r.xMin, r.yMin + taper));
+                p.LineTo(new Vector2(r.xMax, r.yMin));
+                p.LineTo(new Vector2(r.xMax, r.yMax));
+                p.LineTo(new Vector2(r.xMin, r.yMax - taper));
+            }
+            else
+            {
+                p.MoveTo(new Vector2(r.xMin, r.yMin));
+                p.LineTo(new Vector2(r.xMax, r.yMin + taper));
+                p.LineTo(new Vector2(r.xMax, r.yMax - taper));
+                p.LineTo(new Vector2(r.xMin, r.yMax));
+            }
+            p.ClosePath();
         }
     }
 

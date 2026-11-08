@@ -16,7 +16,7 @@ namespace Tarsiege.Editor
         const string OutputPath =
             "Assets/Scripts/Runtime/Simulation/MapInitialPopulationRevision.g.cs";
 
-        [MenuItem("Tarsiege/Build/Forge Map Initial Population")]
+        [MenuItem("Let Gravity Wait/Build/Forge Map Initial Population")]
         internal static void Run()
         {
             Scene scene = SceneManager.GetActiveScene();

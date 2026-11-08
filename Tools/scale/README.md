@@ -22,8 +22,8 @@ Create the required build identity after clean tests/builds and a clean console:
 
 ```sh
 python3 Tools/scale/attest.py \
-  --server Builds/Linux64/TarsiegeServer \
-  --client Builds/Linux64Client/TarsiegeClient \
+  --server Builds/Linux64/LetGravityWaitServer \
+  --client Builds/Linux64Client/LetGravityWaitClient \
   --load-driver Tools/scale/native_load_driver.py \
   --build-log Builds/Logs/linux-server.log \
   --test-report Artifacts/testresults/PlayMode.xml \
@@ -33,16 +33,16 @@ python3 Tools/scale/attest.py \
 
 ```sh
 Tools/scale/run-scale.sh \
-  --server Builds/Linux64/TarsiegeServer \
-  --client Builds/Linux64Client/TarsiegeClient \
+  --server Builds/Linux64/LetGravityWaitServer \
+  --client Builds/Linux64Client/LetGravityWaitClient \
   --load-driver Tools/scale/native_load_driver.py \
   --build-attestation /path/to/build-attestation.json \
   --hardware /path/to/reference-hardware.json \
   --out Artifacts/multiplayer-scale/scale-YYYYMMDD-HHMMSS
 
 Tools/scale/soak-long.sh \
-  --server Builds/Linux64/TarsiegeServer \
-  --client Builds/Linux64Client/TarsiegeClient \
+  --server Builds/Linux64/LetGravityWaitServer \
+  --client Builds/Linux64Client/LetGravityWaitClient \
   --load-driver Tools/scale/native_load_driver.py \
   --build-attestation /path/to/build-attestation.json \
   --hardware /path/to/reference-hardware.json \

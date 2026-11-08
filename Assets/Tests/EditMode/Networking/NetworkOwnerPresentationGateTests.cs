@@ -106,6 +106,41 @@ namespace Tarsiege.Tests.Networking
             Assert.That(networkingReferences, Does.Not.Contain("Unity.Cinemachine"));
         }
 
+        [Test]
+        public void RealPlayerPrefabNeverRendersFirstPersonRigInThirdPersonOrAsRemote()
+        {
+            GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Resources/Prefabs/Player/Player.prefab");
+            Assert.That(prefab, Is.Not.Null);
+            _root = Object.Instantiate(prefab);
+
+            CameraModeController mode = _root.GetComponent<CameraModeController>();
+            NetworkOwnerPresentationGate gate =
+                _root.GetComponent<NetworkOwnerPresentationGate>();
+            Transform firstPersonRig = _root.GetComponentsInChildren<Transform>(true)
+                .FirstOrDefault(child => child.name == "FirstPersonRig");
+
+            Assert.That(mode, Is.Not.Null);
+            Assert.That(gate, Is.Not.Null);
+            Assert.That(firstPersonRig, Is.Not.Null);
+
+            mode.Resolve();
+            mode.RefreshRenderers();
+            mode.SetMode(true);
+
+            Renderer[] firstPersonRenderers =
+                firstPersonRig.GetComponentsInChildren<Renderer>(true);
+            Assert.That(firstPersonRenderers, Is.Not.Empty,
+                "the real prefab must exercise an actual first-person render surface");
+            Assert.That(firstPersonRenderers.Any(renderer => renderer.enabled), Is.False,
+                "third-person mode must suppress every renderer below FirstPersonRig");
+
+            mode.SetMode(false);
+            gate.SetOwnerPresentation(false);
+            Assert.That(firstPersonRenderers.Any(renderer => renderer.enabled), Is.False,
+                "remote avatars must never expose their first-person rig");
+        }
+
         Surface CreateSurface()
         {
             _root = new GameObject("Player");

@@ -16,8 +16,10 @@ namespace Tarsiege
         public AudioClip hornDropped;
         public AudioClip hornReturned;
         public AudioClip hornCaptured;
+        public AudioClip carrierLoop;
 
         AudioSource _src;
+        AudioSource _carrierSrc;
         GameObject _beacon;
         Material _beaconMat;
         int _lastAlphaCaps;
@@ -170,11 +172,32 @@ namespace Tarsiege
                 ? new Vector3(0.75f, 10f, 0.75f)
                 : new Vector3(0.55f, 7f, 0.55f);
             _beacon.SetActive(true);
+
+            // Audible presence for the beacon: a low heartbeat loop riding the same
+            // anchor, so the flag announces itself before it's in view. The source
+            // lives on the beacon (rides its reparenting for free).
+            if (carrierLoop != null)
+            {
+                if (_carrierSrc == null)
+                {
+                    _carrierSrc = _beacon.AddComponent<AudioSource>();
+                    _carrierSrc.clip = carrierLoop;
+                    _carrierSrc.loop = true;
+                    _carrierSrc.playOnAwake = false;
+                    _carrierSrc.spatialBlend = 1f;
+                    _carrierSrc.maxDistance = 220f;
+                    _carrierSrc.rolloffMode = AudioRolloffMode.Logarithmic;
+                    _carrierSrc.volume = 0.8f;
+                    SoundMixer.Register(_carrierSrc, SoundBucket.Sfx);
+                }
+                if (!_carrierSrc.isPlaying) _carrierSrc.Play();
+            }
         }
 
         void HideBeacon()
         {
             if (_beacon == null) return;
+            if (_carrierSrc != null) _carrierSrc.Stop();
             _beacon.transform.SetParent(null, false);
             _beacon.SetActive(false);
         }

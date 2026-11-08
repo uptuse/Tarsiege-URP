@@ -31,7 +31,7 @@ Material:
     serializedVersion: 3
     m_TexEnvs:
     - _ArmorControl:
-        m_Texture: {fileID: 2800000, guid: 45f9473508d18448790331f0067f79ff, type: 3}
+        m_Texture: {fileID: 2800000, guid: 2649d26c2b08141a395fa55faa9e5a14, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _BaseColor:
@@ -39,15 +39,15 @@ Material:
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _BaseColorMap:
-        m_Texture: {fileID: 2800000, guid: e522e16200e209f488ce5e1ce1ede143, type: 3}
+        m_Texture: {fileID: 2800000, guid: f3bd229ca1bf94f7982e2fbfc96b3b01, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _Emissive:
-        m_Texture: {fileID: 2800000, guid: 5d21a595ff18b1d4ca7ca04859526af7, type: 3}
+        m_Texture: {fileID: 2800000, guid: dc5459f1cd480445fb0eb7ee560a89da, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _Normal:
-        m_Texture: {fileID: 2800000, guid: 270d6ba49cc96934fb980b85712ddbaf, type: 3}
+        m_Texture: {fileID: 2800000, guid: 9c1d6275b311745dc915308eaf33e5f4, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _PaintMask:
@@ -59,7 +59,7 @@ Material:
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _RoughMetAO:
-        m_Texture: {fileID: 2800000, guid: b7301b599ee6c404487db4c778ace83e, type: 3}
+        m_Texture: {fileID: 2800000, guid: 03f2ed25eed664044a7ea0c838da88f5, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - unity_Lightmaps:

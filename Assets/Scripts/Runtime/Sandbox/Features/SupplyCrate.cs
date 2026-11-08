@@ -4,8 +4,9 @@ namespace Tarsiege
 {
     /// <summary>
     /// Parachuted supply crate (spawned by SupplyDropEvent): drag-heavy fall, then
-    /// E-interact restocks ammo, grants a random pack and 25 XP. Carries a Waypoint
-    /// so HUD/compass track it for free; despawns after lifetime or on take.
+    /// E-interact restocks ammo, grants a random pack, equips one field-drop weapon,
+    /// and awards 25 XP. Carries a Waypoint so HUD/compass track it for free;
+    /// despawns after lifetime or on take.
     /// </summary>
     public class SupplyCrate : MonoBehaviour, IInteractable
     {
@@ -18,7 +19,10 @@ namespace Tarsiege
         static readonly string[] PackNames =
             { "EnergyPack", "ShieldPack", "RepairPack", "AmmoPack" };
 
-        public string Prompt => "Take supplies (E)";
+        static readonly string[] FieldWeaponNames =
+            { "Elf", "MissileLauncher", "Shocklance" };
+
+        public string Prompt => "Take field supplies (E)";
 
         public bool CanInteract(GameObject interactor) =>
             !_taken && interactor != null &&
@@ -38,24 +42,44 @@ namespace Tarsiege
                 avatar.ammo.AddMines(1);
             }
 
+            string weaponMessage = GrantFieldWeapon(avatar);
+
             var packName = PackNames[Random.Range(0, PackNames.Length)];
             var pack = Resources.Load<PackDefinition>(TarsiegePaths.PackDir + packName);
             if (pack != null && avatar.packs != null)
             {
                 avatar.packs.Equip(pack);
-                GameEvents.Notify("Supplies taken — " + pack.displayName + " equipped");
+                GameEvents.Notify("Field resupply — " + pack.displayName + " equipped" +
+                                  weaponMessage);
             }
             else
             {
-                GameEvents.Notify("Supplies taken");
+                GameEvents.Notify("Field resupply received" + weaponMessage);
             }
 
-            ProgressionHooks.Award(25, "Supply crate");
+            ProgressionHooks.Award(25, "Field resupply");
             var drop = GetComponentInParent<SupplyDropEvent>();
             if (drop == null) drop = FindAnyObjectByType<SupplyDropEvent>();
             if (drop != null) drop.NotifyCrateTaken();
 
             Destroy(gameObject);
+        }
+
+        static string GrantFieldWeapon(PlayerAvatar avatar)
+        {
+            int start = Random.Range(0, FieldWeaponNames.Length);
+            for (int i = 0; i < FieldWeaponNames.Length; i++)
+            {
+                string weaponName = FieldWeaponNames[(start + i) % FieldWeaponNames.Length];
+                if (!avatar.TryEquipDroppedWeapon(weaponName, out string equipped,
+                        out string replaced))
+                    continue;
+
+                return string.IsNullOrEmpty(replaced)
+                    ? "; " + equipped + " acquired"
+                    : "; " + equipped + " replaced " + replaced;
+            }
+            return string.Empty;
         }
 
         void Update()

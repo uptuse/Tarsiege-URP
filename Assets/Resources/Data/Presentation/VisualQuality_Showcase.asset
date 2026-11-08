@@ -11,7 +11,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 76218c4037fb54842be7d7c672361a28, type: 3}
   m_Name: VisualQuality_Showcase
-  m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.VisualQualityProfile
+  m_EditorClassIdentifier: Tarsiege.Presentation::Tarsiege.VisualQualityProfile
   tier: 2
   unityQualityLevel: 5
   targetFrameRate: 120

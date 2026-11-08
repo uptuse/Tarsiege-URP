@@ -20,7 +20,7 @@ class StageImageTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.server_root = self.root / "server"
         self.server_root.mkdir()
-        self.server = self.server_root / "TarsiegeServer"
+        self.server = self.server_root / "LetGravityWaitServer"
         self.server.write_bytes(b"ELF candidate")
         self.server.chmod(0o755)
         (self.server_root / "data").write_bytes(b"payload")
@@ -85,7 +85,7 @@ class StageImageTests(unittest.TestCase):
         self.assertEqual("pass", receipt["outcome"])
         self.assertEqual(self.build_guid, receipt["build_guid"])
         self.assertEqual("sha256:image", receipt["image"]["id"])
-        self.assertTrue((self.output / "server/TarsiegeServer").is_file())
+        self.assertTrue((self.output / "server/LetGravityWaitServer").is_file())
         self.assertIn("no push or deployment", receipt["scope_note"])
 
     def test_refuses_candidate_not_bound_to_strip_receipts(self):

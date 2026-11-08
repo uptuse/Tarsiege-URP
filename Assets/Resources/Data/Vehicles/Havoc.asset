@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: bb271b0bfac1040c697ebe57c04ddde5, type: 3}
   m_Name: Havoc
   m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.VehicleDefinition
-  displayName: Havoc
+  displayName: Rook
   vehicleId: Havoc
   prefabName: Vehicle_Havoc
   locomotionMode: 0

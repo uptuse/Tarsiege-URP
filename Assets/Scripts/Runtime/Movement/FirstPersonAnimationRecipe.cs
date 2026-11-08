@@ -6,7 +6,7 @@ namespace Tarsiege
     /// Reusable first-person motion recipe. Grip release is opt-in because imported
     /// Humanoid clips are not guaranteed to match a weapon's actual grip geometry.
     /// </summary>
-    [CreateAssetMenu(menuName = "Tarsiege/First Person/Animation Recipe")]
+    [CreateAssetMenu(menuName = "Let Gravity Wait/First Person/Animation Recipe")]
     public sealed class FirstPersonAnimationRecipe : ScriptableObject
     {
         [Header("Authored Humanoid contribution")]

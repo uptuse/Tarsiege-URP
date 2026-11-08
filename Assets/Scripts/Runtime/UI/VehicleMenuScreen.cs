@@ -21,7 +21,7 @@ namespace Tarsiege
             _panel.style.width = 440f;
             _panel.style.display = DisplayStyle.None;
 
-            var title = Styles.Label("VEHICLE STATION", 20, Styles.Accent, true);
+            var title = Styles.Label("HANGAR", 20, Styles.Accent, true);
             title.style.letterSpacing = 3f;
             title.style.marginBottom = 10f;
             _panel.Add(title);

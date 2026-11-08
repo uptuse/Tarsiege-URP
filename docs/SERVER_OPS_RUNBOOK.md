@@ -1,6 +1,6 @@
 # Server ops runbook
 
-For whoever runs a Tarsiege server — the project owner, or a community host. If you just
+For whoever runs a Let Gravity Wait server — the project owner, or a community host. If you just
 want to *play*, you want `docs/HOWTO_PLAY_WITH_FRIENDS.md` instead.
 
 Everything here works on any Ubuntu box. Google Cloud is used as the worked example
@@ -11,7 +11,8 @@ but nothing below is GCP-specific.
 
 ## What you are actually running
 
-One process. `TarsiegeServer` is a headless Linux build of the game with no window, no
+One process. `LetGravityWaitServer` is the headless Linux build of Let Gravity Wait.
+It has no window, no
 renderer and no local player. It holds the authoritative match: every client sends input,
 the server decides what happened, and sends the result back.
 
@@ -54,7 +55,7 @@ Most cloud providers have *two* firewalls — one on the account/VPC and one on 
 This is the whole thing:
 
 ```
-/opt/tarsiege/TarsiegeServer -role=server -listen=0.0.0.0 -port=7979
+/opt/tarsiege/LetGravityWaitServer -role=server -listen=0.0.0.0 -port=7979
 ```
 
 `-listen=0.0.0.0` means "accept connections on every network interface" and `-port=7979`
@@ -197,9 +198,9 @@ Builds are made on the Mac and executed on Linux. Three entry points, all in
 
 | Entry point | Output |
 |---|---|
-| `PlayerBuilder.BuildLinuxServer` | `Builds/Linux64/TarsiegeServer` |
-| `PlayerBuilder.BuildMacClient` | `Builds/Mac/Tarsiege.app` |
-| `PlayerBuilder.BuildWindowsClient` | `Builds/Windows64/Tarsiege.exe` |
+| `PlayerBuilder.BuildLinuxServer` | `Builds/Linux64/LetGravityWaitServer` |
+| `PlayerBuilder.BuildMacClient` | `Builds/Mac/Let Gravity Wait.app` |
+| `PlayerBuilder.BuildWindowsClient` | `Builds/Windows64/LetGravityWait.exe` |
 
 Build the server and **both** clients from the same commit — see *Updating* below for why
 that is not optional.
@@ -209,7 +210,7 @@ that is not optional.
 ```
 ssh YOUR.SERVER.IP 'sudo mkdir -p /opt/tarsiege && sudo chown $USER /opt/tarsiege'
 rsync -a --delete Builds/Linux64/ YOUR.SERVER.IP:/opt/tarsiege/
-ssh YOUR.SERVER.IP 'chmod +x /opt/tarsiege/TarsiegeServer'
+ssh YOUR.SERVER.IP 'chmod +x /opt/tarsiege/LetGravityWaitServer'
 ```
 
 The missing execute bit is the most common reason a first run exits instantly.
@@ -234,7 +235,7 @@ SSH problem. The group write bit is what the server itself needs — Unity puts
 
 ```ini
 [Unit]
-Description=Tarsiege dedicated server
+Description=Let Gravity Wait dedicated server
 After=network-online.target
 Wants=network-online.target
 # A crash loop should be loud, not invisible: give up after 5 restarts in 5 minutes so
@@ -250,7 +251,7 @@ Type=simple
 User=tarsiege
 WorkingDirectory=/opt/tarsiege
 # READ THIS LINE BEFORE ENABLING. No -autoQuitSeconds, no -tracePath, no -sim* flags.
-ExecStart=/opt/tarsiege/TarsiegeServer -role=server -listen=0.0.0.0 -port=7979 \
+ExecStart=/opt/tarsiege/LetGravityWaitServer -role=server -listen=0.0.0.0 -port=7979 \
           -logFile /var/log/tarsiege/server.log
 # on-failure, not always: a clean exit(0) is a decision somebody made, and restarting it
 # hides the decision. A crash is a nonzero exit and is what you want brought back.
@@ -285,7 +286,7 @@ To run the daemon as a service instead of `nohup`,
 
 ```ini
 [Unit]
-Description=Tarsiege server registry
+Description=Let Gravity Wait server registry
 After=network-online.target
 Wants=network-online.target
 StartLimitBurst=5
@@ -443,7 +444,8 @@ server.
    ```
    Tools/release/package-clients.sh
    ```
-   It writes `Artifacts/dist/<commit>/Tarsiege-Mac.zip` and `Tarsiege-Windows.zip`, each
+   It writes `Artifacts/dist/<commit>/Let-Gravity-Wait-Mac.zip` and
+   `Let-Gravity-Wait-Windows.zip`, each
    with a `BUILD_INFO.txt` naming the commit and protocol version. It **refuses** (exit 2)
    if either build is missing or if `Assets/Scripts` has uncommitted changes — that
    refusal is the same content-hash honesty the approval gate enforces, moved earlier.
@@ -465,7 +467,7 @@ server.
 6. Ship and restart:
    ```
    rsync -a --delete Builds/Linux64/ YOUR.SERVER.IP:/opt/tarsiege/
-   ssh YOUR.SERVER.IP 'chmod +x /opt/tarsiege/TarsiegeServer && sudo systemctl restart tarsiege'
+   ssh YOUR.SERVER.IP 'chmod +x /opt/tarsiege/LetGravityWaitServer && sudo systemctl restart tarsiege'
    ```
    or `Tools/infra/deploy-live.sh update`, which does the same three things and prints
    the redistribution warning again on its way past.
@@ -527,7 +529,7 @@ provider prices; use it when you care about a fleet rather than a friend group.
 | Symptom | Almost always |
 |---|---|
 | Nobody can connect, server looks fine | UDP 7979 not open (opened as TCP, or only on one of the two firewalls) |
-| Server exits immediately on first run | missing execute bit — `chmod +x /opt/tarsiege/TarsiegeServer` |
+| Server exits immediately on first run | missing execute bit — `chmod +x /opt/tarsiege/LetGravityWaitServer` |
 | Server vanished after a while, no crash in the log | `-autoQuitSeconds` in the `ExecStart` line |
 | Server was fine, now restarts constantly | `journalctl -u tarsiege` — read the last run before the loop, not the loop |
 | Nobody noticed the server was down for an hour | nothing was watching. `deploy-live.sh health`, and hand that URL out |

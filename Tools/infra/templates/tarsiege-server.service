@@ -1,5 +1,5 @@
 [Unit]
-Description=Tarsiege dedicated server
+Description=Let Gravity Wait dedicated server
 After=network-online.target
 Wants=network-online.target
 # A crash loop should be loud, not invisible: give up after 5 restarts in 5 minutes so
@@ -17,7 +17,7 @@ WorkingDirectory=${INSTALL_DIR}
 # READ THIS LINE BEFORE ENABLING. No -autoQuitSeconds, no -tracePath, no -sim* flags.
 # See the FORBIDDEN IN PRODUCTION table in docs/SERVER_OPS_RUNBOOK.md. deploy-live.sh
 # refuses to render this file if any of those six strings appears anywhere in live.env.
-ExecStart=${INSTALL_DIR}/TarsiegeServer -role=server -listen=0.0.0.0 -port=${GAME_PORT} -logFile ${LOG_DIR}/server.log${DISCOVERY_FLAGS}
+ExecStart=${INSTALL_DIR}/LetGravityWaitServer -role=server -listen=0.0.0.0 -port=${GAME_PORT} -logFile ${LOG_DIR}/server.log${DISCOVERY_FLAGS}
 # on-failure, not always: a clean exit(0) is a decision somebody made, and resurrecting
 # it hides the decision. A crash is exit != 0 and is what we want restarted.
 Restart=on-failure

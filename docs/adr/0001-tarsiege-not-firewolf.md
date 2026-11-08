@@ -1,6 +1,9 @@
-# ADR-0001 — Tarsiege is the game, not Firewolf
+# ADR-0001 — Let Gravity Wait is the game, not Firewolf
 
-**Status:** Decided · 2026-08-01
+**Status:** Decided · 2026-08-01 · product name amended 2026-08-21
+
+> “Tarsiege” below is the retained internal project/namespace name. The shipping game is
+> **Let Gravity Wait**; the technical decision recorded here is unchanged.
 
 ## Context
 
@@ -16,7 +19,7 @@ cheaply share one movement integrator, so client authority becomes the pragmatic
 
 ## Decision
 
-**Tarsiege is the game.** Firewolf is reference material — its delta codec, relevancy tiering, and
+**Let Gravity Wait is the game.** Firewolf is reference material — its delta codec, relevancy tiering, and
 lag-comp implementation are worth reading before building the equivalents — but its stack is not
 adopted and it is not a dependency.
 

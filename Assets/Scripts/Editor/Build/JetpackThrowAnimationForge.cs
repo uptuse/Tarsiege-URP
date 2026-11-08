@@ -17,7 +17,7 @@ namespace Tarsiege.EditorBuild
         const string LayerName = "Jetpack Action";
         const int SampleRate = 60;
 
-        [MenuItem("Tarsiege/Jetpack/Forge Character Throw Animation")]
+        [MenuItem("Let Gravity Wait/Frame Flight/Forge Character Throw Animation")]
         internal static void Run()
         {
             AnimationClip source = AssetDatabase.LoadAllAssetsAtPath(SourcePath)

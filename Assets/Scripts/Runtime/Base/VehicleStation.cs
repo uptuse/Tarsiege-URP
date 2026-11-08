@@ -170,7 +170,7 @@ namespace Tarsiege
 
         // ---- IInteractable ----
 
-        public string Prompt => "Vehicle Station (E)";
+        public string Prompt => "Access Hangar (E)";
 
         public bool CanInteract(GameObject interactor)
         {

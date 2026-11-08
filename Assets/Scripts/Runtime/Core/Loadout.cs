@@ -31,6 +31,11 @@ namespace Tarsiege
         public int grenades = 4;
         public int mines = 3;
 
+        // Cosmetic-only Armory choices for the Disc Launcher. These are stable catalog
+        // indices so old loadout JSON keeps working as new presentation data is added.
+        public int spinfusorChassis;
+        public int spinfusorColorway;
+
         public Loadout Clone()
         {
             return new Loadout
@@ -39,7 +44,9 @@ namespace Tarsiege
                 weapons = new List<string>(weapons),
                 pack = pack,
                 grenades = grenades,
-                mines = mines
+                mines = mines,
+                spinfusorChassis = spinfusorChassis,
+                spinfusorColorway = spinfusorColorway
             };
         }
     }

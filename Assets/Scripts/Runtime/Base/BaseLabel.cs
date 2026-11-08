@@ -6,6 +6,6 @@ namespace Tarsiege
     public class BaseLabel : MonoBehaviour
     {
         public Team team = Team.Alpha;
-        public string baseName = "Base";
+        public string baseName = "Station";
     }
 }

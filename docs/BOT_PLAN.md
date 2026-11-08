@@ -1,4 +1,4 @@
-# Tarsiege — Bot Plan (rev 2)
+# Let Gravity Wait — Bot Plan (rev 2)
 
 **Written:** 2026-08-01, after two adversarial review rounds against the working tree.
 **Rev 2, same day:** an offline single-player bot lane was added at the user's direction

@@ -1,7 +1,7 @@
 # Where to put the client zips
 
-`Tools/release/package-clients.sh` writes `Artifacts/dist/<commit>/Tarsiege-Mac.zip` and
-`Tarsiege-Windows.zip` — about **1 GB each**. Two ways to hand them out, and the default
+`Tools/release/package-clients.sh` writes `Artifacts/dist/<commit>/Let-Gravity-Wait-Mac.zip` and
+`Let-Gravity-Wait-Windows.zip` — about **1 GB each**. Two ways to hand them out, and the default
 changed for a reason.
 
 **Default — a Cloud Storage bucket.** Pennies a month, Google's bandwidth, and — the
@@ -16,7 +16,7 @@ they answer, and prints a message you can paste to your players. `--dry-run` fir
 want to see the commands. The bucket name comes from `DOWNLOADS_BUCKET` in `live.env`, or
 is derived from `PROJECT_ID` if you leave that blank.
 
-Players get `https://storage.googleapis.com/<bucket>/<commit>/Tarsiege-Mac.zip`.
+Players get `https://storage.googleapis.com/<bucket>/<commit>/Let-Gravity-Wait-Mac.zip`.
 
 **Fallback — the game box's nginx.** `--on-server` puts them back under
 `/downloads/<commit>/` on the VM, served by the same nginx that fronts the registry.

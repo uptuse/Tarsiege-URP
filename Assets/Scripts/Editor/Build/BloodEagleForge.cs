@@ -40,7 +40,7 @@ namespace Tarsiege.EditorBuild
         static readonly Vector3 DiscPivotEuler = new Vector3(-10f, 0f, 0f);
         static readonly Vector3 MuzzleVisualPos = new Vector3(0f, 0.265f, 0.74f);
 
-        [MenuItem("Tarsiege/Forge Blood Eagle Spinfusor")]
+        [MenuItem("Let Gravity Wait/Weapons/Forge Disc Launcher Variant")]
         public static void ForgeMenu() => Run();
 
         /// <summary>Batchmode entry point (exits the editor when done).</summary>
@@ -662,7 +662,7 @@ namespace Tarsiege.EditorBuild
             // in-memory name over the existing asset, so leaving it unset serialized an
             // empty m_Name — loadout slots that display def.name showed a blank entry.
             def.name = "SpinfusorBE";
-            def.displayName = "Blood Eagle Spinfusor";
+            def.displayName = "Disc Launcher — Aegis";
             def.weaponId = BEDiscCradle.WeaponId;
             def.reticleId = "disc";
             def.fireInterval = 1.0f;

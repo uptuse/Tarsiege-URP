@@ -22,10 +22,19 @@ namespace Tarsiege.EditorBuild
             "gun_repair"
         };
 
-        [MenuItem("Tarsiege/Weapons/Capture Project Gun Matrix")]
-        internal static void Run()
+        [MenuItem("Let Gravity Wait/Weapons/Capture Project Gun Matrix")]
+        internal static void Run() => RunForTeam(Team.Alpha, Output);
+
+        [MenuItem("Let Gravity Wait/Weapons/Capture Gale + Forge Gun Proof")]
+        internal static void RunTeamProof()
         {
-            Directory.CreateDirectory(Output);
+            RunForTeam(Team.Alpha, "Artifacts/team-identity/gale");
+            RunForTeam(Team.Beta, "Artifacts/team-identity/forge");
+        }
+
+        static void RunForTeam(Team team, string output)
+        {
+            Directory.CreateDirectory(output);
             GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(PlayerPath);
             if (prefab == null) throw new InvalidOperationException("Missing " + PlayerPath);
 
@@ -73,12 +82,26 @@ namespace Tarsiege.EditorBuild
                 Transform cameraRig = Find(player.transform, "CameraRig");
                 if (fpRoot == null || tpRoot == null || cameraRig == null)
                     throw new InvalidOperationException("Player presentation roots missing");
+                PlayerAvatar avatar = player.GetComponent<PlayerAvatar>();
+                if (avatar != null) avatar.team = team;
+                ArmorVisualController armorController =
+                    player.GetComponent<ArmorVisualController>();
+                if (armorController != null) armorController.ApplyTeamPaint();
+                JetpackVisualController jetpack =
+                    player.GetComponent<JetpackVisualController>();
+                if (jetpack != null) jetpack.RefreshTeamMaterials();
 
-                foreach (string armor in Armors)
+                foreach (string armorTier in Armors)
                     foreach (string id in Ids)
                     {
-                        Transform fpTier = ActivateTier(fpRoot, armor);
-                        Transform tpTier = ActivateTier(tpRoot, armor);
+                        if (jetpack != null)
+                        {
+                            jetpack.ApplyArmorProfile(Resources.Load<ArmorDefinition>(
+                                TarsiegePaths.ArmorDir + armorTier));
+                            jetpack.RefreshTeamMaterials();
+                        }
+                        Transform fpTier = ActivateTier(fpRoot, armorTier);
+                        Transform tpTier = ActivateTier(tpRoot, armorTier);
                         Transform fpSocket = Find(fpTier, "ViewmodelSocket");
                         Transform tpSocket = Find(tpTier, "WeaponSocket_R");
                         Transform fp = ActivateWeapon(fpSocket, "VM_", id);
@@ -103,14 +126,14 @@ namespace Tarsiege.EditorBuild
 
                         camera.transform.SetPositionAndRotation(
                             cameraRig.position, cameraRig.rotation);
-                        Capture(camera, Path.Combine(Output,
-                            "1p_" + armor.ToLowerInvariant() + "_" + id + ".png"));
-                        if (armor == "Medium")
+                        Capture(camera, Path.Combine(output,
+                            "1p_" + armorTier.ToLowerInvariant() + "_" + id + ".png"));
+                        if (armorTier == "Medium")
                         {
                             foreach (int fov in new[] { 60, 100 })
                             {
                                 camera.fieldOfView = fov;
-                                Capture(camera, Path.Combine(Output,
+                                Capture(camera, Path.Combine(output,
                                     "1p_fov" + fov + "_medium_" + id + ".png"));
                             }
                             camera.fieldOfView = 75f;
@@ -121,14 +144,14 @@ namespace Tarsiege.EditorBuild
                             {
                                 motion.ResetPose();
                                 motion.PreviewPose(0f, -1f);
-                                Capture(camera, Path.Combine(Output,
+                                Capture(camera, Path.Combine(output,
                                     "motion_idle_a_medium_" + id + ".png"));
                                 motion.PreviewPose(motion.idlePeriod * .25f, -1f);
-                                Capture(camera, Path.Combine(Output,
+                                Capture(camera, Path.Combine(output,
                                     "motion_idle_b_medium_" + id + ".png"));
                                 motion.ResetPose();
                                 motion.PreviewPose(0f, .16f);
-                                Capture(camera, Path.Combine(Output,
+                                Capture(camera, Path.Combine(output,
                                     "motion_fire_medium_" + id + ".png"));
                                 motion.ResetPose();
                             }
@@ -140,17 +163,17 @@ namespace Tarsiege.EditorBuild
                         camera.fieldOfView = 45f;
                         camera.transform.position = new Vector3(2.7f, 1.48f, .45f);
                         camera.transform.LookAt(new Vector3(0f, 1.20f, .18f));
-                        Capture(camera, Path.Combine(Output,
-                            "3p_" + armor.ToLowerInvariant() + "_" + id + ".png"));
-                        if (armor == "Medium")
+                        Capture(camera, Path.Combine(output,
+                            "3p_" + armorTier.ToLowerInvariant() + "_" + id + ".png"));
+                        if (armorTier == "Medium")
                         {
                             camera.transform.position = new Vector3(0f, 1.48f, 2.8f);
                             camera.transform.LookAt(new Vector3(0f, 1.20f, .18f));
-                            Capture(camera, Path.Combine(Output,
+                            Capture(camera, Path.Combine(output,
                                 "3p_front_medium_" + id + ".png"));
                             camera.transform.position = new Vector3(1.8f, 1.65f, -2.2f);
                             camera.transform.LookAt(new Vector3(0f, 1.28f, .45f));
-                            Capture(camera, Path.Combine(Output,
+                            Capture(camera, Path.Combine(output,
                                 "3p_aim_medium_" + id + ".png"));
                         }
                         camera.fieldOfView = 75f;
@@ -167,7 +190,8 @@ namespace Tarsiege.EditorBuild
             }
 
             AssetDatabase.Refresh();
-            Debug.Log("[ProjectGun] captured 117 framing and motion acceptance frames to " + Output);
+            Debug.Log("[ProjectGun] captured 117 " + TeamUtil.DisplayName(team) +
+                      " framing and motion acceptance frames to " + output);
         }
 
         static Transform ActivateTier(Transform root, string armor)

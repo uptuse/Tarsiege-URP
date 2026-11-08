@@ -7,7 +7,7 @@ namespace Tarsiege
     /// One source of truth for a weapon's first-person framing, hands, fingers, and
     /// motion recipe. Every armor tier points at the same asset.
     /// </summary>
-    [CreateAssetMenu(menuName = "Tarsiege/First Person/Weapon Recipe")]
+    [CreateAssetMenu(menuName = "Let Gravity Wait/First Person/Weapon Recipe")]
     public sealed class FirstPersonWeaponRecipe : ScriptableObject
     {
         public const float MaxElbowHintOffset = 0.5f;

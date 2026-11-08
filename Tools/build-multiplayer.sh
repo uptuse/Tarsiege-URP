@@ -118,9 +118,9 @@ run_or_report() {
 if [[ "$target" == "client" || "$target" == "all" ]]; then
   run_or_report \
     Tarsiege.EditorBuild.PlayerBuilder.BuildMacClient \
-    "$build_root/Mac/Tarsiege.app" \
+    "$build_root/Mac/Let Gravity Wait.app" \
     "$build_root/Logs/mac-client.log" || exit $?
-  [[ -d "$build_root/Mac/Tarsiege.app" ]] || {
+  [[ -d "$build_root/Mac/Let Gravity Wait.app" ]] || {
     echo "client build reported success but the app is missing" >&2
     exit 1
   }
@@ -129,9 +129,9 @@ fi
 if [[ "$target" == "linux-client" || "$target" == "all" ]]; then
   run_or_report \
     Tarsiege.EditorBuild.PlayerBuilder.BuildLinuxClient \
-    "$build_root/Linux64Client/TarsiegeClient" \
+    "$build_root/Linux64Client/LetGravityWaitClient" \
     "$build_root/Logs/linux-client.log" || exit $?
-  [[ -x "$build_root/Linux64Client/TarsiegeClient" ]] || {
+  [[ -x "$build_root/Linux64Client/LetGravityWaitClient" ]] || {
     echo "Linux client build reported success but the executable is missing" >&2
     exit 1
   }
@@ -140,9 +140,9 @@ fi
 if [[ "$target" == "server" || "$target" == "all" ]]; then
   run_or_report \
     Tarsiege.EditorBuild.PlayerBuilder.BuildLinuxServer \
-    "$build_root/Linux64/TarsiegeServer" \
+    "$build_root/Linux64/LetGravityWaitServer" \
     "$build_root/Logs/linux-server.log" || exit $?
-  [[ -x "$build_root/Linux64/TarsiegeServer" ]] || {
+  [[ -x "$build_root/Linux64/LetGravityWaitServer" ]] || {
     echo "server build reported success but the executable is missing" >&2
     exit 1
   }

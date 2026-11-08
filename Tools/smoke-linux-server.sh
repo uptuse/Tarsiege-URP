@@ -12,8 +12,8 @@ run_self_test="false"
 
 script_dir="$(cd "$(dirname "$0")" && pwd -P)"
 project_root="$(cd "$script_dir/.." && pwd -P)"
-server_path="$project_root/Builds/Linux64/TarsiegeServer"
-client_path="$project_root/Builds/Linux64Client/TarsiegeClient"
+server_path="$project_root/Builds/Linux64/LetGravityWaitServer"
+client_path="$project_root/Builds/Linux64Client/LetGravityWaitClient"
 out_dir="$project_root/Artifacts/multiplayer-linux-smoke"
 port="7979"
 seconds="10"
@@ -89,9 +89,9 @@ self_test() {
   trap "rm -rf '$sandbox'" RETURN
 
   mkdir -p "$sandbox/bin" "$sandbox/game"
-  printf '#!/bin/sh\nexit 0\n' > "$sandbox/game/TarsiegeServer"
-  printf '#!/bin/sh\nexit 0\n' > "$sandbox/game/TarsiegeClient"
-  chmod +x "$sandbox/game/TarsiegeServer" "$sandbox/game/TarsiegeClient"
+  printf '#!/bin/sh\nexit 0\n' > "$sandbox/game/LetGravityWaitServer"
+  printf '#!/bin/sh\nexit 0\n' > "$sandbox/game/LetGravityWaitClient"
+  chmod +x "$sandbox/game/LetGravityWaitServer" "$sandbox/game/LetGravityWaitClient"
 
   cat > "$sandbox/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
@@ -137,8 +137,8 @@ EOF
     TARSIEGE_SELFTEST_CPUINFO="$sandbox/$cpuinfo" \
     TARSIEGE_TRANSLATED_FUNCTIONAL_ONLY="$translated" \
     PATH="$sandbox/bin:$PATH" \
-      "$SELF" --server "$sandbox/game/TarsiegeServer" \
-              --client "$sandbox/game/TarsiegeClient" \
+      "$SELF" --server "$sandbox/game/LetGravityWaitServer" \
+              --client "$sandbox/game/LetGravityWaitClient" \
               --out "$sandbox/out" --seconds 1 >/dev/null 2>&1
     rc=$?
     report="$sandbox/out/exec-environment.json"
@@ -179,7 +179,7 @@ CASES
   # stops before Docker and proves the legacy EX_NOINPUT exit cannot regress back in.
   TARSIEGE_TRANSLATED_FUNCTIONAL_ONLY=false \
   PATH="$sandbox/bin:$PATH" \
-    "$SELF" --server "$sandbox/game/TarsiegeServer" \
+    "$SELF" --server "$sandbox/game/LetGravityWaitServer" \
             --client "$sandbox/game/does-not-exist" \
             --out "$sandbox/out-missing-build" --seconds 1 >/dev/null 2>&1
   rc=$?

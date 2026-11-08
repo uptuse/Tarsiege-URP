@@ -1,4 +1,4 @@
-# Tarsiege — Discovery Protocol (G1)
+# Let Gravity Wait — Discovery Protocol (G1)
 
 **Status:** local-testable service core. **Not a deployment.**
 **Owner:** `Tools/services/registry/`. **Bundle:** G1 in [`MULTIPLAYER_E_G_EXECUTION_MAP.md`](MULTIPLAYER_E_G_EXECUTION_MAP.md) §6, lane N3 in §14.

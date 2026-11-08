@@ -26,7 +26,8 @@ namespace Tarsiege
         {
             Small,
             Medium,
-            Large
+            Large,
+            Mortar
         }
 
         // ------------------------------------------------------------------ styles
@@ -128,6 +129,9 @@ namespace Tarsiege
 
         /// <summary>Baked by ExplosionFxForge per prefab; 0 = Ion default.</summary>
         public int styleIndex;
+
+        [Min(1f), Tooltip("Extends smoke/debris without slowing the ignition beat.")]
+        public float aftermathDurationMultiplier = 1f;
 
         const float DecalFadeSeconds = 1.5f;
 
@@ -238,15 +242,18 @@ namespace Tarsiege
         void ApplyProfile(bool restart)
         {
             float scale = _scale == Scale.Small ? 0.62f :
-                          _scale == Scale.Large ? 1.55f : 1f;
+                          _scale == Scale.Large ? 1.55f :
+                          _scale == Scale.Mortar ? 6.8f : 1f;
 
             // Retuned once the flash actually reached the screen: VfxSwapForge used to
             // delete the Light child, so 650/1400/2500 had never been seen. At those
             // values the pulse floods the frame now that no fireball masks it.
             // Two-place invariant: PrefabForge.ExplosionFx bakes the same numbers.
             _peakLumens = _scale == Scale.Small ? 250f :
-                          _scale == Scale.Large ? 900f : 500f;
-            _lightDuration = _scale == Scale.Large ? 0.34f : 0.26f;
+                          _scale == Scale.Large ? 900f :
+                          _scale == Scale.Mortar ? 1850f : 500f;
+            _lightDuration = _scale == Scale.Mortar ? 0.48f :
+                _scale == Scale.Large ? 0.34f : 0.26f;
             _age = 0f;
 
             _flashLight = GetComponentInChildren<Light>(true);
@@ -255,7 +262,8 @@ namespace Tarsiege
                 _flashLight.type = LightType.Point;
                 _flashLight.shadows = LightShadows.None;
                 _flashLight.range = _scale == Scale.Small ? 7f :
-                                    _scale == Scale.Large ? 20f : 12f;
+                                    _scale == Scale.Large ? 20f :
+                                    _scale == Scale.Mortar ? 52f : 12f;
                 _flashLight.intensity = _peakLumens;
                 _flashLight.color = new Color(1f, 0.96f, 0.92f);
                 _flashLight.enabled = true;
@@ -671,7 +679,9 @@ namespace Tarsiege
             main.duration = 0.35f;
             main.loop = false;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(0.6f, 1.3f);
+            float aftermath = Mathf.Max(1f, aftermathDurationMultiplier);
+            main.startLifetime = new ParticleSystem.MinMaxCurve(
+                0.6f * aftermath, 1.3f * aftermath);
             main.startSpeed = new ParticleSystem.MinMaxCurve(7f * scale, 18f * scale);
             main.startSize = new ParticleSystem.MinMaxCurve(0.025f * scale, 0.085f * scale);
             main.startColor = new ParticleSystem.MinMaxGradient(style.sparkHot, style.sparkCool);
@@ -715,7 +725,9 @@ namespace Tarsiege
             main.duration = 0.5f;
             main.loop = false;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(0.45f, 1.15f);
+            float aftermath = Mathf.Max(1f, aftermathDurationMultiplier);
+            main.startLifetime = new ParticleSystem.MinMaxCurve(
+                0.45f * aftermath, 1.15f * aftermath);
             main.startSpeed = new ParticleSystem.MinMaxCurve(5f * scale, 14f * scale);
             main.startSize = new ParticleSystem.MinMaxCurve(0.14f * scale, 0.42f * scale);
             main.startRotation = new ParticleSystem.MinMaxCurve(-Mathf.PI, Mathf.PI);
@@ -766,7 +778,10 @@ namespace Tarsiege
             main.duration = 0.5f;
             main.loop = false;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(0.18f, 0.32f);
+            float aftermath = Mathf.Max(1f, aftermathDurationMultiplier);
+            main.startLifetime = new ParticleSystem.MinMaxCurve(
+                0.18f * Mathf.Lerp(1f, aftermath, 0.35f),
+                0.32f * Mathf.Lerp(1f, aftermath, 0.35f));
             main.startSpeed = new ParticleSystem.MinMaxCurve(2.5f * scale, 5f * scale);
             main.startSize = new ParticleSystem.MinMaxCurve(3.5f * scale, 5.5f * scale);
             main.startRotation = new ParticleSystem.MinMaxCurve(-Mathf.PI, Mathf.PI);
@@ -826,8 +841,9 @@ namespace Tarsiege
             main.duration = 1.1f;
             main.loop = false;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
+            float aftermath = Mathf.Max(1f, aftermathDurationMultiplier);
             main.startLifetime = new ParticleSystem.MinMaxCurve(
-                1.0f * heavyLife, 2.1f * heavyLife);
+                1.0f * heavyLife * aftermath, 2.1f * heavyLife * aftermath);
             // Fast initial expansion that the damp below arrests: the cloud
             // BILLOWS out of the blast rather than drifting in late.
             main.startSpeed = new ParticleSystem.MinMaxCurve(2.0f * scale, 5.0f * scale);

@@ -970,7 +970,7 @@ MonoBehaviour:
   maxHealth: 200
   team: 1
   category: 1
-  displayName: Vehicle Station
+  displayName: Hangar
   destroyOnDeath: 0
 --- !u!114 &8447441922985409793
 MonoBehaviour:

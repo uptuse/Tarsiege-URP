@@ -17,13 +17,13 @@ namespace Tarsiege
     /// </summary>
     public class CarryableFlag : MonoBehaviour
     {
-        [Tooltip("Which team this flag belongs to — i.e. who loses it when it is taken.")]
+        [Tooltip("Which team this Key belongs to — i.e. whose Relay loses it when it is taken.")]
         public Team team = Team.Beta;
 
         [Tooltip("Touch distance for pickup and for a friendly return.")]
         public float pickupRadius = 2.5f;
 
-        [Tooltip("Seconds a dropped flag lies in the field before returning home.")]
+        [Tooltip("Seconds a dropped Key lies in the field before returning to its Relay.")]
         public float returnDelay = 30f;
 
         [Tooltip("Carry position in the carrier's local space.")]

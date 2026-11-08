@@ -106,7 +106,7 @@ GameObject:
   - component: {fileID: 6253958891356224246}
   - component: {fileID: 8105295167831338628}
   - component: {fileID: 2040316656536324157}
-  - component: {fileID: 6297803638679124404}
+  - component: {fileID: 8149004578589340948}
   m_Layer: 10
   m_Name: Dep_Turret
   m_TagString: Untagged
@@ -146,7 +146,7 @@ MonoBehaviour:
   maxHealth: 80
   team: 1
   category: 3
-  displayName: Clamp Turret
+  displayName: Field Sentry
   destroyOnDeath: 1
 --- !u!114 &6791060635914264988
 MonoBehaviour:
@@ -245,7 +245,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Unity.Netcode.Runtime::Unity.Netcode.NetworkObject
-  GlobalObjectIdHash: 0
+  GlobalObjectIdHash: 3630207503
   InScenePlacedSourceGlobalObjectIdHash: 0
   DeferredDespawnTick: 0
   Ownership: 1
@@ -258,7 +258,7 @@ MonoBehaviour:
   AutoObjectParentSync: 1
   SyncOwnerTransformWhenParented: 1
   AllowOwnerToParent: 0
---- !u!114 &6297803638679124404
+--- !u!114 &8149004578589340948
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}

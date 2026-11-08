@@ -10,7 +10,7 @@ namespace Tarsiege
     /// (energy-scaled), Shocklance (short range, backstab ×2).
     /// Spread/spinup state lives in WeaponController; current spread arrives via ctx.
     /// </summary>
-    [CreateAssetMenu(menuName = "Tarsiege/Weapons/Hitscan Weapon")]
+    [CreateAssetMenu(menuName = "Let Gravity Wait/Weapons/Hitscan Weapon")]
     public class HitscanWeaponDef : WeaponDefinition
     {
         [Header("Hitscan")]

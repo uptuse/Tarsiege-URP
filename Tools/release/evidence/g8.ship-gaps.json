@@ -265,7 +265,7 @@
     "receipts": "Tools/release/release-evidence.tsv",
     "receipts_sha256": "3472d0a6b46de232227f609e4fe322f7c03bfb2de2b1a38832ec03094b84dbe7"
   },
-  "recorded_at": "2026-08-15T00:47:27.298620Z",
+  "recorded_at": "2026-08-16T01:55:19.708497Z",
   "ship_verdict": "fail",
   "summary": {
     "external": 7,

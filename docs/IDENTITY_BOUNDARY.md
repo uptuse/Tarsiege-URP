@@ -1,4 +1,4 @@
-# Tarsiege — Identity Boundary (G2)
+# Let Gravity Wait — Identity Boundary (G2)
 
 **Status:** local-testable service core with a **deliberately fake authority**.
 **Owner:** `Tools/services/identity/`. **Bundle:** G2 in [`MULTIPLAYER_E_G_EXECUTION_MAP.md`](MULTIPLAYER_E_G_EXECUTION_MAP.md) §6, lane N3 in §14.

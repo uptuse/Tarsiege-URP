@@ -118,29 +118,30 @@ namespace Tarsiege
                 case Step.Ski:
                     var course = FindAnyObjectByType<PracticeCourse>();
                     target = course != null ? course.transform : null;
-                    text = "FLIGHT SCHOOL — hold SHIFT downhill to ski, SPACE to jet. " +
-                           "Reach the ski course.";
+                    text = "FIRST FLIGHT — hold SHIFT to Drift, SPACE to Fly. " +
+                           "Reach the Lines.";
                     break;
                 case Step.Course:
-                    text = "Run the gates. Speed is survival out here.";
+                    text = "Dive. Drift. Fly. Find a line through the gates.";
                     break;
                 case Step.Breach:
                     var enemyStand = FlagStand.For(enemy);
                     target = enemyStand != null ? enemyStand.transform : null;
-                    text = "RAID — destroy the enemy generators to drop their flag shield.";
+                    text = "CLAIM — cut " + TeamUtil.DisplayName(enemy) +
+                           " power to open the Relay.";
                     break;
                 case Step.TakeFlag:
                     var flag = CarryableFlag.For(enemy);
                     target = flag != null ? flag.transform : null;
-                    text = "Their power is down. TAKE THE FLAG.";
+                    text = "Power down. TAKE THE KEY.";
                     break;
                 case Step.Capture:
                     var home = FlagStand.For(view);
                     target = home != null ? home.transform : null;
-                    text = "Bring it home. CAPTURE.";
+                    text = "Bring the Key home. SECURE THE CLAIM.";
                     break;
                 default:
-                    text = "Raid complete. You know everything you need — good hunting.";
+                    text = "First Flight complete. Every surface is movement.";
                     break;
             }
 

@@ -19,7 +19,7 @@ namespace Tarsiege
         public float flyAltitude = 120f;
         public float dropRadius = 300f;
 
-        public string DisplayName => "Supply Drop";
+        public string DisplayName => "Field Resupply";
         public bool Running { get; private set; }
         public bool PlayerParticipated { get; private set; }
 
@@ -120,9 +120,9 @@ namespace Tarsiege
 
             var wp = _crate.GetComponent<Waypoint>();
             if (wp == null) wp = _crate.AddComponent<Waypoint>();
-            wp.label = "SUPPLY DROP";
+            wp.label = "FIELD RESUPPLY";
 
-            GameEvents.Notify("Supply crate inbound");
+            GameEvents.Notify("Field supplies inbound");
         }
 
         GameObject BuildFlyer()

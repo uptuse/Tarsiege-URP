@@ -1,4 +1,4 @@
-# Tarsiege — Multiplayer Plan (rev 6)
+# Let Gravity Wait — Multiplayer Plan (rev 6)
 
 **Revised:** 2026-08-15 — launch re-sequencing decided by the owner: a minimal-to-64 community
 launch precedes full Phase F breadth and the full evidence bar; full completion remains the 1.0

@@ -37,10 +37,10 @@ namespace Tarsiege
             if (ShotsFired == 0 && MaxSpeed < 1f) return null;
             var sb = new System.Text.StringBuilder(96);
             sb.Append("Kills ").Append(Kills);
-            if (MidAirs > 0) sb.Append("   ·   MA ").Append(MidAirs);
+            if (MidAirs > 0) sb.Append("   ·   Airbreaks ").Append(MidAirs);
             sb.Append("   ·   Top speed ").Append(Mathf.RoundToInt(MaxSpeed)).Append(" m/s");
             if (DistanceSkied >= 100f)
-                sb.Append("   ·   Skied ").Append((DistanceSkied / 1000f).ToString("0.0"))
+                sb.Append("   ·   Drifted ").Append((DistanceSkied / 1000f).ToString("0.0"))
                   .Append(" km");
             if (ShotsFired > 0)
                 // Hits-of-shots-fired, hard-capped: multi-hit weapons (pellets,
@@ -143,8 +143,8 @@ namespace Tarsiege
             if (!airborne) return;
 
             AccoladeSession.MidAirs++;
-            ProgressionHooks.Award(15, "Mid-air kill");
-            UIRouter.Instance?.Hud?.ShowAlert("MID-AIR!", 1.4f, Styles.XpGold);
+            ProgressionHooks.Award(15, "Airbreak");
+            UIRouter.Instance?.Hud?.ShowAlert("AIRBREAK", 1.4f, Styles.XpGold);
         }
     }
 }

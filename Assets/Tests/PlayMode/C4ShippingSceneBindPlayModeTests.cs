@@ -192,7 +192,7 @@ namespace Tarsiege.Tests
             Assert.That(bootstrap.AdoptedSceneColliderCount, Is.GreaterThan(0),
                 "the force fields, dummies and parked vehicles must gain identity");
 
-            int statics = 0, dynamics = 0;
+            int statics = 0, sceneDynamics = 0, lifecycleDynamics = 0;
             foreach (SimColliderBinding binding in bootstrap.Registry.Bindings)
             {
                 if (binding.ColliderClass == SimColliderClass.StaticLevel)
@@ -202,22 +202,26 @@ namespace Tarsiege.Tests
                         SimColliderIdSpace.IsForgeAuthored(binding.ColliderId.Value),
                         Is.True, "a static id must live in the forge-authored half");
                     Assert.That(binding.EntityId.Value, Is.Zero);
+                    continue;
                 }
+
+                Assert.That(
+                    SimColliderIdSpace.IsLifecycleDerived(binding.ColliderId.Value),
+                    Is.True, "a dynamic id must set bit 31");
+                if (SceneAuthoredEntityIds.IsSceneAuthored(binding.EntityId))
+                    sceneDynamics++;
                 else
-                {
-                    dynamics++;
-                    Assert.That(
-                        SimColliderIdSpace.IsLifecycleDerived(binding.ColliderId.Value),
-                        Is.True, "a dynamic id must set bit 31");
-                    Assert.That(
-                        SceneAuthoredEntityIds.IsSceneAuthored(binding.EntityId), Is.True,
-                        "an adopted scene entity carries the bit-49 namespace");
-                }
+                    lifecycleDynamics++;
             }
 
             Assert.That(statics, Is.EqualTo(MapColliderRevision.Entries().Length),
                 "every hashed static collider is bound and no other");
-            Assert.That(dynamics, Is.EqualTo(bootstrap.AdoptedSceneColliderCount));
+            Assert.That(sceneDynamics, Is.EqualTo(bootstrap.AdoptedSceneColliderCount),
+                "the scene-adoption count must include only permanent scene dynamics");
+            Assert.That(lifecycleDynamics, Is.EqualTo(
+                    bootstrap.RegisteredAvatarColliderCount +
+                    bootstrap.RegisteredRuntimeSpawnedColliderCount),
+                "every non-scene dynamic must be tracked by its lifecycle owner");
 
             yield return null;
         }

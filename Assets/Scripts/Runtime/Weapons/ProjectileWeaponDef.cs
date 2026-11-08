@@ -9,7 +9,7 @@ namespace Tarsiege
     /// Data + spawn logic for all projectile weapons (Spinfusor, Blaster, Plasma,
     /// Grenade Launcher, Mortar, Missile Launcher, Hand Grenade).
     /// </summary>
-    [CreateAssetMenu(menuName = "Tarsiege/Weapons/Projectile Weapon")]
+    [CreateAssetMenu(menuName = "Let Gravity Wait/Weapons/Projectile Weapon")]
     public class ProjectileWeaponDef : WeaponDefinition
     {
         [Header("Projectile")]
@@ -24,6 +24,9 @@ namespace Tarsiege
         public float bounciness = 1f;
         [Tooltip("0 = impact detonation; >0 = timed fuse from launch.")]
         public float fuseSeconds = 0f;
+        [Tooltip("When enabled, fuseSeconds begins on the first solid impact instead of launch. " +
+                 "Use for heavy ordnance that must bounce before arming.")]
+        public bool fuseStartsOnFirstImpact = false;
         public float projectileRadius = 0.15f;
         public bool sticky = false;
         public DamageType damageType = DamageType.Explosive;

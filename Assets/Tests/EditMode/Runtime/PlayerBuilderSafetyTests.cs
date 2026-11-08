@@ -33,7 +33,7 @@ namespace Tarsiege.Tests.Runtime
         {
             string parent = Path.Combine(Path.GetTempPath(),
                 "tarsiege-playerbuilder-safety-" + Guid.NewGuid().ToString("N"));
-            string target = Path.Combine(parent, "TarsiegeServer");
+            string target = Path.Combine(parent, "LetGravityWaitServer");
             Directory.CreateDirectory(target);
             string sentinel = Path.Combine(target, "must-survive.txt");
             File.WriteAllText(sentinel, "sentinel");
@@ -72,7 +72,7 @@ namespace Tarsiege.Tests.Runtime
 
             try
             {
-                string target = Path.Combine(linkedParent, "TarsiegeServer");
+                string target = Path.Combine(linkedParent, "LetGravityWaitServer");
                 TargetInvocationException error = Assert.Throws<TargetInvocationException>(
                     () => CleanupMethod.Invoke(null, new object[] { target }));
                 Assert.That(error.InnerException, Is.TypeOf<InvalidOperationException>());

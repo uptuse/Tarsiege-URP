@@ -103,7 +103,7 @@ GameObject:
   - component: {fileID: 4199788530799040029}
   - component: {fileID: 7959086713455550267}
   - component: {fileID: 3269975125215441217}
-  - component: {fileID: 2206555341176656003}
+  - component: {fileID: 6908118190349214148}
   m_Layer: 10
   m_Name: Dep_Mine
   m_TagString: Untagged
@@ -142,7 +142,7 @@ MonoBehaviour:
   maxHealth: 40
   team: 1
   category: 3
-  displayName: Mine
+  displayName: Grip Mine
   destroyOnDeath: 1
 --- !u!114 &4199788530799040029
 MonoBehaviour:
@@ -195,7 +195,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Unity.Netcode.Runtime::Unity.Netcode.NetworkObject
-  GlobalObjectIdHash: 0
+  GlobalObjectIdHash: 3630207503
   InScenePlacedSourceGlobalObjectIdHash: 0
   DeferredDespawnTick: 0
   Ownership: 1
@@ -208,7 +208,7 @@ MonoBehaviour:
   AutoObjectParentSync: 1
   SyncOwnerTransformWhenParented: 1
   AllowOwnerToParent: 0
---- !u!114 &2206555341176656003
+--- !u!114 &6908118190349214148
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}

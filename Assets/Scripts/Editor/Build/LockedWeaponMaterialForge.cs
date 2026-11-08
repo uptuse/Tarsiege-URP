@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using UnityEditor;
 using UnityEngine;
@@ -8,11 +7,9 @@ using UnityEngine;
 namespace Tarsiege.EditorBuild
 {
     /// <summary>
-    /// One PBR surface language for every shipped locked gun. The source weapons came
-    /// from unrelated packs and several contain no usable UVs, so these materials use
-    /// object-space triplanar projection. The texture set still carries real albedo,
-    /// normal, metallic, occlusion, height and smoothness information; it just does not
-    /// depend on the donor asset's UV quality.
+    /// Hand-authored finish language for the shipped locked guns. Colour breaks are
+    /// assigned only to named physical parts or authored material slots. Shared CC0 PBR
+    /// maps add fine surface response, but never decide the paint layout.
     /// </summary>
     internal static class LockedWeaponMaterialForge
     {
@@ -20,13 +17,12 @@ namespace Tarsiege.EditorBuild
         internal const string TextureRoot = Root + "Textures/";
         internal const string MaterialRoot = Root + "Materials/";
         internal const string ShaderName = "Tarsiege/WeaponFamily";
-        internal const string TeamMaterialName = "M_WF_TeamPaint";
 
         const int TextureSize = 512;
 
         enum Surface
         {
-            TeamPaint,
+            FieldPaint,
             Ceramic,
             PanelNavy,
             FieldOlive,
@@ -45,7 +41,7 @@ namespace Tarsiege.EditorBuild
 
         static readonly Dictionary<Surface, Material> Materials = new();
 
-        [MenuItem("Tarsiege/Weapons/Forge Cohesive Weapon Materials")]
+        [MenuItem("Let Gravity Wait/Weapons/Forge Cohesive Weapon Materials")]
         public static void RunFromMenu() => Run();
 
         internal static void Run()
@@ -74,51 +70,7 @@ namespace Tarsiege.EditorBuild
                 renderer.sharedMaterials = assigned;
                 renderer.receiveShadows = true;
             }
-            ApplyUtilityFrontAccent(weaponId, model.transform);
-            Debug.Log($"[WeaponFamily] {weaponId}: assigned {slots} material slots");
-        }
-
-        /// <summary>
-        /// Repair and Targeting share retro-proj geometry. Preserve the same body palette,
-        /// then make the forward assembly the semantic read: repair red, targeting green.
-        /// Renderer centers are measured in donor-model space so this remains stable if the
-        /// complete held weapon is moved, scaled or posed by the presentation forge.
-        /// </summary>
-        static void ApplyUtilityFrontAccent(string weaponId, Transform model)
-        {
-            Surface accent;
-            if (weaponId == "gun_repair") accent = Surface.GlowRepair;
-            else if (weaponId == "gun_targeting") accent = Surface.GlowTarget;
-            else return;
-
-            Renderer[] renderers = model.GetComponentsInChildren<Renderer>(true);
-            if (renderers.Length == 0) return;
-
-            float minZ = float.PositiveInfinity;
-            float maxZ = float.NegativeInfinity;
-            foreach (Renderer renderer in renderers)
-                for (int corner = 0; corner < 8; corner++)
-                {
-                    Bounds bounds = renderer.bounds;
-                    Vector3 world = new Vector3(
-                        (corner & 1) == 0 ? bounds.min.x : bounds.max.x,
-                        (corner & 2) == 0 ? bounds.min.y : bounds.max.y,
-                        (corner & 4) == 0 ? bounds.min.z : bounds.max.z);
-                    float z = model.InverseTransformPoint(world).z;
-                    minZ = Mathf.Min(minZ, z);
-                    maxZ = Mathf.Max(maxZ, z);
-                }
-
-            float frontStart = Mathf.Lerp(minZ, maxZ, .56f);
-            foreach (Renderer renderer in renderers)
-            {
-                float centerZ = model.InverseTransformPoint(renderer.bounds.center).z;
-                if (centerZ < frontStart) continue;
-                Material[] assigned = renderer.sharedMaterials;
-                for (int slot = 0; slot < assigned.Length; slot++)
-                    assigned[slot] = Materials[accent];
-                renderer.sharedMaterials = assigned;
-            }
+            Debug.Log($"[WeaponFamily] {weaponId}: authored {slots} named material slots");
         }
 
         static void EnsureLibrary()
@@ -143,30 +95,31 @@ namespace Tarsiege.EditorBuild
             Forge.EnsureFolder(TextureRoot.TrimEnd('/'));
             Forge.EnsureFolder(MaterialRoot.TrimEnd('/'));
 
-            foreach (TextureFamily family in Enum.GetValues(typeof(TextureFamily)))
-                GenerateTextureSet(family);
-
             Materials.Clear();
-            AddMaterial(Surface.TeamPaint, TextureFamily.Ceramic,
-                TeamUtil.BodyPaintColor(Team.Alpha), 7.5f, .72f);
+            // The chaingun is the colour/material benchmark: warm field paint,
+            // restrained olive equipment panels, graphite structure and sparse ochre.
+            // Weapons share these value families, while silhouette and functional
+            // emission remain weapon-specific.
+            AddMaterial(Surface.FieldPaint, TextureFamily.Ceramic,
+                new Color(.29f, .33f, .28f), 7.5f, .78f);
             AddMaterial(Surface.Ceramic, TextureFamily.Ceramic,
-                new Color(.84f, .78f, .67f), 6.5f, .78f);
+                new Color(.57f, .50f, .40f), 6.5f, .84f);
             AddMaterial(Surface.PanelNavy, TextureFamily.Ceramic,
-                new Color(.105f, .18f, .26f), 7f, .76f);
+                new Color(.085f, .11f, .12f), 7f, .74f);
             AddMaterial(Surface.FieldOlive, TextureFamily.Ceramic,
-                new Color(.34f, .33f, .235f), 6f, .82f);
+                new Color(.25f, .29f, .24f), 6f, .86f);
             AddMaterial(Surface.Graphite, TextureFamily.Graphite,
-                new Color(.065f, .074f, .085f), 9f, .66f);
+                new Color(.050f, .058f, .063f), 9f, .72f);
             AddMaterial(Surface.Metal, TextureFamily.Metal,
-                new Color(.54f, .575f, .62f), 7.5f, .86f);
+                new Color(.43f, .46f, .48f), 7.5f, .90f);
             AddMaterial(Surface.HeatMetal, TextureFamily.HeatMetal,
-                new Color(.29f, .19f, .12f), 7f, .88f);
+                new Color(.24f, .16f, .11f), 7f, .92f);
             AddMaterial(Surface.Copper, TextureFamily.Metal,
-                new Color(.57f, .275f, .095f), 7.5f, .84f);
+                new Color(.46f, .25f, .11f), 7.5f, .86f);
             AddMaterial(Surface.DiscOrange, TextureFamily.Disc,
-                new Color(.90f, .285f, .035f), 5.5f, .92f);
+                new Color(.78f, .28f, .045f), 5.5f, .92f);
             AddMaterial(Surface.AccentOchre, TextureFamily.Ceramic,
-                new Color(.74f, .425f, .065f), 6.5f, .82f);
+                new Color(.62f, .36f, .075f), 6.5f, .86f);
             AddMaterial(Surface.GlowCyan, TextureFamily.Glow,
                 new Color(.025f, .055f, .060f), 5f, .18f,
                 new Color(.04f, .78f, 1f), 4.2f);
@@ -217,7 +170,9 @@ namespace Tarsiege.EditorBuild
             material.SetColor("_BandColor", BandColor(surface));
             material.SetFloat("_BandScale", .8f);
             material.SetFloat("_BandWidth", .11f);
-            material.SetFloat("_BandStrength", BandStrength(surface));
+            // No shader-generated paint bands. The silhouette breakup is authored by
+            // renderer/material-slot selection and therefore mirrors with the model.
+            material.SetFloat("_BandStrength", 0f);
             if (emissionStrength > 0f)
             {
                 material.SetTexture("_EmissionMap", LoadTexture("Glow", "Emission"));
@@ -237,41 +192,58 @@ namespace Tarsiege.EditorBuild
             switch (surface)
             {
                 case Surface.PanelNavy:
-                case Surface.FieldOlive:
                 case Surface.Graphite:
-                    return new Color(.42f, .46f, .50f);
+                    return new Color(.20f, .23f, .24f);
+                case Surface.FieldPaint:
+                case Surface.FieldOlive:
+                    return new Color(.42f, .37f, .29f);
                 case Surface.HeatMetal:
-                    return new Color(.63f, .28f, .075f);
+                    return new Color(.48f, .24f, .09f);
                 case Surface.Copper:
                 case Surface.DiscOrange:
-                    return new Color(.07f, .075f, .085f);
+                case Surface.AccentOchre:
+                    return new Color(.055f, .065f, .070f);
                 case Surface.GlowCyan:
                 case Surface.GlowTarget:
                 case Surface.GlowRepair:
                     return Color.black;
                 default:
-                    return new Color(.065f, .105f, .15f);
+                    return new Color(.25f, .30f, .26f);
             }
         }
 
-        static float BandStrength(Surface surface)
+        static Texture2D LoadTexture(string family, string suffix)
         {
-            switch (surface)
+            if (family == "Glow" && suffix == "Emission")
+                return AssetDatabase.LoadAssetAtPath<Texture2D>(
+                    TextureRoot + "WF_Glow_Emission.png");
+
+            string authoredFamily;
+            switch (family)
             {
-                case Surface.GlowCyan:
-                case Surface.GlowTarget:
-                case Surface.GlowRepair:
-                    return 0f;
+                case "Graphite":
+                case "Glow":
+                    authoredFamily = "Rubber004";
+                    break;
+                case "Metal":
+                    authoredFamily = "Metal031";
+                    break;
+                case "HeatMetal":
+                    authoredFamily = "Metal046B";
+                    break;
                 default:
-                    return .64f;
+                    authoredFamily = "PaintedMetal007";
+                    break;
             }
+
+            string authoredSuffix = suffix == "BaseColor" ? "NeutralBase"
+                : suffix == "Normal" ? "NormalGL"
+                : "Mask_MAHS";
+            string extension = suffix == "Normal" ? ".jpg" : ".png";
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(
+                "Assets/Content/SharedMaterials/CC0/ambientCG/Generated/" +
+                authoredFamily + "_" + authoredSuffix + extension);
         }
-
-
-
-        static Texture2D LoadTexture(string family, string suffix) =>
-            AssetDatabase.LoadAssetAtPath<Texture2D>(
-                TextureRoot + "WF_" + family + "_" + suffix + ".png");
 
         static void GenerateTextureSet(TextureFamily family)
         {
@@ -560,52 +532,35 @@ namespace Tarsiege.EditorBuild
             switch (weaponId)
             {
                 case "gun_spinfusor":
-                    Paint(secondary, Surface.Copper, Surface.AccentOchre, Surface.Metal);
+                    PaintSolid(secondary, Surface.DiscOrange);
                     break;
                 case "gun_grenade":
-                    Paint(primary, Surface.AccentOchre, Surface.Copper);
-                    Paint(secondary, Surface.HeatMetal, Surface.Metal);
-                    break;
-                case "gun_blaster":
-                    Paint(secondary, Surface.Copper);
+                    PaintSolid(primary, Surface.AccentOchre);
+                    PaintSolid(secondary, Surface.HeatMetal);
                     break;
                 case "gun_plasma":
-                    Paint(primary, Surface.GlowCyan);
-                    Paint(secondary, Surface.Copper);
-                    break;
-                case "gun_chaingun":
-                    Paint(primary, Surface.Copper);
-                    Paint(secondary, Surface.AccentOchre);
+                    PaintSolid(primary, Surface.GlowCyan);
+                    PaintSolid(secondary, Surface.Metal);
                     break;
                 case "gun_targeting":
-                    Paint(primary, Surface.GlowTarget);
-                    Paint(secondary, Surface.GlowTarget);
-                    break;
-                case "gun_mortar":
-                    Paint(primary, Surface.FieldOlive, Surface.HeatMetal, Surface.Ceramic);
-                    Paint(secondary, Surface.Copper, Surface.AccentOchre);
-                    break;
-                case "gun_laser":
-                    Paint(primary, Surface.Copper, Surface.GlowCyan, Surface.Metal);
-                    Paint(secondary, Surface.AccentOchre);
+                    PaintSolid(primary, Surface.GlowTarget);
+                    PaintSolid(secondary, Surface.GlowTarget);
                     break;
                 case "gun_repair":
-                    Paint(primary, Surface.GlowRepair);
-                    Paint(secondary, Surface.GlowRepair);
+                    PaintSolid(primary, Surface.GlowRepair);
+                    PaintSolid(secondary, Surface.GlowRepair);
                     break;
             }
         }
 
-        static void Paint(Transform root, params Surface[] palette)
+        static void PaintSolid(Transform root, Surface surface)
         {
-            if (root == null || palette == null || palette.Length == 0) return;
+            if (root == null) return;
             foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>(true))
             {
                 Material[] assigned = renderer.sharedMaterials;
-                uint hash = StableHash(renderer.name);
                 for (int slot = 0; slot < assigned.Length; slot++)
-                    assigned[slot] = Materials[palette[(int)((hash + (uint)slot) %
-                        (uint)palette.Length)]];
+                    assigned[slot] = Materials[surface];
                 renderer.sharedMaterials = assigned;
             }
         }
@@ -616,18 +571,16 @@ namespace Tarsiege.EditorBuild
             string w = weaponId.ToLowerInvariant();
             string r = rendererName.ToLowerInvariant();
             string m = sourceMaterial.ToLowerInvariant();
-            string key = r + "|" + m;
-
             if (w.Contains("spinfusor")) return ClassifySpinfusor(r, m, slot);
-            if (w.Contains("grenade")) return ClassifyGrenade(r);
+            if (w.Contains("grenade")) return ClassifyGrenade(r, m, slot);
             if (w.Contains("plasma")) return ClassifyPlasma(r, m);
             if (w.Contains("laser") && !w.Contains("target")) return ClassifyLaser(r, m);
             if (w.Contains("mortar")) return ClassifyMortar(r, m);
             if (w.Contains("chaingun")) return ClassifyChaingun(r, m);
-            if (w.Contains("blaster")) return ClassifyPackGun(key, Surface.GlowCyan);
+            if (w.Contains("blaster")) return ClassifyPackGun(r + "|" + m, Surface.GlowCyan);
             if (w.Contains("target")) return ClassifyUtility(r, Surface.GlowTarget);
             if (w.Contains("repair")) return ClassifyUtility(r, Surface.GlowRepair);
-            return StableSurface(key, false);
+            return Surface.FieldPaint;
         }
 
         static Surface ClassifySpinfusor(string renderer, string material, int slot)
@@ -642,40 +595,93 @@ namespace Tarsiege.EditorBuild
                 if (ContainsAny(material, "черный", "black", "намот")) return Surface.Graphite;
                 return slot % 5 == 3 ? Surface.AccentOchre : Surface.DiscOrange;
             }
+            // The casing layout follows the model's authored, mirrored parts. Large
+            // circular shrouds are warm ceramic over graphite recesses; the smaller
+            // upper pair is olive. This restores the original multi-colour read
+            // without projecting bands or generating a mask in the shader.
+            if (ContainsAny(renderer, "cylinder.001", "cylinder.002"))
+                return slot == 0 ? Surface.Ceramic : Surface.Graphite;
+            if (ContainsAny(renderer, "cylinder.003", "cylinder.004"))
+                return slot == 0 ? Surface.FieldOlive : Surface.Graphite;
+
+            // Paired structural tubes and receiver plates share finishes across the
+            // centreline. Their boundaries come directly from the source model.
+            if (ContainsAny(renderer, "cylinder.005", "cylinder.008"))
+                return Surface.PanelNavy;
+            if (renderer == "cube" || renderer == "cube.018")
+                return Surface.Ceramic;
+            if (renderer == "cylinder.007")
+                return slot == 0 ? Surface.FieldOlive : Surface.Copper;
+            if (renderer == "cube.010")
+                return slot == 0 ? Surface.FieldOlive : Surface.Graphite;
+            if (ContainsAny(renderer, "plane.002", "roundcube.004"))
+                return slot == 0 ? Surface.PanelNavy : Surface.Graphite;
+
+            // Purposeful small hardware accents: coils, fasteners and the top
+            // control spine carry warmth, while rails and weld vents stay neutral.
+            if (ContainsAny(renderer, "cylinder.006", "cylinder.012", "reactorcore"))
+                return Surface.Copper;
+            if (ContainsAny(renderer, "cylinder.009", "basic_ringholes", "flat_thread"))
+                return Surface.AccentOchre;
+            if (ContainsAny(renderer, "cylinder.014", "cylinder.022"))
+                return Surface.HeatMetal;
+            if (ContainsAny(renderer, "beziercircle.002", "beziercurve.010"))
+                return Surface.Copper;
+            if (renderer.Contains("tophousing_upperplate"))
+                return Surface.Ceramic;
+            if (renderer.Contains("tophousing_outerframe"))
+                return Surface.PanelNavy;
+
+            // Mirrored receiver pairs always share a finish.
+            if (ContainsAny(renderer, "clean_casing_left", "clean_casing_right"))
+                return Surface.Ceramic;
+            if (ContainsAny(renderer, "rail_receiver_weld", "rear_gusset"))
+                return Surface.FieldOlive;
+            if (ContainsAny(renderer, "rail_trim_left", "rail_trim_right"))
+                return Surface.Metal;
+            if (ContainsAny(renderer, "hex_vents_left", "hex_vents_right"))
+                return Surface.Graphite;
             if (ContainsAny(material, "основной белый", "white"))
-            {
-                int panel = (int)(StableHash(renderer) % 100u);
-                if (panel < 52) return Surface.TeamPaint;
-                if (panel < 78) return Surface.Ceramic;
-                if (panel < 90) return Surface.PanelNavy;
-                return panel < 96 ? Surface.Copper : Surface.AccentOchre;
-            }
+                return Surface.FieldPaint;
             if (ContainsAny(material, "металл", "metal")) return Surface.Metal;
             if (ContainsAny(material, "черный", "black", "провода", "намот", "svg"))
                 return Surface.Graphite;
-            if (ContainsAny(renderer, "rail_trim", "gusset", "reactorcore", "hex"))
+            if (ContainsAny(renderer, "reactorcore"))
                 return Surface.Metal;
-            return StableSurface(key, false);
+            return Surface.FieldPaint;
         }
 
-        static Surface ClassifyGrenade(string renderer)
+        static Surface ClassifyGrenade(string renderer, string material, int slot)
         {
+            // Milkor is one mesh with four authored material slots; renderer-name
+            // classification therefore collapses it to one surface. Preserve that
+            // slot structure and replace each flat donor colour with a real PBR role.
+            if (material.Contains("darkplastic")) return Surface.Graphite;
+            // The large receiver collars dominate the silhouette. Treating this slot
+            // as bare steel made the whole launcher read bright and unfinished; warm
+            // ceramic gives it the same controlled body/metal hierarchy as the chaingun.
+            if (material.Contains("darksteel")) return Surface.Ceramic;
+            if (material.Contains("plasticdesert")) return Surface.FieldPaint;
+            if (material.Contains("detail")) return Surface.AccentOchre;
             if (renderer.Contains("barrel")) return Surface.HeatMetal;
             if (renderer.Contains("chamber")) return Surface.Graphite;
             if (renderer.Contains("frontdetail")) return Surface.Metal;
             if (renderer.Contains("launcherbody")) return Surface.Ceramic;
-            if (TryTrailingNumber(renderer, out int number))
-            {
-                if (number % 11 == 0) return Surface.AccentOchre;
-                if (number % 7 == 0) return Surface.FieldOlive;
-                if (number % 4 == 0) return Surface.Metal;
-                if (number % 3 == 0) return Surface.PanelNavy;
-            }
-            return Surface.Ceramic;
+            return slot % 4 == 0 ? Surface.Graphite
+                : slot % 4 == 1 ? Surface.Ceramic
+                : slot % 4 == 2 ? Surface.FieldPaint
+                : Surface.AccentOchre;
         }
 
         static Surface ClassifyPlasma(string renderer, string material)
         {
+            // The six concentric barrel sections are authored mesh pieces. Alternate
+            // oxidized heat metal and machined gunmetal at those real collar seams so
+            // the round assembly reads as working metal instead of molded plastic.
+            if (ContainsAny(renderer, "cylinder.001", "cylinder.003", "cylinder.005"))
+                return Surface.HeatMetal;
+            if (ContainsAny(renderer, "cylinder.002", "cylinder.004", "cylinder.006"))
+                return Surface.Metal;
             if (ContainsAny(material, "white")) return Surface.Ceramic;
             if (ContainsAny(material, "material.003", "material.001", "material.007"))
                 return Surface.GlowCyan;
@@ -684,29 +690,26 @@ namespace Tarsiege.EditorBuild
             if (ContainsAny(material, "material.006")) return Surface.AccentOchre;
             if (ContainsAny(material, "material.004")) return Surface.PanelNavy;
             if (ContainsAny(renderer, "nurbspath")) return Surface.GlowCyan;
-            return StableSurface(renderer + "|" + material, true);
+            return Surface.FieldPaint;
         }
 
         static Surface ClassifyLaser(string renderer, string material)
         {
             if (material.Contains("glass")) return Surface.GlowCyan;
             if (material.Contains("greycoat")) return Surface.Ceramic;
-            if (material.Contains("paintlayer"))
-                return (StableHash(renderer) & 1u) == 0u ? Surface.Copper
-                                                        : Surface.AccentOchre;
+            if (material.Contains("paintlayer")) return Surface.AccentOchre;
             if (material.Contains("shadow")) return Surface.Metal;
-            return StableSurface(renderer + "|" + material, true);
+            return Surface.Ceramic;
         }
 
         static Surface ClassifyMortar(string renderer, string material)
         {
             if (material.Contains("material_0"))
-                return StableHash(renderer) % 3u == 0u ? Surface.Ceramic
-                                                       : Surface.FieldOlive;
+                return Surface.FieldOlive;
             if (material.Contains("material.005")) return Surface.Graphite;
             if (material.Contains("material.006")) return Surface.Metal;
             if (material.Contains("material.002")) return Surface.HeatMetal;
-            return StableSurface(renderer + "|" + material, true);
+            return Surface.Ceramic;
         }
 
         static Surface ClassifyChaingun(string renderer, string material)
@@ -714,13 +717,13 @@ namespace Tarsiege.EditorBuild
             if (ContainsAny(renderer, "rotor", "bearing", "ring")) return Surface.HeatMetal;
             if (material.Contains("uv_1")) return Surface.Ceramic;
             if (material.Contains("uv_2")) return Surface.PanelNavy;
-            return StableHash(renderer) % 4u == 0u ? Surface.Copper : Surface.Metal;
+            return Surface.Metal;
         }
 
         static Surface ClassifyPackGun(string key, Surface glow)
         {
             if (ContainsAny(key, "glass", "glow", "light", "0g", "0r")) return glow;
-            return StableSurface(key, true);
+            return Surface.FieldPaint;
         }
 
         static Surface ClassifyUtility(string renderer, Surface glow)
@@ -730,33 +733,7 @@ namespace Tarsiege.EditorBuild
                 return renderer.EndsWith(".001", StringComparison.Ordinal) ? Surface.HeatMetal
                                                                            : Surface.Metal;
             if (renderer.StartsWith("plane", StringComparison.Ordinal)) return Surface.Graphite;
-            return StableSurface(renderer, true);
-        }
-
-        static Surface StableSurface(string key, bool allowAccent)
-        {
-            uint hash = StableHash(key);
-            int bucket = (int)(hash % 100u);
-            if (bucket < 36) return Surface.Ceramic;
-            if (bucket < 55) return Surface.PanelNavy;
-            if (bucket < 69) return Surface.Graphite;
-            if (bucket < 83) return Surface.Metal;
-            if (bucket < 92) return Surface.Copper;
-            return allowAccent ? Surface.AccentOchre : Surface.Ceramic;
-        }
-
-        static uint StableHash(string value)
-        {
-            unchecked
-            {
-                uint hash = 2166136261u;
-                foreach (char c in value)
-                {
-                    hash ^= c;
-                    hash *= 16777619u;
-                }
-                return hash;
-            }
+            return Surface.FieldPaint;
         }
 
         static bool ContainsAny(string value, params string[] needles)
@@ -766,12 +743,5 @@ namespace Tarsiege.EditorBuild
             return false;
         }
 
-        static bool TryTrailingNumber(string value, out int number)
-        {
-            int start = value.Length;
-            while (start > 0 && char.IsDigit(value[start - 1])) start--;
-            return int.TryParse(value.Substring(start), NumberStyles.Integer,
-                CultureInfo.InvariantCulture, out number);
-        }
     }
 }

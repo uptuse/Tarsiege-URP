@@ -1029,12 +1029,21 @@ namespace Tarsiege.EditorBuild
             // per-building (12) and scene (32) budgets are untouched. Emissive trim
             // nits are deliberately NOT raised — that is what blew out the doorways
             // previously; readability comes from these lights.
+            // 2026-09-02 lighting pass: 600 lm / range 8 gave floor pools of ~1.5 URP
+            // intensity at 2 m and nothing at all on the walls — the owner's playtest read
+            // every interior as a black void (there is no baked bounce: APV is off and
+            // bakedGI false, so these lights ARE the room). 2600 lm / range 15 puts walls
+            // at readable levels while the range keeps rooms from bleeding into each other.
+            // Gen hall stations are POINTS, not down-spots: a 105° cone from 16 m up lit a
+            // floor pool and left every wall and the ceiling of the 47x31 m hall pure black
+            // (measured mean luminance 17/255 — a void). An omni at the same flux reads the
+            // whole room; the trims supply the accent.
             void Spot(string lightName, Vector3 pos)
             {
                 p.lights.Add(new LightSpec
                 {
-                    name = lightName, pos = pos, euler = new Vector3(90f, 0f, 0f),
-                    spot = true, shadows = true, lumen = 34000f, range = 40f, angle = 105f,
+                    name = lightName, pos = pos,
+                    spot = false, shadows = true, lumen = 44000f, range = 55f,
                 });
             }
             void Point(string lightName, Vector3 pos)
@@ -1042,7 +1051,7 @@ namespace Tarsiege.EditorBuild
                 p.lights.Add(new LightSpec
                 {
                     name = lightName, pos = pos, spot = false, shadows = false,
-                    lumen = 600f, range = 8f,
+                    lumen = 2600f, range = 15f,
                 });
             }
             Spot("Spot_GenHallL", new Vector3(-10f, 16f, 17f));
@@ -1308,7 +1317,12 @@ namespace Tarsiege.EditorBuild
         // global-ambient scale no longer reaches their walls (measured: interior_hall 1.133
         // at 3.0 vs 1.135 at 1.5 — inert). 1.0 = neutral; kept for any future interior
         // outside APV coverage. Pre-APV this was 3.0 (ambient stood in for bounce).
-        const float InteriorAmbientMultiplier = 1.0f;
+        // 2026-09-02 lighting pass: the URP asset now runs LegacyLightProbes — APV is OFF,
+        // so the premise of the 1.0 re-derivation is gone and interiors had neither bounce
+        // nor boost (walls crushed to black). Partially restored; below the old 3.0 because
+        // the same pass also raised interior lumens and DayAmbient. Re-derive again if APV
+        // ever comes back on.
+        const float InteriorAmbientMultiplier = 2.0f;
         const float InteriorReflectionMultiplier = 1.0f;
 
         /// <summary>ArchitectureForge-private interior prop meshes (v3), saved into
@@ -1369,7 +1383,7 @@ namespace Tarsiege.EditorBuild
             health.maxHealth = 1000f;
             health.category = HealthCategory.BaseObject;
             health.team = Team.Alpha;
-            health.displayName = "Force Field";
+            health.displayName = "Field Gate";
             health.destroyOnDeath = false;
             var field = ff.AddComponent<ForceField>();
             field.team = Team.Alpha;

@@ -51,6 +51,7 @@ namespace Tarsiege
         JetpackPosture _activePosture;
         float _transitionElapsed;
         float _deployment;
+        float _landingFlare;
         bool _initialized;
 
         public float Deployment => _deployment;
@@ -163,6 +164,15 @@ namespace Tarsiege
             _rootAngularVelocity = Vector3.zero;
         }
 
+        /// <summary>
+        /// One-shot landing beat: the wings kick up briefly against the impact
+        /// and the second-order springs sell the recoil and settle for free.
+        /// </summary>
+        public void NotifyLanding(float impulse01)
+        {
+            _landingFlare = Mathf.Max(_landingFlare, Mathf.Clamp01(impulse01));
+        }
+
         public void Step(
             JetpackMotionState.Snapshot motion,
             float motionCharacter,
@@ -223,9 +233,10 @@ namespace Tarsiege
                 Quaternion outrigger = OutriggerCantLayer(
                     _activePosture, motion.carve, i);
                 Quaternion airbornePhysics = AirbornePhysicsLayer(motion, i);
+                Quaternion landingFlare = LandingFlareLayer(i);
                 Quaternion targetRotation =
                     counterVector * postureRotation * outrigger * sweep *
-                    airbornePhysics * idle * twist;
+                    airbornePhysics * landingFlare * idle * twist;
 
                 float snap = Mathf.SmoothStep(0f, 1f,
                     Mathf.InverseLerp(0.78f, 1f, transition01));
@@ -257,9 +268,31 @@ namespace Tarsiege
                 pivot.localPosition = ClampSocket(i, socket);
             }
 
+            _landingFlare = Mathf.MoveTowards(_landingFlare, 0f, dt * 2.6f);
             UpdateRootRoll(motion, dt);
             UpdateActuators();
         }
+
+        Quaternion LandingFlareLayer(int podIndex)
+        {
+            if (_landingFlare <= 0.001f) return Quaternion.identity;
+            float side = SideSign(podIndex);
+            float row = Role(podIndex).layer == 0 ? 1f : -1f;
+            return Quaternion.Euler(
+                -_landingFlare * (13f + 5f * row),
+                0f,
+                side * _landingFlare * 6f);
+        }
+
+        // Measured attached-pose spans peak at 0.13 m; ski detaches the pods to
+        // the feet and stretched these rods to 1.7-2.0 m of visible spaghetti.
+        // A real ram has a stroke limit: past full span the rod stops following
+        // and draws back to a docked stub aimed at its departed pod.
+        const float ActuatorFullSpan = 0.30f;
+        // Short enough that the retracted piston seats into the barrel against
+        // the anchor housing — a 0.14 stub still read as a rod floating in air.
+        const float ActuatorDockSpan = 0.055f;
+        const float ActuatorDockFade = 0.25f;
 
         void UpdateActuators()
         {
@@ -276,6 +309,16 @@ namespace Tarsiege
 
                 Vector3 start = anchor.position;
                 Vector3 end = attach.position;
+                Vector3 delta = end - start;
+                float length = delta.magnitude;
+                if (length > ActuatorFullSpan)
+                {
+                    float excess01 = Mathf.Clamp01(
+                        (length - ActuatorFullSpan) / ActuatorDockFade);
+                    float span = Mathf.Lerp(
+                        ActuatorFullSpan, ActuatorDockSpan, excess01);
+                    end = start + delta / length * span;
+                }
                 PlaceActuatorSegment(
                     barrel, start, Vector3.Lerp(start, end, 0.58f));
                 PlaceActuatorSegment(
@@ -396,12 +439,23 @@ namespace Tarsiege
         Quaternion SweepLayer(
             Vector3 localVelocity, float speed01, int podIndex)
         {
-            float pitch = Mathf.Clamp(
-                -localVelocity.z * 0.16f, -14f, 14f) * speed01;
-            float roll = Mathf.Clamp(
-                localVelocity.x * 0.13f, -11f, 11f) * speed01;
+            // Direction language, gated by deployment so a stowed pack never
+            // flaps while sprinting. The old gains needed ~85 m/s of lateral
+            // speed to reach an 11-degree cap — invisible at gameplay speeds.
+            float side = SideSign(podIndex);
             float row = Role(podIndex).layer == 0 ? 1f : -1f;
-            return Quaternion.Euler(pitch * row * 0.32f, 0f, roll);
+            // Airstream rake: wings trail the flow, sweeping back with forward
+            // speed and recovering forward when falling or reversing.
+            float rake = Mathf.Clamp(localVelocity.z * 0.55f, -18f, 32f);
+            // Lateral slip banks both wings toward the motion while the inside
+            // wing tucks and the outside one extends — the bird read.
+            float bank = Mathf.Clamp(localVelocity.x * 0.42f, -22f, 22f);
+            float tuck = Mathf.Clamp(side * localVelocity.x * 0.30f, -14f, 14f);
+            float gate = speed01 * _deployment;
+            return Quaternion.Euler(
+                (rake * (0.55f + 0.45f * row) + tuck) * gate,
+                0f,
+                bank * gate);
         }
 
         Quaternion IdleLayer(
@@ -472,18 +526,23 @@ namespace Tarsiege
             float side = SideSign(podIndex);
             float row = Role(podIndex).layer == 0 ? 1f : -1f;
 
+            // Braking flare: opposing acceleration and travel spread the wings
+            // against the airstream — the whole pack visibly digs in.
+            float closing = Mathf.Max(0f, -(velocity.z * acceleration.z));
+            float flare01 = Mathf.Clamp01(closing / 900f);
+
             float pitch = Mathf.Clamp(
-                -acceleration.z * 0.16f - acceleration.y * 0.055f * row -
-                velocity.y * 0.045f,
-                -13f, 13f);
+                -acceleration.z * 0.27f - acceleration.y * 0.09f * row -
+                velocity.y * 0.08f,
+                -22f, 22f) - flare01 * 14f;
             float yaw = Mathf.Clamp(
-                acceleration.x * 0.13f + velocity.x * 0.035f +
-                side * Mathf.Abs(velocity.x) * 0.055f,
-                -12f, 12f);
+                acceleration.x * 0.22f + velocity.x * 0.06f +
+                side * Mathf.Abs(velocity.x) * 0.09f,
+                -18f, 18f) + side * flare01 * 8f;
             float roll = Mathf.Clamp(
-                -acceleration.x * 0.18f + jerk.x * 0.008f +
-                side * acceleration.z * 0.035f,
-                -14f, 14f);
+                -acceleration.x * 0.30f + jerk.x * 0.013f +
+                side * acceleration.z * 0.06f,
+                -24f, 24f);
             return Quaternion.Euler(pitch, yaw, roll);
         }
 
@@ -528,8 +587,15 @@ namespace Tarsiege
             float carve01 = motion.posture == JetpackPosture.Ski
                 ? Mathf.Clamp(motion.carve / 40f, -1f, 1f)
                 : 0f;
+            // Airborne bank: the whole pack leans into lateral motion so flight
+            // direction reads from the silhouette, not just the wing tips.
+            float airBank = 0f;
+            if (!motion.grounded && motion.posture != JetpackPosture.Ski)
+                airBank = Mathf.Clamp(
+                    motion.localVelocity.x * 0.35f + motion.localAccel.x * 0.12f,
+                    -16f, 16f) * _deployment;
             Quaternion target = _rootRestLocalRotation *
-                Quaternion.Euler(0f, 0f, -carve01 * 8f);
+                Quaternion.Euler(0f, 0f, -carve01 * 8f - airBank);
             _root.localRotation = MathsUtil.SpringDamp(
                 _root.localRotation, target, ref _rootAngularVelocity,
                 5.2f, 0.82f, dt);

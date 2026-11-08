@@ -194,7 +194,7 @@ def _self_test() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="registry",
-        description="Tarsiege discovery registry (local, unauthenticated, no TLS).",
+        description="Let Gravity Wait discovery registry (local, unauthenticated, no TLS).",
     )
     parser.add_argument("--host", default="127.0.0.1", help="loopback only (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8477)

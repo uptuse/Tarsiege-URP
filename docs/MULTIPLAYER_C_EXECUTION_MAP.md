@@ -1,4 +1,4 @@
-# Tarsiege — Phase C Execution Map
+# Let Gravity Wait — Phase C Execution Map
 
 **Written:** 2026-08-01, against working tree at `32b2318` (dirty) while A2 is still landing.
 **Scope:** how Phase C of [`MULTIPLAYER_PLAN.md`](MULTIPLAYER_PLAN.md) is cut into executable bundles.

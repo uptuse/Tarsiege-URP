@@ -32,11 +32,11 @@ namespace Tarsiege
             _cam.Priority = 0;
         }
 
-        void Start()
+void Start()
         {
             _sky = FindAnyObjectByType<SkyDirector>();
             var terrain = Terrain.activeTerrain;
-            if (terrain != null)
+            if (terrain != null && Mathf.Abs(orbitCenter.y) < 0.01f)
                 orbitCenter.y = terrain.SampleHeight(orbitCenter) +
                                 terrain.transform.position.y;
         }

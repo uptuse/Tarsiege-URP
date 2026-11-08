@@ -1,4 +1,4 @@
-# Tarsiege wire schema and capture attribution (E1/E2)
+# Let Gravity Wait wire schema and capture attribution (E1/E2)
 
 **Status:** executable declarations and a fail-closed classic-pcap decoder. The declared
 Tarsiege frame is not emitted by the Unity build today, so synthesized frames test the
@@ -162,4 +162,3 @@ for both questions.
    the packet.
 5. Provenance is not a signature. A future evidence pipeline may sign manifests, but no
    cryptographic trust is claimed here.
-

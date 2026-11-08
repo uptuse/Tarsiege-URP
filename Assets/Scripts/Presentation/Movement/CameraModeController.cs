@@ -66,6 +66,10 @@ namespace Tarsiege
     /// Default mode is the public field below; a settings system can set it later via
     /// SetMode. Degrades gracefully: with no character/chase-cam present it no-ops.
     /// </summary>
+    // This target writer must run before CinemachineBrain.LateUpdate.  Leaving both at
+    // the default order lets SmartUpdate observe our LateUpdate motion on the next physics
+    // pass and misclassify the chase target as FixedUpdate-driven (50 Hz in this project).
+    [DefaultExecutionOrder(-100)]
     public class CameraModeController : MonoBehaviour, IAvatarViewModeState
     {
         [Tooltip("Start in third person. Settings system may override via SetMode.")]
@@ -83,7 +87,7 @@ namespace Tarsiege
         [Tooltip("Chase-cam height above the player pivot (local +Y).")]
         public float chaseHeight = 1.85f;
         [Tooltip("Resting chase distance behind the player.")]
-        public float chaseDistance = 4.2f;
+        public float chaseDistance = 4.05f;
         [Tooltip("Distance ahead at which the aim target sits. The boom looks at this " +
                  "point, so it also sets the range at which a centred reticle converges.")]
         public float aimTargetDistance = 60f;
@@ -126,6 +130,13 @@ namespace Tarsiege
                  "which shrinks the player exactly when the action is fastest; this " +
                  "shortens the boom on the same curve to hold their on-screen size.")]
         [Range(0f, 0.75f)] public float chaseSpeedPullIn = 0.25f;
+
+        [Header("3P glue comfort")]
+        [Tooltip("Maximum third-person camera bank while glued. The avatar/surface can " +
+                 "turn through walls and ceilings, but the viewing horizon stays readable.")]
+        public float glueRollMaxDegrees = 12f;
+        [Tooltip("Exponential damping toward the glue bank target.")]
+        public float glueRollDamping = 8f;
 
         [Tooltip("3P body root. Auto-resolved by name when left empty.")]
         public Transform thirdPersonBody;
@@ -195,6 +206,7 @@ namespace Tarsiege
         float _fpZoomTarget;
         float _heightBoost;
         float _speedPull;
+        float _glueChaseRoll;
 
         Transform _orbitPivot;
         Transform _aimTarget;
@@ -306,7 +318,7 @@ namespace Tarsiege
         /// </summary>
         void LateUpdate()
         {
-            bool inVehicle = _avatar != null && _avatar.InVehicle;
+            bool inVehicle = _avatar != null && _avatar.VehicleCameraActive;
             if (_wasInVehicle && !inVehicle)
             {
                 _blendDoneTime = 0f;      // vehicle exit is not a toggle blend
@@ -321,8 +333,31 @@ namespace Tarsiege
             {
                 float pitch = _avatar != null ? _avatar.PitchDegrees : 0f;
                 _orbitPivot.position = transform.position;
-                _orbitPivot.rotation = Quaternion.Euler(
+                Quaternion aimed = Quaternion.Euler(
                     pitch, transform.eulerAngles.y + FreeLookYaw, 0f);
+
+                float targetRoll = 0f;
+                if (_motor != null && _motor.GlueActive)
+                {
+                    Vector3 viewForward = aimed * Vector3.forward;
+                    Vector3 referenceUp = Vector3.ProjectOnPlane(Vector3.up, viewForward);
+                    Vector3 surfaceUp = Vector3.ProjectOnPlane(
+                        _motor.GlueVisualUp, viewForward);
+                    if (referenceUp.sqrMagnitude > 0.0001f &&
+                        surfaceUp.sqrMagnitude > 0.0001f)
+                    {
+                        targetRoll = Mathf.Clamp(
+                            Vector3.SignedAngle(referenceUp, surfaceUp, viewForward),
+                            -Mathf.Abs(glueRollMaxDegrees),
+                            Mathf.Abs(glueRollMaxDegrees));
+                    }
+                }
+                _glueChaseRoll = Mathf.Lerp(
+                    _glueChaseRoll, targetRoll,
+                    MathsUtil.ExpDamp(glueRollDamping, Time.deltaTime));
+                Vector3 rollAxis = aimed * Vector3.forward;
+                _orbitPivot.rotation =
+                    Quaternion.AngleAxis(_glueChaseRoll, rollAxis) * aimed;
                 if (_aimTarget != null)
                     _aimTarget.position = _orbitPivot.position +
                         _orbitPivot.forward * Mathf.Max(1f, aimTargetDistance);
@@ -349,26 +384,12 @@ namespace Tarsiege
             }
             if (_director == null) _director = GetComponentInChildren<CameraDirector>(true);
             if (chaseCam != null) _chaseFollow = chaseCam.GetComponent<CinemachineFollow>();
-
-            // The chase offset is meaningful in the PLAYER'S AIMED frame, never world
-            // space (WorldSpace parks the camera at world -Z regardless of facing).
-            //
-            // LockToTarget, not LockToTargetWithWorldUp: the world-up variant zeroes
-            // tilt, which pins the boom to a fixed height and makes the 3P view ignore
-            // mouse Y entirely. Tribes 1 built its camera as viewPitch x bodyTransform
-            // — the boom swings down as you look up — and the orbit pivot below now
-            // carries that pitch. Enforced here rather than in PrefabForge so the
-            // vehicle chase cams, which share that helper, keep the world-up binding.
-            if (_chaseFollow != null)
-            {
-                _chaseFollow.TrackerSettings.BindingMode =
-                    Unity.Cinemachine.TargetTracking.BindingMode.LockToTarget;
-                _chaseFollow.TrackerSettings.PositionDamping =
-                    new Vector3(0.09f, 0.15f, 0.09f);
-                _chaseFollow.TrackerSettings.RotationDamping =
-                    new Vector3(0f, 0.075f, 0f);
-                _chaseFollow.TrackerSettings.QuaternionDamping = 0.3f;
-            }
+            // Binding mode and damping are deliberately NOT written here. PrefabForge
+            // authors both on PlayerChaseCam (LockToTarget so the boom swings with
+            // pitch, plus the per-axis damping) and they ship serialized. This method
+            // used to stamp its own damping on every spawn, which turned the forge's
+            // numbers into a knob that looked live and did nothing — the exact
+            // silent-override trap the movement contract warns about. One owner.
         }
 
         /// <summary>
@@ -394,12 +415,25 @@ namespace Tarsiege
             ApplyVisibility();
         }
 
+        /// <summary>
+        /// Hands a destroyed local avatar to the scene-root death camera as a coherent
+        /// third-person subject. This is an immediate presentation cut: an in-flight
+        /// 1P/3P toggle must not keep both rigs hidden, and the player's session preference
+        /// is deliberately untouched so the next spawn returns to the chosen mode.
+        /// </summary>
+        public void PrepareForDeathCamera()
+        {
+            _blendDoneTime = 0f;
+            _visibilityDirty = true;
+            SetMode(true);
+        }
+
         void OnToggle() => Toggle();
 
         /// <summary>Public 1P/3P toggle — same path as the V key (used by tests/tools).</summary>
         public void Toggle()
         {
-            if (_avatar != null && _avatar.InVehicle) return; // vehicle cam owns the view
+            if (_avatar != null && _avatar.VehicleCameraActive) return; // vehicle cam owns the view
             // Blend is in flight from here: hide the avatar for its duration.
             _blendDoneTime = Time.time + Mathf.Max(0f, toggleBlendSeconds);
             SetMode(!IsThirdPerson);
@@ -427,12 +461,12 @@ namespace Tarsiege
 
         /// <summary>True while aim (RMB) is held on foot in first person.</summary>
         bool AimHeld =>
-            _avatar != null && !_avatar.InVehicle && !IsThirdPerson &&
+            _avatar != null && !_avatar.VehicleCameraActive && !IsThirdPerson &&
             _avatar.relay != null && _avatar.relay.AltHeld;
 
         void OnZoom(int direction)
         {
-            if (_avatar != null && _avatar.InVehicle) return;
+            if (_avatar != null && _avatar.VehicleCameraActive) return;
             if (IsThirdPerson)
             {
                 // Tribes 1 exposed no third-person zoom at all — the boom distance was
@@ -451,7 +485,7 @@ namespace Tarsiege
 
         void ApplyCameras()
         {
-            if (_avatar != null && _avatar.InVehicle) return;
+            if (_avatar != null && _avatar.VehicleCameraActive) return;
             if (chaseCam == null) return;
             chaseCam.gameObject.SetActive(IsThirdPerson);
             chaseCam.Priority = IsThirdPerson ? chasePriority : 0;
@@ -469,6 +503,7 @@ namespace Tarsiege
                     // inherit a swung view and returning to 3P starts centred.
                     FreeLookYaw = 0f;
                     FreeLookLatched = false;
+                    _glueChaseRoll = 0f;
                     if (_originalFollow != null) chaseCam.Follow = _originalFollow;
                     if (_originalLookAt != null) chaseCam.LookAt = _originalLookAt;
                 }
@@ -548,7 +583,7 @@ namespace Tarsiege
         /// </summary>
         void ApplyVisibility()
         {
-            if (_avatar != null && _avatar.InVehicle) return;
+            if (_avatar != null && _avatar.VehicleCameraActive) return;
 
             bool settled = Time.time >= _blendDoneTime;
             bool showBody = IsThirdPerson && settled;
@@ -594,6 +629,12 @@ namespace Tarsiege
             var brain = cam != null ? cam.GetComponent<CinemachineBrain>() : null;
             if (brain == null) brain = FindAnyObjectByType<CinemachineBrain>();
             if (brain == null) return;
+            // The player root is render-interpolated in Update and this component publishes
+            // the 3P pivot before the Brain in LateUpdate.  SmartUpdate can mistake a target
+            // written late in the frame for a FixedUpdate target, reducing the chase camera to
+            // the 50 Hz physics cadence.  Pin the render camera to the render clock.
+            brain.UpdateMethod = CinemachineBrain.UpdateMethods.LateUpdate;
+
 
             var settings = brain.CustomBlends;
             if (settings == null || settings.name != RuntimeBlendsName)
@@ -614,6 +655,18 @@ namespace Tarsiege
             string chase = chaseCam.name;
             Upsert(ref settings.CustomBlends, fps, chase, blend);
             Upsert(ref settings.CustomBlends, chase, fps, blend);
+
+            // Menu vista -> player is a cut, not the brain's 2 s spatial blend: the
+            // vista orbits 90 m above Alpha base, and a positional blend from there to
+            // a spawn point interpolates straight through terrain and structures.
+            var vista = FindAnyObjectByType<MenuCinematicController>(FindObjectsInactive.Include);
+            if (vista != null)
+            {
+                var cut = new CinemachineBlendDefinition(
+                    CinemachineBlendDefinition.Styles.Cut, 0f);
+                Upsert(ref settings.CustomBlends, vista.name, fps, cut);
+                Upsert(ref settings.CustomBlends, vista.name, chase, cut);
+            }
 
             brain.CustomBlends = settings;
         }

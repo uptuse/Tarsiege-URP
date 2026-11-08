@@ -6,8 +6,8 @@ using UnityEngine.TestTools;
 namespace Tarsiege.Tests
 {
     /// <summary>
-    /// The armor tier swap: choosing Light/Medium/Heavy at an inventory station must
-    /// actually change the body on screen, not just the movement numbers. Drives the
+    /// The shared-body policy: choosing Light/Medium/Heavy at an inventory station
+    /// keeps the approved Heavy/Breaker body while changing gameplay numbers. Drives the
     /// real forged Player prefab so the whole chain is exercised — ApplyLoadout ->
     /// PlayerMotor.ApplyArmor -> ArmorChanged -> ArmorVisualController.SwapTierModel
     /// -> animator/viewmodel/renderer re-resolve.
@@ -95,8 +95,8 @@ namespace Tarsiege.Tests
             Assert.AreEqual(1, active, "exactly one tier body may be active at a time");
         }
 
-        [UnityTest]
-        public IEnumerator ApplyLoadout_SwapsTierBody_AndReResolvesAnimator()
+[UnityTest]
+                public IEnumerator ApplyLoadout_SwapsTierBody_AndReResolvesAnimator()
         {
             yield return null;
 
@@ -108,8 +108,8 @@ namespace Tarsiege.Tests
 
                 Transform active = ActiveTier(_player);
                 Assert.IsNotNull(active, "no tier active after applying " + tier);
-                Assert.AreEqual("TIER_" + tier, active.name,
-                    "wrong tier body active for armor " + tier);
+                Assert.AreEqual("TIER_Heavy", active.name,
+                    tier + " must reuse the approved Heavy/Breaker third-person body");
 
                 Transform firstPerson = ActiveFirstPersonTier(_player);
                 Assert.IsNotNull(firstPerson,
@@ -126,7 +126,8 @@ namespace Tarsiege.Tests
                 // The animation driver must be bound to the body that is on screen,
                 // not to whichever tier sorts first in the hierarchy.
                 var driver = _player.GetComponent<PlayerAnimationDriver>();
-                Assert.IsNotNull(driver.thirdPersonAnimator, "3P animator unresolved after " + tier);
+                Assert.IsNotNull(driver.thirdPersonAnimator,
+                    "3P animator unresolved after " + tier);
                 Assert.IsTrue(driver.thirdPersonAnimator.transform.IsChildOf(active),
                     "3P animator is bound outside the active tier after " + tier);
                 Assert.IsNotNull(driver.firstPersonAnimator,
@@ -137,13 +138,25 @@ namespace Tarsiege.Tests
                 // The 3P weapon socket must live under the active tier too, or the
                 // weapon renders on a hidden body.
                 var vmc = _player.GetComponent<ViewmodelController>();
-                Assert.IsNotNull(vmc.weaponSocket3P, "3P weapon socket unresolved after " + tier);
+                Assert.IsNotNull(vmc.weaponSocket3P,
+                    "3P weapon socket unresolved after " + tier);
                 Assert.IsTrue(vmc.weaponSocket3P.IsChildOf(active),
                     "3P weapon socket is bound outside the active tier after " + tier);
                 Assert.IsNotNull(vmc.viewmodelSocket,
                     "1P weapon socket unresolved after " + tier);
                 Assert.IsTrue(vmc.viewmodelSocket.IsChildOf(firstPerson),
                     "1P weapon socket is not bound to the shared Light tier after " + tier);
+
+                // The jetpack follows the visible presentation skeleton, even when
+                // gameplay armor uses a different tier under the shared-body policy.
+                var jetpack = _player.GetComponent<JetpackVisualController>();
+                Assert.IsNotNull(jetpack,
+                    "Player prefab has no JetpackVisualController.");
+                Assert.IsTrue(jetpack.JetpackRoot.gameObject.activeInHierarchy,
+                    "jetpack is hidden after applying " + tier);
+                Assert.IsTrue(jetpack.JetpackRoot.IsChildOf(active),
+                    "jetpack mounted to an inactive gameplay-tier body after applying " +
+                    tier);
             }
         }
 
@@ -164,6 +177,13 @@ namespace Tarsiege.Tests
             int secondaryId = Shader.PropertyToID("_SecondaryPaintColor");
             int markingId = Shader.PropertyToID("_MarkingColor");
             int controlId = Shader.PropertyToID("_ArmorControl");
+            
+            int baseColorMapId = Shader.PropertyToID("_BaseColorMap");
+            int normalId = Shader.PropertyToID("_Normal");
+            int baseMapId = Shader.PropertyToID("_BaseMap");
+            int bumpMapId = Shader.PropertyToID("_BumpMap");
+            int metallicMapId = Shader.PropertyToID("_MetallicGlossMap");
+            int occlusionMapId = Shader.PropertyToID("_OcclusionMap");
 
             foreach (Team team in new[] { Team.Alpha, Team.Beta })
             {
@@ -171,11 +191,13 @@ namespace Tarsiege.Tests
                 avc.ApplyTeamPaint();
                 yield return null;
 
-                Color want = TeamUtil.BodyPaintColor(team);
-                Color wantSecondary = TeamUtil.BodySecondaryPaintColor(team);
-                Color wantMarking = Resources.Load<ArtDirectionProfile>(
-                    "Data/Presentation/ArtDirection").ArmorMarking(team);
+                ArtDirectionProfile profile = Resources.Load<ArtDirectionProfile>(
+                    "Data/Presentation/ArtDirection");
+                Color want = profile.ArmorPrimary(team);
+                Color wantSecondary = profile.ArmorSecondary(team);
+                Color wantMarking = profile.ArmorMarking(team);
                 int checkedMaterialSlots = 0;
+                int checkedPanelSlots = 0;
                 var mpb = new MaterialPropertyBlock();
 
                 foreach (Transform tier in BodyRoot(_player))
@@ -196,6 +218,30 @@ namespace Tarsiege.Tests
                              materialIndex++)
                         {
                             Material material = r.sharedMaterials[materialIndex];
+                            bool hunterPanel = material != null &&
+                                material.name.IndexOf("Hunter_Panel",
+                                    System.StringComparison.OrdinalIgnoreCase) >= 0;
+                            if (hunterPanel)
+                            {
+                                mpb.Clear();
+                                r.GetPropertyBlock(mpb, materialIndex);
+                                string faction = team == Team.Alpha ? "Gale" : "Forge";
+                                Assert.AreEqual("T_Hunter_Panels_" + faction + "_BaseColor",
+                                    mpb.GetTexture(baseMapId)?.name,
+                                    "wrong Hunter panel base map on " + r.name);
+                                Assert.AreEqual("T_Hunter_Panels_" + faction + "_NormalGL",
+                                    mpb.GetTexture(bumpMapId)?.name,
+                                    "wrong Hunter panel normal on " + r.name);
+                                Assert.AreEqual(
+                                    "T_Hunter_Panels_" + faction + "_MetallicSmoothness",
+                                    mpb.GetTexture(metallicMapId)?.name,
+                                    "wrong Hunter panel metallic/smoothness on " + r.name);
+                                Assert.AreEqual("T_Hunter_Panels_" + faction + "_Occlusion",
+                                    mpb.GetTexture(occlusionMapId)?.name,
+                                    "wrong Hunter panel occlusion on " + r.name);
+                                checkedPanelSlots++;
+                                continue;
+                            }
                             if (material == null || !material.HasProperty(paintId))
                                 continue;
 
@@ -221,12 +267,64 @@ namespace Tarsiege.Tests
                             Assert.IsNotNull(mpb.GetTexture(controlId),
                                 "armor control missing on " + r.name + " slot " +
                                 materialIndex);
+
+                            bool hunterBodySlot = tier.name == "TIER_Light" &&
+                                material.name.IndexOf(
+                                    "Hunter_Donor",
+                                    System.StringComparison.OrdinalIgnoreCase) < 0;
+                            if (hunterBodySlot)
+                            {
+                                string faction = team == Team.Alpha ? "Gale" : "Forge";
+                                Assert.AreEqual(
+                                    "T_Hunter_ArmorControl_" + faction,
+                                    mpb.GetTexture(controlId).name,
+                                    "wrong Hunter team control map on " + r.name);
+                                Assert.IsNotNull(mpb.GetTexture(baseColorMapId),
+                                    "Hunter team base paint missing on " + r.name);
+                                Assert.AreEqual(
+                                    "T_Hunter_BaseColor_" + faction +
+                                    "Paint_AuthoredV2",
+                                    mpb.GetTexture(baseColorMapId).name,
+                                    "wrong Hunter team base paint on " + r.name);
+
+                                Assert.IsNotNull(mpb.GetTexture(normalId),
+                                    "Hunter tattoo normal missing on " + r.name);
+                                Assert.AreEqual(
+                                    "T_Hunter_NormalGL_" + faction + "Tattoo",
+                                    mpb.GetTexture(normalId).name,
+                                    "wrong Hunter team tattoo normal on " + r.name);
+                            }
+                            bool hunterDonorSlot =
+                                tier.name == "TIER_Light" &&
+                                material.name.IndexOf(
+                                    "Hunter_Donor",
+                                    System.StringComparison.OrdinalIgnoreCase) >= 0;
+                            if (hunterDonorSlot)
+                            {
+                                string faction = team == Team.Alpha ? "Gale" : "Forge";
+                                Assert.AreEqual(
+                                    "T_TacticalHunter_" + faction + "_ArmorControl",
+                                    mpb.GetTexture(controlId)?.name,
+                                    "wrong Hunter-family donor control on " + r.name);
+                                Assert.AreEqual(
+                                    "T_TacticalHunter_BaseColor_" + faction + "Paint",
+                                    mpb.GetTexture(baseColorMapId)?.name,
+                                    "wrong Hunter-family donor base paint on " + r.name);
+                                Assert.AreEqual(
+                                    "T_TacticalHunter_" + faction + "_NormalGL",
+                                    mpb.GetTexture(normalId)?.name,
+                                    "wrong Hunter-family donor normal on " + r.name);
+                            }
                             checkedMaterialSlots++;
                         }
                     }
                 }
                 Assert.Greater(checkedMaterialSlots, 0,
                     "no body material slots painted for " + team);
+                // The approved 14:36 PBR-gate rollback uses the original continuous
+                // Hunter shell and therefore has no separate retopology-panel slots.
+                // If a future Light asset introduces authored panel renderers, the
+                // assertions above still validate every one that is present.
             }
         }
 

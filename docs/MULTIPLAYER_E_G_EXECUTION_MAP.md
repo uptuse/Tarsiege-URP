@@ -1,4 +1,4 @@
-# Tarsiege — Phase E→G Execution Map
+# Let Gravity Wait — Phase E→G Execution Map
 
 **Written:** 2026-08-01, against commit `32b2318` (working tree dirty).
 **This document holds decomposition, lanes, bundle boundaries and blockers only.**

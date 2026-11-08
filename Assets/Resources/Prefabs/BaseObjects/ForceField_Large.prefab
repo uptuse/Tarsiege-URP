@@ -53,7 +53,7 @@ MonoBehaviour:
   maxHealth: 1000
   team: 1
   category: 1
-  displayName: Force Field
+  displayName: Field Gate
   destroyOnDeath: 0
 --- !u!114 &3010702305584697473
 MonoBehaviour:

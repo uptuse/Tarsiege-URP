@@ -374,9 +374,9 @@ namespace Tarsiege
         /// </summary>
         public static string ObjectiveText(RaidStage stage, Team enemy) => stage switch
         {
-            RaidStage.BreachPower => "Destroy " + enemy + "'s generators to drop the force field",
-            RaidStage.TakeFlag => "Take the " + enemy + " flag",
-            RaidStage.ReturnFlag => "Return the flag to your base",
+            RaidStage.BreachPower => "Cut " + TeamUtil.DisplayName(enemy) + " power to unseal the Key",
+            RaidStage.TakeFlag => "Take the Key from the " + TeamUtil.DisplayName(enemy) + " Relay",
+            RaidStage.ReturnFlag => "Bring the Key to the " + TeamUtil.DisplayName(Opponent(enemy)) + " Relay",
             _ => ""
         };
 
@@ -386,8 +386,8 @@ namespace Tarsiege
         /// </summary>
         public static string StageLabel(RaidStage stage) => stage switch
         {
-            RaidStage.BreachPower => "STAGE 1 — BREACH",
-            RaidStage.TakeFlag => "STAGE 2 — STEAL",
+            RaidStage.BreachPower => "STAGE 1 — CUT POWER",
+            RaidStage.TakeFlag => "STAGE 2 — TAKE THE KEY",
             RaidStage.ReturnFlag => "STAGE 3 — RUN IT HOME",
             _ => ""
         };
@@ -402,10 +402,10 @@ namespace Tarsiege
         /// </summary>
         public static string StageBeatText(RaidStage stage, Team enemy) => stage switch
         {
-            RaidStage.BreachPower => "FLAG SHIELDED — KILL THE " +
-                                     enemy.ToString().ToUpperInvariant() + " GENERATORS",
-            RaidStage.TakeFlag => "FORCE FIELD DOWN — TAKE THE FLAG",
-            RaidStage.ReturnFlag => "FLAG TAKEN — RUN IT HOME",
+            RaidStage.BreachPower => "KEY SEALED — CUT " +
+                                     TeamUtil.DisplayName(enemy).ToUpperInvariant() + " POWER",
+            RaidStage.TakeFlag => "POWER DOWN — TAKE THE KEY",
+            RaidStage.ReturnFlag => "KEY TAKEN — BRING IT HOME",
             _ => ""
         };
 

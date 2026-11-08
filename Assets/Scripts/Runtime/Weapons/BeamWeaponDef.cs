@@ -100,7 +100,7 @@ namespace Tarsiege
     /// application multiplies by the caller's fixed <c>SimTime.TickSeconds</c>, so the same held
     /// second heals the same amount at any frame rate and replays identically.</para>
     /// </summary>
-    [CreateAssetMenu(menuName = "Tarsiege/Weapons/Beam Weapon")]
+    [CreateAssetMenu(menuName = "Let Gravity Wait/Weapons/Beam Weapon")]
     public class BeamWeaponDef : WeaponDefinition
     {
         /// <summary>

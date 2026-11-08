@@ -8,7 +8,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: TarsiegeSky
-  m_Shader: {fileID: 4800000, guid: 5a41e4dac9af34d729bed7b5ca04047f, type: 3}
+  m_Shader: {fileID: 4800000, guid: da7a63d56021c4481a274516b1ade918, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []
@@ -22,19 +22,22 @@ Material:
   m_LockedProperties: 
   m_SavedProperties:
     serializedVersion: 3
-    m_TexEnvs: []
+    m_TexEnvs:
+    - _NightTex:
+        m_Texture: {fileID: 8900000, guid: bec80e4827d2e471094f5176ce78c91b, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _Tex:
+        m_Texture: {fileID: 8900000, guid: 704b4a06ec0174759be333ea981370e2, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _AtmosphereThickness: 1
+    - _Blend: 0
     - _Exposure: 1
-    - _Rotation: 0
-    - _SunSize: 0.018
+    - _NightRotation: 94.26
+    - _Rotation: 94.26
     m_Colors:
-    - _GroundColor: {r: 0.22, g: 0.28, b: 0.36, a: 1}
-    - _HorizonColor: {r: 0.7, g: 0.84, b: 0.98, a: 1}
-    - _MidColor: {r: 0.27, g: 0.51, b: 0.84, a: 1}
-    - _SkyTint: {r: 0.62, g: 0.66, b: 0.72, a: 1}
-    - _SunColor: {r: 1, g: 0.83, b: 0.58, a: 1}
-    - _ZenithColor: {r: 0.08, g: 0.23, b: 0.54, a: 1}
+    - _Tint: {r: 0.5, g: 0.5, b: 0.5, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

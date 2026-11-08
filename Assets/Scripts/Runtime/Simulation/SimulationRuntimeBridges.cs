@@ -481,6 +481,32 @@ namespace Tarsiege
             return false;
         }
 
+        /// <summary>
+        /// Retire an identity whose registration FAILED — the third case beside "left" and
+        /// "never existed", and the one that had no answer.
+        ///
+        /// <para>The comment in <c>ApplyCommand</c> draws the line this method sits on: a
+        /// command for an owner that has LEFT is a normal race and is dropped counted; a
+        /// command for an entity that was NEVER registered is the transport naming someone
+        /// who does not exist and stays fail-closed. A spawn whose registration threw
+        /// partway is NEITHER. The server was asked for that identity and refused it, so
+        /// the identity is known and its route is deliberately absent — which is the "left"
+        /// case, not the "never existed" one. Classifying it as never-existed is what turned
+        /// ONE client's failed spawn into a fatally latched host for everybody in the match
+        /// (2026-08-17: a late joiner's avatar refused by the D-8 guard, then the first
+        /// input packet latched the host).</para>
+        ///
+        /// <para>This does NOT soften the fail-closed throw and is not reachable from it:
+        /// the caller is the registration seam's own unwind, which retires the id and then
+        /// lets its exception propagate. An identity that later registers successfully is
+        /// un-retired by <see cref="Register"/>, exactly as a respawn already is.</para>
+        /// </summary>
+        public void RetireEntity(EntityId entity)
+        {
+            if (entity.Value == 0UL) return;
+            Retire(entity.Value);
+        }
+
         void Retire(ulong entity)
         {
             if (_retiredEntities.Contains(entity)) return;

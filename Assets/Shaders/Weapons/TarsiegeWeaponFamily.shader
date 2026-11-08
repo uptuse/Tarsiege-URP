@@ -20,6 +20,14 @@ Shader "Tarsiege/WeaponFamily"
         _BandScale("Mechanical Band Scale", Range(0.1, 2)) = 0.8
         _BandWidth("Mechanical Band Width", Range(0.02, 0.24)) = 0.11
         _BandStrength("Mechanical Band Strength", Range(0, 1)) = 0.6
+        // Surface-history vertex bake (R=self AO, G=heat scorch, B=edge wear,
+        // A=emission gain). All default 0 so meshes without vertex colors and
+        // every pre-existing material render bit-identical.
+        _VertexBakeStrength("Baked Vertex AO", Range(0, 1)) = 0
+        _ScorchStrength("Heat Scorch", Range(0, 1)) = 0
+        _WearStrength("Edge Wear", Range(0, 1)) = 0
+        _GrimeStrength("Grime", Range(0, 1)) = 0
+        _EmissionVertexGain("Emission Vertex Gain", Range(0, 1)) = 0
 
         [HideInInspector] _Cutoff("Cutoff", Range(0, 1)) = 0.5
         [HideInInspector] _Surface("Surface", Float) = 0
@@ -85,6 +93,11 @@ Shader "Tarsiege/WeaponFamily"
                 half _BandScale;
                 half _BandWidth;
                 half _BandStrength;
+                half _VertexBakeStrength;
+                half _ScorchStrength;
+                half _WearStrength;
+                half _GrimeStrength;
+                half _EmissionVertexGain;
                 half _Cutoff;
                 half _Surface;
                 half _Cull;
@@ -96,6 +109,7 @@ Shader "Tarsiege/WeaponFamily"
                 float4 positionOS : POSITION;
                 half3 normalOS : NORMAL;
                 half4 tangentOS : TANGENT;
+                half4 color : COLOR;
                 float2 uv : TEXCOORD0;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
@@ -112,6 +126,7 @@ Shader "Tarsiege/WeaponFamily"
                 float4 shadowCoord : TEXCOORD6;
                 half4 fogAndVertexLight : TEXCOORD7;
                 half3 vertexSH : TEXCOORD8;
+                half4 bake : TEXCOORD9;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
             };
@@ -145,6 +160,7 @@ Shader "Tarsiege/WeaponFamily"
                 output.fogAndVertexLight.x = ComputeFogFactor(positionInputs.positionCS.z);
                 output.fogAndVertexLight.yzw = VertexLighting(positionInputs.positionWS, normalInputs.normalWS);
                 output.vertexSH = SampleSHVertex(normalInputs.normalWS);
+                output.bake = input.color;
                 return output;
             }
 
@@ -241,6 +257,29 @@ Shader "Tarsiege/WeaponFamily"
                 half smoothness = saturate(surface.mask.a * _Smoothness) *
                     lerp(1.0h, 0.76h, band);
                 half3 emission = surface.emission * _EmissionColor.rgb * _EmissionStrength;
+
+                // Surface history from the baked vertex channels. Scorch runs a
+                // bronze-into-charcoal heat ramp and kills gloss; wear exposes
+                // bare alloy at machined edges; grime settles on down-facing
+                // surfaces; baked self-AO deepens crevice contact within a part.
+                half4 bake = input.bake;
+                half scorch = bake.g * _ScorchStrength;
+                half3 heatTint = lerp(half3(1.0h, 1.0h, 1.0h),
+                    half3(1.05h, 0.62h, 0.40h), smoothstep(0.0h, 0.45h, scorch));
+                heatTint = lerp(heatTint, half3(0.27h, 0.23h, 0.21h),
+                    smoothstep(0.35h, 1.0h, scorch));
+                albedo *= heatTint;
+                smoothness = lerp(smoothness, 0.16h,
+                    smoothstep(0.25h, 1.0h, scorch));
+                half wear = bake.b * _WearStrength;
+                albedo = lerp(albedo, half3(0.50h, 0.52h, 0.55h), wear);
+                metallic = max(metallic, wear * 0.85h);
+                smoothness = lerp(smoothness, 0.58h, wear * 0.70h);
+                half grime = saturate(-surface.normalWS.y) * _GrimeStrength;
+                albedo *= 1.0h - 0.38h * grime;
+                smoothness *= 1.0h - 0.35h * grime;
+                occlusion *= lerp(1.0h, bake.r, _VertexBakeStrength);
+                emission *= lerp(1.0h, bake.a, _EmissionVertexGain);
 
                 InputData inputData = (InputData)0;
                 inputData.positionWS = input.positionWS;

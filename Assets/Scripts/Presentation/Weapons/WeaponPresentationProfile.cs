@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace Tarsiege
 {
-    [CreateAssetMenu(menuName = "Tarsiege/Presentation/Weapon Presentation Profile")]
+    [CreateAssetMenu(menuName = "Let Gravity Wait/Presentation/Weapon Presentation Profile")]
     public sealed class WeaponPresentationProfile : ScriptableObject
     {
         public string weaponId;

@@ -30,7 +30,7 @@ Material:
     m_Ints: []
     m_Floats:
     - _DstBlend: 10
-    - _EmissionBoost: 2
+    - _EmissionBoost: 0.85
     - _FlowScale: 6
     - _FlowSpeed: 0.35
     - _FlowStrength: 0.55

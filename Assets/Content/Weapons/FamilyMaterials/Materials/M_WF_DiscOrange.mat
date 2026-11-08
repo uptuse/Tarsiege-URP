@@ -42,23 +42,23 @@ Material:
     m_Ints: []
     m_Floats:
     - _BandScale: 0.8
-    - _BandStrength: 0.12
-    - _BandWidth: 0.075
+    - _BandStrength: 0
+    - _BandWidth: 0.11
     - _BlendSharpness: 6
     - _Cull: 2
     - _Cutoff: 0.5
     - _EmissionStrength: 0
     - _Metallic: 1
-    - _NormalScale: 0.54
-    - _OcclusionStrength: 0.92
+    - _NormalScale: 0.92
+    - _OcclusionStrength: 1
     - _ProjectionMode: 0
-    - _Smoothness: 0.78
+    - _Smoothness: 1
     - _Surface: 0
-    - _Tiling: 7.5
+    - _Tiling: 5.5
     - _ZWrite: 1
     m_Colors:
-    - _BandColor: {r: 0.07, g: 0.075, b: 0.085, a: 1}
-    - _BaseColor: {r: 0.836625, g: 0.26812497, b: 0.037625, a: 1}
+    - _BandColor: {r: 0.055, g: 0.065, b: 0.07, a: 1}
+    - _BaseColor: {r: 0.78, g: 0.28, b: 0.045, a: 1}
     - _EmissionColor: {r: 0, g: 0, b: 0, a: 0}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

@@ -114,7 +114,7 @@ namespace Tarsiege.EditorBuild
 
         static void ConfigurePlayerSettings()
         {
-            PlayerSettings.productName = "Tarsiege";
+            PlayerSettings.productName = "Let Gravity Wait";
             PlayerSettings.companyName = "Uptuse";
             PlayerSettings.colorSpace = ColorSpace.Linear;
             PlayerSettings.defaultScreenWidth = 1920;

@@ -11,7 +11,7 @@ exists rather than the Rust-server alternative (ADR-0001). Budgets and protocol 
 64 players; 16v16 is the working figure (ADR-0004). Decided questions: `docs/adr/README.md`.
 
 **Momentum is the game.** A change that adds input latency, clamps velocity, or smooths the ski
-surface constraint is a design regression, not a bug fix — raise it, don't quietly "fix" it.
+surface constraint is a regression — see `Assets/Scripts/Runtime/Movement/CLAUDE.md`.
 
 ## Prime directive — generator-first
 Nearly all content — assets, prefabs, materials, meshes, audio, the sandbox scene, the entire UI —

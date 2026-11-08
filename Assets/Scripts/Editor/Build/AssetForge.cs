@@ -15,7 +15,7 @@ namespace Tarsiege.EditorBuild
         const string Res = "Assets/Resources/";
         const string AudioDir = "Assets/Audio/Generated/";
 
-        [MenuItem("Tarsiege/Pipeline/Forge Game Assets")]
+        [MenuItem("Let Gravity Wait/Pipeline/Forge Game Assets")]
         static void RunFromMenu()
         {
             Run();
@@ -44,8 +44,29 @@ namespace Tarsiege.EditorBuild
 
         static T Save<T>(T so, string resourcesDir, string assetName) where T : ScriptableObject
         {
+            // Central, not per-weapon: fireSoundVariants derive from the fireSound
+            // asset path here so weapongen-regenerated stat blocks can't drop them.
+            if (so is WeaponDefinition weapon && weapon.fireSound is AudioClip baseClip)
+                weapon.fireSoundVariants = LoadFireVariants(baseClip);
             so.name = assetName;
             return Forge.CreateAsset(so, Res + resourcesDir + assetName + ".asset");
+        }
+
+        /// <summary>Base clip plus any AudioForge _v1.._v3 siblings (missing ones skipped).</summary>
+        static UnityEngine.Object[] LoadFireVariants(AudioClip baseClip)
+        {
+            string path = AssetDatabase.GetAssetPath(baseClip);
+            var list = new System.Collections.Generic.List<UnityEngine.Object> { baseClip };
+            if (path.EndsWith(".wav"))
+            {
+                string stem = path.Substring(0, path.Length - 4);
+                for (int i = 1; i <= 3; i++)
+                {
+                    var v = AssetDatabase.LoadAssetAtPath<AudioClip>(stem + "_v" + i + ".wav");
+                    if (v != null) list.Add(v);
+                }
+            }
+            return list.ToArray();
         }
 
         // ==================================================================== armors
@@ -122,7 +143,8 @@ namespace Tarsiege.EditorBuild
             float step, int slots, float landingSoftCap, string[] forbidden)
         {
             var a = ScriptableObject.CreateInstance<ArmorDefinition>();
-            a.displayName = armorName;
+            a.displayName = armorName == "Light" ? "Light — Kite" :
+                            armorName == "Heavy" ? "Heavy — Breaker" : "Medium — Roamer";
             a.mass = mass;
             a.maxHealth = hp;
             a.capsuleRadius = radius;
@@ -153,7 +175,7 @@ namespace Tarsiege.EditorBuild
         {
             // ---- Spinfusor: the signature disc launcher.
             var spin = ScriptableObject.CreateInstance<ProjectileWeaponDef>();
-            spin.displayName = "Spinfusor";
+            spin.displayName = "Disc Launcher";
             spin.weaponId = "Spinfusor";
             spin.reticleId = "disc";
             spin.fireInterval = 1.0f;
@@ -184,7 +206,7 @@ namespace Tarsiege.EditorBuild
 
             // ---- Chaingun: spinup + blooming spread hitscan.
             var chain = ScriptableObject.CreateInstance<HitscanWeaponDef>();
-            chain.displayName = "Chaingun";
+            chain.displayName = "Chain Cannon";
             chain.weaponId = "Chaingun";
             chain.reticleId = "chain";
             chain.fireInterval = 1f / 12f;
@@ -208,7 +230,10 @@ namespace Tarsiege.EditorBuild
             chain.energyScaled = false;
             chain.minEnergyToFire = 0f;
             chain.backstab = false;
-            chain.tracerFxName = "FX_Tracer";
+            // The old full-range blue slab made twelve rounds/second read as one
+            // continuous laser. Chaingun cadence is carried by its warm muzzle flash
+            // and impacts; individual kinetic rounds do not draw a beam.
+            chain.tracerFxName = "";
             chain.impactFxName = "FX_Impact";
             chain.viewmodelId = "gun_chaingun";
             Save(chain, TarsiegePaths.WeaponDir, "Chaingun");
@@ -337,9 +362,9 @@ namespace Tarsiege.EditorBuild
             laser.viewmodelId = "gun_laser";
             Save(laser, TarsiegePaths.WeaponDir, "LaserRifle");
 
-            // ---- Mortar: heavy-only long lob, impact detonation.
+            // ---- Mortar: heavy-only long lob, first-bounce armed detonation.
             var mortar = ScriptableObject.CreateInstance<ProjectileWeaponDef>();
-            mortar.displayName = "Mortar";
+            mortar.displayName = "Siege Mortar";
             mortar.weaponId = "Mortar";
             mortar.reticleId = "default";
             mortar.fireInterval = 2.5f;
@@ -352,12 +377,13 @@ namespace Tarsiege.EditorBuild
             mortar.damage = 140f;
             mortar.splashRadius = 10f;
             mortar.impulseNs = 2500f;
-            mortar.muzzleSpeed = 65f;
+            mortar.muzzleSpeed = 52f;
             mortar.projectileGravity = 20f;
             mortar.lifetime = 12f;
-            mortar.bounces = 0;
-            mortar.bounciness = 1f;
-            mortar.fuseSeconds = 0f;
+            mortar.bounces = 1;
+            mortar.bounciness = 0.42f;
+            mortar.fuseSeconds = 2.6f;
+            mortar.fuseStartsOnFirstImpact = true;
             mortar.projectileRadius = 0.2f;
             mortar.sticky = false;
             mortar.damageType = DamageType.Explosive;
@@ -406,7 +432,7 @@ namespace Tarsiege.EditorBuild
 
             // ---- ELF: energy-drain beam (works on turrets).
             var elf = ScriptableObject.CreateInstance<BeamWeaponDef>();
-            elf.displayName = "ELF Projector";
+            elf.displayName = "Drain Beam";
             elf.weaponId = "Elf";
             elf.reticleId = "beam";
             elf.fireInterval = 0.1f;
@@ -429,7 +455,7 @@ namespace Tarsiege.EditorBuild
 
             // ---- Shocklance: short-range energy stab, ×2 from behind.
             var lance = ScriptableObject.CreateInstance<HitscanWeaponDef>();
-            lance.displayName = "Shocklance";
+            lance.displayName = "Shock Lance";
             lance.weaponId = "Shocklance";
             lance.reticleId = "default";
             lance.fireInterval = 1.0f;
@@ -463,7 +489,7 @@ namespace Tarsiege.EditorBuild
 
             // ---- Hand Grenade: thrown via G; muzzleSpeed 20 + inherit 1.0 per WeaponController.
             var nade = ScriptableObject.CreateInstance<ProjectileWeaponDef>();
-            nade.displayName = "Hand Grenade";
+            nade.displayName = "Burst Grenade";
             nade.weaponId = "HandGrenade";
             nade.reticleId = "default";
             nade.fireInterval = 0.8f;
@@ -492,7 +518,7 @@ namespace Tarsiege.EditorBuild
 
             // ---- Mine: proximity deployable (B key; DeployableMine handles arming).
             var mine = ScriptableObject.CreateInstance<DeployableWeaponDef>();
-            mine.displayName = "Mine";
+            mine.displayName = "Grip Mine";
             mine.weaponId = "Mine";
             mine.reticleId = "default";
             mine.fireInterval = 0.5f;
@@ -512,7 +538,7 @@ namespace Tarsiege.EditorBuild
 
             // ---- Repair Tool: heal beam, revives base objects past 20%.
             var repair = ScriptableObject.CreateInstance<BeamWeaponDef>();
-            repair.displayName = "Repair Tool";
+            repair.displayName = "Mender";
             repair.weaponId = "RepairTool";
             repair.reticleId = "beam";
             repair.fireInterval = 0.1f;
@@ -538,7 +564,7 @@ namespace Tarsiege.EditorBuild
 
             // ---- Targeting Laser: paints a point for the HUD / future fire support.
             var tl = ScriptableObject.CreateInstance<BeamWeaponDef>();
-            tl.displayName = "Targeting Laser";
+            tl.displayName = "Marker";
             tl.weaponId = "TargetingLaser";
             tl.reticleId = "beam";
             tl.fireInterval = 0.1f;
@@ -567,7 +593,7 @@ namespace Tarsiege.EditorBuild
 
             // ---- Vehicle weapons.
             var vb = ScriptableObject.CreateInstance<ProjectileWeaponDef>();
-            vb.displayName = "Vehicle Blaster";
+            vb.displayName = "Pulse Cannon";
             vb.weaponId = "VehicleBlaster";
             vb.reticleId = "default";
             vb.fireInterval = 0.125f;
@@ -595,7 +621,7 @@ namespace Tarsiege.EditorBuild
             Save(vb, TarsiegePaths.WeaponDir, "VehicleBlaster");
 
             var bomb = ScriptableObject.CreateInstance<ProjectileWeaponDef>();
-            bomb.displayName = "Havoc Bomb";
+            bomb.displayName = "Drop Bomb";
             bomb.weaponId = "HavocBomb";
             bomb.reticleId = "default";
             bomb.fireInterval = 0.6f;
@@ -662,7 +688,7 @@ namespace Tarsiege.EditorBuild
             Barrel("MissileBarrel", "Missile Sentry", turretMissile, range: 350f, interval: 3f, energy: 8f,
                 yawSpeed: 90f, pitchSpeed: 80f, minPitch: -5f, maxPitch: 85f, tolerance: 5f,
                 pref: TargetPreference.VehiclesOnly, prefMult: 1f, ballistic: false, minRange: 0f);
-            Barrel("ClampBarrel", "Clamp Turret", clampShot, range: 75f, interval: 0.25f, energy: 1f,
+            Barrel("ClampBarrel", "Clamp Sentry", clampShot, range: 75f, interval: 0.25f, energy: 1f,
                 yawSpeed: 180f, pitchSpeed: 120f, minPitch: -30f, maxPitch: 85f, tolerance: 4f,
                 pref: TargetPreference.Any, prefMult: 1f, ballistic: false, minRange: 0f);
         }
@@ -672,7 +698,15 @@ namespace Tarsiege.EditorBuild
             DamageType type, string prefab)
         {
             var p = ScriptableObject.CreateInstance<ProjectileWeaponDef>();
-            p.displayName = shotName;
+            p.displayName = shotName switch
+            {
+                "TurretAAShot" => "AA Sentry Shot",
+                "TurretPlasmaShot" => "Plasma Sentry Shot",
+                "TurretMortarShot" => "Mortar Sentry Shot",
+                "TurretMissile" => "Missile Sentry Shot",
+                "ClampShot" => "Clamp Sentry Shot",
+                _ => shotName
+            };
             p.weaponId = shotName;
             p.reticleId = "default";
             p.fireInterval = 1f; // pacing lives on the barrel def
@@ -729,27 +763,27 @@ namespace Tarsiege.EditorBuild
         static void ForgePacks()
         {
             // Passives.
-            Pack("EnergyPack", "Energy Pack", PackKind.Passive, PassiveEffect.EnergyBoost,
+            Pack("EnergyPack", "Surge Rig", PackKind.Passive, PassiveEffect.EnergyBoost,
                 param1: 1.35f, param2: 15f);
-            Pack("ShieldPack", "Shield Pack", PackKind.Passive, PassiveEffect.Shield);
-            Pack("AmmoPack", "Ammo Pack", PackKind.Passive, PassiveEffect.AmmoBoost, param1: 1.5f);
+            Pack("ShieldPack", "Aegis Rig", PackKind.Passive, PassiveEffect.Shield);
+            Pack("AmmoPack", "Reserve Rig", PackKind.Passive, PassiveEffect.AmmoBoost, param1: 1.5f);
 
             // Active toggles. PackController keys behaviour off the packId substring
             // (Repair / Jammer / Cloak) — param1 = heal rate for Repair, radius for Jammer.
-            Pack("RepairPack", "Repair Pack", PackKind.ActiveToggle, drain: 9f, param1: 12f);
-            Pack("JammerPack", "Sensor Jammer", PackKind.ActiveToggle, drain: 7f, param1: 40f);
-            Pack("CloakPack", "Cloak Pack", PackKind.ActiveToggle, drain: 12f);
+            Pack("RepairPack", "Mend Rig", PackKind.ActiveToggle, drain: 9f, param1: 12f);
+            Pack("JammerPack", "Hush Rig", PackKind.ActiveToggle, drain: 7f, param1: 40f);
+            Pack("CloakPack", "Veil Rig", PackKind.ActiveToggle, drain: 12f);
 
             // Deployables ("Satchel" in the id triggers the two-press satchel flow).
-            Pack("DeployInvStation", "Inventory Station Pack", PackKind.Deployable,
+            Pack("DeployInvStation", "Field Cache", PackKind.Deployable,
                 deploy: "Dep_InvStation", maxDeployed: 1);
-            Pack("DeployTurret", "Turret Pack", PackKind.Deployable,
+            Pack("DeployTurret", "Field Sentry", PackKind.Deployable,
                 deploy: "Dep_Turret", maxDeployed: 2);
-            Pack("DeployPulseSensor", "Pulse Sensor Pack", PackKind.Deployable,
+            Pack("DeployPulseSensor", "Pulse Beacon", PackKind.Deployable,
                 deploy: "Dep_PulseSensor", maxDeployed: 2);
-            Pack("DeployMotionSensor", "Motion Sensor Pack", PackKind.Deployable,
+            Pack("DeployMotionSensor", "Trip Sensor", PackKind.Deployable,
                 deploy: "Dep_MotionSensor", maxDeployed: 2);
-            Pack("SatchelPack", "Satchel Charge", PackKind.Deployable,
+            Pack("SatchelPack", "Breach Charge", PackKind.Deployable,
                 deploy: "Dep_Satchel", maxDeployed: 1);
         }
 
@@ -775,7 +809,7 @@ namespace Tarsiege.EditorBuild
         static void ForgeVehicles()
         {
             var shrike = ScriptableObject.CreateInstance<VehicleDefinition>();
-            shrike.displayName = "Shrike";
+            shrike.displayName = "Dart";
             shrike.vehicleId = "Shrike";
             shrike.prefabName = "Vehicle_Shrike";
             shrike.maxHealth = 300f;
@@ -803,7 +837,7 @@ namespace Tarsiege.EditorBuild
             Save(shrike, TarsiegePaths.VehicleDir, "Shrike");
 
             var havoc = ScriptableObject.CreateInstance<VehicleDefinition>();
-            havoc.displayName = "Havoc";
+            havoc.displayName = "Rook";
             havoc.vehicleId = "Havoc";
             havoc.prefabName = "Vehicle_Havoc";
             havoc.maxHealth = 900f;
@@ -856,11 +890,11 @@ namespace Tarsiege.EditorBuild
                     // maps that to (sin z, -cos z, 0). |z| = 90 is straight out to the
                     // side; ABOVE 90 is out-and-UP, BELOW 90 is out-and-DOWN.
                     //
-                    new[] { 8f, -8f, 3f, -3f },
-                    new[] { -116f, 116f, -58f, 58f },
-                    new[] { -126f, 126f, -64f, 64f },
+                    new[] { 5f, -5f, -8f, 8f },
+                    new[] { -124f, 124f, -30f, 30f },
+                    new[] { -128f, 128f, -34f, 34f },
                     new[] { -108f, 108f, -62f, 62f },
-                    new[] { -132f, 132f, -42f, 42f }),
+                    new[] { -138f, 138f, -18f, 18f }),
                 JetpackTierPostures(
                     JetpackArmorTier.Medium,
                     new[]
@@ -874,11 +908,11 @@ namespace Tarsiege.EditorBuild
                         JetpackRole("LR", JetpackPodSide.Right, 1,
                             JetpackPodFunction.SkiRotor, 0.015f),
                     },
-                    new[] { 7f, -7f, 4f, -4f },
-                    new[] { -112f, 112f, -58f, 58f },
-                    new[] { -118f, 118f, -52f, 52f },
+                    new[] { 1f, -1f, -8f, 8f },
+                    new[] { -118f, 118f, -40f, 40f },
+                    new[] { -122f, 122f, -44f, 44f },
                     new[] { -108f, 108f, -62f, 62f },
-                    new[] { -132f, 132f, -42f, 42f }),
+                    new[] { -135f, 135f, -24f, 24f }),
                 JetpackTierPostures(
                     JetpackArmorTier.Heavy,
                     new[]
@@ -888,11 +922,11 @@ namespace Tarsiege.EditorBuild
                         JetpackRole("R", JetpackPodSide.Right, 0,
                             JetpackPodFunction.InnerSkiRail, 0.015f),
                     },
-                    new[] { 4f, -4f },
-                    new[] { -16f, 16f },
-                    new[] { -30f, 30f },
-                    new[] { -14f, 14f },
-                    new[] { -55f, 55f }),
+                    new[] { -7f, 7f },
+                    new[] { -40f, 40f },
+                    new[] { -44f, 44f },
+                    new[] { -18f, 18f },
+                    new[] { -58f, 58f }),
             });
             Save(set, "Data/Presentation/", "JetpackPostures");
         }

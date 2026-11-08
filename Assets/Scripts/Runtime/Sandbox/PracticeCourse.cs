@@ -12,7 +12,7 @@ namespace Tarsiege
     /// </summary>
     public class PracticeCourse : MonoBehaviour
     {
-        [Tooltip("Gate trigger objects, in course order. Gate 0 is the start line.")]
+        [Tooltip("Gate trigger objects, in Lines order. Gate 0 is the start line.")]
         public Transform[] gates;
         public float timeLimit = 120f;
 
@@ -95,7 +95,7 @@ namespace Tarsiege
         {
             if (!_running) return;
             if (Time.time - _startTime > timeLimit)
-                ResetCourse("Course reset — time limit");
+                ResetCourse("Lines reset — time limit");
             // A grazed start gate with no follow-through is an abandoned run, not a
             // permanent HUD fixture: dismiss quietly after a minute of no progress.
             else if (Time.time - _lastProgressTime > ProgressTimeout)
@@ -130,7 +130,7 @@ namespace Tarsiege
             else if (index != _nextGate - 1)
             {
                 // Re-touching the gate just passed is harmless; anything else is wrong order.
-                ResetCourse("Course reset — wrong gate order");
+                ResetCourse("Lines reset — wrong gate order");
             }
         }
 

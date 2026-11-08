@@ -17,10 +17,11 @@ namespace Tarsiege.EditorBuild
     ///
     /// <para><b>Why the bands are camera-anchored.</b> They are parented to a horizon anchor
     /// that <see cref="Tarsiege.SkyDirector"/> follows to the camera in XZ only (never Y —
-    /// mountains must not rise when the player jets). The rear band nearly follows that
-    /// anchor, while the two nearer bands retain progressively more world-space movement via
-    /// <see cref="Tarsiege.HorizonParallaxLayer"/>. That produces real differential parallax
-    /// without letting a 4.5 km scenery ring drift into the playable terrain.
+        /// mountains must not rise when the player jets). Anchoring keeps every band at a fixed
+        /// distance, which is what lets them sit beyond all visible terrain without pushing the
+        /// far clip out to absurdity. From anywhere in the play corridor the farthest terrain is
+        /// ~4400 m away, so bands at 4600–5100 m always render behind it, and they stay inside
+        /// both the 6000 m far clip and the 5200 m star dome.
     /// The residual: from an extreme map corner the OPPOSITE corner is ~5.7 km away and can
     /// fall behind a band. At that range clear-air fog has taken both to ~76% sky colour, so
     /// the overlap is not visible — and it is outside the play corridor besides.</para>
@@ -120,8 +121,6 @@ namespace Tarsiege.EditorBuild
             public float baseHeight;
             public float peakHeight;  // tallest crest, world Y
             public int seed;
-            public float parallax;
-            public float paletteDepth;
 
             /// <summary>Massifs around the FULL 360° loop, so the count that matters is how
             /// many land inside a ~70° view: divide by five. The first build used 11 — about
@@ -139,25 +138,22 @@ namespace Tarsiege.EditorBuild
         {
             new Band
             {
-                // 45% of the rear silhouette, nearest and therefore most parallax.
-                name = "mid", radius = 4500f, baseHeight = 652.5f, peakHeight = 1755f,
-                seed = 1337, ridges = 24, parallax = 0.12f, paletteDepth = 0f
+                name = "mid", radius = 4700f, baseHeight = 650f, peakHeight = 1150f,
+                seed = 20260818, ridges = 46
             },
             new Band
             {
-                // 67% of the rear silhouette, centered in depth and motion.
-                name = "far", radius = 4800f, baseHeight = 971.5f, peakHeight = 2613f,
-                seed = 1337, ridges = 24, parallax = 0.06f, paletteDepth = 0.5f
+                name = "far", radius = 4900f, baseHeight = 780f, peakHeight = 1550f,
+                seed = 90210, ridges = 34
             },
             new Band
             {
-                // Exactly twice the former 1950 m dominant silhouette.
-                name = "billboard", radius = 5100f, baseHeight = 1450f, peakHeight = 3900f,
-                seed = 1337, ridges = 24, parallax = 0.02f, paletteDepth = 1f
+                name = "billboard", radius = 5100f, baseHeight = 900f, peakHeight = 1950f,
+                seed = 1337, ridges = 26
             }
         };
 
-        [MenuItem("Tarsiege/World/Forge Mountain Ring")]
+        [MenuItem("Let Gravity Wait/World/Forge Mountain Ring")]
         internal static void RunFromMenu() => Run();
 
         /// <summary>Emits the band meshes and their shared material. Adds nothing to the
@@ -180,15 +176,7 @@ namespace Tarsiege.EditorBuild
                         "star dome tints it or the far plane cuts it.");
 
                 Mesh mesh = BuildBand(band);
-                Mesh persisted = Forge.CreateAsset(
-                    mesh, MeshDir + "mountain_" + band.name + ".asset");
-                // CreateAsset updates an existing mesh with CopySerialized to preserve its
-                // GUID.  Explicitly refresh the GPU buffer afterwards; otherwise a mesh that
-                // was previously uploaded as non-readable can keep drawing its old (zeroed)
-                // colour stream even though the asset inspector and mesh.colors show the new
-                // values.  Keep this tiny backdrop mesh readable so later forge passes remain
-                // reliable as well.
-                persisted.UploadMeshData(false);
+                Forge.CreateAsset(mesh, MeshDir + "mountain_" + band.name + ".asset");
             }
 
             CreateMaterial();
@@ -198,10 +186,9 @@ namespace Tarsiege.EditorBuild
         // ------------------------------------------------------------------- material
 
         /// <summary>
-        /// One triplanar PBR-style material for every band. It reuses the same photographic
-        /// rock and snow surfaces as the playable landscape, but grades them toward cool blue
-        /// before the fullscreen atmosphere pass applies the final distance haze. Opaque with
-        /// ZWrite ON is what earns that pass; a ZWrite-off material would be treated as sky.
+        /// One unlit vertex-colour material for every band. Opaque with ZWrite ON is what earns
+        /// the fullscreen fog pass — a ZWrite-off material would be treated as sky and skip the
+        /// aerial perspective this whole approach depends on.
         /// </summary>
         static void CreateMaterial()
         {
@@ -213,37 +200,9 @@ namespace Tarsiege.EditorBuild
                 return;
             }
 
-            var mat = new Material(shader)
-            {
-                name = "M_MountainRing",
-                enableInstancing = true
-            };
-
-            SetTexture(mat, "_RockTex",
-                "Assets/Textures/Terrain/rock_face_03/rock_face_03_diff.jpg");
-            SetTexture(mat, "_RockNormal",
-                "Assets/Textures/Terrain/rock_face_03/rock_face_03_nor.png");
-            SetTexture(mat, "_RockARM",
-                "Assets/Textures/Terrain/rock_face_03/rock_face_03_arm.png");
-            SetTexture(mat, "_SnowTex",
-                "Assets/Textures/Terrain/snow_02/snow_02_diff.jpg");
-            SafeSetFloat(mat, "_TextureScale", 0.004f); // one repeat per 250 metres
-            SafeSetFloat(mat, "_NormalStrength", 0.55f);
-            SafeSetFloat(mat, "_BlueGrade", 0.96f);
+            var mat = new Material(shader) { name = "M_MountainRing" };
 
             Forge.CreateAsset(mat, MatDir + "M_MountainRing.mat");
-        }
-
-        static void SetTexture(Material material, string property, string assetPath)
-        {
-            Texture2D texture = AssetDatabase.LoadAssetAtPath<Texture2D>(assetPath);
-            if (texture == null)
-            {
-                Debug.LogWarning("[MountainRing] missing texture " + assetPath +
-                                 " for " + property + ".");
-                return;
-            }
-            if (material.HasProperty(property)) material.SetTexture(property, texture);
         }
 
         static void SafeSetFloat(Material m, string prop, float v)
@@ -273,6 +232,7 @@ namespace Tarsiege.EditorBuild
         {
             int cols = Segments + 1;                 // +1 duplicates the seam column for clean UVs
             var verts = new Vector3[cols * Rows];
+            var colors = new Color[cols * Rows];
             var uvs = new Vector2[cols * Rows];
             var tris = new int[Segments * (Rows - 1) * 6];
 
@@ -286,24 +246,20 @@ namespace Tarsiege.EditorBuild
             // read as an enormous ceiling in both the menu orbit and the Alpha spawn.  A
             // shallow 0.45x flank still supplies enough radial variation for real normals,
             // gullies and parallax, while keeping every row in the distant-horizon band.
-            float spread = Mathf.Min(span * 0.38f, 520f);
+            float spread = span * 0.45f;
 
             int tri = 0;
             for (int i = 0; i < cols; i++)
             {
                 float t = i / (float)Segments;
-                // Four-way mirror symmetry keeps the skyline balanced from either cardinal
-                // axis. Every quadrant reuses the same profile forward/backward, while each
-                // depth band retains its own seed and ridge frequency.
-                float shapeT = MirrorQuadrants(t);
                 float ang = t * Mathf.PI * 2f;
                 var dir = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang));
 
-                float crest = band.baseHeight + span * Ridge(shapeT, band.ridges, band.seed);
+                float crest = band.baseHeight + span * Ridge(t, band.ridges, band.seed);
                 // Plan-view meander: the crest line advances and retreats instead of tracing a
                 // perfect circle, so successive massifs overlap and occlude each other the way
                 // a real range does.
-                float meander = (Noise2(shapeT, 0f, band.ridges, band.seed + 4441) - 0.5f) * spread * 0.8f;
+                float meander = (Noise2(t, 0f, band.ridges, band.seed + 4441) - 0.5f) * spread * 0.8f;
 
                 for (int j = 0; j < Rows; j++)
                 {
@@ -318,15 +274,13 @@ namespace Tarsiege.EditorBuild
                     // Gullies and spurs, strongest mid-flank and vanishing at both crest and
                     // base so the ridgeline stays crisp and the base does not ripple.
                     float flank = v * (1f - v) * 4f;
-                    float gully = (Noise2(shapeT, v, band.ridges * 3, band.seed + 977) - 0.5f);
+                    float gully = (Noise2(t, v, band.ridges * 3, band.seed + 977) - 0.5f);
                     y += gully * span * 0.30f * flank;
                     radial += gully * spread * 0.22f * flank;
 
                     int k = i * Rows + j;
                     verts[k] = new Vector3(dir.x * radial, y, dir.y * radial);
-                    // X identifies depth for a systematic palette shift; Y is normalized
-                    // height so every differently sized band uses the same colour ramp.
-                    uvs[k] = new Vector2(band.paletteDepth, 1f - v);
+                    uvs[k] = new Vector2(t, 1f - v);
 
                     if (i < Segments && j < Rows - 1)
                     {
@@ -339,12 +293,14 @@ namespace Tarsiege.EditorBuild
 
             var mesh = new Mesh { name = "mountain_" + band.name };
             mesh.vertices = verts;
+            mesh.colors = colors;
             mesh.uv = uvs;
             mesh.triangles = tris;
             // Normals point inward (the player is always inside the ring). Unlit ignores them,
             // but a mesh with no normals trips inspector warnings and any future lit variant.
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
+            mesh.UploadMeshData(true);
             return mesh;
         }
 
@@ -396,13 +352,6 @@ namespace Tarsiege.EditorBuild
             float b = Hash01(Mod(i0 + 1, points), seed);
             float v = Mathf.Lerp(a, b, f);
             return 1f - Mathf.Abs(2f * v - 1f);
-        }
-
-        /// <summary>Fold a full turn into a profile mirrored across both world axes.</summary>
-        static float MirrorQuadrants(float t)
-        {
-            float halfTurn = Mathf.Repeat(t, 0.5f) * 2f;
-            return halfTurn <= 0.5f ? halfTurn * 2f : (1f - halfTurn) * 2f;
         }
 
         /// <summary>
@@ -497,12 +446,8 @@ namespace Tarsiege.EditorBuild
             // Start centred on the map. SkyDirector's horizon anchor takes over in play and
             // follows the camera in XZ; this is where it sits in an unplayed scene.
             root.transform.position = new Vector3(MapCentre, 0f, MapCentre);
-            // Keep the authored height at literal world scale.  Tribes: Ascend uses remote
-            // massifs as a major part of the composition: its tallest peaks climb through
-            // roughly the upper third of a normal gameplay frame.  The former 0.55 Y scale
-            // reduced this range to a thin horizon strip and hid most of it behind the
-            // playable terrain rim.
-            root.transform.localScale = Vector3.one;
+            // Compress the procedural height so the backdrop remains a distant horizon strip.
+            root.transform.localScale = new Vector3(1f, 0.55f, 1f);
 
             foreach (Band band in Bands)
             {
@@ -531,8 +476,6 @@ namespace Tarsiege.EditorBuild
                 mr.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
                 mr.allowOcclusionWhenDynamic = false;
 
-                var parallax = go.AddComponent<Tarsiege.HorizonParallaxLayer>();
-                parallax.strength = band.parallax;
             }
 
             // SkyObject is outside every simulation query mask (SolidMask, GroundMask,

@@ -116,6 +116,8 @@ namespace Tarsiege
         float _launchTime;
         float _fuseAt;      // <0 = no fuse
         float _dieAt;
+        bool _impactFuseArmed;
+        ushort _boundTickRate;
         bool _resting;
         bool _detonated;
         TrailRenderer _trail;
@@ -171,7 +173,8 @@ namespace Tarsiege
             _state = ProjectileState.Default;
 
             _launchTime = Time.time;
-            _fuseAt = def != null && def.fuseSeconds > 0f ? Time.time + def.fuseSeconds : -1f;
+            _fuseAt = def != null && def.fuseSeconds > 0f &&
+                !def.fuseStartsOnFirstImpact ? Time.time + def.fuseSeconds : -1f;
             _dieAt = Time.time + LifetimeSeconds(def);
         }
 
@@ -236,6 +239,7 @@ namespace Tarsiege
             _bound = true;
             _entity = entity.Value;
             _projectileOwner = projectileOwner;
+            _boundTickRate = ctx.tickRate;
 
             // The legacy clock fields are left at values no bound branch reads, and are
             // reset rather than left stale so a pooled instance cannot carry a previous
@@ -244,7 +248,11 @@ namespace Tarsiege
             _fuseAt = -1f;
             _dieAt = 0f;
 
-            double fuse = def.fuseSeconds > 0f ? def.fuseSeconds : 0d;
+            // An impact-armed fuse has no launch deadline. Until the first bounce,
+            // ExpiryTick carries only the safety lifetime; ArmImpactFuse replaces it
+            // with the earlier impact-relative deadline.
+            double fuse = def.fuseSeconds > 0f && !def.fuseStartsOnFirstImpact
+                ? def.fuseSeconds : 0d;
             double life = LifetimeSeconds(def);
             double deadline = fuse > 0d && fuse < life ? fuse : life;
 
@@ -272,12 +280,18 @@ namespace Tarsiege
             _bouncesLeft = def != null ? def.bounces : 0;
             _resting = false;
             _detonated = false;
+            _impactFuseArmed = false;
+            _boundTickRate = 0;
 
             if (_velocity.sqrMagnitude > 1e-4f)
                 transform.rotation = Quaternion.LookRotation(_velocity.normalized);
 
             if (_trail == null) _trail = GetComponentInChildren<TrailRenderer>();
             if (_trail != null) _trail.Clear();
+
+            ProjectileFlightFx flightFx = GetComponent<ProjectileFlightFx>();
+            if (flightFx != null && ctx.HasVisualOrigin)
+                flightFx.BeginAtVisualOrigin(ctx.VisualOrigin);
         }
 
         static float LifetimeSeconds(ProjectileWeaponDef def) =>
@@ -294,12 +308,17 @@ namespace Tarsiege
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
 
-            if (_fuseAt > 0f && Time.time >= _fuseAt)
+            // One clock read per unbound frame, threaded to every comparison that needs
+            // it — including OnImpact/ArmImpactFuse, whose unbound branch would otherwise
+            // be a fifth independent Time.time site inside one frame's worth of stepping.
+            float now = Time.time;
+
+            if (_fuseAt > 0f && now >= _fuseAt)
             {
                 Detonate(transform.position, null, Vector3.up);
                 return;
             }
-            if (Time.time >= _dieAt)
+            if (now >= _dieAt)
             {
                 Detonate(transform.position, null, Vector3.up);
                 return;
@@ -310,12 +329,12 @@ namespace Tarsiege
 
             Vector3 prev = transform.position;
             Vector3 next = prev + _velocity * dt;
-            bool ignoreOwner = Time.time - _launchTime < 0.15f;
+            bool ignoreOwner = now - _launchTime < 0.15f;
 
             if (ProjectileSweep.Sweep(prev, next, _def.projectileRadius, _ownerRoot,
                     ignoreOwner, _team, out RaycastHit hit))
             {
-                OnImpact(hit);
+                OnImpact(hit, default, false, now);
             }
             else
             {
@@ -359,7 +378,7 @@ namespace Tarsiege
             if (ProjectileSweep.Sweep(prev, next, _def.projectileRadius, _ownerRoot,
                     ignoreOwner, _team, out RaycastHit hit))
             {
-                OnImpact(hit);
+                OnImpact(hit, time.Tick, true, 0f);
                 return !_detonated && !_state.ImpactResolved;
             }
 
@@ -400,7 +419,14 @@ namespace Tarsiege
                 transform.rotation = Quaternion.LookRotation(velocity.normalized);
         }
 
-        void OnImpact(RaycastHit hit)
+        /// <summary>
+        /// Shared impact handling for both stepping modes. It carries BOTH clocks —
+        /// <paramref name="boundTick"/> for the authoritative path and
+        /// <paramref name="unboundNow"/> for the legacy frame path — because the only
+        /// thing downstream that needs a clock (the impact fuse) needs a different one
+        /// per mode. The unused one is ignored, never read: a bound caller passes 0f.
+        /// </summary>
+        void OnImpact(RaycastHit hit, SimTick boundTick, bool hasBoundTick, float unboundNow)
         {
             if (_def.sticky)
             {
@@ -410,6 +436,8 @@ namespace Tarsiege
 
             if (_def.fuseSeconds > 0f)
             {
+                if (_def.fuseStartsOnFirstImpact && !_impactFuseArmed)
+                    ArmImpactFuse(boundTick, hasBoundTick, unboundNow);
                 // Timed projectiles never impact-detonate: bounce while allowed, else rest.
                 if (_bouncesLeft > 0) Bounce(hit);
                 else Rest(hit);
@@ -426,6 +454,35 @@ namespace Tarsiege
             {
                 Bounce(hit);
             }
+        }
+
+        void ArmImpactFuse(SimTick boundTick, bool hasBoundTick, float unboundNow)
+        {
+            _impactFuseArmed = true;
+            if (!_bound)
+            {
+                // unboundNow is Update's single clock read for this frame, not a fresh
+                // one: the unbound path is only ever reached from there, and re-reading
+                // Time.time here would be both a redundant wall-clock site and a value
+                // from a marginally later instant than the sweep that produced the hit.
+                _fuseAt = unboundNow + _def.fuseSeconds;
+                return;
+            }
+
+            if (!hasBoundTick || _boundTickRate == 0) return;
+            ulong ticks = SecondsToTicks(_def.fuseSeconds, _boundTickRate);
+            ulong deadline = boundTick.Value + ticks;
+            // Lifetime remains the hard safety ceiling. In normal mortar flight the
+            // first bounce happens far earlier, so the full authored fuse is preserved.
+            if (_state.ExpiryTick == 0UL || deadline < _state.ExpiryTick)
+                _state.ExpiryTick = deadline;
+        }
+
+        static ulong SecondsToTicks(double seconds, ushort tickRate)
+        {
+            if (seconds <= 0d || tickRate == 0) return 1UL;
+            ulong ticks = (ulong)(seconds * tickRate + 0.5d);
+            return ticks > 0UL ? ticks : 1UL;
         }
 
         void Bounce(RaycastHit hit)

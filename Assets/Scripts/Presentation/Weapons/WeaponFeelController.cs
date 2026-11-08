@@ -10,7 +10,12 @@ namespace Tarsiege
     /// viewmodel-style camera pushback, and a small directional kick when the local
     /// player takes damage. Lives on the CameraRig (PrefabForge) so it dies with the
     /// avatar and never needs scene wiring.
+    ///
+    /// LateUpdate, pinned after CameraDirector (-90) and before CinemachineBrain (0):
+    /// the recoil pushback moves the FPS vcam's local position, and an unpinned
+    /// LateUpdate is unordered against the brain, so the kick could land a frame late.
     /// </summary>
+    [DefaultExecutionOrder(-80)]
     public class WeaponFeelController : MonoBehaviour
     {
         public CinemachineCamera fpsCamera;

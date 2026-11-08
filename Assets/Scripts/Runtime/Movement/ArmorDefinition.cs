@@ -2,11 +2,11 @@ using UnityEngine;
 
 namespace Tarsiege
 {
-    [CreateAssetMenu(menuName = "Tarsiege/Armor Definition")]
+    [CreateAssetMenu(menuName = "Let Gravity Wait/Frame Definition")]
     public class ArmorDefinition : ScriptableObject
     {
         [Header("Identity")]
-        public string displayName = "Medium";
+        public string displayName = "Medium — Roamer";
 
         [Header("Body")]
         public float mass = 100f;

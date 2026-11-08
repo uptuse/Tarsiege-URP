@@ -58,6 +58,12 @@ namespace Tarsiege
         bool _jet, _ski, _fire;
         bool _yawInitialized;
 
+        // Arming the bridge makes observation and screenshots available; it must not by
+        // itself seize the local player. Only an explicit continuous-control command grants
+        // this lease. Without the guard, the ENABLE marker made ApplyIntent write neutral
+        // external input every frame and silently replaced keyboard movement with zeroes.
+        bool _controlsAvatar;
+
         // Sticky aim: track a TargetableEntity's AimPoint every frame.
         int _aimTargetId;
         TargetableEntity _aimTarget;
@@ -168,6 +174,7 @@ namespace Tarsiege
 
         void OnDestroy()
         {
+            ReleaseAvatarControl(LocalPlayerContext.Avatar);
             _shutdown = true;
             try { _listener?.Stop(); } catch (Exception) { }
             _observer?.Dispose();
@@ -242,6 +249,8 @@ namespace Tarsiege
 
         void ApplyIntent()
         {
+            if (!_controlsAvatar) return;
+
             PlayerAvatar avatar = LocalPlayerContext.Avatar;
             if (avatar == null) return;
 
@@ -320,6 +329,19 @@ namespace Tarsiege
             if (TryDriveNetworkedOwner(avatar, move, ski)) return;
 
             avatar.SetExternalInput(move, _jet, ski, _fire, _yaw, _pitch);
+        }
+
+        void ReleaseAvatarControl(PlayerAvatar avatar)
+        {
+            if (!_controlsAvatar) return;
+            _controlsAvatar = false;
+            if (avatar == null) return;
+
+            // A network owner needs one neutral command on the ordinary RPC path before the
+            // bridge stops producing commands. Offline control can release the external-input
+            // seam immediately so PlayerInputRelay resumes on the next frame.
+            if (TryDriveNetworkedOwner(avatar, Vector2.zero, false)) return;
+            avatar.ClearExternalInput();
         }
 
         /// <summary>
@@ -446,6 +468,10 @@ namespace Tarsiege
 
                 case "intent":
                 {
+                    bool controls = args.ContainsKey("move") || args.ContainsKey("yaw") ||
+                                    args.ContainsKey("pitch") || args.ContainsKey("jet") ||
+                                    args.ContainsKey("ski") || args.ContainsKey("fire");
+                    if (controls) _controlsAvatar = true;
                     if (args.ContainsKey("move")) { _move = GetV2(args, "move", Vector2.zero); _moveToActive = false; }
                     if (args.ContainsKey("yaw")) { _yaw = GetF(args, "yaw", _yaw); _yawInitialized = true; ClearAim(); }
                     if (args.ContainsKey("pitch")) { _pitch = Mathf.Clamp(GetF(args, "pitch", _pitch), -89f, 89f); ClearAim(); }
@@ -461,13 +487,15 @@ namespace Tarsiege
                     _aimTargetId = GetI(args, "id", 0);
                     _aimTarget = null;
                     if (_aimTargetId == 0) return Err("aimat: need id=<instanceId> or off");
-                    return FindTargetable(_aimTargetId) != null
-                        ? Ok()
-                        : Err($"aimat: no targetable entity with id {_aimTargetId}");
+                    if (FindTargetable(_aimTargetId) == null)
+                        return Err($"aimat: no targetable entity with id {_aimTargetId}");
+                    _controlsAvatar = true;
+                    return Ok();
                 }
 
                 case "moveto":
                 {
+                    _controlsAvatar = true;
                     _moveToXZ = new Vector2(GetF(args, "x", 0f), GetF(args, "z", 0f));
                     _moveToRadius = Mathf.Max(1f, GetF(args, "r", 4f));
                     _moveToActive = true;
@@ -485,8 +513,7 @@ namespace Tarsiege
                     _vLift = 0f;
                     _vBoost = false;
                     _vAimActive = false;
-                    if (avatar != null && !avatar.InVehicle) avatar.SetExternalInput(
-                        Vector2.zero, false, false, false, _yaw, _pitch);
+                    ReleaseAvatarControl(avatar);
                     return Ok();
 
                 case "jump":
@@ -567,11 +594,12 @@ namespace Tarsiege
                 }
 
                 // ---- vehicle ----
-                case "vmove": _vMove = GetV2(args, "v", _vMove); return Ok();
-                case "vlift": _vLift = Mathf.Clamp(GetF(args, "v", 0f), -1f, 1f); return Ok();
-                case "vboost": _vBoost = GetB(args, "v"); return Ok();
-                case "vlook": _vLookOnce += GetV2(args, "v", Vector2.zero); return Ok();
+                case "vmove": _controlsAvatar = true; _vMove = GetV2(args, "v", _vMove); return Ok();
+                case "vlift": _controlsAvatar = true; _vLift = Mathf.Clamp(GetF(args, "v", 0f), -1f, 1f); return Ok();
+                case "vboost": _controlsAvatar = true; _vBoost = GetB(args, "v"); return Ok();
+                case "vlook": _controlsAvatar = true; _vLookOnce += GetV2(args, "v", Vector2.zero); return Ok();
                 case "vaim":
+                    _controlsAvatar = true;
                     _vAimActive = !args.ContainsKey("off");
                     if (_vAimActive)
                     {

@@ -37,6 +37,7 @@ namespace Tarsiege.Tests
         const float StageY = 3000f;
 
         readonly List<GameObject> _props = new List<GameObject>();
+        readonly List<Mesh> _meshes = new List<Mesh>();
         GameObject _player;
         PlayerMotor _motor;
         Vector3 _savedGravity;
@@ -58,6 +59,61 @@ namespace Tarsiege.Tests
             go.transform.position = centre;
             go.transform.rotation = rotation;
             go.transform.localScale = scale;
+            _props.Add(go);
+            return go;
+        }
+
+        /// <summary>
+        /// One continuous floor -> quarter-pipe -> wall collision strip. This is the
+        /// geometry contract used by SkiRouteBuilder: a single double-wound surface, not
+        /// overlapping rotated boxes whose exposed end caps form capsule-stopping steps.
+        /// </summary>
+        GameObject BuildQuarterPipe(
+            string label, Vector3 arcCentre, float radius, float halfWidth,
+            float floorRun, float wallRun, int segments)
+        {
+            int pathCount = segments + 3; // floor start + arc [0..N] + wall top
+            var vertices = new Vector3[pathCount * 2];
+
+            void SetPath(int index, Vector3 point)
+            {
+                vertices[index * 2] = point + Vector3.back * halfWidth;
+                vertices[index * 2 + 1] = point + Vector3.forward * halfWidth;
+            }
+
+            SetPath(0, arcCentre + new Vector3(floorRun, -radius, 0f));
+            for (int i = 0; i <= segments; i++)
+            {
+                float angle = i * 0.5f * Mathf.PI / segments;
+                SetPath(i + 1, arcCentre +
+                    new Vector3(-Mathf.Sin(angle) * radius,
+                                -Mathf.Cos(angle) * radius, 0f));
+            }
+            SetPath(pathCount - 1, arcCentre + new Vector3(-radius, wallRun, 0f));
+
+            // Two visible triangles plus their reverse winding for every path segment.
+            var triangles = new int[(pathCount - 1) * 12];
+            int tri = 0;
+            for (int i = 0; i < pathCount - 1; i++)
+            {
+                int a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+                triangles[tri++] = a; triangles[tri++] = c; triangles[tri++] = b;
+                triangles[tri++] = b; triangles[tri++] = c; triangles[tri++] = d;
+                triangles[tri++] = b; triangles[tri++] = c; triangles[tri++] = a;
+                triangles[tri++] = d; triangles[tri++] = c; triangles[tri++] = b;
+            }
+
+            var mesh = new Mesh { name = "SkiGlue_" + label + "_Mesh" };
+            mesh.vertices = vertices;
+            mesh.triangles = triangles;
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            _meshes.Add(mesh);
+
+            var go = new GameObject("SkiGlue_" + label);
+            go.layer = GameLayers.InteriorSkiable;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshCollider>().sharedMesh = mesh;
             _props.Add(go);
             return go;
         }
@@ -135,6 +191,9 @@ namespace Tarsiege.Tests
             foreach (GameObject prop in _props)
                 if (prop != null) Object.DestroyImmediate(prop);
             _props.Clear();
+            foreach (Mesh mesh in _meshes)
+                if (mesh != null) Object.DestroyImmediate(mesh);
+            _meshes.Clear();
             // Armor assets are real project assets — never destroyed here.
         }
 
@@ -156,6 +215,11 @@ namespace Tarsiege.Tests
             yield return null;
             Assert.IsTrue(_motor.GlueActive,
                 "glue should grab a 90° interior wall on the first tick at 30 m/s");
+            Assert.That(_motor.GlueSurfaceColliderId.Value, Is.Not.EqualTo(0U),
+                "presentation must receive the authoritative wall collider identity");
+            Assert.That(_motor.GlueSurfacePoint.x, Is.EqualTo(0.5f).Within(0.12f),
+                "presentation must receive the measured wall contact point");
+
 
             float worstGap = 0f;
             for (int frame = 0; frame < 120; frame++) // 2 s
@@ -197,6 +261,12 @@ namespace Tarsiege.Tests
 
             yield return null;
             Assert.IsTrue(_motor.GlueActive, "glue should grab the ceiling on the first tick");
+            Assert.That(_motor.GlueSurfaceColliderId.Value, Is.Not.EqualTo(0U),
+                "presentation must receive the authoritative ceiling collider identity");
+            Assert.That(_motor.GlueSurfacePoint.y,
+                Is.EqualTo(StageY - 0.5f).Within(0.12f),
+                "presentation must receive the measured ceiling contact point");
+
 
             for (int frame = 0; frame < 60; frame++) yield return null; // 1 s
 
@@ -208,10 +278,10 @@ namespace Tarsiege.Tests
             Assert.Greater(_motor.Speed, 27f, "a ceiling run must keep its momentum");
         }
 
-        // -------------------------------------------------------------- jump detach
+        // --------------------------------------------------------- input contract
 
         [UnityTest]
-        public IEnumerator Jump_Detaches_AlongNormal()
+        public IEnumerator ShiftSpace_AcceleratesWithoutDetaching()
         {
             BuildSurface("wall", new Vector3(0f, StageY, 0f),
                 new Vector3(1f, 200f, 600f), Quaternion.identity);
@@ -222,18 +292,58 @@ namespace Tarsiege.Tests
             _player.transform.position = new Vector3(restX, StageY, -200f);
             ArmGlue(new Vector3(0f, 0f, 30f));
 
-            for (int frame = 0; frame < 30; frame++) yield return null; // 0.5 s of ride
+            for (int frame = 0; frame < 15; frame++) yield return null;
             Assert.IsTrue(_motor.GlueActive, "precondition: riding the wall");
+            float before = _motor.Speed;
 
+            _motor.spaceHeld = true;
+            for (int frame = 0; frame < 30; frame++) yield return null;
+            _motor.spaceHeld = false;
+
+            Assert.IsTrue(_motor.GlueActive,
+                "Shift + Space must remain glued — Space is the accelerator, not detach");
+            Assert.Greater(_motor.Speed, before + 4f,
+                "half a second of surface thrust must produce a clearly measurable speed gain");
+            Assert.Less(Mathf.Abs(Vector3.Dot(_motor.Velocity, normal)), 0.5f,
+                "surface thrust must stay tangent to the wall rather than becoming a jet");
+
+            // A short Space release also emits SpaceTapped through PlayerInputRelay.
+            // That event must be harmless while Shift still owns the latch.
             _motor.TryJump();
-            Assert.IsFalse(_motor.GlueActive, "a jump must peel glue immediately");
-            Assert.Greater(Vector3.Dot(_motor.Velocity, normal), _motor.jumpSpeed * 0.9f,
-                "the jump impulse must be along the SURFACE normal — off a wall you go " +
-                "sideways, not up");
+            Assert.IsTrue(_motor.GlueActive,
+                "SpaceTapped must not resurrect the old glue-jump detach");
+        }
+
+        [UnityTest]
+        public IEnumerator ReleasingShift_DetachesAndPreservesMomentum()
+        {
+            BuildSurface("wall", new Vector3(0f, StageY, 0f),
+                new Vector3(1f, 200f, 600f), Quaternion.identity);
+
+            var normal = new Vector3(1f, 0f, 0f);
+            BuildPlayer(new Vector3(0f, StageY, -200f));
+            float restX = 0.5f + RestingGap(normal);
+            _player.transform.position = new Vector3(restX, StageY, -200f);
+            ArmGlue(new Vector3(0f, 0f, 30f));
+
+            for (int frame = 0; frame < 30; frame++) yield return null;
+            Assert.IsTrue(_motor.GlueActive, "precondition: riding the wall");
+            Vector3 before = _motor.Velocity;
+
+            _motor.skiHeld = false;
+            _motor.Tick(1f / 120f);
+
+            Assert.IsFalse(_motor.GlueActive,
+                "releasing Shift must peel glue on the next simulation tick");
+            Assert.AreEqual(before.z, _motor.Velocity.z, 0.35f,
+                "detach must preserve the earned travel momentum");
+            Assert.Less(Mathf.Abs(Vector3.Dot(_motor.Velocity, normal)), 0.35f,
+                "releasing Shift must not inject a surface-normal jump impulse");
 
             // Kill the away-velocity and stay in reach of the wall: the lockout, not
             // distance, is what has to refuse the re-grab.
             _motor.SetVelocity(new Vector3(0f, 0f, 30f));
+            _motor.skiHeld = true;
             for (int frame = 0; frame < 9; frame++) // 0.15 s, inside the 0.3 s lockout
             {
                 yield return null;
@@ -281,37 +391,14 @@ namespace Tarsiege.Tests
         [UnityTest]
         public IEnumerator FloorToWall_QuarterTransition()
         {
-            // Coarse fillet: eight flat panels approximating a quarter arc of radius 10,
-            // which is the geometry the base generator is actually allowed to emit (the
-            // upright-capsule limit puts the floor at ~7 m). Floor at y = StageY for
-            // x ∈ [0, 60]; the arc curves up through x ∈ [-10, 0]; a vertical wall
-            // continues above it so the ride does not simply run out of surface.
-            const float radius = 10f;
-            const int panels = 8;
+            // Continuous radius-10 fillet, floor at y = StageY for x ∈ [0, 60],
+            // curving up through x ∈ [-10, 0] into a continuing vertical wall. One
+            // double-wound MeshCollider matches the route geometry the base forge emits.
+            // Measured boundary for the upright capsule: 10 m wedges deterministically,
+            // 11 m passes. Twelve is the authored minimum with one metre of safety.
+            const float radius = 12f;
             var centre = new Vector3(0f, StageY + radius, 0f);
-
-            BuildSurface("floor", new Vector3(30f, StageY - 0.25f, 0f),
-                new Vector3(60f, 0.5f, 60f), Quaternion.identity);
-            for (int i = 0; i < panels; i++)
-            {
-                float degrees = (i + 0.5f) * 90f / panels;
-                float rad = degrees * Mathf.Deg2Rad;
-                var outward = new Vector3(-Mathf.Sin(rad), -Mathf.Cos(rad), 0f);
-                // Chord of ONE panel's arc span: 2·R·sin(Δθ/2), Δθ = 90°/panels. The
-                // half-angle matters — using the full Δθ makes every panel twice as long
-                // as its slot, so each one overshoots its neighbours, buries its leading
-                // end under the floor slab and leaves the trailing end sitting below the
-                // true arc. The upper envelope of that pile is a faceted staircase rather
-                // than a fillet, which is the wrong thing to test a surface-follower on.
-                float halfSpan = 0.5f * (90f / panels) * Mathf.Deg2Rad;
-                float chord = 2f * radius * Mathf.Sin(halfSpan);
-                BuildSurface("fillet" + i,
-                    centre + outward * (radius + 0.25f),
-                    new Vector3(chord * 1.15f, 0.5f, 60f),
-                    Quaternion.AngleAxis(-degrees, Vector3.forward));
-            }
-            BuildSurface("wall", new Vector3(-radius - 0.25f, StageY + radius + 20f, 0f),
-                new Vector3(0.5f, 40f, 60f), Quaternion.identity);
+            BuildQuarterPipe("quarter", centre, radius, 30f, 60f, 40f, 32);
 
             BuildPlayer(new Vector3(30f, StageY + 0.05f, 0f));
             ArmGlue(new Vector3(-30f, 0f, 0f));
@@ -325,6 +412,8 @@ namespace Tarsiege.Tests
             float perFrameCap = _motor.glueNormalTurnRate / 60f + 1f;
             float worstDelta = 0f;
             float bestWallAlignment = 0f;
+            Vector3 bestAlignmentPosition = Vector3.zero;
+            int peelFrame = -1;
             Vector3 previous = _motor.GlueVisualUp;
             bool previousGlued = _motor.GlueActive;
 
@@ -332,7 +421,7 @@ namespace Tarsiege.Tests
             // the quarter arc another ~0.56 s, so 1.7 s left no margin at all for a
             // measurement whose whole point is what the frame reaches by the END. The
             // wall continues above the arc, so extra frames can only add evidence.
-            for (int frame = 0; frame < 132; frame++)
+            for (int frame = 0; frame < 240; frame++)
             {
                 yield return null;
                 Vector3 up = _motor.GlueVisualUp;
@@ -340,8 +429,13 @@ namespace Tarsiege.Tests
                 {
                     if (previousGlued)
                         worstDelta = Mathf.Max(worstDelta, Vector3.Angle(previous, up));
-                    bestWallAlignment = Mathf.Max(bestWallAlignment, up.x);
+                    if (up.x > bestWallAlignment)
+                    {
+                        bestWallAlignment = up.x;
+                        bestAlignmentPosition = _player.transform.position;
+                    }
                 }
+                else if (previousGlued && peelFrame < 0) peelFrame = frame;
                 previous = up;
                 previousGlued = _motor.GlueActive;
             }
@@ -350,9 +444,13 @@ namespace Tarsiege.Tests
                 "the glue frame must rotate continuously through the fillet — the " +
                 "glueNormalTurnRate cap is what stops one bad normal snapping the player " +
                 "through 180° (worst " + worstDelta.ToString("F1") + "°)");
-            Assert.Greater(bestWallAlignment, 0.7f,
+            Assert.Greater(bestWallAlignment, 0.9f,
                 "riding a quarter-pipe must actually carry the player onto the wall " +
-                "(best surface-normal x reached " + bestWallAlignment.ToString("F2") + ")");
+                "(best surface-normal x reached " + bestWallAlignment.ToString("F2") +
+                " at " + bestAlignmentPosition.ToString("F2") +
+                ", peel frame " + peelFrame +
+                ", final " + _player.transform.position.ToString("F2") +
+                ", velocity " + _motor.Velocity.ToString("F2") + ")");
         }
 
         // -------------------------------------------------- the off-flag bit identity

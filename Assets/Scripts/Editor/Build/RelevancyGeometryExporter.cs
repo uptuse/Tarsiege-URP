@@ -40,7 +40,7 @@ namespace Tarsiege.EditorBuild
             }
         }
 
-        [MenuItem("Tarsiege/Multiplayer/Export Relevancy Geometry")]
+        [MenuItem("Let Gravity Wait/Multiplayer/Export Relevancy Geometry")]
         public static void ExportInEditor() => Run();
 
         internal static void Run()

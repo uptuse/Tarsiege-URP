@@ -80,7 +80,7 @@ namespace Tarsiege.EditorBuild
                     new[] { icon }, IconKind.Any);
 
             PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Standalone,
-                "com.uptuse.tarsiege");
+                "com.uptuse.letgravitywait");
             PlayerSettings.SplashScreen.show = false;
 
             AssetDatabase.SaveAssets();

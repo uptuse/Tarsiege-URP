@@ -26,10 +26,10 @@ namespace Tarsiege.EditorBuild
         static bool DevelopmentRequested =>
             !string.IsNullOrEmpty(System.Environment.GetEnvironmentVariable("TARSIEGE_DEV_BUILD"))
             || System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-development") >= 0;
-        const string DefaultMacClientPath = "Builds/Mac/Tarsiege.app";
-        const string DefaultWindowsClientPath = "Builds/Windows64/Tarsiege.exe";
-        const string DefaultLinuxClientPath = "Builds/Linux64Client/TarsiegeClient";
-        const string DefaultLinuxServerPath = "Builds/Linux64/TarsiegeServer";
+        const string DefaultMacClientPath = "Builds/Mac/Let Gravity Wait.app";
+        const string DefaultWindowsClientPath = "Builds/Windows64/LetGravityWait.exe";
+        const string DefaultLinuxClientPath = "Builds/Linux64Client/LetGravityWaitClient";
+        const string DefaultLinuxServerPath = "Builds/Linux64/LetGravityWaitServer";
 
         const string LinuxServerReportPath = "Builds/Logs/linux-server-buildreport.tsv";
         const string LinuxClientReportPath = "Builds/Logs/linux-client-buildreport.tsv";
@@ -61,7 +61,7 @@ namespace Tarsiege.EditorBuild
             DefaultLinuxServerPath,
             "dedicated server");
 
-        [MenuItem("Tarsiege/Build/Linux Dedicated Server (MCP)")]
+        [MenuItem("Let Gravity Wait/Build/Linux Dedicated Server (MCP)")]
         public static void BuildLinuxServerFromEditor()
         {
             // The MCP command transport has a shorter timeout than a clean player build.
@@ -75,7 +75,7 @@ namespace Tarsiege.EditorBuild
                 exitEditor: false);
         }
 
-        [MenuItem("Tarsiege/Build/Linux Client (MCP)")]
+        [MenuItem("Let Gravity Wait/Build/Linux Client (MCP)")]
         public static void BuildLinuxClientFromEditor()
         {
             EditorApplication.delayCall += () => Build(
@@ -86,7 +86,7 @@ namespace Tarsiege.EditorBuild
                 exitEditor: false);
         }
 
-        [MenuItem("Tarsiege/Build/Windows Client (MCP)")]
+        [MenuItem("Let Gravity Wait/Build/Windows Client (MCP)")]
         public static void BuildWindowsClientFromEditor()
         {
             EditorApplication.delayCall += () => Build(

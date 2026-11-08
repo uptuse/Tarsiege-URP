@@ -93,7 +93,7 @@ namespace Tarsiege.EditorBuild
         // its Run) — every entry point inherits that, so nothing is chained here.
         public static void ForgePrefabs() => Guard(PrefabForge.Run);
 
-        [MenuItem("Tarsiege/Pipeline/Forge Prefabs")]
+        [MenuItem("Let Gravity Wait/Pipeline/Forge Prefabs")]
         public static void ForgePrefabsInEditor()
         {
             PrefabForge.Run();
@@ -112,8 +112,14 @@ namespace Tarsiege.EditorBuild
         /// <summary>Horizon backdrop bands. Emits MESHES; ForgeScene places them.</summary>
         public static void ForgeMountainRing() => Guard(MountainRingForge.Run);
 
+        /// <summary>Heightmap collar seating the Citadel Gate into the wall (zero runtime cost).</summary>
+        public static void ForgeCitadelCarve() => Guard(CitadelCarveForge.Run);
+
         public static void ForgeAesthetics() => Guard(AestheticForge.Run);
         public static void ForgeScene() => Guard(SceneForge.Run);
+
+        /// <summary>Furnace Nine: targeted rebuild of the compact close-quarters arena.</summary>
+        public static void ForgeCloseQuartersArena() => Guard(CloseQuartersArenaForge.Run);
 
         /// <summary>
         /// Manifest closure step 2: stamps permanent stable ids onto the scene's
@@ -142,7 +148,7 @@ namespace Tarsiege.EditorBuild
         /// </summary>
         public static void PatchSpawnPoints() => Guard(SceneForge.PatchSpawnPoints);
 
-        [MenuItem("Tarsiege/Pipeline/Patch Spawn Points")]
+        [MenuItem("Let Gravity Wait/Pipeline/Patch Spawn Points")]
         static void PatchSpawnPointsInEditor() => SceneForge.PatchSpawnPoints();
         // Needs a GPU: run WITHOUT -nographics. Runs after ForgeScene in the regen chain.
         public static void BakeApv() => Guard(ApvForge.Run);

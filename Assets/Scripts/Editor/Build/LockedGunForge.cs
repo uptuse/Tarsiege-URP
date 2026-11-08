@@ -184,7 +184,7 @@ namespace Tarsiege.EditorBuild
                 rigPosition=new Vector3(.20f,-.39f,.24f) },
         };
 
-        [MenuItem("Tarsiege/Weapons/Forge Locked Guns")]
+        [MenuItem("Let Gravity Wait/Weapons/Forge Locked Guns")]
         internal static void RunFromMenu()
         {
             Run();

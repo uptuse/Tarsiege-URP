@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 105726b991b21404bb03be466cc7a5df, type: 3}
   m_Name: Elf
   m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.BeamWeaponDef
-  displayName: ELF Projector
+  displayName: Drain Beam
   weaponId: Elf
   reticleId: beam
   fireInterval: 0.1
@@ -24,6 +24,8 @@ MonoBehaviour:
   inheritFactor: 0
   muzzleFlashPrefab: {fileID: 0}
   fireSound: {fileID: 8300000, guid: 78ad1b302c015482ba2b75492f5ca531, type: 3}
+  fireSoundVariants:
+  - {fileID: 8300000, guid: 78ad1b302c015482ba2b75492f5ca531, type: 3}
   mode: 1
   range: 18
   energyDrainPerSecond: 3

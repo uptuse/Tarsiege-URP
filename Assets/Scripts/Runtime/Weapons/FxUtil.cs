@@ -33,6 +33,10 @@ namespace Tarsiege
 
         public static GameObject Spawn(string fxName, Vector3 pos, Quaternion rot, float life)
         {
+            // Outside play mode ReturnAfter's coroutine never advances, so a spawn
+            // would strand a live FX clone in the open scene until the next save
+            // bakes it in. Edit-mode callers (capture harnesses) get nothing.
+            if (!Application.isPlaying) return null;
             if (string.IsNullOrEmpty(fxName)) return null;
             life = Mathf.Max(life, MinimumLifetime(fxName));
 
@@ -74,6 +78,8 @@ namespace Tarsiege
                 case "FX_Explosion_S": return 2.8f;
                 case "FX_Explosion_M": return 3.2f;
                 case "FX_Explosion_L": return 3.8f;
+                case "FX_Explosion_Grenade": return 5.4f;
+                case "FX_Explosion_Mortar": return 6.2f;
                 case "FX_GroundPound": return 2f;
                 case "FX_SonicBoom": return 1f;
                 default: return 0f;
@@ -93,6 +99,12 @@ namespace Tarsiege
                     break;
                 case "FX_Explosion_L":
                     scale = ExplosionVfxController.Scale.Large;
+                    break;
+                case "FX_Explosion_Grenade":
+                    scale = ExplosionVfxController.Scale.Medium;
+                    break;
+                case "FX_Explosion_Mortar":
+                    scale = ExplosionVfxController.Scale.Mortar;
                     break;
                 default:
                     return;

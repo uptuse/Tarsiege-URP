@@ -18,10 +18,10 @@ namespace Tarsiege
     {
         public static MatchDirector Instance { get; private set; }
 
-        [Tooltip("Begin the match as soon as the local player first spawns.")]
+        [Tooltip("Begin the match as soon as the local Rider first spawns.")]
         public bool autoStart = true;
 
-        [Tooltip("XP for bringing an enemy flag home.")]
+        [Tooltip("XP for bringing an enemy Key home and securing a Claim.")]
         public int captureXp = 300;
 
         [Tooltip("XP for winning the match.")]
@@ -284,7 +284,7 @@ public bool TryAbort(
 
             BaseAlarmSystem.Instance?.SetLatched(true);
             GameEvents.RaiseFlagStateChanged(flag.team, FlagCarryState.Carried);
-            GameEvents.Notify(flag.team + " flag taken");
+            GameEvents.Notify(TeamUtil.DisplayName(taker.team) + " has the Key");
             return true;
         }
 
@@ -300,7 +300,7 @@ public bool TryAbort(
 
             BaseAlarmSystem.Instance?.SetLatched(false);
             GameEvents.RaiseFlagStateChanged(flag.team, FlagCarryState.Dropped);
-            GameEvents.Notify(flag.team + " flag dropped");
+            GameEvents.Notify("Key loose");
         }
 
         /// <summary>
@@ -317,7 +317,7 @@ public bool TryAbort(
             _core.NotifyFlagState(flag.team, FlagCarryState.AtStand);
 
             GameEvents.RaiseFlagStateChanged(flag.team, FlagCarryState.AtStand);
-            GameEvents.Notify(flag.team + " flag returned");
+            GameEvents.Notify("Key reset to the " + TeamUtil.DisplayName(flag.team) + " Relay");
             return true;
         }
 
@@ -339,11 +339,11 @@ public bool TryAbort(
             ApplyEscalation();
 
             GameEvents.RaiseFlagStateChanged(flag.team, FlagCarryState.AtStand);
-            GameEvents.Notify(scorer + " captured the " + flag.team + " flag");
+            GameEvents.Notify(TeamUtil.DisplayName(scorer) + " Claim secured");
             // HasLocalHuman first: with nothing bound, ViewTeam falls back to Alpha, so an
             // unattended bot match would award every Alpha capture to the human profile.
             if (HasLocalHuman && scorer == ViewTeam)
-                ProgressionHooks.Award(captureXp, "Flag captured");
+                ProgressionHooks.Award(captureXp, "Claim secured");
 
             if (_core.State == MatchState.Ended) OnMatchEnded();
             return true;
@@ -355,7 +355,7 @@ public bool TryAbort(
         {
             if (!MatchAuthority.IsAuthority) return;
             _core.NotifyPower(team, powered);
-            // F0029 note: the "force field DOWN — flag vulnerable" beat lives in
+            // F0029 note: the "power down — take the Key" beat lives in
             // HudScreen.OnPowerChanged (presentation), not here — §C9 keeps new
             // GameEvents traffic out of simulation-classified files.
         }
@@ -377,7 +377,8 @@ public bool TryAbort(
             string name = victim.displayName ?? "";
             if (name.IndexOf("Generator", System.StringComparison.OrdinalIgnoreCase) >= 0)
                 _core.NotifyGeneratorDestroyed(info.sourceTeam);
-            else if (name.IndexOf("Turret", System.StringComparison.OrdinalIgnoreCase) >= 0)
+            else if (name.IndexOf("Turret", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     name.IndexOf("Sentry", System.StringComparison.OrdinalIgnoreCase) >= 0)
                 _core.NotifyTurretDestroyed(info.sourceTeam);
         }
 

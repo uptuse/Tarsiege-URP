@@ -131,7 +131,7 @@ namespace Tarsiege.Tests
         FlagLockStatus MakeMarker(Team team)
         {
             _marker = new GameObject("Flag Marker");
-            _marker.AddComponent<Waypoint>().label = team + " Flag";
+            _marker.AddComponent<Waypoint>().label = TeamUtil.DisplayName(team) + " Key";
             var status = _marker.AddComponent<FlagLockStatus>();
             status.team = team;
             return status;
@@ -244,16 +244,16 @@ namespace Tarsiege.Tests
             yield return null;
 
             Assert.IsTrue(status.IsLocked, "Beta flag is shielded while Beta has power");
-            StringAssert.Contains("LOCKED", waypoint.label,
-                "a shielded flag must say so on its marker");
+            StringAssert.Contains("SEALED", waypoint.label,
+                "a sealed Key must say so on its marker");
 
             core.NotifyPower(Team.Beta, false);
             yield return null;
 
             Assert.IsFalse(status.IsLocked, "the lock must lift with the generators");
-            StringAssert.DoesNotContain("LOCKED", waypoint.label,
-                "an unlocked flag must stop advertising a lock");
-            Assert.AreEqual("Beta Flag", waypoint.label,
+            StringAssert.DoesNotContain("SEALED", waypoint.label,
+                "an available Key must stop advertising the seal");
+            Assert.AreEqual("Forge Key", waypoint.label,
                 "the label must return to its original text, not keep a suffix");
         }
 

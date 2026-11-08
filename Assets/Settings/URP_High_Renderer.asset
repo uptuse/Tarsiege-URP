@@ -34,6 +34,23 @@ MonoBehaviour:
   contactShadowShader: {fileID: 4800000, guid: 0e7f11aef024041799275ec82279f5b4, type: 3}
   enableHeightFog: 1
   enableContactShadows: 1
+--- !u!114 &-5123719016657517065
+MonoBehaviour:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 130f45dab5bcc4b0c97bcf96649bc03a, type: 3}
+  m_Name: TarsiegeAtmosphere
+  m_EditorClassIdentifier: Tarsiege.Presentation::Tarsiege.TarsiegeAtmosphereFeature
+  m_Active: 1
+  heightFogShader: {fileID: 4800000, guid: 84eb515ef5428492a9d13a02d00aed8a, type: 3}
+  contactShadowShader: {fileID: 4800000, guid: 0e7f11aef024041799275ec82279f5b4, type: 3}
+  enableHeightFog: 1
+  enableContactShadows: 1
 --- !u!114 &-4396250525727871493
 MonoBehaviour:
   m_ObjectHideFlags: 1
@@ -265,10 +282,11 @@ MonoBehaviour:
     probeSamplingDebugTexture: {fileID: 0}
     probeVolumeBlendStatesCS: {fileID: 0}
   m_RendererFeatures:
-  - {fileID: -42759803559833682}
-  - {fileID: 470672981850837568}
-  - {fileID: 8449132938639057725}
-  - {fileID: -458562148325454177}
+  - {fileID: 1911402514812667190}
+  - {fileID: 8588517631747886484}
+  - {fileID: 1883909151494824512}
+  - {fileID: 4999990773418574496}
+  - {fileID: 5178862426619347103}
   m_RendererFeatureMap: 
   xrSystemData: {fileID: 0}
   postProcessData: {fileID: 11400000, guid: 41439944d30ece34e96484bdb6645b55, type: 2}
@@ -332,6 +350,90 @@ MonoBehaviour:
   contactShadowShader: {fileID: 4800000, guid: 0e7f11aef024041799275ec82279f5b4, type: 3}
   enableHeightFog: 1
   enableContactShadows: 1
+--- !u!114 &1211893344275647856
+MonoBehaviour:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f62c9c65cf3354c93be831c8bc075510, type: 3}
+  m_Name: ScreenSpaceAmbientOcclusion
+  m_EditorClassIdentifier: Unity.RenderPipelines.Universal.Runtime::UnityEngine.Rendering.Universal.ScreenSpaceAmbientOcclusion
+  m_Active: 1
+  m_Settings:
+    AOMethod: 0
+    Downsample: 0
+    AfterOpaque: 0
+    Source: 1
+    NormalSamples: 2
+    Intensity: 1
+    DirectLightingStrength: 0.25
+    Radius: 0.3
+    Samples: 0
+    BlurQuality: 0
+    Falloff: 100
+    SampleCount: -1
+--- !u!114 &1228003748390680931
+MonoBehaviour:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f1108faa2290e4cd98b06d7156810335, type: 3}
+  m_Name: TarsiegeHostileHighlight
+  m_EditorClassIdentifier: Tarsiege.Presentation::Tarsiege.TarsiegeHostileHighlightFeature
+  m_Active: 1
+  shader: {fileID: 4800000, guid: f8d93dc19f0da4e528a121a2a2612eb2, type: 3}
+  rimColor: {r: 2.4, g: 0.32, b: 0.18, a: 1}
+  rimPower: 2.4
+  rimIntensity: 1.6
+  fill: 0.12
+  farStart: 60
+  farEnd: 320
+  farGain: 2.6
+  pulse: 0.3
+  pulseHz: 1.4
+--- !u!114 &1883909151494824512
+MonoBehaviour:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 778bd862885d44e61898160b7ed8236f, type: 3}
+  m_Name: TarsiegeNightVision
+  m_EditorClassIdentifier: Tarsiege.Presentation::Tarsiege.TarsiegeNightVisionFeature
+  m_Active: 1
+  shader: {fileID: 4800000, guid: 6cfe0604faeb74d3ebb2194e4483a038, type: 3}
+--- !u!114 &1911402514812667190
+MonoBehaviour:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a1614fc811f8f184697d9bee70ab9fe5, type: 3}
+  m_Name: DecalRendererFeature
+  m_EditorClassIdentifier: Unity.RenderPipelines.Universal.Runtime::UnityEngine.Rendering.Universal.DecalRendererFeature
+  m_Active: 1
+  m_Settings:
+    technique: 2
+    maxDrawDistance: 250
+    decalLayers: 0
+    dBufferSettings:
+      surfaceData: 2
+    screenSpaceSettings:
+      normalBlend: 0
 --- !u!114 &2858833192809206225
 MonoBehaviour:
   m_ObjectHideFlags: 1
@@ -461,6 +563,55 @@ MonoBehaviour:
   m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.TarsiegeNightVisionFeature
   m_Active: 1
   shader: {fileID: 4800000, guid: 6cfe0604faeb74d3ebb2194e4483a038, type: 3}
+--- !u!114 &4999990773418574496
+MonoBehaviour:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f1108faa2290e4cd98b06d7156810335, type: 3}
+  m_Name: TarsiegeHostileHighlight
+  m_EditorClassIdentifier: Tarsiege.Presentation::Tarsiege.TarsiegeHostileHighlightFeature
+  m_Active: 1
+  shader: {fileID: 4800000, guid: f8d93dc19f0da4e528a121a2a2612eb2, type: 3}
+  rimColor: {r: 3.4, g: 0.38, b: 0.16, a: 1}
+  rimPower: 1.6
+  rimIntensity: 2.8
+  fill: 0.32
+  farStart: 60
+  farEnd: 320
+  farGain: 3.6
+  pulse: 0.3
+  pulseHz: 1.4
+--- !u!114 &5178862426619347103
+MonoBehaviour:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f62c9c65cf3354c93be831c8bc075510, type: 3}
+  m_Name: ScreenSpaceAmbientOcclusion
+  m_EditorClassIdentifier: Unity.RenderPipelines.Universal.Runtime::UnityEngine.Rendering.Universal.ScreenSpaceAmbientOcclusion
+  m_Active: 1
+  m_Settings:
+    AOMethod: 0
+    Downsample: 0
+    AfterOpaque: 0
+    Source: 1
+    NormalSamples: 2
+    Intensity: 1
+    DirectLightingStrength: 0.25
+    Radius: 0.3
+    Samples: 0
+    BlurQuality: 0
+    Falloff: 100
+    SampleCount: -1
 --- !u!114 &5411149960107921824
 MonoBehaviour:
   m_ObjectHideFlags: 1
@@ -544,6 +695,20 @@ MonoBehaviour:
   contactShadowShader: {fileID: 4800000, guid: 0e7f11aef024041799275ec82279f5b4, type: 3}
   enableHeightFog: 1
   enableContactShadows: 1
+--- !u!114 &5990866503873774512
+MonoBehaviour:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 778bd862885d44e61898160b7ed8236f, type: 3}
+  m_Name: TarsiegeNightVision
+  m_EditorClassIdentifier: Tarsiege.Presentation::Tarsiege.TarsiegeNightVisionFeature
+  m_Active: 1
+  shader: {fileID: 4800000, guid: 6cfe0604faeb74d3ebb2194e4483a038, type: 3}
 --- !u!114 &6442119906386326015
 MonoBehaviour:
   m_ObjectHideFlags: 1
@@ -571,6 +736,27 @@ MonoBehaviour:
     Falloff: 100
     SampleCount: -1
 --- !u!114 &6805101640636138651
+MonoBehaviour:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a1614fc811f8f184697d9bee70ab9fe5, type: 3}
+  m_Name: DecalRendererFeature
+  m_EditorClassIdentifier: Unity.RenderPipelines.Universal.Runtime::UnityEngine.Rendering.Universal.DecalRendererFeature
+  m_Active: 1
+  m_Settings:
+    technique: 2
+    maxDrawDistance: 250
+    decalLayers: 0
+    dBufferSettings:
+      surfaceData: 2
+    screenSpaceSettings:
+      normalBlend: 0
+--- !u!114 &7034939030290777527
 MonoBehaviour:
   m_ObjectHideFlags: 1
   m_CorrespondingSourceObject: {fileID: 0}
@@ -626,3 +812,20 @@ MonoBehaviour:
   m_EditorClassIdentifier: Tarsiege.Presentation::Tarsiege.TarsiegeNightVisionFeature
   m_Active: 1
   shader: {fileID: 4800000, guid: 6cfe0604faeb74d3ebb2194e4483a038, type: 3}
+--- !u!114 &8588517631747886484
+MonoBehaviour:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 130f45dab5bcc4b0c97bcf96649bc03a, type: 3}
+  m_Name: TarsiegeAtmosphere
+  m_EditorClassIdentifier: Tarsiege.Presentation::Tarsiege.TarsiegeAtmosphereFeature
+  m_Active: 1
+  heightFogShader: {fileID: 4800000, guid: 84eb515ef5428492a9d13a02d00aed8a, type: 3}
+  contactShadowShader: {fileID: 4800000, guid: 0e7f11aef024041799275ec82279f5b4, type: 3}
+  enableHeightFog: 1
+  enableContactShadows: 1

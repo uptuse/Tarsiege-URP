@@ -217,9 +217,9 @@ VisualElement _minimapRoot, _minimapImage, _minimapIconLayer, _minimapBezel;
         const float WpOverlapY = 16f;
         const float WpStackStepPx = 15f;
 
-        // Bottom-left: thin bars + numerals + armor tag.
-
-        PlayerStatusDialElement _playerInstrument;
+        // Mirrored edge status rails and a standalone bottom-centre speed instrument.
+        PlayerStatusRailElement _leftStatusRail, _rightStatusRail;
+        TraversalSpeedElement _speedInstrument;
 VisualElement _barsCluster, _healthFill, _energyFill;
         Label _healthValue, _energyValue, _armorTag, _nvgTag;
 
@@ -657,7 +657,7 @@ void BuildFeed()
 
             var title = Styles.Row();
             title.style.justifyContent = Justify.SpaceBetween;
-            title.Add(Styles.Label("RAID STATUS", 16, Styles.Accent, true));
+            title.Add(Styles.Label("CLAIM STATUS", 16, Styles.Accent, true));
             _sbClock = Styles.Label("", 16, Styles.Text, true);
             title.Add(_sbClock);
             _scoreboard.Add(title);
@@ -672,7 +672,7 @@ void BuildFeed()
 
             var names = Styles.Column();
             names.Add(Cell(" ", Styles.TextDim, true));
-            string[] rows = { "SCORE", "CAPTURES", "GENERATORS", "TURRETS", "DEATHS" };
+            string[] rows = { "SCORE", "CLAIMS", "GENERATORS", "SENTRIES", "DEATHS" };
             foreach (string r in rows) names.Add(Cell(r, Styles.TextDim, false));
             grid.Add(names);
 
@@ -683,7 +683,7 @@ void BuildFeed()
                 var col = Styles.Column();
                 col.style.alignItems = Align.FlexEnd;
                 col.style.minWidth = 110f;
-                var header = Cell(team == Team.Alpha ? "ALPHA" : "BETA",
+                var header = Cell(TeamUtil.DisplayName(team).ToUpperInvariant(),
                     TeamUtil.AccentColor(team), true);
                 col.Add(header);
                 for (int i = 0; i < cells.Length; i++)
@@ -761,17 +761,18 @@ void OnFlagStateChangedHud(Team flagTeam, FlagCarryState state)
             MatchDirector director = MatchDirector.Instance;
             Team view = director != null ? director.ViewTeam : Team.Alpha;
             bool ours = flagTeam == view;
-            string subject = ours ? "FRIENDLY FLAG" : "ENEMY FLAG";
             switch (state)
             {
                 case FlagCarryState.Carried:
-                    ShowAlert(subject + " TAKEN", 2f, Hud2026Layout.Amber);
+                    ShowAlert(ours ? "ENEMY RUN MOVING" : "OUR RUN MOVING",
+                        2f, Hud2026Layout.Amber);
                     break;
                 case FlagCarryState.Dropped:
-                    ShowAlert(subject + " DROPPED", 2f, Hud2026Layout.Amber);
+                    ShowAlert("KEY LOOSE", 2f, Hud2026Layout.Amber);
                     break;
                 default:
-                    ShowAlert(subject + " RETURNED", 2f, Hud2026Layout.Mint);
+                    ShowAlert(ours ? "KEY RESET TO OUR RELAY" : "KEY RESET TO ENEMY RELAY",
+                        2f, Hud2026Layout.Mint);
                     break;
             }
         }
@@ -885,16 +886,24 @@ void UpdateDamageFeedback(float now, bool hasAvatar)
 void BuildBars()
         {
             _barsCluster = new VisualElement { pickingMode = PickingMode.Ignore };
-            Styles.Absolute(_barsCluster, left: Hud2026Layout.SafeMargin,
-                top: Hud2026Layout.CornerOpticalTop);
-            _barsCluster.style.width = Hud2026Layout.CornerInstrumentSize;
-            _barsCluster.style.height = Hud2026Layout.CornerInstrumentSize;
+            Styles.AbsoluteFill(_barsCluster);
 
-            _playerInstrument = new PlayerStatusDialElement();
-            _barsCluster.Add(_playerInstrument);
+            _leftStatusRail = new PlayerStatusRailElement(false);
+            _leftStatusRail.style.position = Position.Absolute;
+            _leftStatusRail.style.left = Hud2026Layout.SideRailEdge;
+            _leftStatusRail.style.top = Length.Percent(Hud2026Layout.SideRailTopPercent);
+            _leftStatusRail.style.height = Length.Percent(Hud2026Layout.SideRailHeightPercent);
+            _barsCluster.Add(_leftStatusRail);
+
+            _rightStatusRail = new PlayerStatusRailElement(true);
+            _rightStatusRail.style.position = Position.Absolute;
+            _rightStatusRail.style.right = Hud2026Layout.SideRailEdge;
+            _rightStatusRail.style.top = Length.Percent(Hud2026Layout.SideRailTopPercent);
+            _rightStatusRail.style.height = Length.Percent(Hud2026Layout.SideRailHeightPercent);
+            _barsCluster.Add(_rightStatusRail);
             _root.Add(_barsCluster);
 
-            // Legacy fields remain null intentionally; the status dial is color-only.
+            // Legacy fields remain null intentionally; status rails are color-only.
             _healthFill = null;
             _energyFill = null;
             _healthValue = null;
@@ -935,8 +944,16 @@ void BuildBars()
 
 void BuildSpeedometer()
         {
-            // Speed now lives in the centre of the upper-left player instrument.
-            _speedPanel = _barsCluster;
+            _speedPanel = new VisualElement { pickingMode = PickingMode.Ignore };
+            Styles.Absolute(_speedPanel, bottom: 24f);
+            _speedPanel.style.left = Length.Percent(50f);
+            _speedPanel.style.translate = new Translate(Length.Percent(-50f), 0f);
+            _speedPanel.style.width = Hud2026Layout.SpeedInstrumentWidth;
+            _speedPanel.style.height = Hud2026Layout.SpeedInstrumentHeight;
+            _speedInstrument = new TraversalSpeedElement();
+            _speedPanel.Add(_speedInstrument);
+            _root.Add(_speedPanel);
+
             _skiMeter = null;
             _speedTitle = null;
             _speedLabel = null;
@@ -1186,9 +1203,12 @@ void OnObjectDestroyedRetired(RetiredEntity victim, DamageInfo info)
             if (core == null || core.State != MatchState.Active) return;
 
             bool enemy = director.ViewTeam != team;
+            string faction = TeamUtil.DisplayName(team).ToUpperInvariant();
             string msg = powered
-                ? team + " force field UP — flag secured"
-                : team + " force field DOWN — flag vulnerable";
+                ? faction + " POWER RESTORED"
+                : enemy
+                    ? faction + " POWER DOWN — TAKE THE KEY"
+                    : faction + " POWER DOWN — RELAY BLOCKED";
             AddFeedLine(msg);
             // The enemy field dropping is the "go" moment of the whole mode — give
             // it the big alert treatment, not just a feed line.
@@ -1503,14 +1523,13 @@ void UpdateBars(float now, bool hasAvatar)
             float hp = _avatar.health != null ? _avatar.health.Fraction : 0f;
             float energy = _avatar.energy != null ? _avatar.energy.Fraction : 0f;
             _lastHpFrac = hp;
-            float speed = _avatar.motor != null ? _avatar.motor.Speed : 0f;
-            float cap = _avatar.Armor != null
-                ? Mathf.Max(60f, _avatar.Armor.absoluteSpeedCap) : 120f;
-            _playerInstrument.SetState(hp, energy, speed, cap, now);
+            _leftStatusRail.SetState(hp, energy, now);
+            _rightStatusRail.SetState(hp, energy, now);
         }
 
 void UpdateSpeed(bool hasAvatar, bool inVehicle, float now)
         {
+            _speedPanel.style.display = hasAvatar ? DisplayStyle.Flex : DisplayStyle.None;
             if (!hasAvatar)
             {
                 _lastSpeedSampleTime = -999f;
@@ -1525,9 +1544,7 @@ void UpdateSpeed(bool hasAvatar, bool inVehicle, float now)
             _lastSpeed = Mathf.RoundToInt(speed);
             float cap = inVehicle ? 140f :
                 _avatar.Armor != null ? Mathf.Max(60f, _avatar.Armor.absoluteSpeedCap) : 120f;
-            float hp = _avatar.health != null ? _avatar.health.Fraction : 0f;
-            float energy = _avatar.energy != null ? _avatar.energy.Fraction : 0f;
-            _playerInstrument.SetState(hp, energy, speed, cap, now);
+            _speedInstrument.SetState(speed, cap);
 
             bool ski = !inVehicle && _avatar.motor != null && _avatar.motor.Skiing;
             float intensity = 0f;
@@ -1693,7 +1710,7 @@ void UpdateMatch()
                 if (loose == null || loose.State != FlagCarryState.Dropped) continue;
 
                 bool ours = side == view;
-                _matchLock.text = (ours ? "YOUR FLAG DOWN — RETURN IT  " : "ENEMY FLAG LOOSE  ") +
+                _matchLock.text = (ours ? "OUR KEY LOOSE — RECOVER IT  " : "KEY LOOSE — TAKE IT  ") +
                                   Mathf.CeilToInt(Mathf.Max(0f, loose.ReturnCountdown)) + "s";
                 _matchLock.style.color = ours ? Styles.Danger : Styles.Positive;
                 _matchLock.style.display = DisplayStyle.Flex;
@@ -1703,8 +1720,8 @@ void UpdateMatch()
             if (!core.CanTakeFlagOf(enemy) &&
                 core.FlagOf(enemy) == FlagCarryState.AtStand)
             {
-                _matchLock.text = "◇ " + enemy.ToString().ToUpperInvariant() +
-                                  " FLAG LOCKED";
+                _matchLock.text = "◇ KEY SEALED — CUT " +
+                                  TeamUtil.DisplayName(enemy).ToUpperInvariant() + " POWER";
                 _matchLock.style.color = Styles.Warn;
                 _matchLock.style.display = DisplayStyle.Flex;
                 return;
@@ -1739,14 +1756,14 @@ void UpdateMatch()
             {
                 _courseLabel.style.display = DisplayStyle.Flex;
                 _courseLabel.style.color = Styles.Accent;
-                _courseLabel.text = string.Format("COURSE {0:0.0}s   GATE {1}/{2}",
+                _courseLabel.text = string.Format("LINES {0:0.0}s   GATE {1}/{2}",
                     now - _courseStartedAt, _courseGate, _courseTotal);
             }
             else if (_courseFinishedTime >= 0f && now - _courseFinishedAt < 8f)
             {
                 _courseLabel.style.display = DisplayStyle.Flex;
                 _courseLabel.style.color = Styles.Warn;
-                _courseLabel.text = string.Format("COURSE FINISHED — {0:0.00}s", _courseFinishedTime);
+                _courseLabel.text = string.Format("LINES FINISHED — {0:0.00}s", _courseFinishedTime);
             }
             else
             {
@@ -1820,7 +1837,7 @@ void UpdateTeamMarkers()
                     tri.style.left = Length.Percent(vp.x * 100f);
                     tri.style.top = Length.Percent((1f - vp.y) * 100f);
                     tri.style.opacity = isFocused ? 1f :
-                        Mathf.Clamp01(marker.alpha) * 0.52f;
+                        Mathf.Clamp01(marker.alpha) * (marker.friendly ? 0.52f : 1f);
                     tri.SetState(marker.friendly, marker.flagCarrier,
                         isFocused, Mathf.RoundToInt(marker.distance));
                 }
@@ -2564,9 +2581,11 @@ void UpdateReticle(bool hasAvatar, bool inVehicle)
         static readonly Color FriendDark = new Color(0.02f, 0.18f, 0.15f, 1f);
         static readonly Color FriendShade = new Color(0.20f, 0.64f, 0.52f, 1f);
         static readonly Color FriendHighlight = Hud2026Layout.Ice;
-        static readonly Color FoeRed = Hud2026Layout.Amber;
-        static readonly Color FoeDark = new Color(0.23f, 0.13f, 0.04f, 1f);
-        static readonly Color FoeShade = new Color(0.72f, 0.42f, 0.12f, 1f);
+        // Hostile chevrons were amber at half opacity — the same accent hue as half the HUD,
+        // invisible against a warm sky in the 2026-09 playtest. Now hot red, near-opaque.
+        static readonly Color FoeRed = Hud2026Layout.Hostile;
+        static readonly Color FoeDark = new Color(0.20f, 0.04f, 0.03f, 1f);
+        static readonly Color FoeShade = new Color(0.70f, 0.16f, 0.10f, 1f);
         static readonly Color FoeHighlight = Hud2026Layout.Ice;
 
 
@@ -2579,14 +2598,14 @@ public TeamMarkerElement()
         {
             pickingMode = PickingMode.Ignore;
             style.position = Position.Absolute;
-            style.width = 28f;
-            style.height = 28f;
+            style.width = 40f;
+            style.height = 40f;
             style.translate = new Translate(Length.Percent(-50), Length.Percent(-100));
             style.display = DisplayStyle.None;
             _distanceLabel = Styles.HudText("", 13, Hud2026Layout.Ice, true);
             _distanceLabel.style.position = Position.Absolute;
             _distanceLabel.style.left = Length.Percent(50f);
-            _distanceLabel.style.top = 29f;
+            _distanceLabel.style.top = 41f;
             _distanceLabel.style.translate = new Translate(Length.Percent(-50), 0f);
             _distanceLabel.style.display = DisplayStyle.None;
             Add(_distanceLabel);

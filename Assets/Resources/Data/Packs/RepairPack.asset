@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 057170b00dd2c4c7485d690f7124b62b, type: 3}
   m_Name: RepairPack
   m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.PackDefinition
-  displayName: Repair Pack
+  displayName: Mend Rig
   packId: RepairPack
   kind: 1
   energyDrainPerSecond: 9

@@ -201,45 +201,77 @@ namespace Tarsiege.EditorBuild
         /// a second sampling scale in the shader. Both are required before "no visible pattern"
         /// is honest.
         /// </summary>
+        /// <remarks>
+        /// 2026-09-01 curation pass, judged against the fixed-EV capture sweep. The first
+        /// 21-slice cut produced brown-on-brown sludge, and the captures + measured slice
+        /// stats said exactly why:
+        ///
+        ///   · grass_medium_01 averages #050402 — near BLACK — and covered ~7% of the map
+        ///     as illegible murk. Removed from selection (it stays packed in the array).
+        ///     Grass tufts survive: the habitat gate also accepts slices 6 and 8.
+        ///   · dirt_floor averages #B58A62, ~2 stops brighter than the #514F1E base cover
+        ///     it abuts, so every soil patch read as an alien salmon blotch. Demoted to a
+        ///     bounded mid-band accent; the value-matched dirt_aerial_02 (#816243) carries
+        ///     the soil role instead.
+        ///   · The map's altitude mass sits at 0.2–0.7, so the 0.78 cliff-snow gate sat
+        ///     above the ENTIRE terrain and roles 1/3 had no altitude story at all: brown
+        ///     dirt ran to the summits. There is now ONE snowline — 0.62 (~372 m) — and
+        ///     every role turns white above it.
+        ///   · gravel_road (6 m tile) and rocky_terrain minced the worn-ground role into
+        ///     busy noise at speed. Retired; gray scree + rocks_ground read calmer.
+        ///
+        /// Band structure, bottom to top: valley greens (grass_rock + leaf litter, mud in
+        /// the damp), an olive moss-stone mid-band with restrained dirt accents, a grey
+        /// talus/lichen transition, then snow on every role. Variety now lives WITHIN each
+        /// band (value-matched families), not as cross-band colour collisions.
+        /// </remarks>
         static readonly RoleMaterial[][] RoleClusters =
         {
-            // Role 0 — base cover. Grass family low, snow high. 0.62 of 600 m is ~372 m.
+            // Role 0 — base cover. Greens low, olive stone mid, snow high.
             new[]
             {
-                new RoleMaterial(0, 1.00f, maxAlt: 0.70f),   // rocky_terrain_02 (the original)
-                new RoleMaterial(6, 0.55f, maxAlt: 0.62f),   // aerial_grass_rock
-                new RoleMaterial(7, 0.45f, maxAlt: 0.58f),   // grass_medium_01
-                new RoleMaterial(8, 0.30f, maxAlt: 0.45f),   // forrest_ground_01, low + sheltered
-                new RoleMaterial(15, 1.10f, minAlt: 0.62f),  // snow_01, clean cover up high
-                new RoleMaterial(4, 0.70f, minAlt: 0.72f),   // snow_02, trampled, higher still
+                new RoleMaterial(6, 1.00f, maxAlt: 0.58f),   // aerial_grass_rock, valley workhorse
+                new RoleMaterial(8, 0.45f, maxAlt: 0.45f),   // forrest_ground_01, low + sheltered
+                // minAlt 0.42, raised from 0.35 (2026-09-01): its 26 m tile stamped a legible
+                // stone-cluster grid across the wet valley basin, where the macro-variation
+                // camouflage is value-crushed. The 140 m aerial_grass_rock owns the floor instead.
+                new RoleMaterial(0, 0.90f, minAlt: 0.42f, maxAlt: 0.68f), // rocky_terrain_02, mid-band
+                new RoleMaterial(15, 1.40f, minAlt: 0.62f),  // snow_01, clean cover above the line
+                new RoleMaterial(4, 0.80f, minAlt: 0.70f),   // snow_02, trampled, higher still
             },
-            // Role 1 — dry mineral soil.
+            // Role 1 — dry mineral soil. Mid-value browns; the pale dirts are bounded accents.
             new[]
             {
-                new RoleMaterial(1, 1.00f),                  // dirt_floor (the original)
-                new RoleMaterial(10, 0.60f),                 // dirt_aerial_02
-                new RoleMaterial(20, 0.45f),                 // dry_ground_rocks, cracked
-                new RoleMaterial(9, 0.35f, maxAlt: 0.42f),   // brown_mud_leaves_01, low damp
+                new RoleMaterial(10, 1.00f, maxAlt: 0.62f),  // dirt_aerial_02, value-matched workhorse
+                new RoleMaterial(9, 0.45f, maxAlt: 0.38f),   // brown_mud_leaves_01, low damp accent
+                new RoleMaterial(1, 0.55f, minAlt: 0.30f, maxAlt: 0.58f), // dirt_floor, pale accent
+                new RoleMaterial(20, 0.35f, minAlt: 0.40f, maxAlt: 0.58f), // dry_ground_rocks, sparse
+                new RoleMaterial(19, 0.60f, minAlt: 0.58f, maxAlt: 0.66f), // gray_rocks, talus verge
+                new RoleMaterial(4, 1.00f, minAlt: 0.62f),   // snow_02, trampled above the line
             },
             // Role 2 — cliff face. The one place a wrong pick is obvious, so the original keeps
-            // the largest share; rock_06's yellow is what actually breaks the "same rock 36
-            // times" read, more than another grey would.
+            // the largest share; rock_06's yellow stays a LOW-band accent so the high walls
+            // read as one massif, and the summits frost like everything else.
             new[]
             {
                 new RoleMaterial(2, 1.00f),                  // rock_face_03 (the original)
-                new RoleMaterial(17, 0.55f),                 // rock_06, yellow
-                new RoleMaterial(16, 0.45f, minAlt: 0.30f),  // lichen_rock, alpine
-                new RoleMaterial(18, 0.40f, minAlt: 0.45f),  // mossy_rock, damp high
-                new RoleMaterial(5, 0.60f, minAlt: 0.78f),   // snow_field_aerial, capped peaks
+                new RoleMaterial(16, 0.40f, minAlt: 0.30f),  // lichen_rock, alpine
+                new RoleMaterial(18, 0.45f, minAlt: 0.35f, maxAlt: 0.60f), // mossy_rock, damp mid
+                new RoleMaterial(17, 0.35f, maxAlt: 0.55f),  // rock_06, yellow accent, low-mid only
+                new RoleMaterial(5, 0.90f, minAlt: 0.64f),   // snow_field_aerial, frosted high walls
             },
-            // Role 3 — worn ground: valley path, scree, base aprons.
+            // Role 3 — worn ground: valley path, scree, base aprons. Calm scree family; the
+            // fine gravels quilted at speed and are retired.
             new[]
             {
+                // gray_rocks demoted 0.60 → 0.35 (2026-09-01): retiring the fine gravels
+                // concentrated the path into it and its tile period emerged as a measured
+                // 0.54-correlation grid on the valley floor. The 90 m aerial capture owns
+                // the path; gray scree is the accent.
                 new RoleMaterial(3, 1.00f),                  // aerial_rocks_04 (the original)
-                new RoleMaterial(19, 0.65f),                 // gray_rocks, scree
-                new RoleMaterial(13, 0.50f),                 // rocks_ground_02
-                new RoleMaterial(14, 0.45f),                 // rocky_terrain
-                new RoleMaterial(12, 0.30f),                 // gravel_road
+                new RoleMaterial(19, 0.35f),                 // gray_rocks, scree accent
+                new RoleMaterial(13, 0.40f),                 // rocks_ground_02
+                new RoleMaterial(4, 0.80f, minAlt: 0.64f),   // snow_02, trampled routes up high
             },
         };
 
@@ -348,6 +380,11 @@ namespace Tarsiege.EditorBuild
             // agree. Supersedes CliffRoughForge (rock only, slope-gated) and
             // CliffRibbonForge.Sculpt (contour terraces, read as a quarry); both are
             // left in the repo and uncalled.
+            // Citadel collar BEFORE the surface pass: the splat derives from slope, so
+            // carving first paints the collar as cliff rock with no extra work. A terrain
+            // re-forge therefore re-applies the carve instead of silently eating it.
+            CitadelCarveForge.Apply(td);
+
             Debug.Log("[Forge] TerrainForge: shaping surface from layer depth maps...");
             var layerSpec = new (string slug, float tile)[LayerDefs.Length];
             for (int i = 0; i < LayerDefs.Length; i++)
@@ -376,11 +413,14 @@ namespace Tarsiege.EditorBuild
             Debug.Log("[Forge] TerrainForge: baking terrain ecology...");
             BakeEcology(td, cavity);
 
-            Debug.Log("[Forge] TerrainForge: painting grass details...");
-            PaintDetails(td, splat);
-            EditorUtility.SetDirty(td);
+            // Rock placement is deterministic and baked too. Build it before grass so the
+            // detail map can gather vegetation around rock feet without querying scene
+            // GameObjects (ForgeScene has not been built yet in the canonical chain).
+            RockScatterData rockScatter = WriteRockScatter(td);
 
-            WriteRockScatter(td);
+            Debug.Log("[Forge] TerrainForge: painting grass details...");
+            PaintDetails(td, splat, rockScatter);
+            EditorUtility.SetDirty(td);
 
             // Re-derive the terrain material from what this run just produced: the AO map
             // baked above, plus _TriplanarScale and _ParallaxAmplitude derived from
@@ -1533,10 +1573,35 @@ namespace Tarsiege.EditorBuild
             float[,] heights = td.GetHeights(0, 0, td.heightmapResolution, td.heightmapResolution);
             float[,,] splat = PaintSplats(td, heights);
             BakeEcology(td, null);
-            PaintDetails(td, splat);
+            PaintDetails(td, splat, LoadRockScatter(td));
             EditorUtility.SetDirty(td);
             AssetDatabase.SaveAssets();
             Debug.Log("[Forge] Existing terrain splats repainted with broken rock/grass transitions.");
+        }
+
+        /// <summary>
+        /// Rebuilds only the baked detail maps against the terrain and rock scatter already on
+        /// disk. This is the fast art iteration path: no height, splat, collider, material or
+        /// scene data changes, and there is still no runtime generator.
+        /// </summary>
+        internal static void RepaintGrassExisting()
+        {
+            TerrainData td = AssetDatabase.LoadAssetAtPath<TerrainData>(TerrainPath);
+            if (td == null)
+                throw new InvalidOperationException("Missing existing terrain: " + TerrainPath);
+            if (td.alphamapWidth != DRes || td.alphamapHeight != DRes)
+                throw new InvalidOperationException("Grass detail grid expects the " + DRes +
+                    "x" + DRes + " terrain alphamap; found " + td.alphamapWidth + "x" +
+                    td.alphamapHeight + ".");
+
+            _activeValleyPath = ResolveValleyPath();
+            InitNoise();
+            InitPolyline();
+            float[,,] splat = td.GetAlphamaps(0, 0, DRes, DRes);
+            PaintDetails(td, splat, LoadRockScatter(td));
+            EditorUtility.SetDirty(td);
+            AssetDatabase.SaveAssets();
+            Debug.Log("[Forge] Existing grass detail maps repainted from baked ecology rules.");
         }
 
         /// <summary>
@@ -1690,6 +1755,95 @@ namespace Tarsiege.EditorBuild
         /// </summary>
         const int MaxPerCell = 8;
 
+        // Palette slices that are legitimate soil-cover habitats for 3D grass. Role 0 can
+        // also resolve to rock or snow; keying only off the role weight made tufts grow out
+        // of whichever material happened to fill it. Keep this list beside the detail rules
+        // so adding a new grass material is an explicit vegetation decision.
+        const byte AerialGrassSlice = 6;
+        const byte MeadowGrassSlice = 7;
+        const byte ForestGroundSlice = 8;
+
+        /// <summary>
+        /// Stamps cheap world-space masks from the already-authored rock scatter. The hard
+        /// core prevents grass intersecting rock meshes; the soft annulus gathers it at the
+        /// foot where soil and moisture plausibly collect. This is editor-only work and adds
+        /// no runtime component, query or allocation.
+        /// </summary>
+        static void BuildRockGrassMasks(RockScatterData scatter, float[,] shelter,
+                                        bool[,] exclusion)
+        {
+            if (scatter?.entries == null) return;
+            const float cell = Size / DRes;
+
+            foreach (RockScatterEntry entry in scatter.entries)
+            {
+                // Wall scans are vertical decoration; Terrain detail meshes remain upright on
+                // the heightfield. Shelves/talus may receive a foot ring, ordinary rocks always do.
+                if (entry.kind == CliffRibbonForge.KindRibbon &&
+                    entry.role == CliffRibbonForge.RoleWall)
+                    continue;
+
+                float authoredRadius = entry.kind == CliffRibbonForge.KindRibbon
+                    ? Mathf.Max(1f, entry.uniformScale)
+                    : Mathf.Max(0.8f, entry.scale);
+                float core = 1.5f + authoredRadius * 1.15f;
+                float outer = core + 5f + authoredRadius * 1.8f;
+                int minX = Mathf.Max(0, Mathf.FloorToInt((entry.x - outer) / cell));
+                int maxX = Mathf.Min(DRes - 1, Mathf.FloorToInt((entry.x + outer) / cell));
+                int minY = Mathf.Max(0, Mathf.FloorToInt((entry.z - outer) / cell));
+                int maxY = Mathf.Min(DRes - 1, Mathf.FloorToInt((entry.z + outer) / cell));
+
+                for (int y = minY; y <= maxY; y++)
+                {
+                    float wz = (y + 0.5f) * cell;
+                    for (int x = minX; x <= maxX; x++)
+                    {
+                        float wx = (x + 0.5f) * cell;
+                        float d = Vector2.Distance(new Vector2(wx, wz),
+                                                   new Vector2(entry.x, entry.z));
+                        if (d <= core)
+                        {
+                            exclusion[y, x] = true;
+                            continue;
+                        }
+                        if (d >= outer) continue;
+                        float ring = 1f - Smooth(core, outer, d);
+                        shelter[y, x] = Mathf.Max(shelter[y, x], ring);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Grass does not belong on a vertical face, but narrow shelves, the foot and the lip
+        /// of a cliff are high-value silhouette locations. Detect those places from nearby
+        /// steep terrain while requiring the receiving cell itself to stay plantable.
+        /// </summary>
+        static float CliffShelfInfluence(float[,] slopes, int x, int y)
+        {
+            float local = slopes[y, x];
+            if (local > 34f) return 0f;
+
+            float nearby = 0f;
+            // 12 m and 24 m on the 4 m detail grid. Avoid a params/array allocation here:
+            // this method runs once for every one of the map's million detail cells.
+            for (int pass = 0; pass < 2; pass++)
+            {
+                int r = pass == 0 ? 3 : 6;
+                int x0 = Mathf.Max(0, x - r), x1 = Mathf.Min(DRes - 1, x + r);
+                int y0 = Mathf.Max(0, y - r), y1 = Mathf.Min(DRes - 1, y + r);
+                nearby = Mathf.Max(nearby, slopes[y, x0]);
+                nearby = Mathf.Max(nearby, slopes[y, x1]);
+                nearby = Mathf.Max(nearby, slopes[y0, x]);
+                nearby = Mathf.Max(nearby, slopes[y1, x]);
+                nearby = Mathf.Max(nearby, slopes[y0, x0]);
+                nearby = Mathf.Max(nearby, slopes[y0, x1]);
+                nearby = Mathf.Max(nearby, slopes[y1, x0]);
+                nearby = Mathf.Max(nearby, slopes[y1, x1]);
+            }
+            return Smooth(36f, 52f, nearby) * (1f - Smooth(24f, 34f, local));
+        }
+
         /// <summary>
         /// Paints the geometry grass layers.
         ///
@@ -1705,8 +1859,29 @@ namespace Tarsiege.EditorBuild
         /// belt, and a sparse oversized ring carries a silhouette past the point where
         /// the dense layers stop resolving.
         /// </summary>
-        static void PaintDetails(TerrainData td, float[,,] splat)
+        static bool GeometryGrassEnabled => false;
+
+        static void PaintDetails(TerrainData td, float[,,] splat, RockScatterData rockScatter)
         {
+            // Geometry grass is intentionally disabled. Keep this in the canonical terrain
+            // forge so a later full rebuild cannot silently restore the detail carpet.
+            // Painted terrain materials remain; only the three instanced tuft layers go away.
+            if (!GeometryGrassEnabled)
+            {
+                int existingLayerCount = td.detailPrototypes != null
+                    ? td.detailPrototypes.Length : 0;
+                if (existingLayerCount > 0 && td.detailWidth > 0 && td.detailHeight > 0)
+                {
+                    var empty = new int[td.detailHeight, td.detailWidth];
+                    for (int layer = 0; layer < existingLayerCount; layer++)
+                        td.SetDetailLayer(0, 0, layer, empty);
+                }
+                td.detailPrototypes = Array.Empty<DetailPrototype>();
+                Debug.Log("[Forge] Geometry grass disabled: cleared all terrain detail layers and prototypes.");
+                Forge.Ok(TerrainPath + " (no geometry grass)");
+                return;
+            }
+
             const string dir = "Assets/Prefabs/Detail/";
             var dryPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(dir + "DryTuft.prefab");
             var greenPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(dir + "GrassTuft.prefab");
@@ -1761,8 +1936,21 @@ namespace Tarsiege.EditorBuild
             var greenMap = new int[DRes, DRes];
             var farMap = new int[DRes, DRes];
 
+            // Precompute editor-only habitat inputs once. The runtime receives only the three
+            // integer detail maps; it never evaluates slopes, rocks, routes or altitude.
+            var slopes = new float[DRes, DRes];
+            var rockShelter = new float[DRes, DRes];
+            var rockExclusion = new bool[DRes, DRes];
+            for (int y = 0; y < DRes; y++)
+            {
+                float v = (y + 0.5f) / DRes;
+                for (int x = 0; x < DRes; x++)
+                    slopes[y, x] = td.GetSteepness((x + 0.5f) / DRes, v);
+            }
+            BuildRockGrassMasks(rockScatter, rockShelter, rockExclusion);
+
             long totalDry = 0, totalGreen = 0, totalFar = 0;
-            int cellsWithGrass = 0;
+            int cellsWithGrass = 0, compatibleCells = 0, featureCells = 0;
 
             for (int dy = 0; dy < DRes; dy++)
             {
@@ -1776,14 +1964,47 @@ namespace Tarsiege.EditorBuild
                     float baseCover = splat[dy, dx, 0];
                     float rock = splat[dy, dx, 2];
                     float scree = splat[dy, dx, 3];
-                    float slope = td.GetSteepness(nx, nz);
+                    float slope = slopes[dy, dx];
 
-                    // Vegetation only where the splat already says vegetation. This is
-                    // what keeps grass and ground agreeing instead of grass floating over
-                    // a painted cliff.
-                    float cover = Smooth(0.30f, 0.62f, baseCover);
-                    cover *= 1f - Smooth(30f, 42f, slope);     // off the cliff faces
+                    if (rockExclusion[dy, dx]) continue;
+
+                    float altitude = Mathf.Clamp01(td.GetInterpolatedHeight(nx, nz) /
+                                                   Mathf.Max(1f, td.size.y));
+                    byte baseSlice = SelectRoleSlice(0, x, z, altitude);
+                    float materialHabitat = baseSlice == MeadowGrassSlice ? 1f
+                        : baseSlice == AerialGrassSlice ? 0.78f
+                        : baseSlice == ForestGroundSlice ? 0.62f : 0f;
+
+                    float cliffShelf = CliffShelfInfluence(slopes, dx, dy);
+                    float feature = Mathf.Max(rockShelter[dy, dx], cliffShelf);
+                    // A little dry pioneer grass may gather at a rock/cliff foot even when the
+                    // base-cover slice is mossy stone. Snow and non-base roles never receive it.
+                    float pioneer = baseSlice == 0 ? feature * 0.48f : 0f;
+                    float habitat = Mathf.Clamp01(Mathf.Max(materialHabitat, pioneer));
+                    habitat *= 1f - Smooth(0.54f, 0.64f, altitude);
+                    if (habitat <= 0f) continue;
+                    compatibleCells++;
+                    if (feature > 0.15f) featureCells++;
+
+                    float dValley = DistToValley(x, z, out _);
+                    // Preserve a readable, fast ski groove. Grass starts at the route's edge
+                    // and eases in rather than popping from a ruler-straight exclusion line.
+                    float routeClear = Smooth(14f, 36f, dValley);
+                    float dSite = Mathf.Min(Vector2.Distance(new Vector2(x, z), SiteA),
+                                    Mathf.Min(Vector2.Distance(new Vector2(x, z), SiteB),
+                                              Vector2.Distance(new Vector2(x, z),
+                                                               BaseComplexForge.SiteC)));
+                    float siteClear = Smooth(125f, 205f, dSite);
+
+                    // Role weight, chosen material, altitude and authored exclusions all agree
+                    // before a single tuft is emitted. Dense islands remain dense; the savings
+                    // come from making most cells exactly empty rather than thinning everything
+                    // into an even rash.
+                    float cover = Smooth(0.34f, 0.66f, baseCover);
+                    cover *= 1f - Smooth(27f, 36f, slope);     // off the cliff faces
                     cover *= 1f - Smooth(0.30f, 0.55f, rock + scree);
+                    cover *= habitat * routeClear * siteClear;
+                    cover *= Mathf.Lerp(0.82f, 1.18f, feature);
                     if (cover <= 0f) continue;
 
                     // Two scales, and ONLY the small one is allowed to reach zero. That
@@ -1793,7 +2014,7 @@ namespace Tarsiege.EditorBuild
                     // distance. Measured when it did: the primary_route viewpoint had
                     // ZERO instances within 40 m and the first grass 100 m out, which
                     // reads as "occasional grass in the distance", not as a meadow. The
-                    // macro term therefore only modulates 0.45-1.0 — it still says where
+                    // macro term therefore only modulates 0.35-1.0 — it still says where
                     // the grass is richer, it just cannot empty a whole hillside.
                     //
                     // The ramp widths are MEASURED, not guessed. A first pass with wide
@@ -1807,8 +2028,12 @@ namespace Tarsiege.EditorBuild
                     // rash; local variance is the meadow.
                     float macro = Fbm(x + 311f, z - 173f, 190f, _offsDetail);
                     float clump = Fbm(x, z, 26f, _offsDetail);
-                    float field = Mathf.Lerp(0.45f, 1f, Smooth(0.42f, 0.58f, macro))
-                                * Smooth(0.40f, 0.56f, clump);
+                    float field = Mathf.Lerp(0.35f, 1f, Smooth(0.43f, 0.59f, macro))
+                                * Smooth(0.45f, 0.58f, clump);
+                    // Feature rings should read as intentional pockets, but still break up at
+                    // tuft scale so every rock does not acquire a perfect procedural halo.
+                    field = Mathf.Max(field,
+                        feature * 0.72f * Smooth(0.42f, 0.57f, clump));
                     if (field <= 0f) continue;
 
                     // OVER-DISPERSED, and this is what stops the grass reading as a lattice.
@@ -1852,8 +2077,10 @@ namespace Tarsiege.EditorBuild
                     // tufts on bare mineral aprons that the splat had already called dry.
                     // Grass should match the ground it stands in, not just its map region.
                     float drySoil = splat[dy, dx, 1];
-                    float moist = 1f - Smooth(180f, 760f, DistToValley(x, z, out _));
-                    float greenShare = (0.12f + 0.58f * moist) * (1f - Smooth(0.25f, 0.65f, drySoil));
+                    float moist = 1f - Smooth(180f, 760f, dValley);
+                    float greenShare = (0.10f + 0.58f * moist)
+                                     * (1f - Smooth(0.25f, 0.65f, drySoil))
+                                     * (1f - Smooth(0.38f, 0.56f, altitude));
                     int nGreen = StochasticRound(n * Mathf.Clamp01(greenShare),
                                                  Hash01(dx, dy, 43));
                     int nDry = n - nGreen;
@@ -1890,9 +2117,11 @@ namespace Tarsiege.EditorBuild
             double cells = (double)DRes * DRes;
             Debug.Log(string.Format(
                 "[Forge] Grass detail: {0:N0} dry + {1:N0} green + {2:N0} far instances over " +
-                "{3:N0} cells ({4:P1} of the map carries grass, {5:P1} bare).",
+                "{3:N0} cells ({4:P1} of the map carries grass, {5:P1} bare); " +
+                "{6:N0} material/height-compatible cells, {7:N0} feature-adjacent.",
                 totalDry, totalGreen, totalFar, cellsWithGrass,
-                cellsWithGrass / cells, 1.0 - cellsWithGrass / cells));
+                cellsWithGrass / cells, 1.0 - cellsWithGrass / cells,
+                compatibleCells, featureCells));
             Forge.Ok(TerrainPath + " (3 detail layers, " +
                      (totalDry + totalGreen + totalFar).ToString("N0") + " instances)");
         }
@@ -1950,11 +2179,39 @@ namespace Tarsiege.EditorBuild
         }
 
         /// <summary>
+        /// RepaintExisting must follow the rocks actually placed by the saved scene rather than
+        /// silently inventing a second scatter. A full ForgeTerrain run always regenerates and
+        /// passes the new data directly; this is only the targeted repaint path.
+        /// </summary>
+        static RockScatterData LoadRockScatter(TerrainData td)
+        {
+            string absolute = Forge.ToAbsolute(ScatterPath);
+            if (File.Exists(absolute))
+            {
+                try
+                {
+                    RockScatterData data = JsonUtility.FromJson<RockScatterData>(
+                        File.ReadAllText(absolute));
+                    if (data?.entries != null && data.schemaVersion >= 3)
+                        return data;
+                }
+                catch (Exception e)
+                {
+                    Debug.LogWarning("[Forge] Could not read existing rock scatter for grass: " +
+                                     e.Message);
+                }
+            }
+
+            Debug.LogWarning("[Forge] Rock scatter missing/stale; rebuilding it before grass.");
+            return WriteRockScatter(td);
+        }
+
+        /// <summary>
         /// Clustered rock scatter: Poisson-ish hillside clusters + scree bands,
         /// lone mid-field rocks and rare large sentinels. Scales are mesh-radius
         /// multipliers (rock meshes are ~1 m radius): 0.4-3 typical, ~5 sentinels.
         /// </summary>
-        static void WriteRockScatter(TerrainData td)
+        static RockScatterData WriteRockScatter(TerrainData td)
         {
             // Keep this method independently callable for fast coverage-only rebuilds.
             // A domain reload resets the authored route/noise caches even when the
@@ -2065,6 +2322,7 @@ namespace Tarsiege.EditorBuild
             Forge.Ok(ScatterPath + " (" + data.entries.Count + " placements: " + ribbons +
                      " cliff ribbon, " + clustersDone + " clusters, " + lone + " lone, " +
                      sentinels + " sentinels)");
+            return data;
         }
 
 

@@ -79,12 +79,13 @@ namespace Tarsiege
                 return;
             }
 
-            if (!SpawnAllocator.TryAllocate(playerTeam, Time.time, out SpawnPlacement placement))
+            if (!SpawnPoints.TryPick(playerTeam, out Vector3 spawnPosition,
+                                     out Quaternion spawnRotation))
                 Debug.LogWarning($"[RespawnManager] No {playerTeam} spawn points in the scene — "
                                  + "spawning at the fallback position. Run "
                                  + "Pipeline.ForgeScene (or Pipeline.PatchSpawnPoints) to author them.");
 
-            var go = Instantiate(prefab, placement.Position, placement.Rotation);
+            var go = Instantiate(prefab, spawnPosition, spawnRotation);
             _avatar = go.GetComponent<PlayerAvatar>();
             if (_avatar != null)
             {
@@ -126,7 +127,7 @@ namespace Tarsiege
                     TeamRoster.LocalHumanParticipantId, ParticipantKind.Human,
                     playerTeam, _avatar);
                 _avatar.ApplyLoadout(LoadoutStore.Load());
-                if (_avatar.motor != null) _avatar.motor.Teleport(placement.Position, Vector3.zero);
+                if (_avatar.motor != null) _avatar.motor.Teleport(spawnPosition, Vector3.zero);
                 if (_avatar.health != null) _avatar.health.Died += OnPlayerDied;
                 if (_avatar.relay != null) _avatar.relay.RespawnRequested += OnRespawnRequested;
                 LocalPlayerContext.Set(_avatar);
@@ -164,12 +165,16 @@ namespace Tarsiege
         {
             if (dead != null)
             {
-                // Corpse mode: freeze + hide, keep the object for the death-camera beat.
+                // Corpse mode: freeze simulation/collision, but keep a coherent 3P body
+                // for DeathCam. The old blanket renderer disable produced the exact
+                // "third person with no body" failure after a lethal ground impact.
+                // The view-mode seam hides the 1P rig, shows the 3P body immediately,
+                // and leaves the player's session preference untouched for respawn.
+                dead.PrepareForDeathCamera();
                 if (dead.weapons != null) dead.weapons.SetFireHeld(false);
                 if (dead.motor != null) dead.motor.enabled = false;
                 var controller = dead.GetComponent<CharacterController>();
                 if (controller != null) controller.enabled = false;
-                foreach (var r in dead.GetComponentsInChildren<Renderer>()) r.enabled = false;
                 foreach (var c in dead.GetComponentsInChildren<Collider>()) c.enabled = false;
             }
 

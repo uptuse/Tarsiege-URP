@@ -86,7 +86,7 @@ namespace Tarsiege.EditorBuild
         /// deleted. Two entry points that disagree is the precise failure CreditsForge
         /// exists to prevent, so they do not get to disagree.
         /// </summary>
-        [MenuItem("Tarsiege/Weapons/Triage Imported Weapons")]
+        [MenuItem("Let Gravity Wait/Weapons/Triage Imported Weapons")]
         internal static void RunFromMenu()
         {
             Run();

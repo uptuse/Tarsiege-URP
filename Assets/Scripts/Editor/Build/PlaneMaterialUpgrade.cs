@@ -19,7 +19,7 @@ namespace Tarsiege.EditorBuild
         const string MaskPath = TextureDir + "plane_macro_mask.png";
         const string MicroNormalPath = "Assets/Textures/Detail/T_MicroSurface_Normal.png";
 
-        [MenuItem("Tarsiege/Pipeline/Upgrade Plane Materials")]
+        [MenuItem("Let Gravity Wait/Pipeline/Upgrade Plane Materials")]
         public static void Run()
         {
             if (!File.Exists(Forge.ToAbsolute(AlbedoPath)))

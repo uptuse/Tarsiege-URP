@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace Tarsiege
 {
-    [CreateAssetMenu(menuName = "Tarsiege/Presentation/Art Direction Profile")]
+    [CreateAssetMenu(menuName = "Let Gravity Wait/Presentation/Art Direction Profile")]
     public sealed class ArtDirectionProfile : ScriptableObject
     {
         // THESE DEFAULTS ARE THE SHIPPED ATMOSPHERE, not placeholders.
@@ -43,14 +43,28 @@ namespace Tarsiege
         [Min(0f)] public float armorAccentEmissive = DefaultArmorAccentEmissive;
 
         [Header("Character armor palette (sRGB)")]
-        public Color alphaArmorPrimary = new(0.129f, 0.310f, 0.471f);   // #214F78
-        public Color alphaArmorSecondary = new(0.659f, 0.702f, 0.714f); // #A8B3B6
-        public Color alphaArmorMarking = new(0.784f, 0.843f, 0.847f);   // #C8D7D8
-        public Color alphaArmorEmissive = new(0f, 0.710f, 1f);          // #00B5FF
-        public Color betaArmorPrimary = new(0.478f, 0.157f, 0.133f);    // #7A2822
-        public Color betaArmorSecondary = new(0.200f, 0.125f, 0.169f);  // #33202B
-        public Color betaArmorMarking = new(0.725f, 0.533f, 0.388f);    // #B98863
-        public Color betaArmorEmissive = new(1f, 0.361f, 0f);           // #FF5C00
+        [Tooltip("Scheme A — Arctic vs Ember. Dominant ceramic/composite neutral, " +
+                 "kept separate from the team signal so silhouettes do not read as " +
+                 "whole-suit faction colour.")]
+        public Color alphaArmorBase = new(0.720f, 0.730f, 0.700f);      // arctic bone
+        public Color alphaArmorFrame = new(0.050f, 0.060f, 0.065f);     // graphite structure
+        public Color alphaArmorTeamPanel = new(0.100f, 0.360f, 0.270f); // stronger jade splash
+        public Color alphaArmorAccent = new(0.100f, 0.920f, 0.500f);    // vivid velocity-green trim
+        public Color betaArmorBase = new(0.160f, 0.150f, 0.140f);       // ember charcoal
+        public Color betaArmorFrame = new(0.085f, 0.060f, 0.042f);      // dark bronze structure
+        public Color betaArmorTeamPanel = new(0.480f, 0.250f, 0.080f);  // stronger burnt-orange splash
+        public Color betaArmorAccent = new(1.000f, 0.360f, 0.070f);     // hot orange trim
+
+        // Compatibility palette for older robot/jetpack paint consumers. Approved
+        // Kite, Roamer and Breaker armor use the layered roles above.
+        public Color alphaArmorPrimary = new(0.140f, 0.290f, 0.245f);   // muted deep jade
+        public Color alphaArmorSecondary = new(0.455f, 0.592f, 0.518f); // oxidized-jade ceramic
+        public Color alphaArmorMarking = new(0.570f, 0.660f, 0.470f);   // pale lichen service marking
+        public Color alphaArmorEmissive = new(0.145f, 0.851f, 0.510f);  // #25D982 velocity green
+        public Color betaArmorPrimary = new(0.380f, 0.230f, 0.140f);    // warm burnt umber
+        public Color betaArmorSecondary = new(0.800f, 0.570f, 0.360f);  // fired-bronze ceramic
+        public Color betaArmorMarking = new(0.900f, 0.580f, 0.280f);    // ochre datum marking
+        public Color betaArmorEmissive = new(1f, 0.420f, 0.173f);       // #FF6B2C signal orange
         public Color neutralArmorPrimary = new(0.690f, 0.690f, 0.690f);
         public Color neutralArmorSecondary = new(0.420f, 0.440f, 0.450f);
         [Tooltip("How much of the team colour reaches the LARGE jetpack armour faces, versus " +
@@ -60,9 +74,14 @@ namespace Tarsiege
                  "7x3 pixel smudge, so the large faces are the ONLY channel with enough area " +
                  "to carry identity. Raise for readability, lower for the original art intent.")]
         [Range(0f, 1f)] public float teamPaintCoverage = 0.60f;
-        [Range(0f, 1f)] public float fieldMaintainedWear = 0.32f;
-        [Range(0f, 1f)] public float fieldMaintainedDirt = 0.26f;
-        [Range(0f, 1f)] public float armorPaintRoughness = 0.58f;
+        [Tooltip("Gale ceramic shows clean field repair, edge wear, and route-earned use.")]
+        [Range(0f, 1f)] public float fieldMaintainedWear = 0.36f;
+        [Range(0f, 1f)] public float fieldMaintainedDirt = 0.24f;
+        [Range(0f, 1f)] public float armorPaintRoughness = 0.62f;
+        [Tooltip("Forge composite is calibrated and cleaner, with wear held to seams.")]
+        [Range(0f, 1f)] public float forgeCalibratedWear = 0.16f;
+        [Range(0f, 1f)] public float forgeCalibratedDirt = 0.10f;
+        [Range(0f, 1f)] public float forgePaintRoughness = 0.48f;
 
         [Header("Physical material ranges")]
         public Vector2 paintedArmorMetallic = new(0f, 0.15f);
@@ -107,6 +126,34 @@ namespace Tarsiege
             _ => neutralArmorPrimary,
         };
 
+        public Color ArmorBase(Team team) => team switch
+        {
+            Team.Alpha => alphaArmorBase,
+            Team.Beta => betaArmorBase,
+            _ => neutralArmorPrimary,
+        };
+
+        public Color ArmorFrame(Team team) => team switch
+        {
+            Team.Alpha => alphaArmorFrame,
+            Team.Beta => betaArmorFrame,
+            _ => neutralArmorSecondary,
+        };
+
+        public Color ArmorTeamPanel(Team team) => team switch
+        {
+            Team.Alpha => alphaArmorTeamPanel,
+            Team.Beta => betaArmorTeamPanel,
+            _ => neutralArmorSecondary,
+        };
+
+        public Color ArmorAccent(Team team) => team switch
+        {
+            Team.Alpha => alphaArmorAccent,
+            Team.Beta => betaArmorAccent,
+            _ => Color.white,
+        };
+
         public Color ArmorSecondary(Team team) => team switch
         {
             Team.Alpha => alphaArmorSecondary,
@@ -127,5 +174,14 @@ namespace Tarsiege
             Team.Beta => betaArmorMarking,
             _ => new Color(0.72f, 0.74f, 0.74f),
         };
+
+        public float ArmorWear(Team team) => team == Team.Beta
+            ? forgeCalibratedWear : fieldMaintainedWear;
+
+        public float ArmorDirt(Team team) => team == Team.Beta
+            ? forgeCalibratedDirt : fieldMaintainedDirt;
+
+        public float ArmorPaintRoughness(Team team) => team == Team.Beta
+            ? forgePaintRoughness : armorPaintRoughness;
     }
 }

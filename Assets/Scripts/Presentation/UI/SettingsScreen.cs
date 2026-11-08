@@ -245,15 +245,15 @@ namespace Tarsiege
                 v => v.ToString("0") + " deg/s");
             AddToggle("Invert look Y", _edit.invertY,
                 v => { _edit.invertY = v; Commit(); });
-            AddToggle("Toggle ski (instead of hold)", _edit.skiToggle,
+            AddToggle("Toggle Drift (instead of hold)", _edit.skiToggle,
                 v => { _edit.skiToggle = v; Commit(); });
-            AddToggle("Guided intro on first raid", _edit.guidedIntro,
+            AddToggle("First Flight guidance on first play", _edit.guidedIntro,
                 v => { _edit.guidedIntro = v; Commit(); });
             AddToggle("Third-person camera by default", _edit.thirdPersonDefault,
                 v => { _edit.thirdPersonDefault = v; Commit(); });
 
             Section("THIRD PERSON");
-            AddToggle("Free look — hold Z (Tribes 2)", _edit.tpFreeLook,
+            AddToggle("Free look — hold Z", _edit.tpFreeLook,
                 v => { _edit.tpFreeLook = v; Commit(); });
             AddToggle("Orbit camera — Shift+Z", _edit.tpOrbitCamera,
                 v => { _edit.tpOrbitCamera = v; Commit(); });
@@ -431,7 +431,7 @@ namespace Tarsiege
             row.style.alignItems = Align.Center;
             row.style.marginBottom = 6f;
 
-            var name = Styles.Label("Armor tint", 12, Styles.Text);
+            var name = Styles.Label("Frame tint", 12, Styles.Text);
             name.style.width = 260f;
             row.Add(name);
 
@@ -469,8 +469,16 @@ namespace Tarsiege
             FindAnyObjectByType<VisualQualityController>()?.Apply(
                 (VisualQualityTier)data.visualQuality);
 
-            if (_cameraDirector == null)
-                _cameraDirector = FindAnyObjectByType<CameraDirector>();
+            // The LOCAL player's director, never FindAnyObjectByType: every player
+            // rig carries a CameraDirector (bots lose theirs in SanitizeOfflineBot,
+            // remote proxies keep a disabled one), so in a session "any" is as likely
+            // a proxy's as ours and the FOV slider would drive a camera nobody looks
+            // through. Same rule the relay binding below already follows. Re-resolved
+            // per apply because the rig is rebuilt on every respawn.
+            var localAvatar = LocalPlayerContext.Avatar;
+            _cameraDirector = localAvatar != null
+                ? localAvatar.GetComponentInChildren<CameraDirector>(true)
+                : null;
             if (_cameraDirector != null)
             {
                 _cameraDirector.baseFov = data.fov;

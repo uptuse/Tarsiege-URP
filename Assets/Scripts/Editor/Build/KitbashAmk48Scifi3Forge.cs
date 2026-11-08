@@ -18,7 +18,7 @@ namespace Tarsiege.EditorBuild
         // WorldScale matches GunGauntletForge 1.45
         const float WorldScale = 1.45f;
 
-        [MenuItem("Tarsiege/Forge Kitbash AMK48+Scifi3")]
+        [MenuItem("Let Gravity Wait/Forge Kitbash AMK48+Scifi3")]
         public static void RunFromMenu() { Run(); AssetDatabase.SaveAssets(); }
 
         internal static void Run()

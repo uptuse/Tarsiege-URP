@@ -56,7 +56,9 @@ namespace Tarsiege.Tests
             AssertTier(controller, "Heavy", 2, 2, 4, 2);
             Assert.IsNotNull(FindDeep(controller.JetpackRoot, "JetPivot_Heavy_L"));
             Assert.IsNotNull(FindDeep(controller.JetpackRoot, "HeavyInnerRail"));
-            Assert.That(controller.MaxRibbonDistance, Is.EqualTo(90f).Within(0.001f));
+            Assert.That(controller.MaxRibbonDistance, Is.EqualTo(180f).Within(0.001f));
+            Assert.IsNotNull(controller.WakeProfile,
+                "Forged Player must own the canonical Wake presentation profile.");
             Assert.GreaterOrEqual(controller.SmokeLifetime, 3f);
         }
 
@@ -101,13 +103,21 @@ namespace Tarsiege.Tests
         public void EachTierStaysInsideItsSilhouetteTriangleBudget()
         {
             var controller = _player.GetComponent<JetpackVisualController>();
-            AssertTriangleBudget(controller, "Light", 5000, 12000, 8);
-            AssertTriangleBudget(controller, "Medium", 10000, 12000, 8);
-            AssertTriangleBudget(controller, "Heavy", 3000, 15000, 4);
+            // Count the active LOD0 silhouette plus the dynamically scaled actuator
+            // rods. LODGroup stores all three meshes in the prefab, but Unity renders
+            // only one; summing all three produced a fictitious frame cost and drove
+            // the failed exporter to decimate the approved near silhouette.
+            // 2026-08-24 formed-nozzle pass added the lip/bell/petal engines and
+            // emissive throats; 2026-08-26 hardware pass added knurled socket
+            // collars, key bolts, and the utility conduit (three-tone submesh
+            // split costs no triangles). Measured 10956/11116/6260 at LOD0.
+            AssertTriangleBudget(controller, "Light", 10300, 11700, 8);
+            AssertTriangleBudget(controller, "Medium", 10500, 11900, 8);
+            AssertTriangleBudget(controller, "Heavy", 5800, 6900, 4);
         }
 
         [Test]
-        public void TierArmorUsesMidnightNavyPbrSkinWithCompleteUrpMaps()
+        public void TierArmorUsesTheVisibleArmorFamilyProjectedPbrSurfaceStack()
         {
             var controller = _player.GetComponent<JetpackVisualController>();
             foreach (string tier in new[] { "Light", "Medium", "Heavy" })
@@ -124,24 +134,28 @@ namespace Tarsiege.Tests
                         break;
                     }
                 Assert.IsNotNull(material, "Missing active " + materialName + ".");
-                Assert.AreEqual("Universal Render Pipeline/Lit",
-                    material.shader.name);
+                Assert.AreEqual("Tarsiege/WeaponFamily", material.shader.name,
+                    "Production hardware must use the same projected PBR family as the visible armor kit.");
+                Assert.IsTrue(material.enableInstancing);
                 AssertMap(material, "_BaseMap");
-                AssertMap(material, "_BumpMap");
-                AssertMap(material, "_MetallicGlossMap");
-                AssertMap(material, "_OcclusionMap");
-                Color baseColor = material.GetColor("_BaseColor");
-                Assert.Less(Mathf.Max(baseColor.r,
-                    Mathf.Max(baseColor.g, baseColor.b)), .12f,
-                    tier + " armor must remain a dark military coating.");
-                Assert.Greater(baseColor.b, baseColor.g,
-                    tier + " armor must preserve the approved midnight-navy bias.");
-                Assert.Greater(baseColor.g, baseColor.r,
-                    tier + " armor must not drift toward purple or warm black.");
+                AssertMap(material, "_NormalMap");
+                AssertMap(material, "_MaskMap");
             }
         }
 
         [Test]
+        public void IntegratedMountsAreThinClassSpecificFormedBackplates()
+        {
+            var controller = _player.GetComponent<JetpackVisualController>();
+            AssertMountBounds(controller, "Light",
+                new Vector2(.28f, .34f), .275f, .035f);
+            AssertMountBounds(controller, "Medium",
+                new Vector2(.35f, .41f), .320f, .045f);
+            AssertMountBounds(controller, "Heavy",
+                new Vector2(.48f, .55f), .380f, .060f);
+        }
+
+[Test]
         public void ArmorSwapPreservesReviewedFitAndRebindsCompleteRig()
         {
             var controller = _player.GetComponent<JetpackVisualController>();
@@ -160,16 +174,118 @@ namespace Tarsiege.Tests
                 controller.JetpackRoot.position);
             float heavyScale = controller.JetpackRoot.lossyScale.x;
 
-            Assert.Less(lightPosition.y, mediumPosition.y);
-            Assert.Less(mediumPosition.y, heavyPosition.y);
-            Assert.That(lightScale, Is.GreaterThan(mediumScale));
-            Assert.Greater(heavyScale, mediumScale);
-            Assert.That(controller.ArmorDepth, Is.EqualTo(0.322f).Within(0.0001f));
-            Assert.That(controller.ArmorScale, Is.EqualTo(1.452f).Within(0.0001f));
-            Assert.That(controller.ArmorVerticalOffset, Is.EqualTo(0.25f).Within(0.0001f));
+            // 1.442 base + the 3P-prominence vertical offsets (0.25/0.27/0.30):
+            // pods must crest the shoulder line from the chase cam. See the fit
+            // comments in JetpackVisualController.
+            Assert.That(lightPosition.y, Is.EqualTo(1.562f).Within(0.002f));
+            Assert.That(mediumPosition.y, Is.EqualTo(1.582f).Within(0.002f));
+            Assert.That(heavyPosition.y, Is.EqualTo(1.612f).Within(0.002f));
+            // The pack's WORLD scale is the contract: the mechanism is held at
+            // its 3P-prominence size while the 0.01 FBX armature scale is
+            // cancelled.
+            Assert.That(lightScale, Is.EqualTo(1.75f).Within(0.02f));
+            Assert.That(mediumScale, Is.EqualTo(1.75f).Within(0.02f));
+            Assert.That(heavyScale, Is.EqualTo(1.65f).Within(0.02f));
+            // Same-tier re-apply (respawn, re-picking the same armor) must not
+            // compound the scale correction.
+            ApplyTier(controller, "Heavy");
+            Assert.That(controller.JetpackRoot.lossyScale.x,
+                Is.EqualTo(1.65f).Within(0.02f));
+            Assert.That(controller.ArmorDepth, Is.EqualTo(0.440f).Within(0.0001f));
+            Assert.That(controller.ArmorScale, Is.EqualTo(1.65f).Within(0.0001f));
+            Assert.That(controller.ArmorVerticalOffset, Is.EqualTo(0.170f).Within(0.0001f));
             Assert.That(controller.SkiUpperLift, Is.EqualTo(0.13f).Within(0.0001f));
             AssertActiveRig(controller.JetpackRoot, "Heavy");
         }
+
+[Test]
+        public void EveryVisibleStreamIsMountedAtItsPhysicalNozzle()
+        {
+            var controller = _player.GetComponent<JetpackVisualController>();
+            string[] tiers = { "Light", "Medium", "Heavy" };
+            int[] expectedMainStreams = { 4, 4, 2 };
+
+            for (int tierIndex = 0; tierIndex < tiers.Length; tierIndex++)
+            {
+                ApplyTier(controller, tiers[tierIndex]);
+                RibbonTrail[] all = controller.JetpackRoot
+                    .GetComponentsInChildren<RibbonTrail>(false);
+                var main = new System.Collections.Generic.List<RibbonTrail>();
+                foreach (RibbonTrail stream in all)
+                    if (stream != null && !stream.VortexMode) main.Add(stream);
+
+                Assert.AreEqual(expectedMainStreams[tierIndex], main.Count,
+                    tiers[tierIndex] + " must expose one visible stream per exhaust.");
+                foreach (RibbonTrail stream in main)
+                {
+                    Assert.IsNotNull(stream.transform.parent);
+                    StringAssert.StartsWith("JetEmitter_",
+                        stream.transform.parent.name);
+                    Assert.That(stream.transform.localPosition,
+                        Is.EqualTo(Vector3.zero));
+                    Assert.That(Quaternion.Angle(
+                        stream.transform.localRotation, Quaternion.identity),
+                        Is.LessThan(0.001f));
+                    Assert.That(stream.transform.localScale,
+                        Is.EqualTo(Vector3.one));
+                }
+            }
+
+            ApplyTier(controller, "Medium");
+            RibbonTrail displaced = null;
+            foreach (RibbonTrail stream in controller.JetpackRoot
+                         .GetComponentsInChildren<RibbonTrail>(false))
+                if (!stream.VortexMode)
+                {
+                    displaced = stream;
+                    break;
+                }
+            Assert.IsNotNull(displaced);
+            displaced.transform.SetParent(controller.JetpackRoot, true);
+            ApplyTier(controller, "Medium");
+            StringAssert.StartsWith("JetEmitter_", displaced.transform.parent.name);
+            Assert.That(displaced.transform.localPosition, Is.EqualTo(Vector3.zero));
+        }
+
+[Test]
+        public void FiringHardwareShowsEveryNozzleStreamBeforeWakeSpeed()
+        {
+            var controller = _player.GetComponent<JetpackVisualController>();
+            ApplyTier(controller, "Medium");
+
+            var motionField = typeof(JetpackVisualController).GetField(
+                "motionState",
+                System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic);
+            var emissionMethod = typeof(JetpackVisualController).GetMethod(
+                "SetEmission",
+                System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic);
+            Assert.IsNotNull(motionField);
+            Assert.IsNotNull(emissionMethod);
+            object originalMotion = motionField.GetValue(controller);
+
+            try
+            {
+                // With no motion snapshot, speed is zero. Hardware thrust must still
+                // make all four physical exhaust streams visible immediately.
+                motionField.SetValue(controller, null);
+                emissionMethod.Invoke(controller, new object[] { true, true });
+
+                int visible = 0;
+                foreach (RibbonTrail stream in controller.JetpackRoot
+                             .GetComponentsInChildren<RibbonTrail>(false))
+                    if (!stream.VortexMode && stream.Emitting) visible++;
+                Assert.AreEqual(4, visible,
+                    "Low-speed thrust must be visible at every Medium exhaust port.");
+            }
+            finally
+            {
+                motionField.SetValue(controller, originalMotion);
+            }
+        }
+
+
 
         [Test]
         public void TierPosturesAreMirroredCompactAndRoleComplete()
@@ -215,7 +331,7 @@ namespace Tarsiege.Tests
         }
 
         [Test]
-        public void ClanPaintWritesBothUrpAndArmorShaderProperties()
+        public void ClanPaintMatchesApprovedArmorAndKeepsCompatibilityChannels()
         {
             var controller = _player.GetComponent<JetpackVisualController>();
             var avatar = _player.GetComponent<PlayerAvatar>();
@@ -229,9 +345,17 @@ namespace Tarsiege.Tests
             shell.GetPropertyBlock(block);
             Color baseColor = block.GetColor("_BaseColor");
             Color paintColor = block.GetColor("_PaintColor");
-            Assert.That(baseColor.r, Is.EqualTo(paintColor.r).Within(0.0001f));
-            Assert.That(baseColor.g, Is.EqualTo(paintColor.g).Within(0.0001f));
-            Assert.That(baseColor.b, Is.EqualTo(paintColor.b).Within(0.0001f));
+            Color secondary = block.GetColor("_SecondaryPaintColor");
+            Color marking = block.GetColor("_MarkingColor");
+            var profile = Resources.Load<ArtDirectionProfile>(
+                "Data/Presentation/ArtDirection");
+            AssertColorClose(baseColor, new Color(.40f, .075f, .020f, 1f));
+            Assert.Greater(Vector4.Distance(baseColor, paintColor), .05f,
+                "Approved armor color and legacy masked paint remain separate roles.");
+            Assert.Less(paintColor.r, 0.5f,
+                "The broad field channel should remain a restrained burnt-umber mix.");
+            AssertColorClose(secondary, profile.ArmorSecondary(Team.Beta));
+            AssertColorClose(marking, profile.ArmorMarking(Team.Beta));
         }
 
         [Test]
@@ -322,6 +446,9 @@ namespace Tarsiege.Tests
                          .GetComponentsInChildren<MeshFilter>(false))
             {
                 if (filter.sharedMesh == null) continue;
+                if (filter.name.Contains("_LOD") &&
+                    !filter.name.EndsWith("_LOD0", System.StringComparison.Ordinal))
+                    continue;
                 triangles += filter.sharedMesh.triangles.Length / 3;
                 if (filter.name.Contains("ActuatorBarrel")) barrels++;
             }
@@ -346,6 +473,40 @@ namespace Tarsiege.Tests
         {
             Texture texture = material.GetTexture(property);
             Assert.IsNotNull(texture, material.name + " lacks " + property + ".");
+        }
+
+        static void AssertMountBounds(
+            JetpackVisualController controller, string tier,
+            Vector2 widthRange, float maxHeight, float maxDepth)
+        {
+            Transform rig = FindDeep(controller.JetpackRoot, "JetRig_" + tier);
+            Assert.IsNotNull(rig, "Missing " + tier + " production rig.");
+            Transform mount = FindDeep(rig, "BaseArmor_LOD0");
+            Assert.IsNotNull(mount, "Missing " + tier + " integrated mount.");
+            MeshFilter filter = mount.GetComponent<MeshFilter>();
+            Assert.IsNotNull(filter);
+            Vector3 size = filter.sharedMesh.bounds.size;
+            Assert.That(size.x, Is.InRange(widthRange.x, widthRange.y),
+                tier + " mount width lost its class silhouette.");
+            Assert.LessOrEqual(size.y, maxHeight,
+                tier + " mount has regressed into a tall back slab.");
+            Assert.LessOrEqual(size.z, maxDepth,
+                tier + " mount has regressed into a thick back slab.");
+            Assert.AreEqual(1, filter.sharedMesh.subMeshCount,
+                tier + " formed skin should be one continuous material region.");
+
+            Transform functional = FindDeep(rig, "BaseRest_LOD0");
+            Assert.IsNotNull(functional);
+            Assert.Less(functional.localScale.z, 0.85f,
+                tier + " functional base hardware should remain fitted to the back.");
+        }
+
+        static void AssertColorClose(Color actual, Color expected)
+        {
+            Assert.That(actual.r, Is.EqualTo(expected.r).Within(0.0001f));
+            Assert.That(actual.g, Is.EqualTo(expected.g).Within(0.0001f));
+            Assert.That(actual.b, Is.EqualTo(expected.b).Within(0.0001f));
+            Assert.That(actual.a, Is.EqualTo(expected.a).Within(0.0001f));
         }
 
         static void ApplyTier(JetpackVisualController controller, string tier)

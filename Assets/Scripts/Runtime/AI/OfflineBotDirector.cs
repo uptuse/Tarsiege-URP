@@ -326,8 +326,10 @@ namespace Tarsiege
                 CountFor(Team.Beta) >= Mathf.Clamp(betaBots, 0, MaxTeamBots))
             {
                 _rosterAnnounced = true;
-                Debug.Log($"[Bots] Roster up: {CountFor(Team.Alpha)} Alpha, " +
-                          $"{CountFor(Team.Beta)} Beta ({difficulty}).");
+                Debug.Log($"[Bots] Roster up: {CountFor(Team.Alpha)} " +
+                          $"{TeamUtil.DisplayName(Team.Alpha)}, " +
+                          $"{CountFor(Team.Beta)} {TeamUtil.DisplayName(Team.Beta)} " +
+                          $"({difficulty}).");
             }
         }
 

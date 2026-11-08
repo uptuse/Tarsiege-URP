@@ -58,7 +58,7 @@ curl http://YOUR.SERVER.IP:8080/v1/health      # -> {"ok": true, "schema": 1}
 Add four flags to the dedicated server you are already running:
 
 ```
-~/tarsiege/TarsiegeServer -role=server -listen=0.0.0.0 -port=7979 \
+~/tarsiege/LetGravityWaitServer -role=server -listen=0.0.0.0 -port=7979 \
   -registryUrl=http://YOUR.SERVER.IP:8080 \
   -serverId=my-server-01 -serverName="My Server" \
   -publicAddress=YOUR.SERVER.IP -region=eu-west

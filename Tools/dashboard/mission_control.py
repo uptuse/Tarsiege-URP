@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mission_control.py — Tarsiege Mission Control, a dashboard for the game's owner.
+"""mission_control.py — Let Gravity Wait Mission Control, a dashboard for the game's owner.
 
 One local web page that answers, in plain English and with a recommendation attached
 to every single answer:
@@ -322,7 +322,7 @@ def collect_server(env):
     base = cfg.get("REGISTRY_URL", "").strip().rstrip("/")
     if not base and public:
         base = "http://%s:%s" % (public, registry_port)
-    server_name = cfg.get("SERVER_NAME", "Tarsiege").strip() or "Tarsiege"
+    server_name = cfg.get("SERVER_NAME", "Let Gravity Wait").strip() or "Let Gravity Wait"
     region = cfg.get("SERVER_REGION", "").strip() or cfg.get("REGION", "").strip()
     invite = "%s:%s" % (public, game_port) if public else None
 
@@ -771,8 +771,8 @@ def collect_readiness(env, server_tile, health_tile, status):
                    "the launch track and needs your Google Cloud account."),
     })
 
-    win = env.exists("Builds", "Windows64", "Tarsiege.exe")
-    mac = env.exists("Builds", "Mac", "Tarsiege.app")
+    win = env.exists("Builds", "Windows64", "LetGravityWait.exe")
+    mac = env.exists("Builds", "Mac", "Let Gravity Wait.app")
     checks.append({
         "label": "The game is built for your friends' computers (Windows + Mac)",
         "done": bool(win and mac),
@@ -783,10 +783,10 @@ def collect_readiness(env, server_tile, health_tile, status):
 
     # Freshness: a client older than the server build means players would be
     # turned away at the door for running the wrong version.
-    client_mtime = max([m for m in (env.mtime("Builds", "Windows64", "Tarsiege.exe"),
-                                    env.mtime("Builds", "Mac", "Tarsiege.app"))
+    client_mtime = max([m for m in (env.mtime("Builds", "Windows64", "LetGravityWait.exe"),
+                                    env.mtime("Builds", "Mac", "Let Gravity Wait.app"))
                         if m] or [0])
-    server_mtime = env.mtime("Builds", "Linux64", "TarsiegeServer") or 0
+    server_mtime = env.mtime("Builds", "Linux64", "LetGravityWaitServer") or 0
     fresh = bool(client_mtime) and (not server_mtime
                                     or client_mtime >= server_mtime - 86400)
     checks.append({
@@ -1197,7 +1197,7 @@ def serve(env, port, open_browser=True, verbose=False):
                                      "reason": str(exc)}) + "\n")
         return 2
 
-    sys.stderr.write("\n  Tarsiege Mission Control -> %s\n"
+    sys.stderr.write("\n  Let Gravity Wait Mission Control -> %s\n"
                      "  (leave this running; press Ctrl-C to stop)\n\n" % url)
     if open_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
@@ -1227,13 +1227,13 @@ def _fixture_root(tmp, name):
 def _make_healthy_fixture(tmp):
     root = _fixture_root(tmp, "healthy")
     _write(os.path.join(root, "Tools", "infra", "live.env"),
-           "PROJECT_ID=fixture-project\nSERVER_NAME=Tarsiege\n"
+           "PROJECT_ID=fixture-project\nSERVER_NAME=Let Gravity Wait\n"
            "SERVER_REGION=us-east\nPUBLIC_ADDRESS=198.51.100.10\n"
            "GAME_PORT=7979\nREGISTRY_PUBLIC_PORT=8080\n"
            "REGISTRY_URL=http://198.51.100.10:8080\n")
-    _write(os.path.join(root, "Builds", "Windows64", "Tarsiege.exe"), "x")
-    os.makedirs(os.path.join(root, "Builds", "Mac", "Tarsiege.app"), exist_ok=True)
-    _write(os.path.join(root, "Builds", "Linux64", "TarsiegeServer"), "x")
+    _write(os.path.join(root, "Builds", "Windows64", "LetGravityWait.exe"), "x")
+    os.makedirs(os.path.join(root, "Builds", "Mac", "Let Gravity Wait.app"), exist_ok=True)
+    _write(os.path.join(root, "Builds", "Linux64", "LetGravityWaitServer"), "x")
     _write(os.path.join(root, "Tools", "dashboard", "status.json"), json.dumps({
         "schema": STATUS_SCHEMA,
         "updated_at": iso(time.time()),
@@ -1339,7 +1339,7 @@ def self_test(plant_failure=False):
                 ("/health", (200, json.dumps({"ok": True,
                                               "checked_at": "2026-08-17T11:00:00Z"}), None)),
                 ("/v1/list", (200, json.dumps({"servers": [
-                    {"player_count": 3, "max_players": 64, "name": "Tarsiege"}]}), None)),
+                    {"player_count": 3, "max_players": 64, "name": "Let Gravity Wait"}]}), None)),
             ]),
             runner=_fake_runner("SAME"),
             which=lambda b: None,  # no gcloud -> cost tile must vanish
@@ -1572,7 +1572,7 @@ def _jargon_hits(tiles):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Tarsiege Mission Control — a plain-English dashboard.",
+        description="Let Gravity Wait Mission Control — a plain-English dashboard.",
         add_help=True)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--no-browser", action="store_true",

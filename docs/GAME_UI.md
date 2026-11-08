@@ -2,7 +2,7 @@
 
 ## Context
 
-Tarsiege had no front end. [`GameBootstrap.Start()`](../Assets/Scripts/Runtime/Core/GameBootstrap.cs)
+Let Gravity Wait originally had no front end. [`GameBootstrap.Start()`](../Assets/Scripts/Runtime/Core/GameBootstrap.cs)
 locked the cursor and spawned the player unconditionally, so there was no game state before
 play — no way to start or join a session from the UI, and no credits surface. Four findings
 shaped the work:
@@ -36,7 +36,7 @@ shaped the work:
 - SunGraphica art is **optional**: absent skin is a supported look, not an error.
 - The multiplayer screen is direct-connect UI over already-built code. It commits to no
   player-count target of its own; `MULTIPLAYER_PLAN.md` *Decisions taken (2026-08-01)* settles
-  that separately — Tarsiege is the game, design for 64, ship what passes.
+  that separately — Let Gravity Wait is the game, design for 64, ship what passes.
 
 **Structural constraint for the implementer:** the scene and the player prefab are
 forge-generated. Hand-editing `TarsiegeSandbox.unity` or `Player.prefab` is overwritten by
@@ -200,9 +200,9 @@ plus AI/EPS/SVG/PSD. Drop the archive or the extracted folder at
 `ThirdPartyStaging/SunGraphica/` and run `Pipeline.ForgeUiSkin`.
 
 **Only White variants are imported, and tinted at runtime to `Styles.Accent`.** The pack
-ships Green/Blue/Purple/Yellow/White and no cyan; Tarsiege's accent is `#40D9FF`. Tinting a
-neutral source matches the palette exactly, keeps one file set instead of five, and means a
-palette change reskins the whole UI without touching a texture.
+ships Green/Blue/Purple/Yellow/White. Let Gravity Wait uses neutral UI chrome while team
+identity remains Gale green or Forge orange; tinting a neutral source keeps one file set
+instead of five and lets the runtime palette reskin the UI without touching a texture.
 
 **The rule that prevents a data-loss bug:** the manifest is derived from what exists in the
 committed output folder, **never** from staging. Otherwise a developer without the archive

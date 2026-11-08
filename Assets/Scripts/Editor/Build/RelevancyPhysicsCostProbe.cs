@@ -30,7 +30,7 @@ namespace Tarsiege.EditorBuild
         const int SampleTicks = 360;
         const double P99BudgetMilliseconds = 2.0;
 
-        [MenuItem("Tarsiege/Multiplayer/Benchmark Relevancy Physics")]
+        [MenuItem("Let Gravity Wait/Multiplayer/Benchmark Relevancy Physics")]
         public static void Run()
         {
             Scene scene = SceneManager.GetActiveScene();

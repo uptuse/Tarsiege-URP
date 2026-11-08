@@ -38,6 +38,10 @@ namespace Tarsiege
         public float inheritFactor = 0f;
         public GameObject muzzleFlashPrefab;   // nullable
         public Object fireSound;               // nullable; Presentation casts to AudioClip
+        // Round-robin fire variants (base + AudioForge _v1.._v3), wired by AssetForge
+        // from fireSound's asset path. Presentation picks one per shot; fireSound stays
+        // the canonical clip for loops (beam cue) and anything that wants one file.
+        public Object[] fireSoundVariants;     // nullable; Presentation casts entries
 
         public virtual bool IsAutomatic => false;
 

@@ -320,6 +320,23 @@ namespace Tarsiege.Tests.Simulation
         /// the guard that file already carries in three places and already documents
         /// ("removal is the authority's act … C-D3-8 pins that this stays load-bearing").</description></item>
         /// </list>
+        /// <para><b>MOVED BY THE MENU-JOIN COMPOSITION FIX (2026-08-17), and exactly one COUNT
+        /// changes:</b> <c>SandboxSimulationSessionInstaller|PredictingOwner|3 → 4</c>. The bug it
+        /// repairs is the reason this pin exists in the direction it does. A build launched with no
+        /// command line — i.e. every double-clicked player — resolved <c>LaunchRole.None</c>, whose
+        /// §C11 mapping is the fail-closed <c>Server</c>, and <c>Start</c> composed once and never
+        /// again. A player who then joined from the MENU stayed composed as an authority: both
+        /// <c>PredictionController</c> and <c>BaselineApplier</c> null, so the client applied no
+        /// authoritative transform and sat at the instantiate origin while the server had it
+        /// correctly on a spawn marker. The new literal is in
+        /// <c>EnsureComposedAsPredictingOwner</c>, the idempotent re-composition the join seam
+        /// calls, and it is a GRANT — the first one this table has taken since M2 — so it is
+        /// spelled out rather than absorbed: it names <c>PredictingOwner</c>, it is reachable ONLY
+        /// from <c>NetworkSessionBridge</c>'s <c>SessionRole.Client</c> arm, and Host/Server/menu-host
+        /// paths are untouched. §C11's Predicts column is unchanged: the role that may predict is
+        /// still exactly the one it always was, and this is the process finally BEING that role
+        /// instead of merely being told to join as it. The fail-closed default stays fail-closed —
+        /// a process that never joins as a client is still composed <c>Server</c>.</para>
         static readonly string[] ExpectedAuthorityLiterals =
         {
             "Assets/Scripts/Networking/Bootstrap/ServerOverrunRuntime.cs|Server|1",
@@ -327,7 +344,7 @@ namespace Tarsiege.Tests.Simulation
             "Assets/Scripts/Networking/Simulation/OwnerCorrectionSendSystem.cs|Server|1",
             "Assets/Scripts/Networking/Simulation/PooledEntityLifecycleBackend.cs|PredictingOwner|1",
             "Assets/Scripts/Networking/Simulation/PooledEntityLifecycleBackend.cs|Server|1",
-            "Assets/Scripts/Networking/Simulation/SandboxSimulationSessionInstaller.cs|PredictingOwner|3",
+            "Assets/Scripts/Networking/Simulation/SandboxSimulationSessionInstaller.cs|PredictingOwner|4",
             "Assets/Scripts/Networking/Simulation/SandboxSimulationSessionInstaller.cs|Server|1",
             // NEW (base-defense launch milestone): TurretBrain.IsFiringAuthority — a
             // REFUSAL like OwnerCorrectionSendSystem's: bound turrets fire only where

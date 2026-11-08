@@ -271,7 +271,7 @@ namespace Tarsiege.EditorBuild
             public readonly List<Portal> portals = new List<Portal>();
         }
 
-        struct Slab { public Rect rect; public float topY, thickness; }
+        struct Slab { public Rect rect; public float topY, thickness; public bool ceiling; }
 
         struct BoxDef { public Vector3 center, size, euler; }
 
@@ -534,6 +534,17 @@ namespace Tarsiege.EditorBuild
                     topY = topY,
                     thickness = thickness,
                 });
+            // Ceiling variant: identical geometry, routed to a brighter/cooler
+            // material so overhead planes read as "sky" and the floor-wall-ceiling
+            // gradient gives depth in emissive-only interiors.
+            void SC(float x, float z, float w, float d, float topY, float thickness) =>
+                p.slabs.Add(new Slab
+                {
+                    rect = new Rect(x, z, w, d),
+                    topY = topY,
+                    thickness = thickness,
+                    ceiling = true,
+                });
 
             S(-40f, -58f, 20f, 78f, DeckY, 1.5f);        // bowl deck, west band
             S(20f, -58f, 20f, 78f, DeckY, 1.5f);         // bowl deck, east band
@@ -566,20 +577,20 @@ namespace Tarsiege.EditorBuild
             S(-24f, -58f, 48f, 14f, LevelThree, 1.2f);   // L3 ring, south band
             S(-24f, 4f, 48f, 16f, LevelThree, 1.2f);     // L3 ring, north band
 
-            S(-40f, -58f, 16f, 78f, RoofY, 1.2f);        // roof ring, west band
-            S(24f, -58f, 16f, 78f, RoofY, 1.2f);         // roof ring, east band
-            S(-24f, -58f, 48f, 14f, RoofY, 1.2f);        // roof ring, south band
-            S(-24f, 4f, 48f, 16f, RoofY, 1.2f);          // roof ring, north band (oculus between)
+            SC(-40f, -58f, 16f, 78f, RoofY, 1.2f);       // roof ring, west band (ceiling)
+            SC(24f, -58f, 16f, 78f, RoofY, 1.2f);        // roof ring, east band (ceiling)
+            SC(-24f, -58f, 48f, 14f, RoofY, 1.2f);       // roof ring, south band (ceiling)
+            SC(-24f, 4f, 48f, 16f, RoofY, 1.2f);         // roof ring, north band (ceiling, oculus between)
 
             S(40f, -40f, 60f, 60f, DeckY, 1.5f);         // helix shaft floor
             S(-100f, -40f, 60f, 60f, DeckY, 1.5f);       // quarter-pipe room floor
-            S(-100f, -40f, 60f, 60f, RoofY, 1.5f);       // quarter-pipe room ceiling
+            SC(-100f, -40f, 60f, 60f, RoofY, 1.5f);      // quarter-pipe room ceiling
             S(-100f, 20f, 32f, 80f, DeckY, 1.5f);        // roller / launch corridor floor
-            S(-100f, 20f, 32f, 80f, RoofY, 1.5f);        // roller / launch corridor ceiling
+            SC(-100f, 20f, 32f, 80f, RoofY, 1.5f);       // roller / launch corridor ceiling
             S(-68f, 20f, 112f, 80f, DeckY, 1.5f);        // gallery floor
-            S(-68f, 20f, 112f, 80f, 36f, 1.5f);          // gallery ceiling (ribbon backs onto it)
+            SC(-68f, 20f, 112f, 80f, 36f, 1.5f);         // gallery ceiling (ribbon backs onto it)
             S(44f, 20f, 56f, 80f, DeckY, 1.5f);          // exit-tube shaft floor
-            S(44f, 20f, 56f, 80f, RoofY, 1.5f);          // exit-tube shaft ceiling
+            SC(44f, 20f, 56f, 80f, RoofY, 1.5f);         // exit-tube shaft ceiling
 
             // ---- plinth. Four boxes, NOT one: a solid slab under the bowl would trap
             // anyone who dropped into the pan inside its collider.
@@ -1787,6 +1798,7 @@ namespace Tarsiege.EditorBuild
             var hull = new MeshBuilder(MeshUvMode.WorldAligned);
             var interior = new MeshBuilder();
             var floor = new MeshBuilder();
+            var ceiling = new MeshBuilder();
             var trim = new MeshBuilder();
             var glow = new MeshBuilder();
             var colliders = new List<BoxDef>();
@@ -1806,7 +1818,7 @@ namespace Tarsiege.EditorBuild
             foreach (WallRun w in plan.walls)
                 EmitWall(w, Of(w.bucket), interior, trim, colliders);
             foreach (Slab s in plan.slabs)
-                EmitSlab(s, floor, colliders);
+                EmitSlab(s, s.ceiling ? ceiling : floor, colliders);
             foreach (ChamferDef d in plan.chamfered)
             {
                 Of(d.bucket).ChamferBox(
@@ -1823,7 +1835,7 @@ namespace Tarsiege.EditorBuild
             foreach (BoxDef g in plan.glowStrips)
                 glow.Box(Matrix4x4.TRS(g.center, Quaternion.Euler(g.euler), Vector3.one), g.size);
 
-            // ---- persist the five bucket meshes. The hull is the only one built with
+            // ---- persist the six bucket meshes. The hull is the only one built with
             // a smoothing angle: its rounded exterior masses are emitted as quad strips
             // (for the WorldAligned triplanar UVs M_ComplexHull's normal map needs), and
             // without a normal weld a 5 m fillet reads as five flat facets. 50 degrees
@@ -1832,6 +1844,7 @@ namespace Tarsiege.EditorBuild
             Mesh hullMesh = Save(hull, plan.name + "_hull", smoothingAngleDeg: 50f);
             Mesh interiorMesh = Save(interior, plan.name + "_interior");
             Mesh floorMesh = Save(floor, plan.name + "_floor");
+            Mesh ceilingMesh = Save(ceiling, plan.name + "_ceiling");
             Mesh trimMesh = Save(trim, plan.name + "_trim");
             Mesh glowMesh = Save(glow, plan.name + "_glow");
 
@@ -1841,6 +1854,7 @@ namespace Tarsiege.EditorBuild
             RenderChild(root, "Mesh_Hull", hullMesh, "M_ComplexHull", "M_BaseHullAlpha");
             RenderChild(root, "Mesh_Interior", interiorMesh, "M_ComplexInterior", "M_Interior_Alpha");
             RenderChild(root, "Mesh_Floor", floorMesh, "M_ComplexFloor", "M_Floor");
+            RenderChild(root, "Mesh_Ceiling", ceilingMesh, "M_ComplexCeiling", "M_ComplexFloor");
             RenderChild(root, "Mesh_Trim", trimMesh, "M_ComplexTrim", "M_Trim_Alpha");
             RenderChild(root, "Mesh_Glow", glowMesh, "M_ComplexGlow", "M_TrimInterior_Alpha");
 

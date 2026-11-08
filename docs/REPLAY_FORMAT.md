@@ -1,4 +1,4 @@
-# Tarsiege replay container (G5a)
+# Let Gravity Wait replay container (G5a)
 
 **Status:** local format, writer, reader, validator, and synthesized golden fixture.
 There is no Unity recorder or playback integration in this lane; those are G5b.

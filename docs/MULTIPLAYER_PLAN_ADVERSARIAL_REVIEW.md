@@ -1,4 +1,4 @@
-# Adversarial Review: Tarsiege 64-Player Multiplayer Plan
+# Adversarial Review: Let Gravity Wait 64-Player Multiplayer Plan
 
 **Reviewed:** 2026-08-01  
 **Source:** [`MULTIPLAYER_PLAN.md`](MULTIPLAYER_PLAN.md)  

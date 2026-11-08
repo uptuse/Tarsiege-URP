@@ -9,6 +9,6 @@ namespace Tarsiege
     public static class MapInitialPopulationRevision
     {
         public static MapInitialPopulationRevisionEntry Entry() =>
-            new MapInitialPopulationRevisionEntry(31, new ContentHash256(0x7244796680cc2386UL, 0xb37ecc7150464cd2UL, 0x909449e293ee5a45UL, 0x2e8f8ae1b991df11UL));
+            new MapInitialPopulationRevisionEntry(31, new ContentHash256(0x05232e0ff6fd9c18UL, 0xeaa36b5f62d103dcUL, 0xc9f2cd8e18e8e73cUL, 0x000e2486d2edd0c3UL));
     }
 }

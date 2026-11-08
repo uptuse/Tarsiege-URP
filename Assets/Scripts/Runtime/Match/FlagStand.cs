@@ -44,7 +44,7 @@ namespace Tarsiege
         [SimField(SimFieldClass.SimConfig)]
         public float captureRadius = 3.5f;
 
-        [Tooltip("Where this team's own flag rests. Falls back to this transform.")]
+        [Tooltip("Where this team's own Key rests at its Relay. Falls back to this transform.")]
         public Transform flagAnchor;
 
         public Vector3 RestPosition =>

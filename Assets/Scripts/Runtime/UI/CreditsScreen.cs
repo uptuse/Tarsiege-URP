@@ -151,9 +151,7 @@ namespace Tarsiege
             if (manifest == null || manifest.entries == null || manifest.entries.Length == 0)
             {
                 var missing = Styles.Label(
-                    "Credits data is missing. Run:\n"
-                    + "Unity -batchmode -executeMethod Tarsiege.EditorBuild.Pipeline.ForgeCredits",
-                    12, Styles.Warn);
+                    "Credits data is unavailable in this build.", 12, Styles.Warn);
                 missing.style.whiteSpace = WhiteSpace.Normal;
                 parent.Add(missing);
                 return;

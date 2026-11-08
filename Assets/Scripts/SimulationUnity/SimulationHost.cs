@@ -10,7 +10,7 @@ namespace Tarsiege.SimulationUnity
     /// fatal and can never be retried or skipped.
     /// </summary>
     [DisallowMultipleComponent]
-    [AddComponentMenu("Tarsiege/Simulation Host")]
+    [AddComponentMenu("Let Gravity Wait/Simulation Host")]
     public sealed class SimulationHost : MonoBehaviour
     {
         [SimField(SimFieldClass.SimConfig)]

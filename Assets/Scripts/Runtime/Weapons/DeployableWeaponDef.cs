@@ -10,7 +10,7 @@ namespace Tarsiege
     /// deployables are real scene objects. Enforces maxLive per (owner, def) by
     /// destroying the oldest.
     /// </summary>
-    [CreateAssetMenu(menuName = "Tarsiege/Weapons/Deployable Weapon")]
+    [CreateAssetMenu(menuName = "Let Gravity Wait/Weapons/Deployable Weapon")]
     public class DeployableWeaponDef : WeaponDefinition
     {
         [Header("Deployable")]

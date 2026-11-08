@@ -21,9 +21,25 @@ namespace Tarsiege
     [RequireComponent(typeof(PlayerMotor))]
     public sealed class JetpackMotionState : MonoBehaviour
     {
+        /// <summary>
+        /// Where "low tank while thrusting" begins for the shared feel effects
+        /// (vignette throb, camera sputter). The pack's own emission flicker
+        /// deliberately onsets later (0.22, in EnergyGauge01) so the glow is
+        /// the last of the three signals to break up.
+        /// </summary>
+        public const float LowTankThreshold = 0.25f;
+
+        /// <summary>0 at/above the threshold, ramping to 1 as the tank empties.</summary>
+        public static float LowTankStrain01(float energy01, float threshold)
+            => 1f - Mathf.InverseLerp(0.03f, threshold, energy01);
+
         [Serializable]
         public struct Snapshot
         {
+            public Vector3 worldPosition;
+            public Vector3 worldVelocity;
+            public Vector3 frameDisplacement;
+            public float speed;
             public Vector3 localVelocity;
             public Vector3 localAccel;
             public Vector3 jerk;
@@ -31,6 +47,19 @@ namespace Tarsiege
             public float carve;
             public float verticalLoad;
             public bool grounded;
+            public bool diveActive;
+            public bool driftActive;
+            public bool flyActive;
+            public bool isAlive;
+            public bool inVehicle;
+            public bool keyCarrier;
+            public Team team;
+            [Range(0f, 1f)] public float energy01;
+            [Range(0f, 1f)] public float health01;
+            public bool driftSurfaceValid;
+            public Vector3 driftSurfacePoint;
+            public Vector3 driftSurfaceNormal;
+            public Transform driftSurfaceTransform;
             public JetpackPosture posture;
             [Range(0f, 1f)] public float postureBlend;
             public float[] nozzleGroundProx;
@@ -63,6 +92,12 @@ namespace Tarsiege
         bool _initialized;
         bool _postureInitialized;
         bool _wasGrounded;
+        GroundProbe _groundProbe;
+        CharacterController _characterController;
+        PlayerAvatar _avatar;
+        Vector3 _previousWorldPosition;
+        Vector3 _previousWorldVelocity;
+        bool _hasPreviousWorldPosition;
 
         public Snapshot Current => state;
         public float AccelerationCutoffHz => accelerationCutoffHz;
@@ -101,6 +136,8 @@ namespace Tarsiege
             if (_motor == null) _motor = GetComponent<PlayerMotor>();
             _initialized = false;
             _postureInitialized = false;
+            _hasPreviousWorldPosition = false;
+            _previousWorldVelocity = Vector3.zero;
             _wasGrounded = _motor != null && _motor.Grounded;
             EnsureGroundProximityBuffer();
         }
@@ -115,13 +152,48 @@ namespace Tarsiege
         {
             if (_motor == null) _motor = GetComponent<PlayerMotor>();
             if (_motor == null) return;
+            if (_avatar == null) _avatar = GetComponent<PlayerAvatar>();
+            if (_groundProbe == null) _groundProbe = GetComponent<GroundProbe>();
+            if (_characterController == null)
+                _characterController = GetComponent<CharacterController>();
             if (jetpackRoot == null)
                 jetpackRoot = FindDeep(transform, "Jetpack_X");
 
             dt = Mathf.Max(dt, 0.0001f);
             Transform frame = jetpackRoot != null ? jetpackRoot : transform;
-            Vector3 worldVelocity = _motor.Velocity;
+            bool replicated = _avatar != null && _avatar.HasReplicatedBodyMotion;
+            Vector3 worldVelocity = replicated
+                ? _avatar.ReplicatedVelocity
+                : _motor.Velocity;
+            state.worldPosition = transform.position;
+            state.frameDisplacement = _hasPreviousWorldPosition
+                ? transform.position - _previousWorldPosition
+                : Vector3.zero;
+            _previousWorldPosition = transform.position;
+            _hasPreviousWorldPosition = true;
+            state.worldVelocity = worldVelocity;
+            state.speed = worldVelocity.magnitude;
             state.localVelocity = frame.InverseTransformDirection(worldVelocity);
+            bool replicatedGrounded = replicated && _avatar.ReplicatedGrounded;
+            state.driftActive = replicated
+                ? _avatar.ReplicatedSkiing
+                : _motor.Skiing;
+            state.flyActive = replicated
+                ? _avatar.ReplicatedJetting
+                : _motor.Jetting;
+            state.diveActive = replicated
+                ? !replicatedGrounded && !state.flyActive && worldVelocity.y < -4f
+                : _motor.Diving;
+            state.inVehicle = _avatar != null && _avatar.InVehicle;
+            state.isAlive = _avatar == null || _avatar.health == null ||
+                _avatar.health.IsAlive;
+            state.team = _avatar != null ? _avatar.team : Team.Neutral;
+            state.keyCarrier = IsKeyCarrier(
+                _avatar != null ? _avatar.targetable : null);
+            state.energy01 = _avatar == null || _avatar.energy == null
+                ? 1f : Mathf.Clamp01(_avatar.energy.Fraction);
+            state.health01 = _avatar == null || _avatar.health == null
+                ? 1f : Mathf.Clamp01(_avatar.health.Fraction);
 
             if (!_initialized)
             {
@@ -132,12 +204,12 @@ namespace Tarsiege
             }
             else
             {
-                // Take acceleration from the motor's fixed tick rather than differencing
-                // velocity here. This samples at render rate, and the motor now runs on a
-                // fixed accumulator — a frame that happens to run zero ticks would see no
-                // velocity change and report a spurious zero, then a spike on the frame
-                // that catches up.
-                Vector3 rawWorldAccel = _motor.Acceleration;
+                // Acceleration comes from the fixed simulation tick. Remote proxies do
+                // not step that motor here, so they degrade to a filtered velocity
+                // difference solely for presentation.
+                Vector3 rawWorldAccel = replicated
+                    ? (worldVelocity - _previousWorldVelocity) / dt
+                    : _motor.Acceleration;
                 Vector3 rawLocalAccel = frame.InverseTransformDirection(rawWorldAccel);
                 float alpha = 1f - Mathf.Exp(
                     -2f * Mathf.PI * accelerationCutoffHz * dt);
@@ -147,6 +219,7 @@ namespace Tarsiege
                 _filteredJerk = Vector3.Lerp(_filteredJerk, rawJerk, alpha);
             }
 
+            _previousWorldVelocity = worldVelocity;
             _previousFilteredAccel = _filteredAccel;
             state.localAccel = _filteredAccel;
             state.jerk = _filteredJerk;
@@ -157,7 +230,7 @@ namespace Tarsiege
                 ? _motor.armor.absoluteSpeedCap
                 : 0f;
             state.speed01 = speedCap > 0.001f
-                ? Mathf.Clamp01(_motor.Speed / speedCap)
+                ? Mathf.Clamp01(state.speed / speedCap)
                 : 0f;
 
             JetpackPosture nextPosture = SelectPosture();
@@ -179,23 +252,24 @@ namespace Tarsiege
                     MathsUtil.ExpDamp(postureBlendResponse, dt));
             }
 
-            bool grounded = _motor.Grounded;
+            bool grounded = replicated ? replicatedGrounded : _motor.Grounded;
             state.grounded = grounded;
             state.landingImpulse = grounded && !_wasGrounded
                 ? Mathf.Clamp01(1f - _motor.LastLandingQuality)
                 : 0f;
             _wasGrounded = grounded;
+            SampleDriftSurface();
             EnsureGroundProximityBuffer();
             SampleGroundEffect();
         }
 
-        JetpackPosture SelectPosture()
+JetpackPosture SelectPosture()
         {
-            if (_motor.Diving && !_motor.Jetting)
+            if (state.diveActive && !state.flyActive)
                 return JetpackPosture.Airbrake;
-            if (_motor.Skiing)
+            if (state.driftActive)
                 return JetpackPosture.Ski;
-            if (_motor.Jetting)
+            if (state.flyActive)
             {
                 float thrustLoad = Mathf.Max(
                     Mathf.Abs(_filteredAccel.y),
@@ -259,6 +333,93 @@ namespace Tarsiege
                 }
             }
         }
+
+        void SampleDriftSurface()
+        {
+            state.driftSurfaceValid = false;
+            state.driftSurfacePoint = transform.position;
+            state.driftSurfaceNormal = Vector3.up;
+            state.driftSurfaceTransform = null;
+            if (!state.driftActive || _motor == null) return;
+
+            Vector3 normal;
+            bool hasExactSurfacePoint = false;
+            if (_motor.GlueActive)
+            {
+                normal = _motor.GlueVisualUp;
+                Vector3 point = _motor.GlueSurfacePoint;
+                if (float.IsFinite(point.x) && float.IsFinite(point.y) &&
+                    float.IsFinite(point.z))
+                {
+                    state.driftSurfacePoint = point;
+                    hasExactSurfacePoint = true;
+                }
+
+                SimulationHostBootstrap host = SimulationHostBootstrap.Instance;
+                var registry = host != null ? host.ColliderRegistryOrNull : null;
+                if (registry != null &&
+                    registry.TryResolveCollider(
+                        _motor.GlueSurfaceColliderId, out Collider collider))
+                    state.driftSurfaceTransform = collider.transform;
+            }
+            else if (_groundProbe != null && state.grounded)
+            {
+                normal = _groundProbe.VisualNormal;
+                SimulationHostBootstrap host = SimulationHostBootstrap.Instance;
+                var registry = host != null ? host.ColliderRegistryOrNull : null;
+                if (registry != null &&
+                    registry.TryResolveCollider(
+                        _groundProbe.GroundColliderId, out Collider collider))
+                    state.driftSurfaceTransform = collider.transform;
+            }
+            else
+            {
+                return;
+            }
+
+            if (!IsFiniteNormal(normal)) return;
+            normal.Normalize();
+            if (!hasExactSurfacePoint)
+            {
+                Vector3 center = transform.position;
+                float support = 0.5f;
+                if (_characterController != null)
+                {
+                    center += _characterController.center;
+                    float radius = Mathf.Max(0f, _characterController.radius);
+                    float halfHeight = Mathf.Max(
+                        _characterController.height * 0.5f, radius);
+                    support = (halfHeight - radius) * Mathf.Abs(normal.y) +
+                        radius + _characterController.skinWidth;
+                }
+
+                state.driftSurfacePoint = center - normal * support;
+            }
+
+            state.driftSurfaceNormal = normal;
+            state.driftSurfaceValid = true;
+        }
+
+        static bool IsKeyCarrier(TargetableEntity target)
+        {
+            if (target == null) return false;
+            var flags = RegistryOf<CarryableFlag>.Items;
+            for (int i = 0; i < flags.Count; i++)
+                if (flags[i] != null &&
+                    flags[i].State == FlagCarryState.Carried &&
+                    ReferenceEquals(flags[i].Carrier, target))
+                    return true;
+            return false;
+        }
+
+        static bool IsFiniteNormal(Vector3 value)
+        {
+            return value.sqrMagnitude > 0.000001f &&
+                !float.IsNaN(value.x) && !float.IsInfinity(value.x) &&
+                !float.IsNaN(value.y) && !float.IsInfinity(value.y) &&
+                !float.IsNaN(value.z) && !float.IsInfinity(value.z);
+        }
+
 
         static Transform FindDeep(Transform root, string objectName)
         {

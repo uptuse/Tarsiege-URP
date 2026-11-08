@@ -125,6 +125,10 @@ namespace Tarsiege
         long _destroyedEvents;
         [SimField(SimFieldClass.Presentation)]
         long _refusedEvents;
+        [SimField(SimFieldClass.Presentation)]
+        long _releasedIdentities;
+        [SimField(SimFieldClass.Presentation)]
+        long _unknownReleases;
 
         /// <param name="router">
         /// The session's one <see cref="ISimEventSink"/>. Null in a bound-but-eventless
@@ -214,11 +218,30 @@ namespace Tarsiege
                     nameof(entity), "a Health with no stable identity cannot emit a committed event");
 
             if (_bound.TryGetValue(entity.Value, out Health existing) && existing == health) return;
+
+            // D-8 FIRST, AND THE ORDER IS THE ATOMICITY. TryBegin is the only step here
+            // that can refuse, and it refuses by throwing. Asking it before the maps are
+            // touched is what makes this method all-or-nothing: a refusal now leaves the
+            // egress exactly as it found it. Before this, the refusal fired between the
+            // map write and BindSimulationEgress, so `_bound` was left carrying an entity
+            // whose Health had never been told its own identity — and the death-state
+            // walk reads BoundEntitiesAscending and then that Health's BoundEntity, so it
+            // would have resolved a listed entity to id 0.
+            // RESERVED, and this is the one call site in the session that says so. Everything
+            // that binds a Health here is an identity the roster or the map bounds — 64
+            // avatars, 25 scene-authored healths — never a rate of fire, and a refusal here
+            // is a player who cannot join or an avatar registered half-way. The lifecycle
+            // backend keeps the contended default, because a projectile refused a slot is one
+            // dropped round. Deployables and vehicles reach this method on an entity the
+            // backend already began, so TryBegin finds their slot and is idempotent: they
+            // spend backend capacity, never the reserve.
+            if (_lifecycleOrdering != null &&
+                !_lifecycleOrdering.TryBegin(
+                    entity, LifecycleAdmission.Reserved, out SimDiagnosticCode orderingCode))
+                throw OrderingFailure(entity, "begin", orderingCode);
+
             if (!_bound.ContainsKey(entity.Value)) InsertOrdered(entity.Value);
             _bound[entity.Value] = health;
-            if (_lifecycleOrdering != null &&
-                !_lifecycleOrdering.TryBegin(entity, out SimDiagnosticCode orderingCode))
-                throw OrderingFailure(entity, "begin", orderingCode);
             health.BindSimulationEgress(this, entity.Value);
         }
 
@@ -231,6 +254,105 @@ namespace Tarsiege
             _bound.Remove(entity);
             _boundOrder.Remove(entity);
         }
+
+        /// <summary>
+        /// THE PLAYER LEFT WHILE ALIVE. Drops the binding and completes the identity's D-8
+        /// lifecycle in one step, because doing either one alone is a bug.
+        ///
+        /// <para><b>The leak this closes.</b> A player who DIES walks the whole declared
+        /// chain — final state, committed effects, despawn — so their slot retires and the
+        /// respawn reuses it at the next generation; death/respawn was already steady-state.
+        /// A player who DISCONNECTS walked none of it: <c>UnregisterAvatar</c> dropped the
+        /// colliders, the command route and the actors, and left an identity the guard still
+        /// believed was LIVE. A live generation is never evictable — deliberately, that is
+        /// what makes reclaim safe — so the slot was gone for the life of the process. At 64
+        /// players with a full roster turnover every 20 minutes that is one slot every 19 s:
+        /// beyond a single playtest, and squarely inside a weekend of uptime.</para>
+        ///
+        /// <para><b>Why a synthetic despawn rather than a "forget this identity" door.</b> A
+        /// disconnecting player HAS left the world; completing their lifecycle describes what
+        /// happened, and the retired slot it leaves is indistinguishable from the one a real
+        /// despawn leaves — including still refusing a later emission on that generation. A
+        /// forget-door would be a way to make a LIVE identity vanish without walking the
+        /// chain, which is precisely the surface that could erase an ordering violation in
+        /// flight. <c>TryReleaseIdentity</c> walks; it cannot jump.</para>
+        ///
+        /// <para><b>Unbind first, then release, and the order is the point.</b> Between the
+        /// two steps the identity would otherwise be retired but still listed in
+        /// <see cref="BoundEntitiesAscending"/>, and the death-state walk reads that list and
+        /// calls <see cref="RequireFinalState"/> — which, on a slot already at Despawn, is a
+        /// refusal, and a refusal there THROWS. Dropping the binding first means nothing can
+        /// reach the identity after it is complete.</para>
+        ///
+        /// <para><b>It does not throw, and that is not a softened guard.</b> Release is not an
+        /// emission — there is no ordering to violate in "this entity is gone" — so an
+        /// identity the table does not hold (already reclaimed, or never begun, as on a
+        /// PredictingOwner session where nothing binds) is a counted no-op. Every genuine
+        /// EMISSION path is untouched: <see cref="RequireFinalState"/>,
+        /// <see cref="RequireCommittedEffects"/> and <see cref="RequireDespawn"/> still refuse
+        /// an unknown identity and still throw, and an out-of-order despawn is still refused.
+        /// Throwing from here would also mean throwing out of a disconnect handler, turning
+        /// one player's departure into everybody's fatal — the exact blast radius the avatar
+        /// registration unwind was written to remove.</para>
+        /// </summary>
+        /// <returns>True when a live identity was completed by this call. False when there
+        /// was nothing to complete — no binding, or a chain some other path already finished
+        /// (the player who disconnects in the same tick they die).</returns>
+        public bool ReleaseBoundIdentity(Health health)
+        {
+            if (health == null) return false;
+            ulong entity = health.BoundEntity;
+            if (entity == 0UL) return false;
+            if (_bound.TryGetValue(entity, out Health existing) && existing != health)
+                return false;
+
+            _bound.Remove(entity);
+            _boundOrder.Remove(entity);
+
+            // THE HEALTH'S OWN IDENTITY GOES TOO, through the sanctioned second unbind site
+            // (R27 §2(b) — the tombstone is written at BOTH, because the commit drain cannot
+            // tell which route an identity vanished by). Dropping the map without this would
+            // strand a RECYCLED NetworkObject: `BindHealthIdentity` refuses to rebind a Health
+            // that still carries an id, so the avatar would come back registered everywhere
+            // except here, silently, for the rest of its life. Re-recording the same
+            // tombstone is an in-place overwrite and entity 0 is ignored, so the OnDisable
+            // that follows a destroy is a no-op rather than a duplicate.
+            health.UnbindSimulationEgress();
+
+            if (_lifecycleOrdering == null) return false;
+
+            var id = new EntityId(entity);
+            if (!_lifecycleOrdering.TryGetCurrent(id, out _, out byte ordinal))
+            {
+                _unknownReleases++;
+                return false;
+            }
+            if (ordinal == (byte)3) return false;   // already complete; nothing owed
+
+            if (!_lifecycleOrdering.TryReleaseIdentity(id, out SimDiagnosticCode code))
+            {
+                // Reported, never absorbed silently and never rethrown as a host fatal: the
+                // only way to get here is a table that stopped holding the identity between
+                // the two calls above, which is bookkeeping, not an ordering violation a
+                // player caused.
+                if (_diagnostics != null)
+                {
+                    _diagnostics.Counter(SimMetrics.LifecycleOrderingViolations, 1L);
+                    _diagnostics.Trace(SimMetrics.LifecycleOrderingViolations, id, (long)code);
+                }
+                _unknownReleases++;
+                return false;
+            }
+
+            _releasedIdentities++;
+            return true;
+        }
+
+        /// <summary>Live identities completed by a disconnect rather than a despawn. Diagnostic.</summary>
+        public long ReleasedIdentityCount => _releasedIdentities;
+
+        /// <summary>Releases that found no identity to complete. Diagnostic.</summary>
+        public long UnknownReleaseCount => _unknownReleases;
 
 
 

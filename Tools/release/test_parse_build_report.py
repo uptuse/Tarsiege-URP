@@ -17,10 +17,10 @@ class ParseBuildReportTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
-        self.output = self.root / "Builds/Linux64/TarsiegeServer"
+        self.output = self.root / "Builds/Linux64/LetGravityWaitServer"
         self.output.parent.mkdir(parents=True)
         self.output.write_bytes(b"ELF")
-        self.managed = self.output.parent / "TarsiegeServer_Data/Managed"
+        self.managed = self.output.parent / "LetGravityWaitServer_Data/Managed"
         self.managed.mkdir(parents=True)
         (self.managed / "Tarsiege.Runtime.dll").write_bytes(b"runtime")
         self.report = self.root / "Builds/Logs/linux-server-buildreport.tsv"
@@ -59,7 +59,7 @@ class ParseBuildReportTests(unittest.TestCase):
 
     def append_prune_provenance(self, names=None):
         names = names or sorted(MODULE.EXPECTED_DELETED_CLOSURE)
-        parent = self.output.parent / "TarsiegeServer_Data/Managed"
+        parent = self.output.parent / "LetGravityWaitServer_Data/Managed"
         rows = []
         for name in names:
             path = parent / name

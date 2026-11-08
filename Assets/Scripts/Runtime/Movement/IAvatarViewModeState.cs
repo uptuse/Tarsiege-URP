@@ -6,5 +6,6 @@ namespace Tarsiege
         bool FreeLookActive { get; }
         bool FreeLookUnclamped { get; }
         float FreeLookYaw { get; set; }
+        void PrepareForDeathCamera();
     }
 }

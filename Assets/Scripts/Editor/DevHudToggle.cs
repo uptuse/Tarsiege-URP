@@ -23,7 +23,7 @@ namespace Tarsiege.EditorTools
     [InitializeOnLoad]
     internal static class DevHudToggle
     {
-        const string MenuPath = "Tarsiege/Dev/Dev HUD (perf + gun feel test)";
+        const string MenuPath = "Let Gravity Wait/Dev/Dev HUD (perf + gun feel test)";
         const string PrefKey = "Tarsiege.DevHud.Enabled";
         const string EnvVar = "TARSIEGE_DEV_HUD";
 

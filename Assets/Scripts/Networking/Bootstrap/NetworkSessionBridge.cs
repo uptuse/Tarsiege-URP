@@ -177,7 +177,29 @@ namespace Tarsiege.Networking
             // before NGO is asked to start, which is exactly where StartHost installs it.
             if (state == NetworkSessionController.SessionState.Starting ||
                 state == NetworkSessionController.SessionState.Connected)
+            {
                 InstallAuthority();
+
+                // ── AND THE SIMULATION COMPOSITION INSTALLS HERE, FOR THE SAME REASON ────────
+                //
+                // The block above fixed "who may mutate match state" for starters that never
+                // touch this bridge's buttons. This fixes the mirror defect one layer down:
+                // WHICH SIMULATION this process composed. SandboxSimulationSessionInstaller
+                // decides that once, at scene load, from the immutable argv launch role — so a
+                // player who double-clicks the shipped build and joins from the MULTIPLAYER
+                // screen is LaunchRole.None, composes SimulationAuthority.Server, and gets a
+                // null prediction path AND a null baseline applier. Their avatar then keeps the
+                // position NGO instantiated it at, at 0 m/s, for the whole session, while the
+                // server has them correctly on a spawn marker and every packet flows.
+                //
+                // Reacting to the session's own role covers every starter — the UI, the launch
+                // config, and a client's automatic retry — exactly as the authority install
+                // above does. Only Client recomposes: every other role already composes the
+                // authority §C11 assigns it, and the call is idempotent for a -role client
+                // process that reaches this seam already composed correctly.
+                if (role == NetworkSessionController.SessionRole.Client)
+                    SandboxSimulationSessionInstaller.EnsureComposedAsPredictingOwner();
+            }
 
             LastError = _session != null ? _session.LastError : LastError;
             Publish(Translate(state), Translate(role));

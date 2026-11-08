@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 59b8e48e0fc974723910e887f038e366, type: 3}
   m_Name: Light
   m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.ArmorDefinition
-  displayName: Light
+  displayName: "Light \u2014 Kite"
   mass: 75
   maxHealth: 100
   capsuleRadius: 0.4

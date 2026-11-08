@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 using Tarsiege.Simulation;
 
@@ -41,6 +42,7 @@ namespace Tarsiege
         public PlayerAvatar Occupant => _occupant;
         public bool IsOccupied => _occupant != null;
         public bool AllowsPassengerMovement => flexibleTether && role == SeatRole.Passenger;
+        public event Action BombDropped;
 
         PlayerAvatar _occupant;
         PlayerInputRelay _relay;
@@ -351,6 +353,7 @@ namespace Tarsiege
                 energyPool = _energy
             };
             bombDef.Fire(in ctx);
+            BombDropped?.Invoke();
             if (shooter != null) shooter.MarkFired();
         }
 

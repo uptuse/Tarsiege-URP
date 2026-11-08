@@ -15,7 +15,7 @@ GameObject:
   - component: {fileID: 4856616649390442074}
   - component: {fileID: 525283851517423497}
   - component: {fileID: 5601666086337682139}
-  - component: {fileID: 1705025552408351181}
+  - component: {fileID: 6076198408751492596}
   m_Layer: 8
   m_Name: Proj_TurretPlasma
   m_TagString: Untagged
@@ -187,12 +187,14 @@ MonoBehaviour:
   spinTarget: {fileID: 0}
   spinAxis: {x: 0, y: 0, z: 1}
   spinDegreesPerSecond: 0
+  stableSpinPlane: 1
   tumbleTarget: {fileID: 0}
   tumbleAxis: {x: 0.71, y: 0.43, z: 0.55}
   tumbleDegreesPerSecond: 0
   pulseTarget: {fileID: 8881564824862178299}
   pulseAmount: 0.1
   pulseFrequency: 6
+  visualOriginBlendSeconds: 0.075
 --- !u!114 &4856616649390442074
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -205,7 +207,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d5a57f767e5e46a458fc5d3c628d0cbb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Unity.Netcode.Runtime::Unity.Netcode.NetworkObject
-  GlobalObjectIdHash: 3589991949
+  GlobalObjectIdHash: 4143163574
   InScenePlacedSourceGlobalObjectIdHash: 0
   DeferredDespawnTick: 0
   Ownership: 1
@@ -277,7 +279,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Tarsiege.Networking::Tarsiege.Networking.ReplicatedImpactCue
   ShowTopMostFoldoutHeaderGroup: 1
---- !u!114 &1705025552408351181
+--- !u!114 &6076198408751492596
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}

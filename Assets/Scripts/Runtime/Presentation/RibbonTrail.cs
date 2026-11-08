@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -31,9 +32,22 @@ namespace Tarsiege
             public float birthTime;
             public Vector3 emitVelocity;
             public Vector3 carrierVelocity;
+            public Vector3 surfacePoint;
+            public Vector3 surfaceNormal;
+            public Transform surfaceTransform;
+            public Vector3 surfaceLocalPoint;
+            public Vector3 surfaceLocalNormal;
+            public Vector3 surfaceLocalWorldPosition;
+            public bool surfaceContact;
+
             public float groundY;
+            public float pathDistance;
             public uint seed;
+            public WakeExpression expression;
         }
+
+        static readonly List<RibbonTrail> ActiveInteractionRibbons =
+            new List<RibbonTrail>(256);
 
         const MeshUpdateFlags UploadFlags =
             MeshUpdateFlags.DontRecalculateBounds |
@@ -70,8 +84,8 @@ namespace Tarsiege
 
         [Header("Turbulence (bounded displacement)")]
         // Amplitudes are hard bounds by construction, which is what lets the tail
-        // live without a containment clamp. Scales are per second of emission
-        // history, not per metre, so the weave looks the same at every speed.
+        // live without a containment clamp. The braid frequency is radians per metre
+        // of traveled route, so the helix keeps the same spatial pitch at every speed.
         [SerializeField, Min(0f)] float turbulenceAmplitude = 0.55f;
         [SerializeField, Min(0.01f)] float turbulenceScale = 0.33f;
         [SerializeField, Min(0f)] float turbulenceEvolve = 0.16f;
@@ -81,7 +95,6 @@ namespace Tarsiege
         [SerializeField, Range(0.05f, 1f)] float displacementRamp = 0.38f;
 
         [Header("Terrain hugging")]
-        [SerializeField, Min(0.1f)] float groundRayDistance = 4f;
         [SerializeField, Min(0.05f)] float hugHeight = 0.9f;
         [SerializeField, Min(0f)] float groundVerticalDamping = 8f;
         [SerializeField, Min(1f)] float groundCurlBoost = 1.8f;
@@ -97,6 +110,7 @@ namespace Tarsiege
             new Keyframe(0.12f, 0.95f),
             new Keyframe(0.58f, 1.22f), new Keyframe(1f, 0f));
         [SerializeField] float rollDegrees = 0f;
+        [SerializeField] float braidPhaseDegrees;
 
         [Header("Heat distortion")]
         [SerializeField] float distortionWidth = 1.8f;
@@ -110,6 +124,7 @@ namespace Tarsiege
         [SerializeField, Range(0f, 2f)] float dispersion = 1.05f;
         [SerializeField, Range(0f, 0.25f)] float edgeHueShift = 0.055f;
         [SerializeField] Color teamColor = new Color(0.04f, 0.75f, 1f, 1f);
+        [SerializeField] Color accentColor = new Color(0.66f, 1f, 0.88f, 1f);
 
         // Per-instance, not static: a static would survive the disabled domain
         // reload and leak a dead camera from one play session into the next.
@@ -118,14 +133,50 @@ namespace Tarsiege
         float _rollPhaseOffset;
         float _afterburner01;
         int _lodSubdivisions;
+        WakeQualityTier _qualityTier = WakeQualityTier.Hero;
+        float _qualityPointDistanceScale = 1f;
+        float _qualityIntervalScale = 1f;
+        float _qualityMeshInterval;
+        float _qualityMeshPhase;
+        float _qualityLifetimeScale = 1f;
+        float _qualityBraidScale = 1f;
+        bool _qualitySurfaceResponse = true;
+        bool _qualityParticles = true;
+        bool _qualityDistortion = true;
+        float _stateEnvelopeScale = 1f;
+        float _stateCoreScale = 1f;
+        float _stateTurbulenceScale = 1f;
+        float _stateLifetimeScale = 1f;
+        float _stateHeat = 1f;
+        WakeClassStyle _classStyle;
+        WakeExpression _currentExpression = WakeExpression.Healthy;
+        int _emitterIndex;
+        int _emitterCount = 1;
+        float _emitterLateralSign;
+        float _emitterPhase;
+        float _interactionRadius = 1.35f;
+        float _interactionStrength = 0.72f;
+        JetpackVisualController _owner;
+        bool _keyCarrier;
+        Color _keyCoreColor = new Color(0.82f, 0.74f, 1f, 1f);
+        float _keyCoreBlend;
+        bool _surfaceContact;
+        Vector3 _surfacePoint;
+        Vector3 _surfaceNormal = Vector3.up;
+        Transform _surfaceTransform;
+        Vector3 _surfaceLocalPoint;
+        Vector3 _surfaceLocalNormal = Vector3.up;
+
         bool _lodSkipDisplacement;
 
         Point[] _points;
         Vector3[] _scratchPositions;
         float[] _scratchBirths;
+        WakeExpression[] _scratchExpressions;
         Vector3[] _controlTangents;
         Vector3[] _renderPositions;
         float[] _renderBirthTimes;
+        WakeExpression[] _renderExpressions;
         Vector3[] _tangents;
         Vector3[] _frames;
         Vector3[] _envelopeVertices;
@@ -153,7 +204,11 @@ namespace Tarsiege
         bool _hasSmoothedEmitter;
         Vector3 _liveEmitterPosition;
         bool _liveEmitterValid;
+        Vector3 _lastEmissionPosition;
+        bool _hasLastEmissionPosition;
+        float _emittedDistance;
         float _lastEmitTime = float.NegativeInfinity;
+        float _lastMeshBuildTime = float.NegativeInfinity;
         float _speed01;
         float _groundEffect;
         float _teamHue;
@@ -170,11 +225,22 @@ namespace Tarsiege
         public int CurveSubdivisions => curveSubdivisions;
         public int MaxPoints => maxPoints;
         public float RollDegrees => rollDegrees;
+        public float BraidPhaseDegrees => braidPhaseDegrees;
         public float GroundHugHeight => hugHeight;
         public bool VortexMode => vortexMode;
+        public WakeQualityTier QualityTier => _qualityTier;
+        public float EffectiveLifetime => lifetime * _stateLifetimeScale *
+            _qualityLifetimeScale * Mathf.Max(0.4f,
+                _classStyle.persistence > 0f ? _classStyle.persistence : 1f);
+        public bool SurfaceContact => _surfaceContact;
+        public bool ParticlesAllowed => _qualityParticles;
+
         public bool Emitting => _emitting;
         public Mesh EnvelopeMesh => _envelopeMesh;
         public Mesh CoreMesh => _coreMesh;
+        public int EmitterIndex => _emitterIndex;
+        public int EmitterCount => _emitterCount;
+        public WakeExpression CurrentExpression => _currentExpression;
 
         public void Configure(
             MeshFilter envelope, MeshRenderer envelopeRender,
@@ -189,29 +255,68 @@ namespace Tarsiege
         }
 
         /// <summary>
-        /// Applies the bounded production exhaust profile. Keeping this in code
-        /// prevents a Player prefab re-forge from falling back to the generic long-
-        /// ribbon authoring defaults serialized by this reusable component.
+        /// Applies the approved long Wake profile. Keeping this in code prevents a
+        /// Player prefab re-forge or an older serialized prefab from restoring the
+        /// short exhaust plume that preceded the braided movement ribbon.
         /// </summary>
         public void ConfigureMainExhaust()
         {
             vortexMode = false;
-            lifetime = 1.8f;
-            maxPoints = 192;
+            if (isActiveAndEnabled && !ActiveInteractionRibbons.Contains(this))
+                ActiveInteractionRibbons.Add(this);
+            lifetime = 4.8f;
+            maxPoints = 384;
+            minVertexDistance = 0.45f;
+            maxInterval = 0.075f;
+            exhaustSpeed = 2.0f;
             buoyancy = 0f;
-            envelopeWidth = 0.51f;
-            coreWidth = 0.0825f;
+            drag = 0.75f;
+            carrierDrag = 0.48f;
+            turbulenceAmplitude = 0.16f;
+            turbulenceScale = 0.45f;
+            turbulenceEvolve = 0.08f;
+            swayAmplitude = 1.30f;
+            swayFrequency = 0.285f;
+            swayTravel = 0.8f;
+            displacementRamp = 0.075f;
+            envelopeWidth = 1.15f;
+            coreWidth = 0.18f;
             curveSubdivisions = 6;
             rollDegrees = 0f;
+            braidPhaseDegrees = BraidPhaseForName(name);
+            rainbowStart = 0.42f;
+            dispersion = 0.22f;
+            edgeHueShift = 0.035f;
+            widthOverAge = new AnimationCurve(
+                new Keyframe(0f, 0.38f),
+                new Keyframe(0.035f, 0.68f),
+                new Keyframe(0.10f, 0.92f),
+                new Keyframe(0.72f, 1.05f),
+                new Keyframe(0.92f, 0.58f),
+                new Keyframe(1f, 0f));
             _points = null;
             if (Application.isPlaying) EnsureMeshes();
         }
 
+        static float BraidPhaseForName(string ribbonName)
+        {
+            if (ribbonName.EndsWith("_LR", StringComparison.Ordinal)) return 270f;
+            if (ribbonName.EndsWith("_LL", StringComparison.Ordinal)) return 90f;
+            if (ribbonName.EndsWith("_UR", StringComparison.Ordinal) ||
+                ribbonName.EndsWith("_R", StringComparison.Ordinal)) return 180f;
+            return 0f;
+        }
+
         public void SetEmitting(bool value, bool clear = false)
         {
+            bool restarting = value && !_emitting && _count > 0;
+            if (clear || restarting) ClearRibbon();
             _emitting = value;
-            if (clear) ClearRibbon();
-            if (!value) _hasLastEmitterPosition = false;
+            if (!value)
+            {
+                _hasLastEmitterPosition = false;
+                _hasLastEmissionPosition = false;
+            }
         }
 
         public void SetMotion(float normalizedSpeed, Vector3 worldVelocity)
@@ -229,11 +334,24 @@ namespace Tarsiege
                 : transform.forward;
         }
 
+        public void SetViewCamera(Camera camera)
+        {
+            _viewCamera = camera;
+        }
+
         public void SetTeamColor(Color color)
+        {
+            SetWakePalette(color, Color.Lerp(color, Color.white, 0.56f));
+        }
+
+        public void SetWakePalette(Color color, Color accent)
         {
             float max = Mathf.Max(color.r, Mathf.Max(color.g, color.b));
             teamColor = max > 1f ? color / max : color;
             teamColor.a = 1f;
+            float accentMax = Mathf.Max(accent.r, Mathf.Max(accent.g, accent.b));
+            accentColor = accentMax > 1f ? accent / accentMax : accent;
+            accentColor.a = 1f;
             Color.RGBToHSV(teamColor,
                 out _teamHue, out _teamSaturation, out _teamValue);
         }
@@ -258,6 +376,152 @@ namespace Tarsiege
             _afterburner01 = Mathf.Clamp01(intensity);
         }
 
+        public void SetFrameCharacter(in WakeClassStyle style)
+        {
+            _classStyle = style;
+            if (_classStyle.physicalWingCount <= 0)
+                _classStyle.physicalWingCount =
+                    style.tier == JetpackArmorTier.Heavy ? 2 : 4;
+            if (_classStyle.elasticity <= 0f) _classStyle.elasticity = 1f;
+            if (_classStyle.persistence <= 0f) _classStyle.persistence = 1f;
+            if (_classStyle.compression <= 0f) _classStyle.compression = 1f;
+            if (_classStyle.eventPulse <= 0f) _classStyle.eventPulse = 1f;
+        }
+
+        /// <summary>
+        /// Identifies the real hardware source for this strand. This never creates
+        /// presentation-only trails; it only lets the recorded ribbon distinguish an
+        /// inner wing from an outer wing while turning.
+        /// </summary>
+        public void SetEmitterSignature(
+            int emitterIndex, int emitterCount, float lateralSign)
+        {
+            _emitterCount = Mathf.Max(1, emitterCount);
+            _emitterIndex = Mathf.Clamp(emitterIndex, 0, _emitterCount - 1);
+            _emitterLateralSign = Mathf.Clamp(lateralSign, -1f, 1f);
+            _emitterPhase = _emitterIndex / (float)_emitterCount *
+                Mathf.PI * 2f;
+        }
+
+        public void SetExpression(
+            in WakeExpression expression, float interactionRadius,
+            float interactionStrength)
+        {
+            _currentExpression = expression;
+            _currentExpression.signedTurn = Mathf.Clamp(
+                _currentExpression.signedTurn, -1f, 1f);
+            _currentExpression.braking = Mathf.Clamp01(
+                _currentExpression.braking);
+            _currentExpression.launch = Mathf.Clamp01(_currentExpression.launch);
+            _currentExpression.energy = Mathf.Clamp01(_currentExpression.energy);
+            _currentExpression.damage = Mathf.Clamp01(_currentExpression.damage);
+            _currentExpression.interference = Mathf.Clamp01(
+                _currentExpression.interference);
+            _interactionRadius = Mathf.Max(0.1f, interactionRadius);
+            _interactionStrength = Mathf.Max(0f, interactionStrength);
+        }
+
+        public void SetPresentation(
+            in WakeStateStyle style,
+            in WakeQualitySettings quality,
+            float frameWidth,
+            bool keyCarrier,
+            Color keyCoreColor,
+            float keyPulse)
+        {
+            _stateEnvelopeScale = Mathf.Max(0f, style.envelopeWidth) *
+                Mathf.Max(0.1f, frameWidth) *
+                Mathf.Clamp(quality.widthScale > 0f ? quality.widthScale : 1f,
+                    0.1f, 1f);
+            _stateCoreScale = Mathf.Max(0f, style.coreWidth) *
+                Mathf.Lerp(0.96f, 1.05f, Mathf.Clamp01(style.heat));
+            _stateTurbulenceScale = Mathf.Max(0f, style.turbulence);
+            _stateLifetimeScale = Mathf.Max(0.1f, style.lifetime);
+            _stateHeat = Mathf.Max(0f, style.heat);
+            _qualityTier = quality.tier;
+            _qualityPointDistanceScale = Mathf.Max(1f, quality.pointDistanceScale);
+            _qualityIntervalScale = Mathf.Max(1f, quality.intervalScale);
+            _qualityMeshInterval = quality.meshHz >= 59f
+                ? 0f : 1f / Mathf.Max(1f, quality.meshHz);
+            uint cadenceHash = unchecked((uint)GetEntityId().GetHashCode() * 2654435761u);
+            _qualityMeshPhase = _qualityMeshInterval *
+                ((cadenceHash & 1023u) / 1024f);
+            _qualityLifetimeScale = Mathf.Clamp(quality.lifetimeScale, 0.1f, 1f);
+            _qualityBraidScale = Mathf.Clamp01(quality.braidScale);
+            _qualitySurfaceResponse = quality.surfaceResponse;
+            _qualityParticles = quality.particles;
+            _qualityDistortion = quality.distortion;
+            _lodSubdivisions = Mathf.Clamp(quality.subdivisions, 2, curveSubdivisions);
+            _lodSkipDisplacement = _qualityBraidScale <= 0.001f;
+            _keyCarrier = keyCarrier;
+            _keyCoreColor = keyCoreColor;
+            _keyCoreBlend = keyCarrier ? Mathf.Clamp01(keyPulse) : 0f;
+
+            bool visible = quality.tier != WakeQualityTier.Culled;
+            if (envelopeRenderer != null) envelopeRenderer.enabled = visible;
+            if (coreRenderer != null) coreRenderer.enabled = visible;
+            if (distortionRenderer != null)
+                distortionRenderer.enabled = visible && quality.distortion &&
+                    _stateHeat > 0.78f;
+        }
+
+        public void SetSurfaceContact(
+            bool valid, Vector3 point, Vector3 normal)
+        {
+            SetSurfaceContact(valid, point, normal, null);
+        }
+
+        public void SetSurfaceContact(
+            bool valid, Vector3 point, Vector3 normal, Transform surfaceTransform)
+        {
+            _surfaceContact = valid && IsFinite(normal) &&
+                normal.sqrMagnitude > 0.000001f;
+            _surfacePoint = point;
+            _surfaceNormal = _surfaceContact ? normal.normalized : Vector3.up;
+            _surfaceTransform = _surfaceContact ? surfaceTransform : null;
+            if (_surfaceTransform != null)
+            {
+                _surfaceLocalPoint = _surfaceTransform.InverseTransformPoint(
+                    _surfacePoint);
+                _surfaceLocalNormal = _surfaceTransform.InverseTransformDirection(
+                    _surfaceNormal).normalized;
+            }
+            else
+            {
+                _surfaceLocalPoint = _surfacePoint;
+                _surfaceLocalNormal = _surfaceNormal;
+            }
+            if (_surfaceContact) _groundEffect = 1f;
+        }
+
+        static void RefreshSurface(ref Point point)
+        {
+            if (!point.surfaceContact || point.surfaceTransform == null) return;
+            point.surfacePoint = point.surfaceTransform.TransformPoint(
+                point.surfaceLocalPoint);
+            Vector3 normal = point.surfaceTransform.TransformDirection(
+                point.surfaceLocalNormal);
+            if (IsFinite(normal) && normal.sqrMagnitude > 0.000001f)
+                point.surfaceNormal = normal.normalized;
+            point.worldPos = point.surfaceTransform.TransformPoint(
+                point.surfaceLocalWorldPosition);
+        }
+
+        static void StoreDynamicSurfacePosition(ref Point point)
+        {
+            if (!point.surfaceContact || point.surfaceTransform == null) return;
+            point.surfaceLocalWorldPosition =
+                point.surfaceTransform.InverseTransformPoint(point.worldPos);
+        }
+
+        static bool IsFinite(Vector3 value)
+        {
+            return !float.IsNaN(value.x) && !float.IsInfinity(value.x) &&
+                !float.IsNaN(value.y) && !float.IsInfinity(value.y) &&
+                !float.IsNaN(value.z) && !float.IsInfinity(value.z);
+        }
+
+
         public void ConfigureDistortion(MeshFilter filter, MeshRenderer renderer)
         {
             distortionFilter = filter;
@@ -269,6 +533,7 @@ namespace Tarsiege
         public void ConfigureWingtipVortex()
         {
             vortexMode = true;
+            ActiveInteractionRibbons.Remove(this);
             lifetime = 1.1f;
             maxPoints = 128;
             exhaustSpeed = 3.2f;
@@ -300,7 +565,12 @@ namespace Tarsiege
             _hasLastEmitterPosition = false;
             _hasSmoothedEmitter = false;
             _liveEmitterValid = false;
+            _hasLastEmissionPosition = false;
+            _emittedDistance = 0f;
             _lastEmitTime = float.NegativeInfinity;
+            _lastMeshBuildTime = _qualityMeshInterval > 0f
+                ? -_qualityMeshInterval + _qualityMeshPhase
+                : float.NegativeInfinity;
             if (_envelopeMesh != null) _envelopeMesh.Clear(false);
             if (_coreMesh != null) _coreMesh.Clear(false);
             if (_distortionMesh != null) _distortionMesh.Clear(false);
@@ -312,19 +582,28 @@ namespace Tarsiege
             // them at main-ribbon defaults; the vortex profile is authoritative
             // and idempotent, so re-apply it rather than trusting stale bakes.
             if (vortexMode) ConfigureWingtipVortex();
+            else ConfigureMainExhaust();
             EnsureMeshes();
         }
 
-        void OnEnable() => EnsureMeshes();
+        void OnEnable()
+        {
+            EnsureMeshes();
+            _owner = GetComponentInParent<JetpackVisualController>();
+            if (!vortexMode && !ActiveInteractionRibbons.Contains(this))
+                ActiveInteractionRibbons.Add(this);
+        }
 
         void OnDisable()
         {
             _emitting = false;
             _hasLastEmitterPosition = false;
+            ActiveInteractionRibbons.Remove(this);
         }
 
         void OnDestroy()
         {
+            ActiveInteractionRibbons.Remove(this);
             DestroyMesh(_envelopeMesh);
             DestroyMesh(_coreMesh);
             DestroyMesh(_distortionMesh);
@@ -332,9 +611,17 @@ namespace Tarsiege
 
         void LateUpdate()
         {
+            PresentationTick(Time.time, Mathf.Min(Time.deltaTime, 0.05f));
+        }
+
+        /// <summary>
+        /// Advances bounded Wake presentation. Public for deterministic scale and
+        /// allocation fixtures; gameplay uses LateUpdate and never supplies its own time.
+        /// </summary>
+        public void PresentationTick(float now, float dt)
+        {
             EnsureMeshes();
-            float now = Time.time;
-            float dt = Mathf.Min(Time.deltaTime, 0.05f);
+            dt = Mathf.Clamp(dt, 0f, 0.05f);
             Vector3 emitterPosition = transform.position;
             _liveEmitterPosition = emitterPosition;
             _liveEmitterValid = true;
@@ -345,36 +632,18 @@ namespace Tarsiege
                     1f - Mathf.Exp(-dt / nozzleSmoothing));
             _hasSmoothedEmitter = true;
 
-            if (TryGetViewPosition(out Vector3 lodCamPos))
-            {
-                float lodDistSq = (lodCamPos - emitterPosition).sqrMagnitude;
-                if (lodDistSq > 150f * 150f)
-                {
-                    _lodSubdivisions = 2;
-                    _lodSkipDisplacement = true;
-                }
-                else if (lodDistSq > 50f * 50f)
-                {
-                    _lodSubdivisions = 3;
-                    _lodSkipDisplacement = false;
-                }
-                else
-                {
-                    _lodSubdivisions = curveSubdivisions;
-                    _lodSkipDisplacement = false;
-                }
-            }
-            else
-            {
-                _lodSubdivisions = curveSubdivisions;
-                _lodSkipDisplacement = false;
-            }
-
             RetireExpired(now);
-            Advect(now, dt);
-            if (_emitting && ShouldEmit(_smoothedEmitter, now))
+            if (_qualityTier >= WakeQualityTier.Near)
+                Advect(now, dt);
+            if (_emitting && _qualityTier != WakeQualityTier.Culled &&
+                ShouldEmit(_smoothedEmitter, now))
                 Append(_smoothedEmitter, now);
-            BuildMeshes(now);
+            if (_qualityTier != WakeQualityTier.Culled &&
+                now - _lastMeshBuildTime + 0.00001f >= _qualityMeshInterval)
+            {
+                BuildMeshes(now);
+                _lastMeshBuildTime = now;
+            }
 
             _exhaustKick *= Mathf.Exp(-12f * dt);
             _lastEmitterPosition = emitterPosition;
@@ -384,9 +653,10 @@ namespace Tarsiege
         bool ShouldEmit(Vector3 emitterPosition, float now)
         {
             if (_count == 0 || !_hasLastEmitterPosition) return true;
+            float distance = minVertexDistance * _qualityPointDistanceScale;
             return (emitterPosition - LastPoint().worldPos).sqrMagnitude >=
-                       minVertexDistance * minVertexDistance ||
-                   now - _lastEmitTime >= maxInterval;
+                       distance * distance ||
+                   now - _lastEmitTime >= maxInterval * _qualityIntervalScale;
         }
 
         void Append(Vector3 worldPosition, float now)
@@ -397,33 +667,86 @@ namespace Tarsiege
                 _count--;
             }
 
-            int index = PhysicalIndex(_count);
-            float groundY = float.NegativeInfinity;
-            Vector3 rayOrigin = worldPosition + Vector3.up * 0.08f;
-            if (Physics.Raycast(rayOrigin, Vector3.down, out RaycastHit hit,
-                    groundRayDistance + 0.08f, GameLayers.GroundMask,
-                    QueryTriggerInteraction.Ignore))
-                groundY = hit.point.y;
+            if (_hasLastEmissionPosition)
+                _emittedDistance += Vector3.Distance(
+                    worldPosition, _lastEmissionPosition);
+            _lastEmissionPosition = worldPosition;
+            _hasLastEmissionPosition = true;
 
+            WakeExpression expression = _currentExpression;
+            if (_qualityTier >= WakeQualityTier.Near &&
+                _interactionStrength > 0f)
+            {
+                float crossing = SampleWakeCrossing(worldPosition);
+                expression.interference = Mathf.Max(
+                    expression.interference,
+                    Mathf.Clamp01(crossing * _interactionStrength));
+            }
+
+            int index = PhysicalIndex(_count);
             _points[index] = new Point
             {
                 worldPos = worldPosition,
                 birthTime = now,
-                // Two velocities, both frozen at birth and both shed to drag: the
-                // nozzle-relative exhaust, and the emitter velocity this puff was
-                // thrown with. Neither is ever refreshed from the live emitter.
-                emitVelocity = _exhaustDirection * (exhaustSpeed * (1f + _exhaustKick * 0.6f)),
-                carrierVelocity = new Vector3(_sourceVelocity.x, _sourceVelocity.y * 0.15f, _sourceVelocity.z),
-                groundY = groundY,
+                emitVelocity = _exhaustDirection *
+                    (exhaustSpeed * (1f + _exhaustKick * 0.6f)),
+                carrierVelocity = vortexMode
+                    ? new Vector3(_sourceVelocity.x,
+                        _sourceVelocity.y * 0.15f, _sourceVelocity.z)
+                    : Vector3.zero,
+                surfacePoint = _surfacePoint,
+                surfaceNormal = _surfaceNormal,
+                surfaceTransform = _surfaceTransform,
+                surfaceLocalPoint = _surfaceLocalPoint,
+                surfaceLocalNormal = _surfaceLocalNormal,
+                surfaceLocalWorldPosition = _surfaceTransform != null
+                    ? _surfaceTransform.InverseTransformPoint(worldPosition)
+                    : worldPosition,
+                surfaceContact = _surfaceContact && _qualitySurfaceResponse,
+                groundY = float.NegativeInfinity,
+                pathDistance = _emittedDistance,
                 seed = HashSequence(_sequence++),
+                expression = expression,
             };
             _count++;
             _lastEmitTime = now;
         }
 
+        float SampleWakeCrossing(Vector3 worldPosition)
+        {
+            float radiusSq = _interactionRadius * _interactionRadius;
+            float nearestSq = radiusSq;
+            for (int trailIndex = ActiveInteractionRibbons.Count - 1;
+                 trailIndex >= 0; trailIndex--)
+            {
+                RibbonTrail other = ActiveInteractionRibbons[trailIndex];
+                if (other == null)
+                {
+                    ActiveInteractionRibbons.RemoveAt(trailIndex);
+                    continue;
+                }
+                if (other == this || other._owner == _owner ||
+                    other._qualityTier < WakeQualityTier.Near || other._count == 0)
+                    continue;
+
+                int start = Mathf.Max(0, other._count - 18);
+                for (int pointIndex = start; pointIndex < other._count; pointIndex++)
+                {
+                    float sq = (other.PointAt(pointIndex).worldPos - worldPosition)
+                        .sqrMagnitude;
+                    if (sq < nearestSq) nearestSq = sq;
+                }
+            }
+            if (nearestSq >= radiusSq) return 0f;
+            float proximity = 1f - Mathf.Sqrt(nearestSq) / _interactionRadius;
+            return proximity * proximity * (3f - 2f * proximity);
+        }
+
         void RetireExpired(float now)
         {
-            while (_count > 0 && now - _points[_head].birthTime >= lifetime)
+            float activeLifetime = Mathf.Max(0.1f, EffectiveLifetime);
+            while (_count > 0 &&
+                   now - _points[_head].birthTime >= activeLifetime)
             {
                 _head = (_head + 1) % maxPoints;
                 _count--;
@@ -438,8 +761,7 @@ namespace Tarsiege
         /// </summary>
         void Advect(float now, float dt)
         {
-            if (dt <= 0f) return;
-            if (_count == 0) return;
+            if (dt <= 0f || _count == 0) return;
             float decay = Mathf.Exp(-drag * dt);
             float carrierDecay = Mathf.Exp(-carrierDrag * dt);
 
@@ -447,34 +769,36 @@ namespace Tarsiege
             {
                 int index = PhysicalIndex(i);
                 Point point = _points[index];
-                float age01 = Mathf.Clamp01((now - point.birthTime) / lifetime);
+                RefreshSurface(ref point);
+                float age01 = Mathf.Clamp01(
+                    (now - point.birthTime) / EffectiveLifetime);
                 point.emitVelocity *= decay;
                 point.emitVelocity.y += buoyancy * age01 * dt;
                 point.carrierVelocity *= carrierDecay;
-                float ground01 = 0f;
-                if (!float.IsNegativeInfinity(point.groundY))
-                {
-                    float height = point.worldPos.y - point.groundY;
-                    ground01 = _groundEffect *
-                        (1f - Mathf.Clamp01(height / hugHeight));
-                    float groundDecay = Mathf.Exp(
-                        -groundVerticalDamping * ground01 * dt);
-                    point.emitVelocity.y *= groundDecay;
-                    point.carrierVelocity.y *= groundDecay;
-                }
 
                 Vector3 advection = point.carrierVelocity + point.emitVelocity;
-                advection.y *= Mathf.Lerp(1f, 0.08f, ground01);
-                point.worldPos += advection * dt;
-                if (ground01 > 0f)
-                    point.worldPos.y = Mathf.Max(
-                        point.worldPos.y, point.groundY + groundClearance);
+                if (_qualitySurfaceResponse && point.surfaceContact &&
+                    IsFinite(point.surfaceNormal) &&
+                    point.surfaceNormal.sqrMagnitude > 0.000001f)
+                {
+                    Vector3 normal = point.surfaceNormal.normalized;
+                    float tangentDamping = Mathf.Exp(-groundVerticalDamping * dt);
+                    float normalSpeed = Vector3.Dot(advection, normal);
+                    advection -= normal * normalSpeed * (1f - tangentDamping);
+                    point.worldPos += advection * dt;
+                    float separation = Vector3.Dot(
+                        point.worldPos - point.surfacePoint, normal);
+                    if (separation < groundClearance)
+                        point.worldPos += normal * (groundClearance - separation);
+                }
+                else
+                {
+                    point.worldPos += advection * dt;
+                }
+                StoreDynamicSurfacePosition(ref point);
                 _points[index] = point;
             }
 
-            // A light age-weighted Laplacian pass removes historical kinks (sharp
-            // exhaust-direction changes at emission time) without touching the
-            // crisp nozzle end. The scratch buffer is fixed-size and Burst-friendly.
             if (_count > 2)
             {
                 for (int i = 0; i < _count; i++)
@@ -484,14 +808,22 @@ namespace Tarsiege
                 {
                     int index = PhysicalIndex(i);
                     Point point = _points[index];
-                    float age01 = Mathf.Clamp01((now - point.birthTime) / lifetime);
+                    float age01 = Mathf.Clamp01(
+                        (now - point.birthTime) / EffectiveLifetime);
                     Vector3 smooth = (_scratchPositions[i - 1] +
                         _scratchPositions[i] * 2f + _scratchPositions[i + 1]) * 0.25f;
                     point.worldPos = Vector3.LerpUnclamped(
                         point.worldPos, smooth, response * Mathf.Max(age01, 0.15f));
-                    if (!float.IsNegativeInfinity(point.groundY))
-                        point.worldPos.y = Mathf.Max(
-                            point.worldPos.y, point.groundY + groundClearance);
+                    if (_qualitySurfaceResponse && point.surfaceContact &&
+                        point.surfaceNormal.sqrMagnitude > 0.000001f)
+                    {
+                        Vector3 normal = point.surfaceNormal.normalized;
+                        float separation = Vector3.Dot(
+                            point.worldPos - point.surfacePoint, normal);
+                        if (separation < groundClearance)
+                            point.worldPos += normal * (groundClearance - separation);
+                    }
+                    StoreDynamicSurfacePosition(ref point);
                     _points[index] = point;
                 }
             }
@@ -505,45 +837,88 @@ namespace Tarsiege
         /// <see cref="displacementRamp"/> of the lifetime: the nozzle stays laminar
         /// and the render head can stitch exactly onto the live emitter.
         /// </summary>
-        Vector3 Displacement(in Point point, float now, Vector3 tangent, float ground01)
+        Vector3 Displacement(
+            in Point point, float now, Vector3 tangent, float surface01)
         {
-            float age01 = Mathf.Clamp01((now - point.birthTime) / lifetime);
+            float age01 = Mathf.Clamp01(
+                (now - point.birthTime) / EffectiveLifetime);
             float amp = Smoothstep(0f, displacementRamp, age01);
             if (amp <= 0f) return Vector3.zero;
 
             float u = point.birthTime * turbulenceScale;
             Vector3 q = new Vector3(u, 0f, 0f) + SeedOffset(fieldSeed);
             Vector3 curl = NoiseUtil.CurlNoise(
-                q + new Vector3(0.31f, 0.47f, 0.59f) * (now * turbulenceEvolve),
-                fieldSeed);
+                q + new Vector3(0.31f, 0.47f, 0.59f) *
+                    (now * turbulenceEvolve), fieldSeed);
             Vector3 displacement =
-                Vector3.ClampMagnitude(curl * 0.8f, 1f) * turbulenceAmplitude;
+                Vector3.ClampMagnitude(curl * 0.8f, 1f) *
+                (turbulenceAmplitude * _stateTurbulenceScale);
 
-            // Helical sway: two detuned axes in quadrature. A single-axis sine is
-            // an oscilloscope trace; the quadrature pair draws slow figure-work.
-            Vector3 side = Vector3.Cross(tangent, Vector3.up);
+            Vector3 planeNormal = surface01 > 0f &&
+                point.surfaceNormal.sqrMagnitude > 0.000001f
+                    ? point.surfaceNormal.normalized
+                    : Vector3.up;
+            Vector3 side = Vector3.Cross(tangent, planeNormal);
             if (side.sqrMagnitude < 0.001f)
                 side = Vector3.Cross(tangent, Vector3.right);
             side.Normalize();
             Vector3 lift = Vector3.Cross(tangent, side);
-            float phase = point.birthTime * swayFrequency + now * swayTravel +
-                          (fieldSeed & 1023u) * (Mathf.PI * 2f / 1024f);
-            float breathe = 0.62f + 0.38f * NoiseUtil.Value3D(
+            float elasticity = Mathf.Max(0.4f,
+                _classStyle.elasticity > 0f ? _classStyle.elasticity : 1f);
+            float compression = Mathf.Max(0.4f,
+                _classStyle.compression > 0f ? _classStyle.compression : 1f);
+            float phase = point.pathDistance * swayFrequency * elasticity +
+                          now * swayTravel + braidPhaseDegrees * Mathf.Deg2Rad;
+            float breathe = 0.88f + 0.12f * NoiseUtil.Value3D(
                 new Vector3(now * 0.11f, u * 0.5f, 7.3f), fieldSeed);
             displacement += (side * Mathf.Sin(phase) +
-                             lift * (0.7f * Mathf.Cos(phase * 0.73f))) *
-                            (swayAmplitude * breathe);
+                             lift * Mathf.Cos(phase)) *
+                (swayAmplitude * breathe * _qualityBraidScale *
+                 Mathf.Lerp(0.88f, 1.12f, elasticity - 0.4f));
 
-            // Near ground: flatten vertically and swirl horizontally instead.
-            if (ground01 > 0f)
+            WakeExpression expression = point.expression;
+            float turnMagnitude = Mathf.Abs(expression.signedTurn);
+            float outerWing = -expression.signedTurn * _emitterLateralSign;
+            displacement += side * outerWing * turnMagnitude *
+                swayAmplitude * 0.46f * elasticity;
+
+            // Braking folds the material Wake into short bounded loops. This is a
+            // deformation of the physical emitter trail, never an extra spawned line.
+            float brakePhase = phase * 2.35f + _emitterPhase;
+            displacement += (side * Mathf.Sin(brakePhase) +
+                             lift * Mathf.Cos(brakePhase)) *
+                (swayAmplitude * 0.62f * expression.braking * compression);
+
+            float launchBloom = Mathf.Sin(
+                Mathf.Clamp01(age01 / 0.34f) * Mathf.PI) * expression.launch;
+            displacement += (side * Mathf.Sin(_emitterPhase) +
+                             lift * Mathf.Cos(_emitterPhase)) *
+                (swayAmplitude * 0.42f * launchBloom);
+
+            float damageNoise = NoiseUtil.Value3D(
+                q + new Vector3(13.7f, now * 0.7f, point.seed * 0.0001f),
+                point.seed);
+            displacement += side * (damageNoise - 0.5f) * swayAmplitude *
+                expression.damage * 0.72f;
+
+            if (expression.interference > 0f)
             {
-                Vector3 horizontal = Vector3.ProjectOnPlane(displacement, Vector3.up);
-                displacement = Vector3.Lerp(
-                    displacement, horizontal * groundCurlBoost, ground01);
+                float kink = Mathf.Sin(
+                    point.pathDistance * 5.4f + _emitterPhase) *
+                    expression.interference;
+                displacement += (side + lift * 0.35f) *
+                    (swayAmplitude * 0.68f * kink);
             }
-            // Afterburner: the plume billows out like smoke — keep turbulence alive
-            // (a wider, wobblier envelope reads as churning exhaust, not a laser).
-            float billow = 1f + _afterburner01 * 0.8f;
+
+            if (surface01 > 0f)
+            {
+                Vector3 tangentPlane = Vector3.ProjectOnPlane(
+                    displacement, planeNormal);
+                displacement = Vector3.Lerp(
+                    displacement, tangentPlane * groundCurlBoost, surface01);
+            }
+
+            float billow = 1f + _afterburner01 * 0.35f * _stateHeat;
             return displacement * amp * billow;
         }
 
@@ -561,26 +936,30 @@ namespace Tarsiege
             for (int i = 0; i < _count; i++)
             {
                 Point point = PointAt(i);
-                float ground01 = 0f;
-                if (_groundEffect > 0f && !float.IsNegativeInfinity(point.groundY))
-                    ground01 = _groundEffect * (1f - Mathf.Clamp01(
-                        (point.worldPos.y - point.groundY) / hugHeight));
+                float surface01 = _qualitySurfaceResponse && point.surfaceContact
+                    ? 1f : 0f;
                 Vector3 tangent = PointTangent(i, fallbackTangent);
                 Vector3 position = point.worldPos +
                     (_lodSkipDisplacement ? Vector3.zero
-                        : Displacement(point, now, tangent, ground01));
-                if (ground01 > 0f)
-                    position.y = Mathf.Max(
-                        position.y, point.groundY + groundClearance);
+                        : Displacement(point, now, tangent, surface01));
+                if (surface01 > 0f &&
+                    point.surfaceNormal.sqrMagnitude > 0.000001f)
+                {
+                    Vector3 normal = point.surfaceNormal.normalized;
+                    float separation = Vector3.Dot(
+                        position - point.surfacePoint, normal);
+                    if (separation < groundClearance)
+                        position += normal * (groundClearance - separation);
+                }
                 _scratchPositions[i] = position;
                 _scratchBirths[i] = point.birthTime;
+                _scratchExpressions[i] = point.expression;
             }
             if (_emitting && _liveEmitterValid)
             {
-                // Zero-age displacement is zero, so the head lands exactly on the
-                // live nozzle even though emitted history is EMA-smoothed.
                 _scratchPositions[spineCount] = _liveEmitterPosition;
                 _scratchBirths[spineCount] = now;
+                _scratchExpressions[spineCount] = _currentExpression;
                 spineCount++;
             }
 
@@ -613,11 +992,14 @@ namespace Tarsiege
                         _controlTangents[i], _controlTangents[i + 1], t);
                     _renderBirthTimes[write] = Mathf.Lerp(
                         _scratchBirths[i], _scratchBirths[i + 1], t);
+                    _renderExpressions[write] = WakeExpression.Lerp(
+                        _scratchExpressions[i], _scratchExpressions[i + 1], t);
                     write++;
                 }
             }
             _renderPositions[write] = _scratchPositions[spineCount - 1];
             _renderBirthTimes[write] = _scratchBirths[spineCount - 1];
+            _renderExpressions[write] = _scratchExpressions[spineCount - 1];
             _renderCount = write + 1;
         }
 
@@ -686,7 +1068,7 @@ namespace Tarsiege
                 }
 
                 float age01 = Mathf.Clamp01(
-                    (now - _renderBirthTimes[i]) / lifetime);
+                    (now - _renderBirthTimes[i]) / EffectiveLifetime);
                 Vector3 across = Mathf.Abs(rollDegrees) > 0.001f
                     ? Quaternion.AngleAxis(
                         rollDegrees * age01 + _rollPhaseOffset,
@@ -703,14 +1085,35 @@ namespace Tarsiege
                 float width = Mathf.Max(0f, widthOverAge.Evaluate(age01));
                 float arc01 = traveled / totalLength;
                 int vertex = i * 2;
+                WakeExpression expression = _renderExpressions[i];
 
-                // Afterburner: the soft envelope balloons into a wide smoke plume,
-                // AND the bright core swells from a thin filament into a thick,
-                // white-hot band — the core is the part that actually reads at range.
-                float envBurst = 1f + _afterburner01 * 3f;
-                float coreBurst = 1f + _afterburner01 * 5f;
-                Vector3 envelopeOffset = across * (envelopeWidth * envBurst * width * 0.5f);
-                Vector3 coreOffset = across * (coreWidth * coreBurst * width * 0.5f);
+                float elasticity = Mathf.Max(0.4f,
+                    _classStyle.elasticity > 0f ? _classStyle.elasticity : 1f);
+                float compression = Mathf.Max(0.4f,
+                    _classStyle.compression > 0f ? _classStyle.compression : 1f);
+                float eventPulse = Mathf.Max(0.4f,
+                    _classStyle.eventPulse > 0f ? _classStyle.eventPulse : 1f);
+                float outerWing = -expression.signedTurn * _emitterLateralSign;
+                float turnWidth = 1f + Mathf.Max(0f, outerWing) *
+                    0.34f * elasticity - Mathf.Max(0f, -outerWing) * 0.18f;
+                float compressionKnot = 1f + expression.braking * compression *
+                    0.20f * Mathf.Sin(arc01 * Mathf.PI * 10f - now * 5.2f +
+                                      _emitterPhase);
+                float launchWidth = 1f + expression.launch * eventPulse * 0.48f *
+                    Mathf.Sin(Mathf.Clamp01(age01 / 0.32f) * Mathf.PI);
+                float heavyPressure = 1f + Mathf.Max(0f, compression - 1f) * 0.10f *
+                    Mathf.Sin(arc01 * Mathf.PI * 7f - now * 2.4f + _emitterPhase);
+                float expressiveWidth = Mathf.Max(0.42f,
+                    turnWidth * compressionKnot * launchWidth * heavyPressure);
+
+                // Speed widens the Wake without turning the paired helix into a smoke
+                // wall. Its separate strands must stay readable at maximum speed.
+                float envBurst = 1f + _afterburner01 * 0.55f;
+                float coreBurst = 1f + _afterburner01 * 0.85f;
+                Vector3 envelopeOffset = across * (envelopeWidth *
+                    _stateEnvelopeScale * envBurst * width * expressiveWidth * 0.5f);
+                Vector3 coreOffset = across * (coreWidth * _stateCoreScale *
+                    coreBurst * width * Mathf.Lerp(1f, expressiveWidth, 0.58f) * 0.5f);
                 _envelopeVertices[vertex] = worldToLocal.MultiplyPoint3x4(
                     pointPosition - envelopeOffset);
                 _envelopeVertices[vertex + 1] = worldToLocal.MultiplyPoint3x4(
@@ -737,16 +1140,20 @@ namespace Tarsiege
                         pointPosition - distOffset);
                     _distortionVertices[vertex + 1] = worldToLocal.MultiplyPoint3x4(
                         pointPosition + distOffset);
-                    float distAlpha = Mathf.Pow(1f - age01, 2f) * cameraFade;
+                    float pressure = Mathf.Clamp01(expression.braking * 0.45f +
+                        expression.interference * 0.9f + expression.launch * 0.35f);
+                    float distAlpha = Mathf.Pow(1f - age01, 2f) * cameraFade *
+                        (_qualityDistortion ? _stateHeat : 0f) * (1f + pressure);
                     _distortionColors[vertex] = new Color(1f, 1f, 1f, distAlpha);
                     _distortionColors[vertex + 1] = new Color(1f, 1f, 1f, distAlpha);
                 }
-                WriteColors(vertex, arc01, age01, now, cameraFade);
+                WriteColors(
+                    vertex, arc01, age01, now, expression, cameraFade);
                 bounds.Encapsulate(_envelopeVertices[vertex]);
                 bounds.Encapsulate(_envelopeVertices[vertex + 1]);
             }
 
-            bounds.Expand(envelopeWidth + 0.25f);
+            bounds.Expand(envelopeWidth * _stateEnvelopeScale + 0.25f);
             bool pointCountChanged = _uploadedPointCount != _renderCount;
             if (pointCountChanged)
             {
@@ -770,41 +1177,93 @@ namespace Tarsiege
             }
         }
 
-        void WriteColors(int vertex, float arc01, float age01, float now, float cameraFade = 1f)
+        void WriteColors(
+            int vertex, float arc01, float age01, float now,
+            in WakeExpression expression,
+            float cameraFade = 1f)
         {
             Color baseColor = teamColor;
-            float atmosphericBlend = Smoothstep(0.35f, 0.85f, age01);
-            Color atmospheric = new Color(0.72f, 0.78f, 0.88f);
+            float atmosphericBlend = Smoothstep(0.62f, 0.98f, age01) *
+                Mathf.Lerp(0.08f, 0.38f, _speed01);
+            Color atmospheric = new Color(0.82f, 0.78f, 1f);
             baseColor = Color.Lerp(baseColor, atmospheric, atmosphericBlend);
 
             float fade = 1f - age01;
-            float envelopeAlpha = Mathf.Pow(fade, 1.25f) *
-                Mathf.Lerp(0.78f, 0.92f, _speed01);
-            float coreAlpha = Mathf.Pow(fade, 2.6f);
-            float altitude01 = 1f - _groundEffect;
-            float coreWhiten = Mathf.Lerp(0.42f, 0.68f, altitude01 * _speed01);
+            float envelopeAlpha = Mathf.Pow(fade, 0.85f) *
+                Mathf.Lerp(0.72f, 0.90f, _speed01);
+            float coreAlpha = Mathf.Pow(fade, 1.8f) *
+                Mathf.Lerp(0.82f, 1.18f, Mathf.Clamp01(_stateHeat));
+            float lowEnergy = 1f - Smoothstep(0.12f, 0.42f, expression.energy);
+            float sputter = 0.72f + 0.28f * Mathf.Sin(
+                now * 19f + arc01 * 31f + _emitterPhase);
+            coreAlpha *= Mathf.Lerp(1f, 0.46f + 0.54f * sputter, lowEnergy);
+            envelopeAlpha *= Mathf.Lerp(1f, 0.70f + 0.30f * sputter,
+                expression.damage);
+            float surface01 = _surfaceContact ? 1f : _groundEffect;
+            float coreWhiten = Mathf.Lerp(0.44f, 0.72f,
+                (1f - surface01) * _speed01);
 
-            // Afterburner overdrive: the core blooms white-hot while the widened
-            // envelope desaturates into a pale, lingering smoke plume.
-            float burnCore = _afterburner01 * Mathf.Pow(fade, 1.5f);
+            float burnCore = _afterburner01 * Mathf.Pow(fade, 1.5f) *
+                Mathf.Clamp01(_stateHeat);
             coreWhiten = Mathf.Lerp(coreWhiten, 1f, burnCore);
-            coreAlpha *= 1f + burnCore * 2.5f;
+            coreAlpha *= 1f + burnCore * 1.6f;
 
             Color envColor = baseColor;
-            Color smoke = new Color(0.82f, 0.84f, 0.9f);
-            envColor = Color.Lerp(envColor, smoke, _afterburner01 * 0.7f);
-            // Hold the smoke opacity up so the extra width reads as body, not haze.
-            envelopeAlpha = Mathf.Lerp(
-                envelopeAlpha, Mathf.Max(envelopeAlpha, 0.5f * fade), _afterburner01);
+            envelopeAlpha = Mathf.Lerp(envelopeAlpha,
+                Mathf.Max(envelopeAlpha, 0.52f * fade),
+                _afterburner01 * 0.65f);
 
             envelopeAlpha *= cameraFade;
             coreAlpha *= cameraFade;
-            Color coreColor = Color.Lerp(baseColor, Color.white, coreWhiten);
+            Color coreColor = Color.Lerp(baseColor, accentColor,
+                0.24f + 0.18f * Mathf.Clamp01(_stateHeat));
+            coreColor = Color.Lerp(coreColor, Color.white, coreWhiten);
+            coreColor = Color.Lerp(coreColor, accentColor, lowEnergy * 0.42f);
 
-            _envelopeColors[vertex] = WithAlpha(envColor, envelopeAlpha);
-            _envelopeColors[vertex + 1] = WithAlpha(envColor, envelopeAlpha);
-            _coreColors[vertex] = WithAlpha(coreColor, coreAlpha);
-            _coreColors[vertex + 1] = WithAlpha(coreColor, coreAlpha);
+            float maneuver = Mathf.Clamp01(Mathf.Max(
+                expression.launch,
+                Mathf.Max(expression.braking, Mathf.Abs(expression.signedTurn))));
+            float travelingPulse = Mathf.Pow(Mathf.Clamp01(
+                1f - Mathf.Abs(Mathf.Repeat(
+                    now * 0.92f - arc01 * 2.8f + _emitterPhase, 1f) - 0.5f) * 2f),
+                7f) * maneuver;
+            coreColor = Color.Lerp(coreColor, accentColor, travelingPulse * 0.68f);
+            coreAlpha *= 1f + travelingPulse * 0.58f;
+
+            if (expression.interference > 0f)
+            {
+                float interference = expression.interference *
+                    (0.72f + 0.28f * Mathf.Sin(now * 16f + arc01 * 24f));
+                envColor = Color.Lerp(envColor, accentColor,
+                    interference * 0.46f);
+                coreColor = Color.Lerp(coreColor, Color.white,
+                    interference * 0.72f);
+                envelopeAlpha *= 1f + interference * 0.30f;
+                coreAlpha *= 1f + interference * 0.82f;
+            }
+            if (_keyCarrier)
+            {
+                float filament = _keyCoreBlend *
+                    (0.58f + 0.42f * Mathf.Pow(fade, 0.35f));
+                coreColor = Color.Lerp(coreColor, _keyCoreColor, filament);
+                coreAlpha *= 1f + filament * 0.32f;
+            }
+
+            float spectral = Smoothstep(rainbowStart, 0.96f, age01) *
+                _speed01 * Mathf.Clamp(dispersion, 0f, 0.35f);
+            Color violetEdge = Color.Lerp(
+                accentColor, new Color(0.72f, 0.64f, 1f), 0.28f);
+            Color pearlEdge = Color.Lerp(accentColor, Color.white, 0.62f);
+            Color envLeft = Color.Lerp(envColor, violetEdge, spectral);
+            Color envRight = Color.Lerp(envColor, pearlEdge,
+                spectral * (0.55f + edgeHueShift));
+            Color coreLeft = Color.Lerp(coreColor, pearlEdge, spectral * 0.42f);
+            Color coreRight = Color.Lerp(coreColor, violetEdge, spectral * 0.28f);
+
+            _envelopeColors[vertex] = WithAlpha(envLeft, envelopeAlpha);
+            _envelopeColors[vertex + 1] = WithAlpha(envRight, envelopeAlpha);
+            _coreColors[vertex] = WithAlpha(coreLeft, coreAlpha);
+            _coreColors[vertex + 1] = WithAlpha(coreRight, coreAlpha);
         }
 
         void UploadLayer(Mesh mesh, Vector3[] vertices, Color[] colors, Bounds bounds)
@@ -821,6 +1280,7 @@ namespace Tarsiege
         {
             maxPoints = Mathf.Max(8, maxPoints);
             curveSubdivisions = Mathf.Clamp(curveSubdivisions, 2, 8);
+            if (_lodSubdivisions <= 0) _lodSubdivisions = curveSubdivisions;
             // +1 spine slot and +1 segment for the live-nozzle head stitch.
             int renderCapacity = maxPoints * curveSubdivisions + 1;
             if (_points == null || _points.Length != maxPoints ||
@@ -829,9 +1289,11 @@ namespace Tarsiege
                 _points = new Point[maxPoints];
                 _scratchPositions = new Vector3[maxPoints + 1];
                 _scratchBirths = new float[maxPoints + 1];
+                _scratchExpressions = new WakeExpression[maxPoints + 1];
                 _controlTangents = new Vector3[maxPoints + 1];
                 _renderPositions = new Vector3[renderCapacity];
                 _renderBirthTimes = new float[renderCapacity];
+                _renderExpressions = new WakeExpression[renderCapacity];
                 _tangents = new Vector3[renderCapacity];
                 _frames = new Vector3[renderCapacity];
                 int vertexCapacity = renderCapacity * 2;

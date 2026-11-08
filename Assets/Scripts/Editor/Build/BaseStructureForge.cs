@@ -80,7 +80,7 @@ namespace Tarsiege.EditorBuild
                 parts = new[] { "rocket launcher", "cap " }, tip = "cap " },
         };
 
-        [MenuItem("Tarsiege/Structures/Forge Base Structures")]
+        [MenuItem("Let Gravity Wait/Structures/Forge Station Structures")]
         internal static void RunFromMenu()
         {
             Run();

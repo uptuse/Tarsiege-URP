@@ -84,12 +84,14 @@ namespace Tarsiege.EditorBuild
             { "ForgeBaseComplex", BaseComplexForge.Run },
             // Fable 5 / The Reliquary. Also prefab-first: SceneForge owns world placement.
             { "ForgeReliquary", ReliquaryBaseForge.Run },
+            { "ForgeCitadelCarve", CitadelCarveForge.Run },
             { "ForgeCliffs", CliffForge.Run },
             // Horizon backdrop. Emits MESHES only; SceneForge.BuildMountainRing places
             // them, so this must precede ForgeScene rather than chain from it.
             { "ForgeMountainRing", MountainRingForge.Run },
             { "ForgeAesthetics", AestheticForge.Run },
             { "ForgeScene", SceneForge.Run },
+            { "ForgeCloseQuartersArena", CloseQuartersArenaForge.Run },
             { "ForgeColliderIdentity", ColliderIdentityForge.Run },
             { "ExportRelevancyGeometry", RelevancyGeometryExporter.Run },
             { "PatchSpawnPoints", SceneForge.PatchSpawnPoints },

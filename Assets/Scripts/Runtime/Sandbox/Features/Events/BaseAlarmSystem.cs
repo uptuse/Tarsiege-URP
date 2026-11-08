@@ -18,7 +18,7 @@ namespace Tarsiege
         public float rangeBuff = 1.25f;
         public float refireBuff = 0.75f;
 
-        [Tooltip("Extra turret range/refire pressure added per capture conceded.")]
+        [Tooltip("Extra Sentry range/refire pressure added per Claim conceded.")]
         public float escalationStep = 0.12f;
 
         public static BaseAlarmSystem Instance { get; private set; }
@@ -168,8 +168,8 @@ namespace Tarsiege
 
             RuntimePresentationHooks.BaseAlarmAudio?.Invoke(this, true);
 
-            GameEvents.Notify("BETA BASE ALARM — defenses heightened");
-            UIRouter.Instance?.Hud?.ShowAlert("BETA BASE ALARM", 4f);
+            GameEvents.Notify("FORGE STATION ALARM — defenses heightened");
+            UIRouter.Instance?.Hud?.ShowAlert("FORGE STATION ALARM", 4f);
         }
 
         void EndAlarm()

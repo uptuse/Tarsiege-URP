@@ -1,5 +1,5 @@
 [Unit]
-Description=Tarsiege server registry
+Description=Let Gravity Wait server registry
 After=network-online.target
 Wants=network-online.target
 StartLimitBurst=5

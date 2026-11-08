@@ -109,7 +109,7 @@ namespace Tarsiege.EditorBuild
 
         // ---------------------------------------------------------------- entry point
 
-        [MenuItem("Tarsiege/Weapons/Forge Feel-Test Gun Gauntlet")]
+        [MenuItem("Let Gravity Wait/Weapons/Forge Feel-Test Gun Gauntlet")]
         internal static void RunFromMenu() => Run();
 
         internal static void Run()

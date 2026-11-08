@@ -135,7 +135,7 @@ namespace Tarsiege
 
         // ---- IInteractable ----
 
-        public string Prompt => "Access Inventory (E)";
+        public string Prompt => "Access Armory (E)";
 
         public bool CanInteract(GameObject interactor)
         {

@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 4abde950bdfe24d9db7c001140fee642, type: 3}
   m_Name: TurretAAShot
   m_EditorClassIdentifier: Tarsiege.Runtime::Tarsiege.ProjectileWeaponDef
-  displayName: TurretAAShot
+  displayName: AA Sentry Shot
   weaponId: TurretAAShot
   reticleId: default
   fireInterval: 1
@@ -24,6 +24,7 @@ MonoBehaviour:
   inheritFactor: 0
   muzzleFlashPrefab: {fileID: 0}
   fireSound: {fileID: 0}
+  fireSoundVariants: []
   damage: 25
   splashRadius: 0
   impulseNs: 300
@@ -33,6 +34,7 @@ MonoBehaviour:
   bounces: 0
   bounciness: 1
   fuseSeconds: 0
+  fuseStartsOnFirstImpact: 0
   projectileRadius: 0.12
   sticky: 0
   damageType: 0

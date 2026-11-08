@@ -3,20 +3,20 @@
 # package-clients.sh — turn Builds/ into the two zips you actually hand to people.
 #
 # WHAT IT MAKES
-#   Artifacts/dist/<sha>/Tarsiege-Mac.zip       from Builds/Mac/Tarsiege.app
-#   Artifacts/dist/<sha>/Tarsiege-Windows.zip   from Builds/Windows64/
+#   Artifacts/dist/<sha>/Let-Gravity-Wait-Mac.zip       from Builds/Mac/Let Gravity Wait.app
+#   Artifacts/dist/<sha>/Let-Gravity-Wait-Windows.zip   from Builds/Windows64/
 #   Both carry a BUILD_INFO.txt beside the game, holding the commit, the commit date,
 #   the packaging date and the protocol version parsed out of the source tree.
 #
 # WHY IT REFUSES SO MUCH
-#   A Tarsiege client and the server it dials compare a content hash and a protocol
+#   A Let Gravity Wait client and the server it dials compare a content hash and a protocol
 #   version at the door (Networking/Bootstrap/ConnectionApprovalGate.cs — a 34-byte
 #   approval payload). A client built from a different tree than the server is refused,
 #   by design, with `content_hash_mismatch` or `protocol_version_mismatch`. So a zip is
 #   only useful if you can say WHICH tree it came from, and you cannot say that about a
 #   tree with uncommitted source changes in it. Hence:
 #
-#     * missing Builds/Mac/Tarsiege.app or Builds/Windows64/  -> exit 2
+#     * missing Builds/Mac/Let Gravity Wait.app or Builds/Windows64/  -> exit 2
 #     * uncommitted or untracked files under Assets/Scripts   -> exit 2
 #     * both platforms are required, always                   -> no --only flag
 #
@@ -186,14 +186,14 @@ run_package() {
 
   # --- inputs ---------------------------------------------------------------------
   local mac_app win_dir
-  mac_app="$builds_dir/Mac/Tarsiege.app"
+  mac_app="$builds_dir/Mac/Let Gravity Wait.app"
   win_dir="$builds_dir/Windows64"
 
   [ -d "$mac_app" ] || cannot_run "missing macOS player: $mac_app (build it with PlayerBuilder.BuildMacClient)"
-  [ -x "$mac_app/Contents/MacOS/Tarsiege" ] || cannot_run \
-    "$mac_app has no executable at Contents/MacOS/Tarsiege — that is a mangled or partial bundle, not a build"
+  [ -x "$mac_app/Contents/MacOS/Let Gravity Wait" ] || cannot_run \
+    "$mac_app has no executable at Contents/MacOS/Let Gravity Wait — that is a mangled or partial bundle, not a build"
   [ -d "$win_dir" ] || cannot_run "missing Windows player: $win_dir (build it with PlayerBuilder.BuildWindowsClient)"
-  [ -f "$win_dir/Tarsiege.exe" ] || cannot_run "missing $win_dir/Tarsiege.exe"
+  [ -f "$win_dir/LetGravityWait.exe" ] || cannot_run "missing $win_dir/LetGravityWait.exe"
 
   # --- output ---------------------------------------------------------------------
   [ -z "$out_dir" ] && out_dir="$root/Artifacts/dist/$sha"
@@ -213,8 +213,8 @@ run_package() {
   write_build_info() {
     # write_build_info <destination-file> <platform>
     cat > "$1" <<EOF
-Tarsiege — build information
-============================
+Let Gravity Wait — build information
+====================================
 
 platform          $2
 commit            $sha_full
@@ -233,31 +233,31 @@ EOF
   }
 
   # --- macOS ----------------------------------------------------------------------
-  local mac_stage="$stage/Tarsiege-Mac"
+  local mac_stage="$stage/Let-Gravity-Wait-Mac"
   mkdir -p "$mac_stage"
   # `ditto <src> <dst>` (no -c) is the bundle-safe copy; cp -R loses the resource
   # forks and extended attributes that make a bundle launchable.
-  ditto "$mac_app" "$mac_stage/Tarsiege.app" \
+  ditto "$mac_app" "$mac_stage/Let Gravity Wait.app" \
     || cannot_run "ditto failed copying $mac_app into the staging directory"
   write_build_info "$mac_stage/BUILD_INFO.txt" "macOS (Apple silicon + Intel universal player)"
 
-  local mac_zip="$out_dir/Tarsiege-Mac.zip"
+  local mac_zip="$out_dir/Let-Gravity-Wait-Mac.zip"
   ditto -c -k --sequesterRsrc --keepParent "$mac_stage" "$mac_zip" \
     || cannot_run "ditto failed writing $mac_zip"
 
   # --- Windows --------------------------------------------------------------------
-  local win_stage="$stage/Tarsiege-Windows"
+  local win_stage="$stage/Let-Gravity-Wait-Windows"
   mkdir -p "$win_stage"
-  # /. copies the CONTENTS of Windows64, so the zip holds Tarsiege-Windows/Tarsiege.exe
-  # rather than Tarsiege-Windows/Windows64/Tarsiege.exe.
+  # /. copies the CONTENTS of Windows64, so the zip holds
+  # Let-Gravity-Wait-Windows/LetGravityWait.exe rather than an extra Windows64 layer.
   cp -R "$win_dir/." "$win_stage/" \
     || cannot_run "cannot copy $win_dir into the staging directory"
   write_build_info "$win_stage/BUILD_INFO.txt" "Windows x86-64"
 
-  local win_zip="$out_dir/Tarsiege-Windows.zip"
+  local win_zip="$out_dir/Let-Gravity-Wait-Windows.zip"
   # -X drops macOS-only attributes that mean nothing on Windows and confuse its
   # built-in extractor; -q keeps this tool's stdout pure JSON.
-  ( cd "$stage" && zip -q -r -X "$win_zip" "Tarsiege-Windows" ) \
+  ( cd "$stage" && zip -q -r -X "$win_zip" "Let-Gravity-Wait-Windows" ) \
     || cannot_run "zip failed writing $win_zip"
 
   # --- verify what was actually written -------------------------------------------
@@ -265,15 +265,15 @@ EOF
   # between "the command returned 0" and "the bundle survived".
   local mac_listing win_listing
   mac_listing="$(unzip -l "$mac_zip" 2>/dev/null)" || fail "cannot list $mac_zip"
-  printf '%s' "$mac_listing" | grep -q 'Tarsiege-Mac/Tarsiege.app/Contents/MacOS/Tarsiege' \
-    || fail "$mac_zip does not contain Tarsiege.app/Contents/MacOS/Tarsiege — the bundle did not survive packaging"
-  printf '%s' "$mac_listing" | grep -q 'Tarsiege-Mac/BUILD_INFO.txt' \
+  printf '%s' "$mac_listing" | grep -q 'Let-Gravity-Wait-Mac/Let Gravity Wait.app/Contents/MacOS/Let Gravity Wait' \
+    || fail "$mac_zip does not contain Let Gravity Wait.app/Contents/MacOS/Let Gravity Wait — the bundle did not survive packaging"
+  printf '%s' "$mac_listing" | grep -q 'Let-Gravity-Wait-Mac/BUILD_INFO.txt' \
     || fail "$mac_zip does not contain BUILD_INFO.txt"
 
   win_listing="$(unzip -l "$win_zip" 2>/dev/null)" || fail "cannot list $win_zip"
-  printf '%s' "$win_listing" | grep -q 'Tarsiege-Windows/Tarsiege.exe' \
-    || fail "$win_zip does not contain Tarsiege.exe"
-  printf '%s' "$win_listing" | grep -q 'Tarsiege-Windows/BUILD_INFO.txt' \
+  printf '%s' "$win_listing" | grep -q 'Let-Gravity-Wait-Windows/LetGravityWait.exe' \
+    || fail "$win_zip does not contain LetGravityWait.exe"
+  printf '%s' "$win_listing" | grep -q 'Let-Gravity-Wait-Windows/BUILD_INFO.txt' \
     || fail "$win_zip does not contain BUILD_INFO.txt"
 
   # --- report ---------------------------------------------------------------------
@@ -294,14 +294,14 @@ EOF
   "out_dir": "$(json_escape "$out_dir")",
   "packages": [
     {
-      "name": "Tarsiege-Mac.zip",
+      "name": "Let-Gravity-Wait-Mac.zip",
       "platform": "macos",
       "path": "$(json_escape "$mac_zip")",
       "bytes": $mac_bytes,
       "sha256": "$mac_sum"
     },
     {
-      "name": "Tarsiege-Windows.zip",
+      "name": "Let-Gravity-Wait-Windows.zip",
       "platform": "windows",
       "path": "$(json_escape "$win_zip")",
       "bytes": $win_bytes,
@@ -357,16 +357,16 @@ CS
     fi
 
     if [ "$with_mac" = "1" ]; then
-      mkdir -p "$d/Builds/Mac/Tarsiege.app/Contents/MacOS"
-      mkdir -p "$d/Builds/Mac/Tarsiege.app/Contents/Resources"
-      printf '#!/bin/sh\necho tarsiege\n' > "$d/Builds/Mac/Tarsiege.app/Contents/MacOS/Tarsiege"
-      chmod +x "$d/Builds/Mac/Tarsiege.app/Contents/MacOS/Tarsiege"
-      printf 'plist\n' > "$d/Builds/Mac/Tarsiege.app/Contents/Info.plist"
+      mkdir -p "$d/Builds/Mac/Let Gravity Wait.app/Contents/MacOS"
+      mkdir -p "$d/Builds/Mac/Let Gravity Wait.app/Contents/Resources"
+      printf '#!/bin/sh\necho let-gravity-wait\n' > "$d/Builds/Mac/Let Gravity Wait.app/Contents/MacOS/Let Gravity Wait"
+      chmod +x "$d/Builds/Mac/Let Gravity Wait.app/Contents/MacOS/Let Gravity Wait"
+      printf 'plist\n' > "$d/Builds/Mac/Let Gravity Wait.app/Contents/Info.plist"
     fi
     if [ "$with_win" = "1" ]; then
-      mkdir -p "$d/Builds/Windows64/Tarsiege_Data"
-      printf 'MZ fake\n' > "$d/Builds/Windows64/Tarsiege.exe"
-      printf 'data\n' > "$d/Builds/Windows64/Tarsiege_Data/level0"
+      mkdir -p "$d/Builds/Windows64/LetGravityWait_Data"
+      printf 'MZ fake\n' > "$d/Builds/Windows64/LetGravityWait.exe"
+      printf 'data\n' > "$d/Builds/Windows64/LetGravityWait_Data/level0"
     fi
 
     ( cd "$d" \
@@ -421,7 +421,7 @@ CS
 
   # 6. planted: mangled bundle (no executable inside the .app) -> could-not-run
   d="$(make_fixture mangled 1 1 1)" || cannot_run "self-test fixture creation failed"
-  rm -f "$d/Builds/Mac/Tarsiege.app/Contents/MacOS/Tarsiege"
+  rm -f "$d/Builds/Mac/Let Gravity Wait.app/Contents/MacOS/Let Gravity Wait"
   expect "planted: mangled .app bundle" 2 "$d" >/dev/null
 
   # 7. the green case
@@ -443,8 +443,8 @@ CS
   local gsha zips mac_zip
   gsha="$(git -C "$d" rev-parse --short=12 HEAD)"
   zips="$d/Artifacts/dist/$gsha"
-  mac_zip="$zips/Tarsiege-Mac.zip"
-  if [ -f "$mac_zip" ] && [ -f "$zips/Tarsiege-Windows.zip" ]; then
+  mac_zip="$zips/Let-Gravity-Wait-Mac.zip"
+  if [ -f "$mac_zip" ] && [ -f "$zips/Let-Gravity-Wait-Windows.zip" ]; then
     note "both zips written" "ok" "$zips"
   else
     note "both zips written" "BAD" "expected two zips in $zips"
@@ -457,13 +457,13 @@ CS
   local listing info
   listing=""
   [ -f "$mac_zip" ] && listing="$(unzip -l "$mac_zip" 2>/dev/null || true)"
-  if printf '%s' "$listing" | grep -q 'Tarsiege.app/Contents/MacOS/Tarsiege'; then
+  if printf '%s' "$listing" | grep -q 'Let Gravity Wait.app/Contents/MacOS/Let Gravity Wait'; then
     note "bundle survived the zip" "ok" "executable present inside the archive"
   else
     note "bundle survived the zip" "BAD" "executable missing inside the archive"
   fi
   info=""
-  [ -f "$mac_zip" ] && info="$(unzip -p "$mac_zip" 'Tarsiege-Mac/BUILD_INFO.txt' 2>/dev/null || true)"
+  [ -f "$mac_zip" ] && info="$(unzip -p "$mac_zip" 'Let-Gravity-Wait-Mac/BUILD_INFO.txt' 2>/dev/null || true)"
   if printf '%s' "$info" | grep -q 'protocol version  99'; then
     note "BUILD_INFO embedded" "ok" "commit + protocol version inside the zip"
   else

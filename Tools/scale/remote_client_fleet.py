@@ -143,7 +143,7 @@ def self_test() -> int:
 
     # 1. client_command must carry the remote dial address, not loopback.
     namespace = argparse.Namespace(
-        client=Path("/nonexistent/TarsiegeClient"), port=7979, seconds=60,
+        client=Path("/nonexistent/LetGravityWaitClient"), port=7979, seconds=60,
         load_profile="scale-v1", condition="rtt-50-c16",
         prereg_sha256="a" * 64, topology_sha256="b" * 64,
         delay_ms=0, jitter_ms=0, loss_percent=0, loss_interval=0,

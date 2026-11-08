@@ -58,7 +58,7 @@ namespace Tarsiege.EditorBuild
             new Candidate("17_weapon_land_to_stand_sprint", "Firstperson--LandToStand_Sprint_Weapon", PreviewKind.Weapon1P),
         };
 
-        [MenuItem("Tarsiege/Render Jet Animation Previews")]
+        [MenuItem("Let Gravity Wait/Render Flight Animation Previews")]
         internal static void Run()
         {
             var bodyPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(

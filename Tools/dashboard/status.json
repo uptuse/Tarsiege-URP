@@ -1,57 +1,51 @@
 {
   "schema": "tarsiege-mission-control-status/1",
-  "_readme": "Hand-maintained by the orchestrating agent, read by Tools/dashboard/mission_control.py. Plain English only — the reader is the game's owner, not an engineer. Every waiting_on_you item needs why_it_matters AND how_to_do_it. Update updated_at (UTC, ISO 8601) whenever you touch this file; the dashboard greys the panel out after 36 hours.",
-  "updated_at": "2026-08-17T11:20:00Z",
+  "_readme": "Hand-maintained by the orchestrating agent, read by Tools/dashboard/mission_control.py. Plain English only \u2014 the reader is the game's owner, not an engineer. Every waiting_on_you item needs why_it_matters AND how_to_do_it. Update updated_at (UTC, ISO 8601) whenever you touch this file; the dashboard greys the panel out after 36 hours.",
+  "updated_at": "2026-08-17T22:05:00Z",
   "updated_by": "orchestrator",
-  "headline": "Wave-3 fixes are landing and the two-machine rehearsal is running.",
+  "headline": "Your 5-minute test found two serious bugs that all 1,277 automated tests missed. Both are being fixed. Server parked meanwhile.",
   "now_working_on": [
     {
-      "item": "Landing the wave-3 fixes",
-      "detail": "The last round of problems found in testing, being fixed and checked in one batch.",
+      "item": "Fixing the server-death bug",
+      "detail": "The server has a fixed pool of 2,048 'slots' that it never gives back \u2014 every shot fired uses one. When they run out, the next player to join kills the whole server. A 64-player match would have died mid-game.",
       "since": "2026-08-17"
     },
     {
-      "item": "Two-machine rehearsal in the cloud",
-      "detail": "A dress rehearsal of the real thing: one machine runs the game server, another pretends to be a crowd of players. This is what tells us 64 people will actually hold up.",
+      "item": "Validating the void-spawn fix",
+      "detail": "Found it: when you double-click the game it wrongly thinks it's a server, so it ignores where the real server put you. The fix is written but came with 5 new test failures I won't wave through.",
       "since": "2026-08-17"
     }
   ],
   "waiting_on_you": [
     {
-      "item": "Line up who you're inviting to the playtest",
-      "why_it_matters": "The launch IS the playtest — 64 real people in one match. Everything else is ready-able by me; the people are not. Expect roughly a third of invitees to actually show up, so a 64-player match wants closer to 150 invitations.",
-      "how_to_do_it": "Make a list of everyone you'd want in a Tribes-style match — Discord servers, old clanmates, friends. Don't send anything yet; just have the list ready so the invite goes out the hour the server is live.",
-      "urgency": "soon"
-    },
-    {
-      "item": "Keep 15 minutes free on deploy day for one join test",
-      "why_it_matters": "You are the only person who can prove a stranger can download the game, connect, and play. Everything I can test, I have tested; this last step needs a real human on a real internet connection.",
-      "how_to_do_it": "When I tell you the server is live, download the game the same way your friends will, join, and ski around for ten minutes. If anything is confusing, that is the bug — tell me and I'll fix it before the invites go out.",
-      "urgency": "soon"
+      "item": "Nothing right now \u2014 enjoy your evening",
+      "why_it_matters": "Both blockers are mine to fix. Inviting anyone before they're fixed would waste your invites on a broken game.",
+      "how_to_do_it": "Next time I need you: a repeat of tonight's join test on the fixed build.",
+      "urgency": "whenever"
     }
   ],
   "recently_done": [
     {
-      "item": "64 players proved on one server",
-      "when": "2026-08-16",
-      "detail": "A full 64-player load ran without the server falling over — the headline number for launch."
+      "item": "Your playtest paid for itself in 5 minutes",
+      "when": "2026-08-17",
+      "detail": "Two launch-blocking bugs found that every automated test, a 64-player load test and a 4-hour endurance run all missed."
     },
     {
-      "item": "Match loop fixed",
-      "when": "2026-08-16",
-      "detail": "Matches now start, run and end cleanly instead of stalling. This was the last thing blocking a real game."
+      "item": "New safety net built and running",
+      "when": "2026-08-17",
+      "detail": "A gate that launches the real game against the real server and proves a player can actually PLAY \u2014 not just connect. It caught the server-death bug on its very first run."
     },
     {
-      "item": "Weapons work in multiplayer",
-      "when": "2026-08-16",
-      "detail": "Every weapon now fires, hits and does damage over the network, decided by the server so nobody can cheat it."
+      "item": "Pre-ship checklist written",
+      "when": "2026-08-17",
+      "detail": "Honest about what's automated, what needs a human, and what nothing covers yet."
     }
   ],
   "playtest": {
     "invites_sent": false,
-    "downloads_published": false,
+    "downloads_published": true,
     "target_players": 64,
     "date": null,
-    "invite_link": null
+    "invite_link": "http://35.196.50.186:8080"
   }
 }
